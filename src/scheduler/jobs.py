@@ -18,7 +18,7 @@ from src.alerts.webhook_dispatcher import WebhookDispatcher
 from src.config.settings import settings
 from sqlalchemy import select, text
 from sqlalchemy.orm import selectinload
-from src.models.tender import Tender, DailyAlertLog
+from src.models.tender import Tender, DailyAlertLog, AoDetail
 
 logging.basicConfig(
     level=logging.INFO,
@@ -651,6 +651,22 @@ async def run_daily_digest_job(
         tenders_res = await session.execute(stmt)
         active_tenders = tenders_res.scalars().all()
 
+        ao_ids = [t.portal_id for t in active_tenders if getattr(t, "source_type", "bdc") == "ao"]
+        ao_map = {}
+        if ao_ids:
+            ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))
+            for aod in ao_res.scalars().all():
+                ao_map[int(aod.tender_id)] = {
+                    "ref_consultation": aod.ref_consultation,
+                    "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
+                    "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
+                    "attribution_mode": aod.attribution_mode,
+                    "lots": aod.lots or [],
+                    "portal_detail_url": aod.portal_detail_url,
+                }
+
+        from src.engine.ao_scorer import evaluate_ao_lots
+
         for t in active_tenders:
             if t.portal_id in already_sent_ids:
                 continue
@@ -679,6 +695,11 @@ async def run_daily_digest_job(
 
             diag = AIAvisDiagnostician.diagnose_tender(tender_dict)
             ai_score = float(diag.matching_rate or 0.0)
+            t_source = getattr(t, "source_type", "bdc") or "bdc"
+            ao_info = ao_map.get(t.portal_id)
+            if t_source == "ao" and ao_info:
+                ao_eval = evaluate_ao_lots(tender_dict, ao_info)
+                ai_score = max(ai_score, float(ao_eval.get("best_lot_score", 0.0)))
 
             cascade_score = 0.0
             red_flags = []
@@ -690,15 +711,26 @@ async def run_daily_digest_job(
             if ai_score < threshold and cascade_score < threshold:
                 continue
 
-            try:
-                mkt = await fetch_market_context_for_tender(session, t)
-                spent_ytd = mkt.get("buyer_spent_ytd_mad")
-                headroom = max(0.0, 500000.0 - spent_ytd) if spent_ytd is not None else None
-            except Exception:
-                headroom = None
+            headroom = None
+            if t_source != "ao":
+                try:
+                    mkt = await fetch_market_context_for_tender(session, t)
+                    spent_ytd = mkt.get("buyer_spent_ytd_mad")
+                    headroom = max(0.0, 500000.0 - spent_ytd) if spent_ytd is not None else None
+                except Exception:
+                    headroom = None
+
+            p_url = (
+                ao_info["portal_detail_url"]
+                if (t_source == "ao" and ao_info and ao_info.get("portal_detail_url"))
+                else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
+            )
 
             digest_items.append({
                 **tender_dict,
+                "source_type": t_source,
+                "ao_detail": ao_info,
+                "portal_url": p_url,
                 "ai_score": ai_score,
                 "cascade_score": cascade_score,
                 "ai_domain": diag.primary_domain,
@@ -730,6 +762,12 @@ async def run_daily_digest_job(
         return {"sent": bool(sent_ok), "count": len(digest_items), "digest_date": today_str}
 
 
+async def run_ao_crawl_cycle(max_pages: int = 2) -> dict:
+    """Executes an isolated Appels d'Offres (AO) ingestion & scoring cycle."""
+    from src.ingestion.ao.pipeline import AoIngestionPipeline
+    return await AoIngestionPipeline().run(max_pages=max_pages)
+
+
 async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_emails: bool = False):
     """
     Runs the autonomous ingestion, AI scoring, and 08:00 AM daily digest loop:
@@ -748,6 +786,7 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
     cycle_count = 0
     last_full_sync_date: Optional[str] = None
     last_digest_date: Optional[str] = None
+    last_ao_sync_slot: Optional[str] = None
     sleep_step = min(300, interval_seconds)  # Wake every 5 min to hit 07:30 / 08:00 accurately
     last_incremental_at: Optional[datetime] = None
 
@@ -756,6 +795,12 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
         today_str = now_local.strftime("%Y-%m-%d")
 
         try:
+            # 0. Appels d'Offres (AO) isolated sync twice daily (06:30 & 14:00)
+            ao_slot = f"{today_str}-am" if (now_local.hour, now_local.minute) >= (6, 30) and now_local.hour < 14 else (f"{today_str}-pm" if now_local.hour >= 14 else None)
+            if ao_slot and last_ao_sync_slot != ao_slot:
+                logger.info(f"[Daemon] Running Appels d'Offres (AO) sync ({ao_slot})...")
+                await run_ao_crawl_cycle(max_pages=2)
+                last_ao_sync_slot = ao_slot
             # 1. Daily 07:30 (or first run) 100% active market sync + automatic AI scoring
             sync_due = (
                 last_full_sync_date != today_str
@@ -812,6 +857,7 @@ if __name__ == "__main__":
     parser.add_argument("--date-end", type=str, default=None, help="End date for awards crawl (DD/MM/YYYY)")
     parser.add_argument("--daemon", action="store_true", help="Run continuously in background daemon loop")
     parser.add_argument("--digest", action="store_true", help="Run the 08:00 AM daily digest email job immediately")
+    parser.add_argument("--ao", action="store_true", help="Run an Appels d'Offres (AO) ingestion cycle immediately")
     parser.add_argument("--interval", type=int, default=3600, help="Interval between crawl cycles in seconds (default: 3600)")
 
     args = parser.parse_args()
@@ -837,6 +883,8 @@ if __name__ == "__main__":
         asyncio.run(run_awards_crawl_cycle(max_pages=args.pages, date_start=args.date_start, date_end=args.date_end))
     elif args.digest:
         asyncio.run(run_daily_digest_job())
+    elif args.ao:
+        asyncio.run(run_ao_crawl_cycle(max_pages=args.pages))
     elif args.daemon:
         asyncio.run(run_daemon_loop(pages=args.pages, interval_seconds=args.interval, send_emails=False))
     else:

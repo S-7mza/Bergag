@@ -1,6 +1,6 @@
 from src.models.base import Base, TimestampMixin
 from src.models.raw import RawIngestionLog
-from src.models.tender import Buyer, Tender, LineItem, Award, DailyAlertLog, EmailDispatchLog
+from src.models.tender import Buyer, Tender, LineItem, Award, DailyAlertLog, EmailDispatchLog, AoDetail
 from src.models.profile import CompanyProfile, ProfileMatch, UserTenderAction
 from src.models.batch import IngestionBatch
 from src.models.user import User as DBUser, ROLE_PERMISSIONS
@@ -15,6 +15,7 @@ __all__ = [
     "Award",
     "DailyAlertLog",
     "EmailDispatchLog",
+    "AoDetail",
     "CompanyProfile",
     "ProfileMatch",
     "UserTenderAction",

@@ -468,90 +468,126 @@ class EmailDispatcher:
         return ok
 
 
+def _render_digest_card(idx: int, item: Dict[str, Any], app_base_url: str) -> str:
+    portal_id = item.get("portal_id", "N/A")
+    source_type = item.get("source_type", "bdc")
+    ao_info = item.get("ao_detail") or {}
+    ref = item.get("reference", "N/A")
+    title = item.get("title", "")
+    buyer = item.get("buyer_name", "Acheteur Inconnu")
+    location = item.get("execution_location") or "Maroc"
+    deadline = item.get("deadline_at", "N/A")
+    ai_score = float(item.get("ai_score", 0.0))
+    cascade_score = float(item.get("cascade_score", 0.0))
+    best_score = max(ai_score, cascade_score)
+    domain = item.get("ai_domain") or "IT / Logiciel / Data"
+
+    badge_bg = "#059669" if best_score >= 80.0 else "#D97706"
+    portal_url = item.get("portal_url") or f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{portal_id}"
+    fiche_url = f"{app_base_url}/#tender={portal_id}"
+
+    if source_type == "ao":
+        est = ao_info.get("estimation_mad")
+        caut = ao_info.get("caution_provisoire_mad")
+        mode = ao_info.get("attribution_mode", "Moins-disant")
+        lots_count = len(ao_info.get("lots") or [])
+        est_str = f"{est:,.0f} MAD" if est is not None else "Non publiée"
+        caut_str = f"{caut:,.0f} MAD" if caut is not None else "Non précisée"
+        extra_rows = f"""
+            <tr><td style="padding:3px 0;color:#6B7280;">💰 Estimation :</td><td style="font-weight:700;color:#059669;">{est_str}</td></tr>
+            <tr><td style="padding:3px 0;color:#6B7280;">🏦 Caution prov. :</td><td>{caut_str} &bull; <strong>{mode}</strong> &bull; {lots_count} lot(s)</td></tr>"""
+        type_label = f"AO #{ao_info.get('ref_consultation', portal_id)}"
+    else:
+        headroom = item.get("art91_headroom_mad")
+        headroom_str = f"{headroom:,.0f} MAD" if headroom is not None else "Non renseigné"
+        extra_rows = f"""<tr><td style="padding:3px 0;color:#6B7280;">💰 Marge Art. 91 :</td><td style="font-weight:600;color:#059669;">{headroom_str}</td></tr>"""
+        type_label = f"BDC #{portal_id}"
+
+    line_items = item.get("line_items") or []
+    li_rows = ""
+    for li in line_items[:10]:
+        li_rows += f"""
+        <tr style="border-bottom:1px solid #E5E7EB;">
+            <td style="padding:6px 8px;color:#374151;font-weight:600;">#{int(li.get('item_order', 0)):02d}</td>
+            <td style="padding:6px 8px;color:#111827;">{li.get('designation', '')}</td>
+            <td style="padding:6px 8px;text-align:right;color:#4B5563;white-space:nowrap;">{li.get('quantity', 1)} {li.get('unit', 'U')}</td>
+        </tr>"""
+    if len(line_items) > 10:
+        li_rows += f"""<tr><td colspan="3" style="padding:6px 8px;color:#6B7280;font-style:italic;">+ {len(line_items) - 10} autre(s) article(s) sur la Fiche…</td></tr>"""
+
+    red_flags = item.get("red_flags") or []
+    flags_html = ""
+    if red_flags:
+        flags_li = "".join(f"<li>{f}</li>" for f in red_flags[:4])
+        flags_html = f"""
+        <div style="background:#FEF3C7;border-left:4px solid #F59E0B;padding:8px 12px;margin:10px 0;font-size:12px;color:#78350F;">
+            <strong>Vigilance :</strong>
+            <ul style="margin:4px 0 0 0;padding-left:18px;">{flags_li}</ul>
+        </div>"""
+
+    return f"""
+    <div style="border:1px solid #E2E8F0;border-radius:8px;margin-bottom:20px;overflow:hidden;background:#FFFFFF;">
+        <div style="background:#0F172A;color:#FFFFFF;padding:12px 16px;">
+            <div style="font-size:12px;color:#94A3B8;margin-bottom:4px;">
+                #{idx} &bull; {type_label} &bull; Réf: {ref} &bull; {domain}
+                <span style="float:right;background:{badge_bg};color:#FFFFFF;padding:2px 8px;border-radius:4px;font-weight:700;">
+                    IA {ai_score:.0f}% | Cascade {cascade_score:.0f}%
+                </span>
+            </div>
+            <div style="font-size:15px;font-weight:700;line-height:1.35;">{title}</div>
+        </div>
+        <div style="padding:14px 16px;font-size:13px;color:#1F2937;">
+            <table style="width:100%;border-collapse:collapse;margin-bottom:10px;">
+                <tr><td style="padding:3px 0;color:#6B7280;width:140px;">🏛️ Acheteur :</td><td style="font-weight:600;">{buyer}</td></tr>
+                <tr><td style="padding:3px 0;color:#6B7280;">📍 Lieu :</td><td>{location}</td></tr>
+                <tr><td style="padding:3px 0;color:#6B7280;">⏳ Clôture :</td><td style="color:#DC2626;font-weight:700;">{deadline}</td></tr>
+                {extra_rows}
+            </table>
+            {flags_html}
+            <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;">
+                <thead>
+                    <tr style="background:#F8FAFC;border-bottom:2px solid #E2E8F0;">
+                        <th style="padding:6px 8px;text-align:left;color:#64748B;">N°</th>
+                        <th style="padding:6px 8px;text-align:left;color:#64748B;">Désignation</th>
+                        <th style="padding:6px 8px;text-align:right;color:#64748B;">Qté</th>
+                    </tr>
+                </thead>
+                <tbody>{li_rows}</tbody>
+            </table>
+            <div style="margin-top:14px;text-align:left;">
+                <a href="{fiche_url}" style="background:#059669;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:12px;padding:8px 14px;border-radius:5px;display:inline-block;margin-right:8px;">⚡ Ouvrir Fiche 60s</a>
+                <a href="{portal_url}" target="_blank" style="background:#1E293B;color:#E2E8F0;text-decoration:none;font-weight:600;font-size:12px;padding:8px 14px;border-radius:5px;display:inline-block;">🏛️ Portail Officiel</a>
+            </div>
+        </div>
+    </div>"""
+
+
 def render_daily_digest_html(
     items: List[Dict[str, Any]],
     digest_date: str,
     min_score: float = 70.0,
 ) -> str:
-    """Generates a detailed executive HTML Daily Digest email for 08:00 AM."""
+    """Generates a detailed executive HTML Daily Digest email for 08:00 AM (BDC + AO sections)."""
     app_base_url = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
-    cards_html = ""
+    bdc_items = [i for i in items if i.get("source_type", "bdc") != "ao"]
+    ao_items = [i for i in items if i.get("source_type") == "ao"]
 
-    for idx, item in enumerate(items, start=1):
-        portal_id = item.get("portal_id", "N/A")
-        ref = item.get("reference", "N/A")
-        title = item.get("title", "")
-        buyer = item.get("buyer_name", "Acheteur Inconnu")
-        location = item.get("execution_location") or "Maroc"
-        deadline = item.get("deadline_at", "N/A")
-        ai_score = float(item.get("ai_score", 0.0))
-        cascade_score = float(item.get("cascade_score", 0.0))
-        best_score = max(ai_score, cascade_score)
-        domain = item.get("ai_domain") or "IT / Logiciel / Data"
-        headroom = item.get("art91_headroom_mad")
-        headroom_str = f"{headroom:,.0f} MAD" if headroom is not None else "Non renseigné"
+    sections_html = ""
+    if bdc_items:
+        bdc_cards = "".join(_render_digest_card(idx, it, app_base_url) for idx, it in enumerate(bdc_items, start=1))
+        sections_html += f"""
+        <h2 style="font-size:15px;color:#0F172A;margin:0 0 12px 0;padding-bottom:6px;border-bottom:2px solid #CBD5E1;">
+            📑 Bons de Commande (BDC) — {len(bdc_items)} offre(s)
+        </h2>
+        {bdc_cards}"""
 
-        badge_bg = "#059669" if best_score >= 80.0 else "#D97706"
-        portal_url = f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{portal_id}"
-        fiche_url = f"{app_base_url}/#tender={portal_id}"
-
-        line_items = item.get("line_items") or []
-        li_rows = ""
-        for li in line_items[:10]:
-            li_rows += f"""
-            <tr style="border-bottom:1px solid #E5E7EB;">
-                <td style="padding:6px 8px;color:#374151;font-weight:600;">#{int(li.get('item_order', 0)):02d}</td>
-                <td style="padding:6px 8px;color:#111827;">{li.get('designation', '')}</td>
-                <td style="padding:6px 8px;text-align:right;color:#4B5563;white-space:nowrap;">{li.get('quantity', 1)} {li.get('unit', 'U')}</td>
-            </tr>"""
-        if len(line_items) > 10:
-            li_rows += f"""<tr><td colspan="3" style="padding:6px 8px;color:#6B7280;font-style:italic;">+ {len(line_items) - 10} autre(s) article(s) sur la Fiche 60s…</td></tr>"""
-
-        red_flags = item.get("red_flags") or []
-        flags_html = ""
-        if red_flags:
-            flags_li = "".join(f"<li>{f}</li>" for f in red_flags[:4])
-            flags_html = f"""
-            <div style="background:#FEF3C7;border-left:4px solid #F59E0B;padding:8px 12px;margin:10px 0;font-size:12px;color:#78350F;">
-                <strong>Vigilance :</strong>
-                <ul style="margin:4px 0 0 0;padding-left:18px;">{flags_li}</ul>
-            </div>"""
-
-        cards_html += f"""
-        <div style="border:1px solid #E2E8F0;border-radius:8px;margin-bottom:20px;overflow:hidden;background:#FFFFFF;">
-            <div style="background:#0F172A;color:#FFFFFF;padding:12px 16px;">
-                <div style="font-size:12px;color:#94A3B8;margin-bottom:4px;">
-                    #{idx} &bull; BDC #{portal_id} &bull; Réf: {ref} &bull; {domain}
-                    <span style="float:right;background:{badge_bg};color:#FFFFFF;padding:2px 8px;border-radius:4px;font-weight:700;">
-                        IA {ai_score:.0f}% | Cascade {cascade_score:.0f}%
-                    </span>
-                </div>
-                <div style="font-size:15px;font-weight:700;line-height:1.35;">{title}</div>
-            </div>
-            <div style="padding:14px 16px;font-size:13px;color:#1F2937;">
-                <table style="width:100%;border-collapse:collapse;margin-bottom:10px;">
-                    <tr><td style="padding:3px 0;color:#6B7280;width:140px;">🏛️ Acheteur :</td><td style="font-weight:600;">{buyer}</td></tr>
-                    <tr><td style="padding:3px 0;color:#6B7280;">📍 Lieu :</td><td>{location}</td></tr>
-                    <tr><td style="padding:3px 0;color:#6B7280;">⏳ Clôture :</td><td style="color:#DC2626;font-weight:700;">{deadline}</td></tr>
-                    <tr><td style="padding:3px 0;color:#6B7280;">💰 Marge Art. 91 :</td><td style="font-weight:600;color:#059669;">{headroom_str}</td></tr>
-                </table>
-                {flags_html}
-                <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;">
-                    <thead>
-                        <tr style="background:#F8FAFC;border-bottom:2px solid #E2E8F0;">
-                            <th style="padding:6px 8px;text-align:left;color:#64748B;">N°</th>
-                            <th style="padding:6px 8px;text-align:left;color:#64748B;">Désignation</th>
-                            <th style="padding:6px 8px;text-align:right;color:#64748B;">Qté</th>
-                        </tr>
-                    </thead>
-                    <tbody>{li_rows}</tbody>
-                </table>
-                <div style="margin-top:14px;text-align:left;">
-                    <a href="{fiche_url}" style="background:#059669;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:12px;padding:8px 14px;border-radius:5px;display:inline-block;margin-right:8px;">⚡ Ouvrir Fiche 60s</a>
-                    <a href="{portal_url}" target="_blank" style="background:#1E293B;color:#E2E8F0;text-decoration:none;font-weight:600;font-size:12px;padding:8px 14px;border-radius:5px;display:inline-block;">🏛️ Portail TGR</a>
-                </div>
-            </div>
-        </div>"""
+    if ao_items:
+        ao_cards = "".join(_render_digest_card(idx, it, app_base_url) for idx, it in enumerate(ao_items, start=1))
+        sections_html += f"""
+        <h2 style="font-size:15px;color:#0F172A;margin:18px 0 12px 0;padding-bottom:6px;border-bottom:2px solid #6366F1;">
+            🏛️ Appels d'Offres (AO) — {len(ao_items)} offre(s)
+        </h2>
+        {ao_cards}"""
 
     return f"""<!DOCTYPE html>
 <html>
@@ -563,7 +599,7 @@ def render_daily_digest_html(
             <h1 style="margin:6px 0 0 0;font-size:20px;">🎯 {len(items)} Nouvelle{'s' if len(items) > 1 else ''} Opportunité{'s' if len(items) > 1 else ''} Marchés Publics (≥ {min_score:.0f}%)</h1>
         </div>
         <div style="background:#F8FAFC;padding:20px;border-radius:0 0 8px 8px;border:1px solid #E2E8F0;border-top:none;">
-            {cards_html}
+            {sections_html}
             <p style="font-size:11px;color:#64748B;text-align:center;margin:12px 0 0 0;">
                 Digest automatique envoyé uniquement pour les nouvelles offres détectées depuis le dernier envoi.
             </p>

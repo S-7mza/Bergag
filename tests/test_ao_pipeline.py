@@ -1,0 +1,126 @@
+import pytest
+from src.ingestion.ao.spider import AoIngestionSpider, AO_PORTAL_ID_OFFSET
+from src.engine.ao_scorer import evaluate_ao_lots
+from src.alerts.email_dispatcher import render_daily_digest_html
+from src.scraper.client import PortalHttpClient
+
+
+SAMPLE_AO_LISTING_HTML = """
+<table class="table-results">
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td class="reference">AO-42/2026/MINT</td>
+      <td class="objet">
+        <a href="/index.php?page=entreprise.EntrepriseDetailConsultation&refConsultation=845123&orgAcronyme=g8h">
+          Refonte du portail web institutionnel et plateforme BI décisionnelle
+        </a>
+      </td>
+      <td class="organisme">Ministère de l'Intérieur</td>
+      <td class="date-limite">28/12/2026 10:00</td>
+    </tr>
+  </tbody>
+</table>
+"""
+
+SAMPLE_AO_DETAIL_HTML = """
+<div class="consultation-detail">
+  <p>Mode de passation : Appel d'Offres Ouvert (Mieux-disant — offre économiquement la plus avantageuse)</p>
+  <p>Estimation des coûts : 1 450 000,00 DH TTC</p>
+  <p>Caution provisoire : 22 000,00 DH</p>
+  <p>Visite des lieux obligatoire le 12/12/2026 à 10h00.</p>
+  <p>Attestations de référence similaires exigées.</p>
+  <a href="/index.php?page=entreprise.EntrepriseDownloadDce&refConsultation=845123">Télécharger le DCE</a>
+  <div class="lot-item">Lot n° 1 : Fourniture de mobilier de bureau - Estimation : 250 000 DH</div>
+  <div class="lot-item">Lot n° 2 : Développement portail web React FastAPI et Datawarehouse BI PowerBI - Estimation : 1 200 000 DH</div>
+</div>
+"""
+
+
+def test_ao_spider_listing_and_detail_parsing():
+    spider = AoIngestionSpider(PortalHttpClient())
+    cards = spider.parse_ao_listing(SAMPLE_AO_LISTING_HTML)
+    assert len(cards) == 1
+    card = cards[0]
+    assert card["portal_id"] == AO_PORTAL_ID_OFFSET + 845123
+    assert card["ref_consultation"] == 845123
+    assert card["org_acronyme"] == "g8h"
+    assert card["source_type"] == "ao"
+    assert card["reference"] == "AO-42/2026/MINT"
+
+    detail = spider.parse_ao_detail(SAMPLE_AO_DETAIL_HTML, ref_consultation=845123, org_acronyme="g8h", base_card=card)
+    assert detail["estimation_mad"] == 1450000.0
+    assert detail["caution_provisoire_mad"] == 22000.0
+    assert detail["attribution_mode"] == "Mieux-disant"
+    assert detail["visite_obligatoire"] is True
+    assert detail["visite_date"] == "12/12/2026"
+    assert detail["dce_url"].endswith("refConsultation=845123")
+    assert len(detail["lots"]) == 2
+
+
+def test_ao_lot_level_scoring():
+    tender_dict = {
+        "portal_id": AO_PORTAL_ID_OFFSET + 845123,
+        "title": "Equipement et solutions informatiques",
+        "buyer_name": "Ministère Test",
+        "main_category": "Services",
+        "prestation_type": "Prestations informatiques",
+        "line_items": [],
+    }
+    ao_detail = {
+        "estimation_mad": 1200000.0,
+        "caution_provisoire_mad": 18000.0,
+        "attribution_mode": "Mieux-disant",
+        "visite_obligatoire": False,
+        "references_requises": [],
+        "lots": [
+            {"lot_num": 1, "title": "Fourniture de chaises et tables de bureau"},
+            {"lot_num": 2, "title": "Développement portail web React FastAPI API REST PostgreSQL et BI"},
+        ],
+    }
+    res = evaluate_ao_lots(tender_dict, ao_detail)
+    assert res["best_lot_score"] >= 70.0
+    assert "portail web" in res["best_lot_title"].lower()
+    assert res["commercial_value_y"] >= 85.0
+
+
+def test_daily_digest_renders_separate_bdc_and_ao_sections():
+    items = [
+        {
+            "portal_id": 416955,
+            "source_type": "bdc",
+            "reference": "BC-10/2026",
+            "title": "Développement site web",
+            "buyer_name": "Institut X",
+            "deadline_at": "2026-12-05T10:00:00+00:00",
+            "ai_score": 80.0,
+            "cascade_score": 86.0,
+            "art91_headroom_mad": 200000.0,
+            "line_items": [{"item_order": 1, "designation": "Site web", "quantity": 1, "unit": "F"}],
+        },
+        {
+            "portal_id": AO_PORTAL_ID_OFFSET + 845123,
+            "source_type": "ao",
+            "reference": "AO-42/2026",
+            "title": "Plateforme BI & Portail Web",
+            "buyer_name": "Ministère Y",
+            "deadline_at": "2026-12-28T10:00:00+00:00",
+            "ai_score": 88.0,
+            "cascade_score": 82.0,
+            "portal_url": "https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDetailConsultation&refConsultation=845123",
+            "ao_detail": {
+                "ref_consultation": 845123,
+                "estimation_mad": 1450000.0,
+                "caution_provisoire_mad": 22000.0,
+                "attribution_mode": "Mieux-disant",
+                "lots": [{"lot_num": 1}, {"lot_num": 2}],
+            },
+            "line_items": [{"item_order": 2, "designation": "Plateforme BI", "quantity": 1, "unit": "Lot"}],
+        },
+    ]
+    html = render_daily_digest_html(items, digest_date="2026-11-29", min_score=70.0)
+    assert "Bons de Commande (BDC)" in html
+    assert "Appels d'Offres (AO)" in html
+    assert "1,450,000 MAD" in html
+    assert "Mieux-disant" in html
+    assert "refConsultation=845123" in html

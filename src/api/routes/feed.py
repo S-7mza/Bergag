@@ -13,7 +13,7 @@ from sqlalchemy import select, desc, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from src.database.session import get_db_session
-from src.models.tender import Tender, Buyer, LineItem
+from src.models.tender import Tender, Buyer, LineItem, AoDetail
 from src.models.profile import CompanyProfile, ProfileMatch, UserTenderAction
 from src.profiles.loader import load_profile, load_all_profiles, save_profile, delete_profile, DEFAULT_SECTOR_ICONS
 from src.profiles.schema import CompanyProfileSchema, CatalogItem, MacroFilters, NegativeConstraints, ScoringWeights
@@ -388,6 +388,7 @@ async def get_tender_feed(
     studio_filter: Optional[str] = Query("all", description="Filter by Antigravity Studio diagnosis: 'all', 'studied', 'pending', 'p1', 'p2', 'go', 'consider', 'nogo'"),
     exclude_closed: bool = Query(False, description="Whether to eliminate closed/expired offers"),
     sort_by: Optional[str] = Query("score_desc", description="Sort criteria (score_desc, score_asc, ai_score_desc, ai_score_asc, deadline_asc, deadline_desc, items_desc, items_asc, id_desc, id_asc)"),
+    source_type: str = Query("bdc", pattern="^(bdc|ao|all)$", description="Filter by tender type: 'bdc' (default), 'ao', or 'all'"),
     role: Optional[str] = Query("admin", description="Current user role for RBAC scoping"),
     limit: int = Query(2500, ge=1, le=5000),
     offset: int = Query(0, ge=0, description="Pagination offset into the sorted feed"),
@@ -423,6 +424,7 @@ async def get_tender_feed(
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     cache_key = (
         profile_name,
+        source_type,
         (search or "").strip().lower(),
         region or "all",
         category or "all",
@@ -444,6 +446,8 @@ async def get_tender_feed(
             .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
             .where(Tender.status == "active")
         )
+        if source_type != "all":
+            stmt = stmt.where(Tender.source_type == source_type)
 
         if search and search.strip():
             search_raw = search.strip()
@@ -584,6 +588,26 @@ async def get_tender_feed(
         res = await session.execute(stmt)
         tenders = res.scalars().all()
 
+        ao_ids = [t.portal_id for t in tenders if getattr(t, "source_type", "bdc") == "ao"]
+        ao_details_map: Dict[int, Dict[str, Any]] = {}
+        if ao_ids:
+            ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))
+            for aod in ao_res.scalars().all():
+                ao_details_map[int(aod.tender_id)] = {
+                    "ref_consultation": aod.ref_consultation,
+                    "org_acronyme": aod.org_acronyme,
+                    "procedure_type": aod.procedure_type,
+                    "attribution_mode": aod.attribution_mode,
+                    "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
+                    "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
+                    "lots": aod.lots or [],
+                    "visite_obligatoire": bool(aod.visite_obligatoire),
+                    "visite_date": aod.visite_date,
+                    "references_requises": aod.references_requises or [],
+                    "dce_url": aod.dce_url,
+                    "portal_detail_url": aod.portal_detail_url,
+                }
+
         # Preload alignment feedback for all sectors or specific profile
         if is_all_sectors:
             aligned_ids = set()
@@ -704,9 +728,17 @@ async def get_tender_feed(
                 xyz_eval = cascade_res.xyz_evaluation
                 ag_study_dict = cascade_res.antigravity_study
 
+            t_source = getattr(t, "source_type", "bdc") or "bdc"
+            ao_info = ao_details_map.get(t.portal_id)
+            p_url = (
+                ao_info["portal_detail_url"]
+                if (t_source == "ao" and ao_info and ao_info.get("portal_detail_url"))
+                else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
+            )
             scored_items.append(
                 TenderFeedItem(
                     portal_id=t.portal_id,
+                    source_type=t_source,
                     reference=t.reference,
                     title=t.title,
                     buyer_name=t.buyer.official_name if t.buyer else "Acheteur Inconnu",
@@ -718,11 +750,12 @@ async def get_tender_feed(
                     match_score=overall_score,
                     decision_verdict=decision_verdict,
                     line_item_count=len(t.line_items),
-                    portal_url=f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}",
+                    portal_url=p_url,
                     alignment_feedback=alignment_feedback,
                     ai_matching=ai_diag,
                     xyz_evaluation=xyz_eval,
                     antigravity_study=ag_study_dict,
+                    ao_detail=ao_info,
                 )
             )
 
@@ -1018,8 +1051,35 @@ async def get_tender_detail(
             incumbent_share_pct=market_ctx.get("incumbent_share_pct"),
         ).model_dump()
 
+    t_source = getattr(t, "source_type", "bdc") or "bdc"
+    ao_info_detail = None
+    if t_source == "ao":
+        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == t.portal_id))).scalar_one_or_none()
+        if ao_row:
+            ao_info_detail = {
+                "ref_consultation": ao_row.ref_consultation,
+                "org_acronyme": ao_row.org_acronyme,
+                "procedure_type": ao_row.procedure_type,
+                "attribution_mode": ao_row.attribution_mode,
+                "estimation_mad": float(ao_row.estimation_mad) if ao_row.estimation_mad is not None else None,
+                "caution_provisoire_mad": float(ao_row.caution_provisoire_mad) if ao_row.caution_provisoire_mad is not None else None,
+                "lots": ao_row.lots or [],
+                "visite_obligatoire": bool(ao_row.visite_obligatoire),
+                "visite_date": ao_row.visite_date,
+                "references_requises": ao_row.references_requises or [],
+                "dce_url": ao_row.dce_url,
+                "portal_detail_url": ao_row.portal_detail_url,
+            }
+
+    detail_portal_url = (
+        ao_info_detail["portal_detail_url"]
+        if (t_source == "ao" and ao_info_detail and ao_info_detail.get("portal_detail_url"))
+        else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
+    )
+
     return TenderDetailResponse(
         portal_id=t.portal_id,
+        source_type=t_source,
         reference=t.reference,
         title=t.title,
         buyer_name=t.buyer.official_name if t.buyer else "Acheteur Inconnu",
@@ -1041,6 +1101,7 @@ async def get_tender_detail(
         ai_matching=ai_diag,
         xyz_evaluation=xyz_out,
         antigravity_study=ag_study_out,
+        ao_detail=ao_info_detail,
         line_items=[
             LineItemSchema(
                 item_order=i.item_order,
@@ -1053,7 +1114,7 @@ async def get_tender_detail(
             )
             for i in t.line_items
         ],
-        portal_url=f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
+        portal_url=detail_portal_url
     )
 
 @router.get("/tenders/{portal_id}/pricing")

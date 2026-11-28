@@ -175,3 +175,34 @@ class EmailDispatchLog(Base):
         index=True,
     )
 
+
+class AoDetail(Base):
+    """Extended metadata for formal Appels d'Offres (source_type='ao'), isolated from BDC tables."""
+    __tablename__ = "ao_details"
+
+    tender_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("tenders.portal_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    ref_consultation: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    org_acronyme: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    procedure_type: Mapped[str] = mapped_column(String(32), default="AOO", nullable=False)
+    attribution_mode: Mapped[str] = mapped_column(String(32), default="Moins-disant", nullable=False)
+    estimation_mad: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
+    caution_provisoire_mad: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
+    lots: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    visite_obligatoire: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    visite_date: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    references_requises: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    dce_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    portal_detail_url: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    tender: Mapped["Tender"] = relationship("Tender")
+

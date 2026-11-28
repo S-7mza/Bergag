@@ -1232,7 +1232,7 @@ class IngestionBatchManager:
                 stmt = (
                     select(Tender)
                     .options(selectinload(Tender.buyer))
-                    .where(Tender.deadline_at > now, Tender.status == "active")
+                    .where(Tender.deadline_at > now, Tender.status == "active", Tender.source_type == "bdc")
                     .order_by(Tender.deadline_at.asc())
                 )
                 res = await session.execute(stmt)
@@ -2357,7 +2357,7 @@ class IngestionBatchManager:
                 async with async_session_factory() as sess:
                     stmt_active = (
                         select(Tender.portal_id)
-                        .where(Tender.deadline_at > now_utc, Tender.status == "active")
+                        .where(Tender.deadline_at > now_utc, Tender.status == "active", Tender.source_type == "bdc")
                     )
                     res_active = await sess.execute(stmt_active)
                     db_active_ids = set(res_active.scalars().all())

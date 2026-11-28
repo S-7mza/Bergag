@@ -14,6 +14,7 @@ class LineItemSchema(BaseModel):
 
 class TenderFeedItem(BaseModel):
     portal_id: int
+    source_type: str = "bdc"
     reference: str
     title: str
     buyer_name: str
@@ -30,9 +31,12 @@ class TenderFeedItem(BaseModel):
     ai_matching: Optional[AIMatchingDiagnosis] = None # Deep AI Matching Diagnosis
     xyz_evaluation: Optional[Dict[str, Any]] = None
     antigravity_study: Optional[Dict[str, Any]] = None
+    ao_detail: Optional[Dict[str, Any]] = None
+    ao_detail: Optional[Dict[str, Any]] = None
 
 class TenderDetailResponse(BaseModel):
     portal_id: int
+    source_type: str = "bdc"
     reference: str
     title: str
     buyer_name: str
@@ -56,6 +60,7 @@ class TenderDetailResponse(BaseModel):
     ai_matching: Optional[AIMatchingDiagnosis] = None # Deep AI Matching Diagnosis
     xyz_evaluation: Optional[Dict[str, Any]] = None
     antigravity_study: Optional[Dict[str, Any]] = None
+    ao_detail: Optional[Dict[str, Any]] = None
 
 class AlignmentFeedbackRequest(BaseModel):
     portal_id: int

@@ -324,3 +324,36 @@ async def trigger_daily_digest_now(
     result = await run_daily_digest_job()
     return {"success": True, **result}
 
+
+ao_router = APIRouter(prefix="/api/admin/ao", tags=["Admin Appels d'Offres"])
+
+
+@ao_router.get("/status")
+async def get_ao_status(
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """Returns count of active Appels d'Offres in PostgreSQL (isolated from BDC)."""
+    from datetime import datetime, timezone
+    from sqlalchemy import func, select
+    from src.database.session import async_session_factory
+    from src.models.tender import Tender
+
+    now = datetime.now(timezone.utc)
+    async with async_session_factory() as session:
+        total_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao"))).scalar() or 0
+        active_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "active", Tender.deadline_at > now))).scalar() or 0
+    return {"success": True, "total_ao": total_ao, "active_ao": active_ao}
+
+
+@ao_router.post("/sync")
+async def trigger_ao_sync(
+    max_pages: int = Query(2, ge=1, le=10),
+    user: User = Depends(require_role(["admin"])),
+):
+    """Triggers an isolated Appels d'Offres (AO) ingestion cycle."""
+    from src.ingestion.ao.pipeline import AoIngestionPipeline
+    res = await AoIngestionPipeline().run(max_pages=max_pages)
+    from src.api.routes.feed import invalidate_feed_cache
+    invalidate_feed_cache()
+    return {"success": True, **res}
+
