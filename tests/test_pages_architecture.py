@@ -33,12 +33,20 @@ def test_avis_detail_page_renders_with_og_tags():
     assert "/static/js/pages/avis_detail.js" in res.text
 
 
+def test_ao_detail_page_renders():
+    res = client.get("/ao/10001065517")
+    assert res.status_code == 200
+    assert "Appel d'Offres #10001065517" in res.text
+    assert "/static/js/pages/ao_detail.js" in res.text
+
+
 def test_all_static_assets_served():
     assets = [
         "/static/css/app.css",
         "/static/js/core/api.js",
         "/static/js/core/store.js",
         "/static/js/pages/avis_detail.js",
+        "/static/js/pages/ao_detail.js",
         "/static/js/pages/pipeline.js",
         "/static/js/pages/radar.js",
         "/static/js/pages/tuner.js",

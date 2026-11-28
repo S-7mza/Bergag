@@ -87,7 +87,7 @@
                         <span class="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-bold"
                               x-text="(item.match_score || 0) + '%'"></span>
                     </div>
-                    <a :href="'/avis/' + item.portal_id" class="block text-sm font-bold text-white hover:text-emerald-400 transition-colors line-clamp-2" x-text="item.title"></a>
+                    <a :href="(item.source_type === 'ao' ? '/ao/' : '/avis/') + item.portal_id" class="block text-sm font-bold text-white hover:text-emerald-400 transition-colors line-clamp-2" x-text="item.title"></a>
                     <div class="text-xs text-slate-400" x-text="item.buyer_name || 'Acheteur Public'"></div>
                 </div>
 
@@ -101,7 +101,7 @@
                         <option value="rejected">❌ Ignoré</option>
                     </select>
 
-                    <a :href="'/avis/' + item.portal_id"
+                    <a :href="(item.source_type === 'ao' ? '/ao/' : '/avis/') + item.portal_id"
                        class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition-colors">
                         Ouvrir Dossier &rarr;
                     </a>

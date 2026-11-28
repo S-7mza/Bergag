@@ -15,6 +15,16 @@ async def login_page(request: Request):
     return templates.TemplateResponse(request, "pages/login.html", {"active_nav": "login"})
 
 
+@router.get("/ao/{portal_id}", response_class=HTMLResponse)
+async def ao_detail_page(portal_id: int, request: Request):
+    """Dedicated full-page Appel d'Offres (AO) dossier."""
+    return templates.TemplateResponse(
+        request,
+        "pages/ao_detail.html",
+        {"active_nav": "feed", "portal_id": portal_id},
+    )
+
+
 @router.get("/pipeline", response_class=HTMLResponse)
 async def pipeline_page(request: Request):
     """Founder CRM Pipeline page."""

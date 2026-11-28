@@ -3873,6 +3873,27 @@
                                 <span class="font-bold text-xs text-emerald-400 mt-1 block font-mono" x-text="aoStatus?.last_run ? (aoStatus.last_run.ingested + ' AO · ' + (aoStatus.last_run.awards_ingested || 0) + ' awards') : 'En attente'"></span>
                             </div>
                         </div>
+
+                        <!-- Live AO Progress Bar (when running) -->
+                        <div x-show="aoStatus?.is_running && aoStatus?.current_run" x-cloak class="p-4 rounded-xl bg-cyan-950/30 border border-cyan-500/40 space-y-2.5">
+                            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div class="flex items-center gap-2">
+                                    <span class="w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>
+                                    <span class="font-bold text-cyan-200" x-text="aoStatus?.current_run?.phase_label || 'Synchronisation AO en cours...'"></span>
+                                </div>
+                                <div class="flex items-center gap-3 font-mono">
+                                    <span class="text-slate-300 text-[11px]" x-text="'Ingérés: ' + (aoStatus?.current_run?.ingested || 0) + ' · Awards: ' + (aoStatus?.current_run?.awards_ingested || 0)"></span>
+                                    <span class="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-black" x-text="(aoStatus?.current_run?.progress_pct ?? 0).toFixed(1) + '%'"></span>
+                                </div>
+                            </div>
+                            <div class="w-full h-2 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+                                <div class="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all duration-300" :style="'width: ' + Math.min(100, aoStatus?.current_run?.progress_pct || 0) + '%'"></div>
+                            </div>
+                            <div class="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
+                                <span class="truncate" x-text="'▶ ' + (aoStatus?.current_run?.current_item || 'Initialisation...')"></span>
+                                <span class="shrink-0 text-slate-400" x-show="aoStatus?.current_run?.total > 0" x-text="(aoStatus?.current_run?.processed || 0) + ' / ' + (aoStatus?.current_run?.total || 0)"></span>
+                            </div>
+                        </div>
                     </div>
 
                 </div>
@@ -6871,6 +6892,27 @@
                             </div>
                         </div>
 
+                        <!-- Live AO Sync Progress Banner -->
+                        <div x-show="aoStatus?.is_running && aoStatus?.current_run" x-cloak class="p-4 rounded-xl bg-cyan-950/35 border border-cyan-500/40 space-y-2.5 shadow-inner">
+                            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div class="flex items-center gap-2">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-ping"></span>
+                                    <span class="font-bold text-white" x-text="aoStatus?.current_run?.phase_label || 'Synchronisation AO en cours...'"></span>
+                                </div>
+                                <div class="flex items-center gap-3 font-mono">
+                                    <span class="text-slate-300 text-[11px]" x-text="'AO: ' + (aoStatus?.current_run?.ingested || 0) + ' · Awards: ' + (aoStatus?.current_run?.awards_ingested || 0) + ' · Err: ' + (aoStatus?.current_run?.errors || 0)"></span>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-black text-xs" x-text="(aoStatus?.current_run?.progress_pct ?? 0).toFixed(1) + '%'"></span>
+                                </div>
+                            </div>
+                            <div class="w-full h-2.5 rounded-full bg-slate-950 overflow-hidden border border-slate-800">
+                                <div class="h-full bg-gradient-to-r from-cyan-500 via-teal-400 to-emerald-400 transition-all duration-300" :style="'width: ' + Math.min(100, aoStatus?.current_run?.progress_pct || 0) + '%'"></div>
+                            </div>
+                            <div class="flex items-center justify-between gap-3 text-[11px] font-mono">
+                                <span class="text-cyan-200 truncate" x-text="'▶ En cours : ' + (aoStatus?.current_run?.current_item || 'Connexion au portail...')"></span>
+                                <span class="shrink-0 text-slate-400" x-show="aoStatus?.current_run?.total > 0" x-text="(aoStatus?.current_run?.processed || 0) + ' / ' + (aoStatus?.current_run?.total || 0)"></span>
+                            </div>
+                        </div>
+
                         <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
                             <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
                                 <div class="text-[10px] font-mono uppercase text-slate-500">AO Actifs en Base</div>
@@ -7171,7 +7213,9 @@
 
                         <div class="flex flex-wrap items-center gap-2 mb-2">
 
-                            <span class="text-xs uppercase tracking-wider text-emerald-400 font-mono font-bold" x-text="(activeTender?.portal_id ? 'BDC #' + activeTender.portal_id : 'ARCHIVE TGR') + ' • Réf: ' + (activeTender?.reference || 'N/A')"></span>
+                            <span class="text-xs uppercase tracking-wider font-mono font-bold"
+                                  :class="activeTender?.source_type === 'ao' ? 'text-cyan-400' : 'text-emerald-400'"
+                                  x-text="(activeTender?.portal_id ? ((activeTender?.source_type === 'ao' ? 'AO #' : 'BDC #') + activeTender.portal_id) : 'ARCHIVE TGR') + ' • Réf: ' + (activeTender?.reference || 'N/A')"></span>
 
                             <span class="text-xs text-slate-500">&bull;</span>
 
@@ -7214,23 +7258,50 @@
                                     <span class="font-mono font-semibold text-indigo-300" x-text="activeTender?.devis_count + ' devis reçus'"></span>
                                 </div>
                             </div>
-                            <div x-show="activeTender?.source_type === 'ao' && activeTender?.ao_detail" x-cloak class="mt-3 p-3 rounded-xl bg-indigo-950/40 border border-indigo-500/30 flex flex-wrap items-center gap-4 text-xs">
-                                <div>
-                                    <span class="text-[10px] font-mono uppercase text-slate-400 block">Procédure &amp; Mode</span>
-                                    <span class="font-bold text-indigo-300" x-text="(activeTender?.ao_detail?.procedure_type || 'AOO') + ' · ' + (activeTender?.ao_detail?.attribution_mode || 'Moins-disant')"></span>
+                            <div x-show="activeTender?.source_type === 'ao' && activeTender?.ao_detail" x-cloak class="mt-3 p-4 rounded-xl bg-cyan-950/25 border border-cyan-500/30 space-y-3 text-xs">
+                                <div class="flex flex-wrap items-center gap-5">
+                                    <div>
+                                        <span class="text-[10px] font-mono uppercase text-slate-400 block">Procédure &amp; Mode</span>
+                                        <span class="font-bold text-cyan-300" x-text="(activeTender?.ao_detail?.procedure_type || 'AOO') + ' · ' + (activeTender?.ao_detail?.attribution_mode || 'Moins-disant')"></span>
+                                    </div>
+                                    <div>
+                                        <span class="text-[10px] font-mono uppercase text-slate-400 block">Estimation</span>
+                                        <span class="font-mono font-bold text-emerald-400" x-text="activeTender?.ao_detail?.estimation_mad ? (Math.round(activeTender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH') : 'Non publiée'"></span>
+                                    </div>
+                                    <div>
+                                        <span class="text-[10px] font-mono uppercase text-slate-400 block">Caution Provisoire</span>
+                                        <span class="font-mono font-semibold text-amber-300" x-text="activeTender?.ao_detail?.caution_provisoire_mad ? (Math.round(activeTender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH') : 'Non précisée'"></span>
+                                    </div>
+                                    <div>
+                                        <span class="text-[10px] font-mono uppercase text-slate-400 block">Lots / Visite</span>
+                                        <span class="font-semibold text-white" x-text="(activeTender?.ao_detail?.lots?.length || 1) + ' lot(s)' + (activeTender?.ao_detail?.visite_obligatoire ? (' · ⚠️ Visite obligatoire' + (activeTender?.ao_detail?.visite_date ? ' (' + activeTender.ao_detail.visite_date + ')' : '')) : '')"></span>
+                                    </div>
                                 </div>
-                                <div>
-                                    <span class="text-[10px] font-mono uppercase text-slate-400 block">Estimation</span>
-                                    <span class="font-mono font-bold text-emerald-400" x-text="activeTender?.ao_detail?.estimation_mad ? (Math.round(activeTender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH') : 'Non publiée'"></span>
-                                </div>
-                                <div>
-                                    <span class="text-[10px] font-mono uppercase text-slate-400 block">Caution Provisoire</span>
-                                    <span class="font-mono font-semibold text-amber-300" x-text="activeTender?.ao_detail?.caution_provisoire_mad ? (Math.round(activeTender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH') : 'Non précisée'"></span>
-                                </div>
-                                <div>
-                                    <span class="text-[10px] font-mono uppercase text-slate-400 block">Lots / Visite</span>
-                                    <span class="font-semibold text-white" x-text="(activeTender?.ao_detail?.lots?.length || 1) + ' lot(s)' + (activeTender?.ao_detail?.visite_obligatoire ? ' · ⚠️ Visite obligatoire' : '')"></span>
-                                </div>
+
+                                <template x-if="activeTender?.ao_detail?.lots && activeTender.ao_detail.lots.length > 0">
+                                    <div class="pt-2 border-t border-cyan-500/20">
+                                        <div class="text-[10px] font-mono uppercase text-cyan-300 mb-1.5">Détail des Lots (<span x-text="activeTender.ao_detail.lots.length"></span>)</div>
+                                        <div class="space-y-1 max-h-32 overflow-y-auto">
+                                            <template x-for="(lot, lidx) in activeTender.ao_detail.lots" :key="lidx">
+                                                <div class="flex items-center justify-between gap-3 bg-slate-950/60 px-2.5 py-1.5 rounded-lg border border-slate-800/80 text-[11px]">
+                                                    <span class="text-slate-200 truncate" x-text="'Lot ' + (lot.lot_num || (lidx + 1)) + ' — ' + (lot.title || 'Sans intitulé')"></span>
+                                                    <span class="font-mono text-emerald-400 shrink-0" x-text="lot.estimation_mad ? (Math.round(lot.estimation_mad).toLocaleString('fr-FR') + ' DH') : ''"></span>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
+
+                                <template x-if="activeTender?.ao_detail?.references_requises && activeTender.ao_detail.references_requises.length > 0">
+                                    <div class="pt-2 border-t border-cyan-500/20">
+                                        <div class="text-[10px] font-mono uppercase text-amber-300 mb-1">Qualifications &amp; Références Requises</div>
+                                        <div class="flex flex-wrap gap-1.5">
+                                            <template x-for="(refReq, ridx) in activeTender.ao_detail.references_requises" :key="ridx">
+                                                <span class="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[10px]" x-text="refReq"></span>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
                             </div>
                         </div>
 
@@ -8085,7 +8156,18 @@
 
 
                     <div class="flex items-center gap-2 ml-auto">
-                        <template x-if="activeTender?.attachment_available && activeTender?.portal_id">
+                        <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
+                           :href="(activeTender?.source_type === 'ao' ? '/ao/' : '/avis/') + activeTender?.portal_id"
+                           class="px-3 py-2 bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
+                            <span>📄</span> <span x-text="activeTender?.source_type === 'ao' ? 'Fiche AO complète' : 'Pleine page'"></span> <span>↗</span>
+                        </a>
+                        <template x-if="activeTender?.source_type === 'ao' && activeTender?.ao_detail?.dce_url">
+                            <a :href="activeTender.ao_detail.dce_url" target="_blank" rel="noopener noreferrer"
+                               class="px-3.5 py-2 bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-200 hover:text-white border border-cyan-500/40 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
+                                <span>📥</span> <span>Dossier DCE</span> <span class="text-[10px]">↗</span>
+                            </a>
+                        </template>
+                        <template x-if="activeTender?.source_type !== 'ao' && activeTender?.attachment_available && activeTender?.portal_id">
                             <a :href="'/api/tenders/' + activeTender?.portal_id + '/attachment/download'" download
                                title="Télécharger directement l'archive complète des pièces jointes (.ZIP)"
                                class="px-3.5 py-2 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 hover:text-white border border-indigo-500/40 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
@@ -8099,7 +8181,7 @@
 
                            class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
 
-                            <span>🏛️</span> <span>Dépôt sur Portail TGR</span> <span class="text-[10px] text-slate-400">↗</span>
+                            <span>🏛️</span> <span x-text="activeTender?.source_type === 'ao' ? 'Voir sur Marchés Publics' : 'Dépôt sur Portail TGR'"></span> <span class="text-[10px] text-slate-400">↗</span>
 
                         </a>
                         <button x-show="activeTender?.is_closed_award || !activeTender?.portal_url"
@@ -10654,7 +10736,7 @@
                         if (res.ok) {
                             this.aoStatus = await res.json();
                             if (this.aoStatus?.is_running) {
-                                setTimeout(() => this.fetchAoStatus(), 3000);
+                                setTimeout(() => this.fetchAoStatus(), 1500);
                             }
                         }
                     } catch (e) {

@@ -67,10 +67,60 @@ class AoIngestionPipeline:
             "include_awards": include_awards,
             "triggered_by": triggered_by,
             "status": "in_progress",
+            "phase": "listing_ao",
+            "phase_label": "Scan des pages AO ouvertes",
+            "progress_pct": 1.0,
+            "current_page": 0,
+            "total_pages": max_pages,
+            "processed": 0,
+            "total": 0,
+            "current_item": "Connexion au portail Atexo PRADO...",
             "ingested": 0,
             "awards_ingested": 0,
             "errors": 0,
         }
+
+        def _on_spider_progress(info: Dict[str, Any]) -> None:
+            if not self.current_run:
+                return
+            stage = info.get("stage")
+            if stage == "listing_ao":
+                pg = max(1, int(info.get("page") or 1))
+                tot_pg = max(1, int(info.get("total_pages") or max_pages))
+                self.current_run.update({
+                    "phase": "listing_ao",
+                    "phase_label": f"Collecte pages AO ({pg}/{tot_pg})",
+                    "current_page": pg,
+                    "total_pages": tot_pg,
+                    "processed": int(info.get("cards_found") or 0),
+                    "total": tot_pg * 50,
+                    "current_item": info.get("current_item") or "",
+                    "progress_pct": round(min(25.0, (pg / tot_pg) * 25.0), 1),
+                })
+            elif stage == "enrich_details":
+                proc = int(info.get("processed") or 0)
+                tot = max(1, int(info.get("total") or 1))
+                self.current_run.update({
+                    "phase": "enrich_details",
+                    "phase_label": f"Extraction détails & lots ({proc}/{tot})",
+                    "processed": proc,
+                    "total": tot,
+                    "current_item": info.get("current_item") or "",
+                    "progress_pct": round(25.0 + (proc / tot) * 35.0, 1),
+                })
+            elif stage == "listing_awards":
+                pg = max(1, int(info.get("page") or 1))
+                tot_pg = max(1, int(info.get("total_pages") or max_pages))
+                self.current_run.update({
+                    "phase": "listing_awards",
+                    "phase_label": f"Collecte Awards 2026 ({pg}/{tot_pg})",
+                    "current_page": pg,
+                    "total_pages": tot_pg,
+                    "processed": int(info.get("cards_found") or 0),
+                    "total": tot_pg * 50,
+                    "current_item": info.get("current_item") or "",
+                    "progress_pct": round(80.0 + (pg / tot_pg) * 10.0, 1),
+                })
 
         client = PortalHttpClient()
         ingested = 0
@@ -79,10 +129,12 @@ class AoIngestionPipeline:
         err_msg = None
         try:
             spider = AoIngestionSpider(client)
-            ao_cards = await spider.fetch_active_ao(max_pages=max_pages)
+            ao_cards = await spider.fetch_active_ao(max_pages=max_pages, progress_cb=_on_spider_progress)
+            total_ao_cards = len(ao_cards)
+            upsert_end_pct = 80.0 if include_awards else 95.0
             async with async_session_factory() as session:
                 svc = AoIngestionService(session)
-                for card in ao_cards:
+                for idx, card in enumerate(ao_cards, start=1):
                     try:
                         await svc.upsert_ao(card)
                         await session.commit()
@@ -91,12 +143,24 @@ class AoIngestionPipeline:
                         await session.rollback()
                         errors += 1
                         logger.warning(f"AO upsert failed for #{card.get('portal_id')}: {e}")
+                    if self.current_run:
+                        self.current_run.update({
+                            "phase": "upsert_ao",
+                            "phase_label": f"Enregistrement AO en base ({idx}/{max(1, total_ao_cards)})",
+                            "processed": idx,
+                            "total": total_ao_cards,
+                            "current_item": f"{card.get('reference', '')} — {str(card.get('title', ''))[:70]}",
+                            "ingested": ingested,
+                            "errors": errors,
+                            "progress_pct": round(60.0 + (idx / max(1, total_ao_cards)) * (upsert_end_pct - 60.0), 1),
+                        })
 
             if include_awards:
-                aw_cards = await spider.fetch_ao_awards(max_pages=max_pages, year=year)
+                aw_cards = await spider.fetch_ao_awards(max_pages=max_pages, year=year, progress_cb=_on_spider_progress)
+                total_aw_cards = len(aw_cards)
                 async with async_session_factory() as aw_session:
                     aw_svc = AoIngestionService(aw_session)
-                    for aw_card in aw_cards:
+                    for idx_aw, aw_card in enumerate(aw_cards, start=1):
                         try:
                             await aw_svc.upsert_ao_award(aw_card)
                             await aw_session.commit()
@@ -105,8 +169,25 @@ class AoIngestionPipeline:
                             await aw_session.rollback()
                             errors += 1
                             logger.warning(f"AO award upsert failed for #{aw_card.get('portal_id')}: {e_aw}")
+                        if self.current_run:
+                            self.current_run.update({
+                                "phase": "upsert_awards",
+                                "phase_label": f"Enregistrement Awards 2026 ({idx_aw}/{max(1, total_aw_cards)})",
+                                "processed": idx_aw,
+                                "total": total_aw_cards,
+                                "current_item": f"{aw_card.get('reference', '')} — {str(aw_card.get('title', ''))[:70]}",
+                                "awards_ingested": awards_ingested,
+                                "errors": errors,
+                                "progress_pct": round(90.0 + (idx_aw / max(1, total_aw_cards)) * 5.0, 1),
+                            })
 
             if ingested > 0:
+                if self.current_run:
+                    self.current_run.update({
+                        "phase": "ai_scoring",
+                        "phase_label": "Scoring IA des AO ingérés",
+                        "progress_pct": 97.0,
+                    })
                 try:
                     from src.engine.ai_matching_agent import ai_matching_agent
                     async with async_session_factory() as score_sess:

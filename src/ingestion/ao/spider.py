@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
 
 from bs4 import BeautifulSoup
@@ -325,7 +325,13 @@ class AoIngestionSpider:
             data[sel["name"]] = opt.get("value", "") if opt else ""
         return data
 
-    async def _fetch_prado_pages(self, search_url: str, max_pages: int = 5, page_size: int = 50) -> List[Dict[str, Any]]:
+    async def _fetch_prado_pages(
+        self,
+        search_url: str,
+        max_pages: int = 5,
+        page_size: int = 50,
+        progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> List[Dict[str, Any]]:
         all_cards: List[Dict[str, Any]] = []
         seen_ids = set()
         try:
@@ -359,6 +365,17 @@ class AoIngestionSpider:
                     seen_ids.add(c["ref_consultation"])
                     all_cards.append(c)
                     new_on_page += 1
+            if progress_cb:
+                try:
+                    last_c = cards[-1]
+                    progress_cb({
+                        "page": page,
+                        "total_pages": max_pages,
+                        "cards_found": len(all_cards),
+                        "current_item": f"{last_c.get('reference', '')} — {str(last_c.get('title', ''))[:70]}",
+                    })
+                except Exception:
+                    pass
             if new_on_page == 0 or page >= max_pages:
                 break
 
@@ -379,19 +396,35 @@ class AoIngestionSpider:
 
         return all_cards
 
-    async def fetch_active_ao(self, max_pages: int = 5) -> List[Dict[str, Any]]:
+    async def fetch_active_ao(
+        self,
+        max_pages: int = 5,
+        progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> List[Dict[str, Any]]:
         """Fetches active AO cards (50/page via PRADO) and enriches them with detail page metadata."""
-        all_cards = await self._fetch_prado_pages(self.search_url, max_pages=max_pages, page_size=50)
+        all_cards = await self._fetch_prado_pages(
+            self.search_url,
+            max_pages=max_pages,
+            page_size=50,
+            progress_cb=(
+                (lambda info: progress_cb({"stage": "listing_ao", **info}))
+                if progress_cb
+                else None
+            ),
+        )
         if not all_cards:
             return []
 
         sem = asyncio.Semaphore(2)
+        enriched_count = 0
+        total_cards = len(all_cards)
 
         async def _enrich(card: Dict[str, Any]) -> Dict[str, Any]:
+            nonlocal enriched_count
             async with sem:
                 try:
                     detail_html = await self.client.get(card["portal_detail_url"])
-                    return self.parse_ao_detail(
+                    res = self.parse_ao_detail(
                         detail_html,
                         ref_consultation=card["ref_consultation"],
                         org_acronyme=card.get("org_acronyme", ""),
@@ -399,14 +432,40 @@ class AoIngestionSpider:
                     )
                 except Exception as e:
                     logger.debug(f"AO detail fetch failed for #{card['ref_consultation']}: {e}")
-                    return card
+                    res = card
+                enriched_count += 1
+                if progress_cb:
+                    try:
+                        progress_cb({
+                            "stage": "enrich_details",
+                            "processed": enriched_count,
+                            "total": total_cards,
+                            "current_item": f"{res.get('reference', '')} — {str(res.get('title', ''))[:70]}",
+                        })
+                    except Exception:
+                        pass
+                return res
 
         return list(await asyncio.gather(*[_enrich(c) for c in all_cards]))
 
-    async def fetch_ao_awards(self, max_pages: int = 5, year: int = 2026) -> List[Dict[str, Any]]:
+    async def fetch_ao_awards(
+        self,
+        max_pages: int = 5,
+        year: int = 2026,
+        progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> List[Dict[str, Any]]:
         """Fetches AO definitive awards (AvisAttribution, 50/page via PRADO) filtered to `year`."""
         awards_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&AvisAttribution"
-        cards = await self._fetch_prado_pages(awards_url, max_pages=max_pages, page_size=50)
+        cards = await self._fetch_prado_pages(
+            awards_url,
+            max_pages=max_pages,
+            page_size=50,
+            progress_cb=(
+                (lambda info: progress_cb({"stage": "listing_awards", **info}))
+                if progress_cb
+                else None
+            ),
+        )
         year_str = str(year)
         filtered = []
         for c in cards:
