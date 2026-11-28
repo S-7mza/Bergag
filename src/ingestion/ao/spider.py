@@ -15,6 +15,33 @@ logger = logging.getLogger(__name__)
 AO_PORTAL_ID_OFFSET = 10_000_000_000
 
 
+_FRENCH_MONTHS = {
+    "jan": 1, "janv": 1, "fév": 2, "fev": 2, "févr": 2, "fevr": 2,
+    "mar": 3, "mars": 3, "avr": 4, "avril": 4, "mai": 5, "juin": 6,
+    "juil": 7, "juill": 7, "aoû": 8, "aou": 8, "août": 8, "aout": 8,
+    "sep": 9, "sept": 9, "oct": 10, "nov": 11, "déc": 12, "dec": 12,
+}
+
+
+def _parse_ao_deadline(raw: Optional[str]) -> Optional[datetime]:
+    if not raw:
+        return None
+    m = re.search(r"(\d{1,2})\s+([A-Za-zÀ-ÿ]+)\s+(\d{4})(?:\s+(\d{1,2})[:h](\d{2}))?", raw.strip())
+    if m:
+        day = int(m.group(1))
+        mon_key = m.group(2).lower().rstrip(".")
+        year = int(m.group(3))
+        hour = int(m.group(4)) if m.group(4) else 10
+        minute = int(m.group(5)) if m.group(5) else 0
+        month = _FRENCH_MONTHS.get(mon_key) or _FRENCH_MONTHS.get(mon_key[:3])
+        if month:
+            try:
+                return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+            except ValueError:
+                pass
+    return parse_date(raw)
+
+
 def _parse_mad_amount(text: str) -> Optional[float]:
     if not text:
         return None
@@ -40,8 +67,96 @@ class AoIngestionSpider:
 
     def parse_ao_listing(self, html: str) -> List[Dict[str, Any]]:
         soup = BeautifulSoup(html, "html.parser")
-        rows = soup.select(".table-results tbody tr, .search-results-item, tr[id*='ligne']")
         results: List[Dict[str, Any]] = []
+
+        # 1. Primary Atexo card layout (.generalBox)
+        boxes = soup.select(".generalBox")
+        if boxes:
+            seen_refs = set()
+            for idx, box in enumerate(boxes, start=1):
+                link_el = box.select_one("a[href*='EntrepriseDetailsConsultation'], a[href*='EntrepriseDetailConsultation']")
+                href = link_el.get("href", "") if link_el else ""
+                if not href:
+                    continue
+
+                parsed = urlparse(href)
+                qs = parse_qs(parsed.query)
+                raw_id = (qs.get("refConsultation") or qs.get("idLigne") or qs.get("consultationId") or [None])[0]
+                if not raw_id or not str(raw_id).isdigit():
+                    continue
+                ref_consultation = int(raw_id)
+                if ref_consultation in seen_refs:
+                    continue
+                seen_refs.add(ref_consultation)
+                org_acronyme = (qs.get("orgAcronyme") or [""])[0]
+
+                ref_el = box.select_one(".status.p-card")
+                ref_raw = clean_text(ref_el.get_text(" ", strip=True)) if ref_el else f"AO-{ref_consultation}"
+                ref = re.sub(r"^r[ée]f[ée]rence\s*:\s*", "", ref_raw, flags=re.IGNORECASE).split("...")[0].strip()
+
+                obj_el = box.select_one(".p-objet")
+                title_raw = clean_text(obj_el.get_text(" ", strip=True)) if obj_el else ""
+                title = re.sub(r"^objet\s*:\s*", "", title_raw, flags=re.IGNORECASE).strip() or f"Appel d'Offres #{ref_consultation}"
+
+                buyer_el = box.select_one(".a-card")
+                buyer_raw = clean_text(buyer_el.get_text(" ", strip=True)) if buyer_el else "Organisme Public"
+                buyer_name = re.sub(r"^acheteur\s+public\s*:\s*", "", buyer_raw, flags=re.IGNORECASE).strip()
+
+                proc_el = box.select_one(".verticalText, .rightColumn")
+                proc_txt = clean_text(proc_el.get_text(" ", strip=True)).upper() if proc_el else "AOO"
+                proc_type = "AOR" if "AOR" in proc_txt or "RESTREINT" in proc_txt else "AOO"
+
+                est_el = box.select_one(".num.p-card:not(.caution-provisoire) .estim-mad")
+                caut_el = box.select_one(".caution-provisoire .estim-mad")
+                estimation_mad = _parse_mad_amount(est_el.get_text()) if est_el else None
+                caution_mad = _parse_mad_amount(caut_el.get_text()) if caut_el else None
+
+                lim_els = box.select(".leftColumn .limita.p-card")
+                deadline_raw = clean_text(lim_els[1].get_text(" ", strip=True)) if len(lim_els) >= 2 else None
+                loc_el = box.select_one(".leftColumn .info-bulle")
+                exec_loc = clean_text(loc_el.get_text(" ", strip=True)) if loc_el else "Maroc"
+
+                portal_id = AO_PORTAL_ID_OFFSET + ref_consultation
+                detail_url = (
+                    f"https://www.marchespublics.gov.ma{href}"
+                    if href.startswith("/")
+                    else (
+                        href
+                        if href.startswith("http")
+                        else f"https://www.marchespublics.gov.ma/?page=entreprise.EntrepriseDetailsConsultation&refConsultation={ref_consultation}&orgAcronyme={org_acronyme}"
+                    )
+                )
+
+                low_title = title.lower()
+                if any(w in low_title for w in ("travaux", "construction", "aménagement", "voirie", "route")):
+                    cat = "Travaux"
+                elif any(w in low_title for w in ("étude", "etude", "développement", "maintenance", "prestation", "logiciel", "portail", "assistance")):
+                    cat = "Services"
+                else:
+                    cat = "Fournitures"
+
+                results.append({
+                    "portal_id": portal_id,
+                    "ref_consultation": ref_consultation,
+                    "org_acronyme": org_acronyme,
+                    "source_type": "ao",
+                    "reference": ref[:64],
+                    "title": title,
+                    "buyer_name": buyer_name,
+                    "execution_location": exec_loc[:255] if exec_loc else "Maroc",
+                    "main_category": cat,
+                    "procedure_type": proc_type,
+                    "estimation_mad": estimation_mad,
+                    "caution_provisoire_mad": caution_mad,
+                    "deadline_at": _parse_ao_deadline(deadline_raw),
+                    "published_at": datetime.now(timezone.utc),
+                    "portal_detail_url": detail_url,
+                    "status": "active",
+                })
+            return results
+
+        # 2. Fallback table layout (.table-results tbody tr)
+        rows = soup.select(".table-results tbody tr, .search-results-item, tr[id*='ligne']")
 
         for idx, row in enumerate(rows, start=1):
             ref_el = row.select_one(".reference, td:nth-child(2)")
@@ -129,11 +244,17 @@ class AoIngestionSpider:
         data.setdefault("org_acronyme", org_acronyme)
         data.setdefault("source_type", "ao")
 
-        # Estimation & Caution provisoire
+        # Estimation & Caution provisoire (preserve listing card values if detail omits them)
         est_match = re.search(r"estimation[^:\d]{0,30}[:\s]+([\d\s.,]+)\s*(?:dh|mad)", low)
         caution_match = re.search(r"caution\s+provisoire[^:\d]{0,30}[:\s]+([\d\s.,]+)\s*(?:dh|mad)", low)
-        data["estimation_mad"] = _parse_mad_amount(est_match.group(1)) if est_match else None
-        data["caution_provisoire_mad"] = _parse_mad_amount(caution_match.group(1)) if caution_match else None
+        if est_match:
+            data["estimation_mad"] = _parse_mad_amount(est_match.group(1))
+        else:
+            data.setdefault("estimation_mad", None)
+        if caution_match:
+            data["caution_provisoire_mad"] = _parse_mad_amount(caution_match.group(1))
+        else:
+            data.setdefault("caution_provisoire_mad", None)
 
         # Attribution mode
         if "mieux-disant" in low or "mieux disant" in low or "offre économiquement la plus avantageuse" in low:
