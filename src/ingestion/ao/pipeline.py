@@ -49,23 +49,32 @@ class AoIngestionPipeline:
             "history": self.history[:15],
         }
 
-    async def run(self, max_pages: int = 2, triggered_by: str = "System") -> Dict[str, Any]:
+    async def run(
+        self,
+        max_pages: int = 5,
+        include_awards: bool = True,
+        year: int = 2026,
+        triggered_by: str = "System",
+    ) -> Dict[str, Any]:
         if self.is_running:
-            return {"status": "already_running", "ingested": 0, "errors": 0}
+            return {"status": "already_running", "ingested": 0, "awards_ingested": 0, "errors": 0}
 
         self.is_running = True
         started_at = datetime.now(timezone.utc).isoformat()
         self.current_run = {
             "started_at": started_at,
             "max_pages": max_pages,
+            "include_awards": include_awards,
             "triggered_by": triggered_by,
             "status": "in_progress",
             "ingested": 0,
+            "awards_ingested": 0,
             "errors": 0,
         }
 
         client = PortalHttpClient()
         ingested = 0
+        awards_ingested = 0
         errors = 0
         err_msg = None
         try:
@@ -82,6 +91,20 @@ class AoIngestionPipeline:
                         await session.rollback()
                         errors += 1
                         logger.warning(f"AO upsert failed for #{card.get('portal_id')}: {e}")
+
+            if include_awards:
+                aw_cards = await spider.fetch_ao_awards(max_pages=max_pages, year=year)
+                async with async_session_factory() as aw_session:
+                    aw_svc = AoIngestionService(aw_session)
+                    for aw_card in aw_cards:
+                        try:
+                            await aw_svc.upsert_ao_award(aw_card)
+                            await aw_session.commit()
+                            awards_ingested += 1
+                        except Exception as e_aw:
+                            await aw_session.rollback()
+                            errors += 1
+                            logger.warning(f"AO award upsert failed for #{aw_card.get('portal_id')}: {e_aw}")
 
             if ingested > 0:
                 try:
@@ -112,9 +135,11 @@ class AoIngestionPipeline:
             "started_at": started_at,
             "finished_at": datetime.now(timezone.utc).isoformat(),
             "max_pages": max_pages,
+            "include_awards": include_awards,
             "triggered_by": triggered_by,
             "status": "failed" if err_msg else "completed",
             "ingested": ingested,
+            "awards_ingested": awards_ingested,
             "errors": errors,
             "error_message": err_msg,
         }
@@ -122,7 +147,7 @@ class AoIngestionPipeline:
         self.history.insert(0, run_summary)
         self._persist_history()
 
-        logger.info(f"[AoIngestionPipeline] Completed: ingested={ingested}, errors={errors}")
+        logger.info(f"[AoIngestionPipeline] Completed: ingested={ingested}, awards={awards_ingested}, errors={errors}")
         return run_summary
 
 

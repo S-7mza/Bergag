@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ingestion.utils import slugify
-from src.models.tender import AoDetail, Buyer, LineItem, Tender
+from src.models.tender import AoDetail, Award, Buyer, LineItem, Tender
 
 logger = logging.getLogger(__name__)
 
@@ -130,4 +130,29 @@ class AoIngestionService:
                 ao_det.dce_url = ao_data["dce_url"]
 
         await self.session.flush()
+        return tender
+
+    async def upsert_ao_award(self, ao_data: Dict[str, Any]) -> Tender:
+        """Stores an awarded Appel d'Offres (status='awarded') and records an Award row."""
+        ao_data = {**ao_data, "status": "awarded"}
+        tender = await self.upsert_ao(ao_data)
+        portal_id = int(tender.portal_id)
+
+        existing_aw = (
+            await self.session.execute(select(Award).where(Award.tender_id == portal_id))
+        ).scalar_one_or_none()
+        if existing_aw is None:
+            amt = Decimal(str(ao_data["estimation_mad"])) if ao_data.get("estimation_mad") is not None else Decimal("0.00")
+            self.session.add(Award(
+                tender_id=portal_id,
+                compound_ref_key=f"AO:{ao_data.get('ref_consultation', portal_id)}",
+                reference=tender.reference,
+                buyer_name_raw=ao_data.get("buyer_name") or "Organisme Public",
+                title_raw=tender.title,
+                winner_name=ao_data.get("winner_name") or "Attribué (Voir Avis AO)",
+                amount_ttc=amt,
+                status="Attribué",
+                published_at=tender.published_at,
+            ))
+            await self.session.flush()
         return tender

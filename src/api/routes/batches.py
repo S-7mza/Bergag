@@ -343,10 +343,12 @@ async def get_ao_status(
     async with async_session_factory() as session:
         total_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao"))).scalar() or 0
         active_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "active", Tender.deadline_at > now))).scalar() or 0
+        awarded_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "awarded"))).scalar() or 0
     return {
         "success": True,
         "total_ao": total_ao,
         "active_ao": active_ao,
+        "awarded_ao": awarded_ao,
         **ao_ingestion_manager.get_state(),
     }
 
@@ -354,17 +356,18 @@ async def get_ao_status(
 @ao_router.post("/sync")
 async def trigger_ao_sync(
     bg_tasks: BackgroundTasks,
-    max_pages: int = Query(2, ge=1, le=10),
+    max_pages: int = Query(5, ge=1, le=30),
+    include_awards: bool = Query(True),
     user: User = Depends(require_role(["admin"])),
 ):
-    """Triggers an isolated Appels d'Offres (AO) ingestion cycle in the background."""
+    """Triggers an isolated Appels d'Offres (AO) + AO Awards ingestion cycle in the background."""
     from src.ingestion.ao.pipeline import ao_ingestion_manager
     if ao_ingestion_manager.is_running:
         return {"success": True, "status": "already_running", "message": "Une synchronisation AO est déjà en cours."}
-    bg_tasks.add_task(ao_ingestion_manager.run, max_pages=max_pages, triggered_by=user.full_name)
+    bg_tasks.add_task(ao_ingestion_manager.run, max_pages=max_pages, include_awards=include_awards, year=2026, triggered_by=user.full_name)
     return {
         "success": True,
         "status": "started",
-        "message": f"Synchronisation AO lancée en arrière-plan ({max_pages} pages).",
+        "message": f"Synchronisation AO lancée ({max_pages} pages × 50/page" + (", Awards 2026 inclus" if include_awards else "") + ").",
     }
 

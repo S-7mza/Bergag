@@ -310,20 +310,80 @@ class AoIngestionSpider:
         )
         return data
 
-    async def fetch_active_ao(self, max_pages: int = 2) -> List[Dict[str, Any]]:
-        """Fetches active AO cards and enriches them with detail page metadata."""
+    def _extract_prado_form(self, html: str) -> Dict[str, str]:
+        soup = BeautifulSoup(html, "html.parser")
+        form = soup.find("form")
+        if not form:
+            return {}
+        data: Dict[str, str] = {}
+        for inp in form.select("input[name]"):
+            if inp.get("type") in ("submit", "button", "image"):
+                continue
+            data[inp["name"]] = inp.get("value", "")
+        for sel in form.select("select[name]"):
+            opt = sel.select_one("option[selected]") or sel.select_one("option")
+            data[sel["name"]] = opt.get("value", "") if opt else ""
+        return data
+
+    async def _fetch_prado_pages(self, search_url: str, max_pages: int = 5, page_size: int = 50) -> List[Dict[str, Any]]:
         all_cards: List[Dict[str, Any]] = []
-        for page in range(1, max_pages + 1):
-            url = self.search_url if page == 1 else f"{self.search_url}&page={page}"
+        seen_ids = set()
+        try:
+            html = await self.client.get(search_url)
+        except Exception as e:
+            logger.warning(f"AoIngestionSpider initial GET {search_url} failed: {e}")
+            return []
+
+        hc = await self.client._get_client()
+        full_url = f"{self.client.base_url}{search_url}"
+
+        # Switch PRADO pageSize to 50 on page 1
+        form_data = self._extract_prado_form(html)
+        if form_data and "ctl0$CONTENU_PAGE$resultSearch$listePageSizeTop" in form_data:
             try:
-                html = await self.client.get(url)
-                cards = self.parse_ao_listing(html)
-                if not cards:
-                    break
-                all_cards.extend(cards)
+                form_data["PRADO_POSTBACK_TARGET"] = "ctl0$CONTENU_PAGE$resultSearch$listePageSizeTop"
+                form_data["ctl0$CONTENU_PAGE$resultSearch$listePageSizeTop"] = str(page_size)
+                resp = await hc.post(full_url, data=form_data)
+                if resp.status_code == 200 and len(resp.text) > 10000:
+                    html = resp.text
             except Exception as e:
-                logger.warning(f"AoIngestionSpider listing page {page} failed: {e}")
+                logger.debug(f"PRADO pageSize={page_size} switch skipped: {e}")
+
+        for page in range(1, max_pages + 1):
+            cards = self.parse_ao_listing(html)
+            if not cards:
                 break
+            new_on_page = 0
+            for c in cards:
+                if c["ref_consultation"] not in seen_ids:
+                    seen_ids.add(c["ref_consultation"])
+                    all_cards.append(c)
+                    new_on_page += 1
+            if new_on_page == 0 or page >= max_pages:
+                break
+
+            # Advance to next page via PRADO postback
+            form_data = self._extract_prado_form(html)
+            if not form_data:
+                break
+            form_data["PRADO_POSTBACK_TARGET"] = "ctl0$CONTENU_PAGE$resultSearch$PagerTop$ctl2"
+            try:
+                await asyncio.sleep(self.client.rate_limit_seconds)
+                resp = await hc.post(full_url, data=form_data)
+                if resp.status_code != 200:
+                    break
+                html = resp.text
+            except Exception as e:
+                logger.warning(f"AoIngestionSpider PRADO page {page + 1} failed: {e}")
+                break
+
+        return all_cards
+
+    async def fetch_active_ao(self, max_pages: int = 5) -> List[Dict[str, Any]]:
+        """Fetches active AO cards (50/page via PRADO) and enriches them with detail page metadata."""
+        all_cards = await self._fetch_prado_pages(self.search_url, max_pages=max_pages, page_size=50)
+        if not all_cards:
+            return []
 
         sem = asyncio.Semaphore(2)
 
@@ -341,6 +401,18 @@ class AoIngestionSpider:
                     logger.debug(f"AO detail fetch failed for #{card['ref_consultation']}: {e}")
                     return card
 
-        if not all_cards:
-            return []
         return list(await asyncio.gather(*[_enrich(c) for c in all_cards]))
+
+    async def fetch_ao_awards(self, max_pages: int = 5, year: int = 2026) -> List[Dict[str, Any]]:
+        """Fetches AO definitive awards (AvisAttribution, 50/page via PRADO) filtered to `year`."""
+        awards_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&AvisAttribution"
+        cards = await self._fetch_prado_pages(awards_url, max_pages=max_pages, page_size=50)
+        year_str = str(year)
+        filtered = []
+        for c in cards:
+            ref = c.get("reference") or ""
+            dl = c.get("deadline_at")
+            if year_str in ref or (dl and dl.year >= year):
+                c["status"] = "awarded"
+                filtered.append(c)
+        return filtered
