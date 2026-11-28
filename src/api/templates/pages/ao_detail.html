@@ -88,12 +88,10 @@
                     </div>
 
                     <div class="flex flex-wrap items-center gap-2 ml-auto">
-                        <template x-if="tender.ao_detail?.dce_url">
-                            <a :href="tender.ao_detail.dce_url" target="_blank" rel="noopener noreferrer"
-                               class="px-3.5 py-2 rounded-xl bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-200 border border-cyan-500/40 text-xs font-semibold">
-                                📥 Télécharger DCE ↗
-                            </a>
-                        </template>
+                        <a :href="tender.ao_detail?.dce_url || ('/api/tenders/' + tender.portal_id + '/attachment/download')" target="_blank" rel="noopener noreferrer"
+                           class="px-3.5 py-2 rounded-xl bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-200 border border-cyan-500/40 text-xs font-semibold">
+                            📥 Télécharger DCE (Atexo) ↗
+                        </a>
                         <a x-show="tender.portal_url" :href="tender.portal_url" target="_blank" rel="noopener noreferrer"
                            class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold">
                             🏛️ Voir sur Marchés Publics ↗
@@ -134,6 +132,62 @@
                 </div>
             </div>
 
+            <!-- DCE Documents Explorer & Visualization (matching Avis experience) -->
+            <div class="bg-slate-900 rounded-2xl border border-indigo-500/30 p-6 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h2 class="text-sm font-bold text-white">📁 Dossier DCE &amp; Visualisation des Pièces (CPS · RC · BPDE)</h2>
+                        <p class="text-[11px] text-slate-400 mt-0.5">Ouvrez directement les PDF dans le navigateur, lancez Word/Excel ou consultez l'aperçu texte/OCR.</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <template x-if="attachmentFiles && attachmentFiles.available">
+                            <a :href="'/api/tenders/' + tender.portal_id + '/attachment/download'" download
+                               class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">
+                                📦 Télécharger Tout (.ZIP)
+                            </a>
+                        </template>
+                        <label x-show="$store.app.hasPermission('tender:action')"
+                               class="px-3 py-1.5 rounded-xl bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-500/40 text-xs font-bold cursor-pointer">
+                            <span x-text="attachmentUploading ? '⏳ Import...' : '📤 Importer DCE (.ZIP)'"></span>
+                            <input type="file" accept=".zip,application/zip" class="hidden" @change="uploadDceZip($event)">
+                        </label>
+                    </div>
+                </div>
+
+                <div x-show="!(attachmentFiles && attachmentFiles.available)" class="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400 flex flex-wrap items-center justify-between gap-3">
+                    <span>Téléchargez l'archive DCE sur Atexo puis importez le fichier <code class="text-cyan-300">.zip</code> ici pour activer la visualisation directe des pièces.</span>
+                    <a :href="tender.ao_detail?.dce_url || ('/api/tenders/' + tender.portal_id + '/attachment/download')" target="_blank" rel="noopener noreferrer"
+                       class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs shrink-0">
+                        📥 Ouvrir sur Atexo ↗
+                    </a>
+                </div>
+
+                <div x-show="attachmentFiles && attachmentFiles.files && attachmentFiles.files.length > 0" class="space-y-2">
+                    <template x-for="file in (attachmentFiles?.files || [])" :key="file.raw_path">
+                        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <span class="text-xl shrink-0" x-text="file.icon"></span>
+                                <div class="min-w-0">
+                                    <a :href="file.click_url" :target="file.is_browser_renderable ? '_blank' : '_self'"
+                                       class="text-xs font-bold text-white hover:text-emerald-400 underline truncate block" x-text="file.filename"></a>
+                                    <div class="text-[10px] text-slate-400 font-mono mt-0.5" x-text="file.size_formatted + ' · ' + file.target_app"></div>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <template x-if="file.is_browser_renderable">
+                                    <a :href="file.direct_url" target="_blank"
+                                       class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold border border-slate-700">👁️ Ouvrir</a>
+                                </template>
+                                <button type="button" @click="openTextPreview(file.raw_path)"
+                                        class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-lg text-xs font-semibold border border-slate-700">📖 Aperçu Texte</button>
+                                <a :href="file.download_url" download
+                                   class="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs border border-slate-700">⬇️</a>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
             <!-- Lots Breakdown -->
             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 space-y-4">
                 <h2 class="text-sm font-bold text-white">📑 Allotissement (<span x-text="(tender.ao_detail?.lots || []).length"></span> lot(s))</h2>
@@ -169,5 +223,19 @@
             </div>
         </div>
     </template>
+
+    <!-- Text/OCR Preview Modal -->
+    <div x-show="docPreviewOpen" x-cloak class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+        <div @click.away="docPreviewOpen = false" class="bg-slate-900 rounded-2xl border border-slate-800 max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+            <div class="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950">
+                <h3 class="text-sm font-bold text-white" x-text="docPreviewData?.filename || 'Aperçu du document'"></h3>
+                <button type="button" @click="docPreviewOpen = false" class="text-slate-400 hover:text-white text-xl px-2">&times;</button>
+            </div>
+            <div class="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
+                <div x-show="docPreviewLoading" class="text-center py-8 text-slate-400">⏳ Extraction du document...</div>
+                <pre x-show="!docPreviewLoading && docPreviewData?.text" class="bg-slate-950 p-4 rounded-xl border border-slate-800 text-slate-200 font-mono whitespace-pre-wrap" x-text="docPreviewData?.text"></pre>
+            </div>
+        </div>
+    </div>
 </div>
 {% endblock %}

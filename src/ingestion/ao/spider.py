@@ -268,14 +268,23 @@ class AoIngestionSpider:
         visite_date_m = re.search(r"visite[^.\n]{0,60}?(\d{2}/\d{2}/\d{4}(?:\s+\d{2}[:h]\d{2})?)", low)
         data["visite_date"] = visite_date_m.group(1) if visite_date_m else None
 
-        # DCE link
-        dce_el = soup.select_one("a[href*='TelechargerDce'], a[href*='EntrepriseDownloadDce']")
+        # DCE link (Atexo uses EntrepriseDemandeTelechargementDce / linkDownloadDce, often without leading slash)
+        dce_el = soup.select_one(
+            "#ctl0_CONTENU_PAGE_linkDownloadDce, a[href*='EntrepriseDemandeTelechargementDce'], "
+            "a[href*='TelechargerDce'], a[href*='EntrepriseDownloadDce']"
+        )
         if dce_el and dce_el.get("href"):
-            dce_href = dce_el["href"]
+            dce_href = dce_el["href"].strip()
+            if dce_href.startswith("http"):
+                data["dce_url"] = dce_href
+            elif dce_href.startswith("/"):
+                data["dce_url"] = f"https://www.marchespublics.gov.ma{dce_href}"
+            else:
+                data["dce_url"] = f"https://www.marchespublics.gov.ma/{dce_href.lstrip('./')}"
+        elif ref_consultation:
             data["dce_url"] = (
-                f"https://www.marchespublics.gov.ma{dce_href}"
-                if dce_href.startswith("/")
-                else dce_href
+                f"https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDemandeTelechargementDce"
+                f"&refConsultation={ref_consultation}&orgAcronyme={org_acronyme}"
             )
         else:
             data["dce_url"] = None

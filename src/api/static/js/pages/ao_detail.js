@@ -7,6 +7,11 @@ function aoDetailPage(portalId) {
         tender: null,
         pricing: null,
         similarAwards: null,
+        attachmentFiles: null,
+        attachmentUploading: false,
+        docPreviewOpen: false,
+        docPreviewLoading: false,
+        docPreviewData: null,
         loading: true,
         error: '',
         targetMarginPct: 20,
@@ -39,6 +44,14 @@ function aoDetailPage(portalId) {
                 if (simRes.ok) {
                     this.similarAwards = await simRes.json();
                 }
+
+                const filesRes = await window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/files`);
+                if (filesRes.ok) {
+                    const filesData = await filesRes.json();
+                    if (filesData && filesData.available) {
+                        this.attachmentFiles = filesData;
+                    }
+                }
             } catch (e) {
                 this.error = "Erreur réseau lors du chargement de l'Appel d'Offres.";
             } finally {
@@ -50,6 +63,53 @@ function aoDetailPage(portalId) {
             const est = this.tender?.ao_detail?.estimation_mad;
             if (!est) return null;
             return est * (1 - (Number(this.targetMarginPct) - 20) / 100);
+        },
+
+        async uploadDceZip(event) {
+            const file = event?.target?.files?.[0];
+            if (!file) return;
+            this.attachmentUploading = true;
+            try {
+                const tok = localStorage.getItem('bergag_token') || '';
+                const form = new FormData();
+                form.append('file', file);
+                const res = await fetch(`/api/tenders/${this.portalId}/attachment/upload`, {
+                    method: 'POST',
+                    headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
+                    body: form,
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'Erreur import ZIP');
+                this.attachmentFiles = data;
+                if (this.tender) this.tender.cached_zip_available = true;
+                Alpine.store('app').showToast(`✅ DCE importé (${data.file_count || 0} document(s))`, 'success');
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur import DCE : ' + (e.message || e), 'error');
+            } finally {
+                this.attachmentUploading = false;
+                if (event?.target) event.target.value = '';
+            }
+        },
+
+        async openTextPreview(rawPath) {
+            this.docPreviewOpen = true;
+            this.docPreviewLoading = true;
+            this.docPreviewData = null;
+            try {
+                const res = await window.BergagAPI.get(
+                    `/api/tenders/${this.portalId}/attachment/text-preview?path=${encodeURIComponent(rawPath)}`
+                );
+                if (res.ok) {
+                    this.docPreviewData = await res.json();
+                } else {
+                    Alpine.store('app').showToast('Aperçu texte indisponible pour ce format.', 'warning');
+                    this.docPreviewOpen = false;
+                }
+            } catch (e) {
+                this.docPreviewOpen = false;
+            } finally {
+                this.docPreviewLoading = false;
+            }
         },
 
         async setAction(action) {

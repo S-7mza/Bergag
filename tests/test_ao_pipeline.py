@@ -158,3 +158,39 @@ def test_ao_opportunity_xyz_decision_logic():
     assert "Attribution Mieux-Disant" in labels
     assert res.commercial_value_y >= 80.0
     assert res.priority_tier == "P1"
+
+
+def test_ao_dce_url_normalization_and_zip_folder_discovery(tmp_path):
+    import zipfile
+    from src.api.routes.feed import _normalize_ao_dce_url, _build_attachment_files_payload
+
+    spider = AoIngestionSpider(PortalHttpClient())
+    atexo_html = (
+        '<a id="ctl0_CONTENU_PAGE_linkDownloadDce" '
+        'href="index.php?page=entreprise.EntrepriseDemandeTelechargementDce&refConsultation=1051414&orgAcronyme=o8p">'
+        'Dossier de consultation - 3,76 Mo</a>'
+    )
+    det = spider.parse_ao_detail(atexo_html, ref_consultation=1051414, org_acronyme="o8p")
+    assert det["dce_url"] == (
+        "https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDemandeTelechargementDce"
+        "&refConsultation=1051414&orgAcronyme=o8p"
+    )
+    assert _normalize_ao_dce_url("index.php?page=entreprise.EntrepriseDemandeTelechargementDce&refConsultation=123", None, 10000000123).startswith(
+        "https://www.marchespublics.gov.ma/index.php"
+    )
+
+    zip_path = tmp_path / "tender_10001051414.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("DCE/CPS_Technique.pdf", b"%PDF-1.4 fake pdf")
+        zf.writestr("DCE/BPDE.xlsx", b"PK\x03\x04 fake xlsx")
+
+    payload = _build_attachment_files_payload(zip_path, 10001051414, det["dce_url"])
+    assert payload["available"] is True
+    assert payload["file_count"] == 2
+    assert payload["folders"] == ["DCE"]
+    pdf_item = next(f for f in payload["files"] if f["filename"] == "CPS_Technique.pdf")
+    assert pdf_item["is_browser_renderable"] is True
+    assert pdf_item["is_cps"] is True
+    assert pdf_item["action_type"] == "browser"
+    xlsx_item = next(f for f in payload["files"] if f["filename"] == "BPDE.xlsx")
+    assert xlsx_item["action_type"] == "excel"

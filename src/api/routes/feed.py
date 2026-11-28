@@ -8,7 +8,7 @@ import logging
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any, Tuple
-from fastapi import APIRouter, Depends, Query, HTTPException, Response
+from fastapi import APIRouter, Depends, Query, HTTPException, Response, UploadFile, File
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, desc, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -937,7 +937,7 @@ async def get_tender_detail(
                 "visite_obligatoire": bool(ao_row.visite_obligatoire),
                 "visite_date": ao_row.visite_date,
                 "references_requises": ao_row.references_requises or [],
-                "dce_url": ao_row.dce_url,
+                "dce_url": _normalize_ao_dce_url(ao_row.dce_url or t.attachment_url, ao_row, t.portal_id),
                 "portal_detail_url": ao_row.portal_detail_url,
             }
 
@@ -1091,6 +1091,9 @@ async def get_tender_detail(
     if not resolved_prestation and t_source == "ao" and ao_info_detail:
         resolved_prestation = f"{ao_info_detail.get('procedure_type') or 'AOO'} · {ao_info_detail.get('attribution_mode') or 'Moins-disant'}"
 
+    cache_zip_path = Path("data/attachments") / f"tender_{t.portal_id}.zip"
+    has_cached_zip = cache_zip_path.exists() and cache_zip_path.stat().st_size > 0
+
     return TenderDetailResponse(
         portal_id=t.portal_id,
         source_type=t_source,
@@ -1103,7 +1106,8 @@ async def get_tender_detail(
         published_at=t.published_at.strftime("%d/%m/%Y %H:%M"),
         deadline_at=t.deadline_at.strftime("%d/%m/%Y %H:%M"),
         status=t.status,
-        attachment_available=bool(t.attachment_available),
+        attachment_available=bool(t.attachment_available or has_cached_zip or (t_source == "ao" and ao_info_detail and ao_info_detail.get("dce_url"))),
+        cached_zip_available=has_cached_zip,
         attachment_url=t.attachment_url,
         match_score=cascade_res.overall_score,
         decision_verdict=cascade_res.decision_recommendation,
@@ -1324,6 +1328,93 @@ async def export_bordereau_csv(
         headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
 
+def _normalize_ao_dce_url(raw_url: Optional[str], ao_obj: Optional[AoDetail], pid: int) -> Optional[str]:
+    """Normalizes Atexo DCE URLs (which often omit the leading slash) or constructs one from refConsultation."""
+    if raw_url and str(raw_url).strip():
+        u = str(raw_url).strip()
+        if u.startswith("http"):
+            return u
+        if u.startswith("/"):
+            return f"https://www.marchespublics.gov.ma{u}"
+        return f"https://www.marchespublics.gov.ma/{u.lstrip('./')}"
+    if ao_obj:
+        ref_c = ao_obj.ref_consultation or (pid - 10_000_000_000 if pid > 10_000_000_000 else pid)
+        org_a = ao_obj.org_acronyme or ""
+        return (
+            f"https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDemandeTelechargementDce"
+            f"&refConsultation={ref_c}&orgAcronyme={org_a}"
+        )
+    return None
+
+
+def _build_attachment_files_payload(cache_file: Path, portal_id: int, portal_direct_url: Optional[str]) -> Dict[str, Any]:
+    """Inspects a cached consultation ZIP archive and returns Folder Discovery metadata for browser/Office viewing."""
+    BROWSER_RENDERABLE_EXTS = {".pdf", ".txt", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".html", ".htm"}
+    files_list = []
+    folder_names = set()
+    try:
+        with zipfile.ZipFile(cache_file, 'r') as zf:
+            for member in zf.namelist():
+                info = zf.getinfo(member)
+                if info.is_dir() or member.startswith("__MACOSX") or member.endswith(".DS_Store"):
+                    continue
+                base_name = member.split('/')[-1]
+                folder = '/'.join(member.split('/')[:-1]) if '/' in member else ""
+                if folder:
+                    folder_names.add(folder)
+                ext = base_name.split('.')[-1].lower() if '.' in base_name else ""
+                dot_ext = f".{ext}"
+                is_cps = any(k in base_name.lower() for k in ["cps", "cahier", "prescriptions", "specifications", "reglement", "rc", "bpde"])
+                is_browser = dot_ext in BROWSER_RENDERABLE_EXTS
+
+                if dot_ext == ".pdf":
+                    target_app, action_label, action_type, icon = "Navigateur (PDF)", "Ouvrir directement le PDF", "browser", "📄"
+                elif dot_ext in (".docx", ".doc"):
+                    target_app, action_label, action_type, icon = "Microsoft Word", "Ouvrir dans Microsoft Word", "word", "📝"
+                elif dot_ext in (".xlsx", ".xls"):
+                    target_app, action_label, action_type, icon = "Microsoft Excel", "Ouvrir dans Microsoft Excel", "excel", "📊"
+                elif dot_ext in (".png", ".jpg", ".jpeg", ".svg", ".webp"):
+                    target_app, action_label, action_type, icon = "Navigateur (Image)", "Afficher l'image", "browser", "🖼️"
+                elif dot_ext == ".txt":
+                    target_app, action_label, action_type, icon = "Navigateur (Texte)", "Lire directement", "browser", "📋"
+                else:
+                    target_app, action_label, action_type, icon = "Application associée", "Télécharger / Ouvrir", "generic", "📎"
+
+                click_url = f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline={'true' if is_browser else 'false'}"
+                files_list.append({
+                    "filename": base_name,
+                    "raw_path": member,
+                    "folder": folder,
+                    "extension": ext,
+                    "size_bytes": info.file_size,
+                    "size_formatted": f"{round(info.file_size / 1024, 1)} Ko" if info.file_size < 1048576 else f"{round(info.file_size / (1024 * 1024), 2)} Mo",
+                    "is_cps": is_cps,
+                    "is_browser_renderable": is_browser,
+                    "target_app": target_app,
+                    "action_label": action_label,
+                    "action_type": action_type,
+                    "icon": icon,
+                    "click_url": click_url,
+                    "direct_url": f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline=true",
+                    "download_url": f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline=false",
+                    "preview_url": f"/api/tenders/{portal_id}/attachment/text-preview?path={quote(member)}"
+                })
+    except Exception as e:
+        logger.error(f"Error reading archive {cache_file}: {e}")
+
+    return {
+        "portal_id": portal_id,
+        "available": True,
+        "archive_size": cache_file.stat().st_size,
+        "archive_size_formatted": f"{round(cache_file.stat().st_size / 1024, 1)} Ko" if cache_file.stat().st_size < 1048576 else f"{round(cache_file.stat().st_size / (1024 * 1024), 2)} Mo",
+        "archive_download_url": f"/api/tenders/{portal_id}/attachment/download",
+        "portal_direct_url": portal_direct_url,
+        "folders": sorted(list(folder_names)),
+        "file_count": len(files_list),
+        "files": files_list
+    }
+
+
 @router.get("/tenders/{portal_id}/attachment/download")
 async def download_tender_attachment(
     portal_id: int,
@@ -1331,7 +1422,8 @@ async def download_tender_attachment(
 ):
     """
     Direct 1-click download of the complete consultation archive (.ZIP containing CPS, Bordereau, etc.).
-    Bypasses TGR portal authentication and WAF challenges using server-side proxying and local caching.
+    For BDC, proxies and caches from TGR. For AO, streams the cached/imported DCE ZIP if present,
+    or redirects directly to the official Atexo DCE download page.
     """
     stmt = select(Tender).where(Tender.portal_id == portal_id)
     res = await session.execute(stmt)
@@ -1339,35 +1431,27 @@ async def download_tender_attachment(
     if not t:
         raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
 
-    if (getattr(t, "source_type", "bdc") or "bdc") == "ao":
+    t_source = getattr(t, "source_type", "bdc") or "bdc"
+    cache_dir = Path("data/attachments")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = cache_dir / f"tender_{portal_id}.zip"
+
+    # 1. Return from disk cache if already present (works identically for BDC & AO)
+    if cache_file.exists() and cache_file.stat().st_size > 0:
+        zip_bytes = cache_file.read_bytes()
+    elif t_source == "ao":
         ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
-        dce_url = (ao_row.dce_url if ao_row and ao_row.dce_url else t.attachment_url)
+        dce_url = _normalize_ao_dce_url(ao_row.dce_url if ao_row else t.attachment_url, ao_row, portal_id)
         if dce_url:
             return RedirectResponse(url=dce_url)
         raise HTTPException(
             status_code=404,
             detail="Aucun lien DCE n'a été publié pour cet Appel d'Offres sur le portail Atexo."
         )
-
-    cache_dir = Path("data/attachments")
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_file = cache_dir / f"tender_{portal_id}.zip"
-
-    # 1. Return from disk cache if already present
-    if cache_file.exists() and cache_file.stat().st_size > 0:
-        zip_bytes = cache_file.read_bytes()
     else:
-        # 2. Check if attachment_url is known; if not, discover it live
+        # 2. BDC: Check if attachment_url is known; if not, discover it live via DetailSpider
         attachment_url = t.attachment_url
-        t_source = getattr(t, "source_type", "bdc") or "bdc"
-        if not attachment_url and t_source == "ao":
-            ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
-            if ao_row and ao_row.dce_url:
-                attachment_url = ao_row.dce_url
-                t.attachment_available = True
-                t.attachment_url = attachment_url
-                await session.commit()
-        elif not attachment_url:
+        if not attachment_url:
             client = PortalHttpClient()
             try:
                 spider = DetailSpider(client)
@@ -1403,7 +1487,8 @@ async def download_tender_attachment(
             await client.close()
 
     clean_ref = t.reference.replace('/', '-').replace(' ', '_')
-    filename = f"Dossier_CPS_BDC_{portal_id}_{clean_ref}.zip"
+    prefix = "Dossier_DCE_AO" if t_source == "ao" else "Dossier_CPS_BDC"
+    filename = f"{prefix}_{portal_id}_{clean_ref}.zip"
 
     return Response(
         content=zip_bytes,
@@ -1411,14 +1496,53 @@ async def download_tender_attachment(
         headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
 
+
+@router.post("/tenders/{portal_id}/attachment/upload")
+async def upload_tender_attachment_archive(
+    portal_id: int,
+    file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    Imports a consultation archive (.ZIP, e.g. AO DCE downloaded from Atexo) into local cache,
+    enabling full Folder Discovery, inline PDF/image visualization, and OCR text preview just like Avis.
+    """
+    t = (await session.execute(select(Tender).where(Tender.portal_id == portal_id))).scalar_one_or_none()
+    if not t:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+
+    raw_bytes = await file.read()
+    if not raw_bytes or not zipfile.is_zipfile(io.BytesIO(raw_bytes)):
+        raise HTTPException(status_code=400, detail="Le fichier importé doit être une archive .ZIP valide (DCE).")
+
+    cache_dir = Path("data/attachments")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = cache_dir / f"tender_{portal_id}.zip"
+    cache_file.write_bytes(raw_bytes)
+
+    t.attachment_available = True
+    await session.commit()
+
+    t_source = getattr(t, "source_type", "bdc") or "bdc"
+    portal_direct_url = None
+    if t_source == "ao":
+        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        portal_direct_url = _normalize_ao_dce_url(ao_row.dce_url if ao_row else t.attachment_url, ao_row, portal_id)
+    elif t.attachment_url:
+        portal_direct_url = f"https://www.marchespublics.gov.ma{t.attachment_url}"
+
+    return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
+
+
 @router.get("/tenders/{portal_id}/attachment/files")
 async def get_tender_attachment_files(
     portal_id: int,
     session: AsyncSession = Depends(get_db_session)
 ) -> Dict[str, Any]:
     """
-    Inspects the consultation archive and lists all documents (CPS PDF, Bordereau, Avis d'achat).
-    Allows direct inspection without requiring the user to extract or decompress files locally.
+    Inspects the consultation archive and lists all documents (CPS PDF, Bordereau, RC, Avis).
+    Works identically for BDC and cached/imported AO DCE archives.
     """
     stmt = select(Tender).where(Tender.portal_id == portal_id)
     res = await session.execute(stmt)
@@ -1426,23 +1550,28 @@ async def get_tender_attachment_files(
     if not t:
         raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
 
-    if (getattr(t, "source_type", "bdc") or "bdc") == "ao":
-        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
-        dce_url = (ao_row.dce_url if ao_row and ao_row.dce_url else t.attachment_url)
-        return {
-            "portal_id": portal_id,
-            "available": False,
-            "is_ao_dce": True,
-            "dce_url": dce_url,
-            "message": "Pour les Appels d'Offres, le dossier DCE se télécharge directement depuis le portail Atexo.",
-            "files": []
-        }
-
+    t_source = getattr(t, "source_type", "bdc") or "bdc"
     cache_dir = Path("data/attachments")
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_file = cache_dir / f"tender_{portal_id}.zip"
 
+    portal_direct_url = None
+    if t_source == "ao":
+        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        portal_direct_url = _normalize_ao_dce_url(ao_row.dce_url if ao_row else t.attachment_url, ao_row, portal_id)
+    elif t.attachment_url:
+        portal_direct_url = f"https://www.marchespublics.gov.ma{t.attachment_url}"
+
     if not cache_file.exists() or cache_file.stat().st_size == 0:
+        if t_source == "ao":
+            return {
+                "portal_id": portal_id,
+                "available": False,
+                "is_ao_dce": True,
+                "dce_url": portal_direct_url,
+                "message": "Atexo protège le téléchargement automatisé du DCE (HTTP 433). Téléchargez le DCE .ZIP depuis le portail puis importez-le ici pour activer la visualisation directe.",
+                "files": []
+            }
         if not t.attachment_url and not t.attachment_available:
             return {
                 "portal_id": portal_id,
@@ -1450,7 +1579,7 @@ async def get_tender_attachment_files(
                 "message": "Aucune pièce jointe disponible pour cette consultation.",
                 "files": []
             }
-        # Pre-fetch and cache archive
+        # Pre-fetch and cache BDC archive
         client = PortalHttpClient()
         try:
             attachment_url = t.attachment_url
@@ -1484,105 +1613,7 @@ async def get_tender_attachment_files(
             "files": []
         }
 
-    BROWSER_RENDERABLE_EXTS = {".pdf", ".txt", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".html", ".htm"}
-    OFFICE_MIMES = {
-        ".pdf": "application/pdf",
-        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        ".doc": "application/msword",
-        ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ".xls": "application/vnd.ms-excel",
-        ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        ".ppt": "application/vnd.ms-powerpoint",
-        ".txt": "text/plain; charset=utf-8",
-        ".png": "image/png",
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".svg": "image/svg+xml",
-    }
-
-    files_list = []
-    folder_names = set()
-    try:
-        with zipfile.ZipFile(cache_file, 'r') as zf:
-            for member in zf.namelist():
-                info = zf.getinfo(member)
-                if info.is_dir() or member.startswith("__MACOSX") or member.endswith(".DS_Store"):
-                    continue
-                base_name = member.split('/')[-1]
-                folder = '/'.join(member.split('/')[:-1]) if '/' in member else ""
-                if folder:
-                    folder_names.add(folder)
-                ext = base_name.split('.')[-1].lower() if '.' in base_name else ""
-                dot_ext = f".{ext}"
-                is_cps = any(k in base_name.lower() for k in ["cps", "cahier", "prescriptions", "specifications"])
-                is_browser = dot_ext in BROWSER_RENDERABLE_EXTS
-
-                if dot_ext == ".pdf":
-                    target_app = "Navigateur (PDF)"
-                    action_label = "Ouvrir directement le PDF"
-                    action_type = "browser"
-                    icon = "📄"
-                elif dot_ext in (".docx", ".doc"):
-                    target_app = "Microsoft Word"
-                    action_label = "Ouvrir dans Microsoft Word"
-                    action_type = "word"
-                    icon = "📝"
-                elif dot_ext in (".xlsx", ".xls"):
-                    target_app = "Microsoft Excel"
-                    action_label = "Ouvrir dans Microsoft Excel"
-                    action_type = "excel"
-                    icon = "📊"
-                elif dot_ext in (".png", ".jpg", ".jpeg", ".svg", ".webp"):
-                    target_app = "Navigateur (Image)"
-                    action_label = "Afficher l'image"
-                    action_type = "browser"
-                    icon = "🖼️"
-                elif dot_ext == ".txt":
-                    target_app = "Navigateur (Texte)"
-                    action_label = "Lire directement"
-                    action_type = "browser"
-                    icon = "📋"
-                else:
-                    target_app = "Application associée"
-                    action_label = "Télécharger / Ouvrir"
-                    action_type = "generic"
-                    icon = "📎"
-
-                # Direct click URL: for browser-renderable formats opens inline; for Word/Office downloads & opens desktop app
-                click_url = f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline={'true' if is_browser else 'false'}"
-
-                files_list.append({
-                    "filename": base_name,
-                    "raw_path": member,
-                    "folder": folder,
-                    "extension": ext,
-                    "size_bytes": info.file_size,
-                    "size_formatted": f"{round(info.file_size / 1024, 1)} Ko" if info.file_size < 1048576 else f"{round(info.file_size / (1024 * 1024), 2)} Mo",
-                    "is_cps": is_cps,
-                    "is_browser_renderable": is_browser,
-                    "target_app": target_app,
-                    "action_label": action_label,
-                    "action_type": action_type,
-                    "icon": icon,
-                    "click_url": click_url,
-                    "direct_url": f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline=true",
-                    "download_url": f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline=false",
-                    "preview_url": f"/api/tenders/{portal_id}/attachment/text-preview?path={quote(member)}"
-                })
-    except Exception as e:
-        logger.error(f"Error reading archive {cache_file}: {e}")
-
-    return {
-        "portal_id": portal_id,
-        "available": True,
-        "archive_size": cache_file.stat().st_size,
-        "archive_size_formatted": f"{round(cache_file.stat().st_size / 1024, 1)} Ko" if cache_file.stat().st_size < 1048576 else f"{round(cache_file.stat().st_size / (1024 * 1024), 2)} Mo",
-        "archive_download_url": f"/api/tenders/{portal_id}/attachment/download",
-        "portal_direct_url": f"https://www.marchespublics.gov.ma{t.attachment_url}" if t.attachment_url else None,
-        "folders": sorted(list(folder_names)),
-        "file_count": len(files_list),
-        "files": files_list
-    }
+    return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
 
 @router.get("/tenders/{portal_id}/attachment/file")
 async def stream_tender_attachment_single_file(

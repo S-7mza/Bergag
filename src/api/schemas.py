@@ -46,6 +46,7 @@ class TenderDetailResponse(BaseModel):
     deadline_at: str
     status: str
     attachment_available: bool = False
+    cached_zip_available: bool = False
     attachment_url: Optional[str] = None
     line_items: List[LineItemSchema]
     portal_url: str

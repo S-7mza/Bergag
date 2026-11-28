@@ -7905,8 +7905,8 @@
                         </template>
                     </div>
 
-                    <!-- AO Official DCE Card (Atexo Portal) -->
-                    <div x-show="activeTender?.source_type === 'ao'" x-cloak class="bg-gradient-to-r from-slate-900 via-slate-900 to-cyan-950/40 border border-cyan-500/30 rounded-2xl p-4 flex flex-wrap justify-between items-center gap-3 shadow-xl">
+                    <!-- AO Official DCE Card (Atexo Portal + Local Archive Import) -->
+                    <div x-show="activeTender?.source_type === 'ao' && !(attachmentFilesData && attachmentFilesData.available)" x-cloak class="bg-gradient-to-r from-slate-900 via-slate-900 to-cyan-950/40 border border-cyan-500/30 rounded-2xl p-4 flex flex-wrap justify-between items-center gap-3 shadow-xl">
                         <div class="flex items-center gap-3">
                             <div class="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center text-lg shrink-0">
                                 📁
@@ -7919,17 +7919,22 @@
                                     </span>
                                 </h4>
                                 <p class="text-[11px] text-slate-400">
-                                    Accédez directement au Règlement de Consultation, CPS et Bordereau des Prix sur le portail officiel.
+                                    Téléchargez le DCE depuis Atexo puis importez le <code class="text-cyan-300">.zip</code> ici pour activer la visualisation PDF, Word/Excel et l'aperçu texte/OCR comme pour les Avis.
                                 </p>
                             </div>
                         </div>
-                        <div class="flex items-center gap-2">
-                            <template x-if="activeTender?.ao_detail?.dce_url">
-                                <a :href="activeTender.ao_detail.dce_url" target="_blank" rel="noopener noreferrer"
-                                   class="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
-                                    <span>📥</span> Télécharger DCE ↗
-                                </a>
-                            </template>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <a :href="activeTender?.ao_detail?.dce_url || ('/api/tenders/' + activeTender?.portal_id + '/attachment/download')" target="_blank" rel="noopener noreferrer"
+                               class="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                                <span>📥</span> Télécharger DCE (Atexo) ↗
+                            </a>
+                            <label x-show="currentUser.role !== 'viewer'"
+                                   class="px-3.5 py-1.5 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 hover:text-white border border-indigo-500/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer">
+                                <span x-show="!attachmentUploading">📤</span>
+                                <span x-show="attachmentUploading" class="animate-spin">⏳</span>
+                                <span x-text="attachmentUploading ? 'Import...' : 'Importer DCE (.ZIP)'"></span>
+                                <input type="file" accept=".zip,application/zip" class="hidden" @change="uploadAoDceZip($event)">
+                            </label>
                             <a x-show="activeTender?.portal_url" :href="activeTender?.portal_url" target="_blank" rel="noopener noreferrer"
                                class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold border border-slate-700 flex items-center gap-1.5">
                                 <span>🏛️</span> Fiche Atexo ↗
@@ -7937,8 +7942,8 @@
                         </div>
                     </div>
 
-                    <!-- Official Attachment & CPS Documents - Folder Discovery (BDC only) -->
-                    <div x-show="activeTender?.source_type !== 'ao' && activeTender?.attachment_available" class="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/50 border border-indigo-500/30 rounded-2xl p-4 space-y-3.5 shadow-xl">
+                    <!-- Official Attachment & CPS/DCE Documents - Folder Discovery (BDC & Cached/Imported AO ZIP) -->
+                    <div x-show="(activeTender?.source_type !== 'ao' && activeTender?.attachment_available) || (attachmentFilesData && attachmentFilesData.available)" class="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/50 border border-indigo-500/30 rounded-2xl p-4 space-y-3.5 shadow-xl">
                         <div class="flex flex-wrap justify-between items-center gap-2">
                             <div class="flex items-center gap-3">
                                 <div class="w-9 h-9 rounded-xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-lg shrink-0">
@@ -8061,7 +8066,7 @@
                         </template>
 
                         <!-- Loading state while archive is probed -->
-                        <template x-if="!attachmentFilesData">
+                        <template x-if="attachmentFilesLoading && !attachmentFilesData">
                             <div class="text-center py-4 text-slate-500 text-xs flex items-center justify-center gap-2">
                                 <span class="animate-spin text-indigo-400">⏳</span> Inspection et extraction du dossier de pièces jointes...
                             </div>
@@ -8199,13 +8204,13 @@
                            class="px-3 py-2 bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
                             <span>📄</span> <span x-text="activeTender?.source_type === 'ao' ? 'Fiche AO complète' : 'Pleine page'"></span> <span>↗</span>
                         </a>
-                        <template x-if="activeTender?.source_type === 'ao' && activeTender?.ao_detail?.dce_url">
-                            <a :href="activeTender.ao_detail.dce_url" target="_blank" rel="noopener noreferrer"
+                        <template x-if="activeTender?.source_type === 'ao' && (activeTender?.ao_detail?.dce_url || activeTender?.portal_id) && !activeTender?.cached_zip_available">
+                            <a :href="activeTender?.ao_detail?.dce_url || ('/api/tenders/' + activeTender?.portal_id + '/attachment/download')" target="_blank" rel="noopener noreferrer"
                                class="px-3.5 py-2 bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-200 hover:text-white border border-cyan-500/40 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
                                 <span>📥</span> <span>Dossier DCE</span> <span class="text-[10px]">↗</span>
                             </a>
                         </template>
-                        <template x-if="activeTender?.source_type !== 'ao' && activeTender?.attachment_available && activeTender?.portal_id">
+                        <template x-if="((activeTender?.source_type !== 'ao' && activeTender?.attachment_available) || activeTender?.cached_zip_available) && activeTender?.portal_id">
                             <a :href="'/api/tenders/' + activeTender?.portal_id + '/attachment/download'" download
                                title="Télécharger directement l'archive complète des pièces jointes (.ZIP)"
                                class="px-3.5 py-2 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 hover:text-white border border-indigo-500/40 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
@@ -9165,6 +9170,8 @@
                 similarAwardsData: null,
                 similarAwardsLoading: false,
                 attachmentFilesData: null,
+                attachmentFilesLoading: false,
+                attachmentUploading: false,
                 docPreviewModalOpen: false,
                 docPreviewLoading: false,
                 docPreviewData: null,
@@ -10973,13 +10980,16 @@
 
                         }
 
-                        // Fetch official attachment files (BDC ZIP only; AO uses DCE portal links)
+                        // Fetch official attachment files (works for both BDC and cached/imported AO DCE ZIPs)
                         this.attachmentFilesData = null;
-                        if (this.activeTender?.source_type !== 'ao' && this.activeTender?.attachment_available) {
+                        this.attachmentFilesLoading = false;
+                        if (this.activeTender?.attachment_available || this.activeTender?.cached_zip_available) {
+                            this.attachmentFilesLoading = true;
                             fetch(`/api/tenders/${portalId}/attachment/files`)
                                 .then(r => r.ok ? r.json() : null)
                                 .then(d => { if (d && d.available) this.attachmentFilesData = d; })
-                                .catch(() => {});
+                                .catch(() => {})
+                                .finally(() => { this.attachmentFilesLoading = false; });
                         }
 
                         // Fetch historical award similarity (price estimation & competitors)
@@ -11039,6 +11049,35 @@
 
                     }
 
+                },
+
+                async uploadAoDceZip(event) {
+                    const file = event?.target?.files?.[0];
+                    if (!file || !this.activeTender?.portal_id) return;
+                    this.attachmentUploading = true;
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const form = new FormData();
+                        form.append('file', file);
+                        const res = await fetch(`/api/tenders/${this.activeTender.portal_id}/attachment/upload`, {
+                            method: 'POST',
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
+                            body: form
+                        });
+                        const data = await res.json();
+                        if (!res.ok) {
+                            throw new Error(data.detail || 'Erreur import ZIP');
+                        }
+                        this.attachmentFilesData = data;
+                        this.activeTender.cached_zip_available = true;
+                        this.activeTender.attachment_available = true;
+                        this.showToast(`✅ DCE importé (${data.file_count || 0} document(s) prêt(s) pour visualisation)`, 'success');
+                    } catch (e) {
+                        this.showToast('Erreur import DCE : ' + (e.message || e), 'error');
+                    } finally {
+                        this.attachmentUploading = false;
+                        if (event?.target) event.target.value = '';
+                    }
                 },
 
 
