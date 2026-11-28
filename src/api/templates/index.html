@@ -3496,7 +3496,7 @@
                         Équipe, RBAC &amp; Accès
                     </button>
 
-                    <button type="button" @click="activeModule = 'admin'; adminSection = 'crawler'; fetchCrawlerStatus()"
+                    <button type="button" @click="activeModule = 'admin'; adminSection = 'crawler'; fetchCrawlerStatus(); fetchAoStatus()"
                             :class="adminSection === 'crawler' ? 'bg-white/[0.08] text-white font-medium' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
                             class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center justify-between gap-2">
                         <span class="flex items-center gap-2.5">
@@ -3817,6 +3817,62 @@
 
                         </div>
 
+                    </div>
+
+                    <!-- Integrated Appels d'Offres (AO) Operations & Telemetry -->
+                    <div class="mt-6 pt-6 border-t border-slate-800/80 space-y-4">
+                        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                            <div>
+                                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                                    <span>🏛️</span>
+                                    <span>Appels d'Offres Formels (AO — Atexo PRADO)</span>
+                                </h3>
+                                <p class="text-xs text-slate-400">Synchronisation en arrière-plan des consultations ouvertes (AOO/AOR) et attributions 2026</p>
+                            </div>
+
+                            <div x-show="hasPermission('crawler:trigger')" class="flex flex-wrap items-center gap-2.5">
+                                <label class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 cursor-pointer">
+                                    <input type="checkbox" x-model="aoIncludeAwards" class="rounded border-slate-600 text-cyan-500">
+                                    <span>Awards 2026</span>
+                                </label>
+                                <select x-model="aoMaxPages" class="bg-slate-950 border border-slate-800 text-xs rounded-xl px-3 py-2 text-slate-300 outline-none">
+                                    <option value="2">2 pages (100 AO)</option>
+                                    <option value="5">5 pages (250 AO)</option>
+                                    <option value="10">10 pages (500 AO)</option>
+                                    <option value="20">20 pages (1000 AO)</option>
+                                    <option value="50">50 pages (2500 AO)</option>
+                                    <option value="130">130 pages (Tous les AO ouverts ~6400)</option>
+                                </select>
+                                <button type="button" @click="triggerAoSync(aoMaxPages)" :disabled="aoSyncing || aoStatus?.is_running"
+                                        class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold text-xs rounded-xl transition-all shadow-lg shadow-cyan-500/20 flex items-center gap-2 whitespace-nowrap">
+                                    <span x-show="!(aoSyncing || aoStatus?.is_running)">🏛️</span>
+                                    <span x-show="aoSyncing || aoStatus?.is_running" class="animate-spin">⚙️</span>
+                                    <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Sync AO en cours...' : 'Lancer Sync AO'"></span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                                <span class="text-[10px] text-slate-500 font-semibold block uppercase">Statut Sync AO</span>
+                                <span class="font-bold text-sm capitalize flex items-center gap-2 mt-1" :class="aoStatus?.is_running ? 'text-amber-400' : 'text-cyan-400'">
+                                    <span class="w-2.5 h-2.5 rounded-full" :class="aoStatus?.is_running ? 'bg-amber-400 animate-pulse' : 'bg-cyan-400'"></span>
+                                    <span x-text="aoStatus?.is_running ? 'in_progress' : 'idle'"></span>
+                                </span>
+                            </div>
+                            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                                <span class="text-[10px] text-slate-500 font-semibold block uppercase">Dernier Run AO</span>
+                                <span class="font-bold text-sm text-slate-200 mt-1 block font-mono" x-text="aoStatus?.last_run?.finished_at ? aoStatus.last_run.finished_at.slice(0,19).replace('T',' ') : 'Jamais'"></span>
+                            </div>
+                            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                                <span class="text-[10px] text-slate-500 font-semibold block uppercase">AO en Base</span>
+                                <span class="font-bold text-sm text-cyan-300 mt-1 block font-mono" x-text="(aoStatus?.active_ao ?? 0) + ' actifs / ' + (aoStatus?.total_ao ?? 0) + ' total'"></span>
+                            </div>
+                            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                                <span class="text-[10px] text-slate-500 font-semibold block uppercase">Dernier Résultat AO</span>
+                                <span class="font-bold text-xs text-emerald-400 mt-1 block font-mono" x-text="aoStatus?.last_run ? (aoStatus.last_run.ingested + ' AO · ' + (aoStatus.last_run.awards_ingested || 0) + ' awards') : 'En attente'"></span>
+                            </div>
+                        </div>
                     </div>
 
                 </div>

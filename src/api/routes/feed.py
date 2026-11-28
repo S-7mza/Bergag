@@ -510,7 +510,12 @@ async def get_tender_feed(
             disjoint_candidates = ["transport", "engin", "citerne", "gardiennage", "denree", "denrée", "terrassement", "gardien"]
             for dp in disjoint_candidates:
                 if dp not in combined_profile_terms:
-                    stmt = stmt.where(~Tender.prestation_type.ilike(f"%{dp}%"))
+                    stmt = stmt.where(
+                        or_(
+                            Tender.prestation_type.is_(None),
+                            ~Tender.prestation_type.ilike(f"%{dp}%"),
+                        )
+                    )
 
             neg_kws = getattr(profile.negative_constraints, "keywords", [])
             if neg_kws:
