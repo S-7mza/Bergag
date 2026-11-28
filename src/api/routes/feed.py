@@ -646,7 +646,9 @@ async def get_tender_feed(
                         "warranty_required": item.warranty_required
                     }
                     for item in t.line_items
-                ]
+                ],
+                "source_type": getattr(t, "source_type", "bdc") or "bdc",
+                "ao_detail": ao_details_map.get(t.portal_id),
             }
 
             # Deep AI diagnosis against Programming, Web, Data & AI profile (defer disk write until loop ends)
@@ -913,8 +915,30 @@ async def get_tender_detail(
     if not t:
         raise HTTPException(status_code=404, detail=f"Tender #{portal_id} not found")
 
+    t_source = getattr(t, "source_type", "bdc") or "bdc"
+    ao_info_detail = None
+    if t_source == "ao":
+        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == t.portal_id))).scalar_one_or_none()
+        if ao_row:
+            ao_info_detail = {
+                "ref_consultation": ao_row.ref_consultation,
+                "org_acronyme": ao_row.org_acronyme,
+                "procedure_type": ao_row.procedure_type,
+                "attribution_mode": ao_row.attribution_mode,
+                "estimation_mad": float(ao_row.estimation_mad) if ao_row.estimation_mad is not None else None,
+                "caution_provisoire_mad": float(ao_row.caution_provisoire_mad) if ao_row.caution_provisoire_mad is not None else None,
+                "lots": ao_row.lots or [],
+                "visite_obligatoire": bool(ao_row.visite_obligatoire),
+                "visite_date": ao_row.visite_date,
+                "references_requises": ao_row.references_requises or [],
+                "dce_url": ao_row.dce_url,
+                "portal_detail_url": ao_row.portal_detail_url,
+            }
+
     tender_dict = {
         "portal_id": t.portal_id,
+        "source_type": t_source,
+        "ao_detail": ao_info_detail,
         "reference": t.reference,
         "title": t.title,
         "buyer_name": t.buyer.official_name if t.buyer else "Inconnu",
@@ -1051,26 +1075,6 @@ async def get_tender_detail(
             incumbent_share_pct=market_ctx.get("incumbent_share_pct"),
         ).model_dump()
 
-    t_source = getattr(t, "source_type", "bdc") or "bdc"
-    ao_info_detail = None
-    if t_source == "ao":
-        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == t.portal_id))).scalar_one_or_none()
-        if ao_row:
-            ao_info_detail = {
-                "ref_consultation": ao_row.ref_consultation,
-                "org_acronyme": ao_row.org_acronyme,
-                "procedure_type": ao_row.procedure_type,
-                "attribution_mode": ao_row.attribution_mode,
-                "estimation_mad": float(ao_row.estimation_mad) if ao_row.estimation_mad is not None else None,
-                "caution_provisoire_mad": float(ao_row.caution_provisoire_mad) if ao_row.caution_provisoire_mad is not None else None,
-                "lots": ao_row.lots or [],
-                "visite_obligatoire": bool(ao_row.visite_obligatoire),
-                "visite_date": ao_row.visite_date,
-                "references_requises": ao_row.references_requises or [],
-                "dce_url": ao_row.dce_url,
-                "portal_detail_url": ao_row.portal_detail_url,
-            }
-
     detail_portal_url = (
         ao_info_detail["portal_detail_url"]
         if (t_source == "ao" and ao_info_detail and ao_info_detail.get("portal_detail_url"))
@@ -1138,22 +1142,34 @@ async def get_tender_pricing_intelligence(
     if not t:
         raise HTTPException(status_code=404, detail=f"Tender #{portal_id} not found")
 
+    t_source = getattr(t, "source_type", "bdc") or "bdc"
+    ao_estimation_mad = None
+    if t_source == "ao":
+        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == t.portal_id))).scalar_one_or_none()
+        if ao_row and ao_row.estimation_mad is not None and float(ao_row.estimation_mad) > 0:
+            ao_estimation_mad = float(ao_row.estimation_mad)
+
     # Estimate hardware/services base cost
     item_count = len(t.line_items) if t.line_items else 1
-    # Average base cost estimation based on designation keywords
-    title_lower = t.title.lower()
-    if any(k in title_lower for k in ["camera", "video", "surveillance", "nvr"]):
-        unit_cost = 4500.0
-    elif any(k in title_lower for k in ["logiciel", "application", "site", "donnee"]):
-        unit_cost = 8000.0
+    if ao_estimation_mad is not None:
+        # Anchor base cost to official AO estimation (assuming ~30% target margin & 20% TVA)
+        base_cost_ht = round((ao_estimation_mad / 1.20) / 1.30, 2)
+        logistics_cost = 0.0
     else:
-        unit_cost = 3500.0
+        # Average base cost estimation based on designation keywords
+        title_lower = t.title.lower()
+        if any(k in title_lower for k in ["camera", "video", "surveillance", "nvr"]):
+            unit_cost = 4500.0
+        elif any(k in title_lower for k in ["logiciel", "application", "site", "donnee"]):
+            unit_cost = 8000.0
+        else:
+            unit_cost = 3500.0
 
-    total_qty = sum(float(i.quantity) for i in t.line_items) if t.line_items else 1.0
-    base_cost_ht = max(15000.0, min(350000.0, total_qty * unit_cost))
+        total_qty = sum(float(i.quantity) for i in t.line_items) if t.line_items else 1.0
+        base_cost_ht = max(15000.0, min(350000.0, total_qty * unit_cost))
+        logistics_cost = 2500.0
 
     # Dual-sided pricing calculation
-    logistics_cost = 2500.0
     floor_price_ttc = PricingHelper.calculate_floor_price(
         estimated_hardware_cost_ht=base_cost_ht,
         target_margin_percent=0.0, # Break-even floor
@@ -1179,17 +1195,20 @@ async def get_tender_pricing_intelligence(
         limit=3
     )
 
+    statutory_cap = None if t_source == "ao" else 500000.0
     return {
         "portal_id": t.portal_id,
+        "source_type": t_source,
         "reference": t.reference,
         "line_item_count": item_count,
+        "estimation_mad": ao_estimation_mad,
         "base_cost_ht": round(base_cost_ht, 2),
         "floor_price_ttc": round(floor_price_ttc, 2),
         "recommended_bid_ttc": round(recommended_bid_ttc, 2),
         "gross_margin_mad": round(gross_margin_mad, 2),
         "target_margin_pct": target_margin_pct,
-        "statutory_cap_mad": 500000.0, # Decree 2-22-431 Art. 91
-        "is_within_statutory_cap": recommended_bid_ttc <= 500000.0,
+        "statutory_cap_mad": statutory_cap, # Decree 2-22-431 Art. 91 (BDC only)
+        "is_within_statutory_cap": True if t_source == "ao" else (recommended_bid_ttc <= 500000.0),
         "historical_comparables": comparables
     }
 
@@ -1312,9 +1331,17 @@ async def download_tender_attachment(
     if cache_file.exists() and cache_file.stat().st_size > 0:
         zip_bytes = cache_file.read_bytes()
     else:
-        # 2. Check if attachment_url is known; if not, discover it live via DetailSpider
+        # 2. Check if attachment_url is known; if not, discover it live
         attachment_url = t.attachment_url
-        if not attachment_url:
+        t_source = getattr(t, "source_type", "bdc") or "bdc"
+        if not attachment_url and t_source == "ao":
+            ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+            if ao_row and ao_row.dce_url:
+                attachment_url = ao_row.dce_url
+                t.attachment_available = True
+                t.attachment_url = attachment_url
+                await session.commit()
+        elif not attachment_url:
             client = PortalHttpClient()
             try:
                 spider = DetailSpider(client)

@@ -74,15 +74,45 @@ class OpportunityXYZEngine:
         # --- Axis Y: Commercial & Budget Potential ---
         y_score = 55.0  # Neutral baseline when historical award context isn't loaded
         source_type = (tender_data.get("source_type") or "bdc").lower()
+        is_ao = source_type in ("ao", "marche_public")
+        ao_detail = tender_data.get("ao_detail") or {}
 
-        if source_type == "marche_public":
-            y_score += 20.0
-            drivers.append(AttentionDriver(
-                axis="Y",
-                impact="+20 pts",
-                label="Appel d'Offres Formel (AO)",
-                detail="Enveloppe budgétaire supérieure au plafond BDC (Art. 91 > 500k MAD).",
-            ))
+        if is_ao:
+            est_mad = ao_detail.get("estimation_mad")
+            if est_mad is not None and float(est_mad) > 0:
+                est_val = float(est_mad)
+                if est_val >= 1_000_000.0:
+                    y_score += 30.0
+                    drivers.append(AttentionDriver(
+                        axis="Y",
+                        impact="+30 pts",
+                        label="Enveloppe AO Majeure",
+                        detail=f"Estimation officielle publiée : {est_val:,.0f} MAD (Appel d'Offres Formel).",
+                    ))
+                elif est_val >= 300_000.0:
+                    y_score += 20.0
+                    drivers.append(AttentionDriver(
+                        axis="Y",
+                        impact="+20 pts",
+                        label="Enveloppe AO Attractive",
+                        detail=f"Estimation officielle publiée : {est_val:,.0f} MAD (Appel d'Offres Formel).",
+                    ))
+                else:
+                    y_score += 8.0
+                    drivers.append(AttentionDriver(
+                        axis="Y",
+                        impact="+8 pts",
+                        label="Appel d'Offres Formel (AO)",
+                        detail=f"Estimation publiée : {est_val:,.0f} MAD.",
+                    ))
+            else:
+                y_score += 20.0
+                drivers.append(AttentionDriver(
+                    axis="Y",
+                    impact="+20 pts",
+                    label="Appel d'Offres Formel (AO)",
+                    detail="Enveloppe budgétaire supérieure au plafond BDC (Art. 91 > 500k MAD).",
+                ))
 
         if similar_awards_median_mad is not None and similar_awards_median_mad > 0:
             if similar_awards_median_mad >= 200000.0:
@@ -110,7 +140,7 @@ class OpportunityXYZEngine:
                     detail=f"Médiane historique modeste ({similar_awards_median_mad:,.0f} MAD TTC).",
                 ))
 
-        if buyer_spent_ytd_mad is not None:
+        if buyer_spent_ytd_mad is not None and not is_ao:
             headroom = max(0.0, 500000.0 - buyer_spent_ytd_mad)
             if headroom >= 200000.0:
                 y_score += 15.0
@@ -120,7 +150,7 @@ class OpportunityXYZEngine:
                     label="Marge Art. 91 Confortable",
                     detail=f"L'acheteur dispose encore de {headroom:,.0f} MAD sur son plafond annuel BDC.",
                 ))
-            elif headroom < 60000.0 and source_type != "marche_public":
+            elif headroom < 60000.0:
                 y_score -= 15.0
                 drivers.append(AttentionDriver(
                     axis="RISK",
@@ -205,6 +235,52 @@ class OpportunityXYZEngine:
                     label="Qualifications / Certifications",
                     detail=", ".join(cps_findings.certifications_required[:3]),
                 ))
+
+        if is_ao and ao_detail:
+            if ao_detail.get("visite_obligatoire") and not (cps_findings and cps_findings.site_visit_required):
+                z_score -= 10.0
+                visite_date = ao_detail.get("visite_date") or "Date à vérifier au RC"
+                drivers.append(AttentionDriver(
+                    axis="RISK",
+                    impact="-10 pts",
+                    label="Visite des Lieux Obligatoire (AO)",
+                    detail=f"Présence requise ({visite_date}) sous peine de rejet du dossier.",
+                ))
+            caut = ao_detail.get("caution_provisoire_mad")
+            if caut is not None and float(caut) > 0:
+                caut_val = float(caut)
+                if caut_val >= 50_000.0:
+                    z_score -= 5.0
+                    drivers.append(AttentionDriver(
+                        axis="RISK",
+                        impact="-5 pts",
+                        label="Caution Provisoire Élevée",
+                        detail=f"Garantie bancaire requise : {caut_val:,.0f} MAD.",
+                    ))
+                else:
+                    drivers.append(AttentionDriver(
+                        axis="Z",
+                        impact="INFO",
+                        label="Caution Provisoire",
+                        detail=f"Garantie bancaire requise : {caut_val:,.0f} MAD.",
+                    ))
+            attr_mode = str(ao_detail.get("attribution_mode") or "").strip()
+            if attr_mode:
+                if "mieux" in attr_mode.lower():
+                    z_score += 5.0
+                    drivers.append(AttentionDriver(
+                        axis="Z",
+                        impact="+5 pts",
+                        label="Attribution Mieux-Disant",
+                        detail="La qualité du mémoire technique pèse dans la notation (pas uniquement le prix).",
+                    ))
+                else:
+                    drivers.append(AttentionDriver(
+                        axis="Z",
+                        impact="INFO",
+                        label=f"Mode : {attr_mode}",
+                        detail="Compétitivité prix déterminante sur le bordereau des prix.",
+                    ))
 
         z_score = round(max(0.0, min(100.0, z_score)), 1)
 

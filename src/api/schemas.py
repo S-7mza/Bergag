@@ -32,7 +32,6 @@ class TenderFeedItem(BaseModel):
     xyz_evaluation: Optional[Dict[str, Any]] = None
     antigravity_study: Optional[Dict[str, Any]] = None
     ao_detail: Optional[Dict[str, Any]] = None
-    ao_detail: Optional[Dict[str, Any]] = None
 
 class TenderDetailResponse(BaseModel):
     portal_id: int

@@ -124,3 +124,37 @@ def test_daily_digest_renders_separate_bdc_and_ao_sections():
     assert "1,450,000 MAD" in html
     assert "Mieux-disant" in html
     assert "refConsultation=845123" in html
+
+
+def test_ao_opportunity_xyz_decision_logic():
+    from datetime import datetime, timedelta, timezone
+    from src.engine.opportunity_xyz import OpportunityXYZEngine
+
+    deadline = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+    tender_data = {
+        "portal_id": AO_PORTAL_ID_OFFSET + 845999,
+        "source_type": "ao",
+        "title": "Développement d'une plateforme SI & Data Analytics",
+        "deadline_at": deadline,
+        "ao_detail": {
+            "estimation_mad": 1_250_000.0,
+            "caution_provisoire_mad": 20_000.0,
+            "visite_obligatoire": True,
+            "visite_date": "05/12/2026 10:00",
+            "attribution_mode": "Mieux-disant",
+        },
+    }
+    res = OpportunityXYZEngine.evaluate(
+        tender_data=tender_data,
+        technical_fit_x=85.0,
+        hardware_dependency="NONE",
+        primary_domain="Data & Web",
+        buyer_spent_ytd_mad=490_000.0,  # Would trigger BDC Art.91 saturation penalty if not AO
+    )
+    labels = [d.label for d in res.attention_drivers]
+    assert "Enveloppe AO Majeure" in labels
+    assert "Plafond Art. 91 Quasi Saturé" not in labels
+    assert "Visite des Lieux Obligatoire (AO)" in labels
+    assert "Attribution Mieux-Disant" in labels
+    assert res.commercial_value_y >= 80.0
+    assert res.priority_tier == "P1"

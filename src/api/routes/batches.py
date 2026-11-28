@@ -332,23 +332,107 @@ ao_router = APIRouter(prefix="/api/admin/ao", tags=["Admin Appels d'Offres"])
 async def get_ao_status(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
-    """Returns count and isolated ingestion status of Appels d'Offres in PostgreSQL."""
+    """Returns count, recent ingested AOs with decision scores, and isolated ingestion status."""
     from datetime import datetime, timezone
     from sqlalchemy import func, select
+    from sqlalchemy.orm import selectinload
     from src.database.session import async_session_factory
-    from src.models.tender import Tender
+    from src.models.tender import AoDetail, Tender
     from src.ingestion.ao.pipeline import ao_ingestion_manager
+    from src.engine.ai_matching_agent import ai_matching_agent
+    from src.engine.cps_extractor import CPSDeterministicExtractor
+    from src.engine.opportunity_xyz import OpportunityXYZEngine
 
     now = datetime.now(timezone.utc)
+    recent_ao = []
     async with async_session_factory() as session:
         total_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao"))).scalar() or 0
         active_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "active", Tender.deadline_at > now))).scalar() or 0
         awarded_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "awarded"))).scalar() or 0
+
+        ao_rows = (
+            await session.execute(
+                select(Tender)
+                .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                .where(Tender.source_type == "ao")
+                .order_by(Tender.status.asc(), Tender.deadline_at.desc())
+                .limit(60)
+            )
+        ).scalars().all()
+
+        ao_ids = [t.portal_id for t in ao_rows]
+        ao_details_map = {}
+        if ao_ids:
+            det_rows = (await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))).scalars().all()
+            for d in det_rows:
+                ao_details_map[int(d.tender_id)] = {
+                    "procedure_type": d.procedure_type,
+                    "attribution_mode": d.attribution_mode,
+                    "estimation_mad": float(d.estimation_mad) if d.estimation_mad is not None else None,
+                    "caution_provisoire_mad": float(d.caution_provisoire_mad) if d.caution_provisoire_mad is not None else None,
+                    "lots": d.lots or [],
+                    "visite_obligatoire": bool(d.visite_obligatoire),
+                    "visite_date": d.visite_date,
+                }
+
+        for t in ao_rows:
+            ao_det = ao_details_map.get(t.portal_id, {})
+            t_dict = {
+                "portal_id": t.portal_id,
+                "source_type": "ao",
+                "ao_detail": ao_det,
+                "reference": t.reference,
+                "title": t.title,
+                "buyer_name": t.buyer.official_name if t.buyer else "Organisme Public",
+                "execution_location": t.execution_location or "Maroc",
+                "main_category": t.main_category,
+                "prestation_type": t.prestation_type,
+                "published_at": t.published_at.isoformat() if t.published_at else None,
+                "deadline_at": t.deadline_at.isoformat() if t.deadline_at else None,
+                "status": t.status,
+                "line_items": [
+                    {"designation": li.designation, "technical_specs": li.technical_specs, "quantity": float(li.quantity or 1.0)}
+                    for li in t.line_items
+                ],
+            }
+            ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id) or ai_matching_agent.diagnose_tender_dict(t_dict, persist=False)
+            xyz = OpportunityXYZEngine.evaluate(
+                tender_data=t_dict,
+                technical_fit_x=ai_diag.matching_rate if ai_diag else 50.0,
+                hardware_dependency=ai_diag.hardware_dependency if ai_diag else "NONE",
+                primary_domain=ai_diag.primary_domain if ai_diag else "",
+                cps_findings=CPSDeterministicExtractor.extract(t_dict),
+            )
+            is_open = t.status == "active" and t.deadline_at and t.deadline_at > now
+            verdict = "CLÔTURÉ" if not is_open else ("GO" if xyz.opportunity_score >= 70 else ("CONSIDER" if xyz.opportunity_score >= 45 else "NO-GO"))
+            recent_ao.append({
+                "portal_id": t.portal_id,
+                "reference": t.reference,
+                "title": t.title,
+                "buyer_name": t_dict["buyer_name"],
+                "execution_location": t_dict["execution_location"],
+                "main_category": t.main_category,
+                "deadline_at": t.deadline_at.strftime("%d/%m/%Y %H:%M") if t.deadline_at else "",
+                "status": t.status,
+                "is_open": bool(is_open),
+                "procedure_type": ao_det.get("procedure_type") or "AOO",
+                "attribution_mode": ao_det.get("attribution_mode") or "Moins-disant",
+                "estimation_mad": ao_det.get("estimation_mad"),
+                "caution_provisoire_mad": ao_det.get("caution_provisoire_mad"),
+                "lots_count": len(ao_det.get("lots") or []) or len(t.line_items) or 1,
+                "visite_obligatoire": bool(ao_det.get("visite_obligatoire")),
+                "opportunity_score": xyz.opportunity_score,
+                "priority_tier": xyz.priority_tier,
+                "decision_verdict": verdict,
+                "ai_matching_rate": round(ai_diag.matching_rate, 1) if ai_diag else None,
+            })
+
     return {
         "success": True,
         "total_ao": total_ao,
         "active_ao": active_ao,
         "awarded_ao": awarded_ao,
+        "recent_ao": recent_ao,
         **ao_ingestion_manager.get_state(),
     }
 

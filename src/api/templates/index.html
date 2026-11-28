@@ -6833,6 +6833,88 @@
                         </div>
                     </div>
 
+                    <!-- Clickable Ingested AOs List (opens the same Fiche 60s Decision Modal as Avis) -->
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-xl space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h4 class="text-sm font-bold text-white flex items-center gap-2">
+                                    <span>🏛️</span>
+                                    <span>Appels d'Offres Ingérés — Décision &amp; Chiffrage (Go / No-Go)</span>
+                                </h4>
+                                <p class="text-[11px] text-slate-400 mt-0.5">Cliquez sur un AO pour ouvrir sa Fiche 60s complète : score X/Y/Z, diagnostic IA, estimation, caution, simulateur de marge et arbitrage.</p>
+                            </div>
+                            <button type="button" @click="sourceType = 'ao'; activeTab = 'feed'; fetchFeed();"
+                                    class="px-3 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-xs font-semibold transition-colors">
+                                Voir tout dans le Flux AO →
+                            </button>
+                        </div>
+
+                        <div class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950">
+                            <table class="w-full text-left text-xs">
+                                <thead class="bg-slate-900/90 text-slate-400 font-bold uppercase text-[10px] border-b border-slate-800">
+                                    <tr>
+                                        <th class="py-2.5 px-3">Décision &amp; Score</th>
+                                        <th class="py-2.5 px-3">Objet &amp; Acheteur</th>
+                                        <th class="py-2.5 px-3 text-right">Estimation / Caution</th>
+                                        <th class="py-2.5 px-3 text-right">Échéance</th>
+                                        <th class="py-2.5 px-3 text-right">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-800/60">
+                                    <template x-if="!aoStatus?.recent_ao || aoStatus.recent_ao.length === 0">
+                                        <tr><td colspan="5" class="py-6 text-center text-slate-500">Aucun Appel d'Offres ingéré pour le moment. Lancez une synchronisation AO ci-dessus.</td></tr>
+                                    </template>
+                                    <template x-for="ao in (aoStatus?.recent_ao || [])" :key="ao.portal_id">
+                                        <tr @click="openModal(ao.portal_id)"
+                                            class="hover:bg-slate-900/80 cursor-pointer transition-colors group">
+                                            <td class="py-3 px-3 align-middle whitespace-nowrap">
+                                                <div class="flex flex-col gap-1 items-start">
+                                                    <span :class="{
+                                                        'bg-emerald-500/15 text-emerald-300 border-emerald-500/30': ao.decision_verdict === 'GO',
+                                                        'bg-amber-500/15 text-amber-300 border-amber-500/30': ao.decision_verdict === 'CONSIDER',
+                                                        'bg-purple-500/15 text-purple-300 border-purple-500/30': ao.decision_verdict === 'CLÔTURÉ',
+                                                        'bg-rose-500/15 text-rose-300 border-rose-500/30': ao.decision_verdict === 'NO-GO'
+                                                    }" class="px-2 py-0.5 rounded-full font-bold border text-[10px] inline-flex items-center gap-1">
+                                                        <span x-text="ao.decision_verdict === 'GO' ? '🎯' : (ao.decision_verdict === 'CONSIDER' ? '⚠️' : (ao.decision_verdict === 'CLÔTURÉ' ? '⏳' : '❌'))"></span>
+                                                        <span x-text="(ao.opportunity_score || 0).toFixed(0) + '% ' + ao.decision_verdict"></span>
+                                                    </span>
+                                                    <div class="flex items-center gap-1 text-[10px] font-mono">
+                                                        <span class="px-1.5 py-0.2 rounded bg-slate-800 text-slate-300" x-text="ao.priority_tier || 'P2'"></span>
+                                                        <span x-show="ao.ai_matching_rate !== null" class="text-indigo-300" x-text="'IA: ' + ao.ai_matching_rate + '%'"></span>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td class="py-3 px-3 align-middle max-w-md">
+                                                <div class="font-bold text-slate-100 group-hover:text-emerald-300 transition-colors line-clamp-2" x-text="ao.title"></div>
+                                                <div class="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
+                                                    <span class="truncate max-w-[220px]" x-text="ao.buyer_name"></span>
+                                                    <span class="text-slate-600">·</span>
+                                                    <span class="font-mono text-slate-300" x-text="ao.reference"></span>
+                                                    <span class="px-1.5 py-0.2 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 text-[10px]" x-text="ao.procedure_type + ' · ' + ao.lots_count + ' lot(s)'"></span>
+                                                    <span x-show="ao.visite_obligatoire" class="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px]">⚠️ Visite</span>
+                                                </div>
+                                            </td>
+                                            <td class="py-3 px-3 align-middle whitespace-nowrap text-right font-mono">
+                                                <div class="font-bold text-emerald-300" x-text="ao.estimation_mad ? (Math.round(ao.estimation_mad).toLocaleString('fr-FR') + ' DH') : 'N/C'"></div>
+                                                <div class="text-[10px] text-amber-300/90 mt-0.5" x-text="ao.caution_provisoire_mad ? ('Caution: ' + Math.round(ao.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH') : 'Caution: N/C'"></div>
+                                            </td>
+                                            <td class="py-3 px-3 align-middle whitespace-nowrap text-right font-mono">
+                                                <div class="font-semibold text-xs" :class="getCountdownUrgencyClass(ao.deadline_at)" x-text="formatCountdown(ao.deadline_at)"></div>
+                                                <div class="text-[10px] text-slate-500 mt-0.5" x-text="ao.deadline_at"></div>
+                                            </td>
+                                            <td class="py-3 px-3 align-middle whitespace-nowrap text-right" @click.stop>
+                                                <button type="button" @click="openModal(ao.portal_id)"
+                                                        class="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg text-[11px] transition-all inline-flex items-center gap-1">
+                                                    <span>⚡</span> <span>Fiche</span>
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
                     <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-xl space-y-3">
                         <h4 class="text-sm font-bold text-white">Historique des Synchronisations AO</h4>
                         <div class="overflow-x-auto">
@@ -7502,11 +7584,12 @@
 
                                 <h4 class="font-bold text-white text-xs flex items-center gap-1.5">
 
-                                    <span>💰</span> Simulateur Marge & Devis Moins-Disant (TGR Article 91)
+                                    <span>💰</span>
+                                    <span x-text="activeTender?.source_type === 'ao' ? 'Simulateur Marge & Offre Financière (Appel d\'Offres)' : 'Simulateur Marge & Devis Moins-Disant (TGR Article 91)'"></span>
 
                                 </h4>
 
-                                <p class="text-[10px] text-slate-400">Calcul en temps réel basé sur les adjudications historiques et le coût de revient</p>
+                                <p class="text-[10px] text-slate-400" x-text="activeTender?.source_type === 'ao' && pricingData?.estimation_mad ? ('Ancré sur l\'estimation officielle : ' + Math.round(pricingData.estimation_mad).toLocaleString('fr-FR') + ' DH') : 'Calcul en temps réel basé sur les adjudications historiques et le coût de revient'"></p>
 
                             </div>
 
@@ -10981,13 +11064,15 @@
 
                     const baseCost = this.pricingData?.base_cost_ht || 25000;
 
+                    const logistics = (this.activeTender?.source_type === 'ao' && this.pricingData?.estimation_mad) ? 0 : 2500;
+
                     const marginMultiplier = 1 + (this.targetMarginPct / 100);
 
                     const tvaMultiplier = 1.20; // 20% TVA Maroc
 
-                    this.calculatedQuoteTtc = (baseCost + 2500) * marginMultiplier * tvaMultiplier;
+                    this.calculatedQuoteTtc = (baseCost + logistics) * marginMultiplier * tvaMultiplier;
 
-                    this.calculatedGrossMargin = (baseCost + 2500) * (this.targetMarginPct / 100) * tvaMultiplier;
+                    this.calculatedGrossMargin = (baseCost + logistics) * (this.targetMarginPct / 100) * tvaMultiplier;
 
                 },
 
