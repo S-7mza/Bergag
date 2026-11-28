@@ -1,5 +1,8 @@
+import json
 import logging
-from typing import Any, Dict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 from src.database.session import async_session_factory
 from src.ingestion.ao.service import AoIngestionService
@@ -8,14 +11,63 @@ from src.scraper.client import PortalHttpClient
 
 logger = logging.getLogger(__name__)
 
+AO_LEDGER_PATH = Path("data/ao_ingestion_ledger.json")
+
 
 class AoIngestionPipeline:
-    """End-to-end Appels d'Offres (AO) ingestion & post-ingestion AI scoring."""
+    """End-to-end Appels d'Offres (AO) ingestion & post-ingestion AI scoring, isolated from BDC BatchManager."""
 
-    async def run(self, max_pages: int = 2) -> Dict[str, Any]:
+    def __init__(self, ledger_path: Optional[Path] = None):
+        self.ledger_path = ledger_path or AO_LEDGER_PATH
+        self.is_running: bool = False
+        self.current_run: Optional[Dict[str, Any]] = None
+        self.history: List[Dict[str, Any]] = self._load_history()
+
+    def _load_history(self) -> List[Dict[str, Any]]:
+        if not self.ledger_path.exists():
+            return []
+        try:
+            raw = json.loads(self.ledger_path.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, list) else []
+        except Exception:
+            return []
+
+    def _persist_history(self) -> None:
+        try:
+            self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.ledger_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.history[:30], ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(self.ledger_path)
+        except Exception as e:
+            logger.warning(f"Could not persist AO ingestion ledger: {e}")
+
+    def get_state(self) -> Dict[str, Any]:
+        return {
+            "is_running": self.is_running,
+            "current_run": self.current_run,
+            "last_run": self.history[0] if self.history else None,
+            "history": self.history[:15],
+        }
+
+    async def run(self, max_pages: int = 2, triggered_by: str = "System") -> Dict[str, Any]:
+        if self.is_running:
+            return {"status": "already_running", "ingested": 0, "errors": 0}
+
+        self.is_running = True
+        started_at = datetime.now(timezone.utc).isoformat()
+        self.current_run = {
+            "started_at": started_at,
+            "max_pages": max_pages,
+            "triggered_by": triggered_by,
+            "status": "in_progress",
+            "ingested": 0,
+            "errors": 0,
+        }
+
         client = PortalHttpClient()
         ingested = 0
         errors = 0
+        err_msg = None
         try:
             spider = AoIngestionSpider(client)
             ao_cards = await spider.fetch_active_ao(max_pages=max_pages)
@@ -31,7 +83,6 @@ class AoIngestionPipeline:
                         errors += 1
                         logger.warning(f"AO upsert failed for #{card.get('portal_id')}: {e}")
 
-            # Score newly ingested AO tenders
             if ingested > 0:
                 try:
                     from src.engine.ai_matching_agent import ai_matching_agent
@@ -44,8 +95,35 @@ class AoIngestionPipeline:
                         )
                 except Exception as e_sc:
                     logger.debug(f"Post-AO AI scoring deferred: {e_sc}")
+        except Exception as e_fatal:
+            err_msg = str(e_fatal)
+            logger.error(f"[AoIngestionPipeline] Fatal error: {e_fatal}", exc_info=True)
         finally:
             await client.close()
+            self.is_running = False
+
+        try:
+            from src.api.routes.feed import invalidate_feed_cache
+            invalidate_feed_cache()
+        except Exception:
+            pass
+
+        run_summary = {
+            "started_at": started_at,
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "max_pages": max_pages,
+            "triggered_by": triggered_by,
+            "status": "failed" if err_msg else "completed",
+            "ingested": ingested,
+            "errors": errors,
+            "error_message": err_msg,
+        }
+        self.current_run = None
+        self.history.insert(0, run_summary)
+        self._persist_history()
 
         logger.info(f"[AoIngestionPipeline] Completed: ingested={ingested}, errors={errors}")
-        return {"ingested": ingested, "errors": errors}
+        return run_summary
+
+
+ao_ingestion_manager = AoIngestionPipeline()

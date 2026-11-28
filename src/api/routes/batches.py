@@ -332,28 +332,39 @@ ao_router = APIRouter(prefix="/api/admin/ao", tags=["Admin Appels d'Offres"])
 async def get_ao_status(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
-    """Returns count of active Appels d'Offres in PostgreSQL (isolated from BDC)."""
+    """Returns count and isolated ingestion status of Appels d'Offres in PostgreSQL."""
     from datetime import datetime, timezone
     from sqlalchemy import func, select
     from src.database.session import async_session_factory
     from src.models.tender import Tender
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
 
     now = datetime.now(timezone.utc)
     async with async_session_factory() as session:
         total_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao"))).scalar() or 0
         active_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "active", Tender.deadline_at > now))).scalar() or 0
-    return {"success": True, "total_ao": total_ao, "active_ao": active_ao}
+    return {
+        "success": True,
+        "total_ao": total_ao,
+        "active_ao": active_ao,
+        **ao_ingestion_manager.get_state(),
+    }
 
 
 @ao_router.post("/sync")
 async def trigger_ao_sync(
+    bg_tasks: BackgroundTasks,
     max_pages: int = Query(2, ge=1, le=10),
     user: User = Depends(require_role(["admin"])),
 ):
-    """Triggers an isolated Appels d'Offres (AO) ingestion cycle."""
-    from src.ingestion.ao.pipeline import AoIngestionPipeline
-    res = await AoIngestionPipeline().run(max_pages=max_pages)
-    from src.api.routes.feed import invalidate_feed_cache
-    invalidate_feed_cache()
-    return {"success": True, **res}
+    """Triggers an isolated Appels d'Offres (AO) ingestion cycle in the background."""
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+    if ao_ingestion_manager.is_running:
+        return {"success": True, "status": "already_running", "message": "Une synchronisation AO est déjà en cours."}
+    bg_tasks.add_task(ao_ingestion_manager.run, max_pages=max_pages, triggered_by=user.full_name)
+    return {
+        "success": True,
+        "status": "started",
+        "message": f"Synchronisation AO lancée en arrière-plan ({max_pages} pages).",
+    }
 
