@@ -10322,7 +10322,10 @@
                 async fetchEmailHistory() {
                     this.emailHistoryLoading = true;
                     try {
-                        const res = await this.authFetch('/api/admin/emails/history?limit=50');
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch('/api/admin/emails/history?limit=50', {
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
+                        });
                         if (res.ok) {
                             const data = await res.json();
                             this.emailHistory = data.emails || [];
@@ -10339,7 +10342,10 @@
 
                 async openEmailDetail(emailId) {
                     try {
-                        const res = await this.authFetch(`/api/admin/emails/history/${emailId}`);
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch(`/api/admin/emails/history/${emailId}`, {
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
+                        });
                         if (res.ok) {
                             const data = await res.json();
                             this.selectedEmail = data.email || null;
@@ -10352,7 +10358,11 @@
                 async triggerDailyDigestNow() {
                     this.digestTriggering = true;
                     try {
-                        const res = await this.authFetch('/api/admin/emails/trigger-digest', { method: 'POST' });
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch('/api/admin/emails/trigger-digest', {
+                            method: 'POST',
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
+                        });
                         const data = await res.json();
                         if (res.ok) {
                             if (data.sent) {
