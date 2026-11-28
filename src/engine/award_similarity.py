@@ -35,6 +35,19 @@ _FRENCH_PROCUREMENT_STOPWORDS: Set[str] = {
     "kelaa", "sraghna", "nador", "laayoune", "dakhla", "errachidia", "taza",
 }
 
+# Generic cross-domain words that must NEVER trigger a similarity match on their own
+# (prevents e.g. 'comptoirs d'information' or 'traitement de bagage' from matching IT/SI tenders).
+_GENERIC_SINGLE_MATCH_WORDS: Set[str] = {
+    "information", "informations", "systeme", "systemes", "traitement", "traitements",
+    "gestion", "solution", "solutions", "technique", "techniques", "electronique",
+    "electroniques", "numerique", "numeriques", "exploitation", "niveau", "sein",
+    "public", "publique", "publiques", "reseau", "reseaux", "controle", "controles",
+    "assistance", "support", "maintenance", "projet", "projets", "programme",
+    "activite", "activites", "appareil", "appareils", "unite", "unites", "base",
+    "donnees", "poste", "postes", "zone", "zones", "bloc", "blocs", "phase",
+    "accompagnement", "suivi", "mise", "jour", "renforcement", "modernisation",
+}
+
 
 def normalize_text(text: str) -> str:
     """Lowercase, strip accents, and normalize punctuation to spaces."""
@@ -128,6 +141,9 @@ class AwardSimilarityEngine:
         matched = [t for t in tender_subject_tokens if t in award_set]
         if not matched:
             return 0.0, False, []
+        if len(matched) == 1 and len(tender_subject_tokens) >= 2:
+            if matched[0] in _GENERIC_SINGLE_MATCH_WORDS or len(matched[0]) < 5:
+                return 0.0, False, []
 
         # Specificity weight: longer technical words carry slightly more signal
         def _tok_weight(tok: str) -> float:
@@ -200,6 +216,7 @@ class AwardSimilarityEngine:
         candidates: List[Award],
         min_similarity: float = 20.0,
         limit: int = 12,
+        tender_source_type: str = "bdc",
     ) -> Dict[str, Any]:
         """Pure in-memory similarity scoring, price corridor & competitor aggregation."""
         tender_tokens = extract_meaningful_tokens(tender_title, extra_texts=line_item_titles[:8])
@@ -207,9 +224,19 @@ class AwardSimilarityEngine:
         tender_buyer_norm = normalize_text(buyer_name)
         tender_nature = classify_award_nature(tender_title)
         now = datetime.now(timezone.utc)
+        is_ao_tender = (tender_source_type or "bdc").lower() == "ao"
+        effective_min_sim = max(min_similarity, 30.0) if is_ao_tender else min_similarity
 
         scored: List[Dict[str, Any]] = []
         for award in candidates:
+            amount = float(award.amount_ttc or 0.0)
+            comp_key = str(getattr(award, "compound_ref_key", "") or "")
+            is_ao_award = comp_key.startswith("AO:")
+
+            # Prevent small BDC micro-orders (< 150k MAD) from distorting AO price benchmarks
+            if is_ao_tender and not is_ao_award and amount < 150000.0:
+                continue
+
             sim_pct, same_buyer, matched_terms = cls.score_award_similarity(
                 tender_tokens=tender_tokens,
                 tender_bigrams=tender_bigrams,
@@ -220,12 +247,13 @@ class AwardSimilarityEngine:
                 now=now,
                 tender_nature=tender_nature,
             )
-            if sim_pct < min_similarity:
+            if sim_pct < effective_min_sim:
                 continue
 
-            amount = float(award.amount_ttc or 0.0)
             scored.append({
                 "award_id": str(award.id),
+                "tender_id": getattr(award, "tender_id", None),
+                "is_ao_award": is_ao_award,
                 "reference": award.reference,
                 "title": award.title_raw,
                 "buyer_name": award.buyer_name_raw,
@@ -376,15 +404,18 @@ class AwardSimilarityEngine:
                 ),
             }
 
+        tender_source_type = getattr(tender, "source_type", "bdc") or "bdc"
         filters = [Award.title_raw.ilike(f"%{kw}%") for kw in search_keywords]
         stmt = (
             select(Award)
             .where(Award.status == "Attribué")
             .where(Award.amount_ttc > 0)
             .where(or_(*filters))
-            .order_by(desc(Award.published_at))
-            .limit(candidate_pool_limit)
         )
+        if tender_source_type == "ao":
+            stmt = stmt.where(or_(Award.compound_ref_key.ilike("AO:%"), Award.amount_ttc >= 150000))
+        stmt = stmt.order_by(desc(Award.published_at)).limit(candidate_pool_limit)
+
         res = await session.execute(stmt)
         candidates = list(res.scalars().all())
 
@@ -395,6 +426,7 @@ class AwardSimilarityEngine:
             candidates=candidates,
             min_similarity=min_similarity,
             limit=limit,
+            tender_source_type=tender_source_type,
         )
         return {
             "portal_id": tender.portal_id,

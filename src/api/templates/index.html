@@ -7437,7 +7437,8 @@
 
                             </span>
 
-                            <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-slate-900 border border-slate-800" x-text="'Couverture Catalogue : ' + (activeTender?.coverage_score !== undefined ? activeTender.coverage_score.toFixed(0) : '0') + '%'"></span>
+                            <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-slate-900 border border-slate-800"
+                                  x-text="activeTender?.source_type === 'ao' ? ('Lots : ' + (activeTender?.ao_detail?.lots?.length || 1) + ' · ' + (activeTender?.ao_detail?.procedure_type || 'AOO')) : ('Couverture Catalogue : ' + (activeTender?.coverage_score !== undefined ? activeTender.coverage_score.toFixed(0) : '0') + '%')"></span>
 
                         </div>
 
@@ -7693,9 +7694,9 @@
 
                         <div>
 
-                            <span class="text-slate-500 text-[10px] block uppercase font-semibold">Prestation</span>
+                            <span class="text-slate-500 text-[10px] block uppercase font-semibold" x-text="activeTender?.source_type === 'ao' ? 'Procédure &amp; Mode' : 'Prestation'"></span>
 
-                            <span class="font-bold text-slate-200" x-text="activeTender?.prestation_type || 'Non spécifié'"></span>
+                            <span class="font-bold text-slate-200" x-text="activeTender?.source_type === 'ao' ? ((activeTender?.ao_detail?.procedure_type || 'AOO') + ' · ' + (activeTender?.ao_detail?.attribution_mode || 'Moins-disant')) : (activeTender?.prestation_type || 'Non spécifié')"></span>
 
                         </div>
 
@@ -7788,8 +7789,10 @@
                                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
                                 </div>
                                 <div>
-                                    <h4 class="font-bold text-slate-100 text-xs">Benchmark Avis Clôturés & Attribués (Similarité)</h4>
-                                    <p class="text-[11px] text-slate-400">Estimation empirique des prix et concurrents récurrents sur des consultations similaires</p>
+                                    <h4 class="font-bold text-slate-100 text-xs"
+                                        x-text="activeTender?.source_type === 'ao' ? 'Benchmark Marchés &amp; AO Attribués (Similarité)' : 'Benchmark Avis Clôturés &amp; Attribués (Similarité)'"></h4>
+                                    <p class="text-[11px] text-slate-400"
+                                       x-text="activeTender?.source_type === 'ao' ? 'Comparables filtrés sur marchés formels et montants ≥ 150k DH (similarité ≥ 30%)' : 'Estimation empirique des prix et concurrents récurrents sur des consultations similaires'"></p>
                                 </div>
                             </div>
                             <template x-if="similarAwardsData && similarAwardsData.price_estimation?.sample_size > 0">
@@ -7811,8 +7814,8 @@
 
                         <!-- No match state -->
                         <div x-show="!similarAwardsLoading && (!similarAwardsData || !similarAwardsData.price_estimation || similarAwardsData.price_estimation.sample_size === 0)"
-                             class="text-xs text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
-                            Aucun marché attribué similaire trouvé dans l'archive pour ces mots-clés.
+                             class="text-xs text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3"
+                             x-text="activeTender?.source_type === 'ao' ? 'Aucun marché ou AO attribué comparable trouvé dans l\'archive (les petits BDC < 150k DH et faux positifs sont exclus pour garantir un benchmark pertinent).' : 'Aucun marché attribué similaire trouvé dans l\'archive pour ces mots-clés.'">
                         </div>
 
                         <!-- Populated similarity intelligence -->
@@ -7834,13 +7837,14 @@
                                     </div>
                                     <div class="bg-slate-950/80 p-2.5 rounded-xl border border-slate-800">
                                         <span class="text-[10px] text-slate-500 block uppercase">Concurrence Moy.</span>
-                                        <span class="text-xs font-semibold text-sky-300 tabular-nums" x-text="(similarAwardsData.price_estimation.avg_devis_count ? similarAwardsData.price_estimation.avg_devis_count + ' devis (' + similarAwardsData.price_estimation.competition_level + ')' : similarAwardsData.price_estimation.competition_level)"></span>
+                                        <span class="text-xs font-semibold text-sky-300 tabular-nums" x-text="similarAwardsData.price_estimation.avg_devis_count ? (similarAwardsData.price_estimation.avg_devis_count + ' devis (' + similarAwardsData.price_estimation.competition_level + ')') : (activeTender?.source_type === 'ao' ? 'Marchés Formels (AO)' : similarAwardsData.price_estimation.competition_level)"></span>
                                     </div>
                                 </div>
 
                                 <!-- Top Competitors on Similar Avis -->
                                 <div x-show="similarAwardsData.top_competitors && similarAwardsData.top_competitors.length > 0" class="space-y-1.5">
-                                    <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Concurrents identifiés sur avis similaires</div>
+                                    <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                                         x-text="activeTender?.source_type === 'ao' ? 'Attributaires identifiés sur marchés similaires' : 'Concurrents identifiés sur avis similaires'"></div>
                                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                         <template x-for="comp in similarAwardsData.top_competitors.slice(0, 6)" :key="comp.winner_name">
                                             <div class="bg-slate-950/80 border border-slate-800/90 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
@@ -7862,7 +7866,8 @@
 
                                 <!-- Comparable Awarded Notices List -->
                                 <div x-show="similarAwardsData.similar_awards && similarAwardsData.similar_awards.length > 0" class="space-y-1.5">
-                                    <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Avis attribués les plus similaires</div>
+                                    <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                                         x-text="activeTender?.source_type === 'ao' ? 'Marchés &amp; AO attribués les plus similaires' : 'Avis attribués les plus similaires'"></div>
                                     <div class="divide-y divide-slate-800/70 bg-slate-950/70 border border-slate-800/90 rounded-xl overflow-hidden">
                                         <template x-for="aw in similarAwardsData.similar_awards.slice(0, 5)" :key="aw.award_id">
                                             <div @click="openAwardDetail(aw)"
@@ -7874,6 +7879,7 @@
                                                 <div class="min-w-0 flex-1">
                                                     <div class="flex items-center gap-2">
                                                         <span class="px-1.5 py-0.5 rounded font-mono tabular-nums text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0" x-text="aw.similarity_pct + '%'"></span>
+                                                        <span x-show="aw.is_ao_award" class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shrink-0">AO</span>
                                                         <span class="font-medium text-slate-200 truncate" :title="aw.title" x-text="aw.title"></span>
                                                     </div>
                                                     <div class="text-[10px] text-slate-400 truncate mt-0.5">
@@ -7887,7 +7893,7 @@
                                                 <div class="text-right font-mono shrink-0">
                                                     <div class="font-bold text-slate-100 tabular-nums" x-text="(aw.amount_ttc || 0).toLocaleString('fr-FR', {maximumFractionDigits: 0}) + ' DH'"></div>
                                                     <div class="text-[10px] text-slate-500 flex items-center justify-end gap-1">
-                                                        <span x-text="aw.devis_received_count ? aw.devis_received_count + ' devis' : 'Attribué'"></span>
+                                                        <span x-text="aw.is_ao_award ? 'AO Attribué' : (aw.devis_received_count ? aw.devis_received_count + ' devis' : 'Attribué')"></span>
                                                         <span class="text-slate-600 group-hover:text-emerald-400 transition-colors">→</span>
                                                     </div>
                                                 </div>
@@ -7899,8 +7905,40 @@
                         </template>
                     </div>
 
-                    <!-- Official Attachment & CPS Documents - Folder Discovery -->
-                    <div x-show="activeTender?.attachment_available" class="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/50 border border-indigo-500/30 rounded-2xl p-4 space-y-3.5 shadow-xl">
+                    <!-- AO Official DCE Card (Atexo Portal) -->
+                    <div x-show="activeTender?.source_type === 'ao'" x-cloak class="bg-gradient-to-r from-slate-900 via-slate-900 to-cyan-950/40 border border-cyan-500/30 rounded-2xl p-4 flex flex-wrap justify-between items-center gap-3 shadow-xl">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center text-lg shrink-0">
+                                📁
+                            </div>
+                            <div>
+                                <h4 class="font-bold text-white text-xs flex items-center gap-2">
+                                    <span>Dossier de Consultation des Entreprises (DCE · Atexo)</span>
+                                    <span class="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-semibold">
+                                        CPS · RC · BPDE
+                                    </span>
+                                </h4>
+                                <p class="text-[11px] text-slate-400">
+                                    Accédez directement au Règlement de Consultation, CPS et Bordereau des Prix sur le portail officiel.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <template x-if="activeTender?.ao_detail?.dce_url">
+                                <a :href="activeTender.ao_detail.dce_url" target="_blank" rel="noopener noreferrer"
+                                   class="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                                    <span>📥</span> Télécharger DCE ↗
+                                </a>
+                            </template>
+                            <a x-show="activeTender?.portal_url" :href="activeTender?.portal_url" target="_blank" rel="noopener noreferrer"
+                               class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold border border-slate-700 flex items-center gap-1.5">
+                                <span>🏛️</span> Fiche Atexo ↗
+                            </a>
+                        </div>
+                    </div>
+
+                    <!-- Official Attachment & CPS Documents - Folder Discovery (BDC only) -->
+                    <div x-show="activeTender?.source_type !== 'ao' && activeTender?.attachment_available" class="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/50 border border-indigo-500/30 rounded-2xl p-4 space-y-3.5 shadow-xl">
                         <div class="flex flex-wrap justify-between items-center gap-2">
                             <div class="flex items-center gap-3">
                                 <div class="w-9 h-9 rounded-xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-lg shrink-0">
@@ -8038,14 +8076,14 @@
 
                             <h4 class="font-bold text-white text-xs">
 
-                                Articles au Devis & Spécifications (<span x-text="activeTender?.line_items?.length || 0"></span>)
+                                <span x-text="activeTender?.source_type === 'ao' ? 'Lots &amp; Objet de l\'Appel d\'Offres' : 'Articles au Devis &amp; Spécifications'"></span> (<span x-text="activeTender?.line_items?.length || 0"></span>)
 
                             </h4>
 
                             
 
                             <div class="flex items-center gap-2">
-                                <template x-if="activeTender?.attachment_available">
+                                <template x-if="activeTender?.source_type !== 'ao' && activeTender?.attachment_available">
                                     <a :href="'/api/tenders/' + activeTender?.portal_id + '/attachment/download'" 
                                        download
                                        title="Télécharger l'archive officielle CPS (.ZIP)"
@@ -10935,9 +10973,9 @@
 
                         }
 
-                        // Fetch official attachment files (CPS, Bordereau, etc.)
+                        // Fetch official attachment files (BDC ZIP only; AO uses DCE portal links)
                         this.attachmentFilesData = null;
-                        if (this.activeTender?.attachment_available) {
+                        if (this.activeTender?.source_type !== 'ao' && this.activeTender?.attachment_available) {
                             fetch(`/api/tenders/${portalId}/attachment/files`)
                                 .then(r => r.ok ? r.json() : null)
                                 .then(d => { if (d && d.available) this.attachmentFilesData = d; })

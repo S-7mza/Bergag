@@ -9,6 +9,7 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any, Tuple
 from fastapi import APIRouter, Depends, Query, HTTPException, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select, desc, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -1086,6 +1087,10 @@ async def get_tender_detail(
         else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
     )
 
+    resolved_prestation = t.prestation_type
+    if not resolved_prestation and t_source == "ao" and ao_info_detail:
+        resolved_prestation = f"{ao_info_detail.get('procedure_type') or 'AOO'} · {ao_info_detail.get('attribution_mode') or 'Moins-disant'}"
+
     return TenderDetailResponse(
         portal_id=t.portal_id,
         source_type=t_source,
@@ -1094,7 +1099,7 @@ async def get_tender_detail(
         buyer_name=t.buyer.official_name if t.buyer else "Acheteur Inconnu",
         execution_location=t.execution_location or "Maroc (National)",
         main_category=t.main_category,
-        prestation_type=t.prestation_type,
+        prestation_type=resolved_prestation,
         published_at=t.published_at.strftime("%d/%m/%Y %H:%M"),
         deadline_at=t.deadline_at.strftime("%d/%m/%Y %H:%M"),
         status=t.status,
@@ -1239,12 +1244,15 @@ async def get_tender_similar_awards(
     if not t:
         raise HTTPException(status_code=404, detail=f"Tender #{portal_id} not found")
 
-    return await AwardSimilarityEngine.find_similar_awards(
+    t_source = getattr(t, "source_type", "bdc") or "bdc"
+    sim_res = await AwardSimilarityEngine.find_similar_awards(
         session=session,
         tender=t,
         min_similarity=min_similarity,
         limit=limit,
     )
+    sim_res["source_type"] = t_source
+    return sim_res
 
 @router.get("/tenders/{portal_id}/export-bordereau")
 async def export_bordereau_csv(
@@ -1269,10 +1277,12 @@ async def export_bordereau_csv(
     writer = csv.writer(output, delimiter=';', quoting=csv.QUOTE_MINIMAL)
 
     # Header metadata matching Moroccan TGR administrative standards
+    t_source = getattr(t, "source_type", "bdc") or "bdc"
+    doc_prefix = "APPEL D'OFFRES N°" if t_source == "ao" else "CONSULTATION BDC N°"
     buyer_name = t.buyer.official_name if t.buyer else "Organisme Public"
     writer.writerow(["ROYAUME DU MAROC"])
     writer.writerow([f"ACHETEUR PUBLIC : {buyer_name}"])
-    writer.writerow([f"CONSULTATION BDC N° : {t.reference} (ID Portail : #{t.portal_id})"])
+    writer.writerow([f"{doc_prefix} : {t.reference} (ID Portail : #{t.portal_id})"])
     writer.writerow([f"OBJET : {t.title}"])
     writer.writerow([f"DATE LIMITE DE DÉPÔT : {t.deadline_at.strftime('%d/%m/%Y %H:%M')}"])
     writer.writerow([])
@@ -1305,7 +1315,8 @@ async def export_bordereau_csv(
         ])
 
     csv_content = "\ufeff" + output.getvalue() # Add UTF-8 BOM for Microsoft Excel
-    filename = f"Bordereau_BDC_{t.portal_id}_{t.reference.replace('/', '-')}.csv"
+    file_tag = "AO" if t_source == "ao" else "BDC"
+    filename = f"Bordereau_{file_tag}_{t.portal_id}_{t.reference.replace('/', '-')}.csv"
 
     return Response(
         content=csv_content.encode("utf-8"),
@@ -1327,6 +1338,16 @@ async def download_tender_attachment(
     t = res.scalar_one_or_none()
     if not t:
         raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+
+    if (getattr(t, "source_type", "bdc") or "bdc") == "ao":
+        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        dce_url = (ao_row.dce_url if ao_row and ao_row.dce_url else t.attachment_url)
+        if dce_url:
+            return RedirectResponse(url=dce_url)
+        raise HTTPException(
+            status_code=404,
+            detail="Aucun lien DCE n'a été publié pour cet Appel d'Offres sur le portail Atexo."
+        )
 
     cache_dir = Path("data/attachments")
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -1404,6 +1425,18 @@ async def get_tender_attachment_files(
     t = res.scalar_one_or_none()
     if not t:
         raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+
+    if (getattr(t, "source_type", "bdc") or "bdc") == "ao":
+        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        dce_url = (ao_row.dce_url if ao_row and ao_row.dce_url else t.attachment_url)
+        return {
+            "portal_id": portal_id,
+            "available": False,
+            "is_ao_dce": True,
+            "dce_url": dce_url,
+            "message": "Pour les Appels d'Offres, le dossier DCE se télécharge directement depuis le portail Atexo.",
+            "files": []
+        }
 
     cache_dir = Path("data/attachments")
     cache_dir.mkdir(parents=True, exist_ok=True)

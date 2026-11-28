@@ -152,14 +152,15 @@ class ScoringCascadeEngine:
         feasibility_score = 40.0 if has_geo_issue else 100.0
 
         # Technical Alignment Score (based on actual products, specifications, and keywords)
-        if line_items:
+        is_ao = (tender_data.get("source_type") or "bdc").lower() == "ao"
+        if line_items and not is_ao:
             tech_alignment_score = (
                 (coverage_score * weights.line_item_coverage) +
                 (lexical_score * weights.semantic_similarity) +
                 (feasibility_score * weights.feasibility_proximity)
             )
         else:
-            # Graceful fallback when BOM line_items are empty (e.g. AO or CPS-only notices)
+            # Graceful fallback when BOM line_items are empty or tender is an AO (lot-level / title-level scope)
             non_bom_w = weights.semantic_similarity + weights.feasibility_proximity
             if non_bom_w > 0:
                 tech_alignment_score = (

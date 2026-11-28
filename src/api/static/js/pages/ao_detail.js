@@ -6,6 +6,7 @@ function aoDetailPage(portalId) {
         portalId,
         tender: null,
         pricing: null,
+        similarAwards: null,
         loading: true,
         error: '',
         targetMarginPct: 20,
@@ -32,6 +33,11 @@ function aoDetailPage(portalId) {
                 );
                 if (pricingRes.ok) {
                     this.pricing = await pricingRes.json();
+                }
+
+                const simRes = await window.BergagAPI.get(`/api/tenders/${this.portalId}/similar-awards`);
+                if (simRes.ok) {
+                    this.similarAwards = await simRes.json();
                 }
             } catch (e) {
                 this.error = "Erreur réseau lors du chargement de l'Appel d'Offres.";

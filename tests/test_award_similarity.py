@@ -160,3 +160,63 @@ def test_institution_name_does_not_match_unrelated_catering_or_ac():
     matched_refs = [a["reference"] for a in result["similar_awards"]]
     assert "CATER/2026" not in matched_refs
     assert "OFFICE/2026" in matched_refs
+
+
+def test_ao_similarity_excludes_airport_desks_scales_and_small_bdc():
+    """
+    Regression: an IT / SI Appel d'Offres must NOT match airport information desk
+    outsourcing, baggage scale calibration, or small <150k MAD BDC orders.
+    """
+    candidates = [
+        _make_award(
+            reference="BDC-SI/2026",
+            title="Maintenance du système d'information de la CCISFM",
+            buyer="CHAMBRE DE COMMERCE FES MEKNES",
+            winner="FUTURE-FOUNDERS",
+            amount_ttc=39600.0,
+            devis_count=9,
+        ),
+        _make_award(
+            reference="DESK/2026",
+            title="Externalisation des prestations rendues au niveau des comptoirs d'information de l'aéroport de Laâyoune Hassan 1er",
+            buyer="ONDA - AEROPORT LAAYOUNE HASSAN 1er",
+            winner="ARMONIA FACILITIES",
+            amount_ttc=24240.0,
+            devis_count=5,
+        ),
+        _make_award(
+            reference="SCALE/2026",
+            title="TARAGE, ETALONNAGE ET CERTIFICATION DES BASCULES ÉLECTRONIQUES DU SYSTEME DE TRAITEMENT DE BAGAGE DE L'AÉROPORT NADOR AL AROUI",
+            buyer="ONDA - AEROPORT NADOR EL AROUI",
+            winner="MAROC PESAGE PRO",
+            amount_ttc=190000.0,
+            devis_count=3,
+        ),
+        _make_award(
+            reference="GIS-AO/2026",
+            title="Entretien des licences ArcGIS et développement du Système d'Information Géographique du Ministère",
+            buyer="DIRECTION DES SYSTEMES D'INFORMATION",
+            winner="GEOMATIC",
+            amount_ttc=432000.0,
+            devis_count=6,
+        ),
+    ]
+    # Mark GIS-AO/2026 as an AO award
+    candidates[3].compound_ref_key = "AO:845111"
+
+    result = AwardSimilarityEngine.analyze_candidates(
+        tender_title="Refonte et maintenance du système d'information et portail web",
+        buyer_name="MINISTERE DE LA TRANSITION NUMERIQUE",
+        line_item_titles=["Développement du système d'information"],
+        candidates=candidates,
+        min_similarity=20.0,
+        limit=10,
+        tender_source_type="ao",
+    )
+
+    matched_refs = [a["reference"] for a in result["similar_awards"]]
+    assert "DESK/2026" not in matched_refs
+    assert "SCALE/2026" not in matched_refs
+    assert "BDC-SI/2026" not in matched_refs
+    assert "GIS-AO/2026" in matched_refs
+    assert result["similar_awards"][0]["is_ao_award"] is True

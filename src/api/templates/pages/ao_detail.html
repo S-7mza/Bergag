@@ -35,8 +35,14 @@
                               x-text="tender.ao_detail?.procedure_type || 'AOO'"></span>
                         <span class="text-slate-400" x-text="'Réf: ' + (tender.reference || 'N/A')"></span>
                     </div>
-                    <span class="px-3 py-1 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono font-black text-sm"
-                          x-text="(tender.match_score ?? 0) + '%'"></span>
+                    <span class="px-3 py-1 rounded-xl font-mono font-black text-sm border"
+                          :class="{
+                              'bg-emerald-500/20 text-emerald-300 border-emerald-500/30': tender.decision_verdict === 'GO',
+                              'bg-amber-500/20 text-amber-300 border-amber-500/30': tender.decision_verdict === 'CONSIDER',
+                              'bg-purple-500/20 text-purple-300 border-purple-500/30': tender.decision_verdict === 'CLÔTURÉ',
+                              'bg-rose-500/20 text-rose-300 border-rose-500/30': tender.decision_verdict === 'NO-GO' || tender.decision_verdict === 'ANNULÉ'
+                          }"
+                          x-text="((tender.match_score ?? 0).toFixed ? (tender.match_score ?? 0).toFixed(0) : (tender.match_score ?? 0)) + '% ' + (tender.decision_verdict || '')"></span>
                 </div>
 
                 <h1 class="text-lg sm:text-xl font-bold text-white leading-snug" x-text="tender.title"></h1>
@@ -93,6 +99,38 @@
                             🏛️ Voir sur Marchés Publics ↗
                         </a>
                     </div>
+                </div>
+            </div>
+
+            <!-- Decision & X/Y/Z Opportunity Analysis -->
+            <div x-show="tender.llm_reasoning || tender.xyz_evaluation || tender.ai_matching" class="bg-slate-900 rounded-2xl border border-emerald-500/30 p-6 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h2 class="text-sm font-bold text-white">🧭 Synthèse d'Arbitrage &amp; Décision X / Y / Z</h2>
+                    <span x-show="tender.xyz_evaluation" class="px-2.5 py-1 rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono text-xs font-bold"
+                          x-text="'Opportunité : ' + (tender.xyz_evaluation?.opportunity_score ?? 0).toFixed(0) + '% · ' + (tender.xyz_evaluation?.priority_tier || 'P2')"></span>
+                </div>
+                <p x-show="tender.llm_reasoning" class="text-xs text-slate-300 leading-relaxed" x-text="tender.llm_reasoning"></p>
+                <div x-show="tender.xyz_evaluation" class="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-950 p-3.5 rounded-xl border border-slate-800 text-xs font-mono">
+                    <div>
+                        <span class="text-slate-400 block text-[10px]">X · Fit Technique</span>
+                        <span class="font-bold text-indigo-300" x-text="(tender.xyz_evaluation?.technical_fit_x ?? 0).toFixed(0) + '%'"></span>
+                    </div>
+                    <div>
+                        <span class="text-slate-400 block text-[10px]">Y · Enveloppe &amp; Potentiel</span>
+                        <span class="font-bold text-emerald-300" x-text="(tender.xyz_evaluation?.commercial_value_y ?? 0).toFixed(0) + '%'"></span>
+                    </div>
+                    <div>
+                        <span class="text-slate-400 block text-[10px]">Z · Chances &amp; Risques</span>
+                        <span class="font-bold text-amber-300" x-text="(tender.xyz_evaluation?.win_probability_z ?? 0).toFixed(0) + '%'"></span>
+                    </div>
+                </div>
+                <div x-show="tender.xyz_evaluation?.attention_drivers?.length" class="space-y-1.5">
+                    <template x-for="(drv, dIdx) in (tender.xyz_evaluation?.attention_drivers || [])" :key="dIdx">
+                        <div class="text-[11px] bg-slate-950/70 border border-slate-800 rounded-lg px-3 py-2 flex items-start gap-2">
+                            <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold bg-indigo-500/20 text-indigo-300 shrink-0" x-text="drv.axis + ' ' + drv.impact"></span>
+                            <div><strong class="text-white" x-text="drv.label + ' : '"></strong><span class="text-slate-300" x-text="drv.detail"></span></div>
+                        </div>
+                    </template>
                 </div>
             </div>
 
