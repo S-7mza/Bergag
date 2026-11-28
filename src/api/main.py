@@ -22,6 +22,7 @@ from src.api.routes.awards_ingestion import router as awards_ingestion_router
 from src.api.routes.offline_ingestion import router as offline_ingestion_router
 from src.api.routes.agent_diagnostics import router as agent_diagnostics_router
 from src.api.routes.tuner import router as tuner_router
+from src.api.routes.pages import router as pages_router
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,7 @@ app.include_router(awards_ingestion_router)
 app.include_router(offline_ingestion_router)
 app.include_router(agent_diagnostics_router)
 app.include_router(tuner_router)
+app.include_router(pages_router)
 
 # Mount static files directory if present
 if STATIC_DIR.exists():
@@ -322,9 +324,19 @@ async def serve_avis_deep_link(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ):
-    """Serves the dashboard with tender-specific Open Graph tags for WhatsApp/social sharing."""
+    """Serves the dedicated full-page tender dossier with Open Graph tags for WhatsApp/social sharing."""
+    from src.api.routes.pages import templates as page_templates
+
     base_url = _get_public_base_url(request)
     tender_info = await _resolve_tender_og_info(portal_id, session)
     page_url = f"{base_url}/avis/{portal_id}"
     og_tags = render_og_meta_tags(base_url, tender_info=tender_info, page_url=page_url)
-    return HTMLResponse(content=_inject_og_meta(load_dashboard_html(), og_tags))
+    return page_templates.TemplateResponse(
+        request,
+        "pages/avis_detail.html",
+        {
+            "active_nav": "feed",
+            "portal_id": portal_id,
+            "og_tags": og_tags,
+        },
+    )

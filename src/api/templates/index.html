@@ -4663,7 +4663,7 @@
 
                             <button type="button" @click="runActiveAudit(true)" :disabled="auditingActive"
 
-                                    class="px-3.5 py-2 rounded-2xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-emerald-400 hover:border-emerald-500/50 text-xs font-bold transition-all flex items-center gap-2 shadow-sm active:scale-95 disabled:opacity-50">
+                                    class="px-3.5 py-2 rounded-2xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-emerald-400 hover:border-emerald-500/50 text-xs font-bold transition-all flex items-center gap-2 shadow-sm active:scale-95 disabled:opacity-50 whitespace-nowrap shrink-0">
 
                                 <span :class="auditingActive ? 'animate-spin text-emerald-400' : ''">🔄</span>
 
@@ -4685,29 +4685,29 @@
 
                                 <div>
 
-                                    <div class="flex items-center justify-between mb-1">
+                                    <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
 
                                         <span class="text-[10px] font-mono uppercase text-slate-500 font-bold">1. Portail Officiel (TGR Actifs)</span>
 
-                                        <span x-show="activeAudit?.is_cached" class="text-[10px] text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 font-mono">⚡ Cache ({activeAudit?.cache_age_seconds}s)</span>
+                                        <span x-show="activeAudit?.is_cached" x-text="'⚡ Cache (' + (activeAudit?.cache_age_seconds ?? 0) + 's)'" class="text-[10px] text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 font-mono whitespace-nowrap shrink-0"></span>
 
                                     </div>
 
-                                    <div class="flex items-baseline gap-2">
+                                    <div class="flex flex-wrap items-baseline gap-2">
 
                                         <template x-if="auditingActive">
 
-                                            <span class="text-2xl font-black font-mono text-emerald-400 animate-pulse">Comptage...</span>
+                                            <span class="text-2xl font-black font-mono text-emerald-400 animate-pulse whitespace-nowrap">Comptage...</span>
 
                                         </template>
 
                                         <template x-if="!auditingActive">
 
-                                            <span class="text-2xl font-black font-mono text-emerald-400" x-text="(activeAudit ? activeAudit.portal_total_active : 0) + ' avis'"></span>
+                                            <span class="text-2xl font-black font-mono text-emerald-400 whitespace-nowrap shrink-0" x-text="(activeAudit ? activeAudit.portal_total_active : 0) + ' avis'"></span>
 
                                         </template>
 
-                                        <span class="text-[10px] text-slate-500">en cours de dépôt</span>
+                                        <span class="text-[10px] text-slate-500 whitespace-nowrap">en cours de dépôt</span>
 
                                     </div>
 
@@ -4739,23 +4739,23 @@
 
                                 <div>
 
-                                    <span class="text-[10px] font-mono uppercase text-slate-500 font-bold block mb-1">2. Base Locale (PostgreSQL Actifs)</span>
+                                    <span class="text-[10px] font-mono uppercase text-slate-500 font-bold block mb-1.5">2. Base Locale (PostgreSQL Actifs)</span>
 
-                                    <div class="flex items-baseline gap-2">
+                                    <div class="flex flex-wrap items-baseline gap-2">
 
                                         <template x-if="auditingActive">
 
-                                            <span class="text-2xl font-black font-mono text-indigo-400 animate-pulse">Comptage...</span>
+                                            <span class="text-2xl font-black font-mono text-indigo-400 animate-pulse whitespace-nowrap">Comptage...</span>
 
                                         </template>
 
                                         <template x-if="!auditingActive">
 
-                                            <span class="text-2xl font-black font-mono text-indigo-400" x-text="(activeAudit ? activeAudit.db_total_active : 0) + ' avis'"></span>
+                                            <span class="text-2xl font-black font-mono text-indigo-400 whitespace-nowrap shrink-0" x-text="(activeAudit ? activeAudit.db_total_active : 0) + ' avis'"></span>
 
                                         </template>
 
-                                        <span class="text-[10px] text-slate-500">enregistrés (échéance > now)</span>
+                                        <span class="text-[10px] text-slate-500 whitespace-nowrap">enregistrés (échéance &gt; now)</span>
 
                                     </div>
 
@@ -5287,29 +5287,29 @@
 
                             <div>
 
-                                <div class="flex items-center justify-between mb-1">
+                                <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
 
                                     <span class="text-[10px] font-mono uppercase text-slate-500 font-bold">1. Portail Officiel (TGR)</span>
 
-                                    <span x-show="dateAudit?.is_cached" class="text-[10px] text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 font-mono">⚡ Cache ({dateAudit?.cache_age_seconds}s)</span>
+                                    <span x-show="dateAudit?.is_cached" x-text="'⚡ Cache (' + (dateAudit?.cache_age_seconds ?? 0) + 's)'" class="text-[10px] text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 font-mono whitespace-nowrap shrink-0"></span>
 
                                 </div>
 
-                                <div class="flex items-baseline gap-2">
+                                <div class="flex flex-wrap items-baseline gap-2">
 
                                     <template x-if="auditingDate">
 
-                                        <span class="text-2xl font-black font-mono text-emerald-400 animate-pulse">Calcul...</span>
+                                        <span class="text-2xl font-black font-mono text-emerald-400 animate-pulse whitespace-nowrap">Calcul...</span>
 
                                     </template>
 
                                     <template x-if="!auditingDate">
 
-                                        <span class="text-2xl font-black font-mono text-emerald-400" x-text="(dateAudit ? dateAudit.portal_total_published : 0) + ' avis'"></span>
+                                        <span class="text-2xl font-black font-mono text-emerald-400 whitespace-nowrap shrink-0" x-text="(dateAudit ? dateAudit.portal_total_published : 0) + ' avis'"></span>
 
                                     </template>
 
-                                    <span class="text-[10px] text-slate-500">publiés</span>
+                                    <span class="text-[10px] text-slate-500 whitespace-nowrap">publiés</span>
 
                                 </div>
 
@@ -6800,6 +6800,8 @@
                                     <option value="5">5 pages (250 AO)</option>
                                     <option value="10">10 pages (500 AO)</option>
                                     <option value="20">20 pages (1000 AO)</option>
+                                    <option value="50">50 pages (2500 AO)</option>
+                                    <option value="130">130 pages (Tous les AO ouverts ~6400)</option>
                                 </select>
                                 <button type="button" @click="triggerAoSync(aoMaxPages)" :disabled="aoSyncing || aoStatus?.is_running"
                                         class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold transition-colors flex items-center gap-2">

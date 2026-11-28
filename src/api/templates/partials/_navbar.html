@@ -1,0 +1,102 @@
+<!-- Top App Bar -->
+<header class="bg-[#0e1117]/95 backdrop-blur-sm border-b border-white/[0.07] sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap justify-between items-center gap-4">
+        <!-- Brand -->
+        <a href="/" class="flex items-center gap-3 group">
+            <div class="w-8 h-8 rounded-lg bg-emerald-500 flex items-center justify-center font-bold text-sm text-zinc-950 tracking-tight group-hover:bg-emerald-400 transition-colors">
+                B
+            </div>
+            <div>
+                <div class="flex items-center gap-2">
+                    <span class="text-sm font-semibold tracking-tight text-white">Bergag</span>
+                    <span class="text-[11px] text-slate-500 font-normal hidden sm:inline">&bull; Portail Marocain des Marchés Publics</span>
+                </div>
+                <p class="text-[11px] text-slate-500 sm:hidden">Portail Marocain des Marchés Publics</p>
+            </div>
+        </a>
+
+        <!-- User Account Pill -->
+        <div class="flex items-center gap-3">
+            <div x-show="$store.app.isAuthenticated" x-cloak class="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800">
+                <div class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs uppercase shadow-sm"
+                     :class="{
+                        'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30': $store.app.currentUser.role === 'admin',
+                        'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30': $store.app.currentUser.role === 'analyst',
+                        'bg-amber-500/20 text-amber-400 border border-amber-500/30': $store.app.currentUser.role === 'viewer'
+                     }"
+                     x-text="($store.app.currentUser.full_name || 'U').substring(0, 2)">
+                </div>
+                <div class="text-left text-xs hidden sm:block">
+                    <div class="font-bold text-white text-[12px] leading-tight" x-text="$store.app.currentUser.full_name"></div>
+                    <div class="text-[10px] text-slate-400 flex items-center gap-1">
+                        <span class="uppercase font-semibold"
+                              :class="{
+                                  'text-emerald-400': $store.app.currentUser.role === 'admin',
+                                  'text-indigo-400': $store.app.currentUser.role === 'analyst',
+                                  'text-amber-400': $store.app.currentUser.role === 'viewer'
+                              }"
+                              x-text="$store.app.currentUser.role"></span>
+                    </div>
+                </div>
+                <button type="button" @click="$store.app.logout()" title="Se déconnecter"
+                        class="ml-1 px-2 py-1 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 text-[11px] font-medium transition-colors">
+                    Quitter
+                </button>
+            </div>
+
+            <a x-show="!$store.app.isAuthenticated && !$store.app.authLoading" x-cloak href="/login"
+               class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition-colors">
+                Connexion
+            </a>
+        </div>
+    </div>
+</header>
+
+<!-- Sub-Nav Modules Bar (Real Multi-Page Links) -->
+<div class="bg-[#0e1117] border-b border-white/[0.06] px-4 sm:px-6 lg:px-8">
+    <div class="max-w-7xl mx-auto flex items-center justify-between overflow-x-auto py-1.5 gap-4">
+        <nav class="flex items-center gap-1 text-xs font-medium">
+            <a href="/"
+               class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-white/[0.08] text-white' if active_nav == 'feed' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+                <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+                <span>Opportunités</span>
+            </a>
+
+            <a href="/pipeline"
+               class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-white/[0.08] text-white' if active_nav == 'pipeline' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h6M8 17h4"/></svg>
+                <span>Mes Dossiers</span>
+            </a>
+
+            <a x-show="$store.app.hasPermission('radar:view_all') || $store.app.hasPermission('radar:view_competitors')" x-cloak
+               href="/radar"
+               class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-white/[0.08] text-white' if active_nav == 'radar' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V8M17 16v-8"/></svg>
+                <span>Radar &amp; Concurrence</span>
+            </a>
+
+            <a x-show="$store.app.currentUser.role !== 'viewer'" x-cloak
+               href="/tuner"
+               class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-indigo-500/15 text-indigo-200' if active_nav == 'tuner' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+                <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
+                <span>Swipe &amp; Tune</span>
+            </a>
+
+            <a x-show="$store.app.hasPermission('tender:pricing_calculator')" x-cloak
+               href="/chiffrage"
+               class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-white/[0.08] text-white' if active_nav == 'pricing' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>
+                <span>Chiffrage &amp; Devis</span>
+            </a>
+        </nav>
+
+        <div class="flex items-center gap-2 flex-shrink-0">
+            <a x-show="$store.app.currentUser.role === 'admin'" x-cloak
+               href="/admin/ingestion"
+               class="px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-white/[0.10] text-white border-white/20' if active_nav == 'admin' else 'bg-white/[0.03] text-slate-300 border-white/[0.08] hover:bg-white/[0.07] hover:text-white' }}">
+                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+                <span>Administration</span>
+            </a>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,203 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Swipe &amp; Tune IA &bull; Bergag{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/pages/tuner.js"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="tunerPage()" @keydown.window="handleKeydown($event)" class="space-y-6">
+    <!-- Top HUD Telemetry & Controls -->
+    <div class="bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 rounded-2xl border border-indigo-500/30 p-5 shadow-xl">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+                <div class="flex items-center gap-2.5">
+                    <span class="text-2xl">🧠</span>
+                    <h1 class="text-lg font-extrabold text-white tracking-tight">Studio d'Entraînement IA (Swipe &amp; Tune)</h1>
+                    <span class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-[10px] font-bold uppercase tracking-wider">Active Learning</span>
+                </div>
+                <p class="text-xs text-slate-400 mt-1">
+                    Glissez à <strong class="text-emerald-400">droite (→)</strong> si l'avis est pertinent, à <strong class="text-rose-400">gauche (←)</strong> pour l'écarter.
+                </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+                <select x-model="tunerProfileId" @change="loadTunerCards()"
+                        class="bg-slate-950 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-3 py-2 focus:border-indigo-500 outline-none">
+                    <template x-for="p in availableProfiles.filter(x => x.id !== 'all')" :key="p.id">
+                        <option :value="p.id" x-text="(p.icon || '🏷️') + ' ' + p.profile_name"></option>
+                    </template>
+                </select>
+
+                <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-semibold">
+                    <button type="button" @click="tunerScope = 'all'; loadTunerCards()" :class="tunerScope === 'all' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'" class="px-2.5 py-1 rounded-lg transition-colors">Tous</button>
+                    <button type="button" @click="tunerScope = 'active'; loadTunerCards()" :class="tunerScope === 'active' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'" class="px-2.5 py-1 rounded-lg transition-colors">Actifs</button>
+                    <button type="button" @click="tunerScope = 'closed'; loadTunerCards()" :class="tunerScope === 'closed' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'" class="px-2.5 py-1 rounded-lg transition-colors">Clos</button>
+                </div>
+
+                <button type="button" @click="undoTunerSwipe()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-xl border border-slate-700">
+                    ↺ Annuler (Z)
+                </button>
+
+                <button type="button" @click="saveTunerLogic()" :disabled="tunerSaving"
+                        class="px-4 py-2 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-black text-xs rounded-xl shadow-lg disabled:opacity-50">
+                    <span x-text="tunerSaving ? 'Enregistrement...' : '💾 Enregistrer la logique'"></span>
+                </button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4 pt-4 border-t border-slate-800/80">
+            <div class="bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
+                <div class="text-[10px] text-slate-400 font-mono uppercase">Avis Annotés</div>
+                <div class="text-lg font-black text-white mt-0.5 flex items-baseline gap-2">
+                    <span x-text="tunerStats?.metrics?.total_swipes || 0"></span>
+                    <span class="text-[11px] font-semibold text-emerald-400" x-text="'+' + (tunerStats?.metrics?.accepted_count || 0)"></span>
+                    <span class="text-[11px] font-semibold text-rose-400" x-text="'-' + (tunerStats?.metrics?.rejected_count || 0)"></span>
+                </div>
+            </div>
+            <div class="bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
+                <div class="text-[10px] text-slate-400 font-mono uppercase">Précision Estimée</div>
+                <div class="text-lg font-black text-indigo-400 mt-0.5" x-text="(tunerStats?.metrics?.accuracy_estimate || 0) + '%'"></div>
+            </div>
+            <div class="bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
+                <div class="text-[10px] text-slate-400 font-mono uppercase">Stabilité Frontière</div>
+                <div class="text-lg font-black text-emerald-400 mt-0.5" x-text="(tunerStats?.metrics?.boundary_stability || 0) + '%'"></div>
+            </div>
+            <div class="bg-slate-950/70 rounded-xl p-3 border border-slate-800/70">
+                <div class="text-[10px] text-slate-400 font-mono uppercase">Règles Confirmées</div>
+                <div class="text-lg font-black text-amber-400 mt-0.5" x-text="(tunerStats?.metrics?.confirmed_rules_count || 0) + ' règles'"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Workspace -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div class="lg:col-span-8 flex flex-col items-center space-y-4">
+            <div x-show="tunerLoading" class="w-full max-w-2xl bg-slate-900 rounded-3xl border border-slate-800 p-12 text-center space-y-3">
+                <div class="animate-spin text-3xl inline-block">🧠</div>
+                <div class="text-sm font-bold text-slate-300">Échantillonnage actif des avis les plus informatifs...</div>
+            </div>
+
+            <div x-show="!tunerLoading && tunerCards.length === 0" class="w-full max-w-2xl bg-slate-900 rounded-3xl border border-slate-800 p-10 text-center space-y-4">
+                <div class="text-4xl">🎯</div>
+                <h2 class="text-base font-bold text-white">Lot d'entraînement terminé !</h2>
+                <div class="flex justify-center gap-3">
+                    <button type="button" @click="loadTunerCards()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl">🔄 Charger d'autres exemples</button>
+                    <button type="button" @click="saveTunerLogic()" class="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black rounded-xl">💾 Enregistrer la logique</button>
+                </div>
+            </div>
+
+            <template x-if="!tunerLoading && tunerCards.length > 0">
+                <div class="w-full max-w-2xl relative select-none">
+                    <div @pointerdown="startTunerDrag($event)"
+                         @pointermove="onTunerDrag($event)"
+                         @pointerup="endTunerDrag($event)"
+                         @pointercancel="endTunerDrag($event)"
+                         :style="`transform: translateX(${tunerDragX}px) rotate(${tunerDragX * 0.04}deg); transition: ${tunerIsDragging ? 'none' : 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)'}; touch-action: pan-y;`"
+                         :class="{
+                             'border-emerald-500 ring-2 ring-emerald-500/40': tunerDragX > 60,
+                             'border-rose-500 ring-2 ring-rose-500/40': tunerDragX < -60,
+                             'border-slate-700/90': Math.abs(tunerDragX) <= 60
+                         }"
+                         class="bg-slate-900 rounded-3xl border-2 p-6 shadow-2xl cursor-grab active:cursor-grabbing relative overflow-hidden space-y-4">
+
+                        <div x-show="tunerDragX > 45" class="absolute top-6 right-6 z-20 px-4 py-1.5 rounded-xl border-4 border-emerald-400 text-emerald-400 font-black text-lg uppercase tracking-widest rotate-12 bg-emerald-950/80 pointer-events-none">✅ RETENU</div>
+                        <div x-show="tunerDragX < -45" class="absolute top-6 left-6 z-20 px-4 py-1.5 rounded-xl border-4 border-rose-500 text-rose-400 font-black text-lg uppercase tracking-widest -rotate-12 bg-rose-950/80 pointer-events-none">❌ ÉCARTÉ</div>
+
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span :class="tunerCards[0].is_closed ? 'bg-slate-800 text-slate-300 border-slate-700' : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'"
+                                      class="px-2.5 py-1 rounded-full text-[11px] font-bold border"
+                                      x-text="tunerCards[0].is_closed ? '⚪ Archive / Clos' : '🟢 En Dépôt (Actif)'"></span>
+                                <span class="px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold"
+                                      x-text="tunerCards[0].sampling_label"></span>
+                            </div>
+                            <div class="flex items-center gap-2 text-xs font-mono">
+                                <span class="text-slate-400" x-text="'#' + tunerCards[0].portal_id + ' • ' + tunerCards[0].reference"></span>
+                                <span class="px-2.5 py-1 rounded-xl font-black border bg-indigo-500/20 text-indigo-300 border-indigo-500/40"
+                                      x-text="'Score: ' + tunerCards[0].tuned_score + '%'"></span>
+                            </div>
+                        </div>
+
+                        <div>
+                            <h3 class="text-base sm:text-lg font-extrabold text-white leading-snug" x-text="tunerCards[0].title"></h3>
+                            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-slate-400">
+                                <span>🏛️ <strong class="text-slate-200" x-text="tunerCards[0].buyer_name"></strong></span>
+                                <span>📍 <span x-text="tunerCards[0].execution_location"></span></span>
+                                <span>🏷️ <span x-text="tunerCards[0].main_category"></span></span>
+                            </div>
+                        </div>
+
+                        <div class="bg-slate-950/80 rounded-2xl border border-slate-800/90 p-3.5 space-y-2">
+                            <div class="flex items-center justify-between text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                                <span x-text="'📦 Articles au Devis (' + tunerCards[0].line_items_count + ')'"></span>
+                                <button type="button" x-show="tunerCards[0].line_items.length > 3" @click.stop="tunerShowAllItems = !tunerShowAllItems" class="text-indigo-400 hover:text-indigo-300 normal-case font-semibold">
+                                    <span x-text="tunerShowAllItems ? 'Réduire (↑)' : 'Voir tout (↑)'"></span>
+                                </button>
+                            </div>
+                            <div class="space-y-1.5">
+                                <template x-for="(item, idx) in (tunerShowAllItems ? tunerCards[0].line_items : tunerCards[0].line_items.slice(0, 3))" :key="idx">
+                                    <div class="flex items-start justify-between gap-3 text-xs py-1 border-b border-slate-800/50 last:border-0">
+                                        <span class="text-slate-200 leading-snug" x-text="(idx + 1) + '. ' + item.designation"></span>
+                                        <span class="text-slate-400 font-mono whitespace-nowrap shrink-0" x-text="item.quantity + ' ' + item.unit"></span>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </template>
+
+            <!-- Confirmation Probe -->
+            <div x-show="tunerConfirmationOptions.length > 0" x-transition class="w-full max-w-2xl bg-amber-950/30 border border-amber-500/40 rounded-2xl p-4 space-y-2.5 shadow-lg">
+                <div class="flex items-center justify-between">
+                    <div class="text-xs font-bold text-amber-300">🔍 Confirmation de règle : pourquoi écartez-vous ce type d'avis ?</div>
+                    <button type="button" @click="tunerConfirmationOptions = []" class="text-xs text-slate-400 hover:text-white">Ignorer</button>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <template x-for="opt in tunerConfirmationOptions" :key="opt.id">
+                        <button type="button" @click="confirmTunerRule(opt)"
+                                class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-amber-500/20 text-slate-200 border border-slate-700 text-xs font-semibold">
+                            <span x-text="opt.label"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div x-show="!tunerLoading && tunerCards.length > 0" class="flex items-center justify-center gap-4 pt-2">
+                <button type="button" @click="swipeTunerCard('reject')" class="px-6 py-3.5 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-2 border-rose-500/40 font-black text-sm">❌ Écarter (←)</button>
+                <button type="button" @click="swipeTunerCard('skip')" class="px-4 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold text-xs">⏭️ Passer (↓)</button>
+                <button type="button" @click="swipeTunerCard('accept')" class="px-6 py-3.5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-2 border-emerald-500/50 font-black text-sm">✅ Retenir (→)</button>
+            </div>
+        </div>
+
+        <!-- Learned Memory Sidebar -->
+        <div class="lg:col-span-4 space-y-4">
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-5 space-y-4 shadow-xl">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-sm font-extrabold text-white">🧬 Mémoire du Modèle</h3>
+                    <button type="button" @click="resetTunerSession()" class="text-[11px] text-rose-400 hover:text-rose-300 font-semibold">Réinitialiser</button>
+                </div>
+                <div class="space-y-2">
+                    <div class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">Critères Renforcés (+)</div>
+                    <div class="flex flex-wrap gap-1.5">
+                        <template x-for="item in (tunerStats?.top_positive_keywords || [])" :key="item.term">
+                            <span class="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-mono" x-text="item.term + ' +' + item.weight"></span>
+                        </template>
+                    </div>
+                </div>
+                <div class="space-y-2 pt-3 border-t border-slate-800">
+                    <div class="text-[11px] font-bold text-rose-400 uppercase tracking-wider">Exclusions &amp; Pénalités (-)</div>
+                    <div class="flex flex-wrap gap-1.5">
+                        <template x-for="ex in (tunerStats?.exclusion_keywords || [])" :key="ex">
+                            <span class="px-2 py-1 rounded-lg bg-rose-500/20 text-rose-200 border border-rose-500/40 text-[11px] font-mono font-bold" x-text="'🚫 ' + ex"></span>
+                        </template>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

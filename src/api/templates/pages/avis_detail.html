@@ -1,0 +1,105 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Dossier #{{ portal_id }} &bull; Bergag{% endblock %}
+
+{% block og_meta %}{{ og_tags | safe }}{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/pages/avis_detail.js"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="avisDetailPage({{ portal_id }})" class="space-y-6">
+    <div class="flex items-center justify-between gap-3">
+        <a href="/" class="inline-flex items-center gap-2 text-xs font-medium text-slate-400 hover:text-white transition-colors">
+            <span>&larr;</span> Retour aux Opportunités
+        </a>
+        <a href="/pipeline" class="inline-flex items-center gap-2 text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors">
+            Mes Dossiers &rarr;
+        </a>
+    </div>
+
+    <div x-show="loading" class="bg-slate-900 rounded-2xl border border-slate-800 p-12 text-center text-xs text-slate-400">
+        Chargement de la fiche 60 secondes...
+    </div>
+
+    <div x-show="!loading && error" x-cloak class="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-6 text-xs text-rose-300" x-text="error"></div>
+
+    <template x-if="!loading && tender">
+        <div class="space-y-6">
+            <!-- Header Card -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-xl space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-2 text-xs font-mono">
+                        <span class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300" x-text="'#' + tender.portal_id"></span>
+                        <span class="px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 font-bold" x-text="tender.source_type || 'BDC'"></span>
+                        <span class="text-slate-400" x-text="tender.reference"></span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="px-3 py-1 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono font-black text-sm"
+                              x-text="(tender.match_score ?? 0) + '%'"></span>
+                    </div>
+                </div>
+
+                <h1 class="text-lg sm:text-xl font-bold text-white leading-snug" x-text="tender.title"></h1>
+
+                <div class="flex flex-wrap gap-x-6 gap-y-2 text-xs text-slate-400">
+                    <span>🏛️ <strong class="text-slate-200" x-text="tender.buyer_name || 'Acheteur Public'"></strong></span>
+                    <span>📍 <span x-text="tender.execution_location || 'Maroc'"></span></span>
+                    <span>⏰ <span class="text-amber-300 font-mono" x-text="tender.deadline_at || 'En cours'"></span></span>
+                </div>
+
+                <!-- Quick Workflow Actions -->
+                <div x-show="$store.app.hasPermission('tender:action')" class="pt-4 border-t border-slate-800 flex flex-wrap gap-2">
+                    <button type="button" @click="setAction('shortlisted')" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs">⭐ Retenir</button>
+                    <button type="button" @click="setAction('in_preparation')" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs">📝 En chiffrage</button>
+                    <button type="button" @click="setAction('bidded')" class="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs">🚀 Offre soumise</button>
+                    <button type="button" @click="setAction('rejected')" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 text-xs font-semibold">❌ Ignorer</button>
+                </div>
+            </div>
+
+            <!-- Line Items / Devis -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 space-y-4">
+                <h2 class="text-sm font-bold text-white">📦 Articles &amp; Bordereau (<span x-text="(tender.line_items || []).length"></span>)</h2>
+                <div x-show="!(tender.line_items && tender.line_items.length)" class="text-xs text-slate-500 italic">
+                    Aucun article structuré extrait pour cette consultation.
+                </div>
+                <div class="overflow-x-auto" x-show="tender.line_items && tender.line_items.length">
+                    <table class="w-full text-left text-xs">
+                        <thead class="bg-slate-950/80 text-slate-400 uppercase text-[10px]">
+                            <tr>
+                                <th class="py-2.5 px-3">#</th>
+                                <th class="py-2.5 px-3">Désignation</th>
+                                <th class="py-2.5 px-3 text-right">Qté</th>
+                                <th class="py-2.5 px-3">Unité</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-800/60">
+                            <template x-for="(li, idx) in (tender.line_items || [])" :key="idx">
+                                <tr>
+                                    <td class="py-2.5 px-3 font-mono text-slate-500" x-text="idx + 1"></td>
+                                    <td class="py-2.5 px-3 text-slate-200" x-text="li.designation || li.title"></td>
+                                    <td class="py-2.5 px-3 text-right font-mono text-slate-300" x-text="li.quantity ?? '—'"></td>
+                                    <td class="py-2.5 px-3 text-slate-400" x-text="li.unit || 'U'"></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Attachments -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 space-y-3">
+                <h2 class="text-sm font-bold text-white">📎 Pièces Jointes Officielles (<span x-text="attachments.length"></span>)</h2>
+                <div x-show="attachments.length === 0" class="text-xs text-slate-500 italic">Aucune pièce jointe indexée.</div>
+                <div class="flex flex-wrap gap-2">
+                    <template x-for="att in attachments" :key="att.filename || att.name">
+                        <span class="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono"
+                              x-text="att.filename || att.name || 'Document'"></span>
+                    </template>
+                </div>
+            </div>
+        </div>
+    </template>
+</div>
+{% endblock %}

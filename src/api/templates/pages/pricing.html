@@ -1,0 +1,92 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Chiffrage &amp; Devis &bull; Bergag{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/pages/pricing.js"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="pricingPage()" class="space-y-6">
+    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-xl space-y-6">
+        <div>
+            <div class="flex items-center gap-2">
+                <span class="text-xl">💰</span>
+                <h1 class="text-base font-bold text-white">Simulateur de Prix &amp; Chiffrage de Marge — Décret 2-22-431</h1>
+            </div>
+            <p class="text-xs text-slate-400 mt-1">Établissez votre corridor de prix, ajustez votre marge brute et vérifiez la conformité au plafond légal de 500 000 DH (Article 91)</p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- Inputs Column -->
+            <div class="lg:col-span-1 space-y-4 bg-slate-950 p-5 rounded-xl border border-slate-800">
+                <h2 class="text-xs font-bold text-slate-300 uppercase tracking-wider">Paramètres de Coût (DH HT)</h2>
+
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Coût de Base Matériel &amp; Main d'œuvre (HT)</label>
+                    <input type="number" x-model.number="pricingStudioBaseCost" @input="recalcStudioPricing()"
+                           class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs font-mono focus:ring-2 focus:ring-emerald-500 outline-none">
+                </div>
+
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Frais Logistique &amp; Déplacement (HT)</label>
+                    <input type="number" x-model.number="pricingStudioLogistics" @input="recalcStudioPricing()"
+                           class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs font-mono focus:ring-2 focus:ring-emerald-500 outline-none">
+                </div>
+
+                <div>
+                    <div class="flex justify-between items-center text-[11px] mb-1">
+                        <span class="text-slate-400">Marge Brute Cible</span>
+                        <span class="font-bold text-emerald-400 font-mono" x-text="pricingStudioMarginPct + '%'"></span>
+                    </div>
+                    <input type="range" min="10" max="60" step="1" x-model.number="pricingStudioMarginPct" @input="recalcStudioPricing()"
+                           class="w-full accent-emerald-500 cursor-pointer">
+                </div>
+
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Taux TVA Réglementaire</label>
+                    <select x-model.number="pricingStudioTva" @change="recalcStudioPricing()"
+                            class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs outline-none">
+                        <option value="20">20% (Taux standard Marchés Publics)</option>
+                        <option value="14">14% (Prestations spécifiques)</option>
+                        <option value="10">10% (Prestations particulières)</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Results Column -->
+            <div class="lg:col-span-2 space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                        <span class="text-[10px] text-slate-500 uppercase font-bold block">Prix Plancher TTC</span>
+                        <span class="text-lg font-mono font-black text-slate-200 mt-1 block tabular-nums" x-text="Math.round(studioFloorPrice).toLocaleString('fr-FR') + ' DH'"></span>
+                        <span class="text-[10px] text-slate-500">Seuil de rentabilité (Marge 0%)</span>
+                    </div>
+
+                    <div class="bg-slate-950 p-4 rounded-xl border border-emerald-500/40 shadow-lg shadow-emerald-500/10">
+                        <span class="text-[10px] text-emerald-400 uppercase font-bold block">Offre Conseillée TTC</span>
+                        <span class="text-xl font-mono font-black text-emerald-400 mt-1 block tabular-nums" x-text="Math.round(studioRecommendedBid).toLocaleString('fr-FR') + ' DH'"></span>
+                        <span class="text-[10px] text-emerald-400/80" x-text="'Marge Brute: ' + Math.round(studioGrossMargin).toLocaleString('fr-FR') + ' DH'"></span>
+                    </div>
+
+                    <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                        <span class="text-[10px] text-slate-500 uppercase font-bold block">Plafond BDC Art. 91</span>
+                        <span class="text-lg font-mono font-black text-slate-200 mt-1 block">500 000 DH</span>
+                        <span class="text-[10px] font-bold" :class="studioRecommendedBid <= 500000 ? 'text-emerald-400' : 'text-rose-400'"
+                              x-text="studioRecommendedBid <= 500000 ? '✅ Sous le plafond légal' : '🚨 Dépassement plafond !'"></span>
+                    </div>
+                </div>
+
+                <div class="p-4 rounded-xl border text-xs"
+                     :class="studioRecommendedBid <= 500000 ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300' : 'bg-rose-950/40 border-rose-500/30 text-rose-300'">
+                    <div class="flex items-center gap-2 font-bold mb-1">
+                        <span x-text="studioRecommendedBid <= 500000 ? '🛡️ Conformité Bon de Commande (BDC)' : '⚠️ Alerte Juridique Décret 2-22-431'"></span>
+                    </div>
+                    <p class="text-[11px] opacity-90"
+                       x-text="studioRecommendedBid <= 500000 ? 'Votre offre conseillée est parfaitement éligible à la procédure allégée de Bon de Commande (Art. 91, plafond de 500 000 DH TTC par an et par ordonnateur).' : 'Cette consultation dépasse le seuil réglementaire des bons de commande (500 000 DH TTC). L\'administration doit impérativement lancer un Appel d\'Offres ouvert pour éviter tout risque de fractionnement illégal.'"></p>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

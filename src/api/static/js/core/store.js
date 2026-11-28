@@ -1,0 +1,78 @@
+/**
+ * Shared Alpine.store('app') across all multi-page routes.
+ * Manages authentication state, RBAC permissions, and global toast notifications.
+ */
+document.addEventListener('alpine:init', () => {
+    Alpine.store('app', {
+        isAuthenticated: false,
+        authLoading: true,
+        currentUser: {
+            full_name: '',
+            email: '',
+            role: 'viewer',
+            permissions: [],
+        },
+        toasts: [],
+
+        hasPermission(permission) {
+            return Array.isArray(this.currentUser.permissions)
+                && this.currentUser.permissions.includes(permission);
+        },
+
+        showToast(message, type = 'info', duration = 4500) {
+            const id = Date.now() + Math.random();
+            this.toasts.push({ id, message, type });
+            if (duration > 0) {
+                setTimeout(() => this.removeToast(id), duration);
+            }
+        },
+
+        removeToast(id) {
+            this.toasts = this.toasts.filter((t) => t.id !== id);
+        },
+
+        async initAuth({ requireAdmin = false, requireAuth = false } = {}) {
+            this.authLoading = true;
+            try {
+                const res = await window.BergagAPI.get('/api/auth/me');
+                if (res.ok) {
+                    const data = await res.json();
+                    this.currentUser = {
+                        full_name: data.full_name || data.email || 'Utilisateur',
+                        email: data.email || '',
+                        role: data.role || 'viewer',
+                        permissions: data.permissions || [],
+                    };
+                    this.isAuthenticated = true;
+
+                    if (requireAdmin && this.currentUser.role !== 'admin') {
+                        this.showToast('Accès réservé aux administrateurs.', 'error');
+                        window.location.href = '/';
+                        return false;
+                    }
+                    return true;
+                } else {
+                    this.isAuthenticated = false;
+                    if (requireAuth || requireAdmin) {
+                        const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
+                        window.location.href = `/login?next=${nextUrl}`;
+                    }
+                    return false;
+                }
+            } catch (e) {
+                console.error('Auth init error:', e);
+                this.isAuthenticated = false;
+                return false;
+            } finally {
+                this.authLoading = false;
+            }
+        },
+
+        logout() {
+            window.BergagAPI.setToken(null);
+            this.isAuthenticated = false;
+            this.currentUser = { full_name: '', email: '', role: 'viewer', permissions: [] };
+            window.location.href = '/login';
+        },
+    });
+});

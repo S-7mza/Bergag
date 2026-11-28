@@ -1,0 +1,62 @@
+{% extends "layouts/admin.html" %}
+
+{% block title %}Centre Crawler &bull; Administration Bergag{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/pages/admin_crawler.js"></script>
+{% endblock %}
+
+{% block admin_content %}
+<div x-data="adminCrawlerPage()" class="space-y-6">
+    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-xl">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
+            <div>
+                <h1 class="text-base font-bold text-white">Centre d'Opérations Scraping &amp; Télémétrie WAF</h1>
+                <p class="text-xs text-slate-400">Pilotage du daemon de collecte autonome et état du bypass WAF</p>
+            </div>
+
+            <div x-show="$store.app.hasPermission('crawler:trigger')" class="flex items-center gap-3">
+                <select x-model="crawlPagesInput" class="bg-slate-950 border border-slate-800 text-xs rounded-xl px-3 py-2 text-slate-300 outline-none">
+                    <option value="1">1 page (50 avis)</option>
+                    <option value="2">2 pages (100 avis)</option>
+                    <option value="5">5 pages (250 avis)</option>
+                </select>
+
+                <button type="button" @click="triggerCrawl()" :disabled="crawlerTelemetry.status === 'crawling'"
+                        class="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 text-slate-950 font-bold text-xs rounded-xl transition-all shadow-lg shadow-emerald-500/20 flex items-center gap-2">
+                    <span x-show="crawlerTelemetry.status !== 'crawling'">⚡</span>
+                    <span x-show="crawlerTelemetry.status === 'crawling'" class="animate-spin">⚙️</span>
+                    <span x-text="crawlerTelemetry.status === 'crawling' ? 'Collecte en cours...' : 'Lancer Collecte Live'"></span>
+                </button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <span class="text-[10px] text-slate-500 font-semibold block uppercase">Statut Démon</span>
+                <span class="font-bold text-sm capitalize flex items-center gap-2 mt-1"
+                      :class="crawlerTelemetry.status === 'crawling' ? 'text-amber-400' : 'text-emerald-400'">
+                    <span class="w-2.5 h-2.5 rounded-full"
+                          :class="crawlerTelemetry.status === 'crawling' ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'"></span>
+                    <span x-text="crawlerTelemetry.status"></span>
+                </span>
+            </div>
+
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <span class="text-[10px] text-slate-500 font-semibold block uppercase">Dernier Run</span>
+                <span class="font-bold text-sm text-slate-200 mt-1 block font-mono" x-text="crawlerTelemetry.last_run_at || '—'"></span>
+            </div>
+
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <span class="text-[10px] text-slate-500 font-semibold block uppercase">Durée Session</span>
+                <span class="font-bold text-sm text-slate-200 mt-1 block font-mono" x-text="(crawlerTelemetry.last_duration_seconds || 0) + ' s'"></span>
+            </div>
+
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <span class="text-[10px] text-slate-500 font-semibold block uppercase">Protection WAF F5</span>
+                <span class="font-bold text-xs text-emerald-400 mt-1 block font-mono" x-text="crawlerTelemetry.waf_status || '—'"></span>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

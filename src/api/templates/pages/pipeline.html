@@ -1,0 +1,113 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Mes Dossiers &amp; Pipeline &bull; Bergag{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/pages/pipeline.js"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="pipelinePage()" class="space-y-6">
+    <!-- Pipeline Header & Stage Filters -->
+    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-xl space-y-4">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div>
+                <div class="flex items-center gap-2">
+                    <span class="text-xl">📋</span>
+                    <h1 class="text-base font-bold text-white">Mes Dossiers &bull; Pipeline de Suivi &amp; Chiffrage</h1>
+                    <span class="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-mono font-bold"
+                          x-text="pipelineItems.length + ' consultation(s)'"></span>
+                </div>
+                <p class="text-xs text-slate-400 mt-1">Espace collaboratif : qualifiez, chiffrez et suivez vos réponses aux consultations publiques</p>
+            </div>
+
+            <button type="button" @click="fetchPipeline()" :disabled="loadingPipeline"
+                    class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition-all flex items-center gap-1.5">
+                <span :class="loadingPipeline ? 'animate-spin' : ''">🔄</span> Actualiser
+            </button>
+        </div>
+
+        <div class="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
+            <button type="button" @click="pipelineFilter = 'all'; fetchPipeline()"
+                    :class="pipelineFilter === 'all' ? 'bg-emerald-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
+                    class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
+                <span>Tous</span>
+                <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="pipelineFilter === 'all' ? 'bg-slate-950 text-emerald-400' : 'bg-slate-800 text-slate-300'" x-text="pipelineItems.length"></span>
+            </button>
+
+            <button type="button" @click="pipelineFilter = 'shortlisted'; fetchPipeline()"
+                    :class="pipelineFilter === 'shortlisted' ? 'bg-emerald-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
+                    class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
+                <span>⭐ Retenus</span>
+                <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="pipelineFilter === 'shortlisted' ? 'bg-slate-950 text-emerald-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('shortlisted')"></span>
+            </button>
+
+            <button type="button" @click="pipelineFilter = 'in_preparation'; fetchPipeline()"
+                    :class="pipelineFilter === 'in_preparation' ? 'bg-indigo-500 text-white font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
+                    class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
+                <span>📝 En chiffrage</span>
+                <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="pipelineFilter === 'in_preparation' ? 'bg-slate-950 text-indigo-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('in_preparation')"></span>
+            </button>
+
+            <button type="button" @click="pipelineFilter = 'bidded'; fetchPipeline()"
+                    :class="pipelineFilter === 'bidded' ? 'bg-cyan-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
+                    class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
+                <span>🚀 Offre soumise</span>
+                <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="pipelineFilter === 'bidded' ? 'bg-slate-950 text-cyan-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('bidded')"></span>
+            </button>
+
+            <button type="button" @click="pipelineFilter = 'won'; fetchPipeline()"
+                    :class="pipelineFilter === 'won' ? 'bg-amber-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
+                    class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
+                <span>🏆 Gagné</span>
+                <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="pipelineFilter === 'won' ? 'bg-slate-950 text-amber-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('won')"></span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Empty State -->
+    <div x-show="!loadingPipeline && pipelineItems.length === 0" class="bg-slate-900 rounded-2xl border border-slate-800 p-12 text-center space-y-4">
+        <div class="w-16 h-16 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-center text-3xl mx-auto">📂</div>
+        <div>
+            <h2 class="text-sm font-bold text-white">Aucun dossier dans cette étape</h2>
+            <p class="text-xs text-slate-400 max-w-md mx-auto mt-1">Parcourez le flux des Opportunités et retenez des consultations pour organiser vos réponses.</p>
+        </div>
+        <a href="/" class="inline-block px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold rounded-xl transition-all">
+            Explorer les Opportunités &rarr;
+        </a>
+    </div>
+
+    <!-- Pipeline Cards Grid -->
+    <div x-show="pipelineItems.length > 0" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <template x-for="item in pipelineItems" :key="item.portal_id">
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-5 flex flex-col justify-between gap-4 hover:border-slate-700 transition-all">
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between gap-2 text-xs">
+                        <span class="font-mono text-slate-400" x-text="'#' + item.portal_id + ' · ' + (item.reference || '')"></span>
+                        <span class="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-bold"
+                              x-text="(item.match_score || 0) + '%'"></span>
+                    </div>
+                    <a :href="'/avis/' + item.portal_id" class="block text-sm font-bold text-white hover:text-emerald-400 transition-colors line-clamp-2" x-text="item.title"></a>
+                    <div class="text-xs text-slate-400" x-text="item.buyer_name || 'Acheteur Public'"></div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-800/80">
+                    <select :value="item.action" @change="updatePipelineStage(item.portal_id, $event.target.value)"
+                            class="bg-slate-950 border border-slate-700 text-xs rounded-xl px-2.5 py-1.5 text-slate-200 outline-none">
+                        <option value="shortlisted">⭐ Retenu</option>
+                        <option value="in_preparation">📝 En chiffrage</option>
+                        <option value="bidded">🚀 Offre soumise</option>
+                        <option value="won">🏆 Gagné</option>
+                        <option value="rejected">❌ Ignoré</option>
+                    </select>
+
+                    <a :href="'/avis/' + item.portal_id"
+                       class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition-colors">
+                        Ouvrir Dossier &rarr;
+                    </a>
+                </div>
+            </div>
+        </template>
+    </div>
+</div>
+{% endblock %}

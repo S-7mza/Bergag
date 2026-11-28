@@ -1,0 +1,92 @@
+{% extends "layouts/admin.html" %}
+
+{% block title %}Profils YAML &amp; IA &bull; Administration Bergag{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/pages/admin_profiles.js"></script>
+{% endblock %}
+
+{% block admin_content %}
+<div x-data="adminProfilesPage()" class="space-y-6">
+    <div class="bg-[#11141b] rounded-xl border border-white/[0.07] p-6 space-y-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+                <h1 class="text-base font-semibold text-white mb-1">
+                    Studio des Profils Métier Déclaratifs (YAML) &amp; Scoring IA
+                </h1>
+                <p class="text-xs text-slate-400">
+                    Moteur dynamique de règles d'élimination, taxonomies de correspondance et pondérations hybrides IA + Cascade
+                </p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+                <button type="button" @click="fetchProfiles()"
+                        class="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-slate-300 border border-white/[0.08] text-xs font-medium transition-colors">
+                    ↻ Actualiser YAML
+                </button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <template x-for="prof in availableProfiles.filter(p => p.id !== 'all')" :key="prof.id">
+                <div class="bg-slate-950 p-5 rounded-xl border transition-all space-y-3.5"
+                     :class="selectedProfile === prof.id ? 'border-emerald-500/60 ring-1 ring-emerald-500/20' : 'border-slate-800 hover:border-slate-700'">
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="font-bold text-sm flex items-center gap-2"
+                                 :class="prof.scoring_mode === 'hybrid' ? 'text-amber-300' : 'text-emerald-400'">
+                                <span x-text="prof.icon || '🏷️'"></span>
+                                <span class="truncate" x-text="prof.profile_name"></span>
+                            </div>
+                            <div class="flex items-center gap-2 mt-1 flex-wrap">
+                                <span class="text-[11px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded font-mono" x-text="prof.file_name || (prof.id + '.yaml')"></span>
+                                <span class="text-[10px] px-2 py-0.5 rounded font-bold border"
+                                      :class="prof.scoring_mode === 'hybrid' ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'"
+                                      x-text="prof.scoring_mode === 'hybrid' ? '⚡ Hybride IA + Cascade' : '📊 Cascade Secteur'"></span>
+                            </div>
+                        </div>
+                        <span x-show="selectedProfile === prof.id" class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold shrink-0">Actif</span>
+                    </div>
+
+                    <div class="text-xs text-slate-400 space-y-1.5">
+                        <div>
+                            <strong class="text-slate-300">Catégories autorisées :</strong>
+                            <span x-text="(prof.categories || []).join(', ') || 'Toutes'"></span>
+                        </div>
+                        <div>
+                            <strong class="text-emerald-400">Mots-clés positifs (<span x-text="prof.keywords_count || 0"></span>) :</strong>
+                            <span x-text="(prof.positive_keywords_sample || []).join(', ') || 'Définis dans le catalogue'"></span>
+                        </div>
+                        <div>
+                            <strong class="text-rose-400">Veto négatif (<span x-text="prof.negative_keywords_count || 0"></span>) :</strong>
+                            <span x-text="(prof.negative_keywords_sample || []).join(', ') || 'Aucun veto'"></span>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-900/90 rounded-lg p-2.5 border border-slate-800/80 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 font-mono">
+                            <template x-if="prof.scoring_mode === 'hybrid'">
+                                <span>🧠 IA: <strong class="text-amber-300" x-text="Math.round((prof.scoring_weights?.ai_engine_weight ?? 0.5) * 100) + '%'"></strong> &bull; Cascade: <strong class="text-emerald-300" x-text="Math.round((prof.scoring_weights?.cascade_weight ?? 0.5) * 100) + '%'"></strong></span>
+                            </template>
+                            <template x-if="prof.scoring_mode !== 'hybrid'">
+                                <span>📦 Devis: <strong class="text-emerald-300" x-text="Math.round((prof.scoring_weights?.line_item_coverage ?? 0.4) * 100) + '%'"></strong> &bull; Sémantique: <strong class="text-indigo-300" x-text="Math.round((prof.scoring_weights?.semantic_similarity ?? 0.3) * 100) + '%'"></strong></span>
+                            </template>
+                        </div>
+                        <span class="text-[10px] text-slate-400" x-text="(prof.catalog_count || 0) + ' concepts'"></span>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 pt-1">
+                        <button type="button" @click="activateProfile(prof.id)"
+                                class="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold transition-all">
+                            🎯 Activer dans Opportunités
+                        </button>
+                        <a :href="'/tuner?profile=' + encodeURIComponent(prof.id)"
+                           class="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold transition-all">
+                            🧠 Swipe &amp; Tune
+                        </a>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+</div>
+{% endblock %}

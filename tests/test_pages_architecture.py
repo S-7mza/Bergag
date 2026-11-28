@@ -1,0 +1,55 @@
+from fastapi.testclient import TestClient
+from src.api.main import app
+
+
+client = TestClient(app)
+
+
+def test_all_feature_pages_render():
+    pages = [
+        ("/login", "Bergag Intelligence"),
+        ("/pipeline", "Pipeline de Suivi"),
+        ("/radar", "Radar &amp; Concurrence"),
+        ("/tuner", "Swipe &amp; Tune"),
+        ("/chiffrage", "Simulateur de Prix"),
+        ("/admin/ingestion", "Consultations Actives (BDC)"),
+        ("/admin/profils", "Profils Métier Déclaratifs"),
+        ("/admin/equipe", "Gestion d'Équipe"),
+        ("/admin/crawler", "Centre d'Opérations Scraping"),
+        ("/admin/emails", "Historique des E-mails Envoyés"),
+        ("/", "Bergag"),
+    ]
+    for route, expected_text in pages:
+        res = client.get(route)
+        assert res.status_code == 200, f"Expected 200 for {route}, got {res.status_code}"
+        assert expected_text in res.text, f"Missing '{expected_text}' on {route}"
+
+
+def test_avis_detail_page_renders_with_og_tags():
+    res = client.get("/avis/409807")
+    assert res.status_code == 200
+    assert "Dossier #409807" in res.text
+    assert 'property="og:title"' in res.text
+    assert "/static/js/pages/avis_detail.js" in res.text
+
+
+def test_all_static_assets_served():
+    assets = [
+        "/static/css/app.css",
+        "/static/js/core/api.js",
+        "/static/js/core/store.js",
+        "/static/js/pages/avis_detail.js",
+        "/static/js/pages/pipeline.js",
+        "/static/js/pages/radar.js",
+        "/static/js/pages/tuner.js",
+        "/static/js/pages/pricing.js",
+        "/static/js/pages/admin_ingestion.js",
+        "/static/js/pages/admin_profiles.js",
+        "/static/js/pages/admin_team.js",
+        "/static/js/pages/admin_crawler.js",
+        "/static/js/pages/admin_emails.js",
+    ]
+    for path in assets:
+        res = client.get(path)
+        assert res.status_code == 200, f"Expected 200 for {path}, got {res.status_code}"
+        assert len(res.text) > 0

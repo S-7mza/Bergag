@@ -1,0 +1,60 @@
+:root {
+    color-scheme: dark;
+}
+
+body {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: #0a0c10;
+}
+
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+
+select {
+    color-scheme: dark;
+}
+
+select option {
+    background-color: #11141b !important;
+    color: #f1f5f9 !important;
+}
+
+select option:checked,
+select option:hover {
+    background-color: #1e2430 !important;
+    color: #34d399 !important;
+}
+
+[x-cloak] {
+    display: none !important;
+}
+
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: #0a0c10;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #262c3a;
+    border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #3b4459;
+}
+
+@keyframes shimmer {
+    0% { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+}
+
+.skeleton {
+    background: linear-gradient(90deg, #11141b 25%, #191e29 50%, #11141b 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s infinite;
+}

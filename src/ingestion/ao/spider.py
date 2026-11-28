@@ -63,7 +63,7 @@ class AoIngestionSpider:
 
     def __init__(self, client: PortalHttpClient):
         self.client = client
-        self.search_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&AllCons"
+        self.search_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&AllCons&EnCours&searchAnnCons"
 
     def parse_ao_listing(self, html: str) -> List[Dict[str, Any]]:
         soup = BeautifulSoup(html, "html.parser")

@@ -1,0 +1,86 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Connexion &bull; Bergag{% endblock %}
+
+{% block shell %}
+<div class="min-h-screen flex items-center justify-center bg-[#0a0c10] px-4 py-10"
+     x-data="{
+        email: '',
+        password: '',
+        showPassword: false,
+        loading: false,
+        error: '',
+        async init() {
+            const ok = await $store.app.initAuth();
+            if (ok) {
+                const params = new URLSearchParams(window.location.search);
+                window.location.href = params.get('next') || '/';
+            }
+        },
+        async submit() {
+            this.error = '';
+            this.loading = true;
+            try {
+                const res = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: this.email, password: this.password }),
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    this.error = data.detail || 'Identifiants invalides.';
+                    return;
+                }
+                window.BergagAPI.setToken(data.token);
+                const params = new URLSearchParams(window.location.search);
+                window.location.href = params.get('next') || '/';
+            } catch (e) {
+                this.error = 'Erreur réseau lors de la connexion.';
+            } finally {
+                this.loading = false;
+            }
+        }
+     }">
+    <div class="w-full max-w-md bg-[#11141b] border border-white/[0.08] rounded-2xl p-7 shadow-2xl space-y-6">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-lg text-zinc-950">
+                B
+            </div>
+            <div>
+                <h1 class="text-base font-bold text-white tracking-tight">Bergag Intelligence</h1>
+                <p class="text-xs text-slate-400">Veille Marchés Publics Maroc &bull; Décret 2-22-431</p>
+            </div>
+        </div>
+
+        <div x-show="error" x-cloak class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 font-medium" x-text="error"></div>
+
+        <form @submit.prevent="submit()" class="space-y-4">
+            <div>
+                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Adresse E-mail</label>
+                <input type="email" x-model="email" required autocomplete="email"
+                       placeholder="nom@entreprise.ma"
+                       class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 focus:border-emerald-500/60 rounded-xl text-xs text-white placeholder-slate-500 outline-none transition-colors" />
+            </div>
+
+            <div>
+                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Mot de passe</label>
+                <div class="relative">
+                    <input :type="showPassword ? 'text' : 'password'" x-model="password" required autocomplete="current-password"
+                           placeholder="••••••••"
+                           class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 focus:border-emerald-500/60 rounded-xl text-xs text-white placeholder-slate-500 outline-none transition-colors pr-10" />
+                    <button type="button" @click="showPassword = !showPassword"
+                            class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs">
+                        <span x-text="showPassword ? 'Masquer' : 'Voir'"></span>
+                    </button>
+                </div>
+            </div>
+
+            <button type="submit" :disabled="loading"
+                    class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold text-xs transition-colors flex items-center justify-center gap-2">
+                <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
+                <span x-text="loading ? 'Connexion...' : 'Se connecter'"></span>
+            </button>
+        </form>
+    </div>
+</div>
+{% endblock %}

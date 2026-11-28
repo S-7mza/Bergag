@@ -1,0 +1,175 @@
+{% extends "layouts/admin.html" %}
+
+{% block title %}Couverture &amp; Lots TGR &bull; Administration Bergag{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/pages/admin_ingestion.js"></script>
+{% endblock %}
+
+{% block admin_content %}
+<div x-data="adminIngestionPage()" class="space-y-6">
+    <!-- Domain Selector: BDC vs Awards vs AO -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg">
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" @click="ingestionDomain = 'bdc'"
+                    :class="ingestionDomain === 'bdc' ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40' : 'text-slate-400 hover:text-white'"
+                    class="px-4 py-2 rounded-xl transition-all flex items-center gap-2 text-xs">
+                <span>📌</span> <span>Consultations Actives (BDC)</span>
+            </button>
+
+            <button type="button" @click="ingestionDomain = 'awards'; fetchAwardsData()"
+                    :class="ingestionDomain === 'awards' ? 'bg-indigo-500/20 text-indigo-300 font-bold border border-indigo-500/40' : 'text-slate-400 hover:text-white'"
+                    class="px-4 py-2 rounded-xl transition-all flex items-center gap-2 text-xs">
+                <span>🏆</span> <span>Résultats &amp; Attributions</span>
+                <span x-show="awardsStats?.total_awards > 0" class="px-1.5 py-0.5 rounded-full text-[10px] bg-indigo-500/30 text-indigo-200 font-mono" x-text="awardsStats?.total_awards"></span>
+            </button>
+
+            <button type="button" @click="ingestionDomain = 'ao'; fetchAoStatus()"
+                    :class="ingestionDomain === 'ao' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40' : 'text-slate-400 hover:text-white'"
+                    class="px-4 py-2 rounded-xl transition-all flex items-center gap-2 text-xs">
+                <span>🏛️</span> <span>Appels d'Offres (AO)</span>
+                <span x-show="aoStatus?.total_ao > 0" class="px-1.5 py-0.5 rounded-full text-[10px] bg-cyan-500/30 text-cyan-200 font-mono" x-text="aoStatus?.total_ao"></span>
+            </button>
+        </div>
+
+        <button type="button" @click="fetchIngestionDashboard()"
+                class="px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 text-xs font-medium border border-slate-800">
+            ↻ Actualiser
+        </button>
+    </div>
+
+    <!-- DOMAIN 1: BDC -->
+    <div x-show="ingestionDomain === 'bdc'" class="space-y-6">
+        <div class="rounded-2xl border p-6 shadow-xl"
+             :class="(activeAudit?.missing_count > 0 || ingestionData.gap_analysis?.missing_rows > 0) ? 'bg-slate-900 border-amber-500/40' : 'bg-slate-900 border-emerald-500/40'">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div class="space-y-1.5">
+                    <div class="text-xs font-mono text-slate-400" x-text="'Dernière sync : ' + (ingestionData.freshness?.last_sync_formatted || '—')"></div>
+                    <h1 class="text-lg font-bold text-white">
+                        <span x-show="!activeAudit?.missing_count">✓ Base BDC Synchronisée</span>
+                        <span x-show="activeAudit?.missing_count > 0" class="text-amber-400">
+                            ⚠️ <span x-text="activeAudit?.missing_count"></span> consultation(s) manquante(s)
+                        </span>
+                    </h1>
+                    <p class="text-xs text-slate-400">Pilotage des lots d'ingestion TGR, audit des avis actifs et réconciliation.</p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <select x-model="batchPages" class="bg-slate-950 border border-slate-800 text-xs rounded-xl px-3 py-2 text-slate-300">
+                        <option value="2">2 pages</option>
+                        <option value="5">5 pages</option>
+                        <option value="10">10 pages</option>
+                    </select>
+                    <button type="button" @click="triggerIncrementalBatch()" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs">
+                        ⚡ Lancer Lot
+                    </button>
+                    <button type="button" @click="auditActiveMarket()" :disabled="auditingActive" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700">
+                        <span x-text="auditingActive ? 'Audit...' : '🔍 Auditer Actifs'"></span>
+                    </button>
+                    <button type="button" @click="syncAllActiveMarket()" :disabled="syncingAllActive" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs">
+                        <span x-text="syncingAllActive ? 'Sync 100%...' : '🛡️ Sync 100%'"></span>
+                    </button>
+                    <button x-show="ingestionData?.active_batch" type="button" @click="abortActiveBatch()" class="px-3 py-2 rounded-xl bg-rose-600/20 text-rose-300 border border-rose-500/30 text-xs font-semibold">
+                        ⏹ Arrêter
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Batches Table -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+            <div class="px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <h2 class="text-sm font-bold text-white">Historique des Lots (<span x-text="filteredBatches.length"></span>)</h2>
+                <div class="flex items-center gap-1.5 text-xs">
+                    <button type="button" @click="batchFilter = 'all'" :class="batchFilter === 'all' ? 'bg-white/10 text-white' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Tous</button>
+                    <button type="button" @click="batchFilter = 'completed'" :class="batchFilter === 'completed' ? 'bg-white/10 text-white' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Terminés</button>
+                    <button type="button" @click="batchFilter = 'historical'" :class="batchFilter === 'historical' ? 'bg-white/10 text-white' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Historique</button>
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs">
+                    <thead class="bg-slate-950/80 text-slate-400 uppercase text-[10px]">
+                        <tr>
+                            <th class="py-3 px-4">Lot ID</th>
+                            <th class="py-3 px-4">Type</th>
+                            <th class="py-3 px-4">Statut</th>
+                            <th class="py-3 px-4">Trouvés / Nouveaux</th>
+                            <th class="py-3 px-4">Démarré</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-800/60">
+                        <template x-if="filteredBatches.length === 0">
+                            <tr><td colspan="5" class="py-8 text-center text-slate-500">Aucun lot enregistré.</td></tr>
+                        </template>
+                        <template x-for="b in filteredBatches" :key="b.batch_id || b.id">
+                            <tr class="hover:bg-slate-800/40">
+                                <td class="py-3 px-4 font-mono text-slate-300" x-text="b.batch_id || b.id"></td>
+                                <td class="py-3 px-4 text-slate-300" x-text="b.trigger_type"></td>
+                                <td class="py-3 px-4">
+                                    <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
+                                          :class="b.status === 'completed' ? 'bg-emerald-500/20 text-emerald-300' : (b.status === 'failed' ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300')"
+                                          x-text="b.status"></span>
+                                </td>
+                                <td class="py-3 px-4 font-mono tabular-nums text-slate-300" x-text="(b.total_fetched || 0) + ' / +' + (b.new_tenders || 0)"></td>
+                                <td class="py-3 px-4 font-mono text-slate-400" x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- DOMAIN 2: AWARDS -->
+    <div x-show="ingestionDomain === 'awards'" x-cloak class="bg-slate-900 rounded-2xl border border-slate-800 p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+                <h2 class="text-base font-bold text-white">Archive des Attributions (Awards)</h2>
+                <p class="text-xs text-slate-400">Données historiques des attributaires pour le Radar &amp; Concurrence.</p>
+            </div>
+            <button type="button" @click="triggerAwardsSync(5)" :disabled="awardsSyncState?.is_running"
+                    class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold">
+                <span x-text="awardsSyncState?.is_running ? 'Synchronisation en cours...' : 'Synchroniser (5 pages)'"></span>
+            </button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <span class="text-slate-500 uppercase text-[10px] block">Total Attributions</span>
+                <span class="text-lg font-bold text-white font-mono" x-text="(awardsStats?.total_awards || 0).toLocaleString('fr-FR')"></span>
+            </div>
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <span class="text-slate-500 uppercase text-[10px] block">Mode</span>
+                <span class="text-sm font-bold text-emerald-400" x-text="awardsStats?.is_fallback_active ? 'Benchmark (Vide)' : 'Base Active'"></span>
+            </div>
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <span class="text-slate-500 uppercase text-[10px] block">État Sync</span>
+                <span class="text-sm font-bold text-indigo-300" x-text="awardsSyncState?.is_running ? 'En cours' : 'Prêt'"></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- DOMAIN 3: AO -->
+    <div x-show="ingestionDomain === 'ao'" x-cloak class="bg-slate-900 rounded-2xl border border-slate-800 p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+                <h2 class="text-base font-bold text-white">Appels d'Offres Formels (AOO / AOR)</h2>
+                <p class="text-xs text-slate-400">Synchronisation des marchés formels, lots et cautions provisoires.</p>
+            </div>
+            <button type="button" @click="triggerAoSync(2)" :disabled="aoSyncing"
+                    class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold">
+                <span x-text="aoSyncing ? 'Sync AO en cours...' : 'Synchroniser AO (2 pages)'"></span>
+            </button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <span class="text-slate-500 uppercase text-[10px] block">Total AO Indexés</span>
+                <span class="text-lg font-bold text-white font-mono" x-text="aoStatus?.total_ao || 0"></span>
+            </div>
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <span class="text-slate-500 uppercase text-[10px] block">Dernière Sync AO</span>
+                <span class="text-sm font-bold text-cyan-300 font-mono" x-text="aoStatus?.last_sync_at || '—'"></span>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

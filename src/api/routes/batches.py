@@ -440,7 +440,7 @@ async def get_ao_status(
 @ao_router.post("/sync")
 async def trigger_ao_sync(
     bg_tasks: BackgroundTasks,
-    max_pages: int = Query(5, ge=1, le=30),
+    max_pages: int = Query(5, ge=1, le=200),
     include_awards: bool = Query(True),
     user: User = Depends(require_role(["admin"])),
 ):
