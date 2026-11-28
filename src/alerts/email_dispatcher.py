@@ -448,9 +448,9 @@ class EmailDispatcher:
         count = len(items)
         top_score = max(max(float(i.get("ai_score", 0.0)), float(i.get("cascade_score", 0.0))) for i in items)
         subject = (
-            f"📊 Digest Marchés Publics {digest_date} : "
+            f"🎯 Opportunités Marchés Publics ({digest_date}) : "
             f"{count} nouvelle{'s' if count > 1 else ''} offre{'s' if count > 1 else ''} "
-            f"≥ {min_score:.0f}% (Top: {top_score:.0f}%)"
+            f"≥ {min_score:.0f}% · Top {top_score:.0f}%"
         )
         html_body = render_daily_digest_html(items, digest_date, min_score)
         text_body = render_daily_digest_text(items, digest_date, min_score)
@@ -560,7 +560,7 @@ def render_daily_digest_html(
     <div style="max-width:700px;margin:0 auto;">
         <div style="background:#1E293B;color:#FFFFFF;padding:20px 24px;border-radius:8px 8px 0 0;">
             <div style="font-size:12px;color:#94A3B8;text-transform:uppercase;letter-spacing:0.05em;">Veille Quotidienne 08h00 &bull; {digest_date}</div>
-            <h1 style="margin:6px 0 0 0;font-size:20px;">📊 {len(items)} Nouvelle(s) Opportunité(s) ≥ {min_score:.0f}%</h1>
+            <h1 style="margin:6px 0 0 0;font-size:20px;">🎯 {len(items)} Nouvelle{'s' if len(items) > 1 else ''} Opportunité{'s' if len(items) > 1 else ''} Marchés Publics (≥ {min_score:.0f}%)</h1>
         </div>
         <div style="background:#F8FAFC;padding:20px;border-radius:0 0 8px 8px;border:1px solid #E2E8F0;border-top:none;">
             {cards_html}
