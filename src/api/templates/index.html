@@ -1082,20 +1082,22 @@
 
             <div x-show="activeModule === 'feed'" x-cloak class="space-y-4">
 
-                <!-- Segmented Switcher: BDC (default, zero impact) vs Appels d'Offres (AO) -->
+                <!-- Segmented Switcher: BDC vs AO (Full-width iOS Segmented Control on Mobile) -->
                 <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="inline-flex items-center bg-[#0a0c10] p-1 rounded-xl border border-white/[0.08] text-xs">
+                    <div class="w-full md:w-auto grid grid-cols-2 md:inline-flex items-center bg-[#0a0c10] p-1 rounded-2xl md:rounded-xl border border-white/[0.08] text-xs">
                         <button type="button" @click="sourceType = 'bdc'; fetchFeed()"
-                                :class="sourceType === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold' : 'text-slate-400 hover:text-white border border-transparent'"
-                                class="px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-2">
+                                :class="sourceType === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold shadow-sm' : 'text-slate-400 hover:text-white border border-transparent'"
+                                class="px-3 py-2 md:py-1.5 rounded-xl md:rounded-lg transition-all flex items-center justify-center gap-1.5 tap-scale">
                             <span>📑</span>
-                            <span>Bons de Commande (BDC)</span>
+                            <span class="truncate">BDC</span>
+                            <span class="hidden sm:inline">(Bons de Commande)</span>
                         </button>
                         <button type="button" @click="sourceType = 'ao'; fetchFeed()"
-                                :class="sourceType === 'ao' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold' : 'text-slate-400 hover:text-white border border-transparent'"
-                                class="px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-2">
+                                :class="sourceType === 'ao' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold shadow-sm' : 'text-slate-400 hover:text-white border border-transparent'"
+                                class="px-3 py-2 md:py-1.5 rounded-xl md:rounded-lg transition-all flex items-center justify-center gap-1.5 tap-scale">
                             <span>🏛️</span>
-                            <span>Appels d'Offres (AO)</span>
+                            <span class="truncate">Appels d'Offres</span>
+                            <span class="hidden sm:inline">(AO)</span>
                         </button>
                     </div>
                 </div>
@@ -2062,9 +2064,9 @@
 
 
 
-                <!-- TABLE VIEW -->
+                <!-- TABLE VIEW (Desktop Only — Mobile uses Native Feed Cards below) -->
 
-                <div x-show="!loading && viewMode === 'table'" class="bg-slate-900/95 rounded-2xl border border-slate-800/90 shadow-xl overflow-hidden">
+                <div x-show="!loading && viewMode === 'table'" class="hidden md:block bg-slate-900/95 rounded-2xl border border-slate-800/90 shadow-xl overflow-hidden">
 
                     <div class="w-full overflow-x-auto">
 
@@ -2322,9 +2324,96 @@
 
 
 
-                <!-- CARDS VIEW (AUTO FOR MOBILE) -->
+                <!-- NATIVE MOBILE FEED LIST (Always active on < 768px — Zero horizontal clipping) -->
+                <div x-show="!loading" class="md:hidden space-y-2.5">
+                    <template x-for="item in visibleItems" :key="'mob-' + item.portal_id">
+                        <div @click="openModal(item.portal_id)"
+                             class="bg-slate-900 rounded-2xl border border-slate-800/90 p-3.5 shadow-sm active:scale-[0.985] transition-transform cursor-pointer space-y-2.5">
+                            <!-- Top Row: Score + IA + Tier + Deadline -->
+                            <div class="flex items-center justify-between gap-2">
+                                <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                                    <span :class="{
+                                        'bg-emerald-500/15 text-emerald-400 border-emerald-500/30': item.decision_verdict === 'GO' || (item.match_score >= 80 && item.decision_verdict !== 'CLÔTURÉ' && item.decision_verdict !== 'ANNULÉ'),
+                                        'bg-amber-500/15 text-amber-400 border-amber-500/30': item.decision_verdict === 'CONSIDER' || (item.match_score >= 50 && item.match_score < 80 && item.decision_verdict !== 'CLÔTURÉ'),
+                                        'bg-purple-500/15 text-purple-300 border-purple-500/30': item.decision_verdict === 'CLÔTURÉ',
+                                        'bg-rose-500/15 text-rose-400 border-rose-500/30': item.decision_verdict === 'NO-GO' || item.decision_verdict === 'ANNULÉ'
+                                    }" class="px-2 py-0.5 rounded-full font-bold border text-[11px] inline-flex items-center gap-1 tabular-nums">
+                                        <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="{
+                                            'bg-emerald-400': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 80),
+                                            'bg-amber-400': item.decision_verdict === 'CONSIDER' || (!item.decision_verdict && item.match_score >= 50 && item.match_score < 80),
+                                            'bg-purple-400': item.decision_verdict === 'CLÔTURÉ',
+                                            'bg-rose-400': item.decision_verdict === 'NO-GO' || item.decision_verdict === 'ANNULÉ'
+                                        }"></span>
+                                        <span x-text="item.match_score.toFixed(0) + '% · ' + item.decision_verdict"></span>
+                                    </span>
 
-                <div x-show="!loading && viewMode === 'cards'" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                    <template x-if="item.ai_matching">
+                                        <span class="px-1.5 py-0.5 rounded-md font-mono font-semibold border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 text-[10px] tabular-nums"
+                                              x-text="'IA ' + item.ai_matching.matching_rate.toFixed(0) + '%'"></span>
+                                    </template>
+
+                                    <template x-if="item.antigravity_study">
+                                        <span class="px-1.5 py-0.5 rounded-md font-mono font-bold border border-emerald-500/35 bg-emerald-500/15 text-emerald-300 text-[10px]"
+                                              x-text="'🧠 ' + item.antigravity_study.priority_tier"></span>
+                                    </template>
+                                </div>
+
+                                <span class="text-[11px] font-mono font-bold shrink-0 tabular-nums"
+                                      :class="getCountdownUrgencyClass(item.deadline_at)"
+                                      x-text="formatCountdown(item.deadline_at)"></span>
+                            </div>
+
+                            <!-- Title & Buyer -->
+                            <div>
+                                <h3 class="font-bold text-white text-[14px] leading-snug line-clamp-2" x-text="item.title"></h3>
+                                <div class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400 truncate">
+                                    <span class="truncate font-medium text-slate-300" x-text="item.buyer_name"></span>
+                                    <span>&bull;</span>
+                                    <span class="shrink-0" x-text="item.execution_location || 'Maroc'"></span>
+                                </div>
+                            </div>
+
+                            <!-- Bottom Meta + Quick Thumb Actions -->
+                            <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/70" @click.stop>
+                                <div class="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 min-w-0 truncate">
+                                    <span class="font-semibold text-slate-300" x-text="'#' + item.portal_id"></span>
+                                    <span>&bull;</span>
+                                    <span x-text="item.line_item_count + (item.line_item_count > 1 ? ' art.' : ' art.')"></span>
+                                    <span>&bull;</span>
+                                    <span x-text="item.main_category === 'Fournitures' ? 'Matériel' : item.main_category"></span>
+                                </div>
+
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <template x-if="!item.alignment_feedback">
+                                        <div class="inline-flex items-center gap-1">
+                                            <button type="button" @click="submitAlignment(item, true)"
+                                                    class="w-7 h-7 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 flex items-center justify-center text-xs tap-scale" title="Aligné">👍</button>
+                                            <button type="button" @click="submitAlignment(item, false)"
+                                                    class="w-7 h-7 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 flex items-center justify-center text-xs tap-scale" title="Hors profil">👎</button>
+                                        </div>
+                                    </template>
+                                    <template x-if="item.alignment_feedback === 'aligned'">
+                                        <button type="button" @click="toggleAlignment(item)"
+                                                class="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold tap-scale">✓ Aligné</button>
+                                    </template>
+                                    <template x-if="item.alignment_feedback === 'misaligned'">
+                                        <button type="button" @click="toggleAlignment(item)"
+                                                class="px-2 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[10px] font-bold tap-scale">✕ Hors profil</button>
+                                    </template>
+
+                                    <button type="button" @click="openModal(item.portal_id)"
+                                            class="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-bold text-[11px] tap-scale">
+                                        Ouvrir &rsaquo;
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- CARDS VIEW (Desktop Cards Toggle) -->
+
+                <div x-show="!loading && viewMode === 'cards'" class="hidden md:grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
 
                     <template x-for="item in visibleItems" :key="item.portal_id">
 

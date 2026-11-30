@@ -42,11 +42,12 @@ body {
 
 /* Mobile Bottom Tab Bar (Native iOS / Android Feel) */
 .mobile-bottom-nav {
-    background: rgba(14, 17, 23, 0.88);
+    background: rgba(14, 17, 23, 0.92);
     backdrop-filter: blur(22px) saturate(180%);
     -webkit-backdrop-filter: blur(22px) saturate(180%);
     border-top: 1px solid rgba(255, 255, 255, 0.08);
-    padding-bottom: max(0.45rem, var(--safe-bottom));
+    padding-top: 0.35rem;
+    padding-bottom: max(0.5rem, var(--safe-bottom));
 }
 
 html.light .mobile-bottom-nav {
