@@ -1558,6 +1558,77 @@ async def upload_tender_attachment_archive(
     return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
 
 
+@router.post("/tenders/{portal_id}/attachment/fetch-server")
+async def fetch_single_tender_attachment_on_server(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    Loads a specific consultation's .ZIP archive onto the server:
+    - For BDC: downloads directly from TGR into data/attachments/tender_{portal_id}.zip.
+    - For AO: checks data/dce_inbox/ (and DCE_INBOX_DIR) to bind a matching DCE .zip if present.
+    Returns the Folder Discovery payload so the UI displays PDFs/Word/Excel immediately.
+    """
+    t = (await session.execute(select(Tender).where(Tender.portal_id == portal_id))).scalar_one_or_none()
+    if not t:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+
+    t_source = getattr(t, "source_type", "bdc") or "bdc"
+    cache_dir = Path("data/attachments")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = cache_dir / f"tender_{portal_id}.zip"
+
+    portal_direct_url = None
+    if t_source == "ao":
+        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        portal_direct_url = _normalize_ao_dce_url(ao_row.dce_url if ao_row else t.attachment_url, ao_row, portal_id)
+        if not cache_file.exists() or cache_file.stat().st_size == 0:
+            from src.ingestion.ao.dce_inbox import scan_and_match_dce_for_tender
+            from src.ingestion.ao.spider import AO_PORTAL_ID_OFFSET
+            ref_c = (
+                ao_row.ref_consultation
+                if ao_row and ao_row.ref_consultation
+                else (portal_id - AO_PORTAL_ID_OFFSET if portal_id > AO_PORTAL_ID_OFFSET else portal_id)
+            )
+            matched = scan_and_match_dce_for_tender(portal_id=portal_id, ref_consultation=ref_c, reference=t.reference)
+            if not matched:
+                return {
+                    "portal_id": portal_id,
+                    "available": False,
+                    "is_ao_dce": True,
+                    "dce_url": portal_direct_url,
+                    "message": "Aucun .zip correspondant trouvé dans data/dce_inbox/ (Atexo bloque le téléchargement robotisé via HTTP 433). Téléchargez le DCE via Atexo ou déposez le .zip ici.",
+                    "files": [],
+                }
+        t.attachment_available = True
+        await session.commit()
+    else:
+        if not cache_file.exists() or cache_file.stat().st_size == 0:
+            attachment_url = t.attachment_url
+            client = PortalHttpClient()
+            try:
+                if not attachment_url:
+                    spider = DetailSpider(client)
+                    _, detail_data = await spider.fetch_detail(portal_id)
+                    attachment_url = detail_data.get("attachment_url")
+                    if attachment_url:
+                        t.attachment_url = attachment_url
+                if not attachment_url:
+                    raise HTTPException(status_code=404, detail="Aucune pièce jointe disponible sur TGR pour cet avis.")
+                zip_bytes = await client.download_binary(attachment_url)
+                if not zip_bytes or not zipfile.is_zipfile(io.BytesIO(zip_bytes)):
+                    raise HTTPException(status_code=502, detail="Le fichier reçu depuis TGR n'est pas une archive ZIP valide.")
+                cache_file.write_bytes(zip_bytes)
+                t.attachment_available = True
+                await session.commit()
+            finally:
+                await client.close()
+        portal_direct_url = f"https://www.marchespublics.gov.ma{t.attachment_url}" if t.attachment_url else None
+
+    return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
+
+
 @router.get("/tenders/{portal_id}/attachment/files")
 async def get_tender_attachment_files(
     portal_id: int,

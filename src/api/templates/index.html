@@ -3882,6 +3882,12 @@
                                     <span x-show="aoSyncing || aoStatus?.is_running" class="animate-spin">⚙️</span>
                                     <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Sync AO en cours...' : 'Lancer Sync AO'"></span>
                                 </button>
+                                <button type="button" @click="startServerHighFitDownload(70)" :disabled="serverHighFitDl?.is_running"
+                                        class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
+                                    <span x-show="!serverHighFitDl?.is_running">⬇️</span>
+                                    <span x-show="serverHighFitDl?.is_running" class="animate-spin">⚙️</span>
+                                    <span x-text="serverHighFitDl?.is_running ? ('Téléchargement ' + (serverHighFitDl?.progress_pct ?? 0).toFixed(0) + '%') : 'Télécharger sur Serveur (≥ 70%)'"></span>
+                                </button>
                             </div>
                         </div>
 
@@ -3925,6 +3931,22 @@
                             <div class="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
                                 <span class="truncate" x-text="'▶ ' + (aoStatus?.current_run?.current_item || 'Initialisation...')"></span>
                                 <span class="shrink-0 text-slate-400" x-show="aoStatus?.current_run?.total > 0" x-text="(aoStatus?.current_run?.processed || 0) + ' / ' + (aoStatus?.current_run?.total || 0)"></span>
+                            </div>
+                        </div>
+
+                        <!-- Live Server >= 70% Download Progress Bar -->
+                        <div x-show="serverHighFitDl?.is_running || serverHighFitDl?.message" x-cloak class="p-3.5 rounded-xl bg-indigo-950/35 border border-indigo-500/40 space-y-2 text-xs">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold text-indigo-200 truncate" x-text="serverHighFitDl?.is_running ? ('Téléchargement serveur : ' + (serverHighFitDl?.current_item || '...')) : serverHighFitDl?.message"></span>
+                                <span class="font-mono font-black text-emerald-300 shrink-0" x-text="(serverHighFitDl?.progress_pct ?? 0).toFixed(1) + '%'"></span>
+                            </div>
+                            <div class="w-full h-2 rounded-full bg-slate-950 overflow-hidden border border-slate-800">
+                                <div class="h-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-300"
+                                     :style="'width: ' + Math.min(100, serverHighFitDl?.progress_pct || 0) + '%'"></div>
+                            </div>
+                            <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                                <span x-text="'BDC téléchargés: ' + (serverHighFitDl?.downloaded || 0) + ' · Inbox DCE associés: ' + (serverHighFitDl?.inbox_matched || 0) + ' · Err: ' + (serverHighFitDl?.errors || 0)"></span>
+                                <span x-show="serverHighFitDl?.total > 0" x-text="(serverHighFitDl?.processed || 0) + ' / ' + (serverHighFitDl?.total || 0)"></span>
                             </div>
                         </div>
                     </div>
@@ -8356,6 +8378,11 @@
                             <span>📄</span> <span x-text="activeTender?.source_type === 'ao' ? 'Fiche AO complète' : 'Pleine page'"></span> <span>↗</span>
                         </a>
                         <template x-if="activeTender?.source_type === 'ao' && (activeTender?.ao_detail?.dce_url || activeTender?.portal_id) && !activeTender?.cached_zip_available">
+                            <button type="button" x-show="currentUser.role !== 'viewer'" @click="fetchSingleTenderOnServer()" :disabled="attachmentUploading"
+                                    class="px-3.5 py-1.5 bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                                <span :class="attachmentUploading ? 'animate-spin' : ''">🔄</span>
+                                <span x-text="attachmentUploading ? 'Vérification...' : 'Charger depuis Serveur'"></span>
+                            </button>
                             <a :href="activeTender?.ao_detail?.dce_url || ('/api/tenders/' + activeTender?.portal_id + '/attachment/download')" target="_blank" rel="noopener noreferrer"
                                class="px-3.5 py-2 bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-200 hover:text-white border border-cyan-500/40 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
                                 <span>📥</span> <span>Dossier DCE</span> <span class="text-[10px]">↗</span>
@@ -11373,6 +11400,31 @@
                         this.showToast(`✅ DCE importé (${data.file_count || 0} document(s) prêt(s) pour visualisation)`, 'success');
                     } catch (e) {
                         this.showToast('Erreur import DCE : ' + (e.message || e), 'error');
+                    } finally {
+                        this.attachmentUploading = false;
+                    }
+                },
+
+                async fetchSingleTenderOnServer() {
+                    if (!this.activeTender?.portal_id) return;
+                    this.attachmentUploading = true;
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch(`/api/tenders/${this.activeTender.portal_id}/attachment/fetch-server`, {
+                            method: 'POST',
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
+                        });
+                        const data = await res.json();
+                        if (res.ok && data.available) {
+                            this.attachmentFilesData = data;
+                            this.activeTender.cached_zip_available = true;
+                            this.activeTender.attachment_available = true;
+                            this.showToast(`✅ Dossier chargé (${data.file_count || 0} document(s))`, 'success');
+                        } else {
+                            this.showToast(data.message || data.detail || 'Archive non disponible sur le serveur.', 'warning');
+                        }
+                    } catch (e) {
+                        this.showToast('Erreur chargement serveur : ' + (e.message || e), 'error');
                     } finally {
                         this.attachmentUploading = false;
                     }
