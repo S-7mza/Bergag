@@ -146,8 +146,15 @@
         html.light [class*="hover\:bg-slate-900"]:hover {
             background-color: #e2e8f0 !important;
         }
-        html.light .bg-gradient-to-r.from-slate-900 {
-            background: #ffffff !important;
+        html.light [class*="bg-gradient-to-"][class*="from-slate-9"],
+        html.light [class*="bg-gradient-to-"][class*="from-slate-8"],
+        html.light [class*="bg-gradient-to-"][class*="from-indigo-9"],
+        html.light [class*="bg-gradient-to-"][class*="from-emerald-9"],
+        html.light [class*="bg-gradient-to-"][class*="from-cyan-9"],
+        html.light [class*="bg-gradient-to-"][class*="from-\[\#0"],
+        html.light [class*="bg-gradient-to-"][class*="from-\[\#1"] {
+            background-image: none !important;
+            background-color: #ffffff !important;
         }
 
         /* Crisp Borders & Dividers */
@@ -170,7 +177,7 @@
         html.light input::placeholder,
         html.light textarea::placeholder { color: #94a3b8 !important; }
 
-        /* Preserve White Text on Solid Accent Buttons */
+        /* Preserve White Text on Solid & Gradient Accent Buttons */
         html.light .bg-emerald-600,
         html.light .bg-emerald-500,
         html.light .bg-indigo-600,
@@ -178,7 +185,15 @@
         html.light .bg-cyan-600,
         html.light .bg-cyan-500,
         html.light .bg-rose-600,
-        html.light .bg-amber-600 {
+        html.light .bg-amber-600,
+        html.light [class*="bg-gradient-to-"][class*="from-indigo-5"],
+        html.light [class*="bg-gradient-to-"][class*="from-indigo-6"],
+        html.light [class*="bg-gradient-to-"][class*="from-emerald-5"],
+        html.light [class*="bg-gradient-to-"][class*="from-emerald-6"],
+        html.light [class*="bg-gradient-to-"][class*="from-cyan-5"],
+        html.light [class*="bg-gradient-to-"][class*="from-cyan-6"],
+        html.light [class*="bg-gradient-to-"][class*="from-purple-"],
+        html.light [class*="bg-gradient-to-"][class*="from-rose-"] {
             color: #ffffff !important;
         }
         html.light .bg-emerald-600 *,
@@ -188,7 +203,15 @@
         html.light .bg-cyan-600 *,
         html.light .bg-cyan-500 *,
         html.light .bg-rose-600 *,
-        html.light .bg-amber-600 * {
+        html.light .bg-amber-600 *,
+        html.light [class*="bg-gradient-to-"][class*="from-indigo-5"] *,
+        html.light [class*="bg-gradient-to-"][class*="from-indigo-6"] *,
+        html.light [class*="bg-gradient-to-"][class*="from-emerald-5"] *,
+        html.light [class*="bg-gradient-to-"][class*="from-emerald-6"] *,
+        html.light [class*="bg-gradient-to-"][class*="from-cyan-5"] *,
+        html.light [class*="bg-gradient-to-"][class*="from-cyan-6"] *,
+        html.light [class*="bg-gradient-to-"][class*="from-purple-"] *,
+        html.light [class*="bg-gradient-to-"][class*="from-rose-"] * {
             color: #ffffff !important;
         }
 
@@ -6374,7 +6397,7 @@
 
                                 <div class="flex items-center gap-2">
 
-                                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider font-mono border"
+                                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider font-mono border whitespace-nowrap inline-flex items-center"
 
                                           :class="awardsStats?.status_badge_class || 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'">
 
