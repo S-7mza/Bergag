@@ -522,3 +522,16 @@ async def get_ao_coverage_audit(
         "is_fully_covered": (portal_total is not None and missing_ao == 0),
     }
 
+
+@ao_router.post("/scan-inbox")
+async def scan_ao_dce_inbox(
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Scans data/dce_inbox (and optional DCE_INBOX_DIR) to auto-attach downloaded DCE .zip files to AOs."""
+    from src.database.session import async_session_factory
+    from src.ingestion.ao.dce_inbox import scan_dce_inbox_all
+
+    async with async_session_factory() as session:
+        result = await scan_dce_inbox_all(session)
+    return {"success": True, **result}
+

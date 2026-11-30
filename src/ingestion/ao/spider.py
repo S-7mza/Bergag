@@ -244,35 +244,114 @@ class AoIngestionSpider:
         data.setdefault("org_acronyme", org_acronyme)
         data.setdefault("source_type", "ao")
 
-        # Estimation & Caution provisoire (preserve listing card values if detail omits them)
+        def _summary_val(suffix: str) -> str:
+            el = soup.select_one(f"#ctl0_CONTENU_PAGE_idEntrepriseConsultationSummary_{suffix}")
+            return clean_text(el.get_text(" ", strip=True)) if el else ""
+
+        # Estimation & Caution provisoire (prefer exact Atexo summary spans, fallback to regex)
+        est_span = _summary_val("idReferentielZoneText_RepeaterReferentielZoneText_ctl0_labelReferentielZoneText")
+        caut_span = _summary_val("cautionProvisoire")
         est_match = re.search(r"estimation[^:\d]{0,30}[:\s]+([\d\s.,]+)\s*(?:dh|mad)", low)
         caution_match = re.search(r"caution\s+provisoire[^:\d]{0,30}[:\s]+([\d\s.,]+)\s*(?:dh|mad)", low)
-        if est_match:
+        if est_span and _parse_mad_amount(est_span) is not None:
+            data["estimation_mad"] = _parse_mad_amount(est_span)
+        elif est_match:
             data["estimation_mad"] = _parse_mad_amount(est_match.group(1))
         else:
             data.setdefault("estimation_mad", None)
-        if caution_match:
+
+        if caut_span and _parse_mad_amount(caut_span) is not None:
+            data["caution_provisoire_mad"] = _parse_mad_amount(caut_span)
+        elif caution_match:
             data["caution_provisoire_mad"] = _parse_mad_amount(caution_match.group(1))
         else:
             data.setdefault("caution_provisoire_mad", None)
 
-        # Attribution mode
-        if "mieux-disant" in low or "mieux disant" in low or "offre économiquement la plus avantageuse" in low:
+        # Attribution mode & Procedure
+        mode_span = _summary_val("modePassation")
+        proc_span = _summary_val("typeProcedure")
+        if proc_span:
+            data["procedure_label"] = proc_span
+        if "mieux-disant" in low or "mieux disant" in low or "offre économiquement la plus avantageuse" in low or "mieux" in mode_span.lower():
             data["attribution_mode"] = "Mieux-disant"
         else:
             data["attribution_mode"] = "Moins-disant"
 
-        # Visite des lieux
-        visite_obligatoire = bool(re.search(r"visite\s+(?:des\s+lieux|obligatoire)", low))
-        data["visite_obligatoire"] = visite_obligatoire
-        visite_date_m = re.search(r"visite[^.\n]{0,60}?(\d{2}/\d{2}/\d{4}(?:\s+\d{2}[:h]\d{2})?)", low)
-        data["visite_date"] = visite_date_m.group(1) if visite_date_m else None
+        # Structured AO summary metadata directly from Atexo EntrepriseDetailConsultation
+        lieu_exec = _summary_val("lieuxExecutions") or _summary_val("lieuxExecutionSuite")
+        if lieu_exec and lieu_exec != "-":
+            data["execution_location"] = lieu_exec
 
-        # DCE link (Atexo uses EntrepriseDemandeTelechargementDce / linkDownloadDce, often without leading slash)
+        domaines = _summary_val("domainesActiviteComplet") or _summary_val("domainesActivite")
+        data["domaines_activite"] = domaines if domaines and domaines != "-" else None
+        data["modalites_reponse"] = _summary_val("modalitesReponse") or None
+        data["lieu_ouverture_plis"] = _summary_val("lieuOuverturePlis") or None
+        data["adresse_retrait"] = _summary_val("adresseRetraitDossiers") or None
+        data["adresse_depot"] = _summary_val("adresseDepotOffres") or None
+        data["tpe_pme_reserved"] = _summary_val("idRefRadio_RepeaterReferentielRadio_ctl0_labelReferentielRadio") or None
+        data["considerations_env"] = _summary_val("idRefRadio_RepeaterReferentielRadio_ctl1_labelReferentielRadio") or None
+
+        qual_val = _summary_val("qualification")
+        agr_val = _summary_val("agrements")
+        ech_val = _summary_val("dateEchantillons")
+        reu_val = _summary_val("dateReunion")
+        var_val = _summary_val("varianteValeur")
+
+        data["qualifications"] = qual_val if qual_val and qual_val != "-" else None
+        data["agrements"] = agr_val if agr_val and agr_val != "-" else None
+        data["echantillons_prospectus"] = ech_val if ech_val and ech_val != "-" else None
+        data["reunion_info"] = reu_val if reu_val and reu_val != "-" else None
+        data["variante_autorisee"] = var_val if var_val and var_val != "-" else None
+
+        contact_name = _summary_val("contactAdministratif")
+        contact_email = _summary_val("email")
+        contact_tel = _summary_val("telephone")
+        contact_fax = _summary_val("telecopieur")
+        if any([contact_name, contact_email, contact_tel, contact_fax]):
+            data["contact_administratif"] = {
+                "name": contact_name or None,
+                "email": contact_email or None,
+                "phone": contact_tel or None,
+                "fax": contact_fax or None,
+            }
+        else:
+            data["contact_administratif"] = None
+
+        # Visite des lieux (avoid false positive on "Visites des lieux : -", preserve fallback for plain HTML)
+        pas_visite = _summary_val("panelPasVisitelieu")
+        visite_panel = _summary_val("panelVisitesLieux")
+        if pas_visite == "-":
+            data["visite_obligatoire"] = False
+            data["visite_date"] = None
+        elif visite_panel:
+            visite_text = visite_panel.lower()
+            visite_obligatoire = bool(
+                ("obligatoire" in visite_text)
+                or (":" in visite_panel and visite_panel.split(":", 1)[1].strip().lower() not in ("", "-", "non"))
+            )
+            data["visite_obligatoire"] = visite_obligatoire
+            visite_date_m = re.search(r"(\d{2}/\d{2}/\d{4}(?:\s+\d{2}[:h]\d{2})?)", visite_panel)
+            if not visite_date_m and visite_obligatoire:
+                visite_date_m = re.search(r"visite[^.\n]{0,60}?(\d{2}/\d{2}/\d{4}(?:\s+\d{2}[:h]\d{2})?)", low)
+            data["visite_date"] = visite_date_m.group(1) if visite_date_m else None
+        else:
+            visite_obligatoire = bool(re.search(r"visite\s+(?:des\s+lieux|obligatoire)", low))
+            data["visite_obligatoire"] = visite_obligatoire
+            visite_date_m = re.search(r"visite[^.\n]{0,60}?(\d{2}/\d{2}/\d{4}(?:\s+\d{2}[:h]\d{2})?)", low)
+            data["visite_date"] = visite_date_m.group(1) if visite_date_m else None
+
+        # DCE link + file size label (Atexo uses EntrepriseDemandeTelechargementDce / linkDownloadDce)
         dce_el = soup.select_one(
             "#ctl0_CONTENU_PAGE_linkDownloadDce, a[href*='EntrepriseDemandeTelechargementDce'], "
             "a[href*='TelechargerDce'], a[href*='EntrepriseDownloadDce']"
         )
+        if dce_el:
+            dce_txt = clean_text(dce_el.get_text(" ", strip=True))
+            m_size = re.search(r"(\d+[\d\s,.]*\s*(?:Mo|Ko|Go|MB|KB))", dce_txt, re.IGNORECASE)
+            data["dce_size_label"] = m_size.group(1).strip() if m_size else None
+        else:
+            data["dce_size_label"] = None
+
         if dce_el and dce_el.get("href"):
             dce_href = dce_el["href"].strip()
             if dce_href.startswith("http"):
@@ -314,9 +393,14 @@ class AoIngestionSpider:
                 })
 
         data["lots"] = lots
-        data["references_requises"] = (
-            ["Attestations de référence similaires exigées"] if "attestation" in low or "référence" in low else []
-        )
+        refs: List[str] = []
+        if data.get("qualifications"):
+            refs.append(f"Qualifications : {data['qualifications']}")
+        if data.get("agrements"):
+            refs.append(f"Agréments : {data['agrements']}")
+        if not refs and ("attestation" in low or "référence" in low):
+            refs.append("Attestations de référence similaires exigées")
+        data["references_requises"] = refs
         return data
 
     def _extract_prado_form(self, html: str) -> Dict[str, str]:

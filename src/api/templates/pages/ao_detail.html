@@ -53,6 +53,33 @@
                     <span>⏰ <span class="text-amber-300 font-mono" x-text="tender.deadline_at || 'En cours'"></span></span>
                 </div>
 
+                <!-- Rich Official Atexo Specifications -->
+                <div x-show="tender.ao_detail?.domaines_activite || tender.ao_detail?.modalites_reponse || tender.ao_detail?.lieu_ouverture_plis || tender.ao_detail?.contact_administratif"
+                     class="bg-slate-950/70 rounded-xl border border-slate-800 p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div x-show="tender.ao_detail?.domaines_activite" class="sm:col-span-2">
+                        <span class="text-[10px] font-mono uppercase text-slate-500 block">Domaines d'activité</span>
+                        <span class="text-slate-200" x-text="tender.ao_detail?.domaines_activite"></span>
+                    </div>
+                    <div x-show="tender.ao_detail?.modalites_reponse">
+                        <span class="text-[10px] font-mono uppercase text-slate-500 block">Modalités de réponse</span>
+                        <span class="text-amber-200" x-text="tender.ao_detail?.modalites_reponse"></span>
+                    </div>
+                    <div x-show="tender.ao_detail?.tpe_pme_reserved || tender.ao_detail?.variante_autorisee">
+                        <span class="text-[10px] font-mono uppercase text-slate-500 block">Réservé TPE/PME · Variante</span>
+                        <span class="text-slate-200" x-text="'TPE/PME : ' + (tender.ao_detail?.tpe_pme_reserved || 'Non') + ' · Variante : ' + (tender.ao_detail?.variante_autorisee || 'Non')"></span>
+                    </div>
+                    <div x-show="tender.ao_detail?.lieu_ouverture_plis" class="sm:col-span-2">
+                        <span class="text-[10px] font-mono uppercase text-slate-500 block">Lieu d'ouverture des plis</span>
+                        <span class="text-slate-300" x-text="tender.ao_detail?.lieu_ouverture_plis"></span>
+                    </div>
+                    <div x-show="tender.ao_detail?.contact_administratif" class="sm:col-span-2 flex flex-wrap gap-x-4 gap-y-1 text-slate-300">
+                        <span class="text-[10px] font-mono uppercase text-slate-500">Contact Administratif :</span>
+                        <span class="font-semibold text-white" x-text="tender.ao_detail?.contact_administratif?.name || ''"></span>
+                        <span class="font-mono text-cyan-300" x-text="tender.ao_detail?.contact_administratif?.email || ''"></span>
+                        <span class="font-mono text-slate-400" x-text="tender.ao_detail?.contact_administratif?.phone || ''"></span>
+                    </div>
+                </div>
+
                 <!-- AO Key Financial & Procedural Metrics -->
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
                     <div class="bg-slate-950 p-3.5 rounded-xl border border-slate-800">

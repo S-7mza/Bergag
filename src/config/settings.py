@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     scraper_rate_limit_seconds: float = Field(default=1.0, alias="SCRAPER_RATE_LIMIT_SECONDS")
     scraper_page_size: int = Field(default=50, alias="SCRAPER_PAGE_SIZE")
     proxy_url: str | None = Field(default=None, alias="PROXY_URL")
+    dce_inbox_dir: str | None = Field(default=None, alias="DCE_INBOX_DIR")
 
     # AI & LLM
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")

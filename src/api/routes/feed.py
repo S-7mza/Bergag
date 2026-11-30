@@ -597,8 +597,11 @@ async def get_tender_feed(
         ao_ids = [t.portal_id for t in tenders if getattr(t, "source_type", "bdc") == "ao"]
         ao_details_map: Dict[int, Dict[str, Any]] = {}
         if ao_ids:
+            from src.ingestion.ao.dce_inbox import load_ao_extra_cache
+
             ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))
             for aod in ao_res.scalars().all():
+                extra = load_ao_extra_cache(int(aod.tender_id))
                 ao_details_map[int(aod.tender_id)] = {
                     "ref_consultation": aod.ref_consultation,
                     "org_acronyme": aod.org_acronyme,
@@ -612,6 +615,7 @@ async def get_tender_feed(
                     "references_requises": aod.references_requises or [],
                     "dce_url": aod.dce_url,
                     "portal_detail_url": aod.portal_detail_url,
+                    **extra,
                 }
 
         # Preload alignment feedback for all sectors or specific profile
@@ -924,7 +928,10 @@ async def get_tender_detail(
     t_source = getattr(t, "source_type", "bdc") or "bdc"
     ao_info_detail = None
     if t_source == "ao":
+        from src.ingestion.ao.dce_inbox import ensure_ao_enriched
+
         ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == t.portal_id))).scalar_one_or_none()
+        ao_extra = await ensure_ao_enriched(t, ao_row, session)
         if ao_row:
             ao_info_detail = {
                 "ref_consultation": ao_row.ref_consultation,
@@ -939,7 +946,10 @@ async def get_tender_detail(
                 "references_requises": ao_row.references_requises or [],
                 "dce_url": _normalize_ao_dce_url(ao_row.dce_url or t.attachment_url, ao_row, t.portal_id),
                 "portal_detail_url": ao_row.portal_detail_url,
+                **ao_extra,
             }
+        elif ao_extra:
+            ao_info_detail = ao_extra
 
     tender_dict = {
         "portal_id": t.portal_id,
@@ -1436,7 +1446,20 @@ async def download_tender_attachment(
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_file = cache_dir / f"tender_{portal_id}.zip"
 
-    # 1. Return from disk cache if already present (works identically for BDC & AO)
+    # 1. Return from disk cache (or auto-matched DCE inbox) if present
+    if t_source == "ao" and (not cache_file.exists() or cache_file.stat().st_size == 0):
+        from src.ingestion.ao.dce_inbox import scan_and_match_dce_for_tender
+
+        ao_row_dl = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        matched_zip = scan_and_match_dce_for_tender(
+            portal_id=portal_id,
+            ref_consultation=ao_row_dl.ref_consultation if ao_row_dl else None,
+            reference=t.reference,
+        )
+        if matched_zip and not t.attachment_available:
+            t.attachment_available = True
+            await session.commit()
+
     if cache_file.exists() and cache_file.stat().st_size > 0:
         zip_bytes = cache_file.read_bytes()
     elif t_source == "ao":
@@ -1556,9 +1579,21 @@ async def get_tender_attachment_files(
     cache_file = cache_dir / f"tender_{portal_id}.zip"
 
     portal_direct_url = None
+    ao_row = None
     if t_source == "ao":
         ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
         portal_direct_url = _normalize_ao_dce_url(ao_row.dce_url if ao_row else t.attachment_url, ao_row, portal_id)
+        if not cache_file.exists() or cache_file.stat().st_size == 0:
+            from src.ingestion.ao.dce_inbox import scan_and_match_dce_for_tender
+
+            matched_zip = scan_and_match_dce_for_tender(
+                portal_id=portal_id,
+                ref_consultation=ao_row.ref_consultation if ao_row else None,
+                reference=t.reference,
+            )
+            if matched_zip and not t.attachment_available:
+                t.attachment_available = True
+                await session.commit()
     elif t.attachment_url:
         portal_direct_url = f"https://www.marchespublics.gov.ma{t.attachment_url}"
 
@@ -1569,7 +1604,7 @@ async def get_tender_attachment_files(
                 "available": False,
                 "is_ao_dce": True,
                 "dce_url": portal_direct_url,
-                "message": "Atexo protège le téléchargement automatisé du DCE (HTTP 433). Téléchargez le DCE .ZIP depuis le portail puis importez-le ici pour activer la visualisation directe.",
+                "message": "Atexo protège le téléchargement automatisé du DCE (HTTP 433). Téléchargez le DCE .ZIP depuis Atexo ou déposez-le dans data/dce_inbox/ (ou glissez-le ici) pour activer la visualisation directe.",
                 "files": []
             }
         if not t.attachment_url and not t.attachment_available:

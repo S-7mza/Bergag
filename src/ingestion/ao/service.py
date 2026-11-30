@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ingestion.utils import slugify
+from src.ingestion.ao.dce_inbox import save_ao_extra_cache
 from src.models.tender import AoDetail, Award, Buyer, LineItem, Tender
 
 logger = logging.getLogger(__name__)
@@ -129,6 +130,7 @@ class AoIngestionService:
             if ao_data.get("dce_url"):
                 ao_det.dce_url = ao_data["dce_url"]
 
+        save_ao_extra_cache(portal_id, ao_data)
         await self.session.flush()
         return tender
 
@@ -154,5 +156,6 @@ class AoIngestionService:
                 status="Attribué",
                 published_at=tender.published_at,
             ))
-            await self.session.flush()
+            save_ao_extra_cache(portal_id, ao_data)
+        await self.session.flush()
         return tender
