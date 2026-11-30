@@ -138,8 +138,23 @@ class AoIngestionPipeline:
         errors = 0
         err_msg = None
         try:
+            from sqlalchemy import select
+            from src.models.tender import AoDetail
+
+            existing_ids: set[int] = set()
+            try:
+                async with async_session_factory() as pre_session:
+                    res_ids = await pre_session.execute(select(AoDetail.tender_id))
+                    existing_ids = {int(r) for r in res_ids.scalars().all()}
+            except Exception as e:
+                logger.debug(f"Could not preload existing AO ids: {e}")
+
             spider = AoIngestionSpider(client)
-            ao_cards = await spider.fetch_active_ao(max_pages=max_pages, progress_cb=_on_spider_progress)
+            ao_cards = await spider.fetch_active_ao(
+                max_pages=max_pages,
+                progress_cb=_on_spider_progress,
+                skip_detail_ids=existing_ids,
+            )
             total_ao_cards = len(ao_cards)
             upsert_end_pct = 80.0 if include_awards else 95.0
             async with async_session_factory() as session:

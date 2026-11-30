@@ -58,3 +58,66 @@ select option:hover {
     background-size: 200% 100%;
     animation: shimmer 1.5s infinite;
 }
+
+/* Light Mode Parity for MPA Pages */
+html.light { color-scheme: light; }
+html.light body { background-color: #f8fafc !important; color: #0f172a !important; }
+html.light header,
+html.light .bg-\[\#0e1117\],
+html.light .bg-\[\#0e1117\]\/95,
+html.light .bg-\[\#0f1623\],
+html.light .bg-\[\#11141b\],
+html.light [class*="bg-slate-900"],
+html.light [class*="bg-slate-950"],
+html.light [class*="bg-slate-800"],
+html.light [class*="bg-white\/\[0\.0"] {
+    background-color: #ffffff !important;
+}
+html.light [class*="border-slate-8"],
+html.light [class*="border-slate-7"],
+html.light [class*="border-white\/"] {
+    border-color: #e2e8f0 !important;
+}
+html.light .text-white { color: #0f172a !important; }
+html.light .text-slate-100,
+html.light .text-slate-200 { color: #1e293b !important; }
+html.light .text-slate-300 { color: #334155 !important; }
+html.light .text-slate-400 { color: #475569 !important; }
+html.light .text-slate-500 { color: #64748b !important; }
+html.light .text-emerald-200,
+html.light .text-emerald-300,
+html.light .text-emerald-400 { color: #047857 !important; }
+html.light .text-indigo-200,
+html.light .text-indigo-300,
+html.light .text-indigo-400 { color: #4338ca !important; }
+html.light .text-cyan-200,
+html.light .text-cyan-300,
+html.light .text-cyan-400 { color: #0e7490 !important; }
+html.light .text-amber-200,
+html.light .text-amber-300,
+html.light .text-amber-400 { color: #b45309 !important; }
+html.light .text-rose-200,
+html.light .text-rose-300,
+html.light .text-rose-400 { color: #be123c !important; }
+html.light [class*="bg-emerald-500\/"],
+html.light [class*="bg-emerald-950"] { background-color: #ecfdf5 !important; }
+html.light [class*="bg-indigo-500\/"],
+html.light [class*="bg-indigo-950"] { background-color: #eef2ff !important; }
+html.light [class*="bg-amber-500\/"],
+html.light [class*="bg-amber-950"] { background-color: #fffbeb !important; }
+html.light [class*="bg-cyan-500\/"],
+html.light [class*="bg-cyan-950"] { background-color: #ecfeff !important; }
+html.light [class*="bg-rose-500\/"],
+html.light [class*="bg-rose-950"] { background-color: #fff1f2 !important; }
+html.light .bg-emerald-500,
+html.light .bg-emerald-600,
+html.light .bg-indigo-600,
+html.light .bg-cyan-500,
+html.light .bg-cyan-600,
+html.light .bg-rose-600 { color: #ffffff !important; }
+html.light .bg-emerald-500 *,
+html.light .bg-emerald-600 *,
+html.light .bg-indigo-600 *,
+html.light .bg-cyan-500 *,
+html.light .bg-cyan-600 *,
+html.light .bg-rose-600 * { color: #ffffff !important; }

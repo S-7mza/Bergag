@@ -435,14 +435,16 @@ class AoIngestionSpider:
 
         hc = await self.client._get_client()
         full_url = f"{self.client.base_url}{search_url}"
+        post_headers = {"Referer": full_url, "Origin": self.client.base_url}
 
-        # Switch PRADO pageSize to 50 on page 1
+        # Switch PRADO pageSize to 50 on page 1 (1.2MB response needs extended read timeout)
         form_data = self._extract_prado_form(html)
         if form_data and "ctl0$CONTENU_PAGE$resultSearch$listePageSizeTop" in form_data:
             try:
                 form_data["PRADO_POSTBACK_TARGET"] = "ctl0$CONTENU_PAGE$resultSearch$listePageSizeTop"
+                form_data["PRADO_POSTBACK_PARAMETER"] = ""
                 form_data["ctl0$CONTENU_PAGE$resultSearch$listePageSizeTop"] = str(page_size)
-                resp = await hc.post(full_url, data=form_data)
+                resp = await hc.post(full_url, data=form_data, headers=post_headers, timeout=90.0)
                 if resp.status_code == 200 and len(resp.text) > 10000:
                     html = resp.text
             except Exception as e:
@@ -472,20 +474,26 @@ class AoIngestionSpider:
             if new_on_page == 0 or page >= max_pages:
                 break
 
-            # Advance to next page via PRADO postback
+            # Advance to next page via PRADO postback (with retry & extended timeout for 50-row pages)
             form_data = self._extract_prado_form(html)
             if not form_data:
                 break
             form_data["PRADO_POSTBACK_TARGET"] = "ctl0$CONTENU_PAGE$resultSearch$PagerTop$ctl2"
-            try:
-                await asyncio.sleep(self.client.rate_limit_seconds)
-                resp = await hc.post(full_url, data=form_data)
-                if resp.status_code != 200:
-                    break
-                html = resp.text
-            except Exception as e:
-                logger.warning(f"AoIngestionSpider PRADO page {page + 1} failed: {e}")
+            form_data["PRADO_POSTBACK_PARAMETER"] = ""
+            next_html = None
+            for attempt in range(1, 3):
+                try:
+                    await asyncio.sleep(self.client.rate_limit_seconds)
+                    resp = await hc.post(full_url, data=form_data, headers=post_headers, timeout=90.0)
+                    if resp.status_code == 200 and len(resp.text) > 5000:
+                        next_html = resp.text
+                        break
+                    logger.warning(f"AoIngestionSpider PRADO page {page + 1} HTTP {resp.status_code} (attempt {attempt})")
+                except Exception as e:
+                    logger.warning(f"AoIngestionSpider PRADO page {page + 1} failed (attempt {attempt}): {e!r}")
+            if not next_html:
                 break
+            html = next_html
 
         return all_cards
 
@@ -493,8 +501,9 @@ class AoIngestionSpider:
         self,
         max_pages: int = 5,
         progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        skip_detail_ids: Optional[set[int]] = None,
     ) -> List[Dict[str, Any]]:
-        """Fetches active AO cards (50/page via PRADO) and enriches them with detail page metadata."""
+        """Fetches active AO cards (50/page via PRADO) and enriches new/missing cards with detail page metadata."""
         all_cards = await self._fetch_prado_pages(
             self.search_url,
             max_pages=max_pages,
@@ -508,9 +517,14 @@ class AoIngestionSpider:
         if not all_cards:
             return []
 
+        skip_set = skip_detail_ids or set()
+        cards_to_enrich = [c for c in all_cards if int(c.get("portal_id", 0)) not in skip_set]
+        if not cards_to_enrich:
+            return all_cards
+
         sem = asyncio.Semaphore(2)
         enriched_count = 0
-        total_cards = len(all_cards)
+        total_cards = len(cards_to_enrich)
 
         async def _enrich(card: Dict[str, Any]) -> Dict[str, Any]:
             nonlocal enriched_count
@@ -539,7 +553,9 @@ class AoIngestionSpider:
                         pass
                 return res
 
-        return list(await asyncio.gather(*[_enrich(c) for c in all_cards]))
+        enriched_list = list(await asyncio.gather(*[_enrich(c) for c in cards_to_enrich]))
+        enriched_by_id = {int(c["portal_id"]): c for c in enriched_list}
+        return [enriched_by_id.get(int(c["portal_id"]), c) for c in all_cards]
 
     async def fetch_ao_awards(
         self,

@@ -521,7 +521,11 @@ async def get_ao_coverage_audit(
 
     missing_ao = max(0, (portal_total - db_active_ao)) if portal_total is not None else 0
     coverage_pct = round(min(100.0, (db_active_ao / portal_total) * 100.0), 1) if portal_total else (100.0 if db_active_ao > 0 else 0.0)
-    pages_needed = min(200, max(1, (missing_ao + 49) // 50)) if missing_ao > 0 else 0
+    pages_needed = (
+        min(200, max(1, (portal_total + 49) // 50))
+        if (missing_ao > 0 and portal_total)
+        else (min(200, max(1, (missing_ao + 49) // 50)) if missing_ao > 0 else 0)
+    )
 
     return {
         "success": True,

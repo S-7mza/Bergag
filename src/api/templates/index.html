@@ -174,42 +174,62 @@
         html.light .bg-emerald-600,
         html.light .bg-emerald-500,
         html.light .bg-indigo-600,
+        html.light .bg-indigo-500,
         html.light .bg-cyan-600,
+        html.light .bg-cyan-500,
         html.light .bg-rose-600,
         html.light .bg-amber-600 {
             color: #ffffff !important;
         }
         html.light .bg-emerald-600 *,
+        html.light .bg-emerald-500 *,
         html.light .bg-indigo-600 *,
+        html.light .bg-indigo-500 *,
         html.light .bg-cyan-600 *,
-        html.light .bg-rose-600 * {
+        html.light .bg-cyan-500 *,
+        html.light .bg-rose-600 *,
+        html.light .bg-amber-600 * {
             color: #ffffff !important;
         }
 
-        /* Semantic Pastel Badges & Readable Accent Text */
+        /* Semantic Pastel Badges & Readable Accent Text (including -100/-200/-300/-400) */
+        html.light .text-emerald-100,
+        html.light .text-emerald-200,
         html.light .text-emerald-300,
         html.light .text-emerald-400 { color: #047857 !important; }
+        html.light .text-indigo-100,
+        html.light .text-indigo-200,
         html.light .text-indigo-300,
         html.light .text-indigo-400 { color: #4338ca !important; }
+        html.light .text-cyan-100,
+        html.light .text-cyan-200,
         html.light .text-cyan-300,
         html.light .text-cyan-400 { color: #0e7490 !important; }
+        html.light .text-amber-100,
+        html.light .text-amber-200,
         html.light .text-amber-300,
         html.light .text-amber-400 { color: #b45309 !important; }
+        html.light .text-rose-100,
+        html.light .text-rose-200,
         html.light .text-rose-300,
         html.light .text-rose-400 { color: #be123c !important; }
-        html.light .bg-emerald-500\/15,
-        html.light .bg-emerald-500\/20,
-        html.light .bg-emerald-950\/40 { background-color: #ecfdf5 !important; }
-        html.light .bg-indigo-500\/15,
-        html.light .bg-indigo-500\/20,
-        html.light .bg-indigo-950\/40 { background-color: #eef2ff !important; }
-        html.light .bg-amber-500\/15,
-        html.light .bg-amber-500\/20 { background-color: #fffbeb !important; }
-        html.light .bg-cyan-500\/15,
-        html.light .bg-cyan-500\/20 { background-color: #ecfeff !important; }
-        html.light .bg-rose-500\/10,
-        html.light .bg-rose-500\/15,
-        html.light .bg-rose-500\/20 { background-color: #fff1f2 !important; }
+        html.light .text-purple-100,
+        html.light .text-purple-200,
+        html.light .text-purple-300,
+        html.light .text-purple-400 { color: #6d28d9 !important; }
+
+        html.light [class*="bg-emerald-500\/"],
+        html.light [class*="bg-emerald-950"] { background-color: #ecfdf5 !important; }
+        html.light [class*="bg-indigo-500\/"],
+        html.light [class*="bg-indigo-950"] { background-color: #eef2ff !important; }
+        html.light [class*="bg-amber-500\/"],
+        html.light [class*="bg-amber-950"] { background-color: #fffbeb !important; }
+        html.light [class*="bg-cyan-500\/"],
+        html.light [class*="bg-cyan-950"] { background-color: #ecfeff !important; }
+        html.light [class*="bg-rose-500\/"],
+        html.light [class*="bg-rose-950"] { background-color: #fff1f2 !important; }
+        html.light [class*="bg-purple-500\/"],
+        html.light [class*="bg-purple-950"] { background-color: #f5f3ff !important; }
     </style>
     <script>
         (function() {
@@ -1974,7 +1994,7 @@
 
                             <thead>
                                 <tr class="bg-slate-950/90 border-b border-slate-800/90 text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-                                    <th class="py-3 pl-4 pr-2 w-[13.5%] select-none align-middle">
+                                    <th class="py-3 pl-4 pr-2 w-[16%] select-none align-middle">
                                         <div class="flex items-center gap-1.5">
                                             <button type="button"
                                                     @click.stop="toggleSort('score')"
@@ -2013,7 +2033,7 @@
                                         </button>
                                     </th>
 
-                                    <th class="py-3 px-3 w-[32%] select-none align-middle">
+                                    <th class="py-3 px-3 w-[29.5%] select-none align-middle">
                                         <div class="flex items-center justify-between gap-2">
                                             <span>Objet de la consultation</span>
                                             <button type="button"
@@ -2061,7 +2081,7 @@
                                         @click="openModal(item.portal_id)">
 
                                         <!-- Score & Décision -->
-                                        <td class="py-3.5 pl-4 pr-2 align-middle whitespace-nowrap">
+                                        <td class="py-3.5 pl-4 pr-2 align-middle">
                                             <div class="flex flex-col items-start gap-1.5">
                                                 <span :class="{
                                                     'bg-emerald-500/12 text-emerald-300 border-emerald-500/35': item.decision_verdict === 'GO' || (!item.decision_verdict && item.match_score >= 80),
@@ -2078,7 +2098,7 @@
                                                     <span x-text="item.match_score.toFixed(0) + '% · ' + item.decision_verdict"></span>
                                                 </span>
 
-                                                <div class="flex items-center gap-1.5">
+                                                <div class="flex flex-wrap items-center gap-1">
                                                     <!-- AI Matching Rate -->
                                                     <template x-if="item.ai_matching">
                                                         <span :class="{
@@ -2135,7 +2155,7 @@
                                         </td>
 
                                         <!-- ID & Réf -->
-                                        <td class="py-3.5 px-2 align-middle font-mono">
+                                        <td class="py-3.5 px-2 align-middle font-mono overflow-hidden">
                                             <div class="font-semibold text-slate-100 text-xs tabular-nums group-hover:text-emerald-400 transition-colors" x-text="'#' + item.portal_id"></div>
                                             <div class="text-[11px] text-slate-400 truncate mt-0.5" :title="item.reference" x-text="item.reference"></div>
                                         </td>
@@ -4966,7 +4986,7 @@
 
                                             <div class="flex items-center justify-between gap-2">
 
-                                                <div class="flex items-center gap-1.5">
+                                                <div class="flex flex-wrap items-center gap-1">
 
                                                     <span class="font-mono font-bold text-slate-300 text-xs" x-text="'#' + qItem.portal_id"></span>
 

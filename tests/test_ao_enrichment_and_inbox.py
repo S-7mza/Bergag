@@ -117,3 +117,47 @@ def test_company_profile_save_and_userscript_generation(tmp_path, monkeypatch):
     assert "BERGAG SOLUTIONS SARL" in script
     assert "ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_accepterConditions" in script
     assert "ctl0_CONTENU_PAGE_EntrepriseDownloadDce_completeDownload" in script
+
+
+def test_fetch_active_ao_skips_existing_detail_ids(monkeypatch):
+    import asyncio
+    from src.ingestion.ao.spider import AO_PORTAL_ID_OFFSET
+
+    spider = AoIngestionSpider(PortalHttpClient())
+    detail_calls = []
+
+    async def fake_prado(*args, **kwargs):
+        return [
+            {
+                "portal_id": AO_PORTAL_ID_OFFSET + 1001,
+                "ref_consultation": 1001,
+                "org_acronyme": "a1",
+                "reference": "1/2026",
+                "title": "Already in DB",
+                "portal_detail_url": "https://example.com/1001",
+            },
+            {
+                "portal_id": AO_PORTAL_ID_OFFSET + 1002,
+                "ref_consultation": 1002,
+                "org_acronyme": "a1",
+                "reference": "2/2026",
+                "title": "New missing AO",
+                "portal_detail_url": "https://example.com/1002",
+            },
+        ]
+
+    async def fake_get(url):
+        detail_calls.append(url)
+        return SAMPLE_AO_DETAIL_HTML
+
+    monkeypatch.setattr(spider, "_fetch_prado_pages", fake_prado)
+    monkeypatch.setattr(spider.client, "get", fake_get)
+
+    results = asyncio.run(
+        spider.fetch_active_ao(
+            max_pages=2,
+            skip_detail_ids={AO_PORTAL_ID_OFFSET + 1001},
+        )
+    )
+    assert len(results) == 2
+    assert detail_calls == ["https://example.com/1002"]
