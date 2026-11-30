@@ -166,10 +166,10 @@
             </div>
 
             <!-- Action Buttons -->
-            <div x-show="!tunerLoading && tunerCards.length > 0" class="flex items-center justify-center gap-4 pt-2">
-                <button type="button" @click="swipeTunerCard('reject')" class="px-6 py-3.5 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-2 border-rose-500/40 font-black text-sm">❌ Écarter (←)</button>
-                <button type="button" @click="swipeTunerCard('skip')" class="px-4 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold text-xs">⏭️ Passer (↓)</button>
-                <button type="button" @click="swipeTunerCard('accept')" class="px-6 py-3.5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-2 border-emerald-500/50 font-black text-sm">✅ Retenir (→)</button>
+            <div x-show="!tunerLoading && tunerCards.length > 0" class="w-full grid grid-cols-3 sm:flex sm:items-center sm:justify-center gap-2 sm:gap-4 pt-2">
+                <button type="button" @click="swipeTunerCard('reject')" class="px-2.5 sm:px-6 py-3 sm:py-3.5 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-2 border-rose-500/40 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 tap-scale"><span>❌</span> <span>Écarter</span> <span class="hidden sm:inline">(←)</span></button>
+                <button type="button" @click="swipeTunerCard('skip')" class="px-2.5 sm:px-4 py-3 sm:py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold text-xs flex items-center justify-center gap-1 tap-scale"><span>⏭️</span> <span>Passer</span> <span class="hidden sm:inline">(↓)</span></button>
+                <button type="button" @click="swipeTunerCard('accept')" class="px-2.5 sm:px-6 py-3 sm:py-3.5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-2 border-emerald-500/50 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 tap-scale"><span>✅</span> <span>Retenir</span> <span class="hidden sm:inline">(→)</span></button>
             </div>
         </div>
 

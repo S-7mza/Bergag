@@ -2801,39 +2801,39 @@
 
                     <template x-for="item in pipelineItems" :key="item.portal_id">
 
-                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-5 shadow-xl hover:border-slate-700 transition-all space-y-4">
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-5 shadow-xl hover:border-slate-700 transition-all space-y-4 overflow-hidden min-w-0">
 
                             <!-- Card Top -->
 
-                            <div class="flex items-start justify-between gap-3">
+                            <div class="flex items-start justify-between gap-2.5 min-w-0">
 
-                                <div>
+                                <div class="min-w-0 flex-1">
 
-                                    <div class="flex items-center gap-2 mb-1">
+                                    <div class="flex items-center flex-wrap gap-2 mb-1">
 
-                                        <span class="text-[11px] font-mono font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20" x-text="'#' + item.portal_id"></span>
+                                        <span class="text-[11px] font-mono font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20 shrink-0" x-text="'#' + item.portal_id"></span>
 
-                                        <span class="text-[11px] font-mono text-slate-400" x-text="item.reference"></span>
+                                        <span class="text-[11px] font-mono text-slate-400 truncate" x-text="item.reference"></span>
 
                                     </div>
 
-                                    <h4 class="text-base font-bold text-white line-clamp-3 leading-snug hover:text-emerald-300 cursor-pointer" @click="openModal(item.portal_id)" :title="item.title" x-text="item.title"></h4>
+                                    <h4 class="text-sm sm:text-base font-bold text-white line-clamp-3 leading-snug hover:text-emerald-300 cursor-pointer break-words" @click="openModal(item.portal_id)" :title="item.title" x-text="item.title"></h4>
 
-                                    <div class="text-xs text-slate-400 mt-1 flex items-center gap-1.5">
+                                    <div class="text-xs text-slate-400 mt-1 flex items-center gap-1.5 min-w-0">
 
-                                        <span>🏛️</span>
+                                        <span class="shrink-0">🏛️</span>
 
-                                        <span class="truncate" x-text="item.buyer_name"></span>
+                                        <span class="truncate min-w-0 flex-1" x-text="item.buyer_name"></span>
 
-                                        <span class="text-slate-600">&bull;</span>
+                                        <span class="text-slate-600 shrink-0">&bull;</span>
 
-                                        <span x-text="item.execution_location || 'National'"></span>
+                                        <span class="shrink-0 max-w-[110px] truncate" x-text="item.execution_location || 'National'"></span>
 
                                     </div>
 
                                 </div>
 
-                                <button @click="removeFromPipeline(item.portal_id)" title="Retirer du pipeline" class="text-slate-500 hover:text-rose-400 transition-colors p-1">
+                                <button @click="removeFromPipeline(item.portal_id)" title="Retirer du pipeline" class="text-slate-500 hover:text-rose-400 transition-colors p-1.5 shrink-0 tap-scale">
 
                                     🗑️
 
@@ -2845,7 +2845,7 @@
 
                             <!-- Stage Switcher Segmented Control -->
 
-                            <div class="bg-slate-950 p-1 rounded-xl border border-slate-800 flex items-center justify-between gap-1 text-[11px]">
+                            <div class="bg-slate-950 p-1 rounded-xl border border-slate-800 grid grid-cols-4 gap-1 text-[10px] sm:text-[11px]">
 
                                 <button @click="updatePipelineStage(item.portal_id, 'shortlisted')" :class="item.action === 'shortlisted' ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'" class="flex-1 py-1 rounded-lg transition-all text-center">
 
@@ -3141,24 +3141,24 @@
                         </div>
 
                         <!-- Tactile Action Buttons -->
-                        <div x-show="!tunerLoading && tunerCards.length > 0" class="flex items-center justify-center gap-4 pt-2">
+                        <div x-show="!tunerLoading && tunerCards.length > 0" class="w-full grid grid-cols-3 sm:flex sm:items-center sm:justify-center gap-2 sm:gap-4 pt-2">
                             <button type="button" @click="swipeTunerCard('reject')"
-                                    class="px-6 py-3.5 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-2 border-rose-500/40 font-black text-sm flex items-center gap-2 shadow-lg transition-all active:scale-95">
-                                <span>❌</span> Écarter / NON <span class="text-[11px] font-mono opacity-75">(←)</span>
+                                    class="px-2.5 sm:px-6 py-3 sm:py-3.5 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border-2 border-rose-500/40 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 sm:gap-2 shadow-lg transition-all active:scale-95">
+                                <span>❌</span> <span>Écarter</span> <span class="hidden sm:inline text-[11px] font-mono opacity-75">/ NON (←)</span>
                             </button>
 
                             <button type="button" @click="swipeTunerCard('skip')"
-                                    class="px-4 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold text-xs flex items-center gap-1.5 transition-all active:scale-95">
-                                <span>⏭️</span> Passer <span class="text-[10px] font-mono opacity-75">(↓)</span>
+                                    class="px-2.5 sm:px-4 py-3 sm:py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold text-xs flex items-center justify-center gap-1 sm:gap-1.5 transition-all active:scale-95">
+                                <span>⏭️</span> <span>Passer</span> <span class="hidden sm:inline text-[10px] font-mono opacity-75">(↓)</span>
                             </button>
 
                             <button type="button" @click="swipeTunerCard('accept')"
-                                    class="px-6 py-3.5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-2 border-emerald-500/50 font-black text-sm flex items-center gap-2 shadow-lg transition-all active:scale-95">
-                                <span>✅</span> Retenir / OUI <span class="text-[11px] font-mono opacity-75">(→)</span>
+                                    class="px-2.5 sm:px-6 py-3 sm:py-3.5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-2 border-emerald-500/50 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 sm:gap-2 shadow-lg transition-all active:scale-95">
+                                <span>✅</span> <span>Retenir</span> <span class="hidden sm:inline text-[11px] font-mono opacity-75">/ OUI (→)</span>
                             </button>
                         </div>
 
-                        <div class="text-[11px] text-slate-500 font-mono text-center">
+                        <div class="hidden sm:block text-[11px] text-slate-500 font-mono text-center">
                             Raccourcis clavier : <span class="text-slate-300">← / A</span> Écarter &bull; <span class="text-slate-300">→ / D</span> Retenir &bull; <span class="text-slate-300">↑ / W</span> Devis complet &bull; <span class="text-slate-300">Z</span> Annuler
                         </div>
                     </div>
@@ -3656,7 +3656,44 @@
                             Aucun attributaire trouvé pour ces critères. Essayez d'élargir la période ou le mot-clé.
                         </div>
 
-                        <div x-show="marketRadar.competitors.length > 0" class="overflow-x-auto">
+                        <!-- Mobile Box/Card List for Top Prestataires (100% visible, no hidden columns) -->
+                        <div x-show="marketRadar.competitors.length > 0" class="md:hidden space-y-2.5">
+                            <template x-for="(c, idx) in marketRadar.competitors" :key="'mob-comp-' + c.winner_name">
+                                <button type="button" @click="openCompetitorDossier(c.winner_name)"
+                                        class="w-full text-left bg-slate-950/80 hover:bg-slate-900 rounded-2xl border border-slate-800/90 p-3.5 space-y-2.5 tap-scale transition-colors">
+                                    <div class="flex items-start justify-between gap-2 min-w-0">
+                                        <div class="flex items-center gap-2 min-w-0 flex-1">
+                                            <span class="w-6 h-6 rounded-lg bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono font-bold flex items-center justify-center shrink-0"
+                                                  x-text="((competitorsPage - 1) * (radarFilters.limit || 15)) + idx + 1"></span>
+                                            <span class="font-bold text-xs text-white leading-snug line-clamp-2 break-words min-w-0" x-text="c.winner_name"></span>
+                                        </div>
+                                        <span class="text-slate-500 text-sm shrink-0">&rsaquo;</span>
+                                    </div>
+
+                                    <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/70 text-[11px] font-mono tabular-nums">
+                                        <div class="bg-slate-900/80 rounded-xl px-2.5 py-1.5 border border-slate-800/60">
+                                            <span class="text-[9px] uppercase text-slate-500 block font-sans">Total adjugé</span>
+                                            <span class="font-bold text-emerald-400" x-text="Math.round(c.total_awarded_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                        </div>
+                                        <div class="bg-slate-900/80 rounded-xl px-2.5 py-1.5 border border-slate-800/60">
+                                            <span class="text-[9px] uppercase text-slate-500 block font-sans">Ticket moy.</span>
+                                            <span class="font-semibold text-slate-200" x-text="Math.round(c.avg_contract_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                        </div>
+                                        <div class="bg-slate-900/80 rounded-xl px-2.5 py-1.5 border border-slate-800/60 flex items-center justify-between">
+                                            <span class="text-[9px] uppercase text-slate-500 font-sans">Victoires</span>
+                                            <span class="font-bold text-indigo-300" x-text="c.total_wins"></span>
+                                        </div>
+                                        <div class="bg-slate-900/80 rounded-xl px-2.5 py-1.5 border border-slate-800/60 flex items-center justify-between">
+                                            <span class="text-[9px] uppercase text-slate-500 font-sans">Devis reçus</span>
+                                            <span class="font-semibold text-slate-300" x-text="(c.total_devis ?? c.avg_competition_density ?? 0)"></span>
+                                        </div>
+                                    </div>
+                                </button>
+                            </template>
+                        </div>
+
+                        <!-- Desktop Table for Top Prestataires -->
+                        <div x-show="marketRadar.competitors.length > 0" class="hidden md:block overflow-x-auto">
                             <table class="w-full text-left text-xs border-collapse">
                                 <thead>
                                     <tr class="bg-slate-950/90 border-b border-slate-800 text-slate-400 uppercase font-semibold text-[10px]">

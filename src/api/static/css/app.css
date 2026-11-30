@@ -6,6 +6,8 @@
 
 html, body {
     overscroll-behavior-y: contain;
+    overflow-x: clip;
+    max-width: 100%;
     -webkit-tap-highlight-color: transparent;
 }
 
