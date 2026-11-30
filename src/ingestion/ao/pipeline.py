@@ -20,8 +20,12 @@ class AoIngestionPipeline:
     def __init__(self, ledger_path: Optional[Path] = None):
         self.ledger_path = ledger_path or AO_LEDGER_PATH
         self.is_running: bool = False
+        self.abort_requested: bool = False
         self.current_run: Optional[Dict[str, Any]] = None
         self.history: List[Dict[str, Any]] = self._load_history()
+
+    def request_abort(self) -> None:
+        self.abort_requested = True
 
     def _load_history(self) -> List[Dict[str, Any]]:
         if not self.ledger_path.exists():
@@ -60,21 +64,27 @@ class AoIngestionPipeline:
             return {"status": "already_running", "ingested": 0, "awards_ingested": 0, "errors": 0}
 
         self.is_running = True
+        self.abort_requested = False
         started_at = datetime.now(timezone.utc).isoformat()
+        batch_id = f"BATCH-AO-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
         self.current_run = {
+            "batch_id": batch_id,
             "started_at": started_at,
             "max_pages": max_pages,
             "include_awards": include_awards,
             "triggered_by": triggered_by,
             "status": "in_progress",
             "phase": "listing_ao",
-            "phase_label": "Scan des pages AO ouvertes",
+            "phase_label": "Phase 1 : Scan des pages AO ouvertes (Atexo)",
             "progress_pct": 1.0,
             "current_page": 0,
             "total_pages": max_pages,
             "processed": 0,
             "total": 0,
+            "remaining_count": 0,
             "current_item": "Connexion au portail Atexo PRADO...",
+            "last_loaded_summary": "En attente 1er AO...",
+            "next_waiting_summary": "Découverte des pages en cours...",
             "ingested": 0,
             "awards_ingested": 0,
             "errors": 0,
@@ -135,10 +145,26 @@ class AoIngestionPipeline:
             async with async_session_factory() as session:
                 svc = AoIngestionService(session)
                 for idx, card in enumerate(ao_cards, start=1):
+                    if self.abort_requested:
+                        break
+                    next_card = ao_cards[idx] if idx < total_ao_cards else None
+                    if self.current_run:
+                        self.current_run["current_item"] = f"#{card.get('portal_id')} • {str(card.get('title', ''))[:70]}"
+                        self.current_run["remaining_count"] = max(0, total_ao_cards - idx)
+                        self.current_run["next_waiting_summary"] = (
+                            f"#{next_card.get('portal_id')} (Prochain) • {next_card.get('buyer_name', '')}"
+                            if next_card
+                            else ("Collecte Awards 2026..." if include_awards else "Finalisation...")
+                        )
                     try:
                         await svc.upsert_ao(card)
                         await session.commit()
                         ingested += 1
+                        if self.current_run:
+                            lots_n = len(card.get("lots") or []) or 1
+                            self.current_run["last_loaded_summary"] = (
+                                f"#{card.get('portal_id')} • {lots_n} lot(s) • {card.get('buyer_name', '')}"
+                            )
                     except Exception as e:
                         await session.rollback()
                         errors += 1
@@ -146,10 +172,9 @@ class AoIngestionPipeline:
                     if self.current_run:
                         self.current_run.update({
                             "phase": "upsert_ao",
-                            "phase_label": f"Enregistrement AO en base ({idx}/{max(1, total_ao_cards)})",
+                            "phase_label": f"Phase 3 : Enregistrement AO {idx}/{max(1, total_ao_cards)}",
                             "processed": idx,
                             "total": total_ao_cards,
-                            "current_item": f"{card.get('reference', '')} — {str(card.get('title', ''))[:70]}",
                             "ingested": ingested,
                             "errors": errors,
                             "progress_pct": round(60.0 + (idx / max(1, total_ao_cards)) * (upsert_end_pct - 60.0), 1),

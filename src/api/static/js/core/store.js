@@ -12,6 +12,7 @@ document.addEventListener('alpine:init', () => {
             role: 'viewer',
             permissions: [],
         },
+        marketPulse: null,
         toasts: [],
 
         hasPermission(permission) {
@@ -50,6 +51,7 @@ document.addEventListener('alpine:init', () => {
                         window.location.href = '/';
                         return false;
                     }
+                    this.fetchMarketPulse();
                     return true;
                 } else {
                     this.isAuthenticated = false;
@@ -66,6 +68,15 @@ document.addEventListener('alpine:init', () => {
             } finally {
                 this.authLoading = false;
             }
+        },
+
+        async fetchMarketPulse() {
+            try {
+                const res = await window.BergagAPI.get('/api/analytics/market-pulse');
+                if (res.ok) {
+                    this.marketPulse = await res.json();
+                }
+            } catch (e) {}
         },
 
         logout() {

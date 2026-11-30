@@ -11,6 +11,78 @@ from src.scraper.client import PortalHttpClient
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/analytics", tags=["Market Intelligence Radar"])
 
+@router.get("/market-pulse")
+async def get_market_pulse(
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """
+    Lightweight live market telemetry for the top navigation bar:
+    active BDCs, active AOs, urgent (<24h) tenders, historical awards, and last sync timestamp.
+    """
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import func, select
+    from src.models.raw import RawIngestionLog
+    from src.models.tender import Award, Tender
+
+    now = datetime.now(timezone.utc)
+    urgent_cutoff = now + timedelta(hours=24)
+
+    active_bdc = 0
+    active_ao = 0
+    closing_24h = 0
+    total_awards = 0
+    last_sync_display = None
+
+    try:
+        active_bdc = (
+            await session.execute(
+                select(func.count(Tender.portal_id)).where(
+                    Tender.source_type == "bdc",
+                    Tender.status == "active",
+                    Tender.deadline_at > now,
+                )
+            )
+        ).scalar() or 0
+
+        active_ao = (
+            await session.execute(
+                select(func.count(Tender.portal_id)).where(
+                    Tender.source_type == "ao",
+                    Tender.status == "active",
+                    Tender.deadline_at > now,
+                )
+            )
+        ).scalar() or 0
+
+        closing_24h = (
+            await session.execute(
+                select(func.count(Tender.portal_id)).where(
+                    Tender.status == "active",
+                    Tender.deadline_at > now,
+                    Tender.deadline_at <= urgent_cutoff,
+                )
+            )
+        ).scalar() or 0
+
+        total_awards = (await session.execute(select(func.count(Award.id)))).scalar() or 0
+
+        latest_fetch = (
+            await session.execute(select(func.max(RawIngestionLog.fetched_at)))
+        ).scalar()
+        if latest_fetch:
+            last_sync_display = latest_fetch.strftime("%d/%m %H:%M")
+    except Exception as e:
+        logger.debug(f"Market pulse query fallback: {e}")
+
+    return {
+        "active_bdc": int(active_bdc),
+        "active_ao": int(active_ao),
+        "closing_24h": int(closing_24h),
+        "total_awards": int(total_awards),
+        "last_sync_display": last_sync_display,
+    }
+
+
 @router.get("/competitors")
 async def get_top_competitors(
     limit: int = Query(15, ge=1, le=100),

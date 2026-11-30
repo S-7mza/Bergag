@@ -41,6 +41,14 @@ def test_ao_detail_page_renders():
     assert "/static/js/pages/ao_detail.js" in res.text
 
 
+def test_market_pulse_endpoint_returns_expected_keys():
+    res = client.get("/api/analytics/market-pulse")
+    assert res.status_code == 200
+    data = res.json()
+    for key in ("active_bdc", "active_ao", "closing_24h", "total_awards", "last_sync_display"):
+        assert key in data
+
+
 def test_all_static_assets_served():
     assets = [
         "/static/css/app.css",

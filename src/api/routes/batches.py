@@ -456,6 +456,18 @@ async def trigger_ao_sync(
     }
 
 
+@ao_router.post("/abort")
+async def abort_ao_sync(
+    user: User = Depends(require_role(["admin"])),
+):
+    """Requests graceful stop of the active Appels d'Offres (AO) sync."""
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+    if not ao_ingestion_manager.is_running:
+        return {"success": True, "status": "idle", "message": "Aucune synchronisation AO en cours."}
+    ao_ingestion_manager.request_abort()
+    return {"success": True, "status": "aborting", "message": "Arrêt de la synchronisation AO demandé."}
+
+
 _AO_AUDIT_CACHE: dict = {"ts": 0.0, "portal_total_active": None}
 
 

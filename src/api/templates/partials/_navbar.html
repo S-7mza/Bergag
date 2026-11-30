@@ -91,6 +91,30 @@
         </nav>
 
         <div class="flex items-center gap-2 flex-shrink-0">
+            <div x-show="$store.app.marketPulse" x-cloak
+                 class="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.03] border border-white/[0.07] text-[11px] font-medium text-slate-400 tabular-nums">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                <a href="/" class="hover:text-emerald-300 transition-colors">
+                    <span class="text-slate-200 font-semibold" x-text="($store.app.marketPulse?.active_bdc || 0).toLocaleString('fr-FR')"></span> BDC
+                </a>
+                <span class="text-slate-600">&bull;</span>
+                <a href="/" class="hover:text-cyan-300 transition-colors">
+                    <span class="text-cyan-300 font-semibold" x-text="($store.app.marketPulse?.active_ao || 0).toLocaleString('fr-FR')"></span> AO
+                </a>
+                <template x-if="($store.app.marketPulse?.closing_24h || 0) > 0">
+                    <span class="inline-flex items-center gap-1.5">
+                        <span class="text-slate-600">&bull;</span>
+                        <span class="text-amber-300 font-semibold" x-text="$store.app.marketPulse.closing_24h + ' <24h'"></span>
+                    </span>
+                </template>
+                <template x-if="$store.app.marketPulse?.last_sync_display">
+                    <span class="hidden lg:inline-flex items-center gap-1.5 text-slate-500">
+                        <span>&bull;</span>
+                        <span x-text="'Sync ' + $store.app.marketPulse.last_sync_display"></span>
+                    </span>
+                </template>
+            </div>
+
             <a x-show="$store.app.currentUser.role === 'admin'" x-cloak
                href="/admin/ingestion"
                class="px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-white/[0.10] text-white border-white/20' if active_nav == 'admin' else 'bg-white/[0.03] text-slate-300 border-white/[0.08] hover:bg-white/[0.07] hover:text-white' }}">
