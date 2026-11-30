@@ -6966,6 +6966,93 @@
                         </div>
                     </div>
 
+                    <!-- High-Fit AO (>= 70%) Batch DCE Download & Inbox Auto-Attach Queue -->
+                    <div class="bg-slate-900 rounded-2xl border border-indigo-500/30 p-6 shadow-xl space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h4 class="text-sm font-bold text-white flex items-center gap-2">
+                                    <span>📦</span>
+                                    <span>Batch DCE ≥ 70% — Téléchargement Assisté &amp; Liaison Automatique</span>
+                                    <span x-show="aoHighFitQueue" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                                          x-text="(aoHighFitQueue?.pending_count ?? 0) + ' à télécharger · ' + (aoHighFitQueue?.cached_count ?? 0) + ' en cache'"></span>
+                                </h4>
+                                <p class="text-[11px] text-slate-400 mt-0.5">
+                                    Ouvre par lots les DCE des AO scorés ≥ 70% (pré-remplis via Tampermonkey), puis associe automatiquement les <code class="text-cyan-300">.zip</code> téléchargés depuis <code class="text-cyan-300">data/dce_inbox/</code>.
+                                </p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" @click="startServerHighFitDownload(70)" :disabled="serverHighFitDl?.is_running"
+                                        class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold transition-colors flex items-center gap-1.5">
+                                    <span x-show="!serverHighFitDl?.is_running">⬇️</span>
+                                    <span x-show="serverHighFitDl?.is_running" class="animate-spin">⚙️</span>
+                                    <span x-text="serverHighFitDl?.is_running ? ('Téléchargement ' + (serverHighFitDl?.progress_pct ?? 0).toFixed(0) + '%') : 'Télécharger sur Serveur (≥ 70%)'"></span>
+                                </button>
+                                <button type="button" @click="openHighFitDceBatch(5)" :disabled="!aoHighFitQueue?.pending_count"
+                                        class="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white text-xs font-bold transition-colors flex items-center gap-1.5">
+                                    <span>🚀</span>
+                                    <span>Ouvrir Lot (5 DCEs) ↗</span>
+                                </button>
+                                <button type="button" @click="scanAoDceInbox()" :disabled="aoScanningInbox"
+                                        class="px-3.5 py-2 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 text-xs font-bold transition-colors flex items-center gap-1.5">
+                                    <span :class="aoScanningInbox ? 'animate-spin' : ''">🔄</span>
+                                    <span x-text="aoScanningInbox ? 'Scan Inbox...' : 'Scanner DCE Inbox'"></span>
+                                </button>
+                                <button type="button" @click="fetchAoHighFitQueue(); fetchServerHighFitDlStatus()"
+                                        class="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium">
+                                    ↻
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Live Server Download Progress Bar (downloading X%) -->
+                        <div x-show="serverHighFitDl?.is_running || serverHighFitDl?.message" x-cloak class="p-3.5 rounded-xl bg-indigo-950/35 border border-indigo-500/40 space-y-2 text-xs">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold text-indigo-200 truncate" x-text="serverHighFitDl?.is_running ? ('Téléchargement serveur : ' + (serverHighFitDl?.current_item || '...')) : serverHighFitDl?.message"></span>
+                                <span class="font-mono font-black text-emerald-300 shrink-0" x-text="(serverHighFitDl?.progress_pct ?? 0).toFixed(1) + '%'"></span>
+                            </div>
+                            <div class="w-full h-2 rounded-full bg-slate-950 overflow-hidden border border-slate-800">
+                                <div class="h-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-300"
+                                     :style="'width: ' + Math.min(100, serverHighFitDl?.progress_pct || 0) + '%'"></div>
+                            </div>
+                            <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                                <span x-text="'BDC téléchargés: ' + (serverHighFitDl?.downloaded || 0) + ' · Inbox DCE associés: ' + (serverHighFitDl?.inbox_matched || 0) + ' · Err: ' + (serverHighFitDl?.errors || 0)"></span>
+                                <span x-show="serverHighFitDl?.total > 0" x-text="(serverHighFitDl?.processed || 0) + ' / ' + (serverHighFitDl?.total || 0)"></span>
+                            </div>
+                        </div>
+
+                        <div x-show="aoHighFitQueue?.items && aoHighFitQueue.items.length > 0" class="max-h-64 overflow-y-auto divide-y divide-slate-800/70 rounded-xl border border-slate-800 bg-slate-950">
+                            <template x-for="q in (aoHighFitQueue?.items || []).slice(0, 20)" :key="q.portal_id">
+                                <div class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-900/70 transition-colors">
+                                    <div @click="openModal(q.portal_id)" class="min-w-0 flex-1 cursor-pointer">
+                                        <div class="flex items-center gap-2">
+                                            <span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0"
+                                                  x-text="q.score.toFixed(0) + '%'"></span>
+                                            <span x-show="q.has_cached_zip" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 shrink-0">✅ DCE en cache</span>
+                                            <span x-show="!q.has_cached_zip" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">⏳ En attente</span>
+                                            <span class="font-semibold text-slate-200 truncate" x-text="q.title"></span>
+                                        </div>
+                                        <div class="text-[10px] text-slate-400 mt-0.5 truncate">
+                                            <span x-text="q.buyer_name"></span> · <span class="font-mono" x-text="q.reference"></span> · <span x-text="q.deadline_at"></span>
+                                        </div>
+                                    </div>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        <a x-show="!q.has_cached_zip && q.dce_url" :href="q.dce_url" target="_blank" rel="noopener noreferrer"
+                                           class="px-2.5 py-1 rounded-lg bg-cyan-600/25 hover:bg-cyan-600/45 text-cyan-200 border border-cyan-500/40 text-[11px] font-semibold">
+                                            📥 DCE ↗
+                                        </a>
+                                        <button type="button" @click="openModal(q.portal_id)"
+                                                class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold">
+                                            ⚡ Fiche
+                                        </button>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                        <div x-show="aoHighFitQueue && (!aoHighFitQueue.items || aoHighFitQueue.items.length === 0)" class="text-xs text-slate-500 italic">
+                            Aucun AO ouvert avec score ≥ 70% trouvé pour le moment.
+                        </div>
+                    </div>
+
                     <!-- Clickable Ingested AOs List (opens the same Fiche 60s Decision Modal as Avis) -->
                     <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-xl space-y-4">
                         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -9191,6 +9278,10 @@
 
                 aoStatus: null,
                 aoAudit: null,
+                aoHighFitQueue: null,
+                aoQueueLoading: false,
+                aoScanningInbox: false,
+                serverHighFitDl: null,
 
                 emailHistory: [],
 
@@ -10860,12 +10951,104 @@
                         });
                         if (res.ok) {
                             this.aoStatus = await res.json();
+                            this.fetchAoHighFitQueue();
                             if (this.aoStatus?.is_running) {
                                 setTimeout(() => this.fetchAoStatus(), 1500);
                             }
                         }
                     } catch (e) {
                         console.error('Error fetching AO status:', e);
+                    }
+                },
+
+                async fetchAoHighFitQueue(minScore = 70) {
+                    this.aoQueueLoading = true;
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        if (!tok) return;
+                        const res = await fetch(`/api/admin/ao/high-fit-dce-queue?min_score=${minScore}&limit=50`, {
+                            headers: { 'Authorization': `Bearer ${tok}` }
+                        });
+                        if (res.ok) {
+                            this.aoHighFitQueue = await res.json();
+                        }
+                    } catch (e) {
+                        console.error('Error fetching AO high-fit queue:', e);
+                    } finally {
+                        this.aoQueueLoading = false;
+                    }
+                },
+
+                openHighFitDceBatch(limit = 5) {
+                    const pending = (this.aoHighFitQueue?.items || []).filter(i => !i.has_cached_zip && i.dce_url).slice(0, limit);
+                    if (!pending.length) {
+                        this.showToast('Tous les AO ≥ 70% ont déjà leur DCE en cache.', 'info');
+                        return;
+                    }
+                    pending.forEach((item, idx) => {
+                        setTimeout(() => { window.open(item.dce_url, '_blank', 'noopener,noreferrer'); }, idx * 250);
+                    });
+                    this.showToast(`Ouverture de ${pending.length} onglet(s) DCE Atexo (auto-remplis par Tampermonkey).`, 'success');
+                },
+
+                async scanAoDceInbox() {
+                    this.aoScanningInbox = true;
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch('/api/admin/ao/scan-inbox', {
+                            method: 'POST',
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
+                        });
+                        const data = await res.json();
+                        if (res.ok) {
+                            this.showToast(`✅ Inbox scanné : ${data.matched_count || 0} DCE(s) associé(s) automatiquement.`, 'success');
+                            await this.fetchAoHighFitQueue();
+                        } else {
+                            this.showToast(data.detail || 'Erreur scan inbox', 'error');
+                        }
+                    } catch (e) {
+                        this.showToast('Erreur réseau scan inbox', 'error');
+                    } finally {
+                        this.aoScanningInbox = false;
+                    }
+                },
+
+                async fetchServerHighFitDlStatus() {
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        if (!tok) return;
+                        const res = await fetch('/api/admin/ao/batch-download/status', {
+                            headers: { 'Authorization': `Bearer ${tok}` }
+                        });
+                        if (res.ok) {
+                            this.serverHighFitDl = await res.json();
+                            if (this.serverHighFitDl?.is_running) {
+                                setTimeout(() => this.fetchServerHighFitDlStatus(), 1500);
+                            } else {
+                                this.fetchAoHighFitQueue();
+                            }
+                        }
+                    } catch (e) {
+                        console.error('Error fetching server download status:', e);
+                    }
+                },
+
+                async startServerHighFitDownload(minScore = 70) {
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch(`/api/admin/ao/batch-download/start?min_score=${minScore}`, {
+                            method: 'POST',
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
+                        });
+                        const data = await res.json();
+                        if (res.ok) {
+                            this.showToast(data.message || 'Téléchargement serveur démarré.', 'success');
+                            await this.fetchServerHighFitDlStatus();
+                        } else {
+                            this.showToast(data.detail || 'Erreur démarrage téléchargement serveur', 'error');
+                        }
+                    } catch (e) {
+                        this.showToast('Erreur réseau téléchargement serveur', 'error');
                     }
                 },
 

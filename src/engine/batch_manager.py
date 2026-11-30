@@ -1848,6 +1848,210 @@ class IngestionBatchManager:
         except Exception as e:
             logger.warning(f"[BatchManager] Post-ingestion AI scoring skipped/deferred: {e}")
 
+        await self._download_high_fit_bdc_attachments(min_score=70.0, max_downloads=25)
+
+    async def _download_high_fit_bdc_attachments(
+        self,
+        min_score: float = 70.0,
+        max_downloads: int = 25,
+    ) -> Dict[str, int]:
+        """
+        Automatically downloads and caches .ZIP attachments for active BDCs
+        scoring >= min_score (default 70%) so CPS/Bordereau files are immediately ready.
+        """
+        import io
+        import zipfile
+        from datetime import datetime, timezone
+        from pathlib import Path
+        from sqlalchemy import select
+        from src.models.tender import Tender
+        from src.engine.ai_matching_agent import ai_matching_agent
+        from src.scraper.client import PortalHttpClient
+
+        downloaded = 0
+        skipped = 0
+        errors = 0
+        cache_dir = Path("data/attachments")
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        now = datetime.now(timezone.utc)
+
+        try:
+            async with async_session_factory() as session:
+                stmt = (
+                    select(Tender)
+                    .where(
+                        Tender.source_type == "bdc",
+                        Tender.status == "active",
+                        Tender.deadline_at > now,
+                        Tender.attachment_available == True,  # noqa: E712
+                        Tender.attachment_url.isnot(None),
+                    )
+                    .order_by(Tender.deadline_at.asc())
+                    .limit(400)
+                )
+                tenders = (await session.execute(stmt)).scalars().all()
+
+            targets = []
+            for t in tenders:
+                cache_file = cache_dir / f"tender_{t.portal_id}.zip"
+                if cache_file.exists() and cache_file.stat().st_size > 0:
+                    skipped += 1
+                    continue
+                diag = ai_matching_agent.get_cached_diagnosis(t.portal_id)
+                if diag is None:
+                    diag = ai_matching_agent.diagnose_tender_dict(
+                        {"portal_id": t.portal_id, "title": t.title, "line_items": []},
+                        persist=False,
+                    )
+                if diag and float(diag.matching_rate or 0.0) >= min_score:
+                    targets.append(t)
+                if len(targets) >= max_downloads:
+                    break
+
+            if not targets:
+                return {"downloaded": 0, "skipped": skipped, "errors": 0}
+
+            client = PortalHttpClient()
+            try:
+                for t in targets:
+                    try:
+                        zip_bytes = await client.download_binary(t.attachment_url)
+                        if zip_bytes and zipfile.is_zipfile(io.BytesIO(zip_bytes)):
+                            (cache_dir / f"tender_{t.portal_id}.zip").write_bytes(zip_bytes)
+                            downloaded += 1
+                    except Exception as dl_err:
+                        errors += 1
+                        logger.debug(f"[BatchManager] Auto-ZIP download failed for BDC #{t.portal_id}: {dl_err}")
+            finally:
+                await client.close()
+
+            if downloaded > 0:
+                logger.info(
+                    f"[BatchManager] Auto-downloaded {downloaded} BDC >= {min_score:.0f}% attachment ZIP(s) "
+                    f"(skipped_cached={skipped}, errors={errors})."
+                )
+        except Exception as e:
+            logger.warning(f"[BatchManager] High-fit BDC attachment pre-download skipped: {e}")
+
+        return {"downloaded": downloaded, "skipped": skipped, "errors": errors}
+
+    high_fit_dl_state: Dict[str, Any] = {
+        "is_running": False,
+        "progress_pct": 0.0,
+        "processed": 0,
+        "total": 0,
+        "downloaded": 0,
+        "inbox_matched": 0,
+        "errors": 0,
+        "current_item": "",
+        "last_finished_at": None,
+        "message": "",
+    }
+
+    async def run_high_fit_server_download(self, min_score: float = 70.0) -> Dict[str, Any]:
+        """
+        Server-side >= min_score archive sync with live % progress:
+        1. Scans data/dce_inbox/ to attach any AO .zip files already placed on the server.
+        2. Downloads all missing active BDC >= min_score .zip files into data/attachments/.
+        (Note: Atexo AO DCE downloads return HTTP 433 to automated server requests and are not bypassed.)
+        """
+        import io
+        import zipfile
+        from datetime import datetime, timezone
+        from pathlib import Path
+        from sqlalchemy import select
+        from src.models.tender import Tender
+        from src.engine.ai_matching_agent import ai_matching_agent
+        from src.ingestion.ao.dce_inbox import scan_dce_inbox_all
+        from src.scraper.client import PortalHttpClient
+
+        if self.high_fit_dl_state.get("is_running"):
+            return self.high_fit_dl_state
+
+        self.high_fit_dl_state = {
+            "is_running": True,
+            "progress_pct": 1.0,
+            "processed": 0,
+            "total": 0,
+            "downloaded": 0,
+            "inbox_matched": 0,
+            "errors": 0,
+            "current_item": "Scan de data/dce_inbox/...",
+            "last_finished_at": None,
+            "message": "",
+        }
+        cache_dir = Path("data/attachments")
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        now = datetime.now(timezone.utc)
+
+        try:
+            async with async_session_factory() as session:
+                inbox_res = await scan_dce_inbox_all(session)
+                self.high_fit_dl_state["inbox_matched"] = int(inbox_res.get("matched_count", 0))
+
+                stmt = (
+                    select(Tender)
+                    .where(
+                        Tender.source_type == "bdc",
+                        Tender.status == "active",
+                        Tender.deadline_at > now,
+                        Tender.attachment_available == True,  # noqa: E712
+                        Tender.attachment_url.isnot(None),
+                    )
+                    .order_by(Tender.deadline_at.asc())
+                    .limit(500)
+                )
+                tenders = (await session.execute(stmt)).scalars().all()
+
+            targets = []
+            for t in tenders:
+                cache_file = cache_dir / f"tender_{t.portal_id}.zip"
+                if cache_file.exists() and cache_file.stat().st_size > 0:
+                    continue
+                diag = ai_matching_agent.get_cached_diagnosis(t.portal_id)
+                if diag is None:
+                    diag = ai_matching_agent.diagnose_tender_dict(
+                        {"portal_id": t.portal_id, "title": t.title, "line_items": []},
+                        persist=False,
+                    )
+                if diag and float(diag.matching_rate or 0.0) >= min_score:
+                    targets.append(t)
+
+            total = len(targets)
+            self.high_fit_dl_state["total"] = total
+            if total > 0:
+                client = PortalHttpClient()
+                try:
+                    for idx, t in enumerate(targets, start=1):
+                        self.high_fit_dl_state["current_item"] = f"BDC #{t.portal_id} ({t.reference}) — {t.title[:55]}"
+                        try:
+                            zip_bytes = await client.download_binary(t.attachment_url)
+                            if zip_bytes and zipfile.is_zipfile(io.BytesIO(zip_bytes)):
+                                (cache_dir / f"tender_{t.portal_id}.zip").write_bytes(zip_bytes)
+                                self.high_fit_dl_state["downloaded"] += 1
+                            else:
+                                self.high_fit_dl_state["errors"] += 1
+                        except Exception:
+                            self.high_fit_dl_state["errors"] += 1
+                        self.high_fit_dl_state["processed"] = idx
+                        self.high_fit_dl_state["progress_pct"] = round((idx / total) * 100.0, 1)
+                finally:
+                    await client.close()
+
+            self.high_fit_dl_state["progress_pct"] = 100.0
+            self.high_fit_dl_state["message"] = (
+                f"Terminé : {self.high_fit_dl_state['downloaded']} BDC(s) téléchargé(s), "
+                f"{self.high_fit_dl_state['inbox_matched']} DCE(s) associés depuis data/dce_inbox/."
+            )
+        except Exception as e:
+            self.high_fit_dl_state["message"] = f"Erreur : {e}"
+            logger.warning(f"[BatchManager] Server >=70% download error: {e}")
+        finally:
+            self.high_fit_dl_state["is_running"] = False
+            self.high_fit_dl_state["last_finished_at"] = datetime.now(timezone.utc).isoformat()
+
+        return self.high_fit_dl_state
+
     async def execute_batch(
         self, 
         pages: int = 2, 

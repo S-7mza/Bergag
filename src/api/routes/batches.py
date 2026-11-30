@@ -535,3 +535,155 @@ async def scan_ao_dce_inbox(
         result = await scan_dce_inbox_all(session)
     return {"success": True, **result}
 
+
+@ao_router.post("/download-high-fit-bdc")
+async def download_high_fit_bdc_attachments(
+    min_score: float = Query(70.0, ge=30.0, le=95.0),
+    max_downloads: int = Query(30, ge=1, le=100),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Downloads and caches .ZIP attachments for active BDCs scoring >= min_score."""
+    from src.engine.batch_manager import batch_manager
+    res = await batch_manager._download_high_fit_bdc_attachments(min_score=min_score, max_downloads=max_downloads)
+    return {"success": True, **res}
+
+
+@ao_router.get("/high-fit-dce-queue")
+async def get_ao_high_fit_dce_queue(
+    min_score: float = Query(70.0, ge=30.0, le=95.0),
+    limit: int = Query(50, ge=1, le=200),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    Returns open Appels d'Offres (AO) scoring >= min_score, along with whether their
+    DCE .ZIP is already cached locally or pending browser-assisted download.
+    """
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+    from src.database.session import async_session_factory
+    from src.models.tender import AoDetail, Tender
+    from src.engine.ai_matching_agent import ai_matching_agent
+    from src.engine.cps_extractor import CPSDeterministicExtractor
+    from src.engine.opportunity_xyz import OpportunityXYZEngine
+    from src.api.routes.feed import _normalize_ao_dce_url
+
+    now = datetime.now(timezone.utc)
+    cache_dir = Path("data/attachments")
+    items = []
+
+    async with async_session_factory() as session:
+        ao_rows = (
+            await session.execute(
+                select(Tender)
+                .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                .where(
+                    Tender.source_type == "ao",
+                    Tender.status == "active",
+                    Tender.deadline_at > now,
+                )
+                .order_by(Tender.deadline_at.asc())
+                .limit(500)
+            )
+        ).scalars().all()
+
+        ao_ids = [t.portal_id for t in ao_rows]
+        ao_details_map: Dict[int, AoDetail] = {}
+        if ao_ids:
+            det_rows = (await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))).scalars().all()
+            for d in det_rows:
+                ao_details_map[int(d.tender_id)] = d
+
+        for t in ao_rows:
+            ao_obj = ao_details_map.get(t.portal_id)
+            ao_det = {
+                "estimation_mad": float(ao_obj.estimation_mad) if ao_obj and ao_obj.estimation_mad is not None else None,
+                "caution_provisoire_mad": float(ao_obj.caution_provisoire_mad) if ao_obj and ao_obj.caution_provisoire_mad is not None else None,
+                "visite_obligatoire": bool(ao_obj.visite_obligatoire) if ao_obj else False,
+                "attribution_mode": ao_obj.attribution_mode if ao_obj else "Moins-disant",
+            }
+            t_dict = {
+                "portal_id": t.portal_id,
+                "source_type": "ao",
+                "ao_detail": ao_det,
+                "reference": t.reference,
+                "title": t.title,
+                "buyer_name": t.buyer.official_name if t.buyer else "Organisme Public",
+                "deadline_at": t.deadline_at.isoformat() if t.deadline_at else None,
+                "line_items": [
+                    {"designation": li.designation, "technical_specs": li.technical_specs, "quantity": float(li.quantity or 1.0)}
+                    for li in t.line_items
+                ],
+            }
+            ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id) or ai_matching_agent.diagnose_tender_dict(t_dict, persist=False)
+            ai_rate = float(ai_diag.matching_rate) if ai_diag else 0.0
+            xyz = OpportunityXYZEngine.evaluate(
+                tender_data=t_dict,
+                technical_fit_x=ai_rate or 50.0,
+                hardware_dependency=ai_diag.hardware_dependency if ai_diag else "NONE",
+                primary_domain=ai_diag.primary_domain if ai_diag else "",
+                cps_findings=CPSDeterministicExtractor.extract(t_dict),
+            )
+            best_score = round(max(xyz.opportunity_score, ai_rate), 1)
+            if best_score < min_score:
+                continue
+
+            zip_path = cache_dir / f"tender_{t.portal_id}.zip"
+            has_zip = zip_path.exists() and zip_path.stat().st_size > 0
+            dce_url = _normalize_ao_dce_url(ao_obj.dce_url if ao_obj else t.attachment_url, ao_obj, t.portal_id)
+            items.append({
+                "portal_id": t.portal_id,
+                "reference": t.reference,
+                "title": t.title,
+                "buyer_name": t_dict["buyer_name"],
+                "deadline_at": t.deadline_at.strftime("%d/%m/%Y %H:%M") if t.deadline_at else "",
+                "estimation_mad": ao_det["estimation_mad"],
+                "score": best_score,
+                "ai_matching_rate": round(ai_rate, 1),
+                "opportunity_score": xyz.opportunity_score,
+                "has_cached_zip": has_zip,
+                "dce_url": dce_url,
+            })
+
+    # Pending items first, then highest score
+    items.sort(key=lambda x: (x["has_cached_zip"], -x["score"]))
+    cached_count = sum(1 for x in items if x["has_cached_zip"])
+    pending_count = len(items) - cached_count
+
+    return {
+        "success": True,
+        "min_score": min_score,
+        "total_high_fit": len(items),
+        "cached_count": cached_count,
+        "pending_count": pending_count,
+        "items": items[:limit],
+    }
+
+
+@ao_router.post("/batch-download/start")
+async def start_high_fit_server_download(
+    bg_tasks: BackgroundTasks,
+    min_score: float = Query(70.0, ge=30.0, le=95.0),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Starts server-side download of >= 70% archives into data/attachments/ & scans data/dce_inbox/."""
+    from src.engine.batch_manager import batch_manager
+    if batch_manager.high_fit_dl_state.get("is_running"):
+        return {"success": True, "status": "already_running", **batch_manager.high_fit_dl_state}
+    bg_tasks.add_task(batch_manager.run_high_fit_server_download, min_score=min_score)
+    return {
+        "success": True,
+        "status": "started",
+        "message": f"Téléchargement serveur (≥ {min_score:.0f}%) démarré en arrière-plan.",
+    }
+
+
+@ao_router.get("/batch-download/status")
+async def get_high_fit_server_download_status(
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Returns live % progress of server-side >= 70% archive download."""
+    from src.engine.batch_manager import batch_manager
+    return {"success": True, **batch_manager.high_fit_dl_state}
+
