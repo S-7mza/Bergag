@@ -8433,12 +8433,12 @@
                                     class="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
                                 <span>🖥️</span> Compléter manuellement
                             </button>
-                            <a :href="activeTender?.ao_detail?.dce_url || ('/api/tenders/' + activeTender?.portal_id + '/attachment/download')"
-                               @click="startAoDcePolling()"
-                               target="_blank" rel="noopener noreferrer"
-                               class="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
-                                <span>📥</span> Télécharger DCE (Atexo) ↗
-                            </a>
+                            <button type="button"
+                                    @click="openAtexoDceWithToken()"
+                                    class="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                                <span>📥</span>
+                                <span x-text="aoDceWaiting ? 'En attente du DCE...' : 'Télécharger DCE (Atexo) ↗'"></span>
+                            </button>
                             <label x-show="currentUser.role !== 'viewer'"
                                    class="px-3.5 py-1.5 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 hover:text-white border border-indigo-500/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer">
                                 <span x-show="!attachmentUploading">📤</span>
@@ -11798,40 +11798,86 @@
                 },
 
                 aoDcePollTimer: null,
+                aoDceWaiting: false,
 
                 stopAoDcePolling() {
                     if (this.aoDcePollTimer) {
                         clearInterval(this.aoDcePollTimer);
                         this.aoDcePollTimer = null;
                     }
+                    this.aoDceWaiting = false;
+                },
+
+                async openAtexoDceWithToken() {
+                    const targetPortalId = this.activeTender?.portal_id;
+                    if (!targetPortalId) return;
+                    const baseUrl = this.activeTender?.ao_detail?.dce_url || (`/api/tenders/${targetPortalId}/attachment/download`);
+                    let targetUrl = baseUrl;
+                    try {
+                        const res = await fetch('/api/dce/ingest-token', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ ao_id: String(targetPortalId) }),
+                        });
+                        if (res.ok) {
+                            const data = await res.json();
+                            if (data && data.token) {
+                                const cleanBase = baseUrl.split('#')[0];
+                                const hash = new URLSearchParams({
+                                    ao: String(targetPortalId),
+                                    t: data.token,
+                                    s: window.location.origin,
+                                }).toString();
+                                targetUrl = `${cleanBase}#${hash}`;
+                            }
+                        }
+                    } catch (e) {
+                        // Fallback to plain URL if token generation fails
+                    }
+                    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+                    this.aoDownloadStatus = 'pending';
+                    this.aoDownloadMessage = 'En attente du téléchargement DCE depuis votre navigateur (validez le formulaire Atexo)...';
+                    this.startAoDcePolling();
+                    this.aoDceWaiting = true;
                 },
 
                 startAoDcePolling() {
                     this.stopAoDcePolling();
                     const targetPortalId = this.activeTender?.portal_id;
                     if (!targetPortalId) return;
+                    this.aoDceWaiting = true;
                     let attempts = 0;
                     this.aoDcePollTimer = setInterval(async () => {
                         attempts += 1;
-                        if (!this.modalOpen || this.activeTender?.portal_id !== targetPortalId || attempts > 30) {
+                        if (!this.modalOpen || this.activeTender?.portal_id !== targetPortalId || attempts > 60) {
                             this.stopAoDcePolling();
                             return;
                         }
                         try {
-                            const res = await fetch(`/api/tenders/${targetPortalId}/attachment/files`);
-                            if (!res.ok) return;
-                            const data = await res.json();
-                            if (data && data.available) {
-                                this.attachmentFilesData = data;
-                                this.activeTender.cached_zip_available = true;
-                                this.activeTender.attachment_available = true;
-                                this.stopAoDcePolling();
-                                this.showToast(`✅ DCE détecté automatiquement (${data.file_count || 0} document(s) prêt(s))`, 'success');
+                            const statusRes = await fetch(`/api/ao/${targetPortalId}/dce-status`);
+                            if (statusRes.ok) {
+                                const st = await statusRes.json();
+                                if (st && (st.available || st.status === 'received')) {
+                                    const filesRes = await fetch(`/api/tenders/${targetPortalId}/attachment/files`);
+                                    if (filesRes.ok) {
+                                        const data = await filesRes.json();
+                                        if (data && data.available) {
+                                            this.attachmentFilesData = data;
+                                        }
+                                    }
+                                    this.activeTender.cached_zip_available = true;
+                                    this.activeTender.attachment_available = true;
+                                    this.aoDownloadStatus = 'ready';
+                                    this.aoDownloadMessage = `DCE reçu automatiquement (${st.size_bytes ? Math.round(st.size_bytes / 1024) + ' Ko' : 'prêt'}).`;
+                                    this.stopAoDcePolling();
+                                    this.showToast(`✅ DCE reçu automatiquement (${this.attachmentFilesData?.file_count || 0} document(s) prêt(s))`, 'success');
+                                    return;
+                                }
                             }
                         } catch (e) {
                             // Ignore transient polling error
                         }
-                    }, 3000);
+                    }, 2500);
                 },
 
                 closeModal() {

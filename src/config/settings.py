@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     scraper_page_size: int = Field(default=50, alias="SCRAPER_PAGE_SIZE")
     proxy_url: str | None = Field(default=None, alias="PROXY_URL")
     dce_inbox_dir: str | None = Field(default=None, alias="DCE_INBOX_DIR")
+    dce_max_upload_mb: int = Field(default=200, alias="DCE_MAX_UPLOAD_MB")
 
     # AI & LLM
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")

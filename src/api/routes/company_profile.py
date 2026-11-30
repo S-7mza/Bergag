@@ -71,7 +71,9 @@ async def update_company_profile(
     return {"success": True, "profile": saved, "message": "Profil entreprise enregistré."}
 
 
-def _render_userscript(profile: Dict[str, Any]) -> str:
+def _render_userscript(profile: Dict[str, Any], server_url: str = "") -> str:
+    from urllib.parse import urlparse
+
     profile_json = json.dumps(
         {
             "nom": profile.get("nom", ""),
@@ -87,19 +89,100 @@ def _render_userscript(profile: Dict[str, Any]) -> str:
         },
         ensure_ascii=False,
     )
+    clean_server = (server_url or "").strip().rstrip("/")
+    parsed_host = urlparse(clean_server).hostname if clean_server else None
+    connect_hosts = []
+    for h in [parsed_host, "localhost", "127.0.0.1"]:
+        if h and h not in connect_hosts:
+            connect_hosts.append(h)
+    connect_lines = "\n".join(f"// @connect      {h}" for h in connect_hosts)
+    update_lines = ""
+    if clean_server:
+        script_url = f"{clean_server}/api/admin/company-profile/userscript.user.js"
+        update_lines = f"// @updateURL    {script_url}\n// @downloadURL  {script_url}\n"
+
     return f"""// ==UserScript==
 // @name         Bergag - Assistant Retrait DCE Atexo
 // @namespace    https://bergag.nexenflow.com/
-// @version      1.0.0
-// @description  Pré-remplit vos coordonnées réelles sur marchespublics.gov.ma et déclenche le téléchargement après votre clic sur Valider.
+// @version      1.1.0
+// @description  Pré-remplit vos coordonnées réelles sur marchespublics.gov.ma et transfère automatiquement le DCE ZIP vers Bergag.
 // @match        https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDemandeTelechargementDce*
-// @grant        none
+{update_lines}{connect_lines}
+// @grant        GM_xmlhttpRequest
 // ==/UserScript==
 
 (function () {{
     'use strict';
 
     const PROFILE = {profile_json};
+    const STORAGE_KEY = 'bergag_dce_ctx';
+
+    function showBanner(text, tone) {{
+        let box = document.getElementById('bergag-dce-banner');
+        if (!box) {{
+            box = document.createElement('div');
+            box.id = 'bergag-dce-banner';
+            box.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:999999;padding:12px 16px;border-radius:10px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;font-weight:600;box-shadow:0 10px 25px rgba(0,0,0,0.28);max-width:380px;line-height:1.4;color:#fff;';
+            document.body.appendChild(box);
+        }}
+        const colors = {{
+            info: '#0f172a',
+            success: '#059669',
+            warn: '#d97706',
+            error: '#dc2626',
+        }};
+        box.style.background = colors[tone] || colors.info;
+        box.textContent = text;
+    }}
+
+    function readHashContext() {{
+        const raw = (window.location.hash || '').replace(/^#/, '');
+        if (!raw) return null;
+        const params = new URLSearchParams(raw);
+        const ao = params.get('ao');
+        const t = params.get('t');
+        const s = params.get('s');
+        if (ao && t && s) {{
+            const ctx = {{ ao, t, s: s.replace(/\\/+$/, ''), ts: Date.now() }};
+            try {{
+                sessionStorage.setItem(STORAGE_KEY, JSON.stringify(ctx));
+            }} catch (e) {{}}
+            try {{
+                history.replaceState(null, '', window.location.pathname + window.location.search);
+            }} catch (e) {{}}
+            return ctx;
+        }}
+        return null;
+    }}
+
+    function getContext() {{
+        const fromHash = readHashContext();
+        if (fromHash) return fromHash;
+        try {{
+            const raw = sessionStorage.getItem(STORAGE_KEY);
+            if (!raw) return null;
+            const ctx = JSON.parse(raw);
+            if (ctx && ctx.ao && ctx.t && ctx.s && (Date.now() - (ctx.ts || 0)) < 20 * 60 * 1000) {{
+                return ctx;
+            }}
+        }} catch (e) {{}}
+        return null;
+    }}
+
+    function parseFilename(disposition, fallbackName) {{
+        if (!disposition) return fallbackName;
+        const utf8Match = disposition.match(/filename\\*=UTF-8''([^;\\n]+)/i);
+        if (utf8Match && utf8Match[1]) {{
+            try {{
+                return decodeURIComponent(utf8Match[1].trim());
+            }} catch (e) {{}}
+        }}
+        const plainMatch = disposition.match(/filename="?([^";\\n]+)"?/i);
+        if (plainMatch && plainMatch[1]) {{
+            return plainMatch[1].trim();
+        }}
+        return fallbackName;
+    }}
 
     function setVal(id, val) {{
         if (!val) return;
@@ -111,10 +194,73 @@ def _render_userscript(profile: Dict[str, Any]) -> str:
         }}
     }}
 
-    // Step 2: If Atexo rendered the download link after you clicked Valider, trigger it automatically
+    const ctx = getContext();
+
+    // Step 2: If Atexo rendered the download link after clicking Valider, capture ZIP and forward to Bergag
     const completeLink = document.getElementById('ctl0_CONTENU_PAGE_EntrepriseDownloadDce_completeDownload');
     if (completeLink) {{
-        setTimeout(() => completeLink.click(), 300);
+        if (!ctx || typeof GM_xmlhttpRequest !== 'function') {{
+            setTimeout(() => completeLink.click(), 300);
+            return;
+        }}
+
+        (async function captureAndForward() {{
+            try {{
+                showBanner('⏳ Téléchargement du DCE depuis Atexo...', 'info');
+                const form = completeLink.closest('form') || document.getElementById('main_form') || document.querySelector('form');
+                if (!form) {{
+                    throw new Error('Formulaire PRADO introuvable');
+                }}
+                const fd = new FormData(form);
+                fd.set('PRADO_POSTBACK_TARGET', 'ctl0$CONTENU_PAGE$EntrepriseDownloadDce$completeDownload');
+                fd.set('PRADO_POSTBACK_PARAMETER', '');
+
+                const actionAttr = form.getAttribute('action');
+                const actionUrl = actionAttr ? new URL(actionAttr, window.location.href).href : window.location.href;
+                const resp = await fetch(actionUrl, {{
+                    method: 'POST',
+                    body: fd,
+                    credentials: 'include',
+                }});
+                if (!resp.ok) {{
+                    throw new Error('HTTP ' + resp.status);
+                }}
+                const buf = await resp.arrayBuffer();
+                const bytes = new Uint8Array(buf);
+                if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4B) {{
+                    throw new Error('Réponse non-ZIP reçue');
+                }}
+
+                const filename = parseFilename(resp.headers.get('Content-Disposition'), `dce_${{ctx.ao}}.zip`);
+                showBanner('🚀 Envoi du DCE vers Bergag...', 'info');
+
+                const uploadForm = new FormData();
+                uploadForm.append('ao_id', String(ctx.ao));
+                uploadForm.append('filename', filename);
+                uploadForm.append('file', new Blob([buf], {{ type: 'application/zip' }}), filename);
+
+                GM_xmlhttpRequest({{
+                    method: 'POST',
+                    url: `${{ctx.s}}/api/dce/ingest`,
+                    headers: {{ 'X-Ingest-Token': ctx.t }},
+                    data: uploadForm,
+                    onload: function (res) {{
+                        if (res.status >= 200 && res.status < 300) {{
+                            try {{ sessionStorage.removeItem(STORAGE_KEY); }} catch (e) {{}}
+                            showBanner('✅ DCE reçu par Bergag ! Vous pouvez fermer cet onglet.', 'success');
+                        }} else {{
+                            showBanner(`❌ Envoi Bergag refusé (HTTP ${{res.status}}).`, 'error');
+                        }}
+                    }},
+                    onerror: function () {{
+                        showBanner('❌ Erreur réseau lors de l\\'envoi vers Bergag.', 'error');
+                    }},
+                }});
+            }} catch (err) {{
+                showBanner('⚠️ Capture auto impossible — téléchargement navigateur classique déclenché.', 'warn');
+                setTimeout(() => completeLink.click(), 300);
+            }}
+        }})();
         return;
     }}
 
@@ -139,6 +285,10 @@ def _render_userscript(profile: Dict[str, Any]) -> str:
     setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_tel', PROFILE.tel);
     setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_fax', PROFILE.fax);
 
+    if (ctx) {{
+        showBanner('Bergag prêt : cliquez sur Valider pour transférer le DCE automatiquement.', 'info');
+    }}
+
     const validateBtn = document.getElementById('ctl0_CONTENU_PAGE_validateButton');
     if (validateBtn) {{
         validateBtn.style.outline = '3px solid #10b981';
@@ -156,7 +306,13 @@ async def download_company_userscript(
 ):
     """Serves a ready-to-install Tampermonkey userscript using the saved company profile."""
     profile = load_company_profile()
-    script = _render_userscript(profile)
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    if forwarded_proto and forwarded_host:
+        server_url = f"{forwarded_proto}://{forwarded_host}"
+    else:
+        server_url = str(request.base_url).rstrip("/")
+    script = _render_userscript(profile, server_url=server_url)
     return Response(
         content=script,
         media_type="application/javascript; charset=utf-8",
