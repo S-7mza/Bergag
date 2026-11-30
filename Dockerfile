@@ -49,6 +49,13 @@ COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 ENV PYTHONUNBUFFERED=1
 ENV TZ=Africa/Casablanca
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+
+# Install Playwright Chromium + OS runtime deps for AO DCE downloads
+RUN playwright install chromium && \
+    playwright install-deps chromium && \
+    chmod -R a+rX /opt/ms-playwright && \
+    rm -rf /var/lib/apt/lists/*
 
 # Create isolated application user
 RUN useradd -m -u 1000 appuser && \
