@@ -7986,7 +7986,9 @@
                             </div>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
-                            <a :href="activeTender?.ao_detail?.dce_url || ('/api/tenders/' + activeTender?.portal_id + '/attachment/download')" target="_blank" rel="noopener noreferrer"
+                            <a :href="activeTender?.ao_detail?.dce_url || ('/api/tenders/' + activeTender?.portal_id + '/attachment/download')"
+                               @click="startAoDcePolling()"
+                               target="_blank" rel="noopener noreferrer"
                                class="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
                                 <span>📥</span> Télécharger DCE (Atexo) ↗
                             </a>
@@ -11107,8 +11109,45 @@
 
 
 
-                closeModal() {
+                aoDcePollTimer: null,
 
+                stopAoDcePolling() {
+                    if (this.aoDcePollTimer) {
+                        clearInterval(this.aoDcePollTimer);
+                        this.aoDcePollTimer = null;
+                    }
+                },
+
+                startAoDcePolling() {
+                    this.stopAoDcePolling();
+                    const targetPortalId = this.activeTender?.portal_id;
+                    if (!targetPortalId) return;
+                    let attempts = 0;
+                    this.aoDcePollTimer = setInterval(async () => {
+                        attempts += 1;
+                        if (!this.modalOpen || this.activeTender?.portal_id !== targetPortalId || attempts > 30) {
+                            this.stopAoDcePolling();
+                            return;
+                        }
+                        try {
+                            const res = await fetch(`/api/tenders/${targetPortalId}/attachment/files`);
+                            if (!res.ok) return;
+                            const data = await res.json();
+                            if (data && data.available) {
+                                this.attachmentFilesData = data;
+                                this.activeTender.cached_zip_available = true;
+                                this.activeTender.attachment_available = true;
+                                this.stopAoDcePolling();
+                                this.showToast(`✅ DCE détecté automatiquement (${data.file_count || 0} document(s) prêt(s))`, 'success');
+                            }
+                        } catch (e) {
+                            // Ignore transient polling error
+                        }
+                    }, 3000);
+                },
+
+                closeModal() {
+                    this.stopAoDcePolling();
                     this.modalOpen = false;
 
                     // Cleanly clear tender hash from URL without jumping

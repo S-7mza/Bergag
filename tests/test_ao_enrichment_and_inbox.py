@@ -90,3 +90,30 @@ def test_dce_inbox_auto_matches_by_ref_consultation_and_reference(tmp_path, monk
     )
     assert matched2 is not None
     assert matched2 == attachments / "tender_10001065517.zip"
+
+
+def test_company_profile_save_and_userscript_generation(tmp_path, monkeypatch):
+    from src.api.routes import company_profile as cp
+
+    monkeypatch.setattr(cp, "COMPANY_PROFILE_PATH", tmp_path / "company_profile.json")
+
+    payload = cp.CompanyProfilePayload(
+        nom="Senhaji",
+        prenom="Hamza",
+        email="contact@bergag.ma",
+        raison_social="BERGAG SOLUTIONS SARL",
+        ice="001234567000089",
+        ville="Casablanca",
+        dce_inbox_dir=str(tmp_path / "Downloads"),
+    )
+    saved = cp.save_company_profile(payload)
+    assert saved["raison_social"] == "BERGAG SOLUTIONS SARL"
+
+    loaded = cp.load_company_profile()
+    assert loaded["nom"] == "Senhaji"
+    assert loaded["ice"] == "001234567000089"
+
+    script = cp._render_userscript(loaded)
+    assert "BERGAG SOLUTIONS SARL" in script
+    assert "ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_accepterConditions" in script
+    assert "ctl0_CONTENU_PAGE_EntrepriseDownloadDce_completeDownload" in script

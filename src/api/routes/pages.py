@@ -97,3 +97,13 @@ async def admin_emails_page(request: Request):
         "pages/admin/emails.html",
         {"active_nav": "admin", "admin_section": "emails"},
     )
+
+
+@router.get("/admin/profil-entreprise", response_class=HTMLResponse)
+async def admin_company_profile_page(request: Request):
+    """Admin Real Company Profile & Tampermonkey DCE Assistant page."""
+    return templates.TemplateResponse(
+        request,
+        "pages/admin/company_profile.html",
+        {"active_nav": "admin", "admin_section": "company_profile"},
+    )

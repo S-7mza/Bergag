@@ -131,6 +131,15 @@ def _get_inbox_dirs(extra_dirs: Optional[List[Path]] = None) -> List[Path]:
     dirs: List[Path] = [DEFAULT_DCE_INBOX_DIR]
     if settings.dce_inbox_dir:
         dirs.append(Path(settings.dce_inbox_dir).expanduser())
+    try:
+        from src.api.routes.company_profile import COMPANY_PROFILE_PATH, load_company_profile
+
+        if COMPANY_PROFILE_PATH.exists():
+            saved_dir = (load_company_profile().get("dce_inbox_dir") or "").strip()
+            if saved_dir:
+                dirs.append(Path(saved_dir).expanduser())
+    except Exception:
+        pass
     if extra_dirs:
         dirs.extend(extra_dirs)
     seen = set()

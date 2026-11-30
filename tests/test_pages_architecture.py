@@ -17,6 +17,7 @@ def test_all_feature_pages_render():
         ("/admin/equipe", "Gestion d'Équipe"),
         ("/admin/crawler", "Centre d'Opérations Scraping"),
         ("/admin/emails", "Historique des E-mails Envoyés"),
+        ("/admin/profil-entreprise", "Profil Entreprise Réel"),
         ("/", "Bergag"),
     ]
     for route, expected_text in pages:
@@ -56,6 +57,7 @@ def test_all_static_assets_served():
         "/static/js/pages/admin_team.js",
         "/static/js/pages/admin_crawler.js",
         "/static/js/pages/admin_emails.js",
+        "/static/js/pages/admin_company_profile.js",
     ]
     for path in assets:
         res = client.get(path)

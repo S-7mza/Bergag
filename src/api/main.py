@@ -23,6 +23,7 @@ from src.api.routes.offline_ingestion import router as offline_ingestion_router
 from src.api.routes.agent_diagnostics import router as agent_diagnostics_router
 from src.api.routes.tuner import router as tuner_router
 from src.api.routes.pages import router as pages_router
+from src.api.routes.company_profile import router as company_profile_router
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +76,7 @@ app.include_router(offline_ingestion_router)
 app.include_router(agent_diagnostics_router)
 app.include_router(tuner_router)
 app.include_router(pages_router)
+app.include_router(company_profile_router)
 
 # Mount static files directory if present
 if STATIC_DIR.exists():
