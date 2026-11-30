@@ -67,8 +67,20 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <!-- Competitors -->
         <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
-            <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-                <h2 class="text-sm font-bold text-white">🏆 Top Attributaires (<span x-text="marketRadar.competitors.length"></span>)</h2>
+            <div class="px-5 py-3.5 border-b border-slate-800 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-bold text-white">🏆 Top Prestataires Attributaires (<span x-text="marketRadar.competitors.length"></span>)</h2>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <template x-for="tag in natureTags" :key="tag.id">
+                        <button type="button" @click="radarFilters.nature = tag.id; fetchMarketRadar()"
+                                :class="radarFilters.nature === tag.id
+                                    ? 'bg-indigo-600 text-white border-indigo-500 font-semibold'
+                                    : 'bg-slate-950 text-slate-400 hover:text-slate-200 border-slate-800'"
+                                class="px-2.5 py-1 rounded-lg border text-[11px] transition-colors"
+                                x-text="tag.label"></button>
+                    </template>
+                </div>
             </div>
             <div class="divide-y divide-slate-800/60 max-h-[540px] overflow-y-auto">
                 <template x-for="c in marketRadar.competitors" :key="c.winner_name">

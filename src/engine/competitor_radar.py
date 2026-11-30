@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional
-from sqlalchemy import select, func, desc, extract
+from sqlalchemy import select, func, desc, extract, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import Award, Tender
 
@@ -92,10 +92,11 @@ class CompetitorRadar:
         year: Optional[int] = None,
         months: Optional[int] = None,
         sort_by: str = "amount",
+        nature: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Calculates the top winning suppliers filtered by object keyword, buyer/city,
-        time window, and sort metric (amount, wins, avg_amount, competition).
+        procurement nature/section, time window, and sort metric (amount, wins, avg_amount, competition).
         """
         stmt = (
             select(
@@ -110,7 +111,19 @@ class CompetitorRadar:
             .where(Award.winner_name != "—")
         )
 
-        has_filters = any([title_keyword, buyer_keyword, winner_keyword, year, months])
+        nature_clean = (nature or "").strip()
+        has_filters = any([title_keyword, buyer_keyword, winner_keyword, year, months, nature_clean and nature_clean.lower() != "all"])
+
+        if nature_clean and nature_clean.lower() != "all":
+            matched_kws = None
+            for rule_name, kws in NATURE_RULES:
+                if rule_name.lower() == nature_clean.lower() or nature_clean.lower() in rule_name.lower():
+                    matched_kws = kws
+                    break
+            if matched_kws:
+                stmt = stmt.where(or_(*[Award.title_raw.ilike(f"%{kw.strip()}%") for kw in matched_kws]))
+            else:
+                stmt = stmt.where(Award.title_raw.ilike(f"%{nature_clean}%"))
 
         if title_keyword and title_keyword.strip():
             stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))

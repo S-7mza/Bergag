@@ -93,6 +93,7 @@ async def get_top_competitors(
     year: Optional[int] = Query(None, description="Filter by award year"),
     months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
     sort_by: str = Query("amount", description="Sort by: amount, wins, avg_amount, competition"),
+    nature: Optional[str] = Query(None, description="Filter by procurement nature/section tag"),
     session: AsyncSession = Depends(get_db_session)
 ) -> List[Dict[str, Any]]:
     """
@@ -109,6 +110,7 @@ async def get_top_competitors(
         year=year,
         months=months,
         sort_by=sort_by,
+        nature=nature,
     )
 
 @router.get("/supplier-awards")

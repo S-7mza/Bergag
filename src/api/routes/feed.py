@@ -1840,6 +1840,61 @@ async def upload_tender_attachment_archive(
     return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
 
 
+@router.post("/tenders/{portal_id}/attachment/auto-download")
+async def auto_download_ao_dce(
+    portal_id: int,
+    interactive: bool = Query(False, description="Open visible Playwright browser for manual verification fallback"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    One-click Playwright persistent-context DCE downloader for Appels d'Offres.
+    Uses saved real company profile (no hardcoded PII, no anti-bot evasion).
+    """
+    from src.ingestion.ao.dce_downloader import download_ao_dce_with_playwright
+
+    t = (await session.execute(select(Tender).where(Tender.portal_id == portal_id))).scalar_one_or_none()
+    if not t:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+
+    ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+    dce_url = _normalize_ao_dce_url(ao_row.dce_url if ao_row else t.attachment_url, ao_row, portal_id)
+    if not dce_url:
+        return {
+            "portal_id": portal_id,
+            "available": False,
+            "download_status": "error",
+            "message": "Aucun lien DCE Atexo trouvé pour cet Appel d'Offres.",
+            "files": [],
+        }
+
+    result = await download_ao_dce_with_playwright(
+        portal_id=portal_id,
+        dce_url=dce_url,
+        interactive_fallback=interactive,
+    )
+    if result.status in ("downloaded", "already_cached") and result.file_path:
+        cache_file = Path(result.file_path)
+        if not t.attachment_available:
+            t.attachment_available = True
+            await session.commit()
+        payload = _build_attachment_files_payload(cache_file, portal_id, dce_url)
+        payload["download_status"] = result.status
+        payload["sha256"] = result.sha256
+        payload["size_bytes"] = result.size_bytes
+        return payload
+
+    return {
+        "portal_id": portal_id,
+        "available": False,
+        "is_ao_dce": True,
+        "dce_url": dce_url,
+        "download_status": result.status,
+        "message": result.error_message or "Téléchargement DCE impossible automatiquement.",
+        "files": [],
+    }
+
+
 @router.post("/tenders/{portal_id}/attachment/fetch-server")
 async def fetch_single_tender_attachment_on_server(
     portal_id: int,

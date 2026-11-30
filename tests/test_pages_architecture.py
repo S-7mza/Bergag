@@ -49,6 +49,34 @@ def test_market_pulse_endpoint_returns_expected_keys():
         assert key in data
 
 
+def test_competitor_radar_nature_filter_builds_query():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from src.engine.competitor_radar import CompetitorRadar
+
+    mock_row = MagicMock()
+    mock_row.winner_name = "OMNIDATA MAROC SA"
+    mock_row.total_wins = 5
+    mock_row.total_awarded_mad = 1500000.0
+    mock_row.avg_contract_mad = 300000.0
+    mock_row.total_devis = 12
+
+    mock_res = MagicMock()
+    mock_res.all.return_value = [mock_row]
+    mock_session = AsyncMock()
+    mock_session.execute.return_value = mock_res
+
+    radar = CompetitorRadar(mock_session)
+    rows = asyncio.run(radar.get_top_competitors(nature="Matériel IT, Réseau & Sécurité"))
+    assert len(rows) == 1
+    assert rows[0]["winner_name"] == "OMNIDATA MAROC SA"
+
+    # Ensure the compiled SQL statement filters by the nature's keywords
+    stmt = mock_session.execute.call_args[0][0]
+    sql_text = str(stmt).lower()
+    assert "title_raw" in sql_text
+
+
 def test_all_static_assets_served():
     assets = [
         "/static/css/app.css",

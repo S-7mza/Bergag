@@ -14,9 +14,19 @@ function radarPage() {
             winner: '',
             keyword: '',
             buyer: '',
+            nature: 'all',
             period: 'all',
             buyerAlert: 'all',
         },
+        natureTags: [
+            { id: 'all', label: 'Tous secteurs' },
+            { id: 'Matériel IT, Réseau & Sécurité', label: '🖥️ Matériel IT, Réseau & Sécurité' },
+            { id: 'Développement & Solutions IT', label: '💻 Développement & Solutions IT' },
+            { id: 'Achat Produits & Équipements', label: '📦 Achat Produits & Équipements' },
+            { id: 'Services & Maintenance', label: '🛠️ Services & Maintenance' },
+            { id: 'Travaux & Aménagement', label: '🏗️ Travaux & Aménagement' },
+            { id: 'Études, Conseil & Audit', label: '📊 Études, Conseil & Audit' },
+        ],
         selectedCompetitor: null,
         dossierOpen: false,
 
@@ -28,6 +38,7 @@ function radarPage() {
             if (params.get('winner')) this.radarFilters.winner = params.get('winner');
             if (params.get('keyword')) this.radarFilters.keyword = params.get('keyword');
             if (params.get('buyer')) this.radarFilters.buyer = params.get('buyer');
+            if (params.get('nature')) this.radarFilters.nature = params.get('nature');
 
             await this.fetchMarketRadar();
         },
@@ -37,6 +48,7 @@ function radarPage() {
             if (this.radarFilters.winner.trim()) params.set('winner', this.radarFilters.winner.trim());
             if (this.radarFilters.keyword.trim()) params.set('keyword', this.radarFilters.keyword.trim());
             if (this.radarFilters.buyer.trim()) params.set('buyer', this.radarFilters.buyer.trim());
+            if (this.radarFilters.nature && this.radarFilters.nature !== 'all') params.set('nature', this.radarFilters.nature);
             const qs = params.toString();
             history.replaceState(null, '', qs ? `/radar?${qs}` : '/radar');
         },
@@ -59,6 +71,9 @@ function radarPage() {
                 if (this.radarFilters.winner.trim()) {
                     compParams.set('winner', this.radarFilters.winner.trim());
                     buyerParams.set('winner', this.radarFilters.winner.trim());
+                }
+                if (this.radarFilters.nature && this.radarFilters.nature !== 'all') {
+                    compParams.set('nature', this.radarFilters.nature);
                 }
 
                 const period = this.radarFilters.period;
@@ -88,7 +103,7 @@ function radarPage() {
         },
 
         resetRadarFilters() {
-            this.radarFilters = { winner: '', keyword: '', buyer: '', period: 'all', buyerAlert: 'all' };
+            this.radarFilters = { winner: '', keyword: '', buyer: '', nature: 'all', period: 'all', buyerAlert: 'all' };
             this.fetchMarketRadar();
         },
 

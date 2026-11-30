@@ -1065,20 +1065,11 @@
                             <span>Appels d'Offres (AO)</span>
                         </button>
                     </div>
-                    <div x-show="sourceType === 'ao' && currentUser.role === 'admin'" x-cloak class="flex items-center gap-2">
-                        <button type="button" @click="triggerAoSync()" :disabled="aoSyncing"
-                                class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors flex items-center gap-1.5">
-                            <span x-show="aoSyncing" class="animate-spin">⚙️</span>
-                            <span x-text="aoSyncing ? 'Sync AO en cours...' : '↻ Synchroniser Appels d\'Offres (AO)'"></span>
-                        </button>
-                    </div>
                 </div>
 
-                
-
-                <!-- Admin-Only Compact Market Sync Strip (BDC + AO) -->
+                <!-- Admin-Only Compact Market Sync Strip (Scoped to active tab: BDC vs AO) -->
                 <div class="space-y-2">
-                    <div x-show="currentUser.role === 'admin' && (activeAudit?.missing_count > 0 || activeAudit?.total_unimported_count > 0)" x-cloak
+                    <div x-show="currentUser.role === 'admin' && sourceType !== 'ao' && (activeAudit?.missing_count > 0 || activeAudit?.total_unimported_count > 0)" x-cloak
                          class="px-4 py-2.5 rounded-xl bg-slate-900/90 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
                         <div class="flex items-center gap-2.5 text-xs">
                             <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
@@ -1099,8 +1090,8 @@
                         </div>
                     </div>
 
-                    <!-- AO Coverage Strip -->
-                    <div x-show="currentUser.role === 'admin' && (aoAudit?.missing_ao_count > 0 || aoStatus?.is_running)" x-cloak
+                    <!-- AO Coverage Strip (Scoped to AO tab) -->
+                    <div x-show="currentUser.role === 'admin' && sourceType === 'ao' && (aoAudit?.missing_ao_count > 0 || aoStatus?.is_running)" x-cloak
                          class="px-4 py-2.5 rounded-xl bg-slate-900/90 border border-cyan-500/30 flex flex-wrap items-center justify-between gap-3">
                         <div class="flex items-center gap-2.5 text-xs">
                             <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
@@ -3453,6 +3444,27 @@
                                 <span x-show="awardsStats?.is_fallback_active" class="px-2 py-0.5 rounded text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20 font-mono">Benchmark</span>
                             </div>
                             <span class="text-[10px] text-slate-400">Cliquer sur une entreprise pour voir ses marchés</span>
+                        </div>
+
+                        <!-- Clickable Section / Nature Tags for Top Prestataires Attributaires -->
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <template x-for="tag in [
+                                { id: 'all', label: 'Tous secteurs' },
+                                { id: 'Matériel IT, Réseau & Sécurité', label: '🖥️ Matériel IT, Réseau & Sécurité' },
+                                { id: 'Développement & Solutions IT', label: '💻 Développement & Solutions IT' },
+                                { id: 'Achat Produits & Équipements', label: '📦 Achat Produits & Équipements' },
+                                { id: 'Services & Maintenance', label: '🛠️ Services & Maintenance' },
+                                { id: 'Travaux & Aménagement', label: '🏗️ Travaux & Aménagement' },
+                                { id: 'Études, Conseil & Audit', label: '📊 Études, Conseil & Audit' }
+                            ]" :key="tag.id">
+                                <button type="button"
+                                        @click="radarFilters.nature = tag.id; fetchMarketRadar()"
+                                        :class="(radarFilters.nature || 'all') === tag.id
+                                            ? 'bg-indigo-600 text-white border-indigo-500 font-semibold shadow-sm'
+                                            : 'bg-slate-950/70 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
+                                        class="px-2.5 py-1 rounded-lg border text-[11px] transition-colors"
+                                        x-text="tag.label"></button>
+                            </template>
                         </div>
 
                         <div x-show="!loadingRadar && marketRadar.competitors.length === 0" class="py-10 text-center text-xs text-slate-400 bg-slate-950/60 rounded-xl border border-slate-800/70">
@@ -8404,6 +8416,23 @@
                             </div>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
+                            <button x-show="currentUser.role !== 'viewer'"
+                                    type="button"
+                                    @click="autoDownloadAoDce(false)"
+                                    :disabled="aoAutoDownloading"
+                                    class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                                <span x-show="!aoAutoDownloading">⚡</span>
+                                <span x-show="aoAutoDownloading" class="animate-spin">⚙️</span>
+                                <span x-text="aoAutoDownloading ? 'Téléchargement...' : 'Télécharger DCE Auto'"></span>
+                            </button>
+                            <button x-show="aoDownloadStatus === 'blocked' || aoDownloadStatus === 'captcha'"
+                                    x-cloak
+                                    type="button"
+                                    @click="autoDownloadAoDce(true)"
+                                    :disabled="aoAutoDownloading"
+                                    class="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                                <span>🖥️</span> Compléter manuellement
+                            </button>
                             <a :href="activeTender?.ao_detail?.dce_url || ('/api/tenders/' + activeTender?.portal_id + '/attachment/download')"
                                @click="startAoDcePolling()"
                                target="_blank" rel="noopener noreferrer"
@@ -9512,6 +9541,7 @@
                     winner: '',
                     keyword: '',
                     buyer: '',
+                    nature: 'all',
                     period: '12m',
                     sortBy: 'amount',
                     buyerAlert: 'all',
@@ -11655,6 +11685,41 @@
 
 
 
+                aoAutoDownloading: false,
+                aoDownloadStatus: null,
+
+                async autoDownloadAoDce(interactive = false) {
+                    if (!this.activeTender?.portal_id) return;
+                    this.aoAutoDownloading = true;
+                    this.aoDownloadStatus = 'downloading';
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch(`/api/tenders/${this.activeTender.portal_id}/attachment/auto-download?interactive=${interactive ? 'true' : 'false'}`, {
+                            method: 'POST',
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
+                        });
+                        const data = await res.json();
+                        this.aoDownloadStatus = data.download_status || null;
+                        if (res.ok && data.available) {
+                            this.attachmentFilesData = data;
+                            this.activeTender.cached_zip_available = true;
+                            this.activeTender.attachment_available = true;
+                            this.showToast(`✅ DCE téléchargé (${data.file_count || 0} document(s) prêt(s))`, 'success');
+                        } else if (data.download_status === 'missing_profile') {
+                            this.showToast(data.message || 'Complétez votre Profil Entreprise dans Administration.', 'warning');
+                        } else if (data.download_status === 'blocked' || data.download_status === 'captcha') {
+                            this.showToast(data.message || 'Vérification requise — cliquez sur Compléter manuellement.', 'warning');
+                        } else {
+                            this.showToast(data.message || 'Téléchargement DCE impossible.', 'error');
+                        }
+                    } catch (e) {
+                        this.aoDownloadStatus = 'error';
+                        this.showToast('Erreur réseau téléchargement DCE : ' + (e.message || e), 'error');
+                    } finally {
+                        this.aoAutoDownloading = false;
+                    }
+                },
+
                 aoDcePollTimer: null,
 
                 stopAoDcePolling() {
@@ -12223,6 +12288,9 @@
                     if (this.radarFilters.winner && this.radarFilters.winner.trim()) {
                         compParams.set('winner', this.radarFilters.winner.trim());
                     }
+                    if (this.radarFilters.nature && this.radarFilters.nature !== 'all') {
+                        compParams.set('nature', this.radarFilters.nature);
+                    }
                     const period = this.radarFilters.period;
                     if (period === '3m') compParams.set('months', '3');
                     else if (period === '6m') compParams.set('months', '6');
@@ -12340,6 +12408,7 @@
                         winner: '',
                         keyword: '',
                         buyer: '',
+                        nature: 'all',
                         period: '12m',
                         sortBy: 'amount',
                         buyerAlert: 'all',
