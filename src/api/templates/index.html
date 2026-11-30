@@ -71,15 +71,15 @@
         }
 
         /* ============================================================== */
-        /* LIGHT MODE (WHITE) THEME OVERRIDES (toggled via html.light)    */
+        /* LIGHT MODE (WHITE) — EXECUTIVE DAYLIGHT THEME (html.light)     */
         /* ============================================================== */
         html.light {
             color-scheme: light;
-            background-color: #f8fafc !important;
+            background-color: #f6f8fa !important;
             color: #0f172a !important;
         }
         html.light body {
-            background-color: #f8fafc !important;
+            background-color: #f6f8fa !important;
             color: #0f172a !important;
         }
         html.light select {
@@ -102,93 +102,91 @@
             background-size: 200% 100%;
         }
 
-        /* Dark surface backgrounds -> clean crisp white / slate-50 */
-        html.light .bg-\[\#0a0c10\],
-        html.light .bg-\[\#0b0e14\],
-        html.light .bg-\[\#0d1117\],
-        html.light .bg-slate-950,
-        html.light .bg-slate-950\/90,
-        html.light .bg-slate-950\/80,
-        html.light .bg-slate-950\/60 {
-            background-color: #f1f5f9 !important;
+        /* Headers & Sticky Bars */
+        html.light header,
+        html.light .bg-\[\#0e1117\],
+        html.light .bg-\[\#0e1117\]\/95 {
+            background-color: rgba(255, 255, 255, 0.96) !important;
+            border-color: #e2e8f0 !important;
         }
+
+        /* Primary Cards, Tables, Modals & Containers */
         html.light .bg-\[\#0f1623\],
         html.light .bg-\[\#11141b\],
         html.light .bg-\[\#111622\],
-        html.light .bg-slate-900,
-        html.light .bg-slate-900\/95,
-        html.light .bg-slate-900\/90,
-        html.light .bg-slate-900\/80,
-        html.light .bg-slate-900\/60 {
+        html.light [class*="bg-slate-900"],
+        html.light [class*="bg-zinc-900"] {
             background-color: #ffffff !important;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
         }
-        html.light .bg-slate-800,
-        html.light .bg-slate-800\/80,
-        html.light .bg-slate-800\/60,
-        html.light .bg-white\/\[0\.03\],
-        html.light .bg-white\/\[0\.04\],
-        html.light .bg-white\/\[0\.06\],
-        html.light .bg-white\/\[0\.07\],
-        html.light .bg-white\/\[0\.08\],
-        html.light .bg-white\/\[0\.09\],
-        html.light .bg-white\/\[0\.10\] {
+
+        /* Inset Surfaces, Inputs, Secondary Pills & Table Headers */
+        html.light [class*="bg-\[\#0a0c10\]"],
+        html.light [class*="bg-\[\#0b0e14\]"],
+        html.light [class*="bg-\[\#0d1117\]"],
+        html.light [class*="bg-slate-950"],
+        html.light [class*="bg-slate-800"],
+        html.light [class*="bg-white\/\[0\.0"] {
             background-color: #f1f5f9 !important;
         }
-        html.light .hover\:bg-white\/\[0\.04\]:hover,
-        html.light .hover\:bg-white\/\[0\.06\]:hover,
-        html.light .hover\:bg-white\/\[0\.07\]:hover,
-        html.light .hover\:bg-white\/\[0\.10\]:hover,
-        html.light .hover\:bg-slate-800:hover,
-        html.light .hover\:bg-slate-700:hover {
+        html.light table tbody tr {
+            background-color: #ffffff !important;
+        }
+        html.light table tbody tr:hover {
+            background-color: #f8fafc !important;
+        }
+        html.light table thead tr {
+            background-color: #f8fafc !important;
+        }
+
+        /* Hover States */
+        html.light [class*="hover\:bg-white\/"]:hover,
+        html.light [class*="hover\:bg-slate-800"]:hover,
+        html.light [class*="hover\:bg-slate-700"]:hover,
+        html.light [class*="hover\:bg-slate-900"]:hover {
             background-color: #e2e8f0 !important;
         }
         html.light .bg-gradient-to-r.from-slate-900 {
             background: #ffffff !important;
         }
 
-        /* Borders */
-        html.light .border-slate-800,
-        html.light .border-slate-800\/80,
-        html.light .border-slate-700,
-        html.light .border-white\/\[0\.05\],
-        html.light .border-white\/\[0\.06\],
-        html.light .border-white\/\[0\.07\],
-        html.light .border-white\/\[0\.08\],
-        html.light .border-white\/10,
-        html.light .border-white\/20,
-        html.light .divide-white\/\[0\.05\] > :not([hidden]) ~ :not([hidden]),
-        html.light .divide-slate-800\/70 > :not([hidden]) ~ :not([hidden]) {
+        /* Crisp Borders & Dividers */
+        html.light [class*="border-slate-8"],
+        html.light [class*="border-slate-7"],
+        html.light [class*="border-white\/"],
+        html.light [class*="divide-white\/"] > :not([hidden]) ~ :not([hidden]),
+        html.light [class*="divide-slate-8"] > :not([hidden]) ~ :not([hidden]) {
             border-color: #e2e8f0 !important;
         }
 
-        /* Text contrast */
-        html.light .text-white {
-            color: #0f172a !important;
-        }
+        /* Typography Hierarchy */
+        html.light .text-white { color: #0f172a !important; }
         html.light .text-slate-100,
-        html.light .text-slate-200 {
-            color: #1e293b !important;
+        html.light .text-slate-200 { color: #1e293b !important; }
+        html.light .text-slate-300 { color: #334155 !important; }
+        html.light .text-slate-400 { color: #475569 !important; }
+        html.light .text-slate-500,
+        html.light .text-slate-600 { color: #64748b !important; }
+        html.light input::placeholder,
+        html.light textarea::placeholder { color: #94a3b8 !important; }
+
+        /* Preserve White Text on Solid Accent Buttons */
+        html.light .bg-emerald-600,
+        html.light .bg-emerald-500,
+        html.light .bg-indigo-600,
+        html.light .bg-cyan-600,
+        html.light .bg-rose-600,
+        html.light .bg-amber-600 {
+            color: #ffffff !important;
         }
-        html.light .text-slate-300 {
-            color: #334155 !important;
-        }
-        html.light .text-slate-400 {
-            color: #475569 !important;
-        }
-        html.light .text-slate-500 {
-            color: #64748b !important;
-        }
-        /* Keep white text on solid accent buttons */
-        html.light .bg-emerald-600.text-white,
-        html.light .bg-emerald-500.text-white,
-        html.light .bg-indigo-600.text-white,
-        html.light .bg-cyan-600.text-white,
-        html.light .bg-rose-600.text-white,
-        html.light .bg-amber-600.text-white {
+        html.light .bg-emerald-600 *,
+        html.light .bg-indigo-600 *,
+        html.light .bg-cyan-600 *,
+        html.light .bg-rose-600 * {
             color: #ffffff !important;
         }
 
-        /* Readable accent text in light mode */
+        /* Semantic Pastel Badges & Readable Accent Text */
         html.light .text-emerald-300,
         html.light .text-emerald-400 { color: #047857 !important; }
         html.light .text-indigo-300,
@@ -199,8 +197,19 @@
         html.light .text-amber-400 { color: #b45309 !important; }
         html.light .text-rose-300,
         html.light .text-rose-400 { color: #be123c !important; }
-        html.light .bg-indigo-950\/40 { background-color: #eef2ff !important; }
+        html.light .bg-emerald-500\/15,
+        html.light .bg-emerald-500\/20,
         html.light .bg-emerald-950\/40 { background-color: #ecfdf5 !important; }
+        html.light .bg-indigo-500\/15,
+        html.light .bg-indigo-500\/20,
+        html.light .bg-indigo-950\/40 { background-color: #eef2ff !important; }
+        html.light .bg-amber-500\/15,
+        html.light .bg-amber-500\/20 { background-color: #fffbeb !important; }
+        html.light .bg-cyan-500\/15,
+        html.light .bg-cyan-500\/20 { background-color: #ecfeff !important; }
+        html.light .bg-rose-500\/10,
+        html.light .bg-rose-500\/15,
+        html.light .bg-rose-500\/20 { background-color: #fff1f2 !important; }
     </style>
     <script>
         (function() {
@@ -421,6 +430,14 @@
                             <span>⚙️</span>
                             <span class="hidden md:inline">Gérer Mots-Clés</span>
                         </button>
+
+                        <button type="button"
+                                @click="toggleTheme()"
+                                :title="themeMode === 'light' ? 'Passer au mode sombre (Black)' : 'Passer au mode clair (White)'"
+                                class="px-2.5 py-1.5 rounded-xl border border-slate-800 bg-slate-950 hover:bg-slate-900 text-slate-300 hover:text-white text-xs font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap shadow-sm">
+                            <span x-text="themeMode === 'light' ? '🌙' : '☀️'"></span>
+                            <span class="hidden sm:inline" x-text="themeMode === 'light' ? 'Dark' : 'White'"></span>
+                        </button>
                     </div>
 
 
@@ -486,11 +503,11 @@
 
         <!-- Sub-Nav Modules Bar -->
         <div class="bg-[#0e1117] border-b border-white/[0.06] px-4 sm:px-6 lg:px-8">
-            <div class="max-w-7xl mx-auto flex items-center justify-between overflow-x-auto py-1.5 gap-4">
-                <nav class="flex items-center gap-1 text-xs font-medium">
+            <div class="max-w-7xl mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between py-1.5 gap-2">
+                <nav class="flex flex-wrap items-center gap-1 text-xs font-medium">
                     <button @click="activeModule = 'feed'"
                             :class="activeModule === 'feed' ? 'bg-white/[0.08] text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap">
+                            class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap">
                         <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
                         <span>Opportunités</span>
                         <span class="px-1.5 py-0.5 bg-white/[0.06] text-slate-300 text-[10px] rounded font-mono tabular-nums" x-text="feedStats.total || items.length"></span>
@@ -498,7 +515,7 @@
 
                     <button @click="activeModule = 'pipeline'; fetchPipeline()"
                             :class="activeModule === 'pipeline' ? 'bg-white/[0.08] text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap">
+                            class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap">
                         <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h6M8 17h4"/></svg>
                         <span>Mes Dossiers</span>
                         <span class="px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300 text-[10px] rounded font-mono tabular-nums" x-text="pipelineItems.length"></span>
@@ -507,15 +524,15 @@
                     <button x-show="hasPermission('radar:view_all') || hasPermission('radar:view_competitors')"
                             @click="activeModule = 'market_radar'; fetchMarketRadar()"
                             :class="activeModule === 'market_radar' ? 'bg-white/[0.08] text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap">
+                            class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap">
                         <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V8M17 16v-8"/></svg>
-                        <span>Radar & Concurrence</span>
+                        <span>Radar &amp; Concurrence</span>
                     </button>
 
                     <button x-show="currentUser.role !== 'viewer'"
                             @click="activeModule = 'tuner'; initTuner()"
                             :class="activeModule === 'tuner' ? 'bg-indigo-500/15 text-indigo-200' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap">
+                            class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap">
                         <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
                         <span>Swipe &amp; Tune</span>
                     </button>
@@ -523,9 +540,9 @@
                     <button x-show="hasPermission('tender:pricing_calculator')"
                             @click="activeModule = 'pricing'"
                             :class="activeModule === 'pricing' ? 'bg-white/[0.08] text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap">
+                            class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap">
                         <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>
-                        <span>Chiffrage & Devis</span>
+                        <span>Chiffrage</span>
                     </button>
                 </nav>
 
@@ -561,7 +578,7 @@
                         </template>
 
                         <template x-if="(marketPulse?.total_awards || 0) > 0">
-                            <span class="inline-flex items-center gap-1.5">
+                            <span class="hidden 2xl:inline-flex items-center gap-1.5">
                                 <span class="text-slate-600">&bull;</span>
                                 <button type="button" @click="activeModule = 'market_radar'; fetchMarketRadar()"
                                         class="hover:text-indigo-300 transition-colors"
@@ -582,20 +599,12 @@
                         </template>
 
                         <template x-if="marketPulse?.last_sync_display || ingestionData?.freshness?.last_sync_formatted">
-                            <span class="hidden lg:inline-flex items-center gap-1.5 text-slate-500">
+                            <span class="hidden 2xl:inline-flex items-center gap-1.5 text-slate-500">
                                 <span>&bull;</span>
                                 <span x-text="'Sync ' + (marketPulse?.last_sync_display || ingestionData?.freshness?.last_sync_formatted)"></span>
                             </span>
                         </template>
                     </div>
-
-                    <button type="button"
-                            @click="toggleTheme()"
-                            :title="themeMode === 'light' ? 'Passer au mode sombre (Black)' : 'Passer au mode clair (White)'"
-                            class="px-2.5 py-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] text-slate-300 hover:text-white text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap">
-                        <span x-text="themeMode === 'light' ? '🌙' : '☀️'"></span>
-                        <span class="hidden sm:inline" x-text="themeMode === 'light' ? 'Dark' : 'White'"></span>
-                    </button>
 
                     <button x-show="currentUser.role === 'admin'"
                             @click="activeModule = 'admin'; if (!['ingestion','profiles','crawler','team','emails'].includes(adminSection)) adminSection = 'ingestion'; if (adminSection === 'emails') { fetchEmailHistory(); } else { fetchIngestionDashboard(); }"
