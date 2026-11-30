@@ -10901,12 +10901,17 @@
                     this.recalculatingScores = true;
                     try {
                         const prof = encodeURIComponent(this.selectedProfile || 'special_ai_hybrid');
-                        const res = await fetch(`/api/tenders/recalculate-scores?profile_name=${prof}&source_type=all`, {
+                        const res = await fetch(`/api/recalculate-scores?profile_name=${prof}&source_type=all`, {
                             method: 'POST',
                             headers: window.BergagAPI ? window.BergagAPI.authHeaders() : {},
                         });
                         const data = await res.json();
                         if (res.ok && data.status === 'ok') {
+                            try {
+                                Object.keys(localStorage).forEach(k => {
+                                    if (k.startsWith('bergag_feed_swr_')) localStorage.removeItem(k);
+                                });
+                            } catch (e) {}
                             this.showToast('Scores BDC & AO recalculés avec succès !', 'success');
                             await this.fetchFeed();
                         } else {
@@ -11482,11 +11487,38 @@
                     this._feedAbortController = currentController;
                     const signal = currentController.signal;
 
-                    this.loading = true;
+                    const isDefaultFeed = !this.searchQuery
+                        && this.selectedRegion === 'all'
+                        && this.selectedCategory === 'all'
+                        && this.selectedUrgency === 'all'
+                        && this.minScore === 0
+                        && this.alignmentFilter === 'all'
+                        && this.studioFilter === 'all'
+                        && this.sortBy === 'score_desc';
+                    const swrKey = `bergag_feed_swr_${this.selectedProfile || 'it_hardware'}_${this.sourceType || 'bdc'}_${this.statusFilter || 'all'}`;
+
+                    let hydratedFromSwr = false;
+                    if (isDefaultFeed) {
+                        try {
+                            const raw = localStorage.getItem(swrKey);
+                            if (raw) {
+                                const cached = JSON.parse(raw);
+                                if (cached && Array.isArray(cached.items) && cached.items.length > 0) {
+                                    this.items = cached.items;
+                                    if (cached.stats) this.feedStats = { ...this.feedStats, ...cached.stats };
+                                    this.displayLimit = window.innerWidth < 768 ? 30 : 50;
+                                    hydratedFromSwr = true;
+                                }
+                            }
+                        } catch (e) {}
+                    }
+
+                    this.loading = !hydratedFromSwr;
 
                     try {
                         this.serverFeedExhausted = false;
-                        const url = this.buildFeedUrl(300, 0);
+                        const initialLimit = window.innerWidth < 768 ? 30 : 60;
+                        const url = this.buildFeedUrl(initialLimit, 0);
 
                         
 
@@ -11531,6 +11563,16 @@
 
                             this.feedStats.total = this.items.length;
 
+                        }
+
+                        if (isDefaultFeed && Array.isArray(this.items) && this.items.length > 0) {
+                            try {
+                                localStorage.setItem(swrKey, JSON.stringify({
+                                    ts: Date.now(),
+                                    items: this.items.slice(0, 30),
+                                    stats: this.feedStats,
+                                }));
+                            } catch (e) {}
                         }
 
                     } catch (e) {
