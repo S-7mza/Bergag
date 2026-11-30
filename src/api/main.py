@@ -94,6 +94,7 @@ async def on_startup_sync_ai_matches():
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return
     asyncio.create_task(_background_db_matching_sync())
+    asyncio.create_task(_background_prewarm_feed_caches())
     asyncio.create_task(_autonomous_ingestion_scheduler())
 
 
@@ -177,6 +178,16 @@ async def _autonomous_ingestion_scheduler():
         except Exception as e:
             logger.warning(f"[AutoScheduler] Scheduled check error: {e}")
         await asyncio.sleep(900)  # Check every 15 minutes
+
+async def _background_prewarm_feed_caches():
+    import asyncio
+    from src.api.routes.feed import prewarm_feed_caches
+    await asyncio.sleep(3)
+    try:
+        await prewarm_feed_caches()
+    except Exception as e:
+        logger.debug(f"Startup feed cache prewarm skipped: {e}")
+
 
 async def _background_db_matching_sync():
     from src.database.session import async_session_factory

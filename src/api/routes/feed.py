@@ -337,6 +337,7 @@ urgency_range_map = URGENCY_RANGE_MAP
 # 24-hour TTL cache for pre-computed scored feed pools (key -> (timestamp, scored_items))
 # Invalidated automatically on: daily expiry (24h), ingestion completion, or profile/tuner/alignment updates.
 _FEED_SCORED_CACHE: Dict[tuple, Tuple[float, List[Any]]] = {}
+_FEED_COMPUTE_LOCKS: Dict[tuple, Any] = {}
 FEED_CACHE_TTL_SECONDS = 86400.0
 FEED_DISK_CACHE_DIR = Path("data/feed_score_cache")
 
@@ -378,7 +379,7 @@ def _save_disk_feed_cache(profile_name: str, source_type: str, items: List[Tende
         logger.debug(f"Disk feed cache write skipped: {e}")
 
 
-def invalidate_feed_cache(profile_name: Optional[str] = None):
+def invalidate_feed_cache(profile_name: Optional[str] = None, prewarm: bool = True):
     if profile_name is None:
         _FEED_SCORED_CACHE.clear()
         if FEED_DISK_CACHE_DIR.exists():
@@ -398,6 +399,79 @@ def invalidate_feed_cache(profile_name: Optional[str] = None):
                     p.unlink()
                 except OSError:
                     pass
+    if prewarm and not os.environ.get("PYTEST_CURRENT_TEST"):
+        schedule_feed_prewarm(profile_name)
+
+
+def schedule_feed_prewarm(profile_name: Optional[str] = None) -> None:
+    """Schedules non-blocking background pre-warming of 24h scored feed pools."""
+    import asyncio
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    targets = [(profile_name, "bdc"), (profile_name, "ao")] if profile_name else [
+        ("special_ai_hybrid", "bdc"),
+        ("special_ai_hybrid", "ao"),
+        ("it_hardware", "bdc"),
+    ]
+    loop.create_task(prewarm_feed_caches(targets))
+
+
+async def prewarm_feed_caches(targets: Optional[List[Tuple[str, str]]] = None) -> None:
+    """Pre-computes 24h scored feed pools in the background so user requests are instant."""
+    from src.database.session import async_session_factory
+    from src.api.auth import User
+
+    if targets is None:
+        targets = [
+            ("special_ai_hybrid", "bdc"),
+            ("special_ai_hybrid", "ao"),
+            ("it_hardware", "bdc"),
+        ]
+
+    dummy_admin = User(
+        id="system-prewarm",
+        email="system@bergag.ma",
+        full_name="System Prewarm",
+        title="System",
+        role="admin",
+        permissions=["*"],
+        allowed_profiles=["*"],
+    )
+    dummy_resp = Response()
+
+    for prof_id, src_type in targets:
+        base_key = (prof_id, src_type)
+        cached = _FEED_SCORED_CACHE.get(base_key)
+        if cached and (_time.monotonic() - cached[0]) < FEED_CACHE_TTL_SECONDS:
+            continue
+        if _load_disk_feed_cache(prof_id, src_type) is not None:
+            continue
+        try:
+            async with async_session_factory() as session:
+                await get_tender_feed(
+                    response=dummy_resp,
+                    profile_name=prof_id,
+                    min_score=0.0,
+                    search=None,
+                    region="all",
+                    category="all",
+                    urgency="all",
+                    status_filter="all",
+                    alignment_filter="all",
+                    studio_filter="all",
+                    exclude_closed=False,
+                    sort_by="score_desc",
+                    source_type=src_type,
+                    role="admin",
+                    limit=1,
+                    offset=0,
+                    session=session,
+                    user=dummy_admin,
+                )
+        except Exception as e:
+            logger.debug(f"[FeedPrewarm] Skipped {prof_id}/{src_type}: {e}")
 
 
 def _parse_display_deadline(dl_str: str) -> Optional[datetime]:
@@ -612,373 +686,396 @@ async def get_tender_feed(
                 )
 
     if scored_items is None:
-        # Build candidate selection query
-        stmt = (
-            select(Tender)
-            .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
-            .where(Tender.status == "active")
-        )
-        if source_type != "all":
-            stmt = stmt.where(Tender.source_type == source_type)
-
-        if search and search.strip():
-            search_raw = search.strip()
-            clean_id_str = search_raw.lstrip('#').strip()
-
-            if clean_id_str.isdigit():
-                stmt = stmt.where(
-                    or_(
-                        Tender.portal_id == int(clean_id_str),
-                        Tender.reference.ilike(f"%{clean_id_str}%")
+        import asyncio
+        lock = _FEED_COMPUTE_LOCKS.setdefault(cache_key, asyncio.Lock()) if use_cache else None
+        if lock is not None:
+            await lock.acquire()
+        try:
+            # Re-check cache after acquiring single-flight lock
+            if use_cache and not has_search and base_key in _FEED_SCORED_CACHE:
+                ts, cached_list = _FEED_SCORED_CACHE[base_key]
+                if (_time.monotonic() - ts) < FEED_CACHE_TTL_SECONDS:
+                    scored_items = _filter_scored_pool(
+                        cached_list,
+                        region=region,
+                        category=category,
+                        urgency=urgency,
+                        status_filter=status_filter,
+                        exclude_closed=exclude_closed,
                     )
+
+            if scored_items is None:
+                t_start_sql = _time.monotonic()
+                # Build candidate selection query
+                stmt = (
+                    select(Tender)
+                    .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                    .where(Tender.status == "active")
                 )
-            else:
-                search_words = [w for w in search_raw.split() if w.strip()]
-                if search_words:
-                    word_clauses = []
-                    for w in search_words:
-                        variant_ors = []
-                        for variant in _expand_search_word_variants(w):
-                            w_pattern = f"%{variant}%"
-                            variant_ors.extend([
-                                Tender.title.ilike(w_pattern),
-                                Tender.reference.ilike(w_pattern),
-                                Tender.execution_location.ilike(w_pattern),
-                                Tender.buyer.has(Buyer.official_name.ilike(w_pattern)),
-                                Tender.line_items.any(
-                                    or_(
-                                        LineItem.designation.ilike(w_pattern),
-                                        LineItem.technical_specs.ilike(w_pattern)
-                                    )
+                if source_type != "all":
+                    stmt = stmt.where(Tender.source_type == source_type)
+
+                if search and search.strip():
+                    search_raw = search.strip()
+                    clean_id_str = search_raw.lstrip('#').strip()
+
+                    if clean_id_str.isdigit():
+                        stmt = stmt.where(
+                            or_(
+                                Tender.portal_id == int(clean_id_str),
+                                Tender.reference.ilike(f"%{clean_id_str}%")
+                            )
+                        )
+                    else:
+                        search_words = [w for w in search_raw.split() if w.strip()]
+                        if search_words:
+                            word_clauses = []
+                            for w in search_words:
+                                variant_ors = []
+                                for variant in _expand_search_word_variants(w):
+                                    w_pattern = f"%{variant}%"
+                                    variant_ors.extend([
+                                        Tender.title.ilike(w_pattern),
+                                        Tender.reference.ilike(w_pattern),
+                                        Tender.execution_location.ilike(w_pattern),
+                                        Tender.buyer.has(Buyer.official_name.ilike(w_pattern)),
+                                        Tender.line_items.any(
+                                            or_(
+                                                LineItem.designation.ilike(w_pattern),
+                                                LineItem.technical_specs.ilike(w_pattern)
+                                            )
+                                        )
+                                    ])
+                                word_clauses.append(or_(*variant_ors))
+                            stmt = stmt.where(and_(*word_clauses))
+                elif not is_all_sectors:
+                    # High-recall pre-filter across title, prestation_type, AND line_items
+                    candidate_kws = extract_profile_candidate_keywords(profile)
+                    aligned_ids = list(feedback_manager.get_aligned_portal_ids(profile_name))
+
+                    if candidate_kws:
+                        title_conditions = [Tender.title.ilike(f"%{kw}%") for kw in candidate_kws[:40]]
+                        prestation_conditions = [Tender.prestation_type.ilike(f"%{kw}%") for kw in candidate_kws[:25]]
+                        line_item_conditions = [LineItem.designation.ilike(f"%{kw}%") for kw in candidate_kws[:20]]
+                        match_conditions = [
+                            *title_conditions,
+                            *prestation_conditions,
+                            Tender.line_items.any(or_(*line_item_conditions)),
+                        ]
+                        if aligned_ids:
+                            match_conditions.append(Tender.portal_id.in_(aligned_ids))
+
+                        stmt = stmt.where(or_(*match_conditions))
+                    elif aligned_ids:
+                        stmt = stmt.where(Tender.portal_id.in_(aligned_ids))
+
+                    profile_prestation_str = " ".join(getattr(profile.macro_filters, "prestation_types", [])).lower()
+                    profile_cat_str = " ".join([getattr(c, "label", "") for c in getattr(profile, "catalog", [])]).lower()
+                    combined_profile_terms = f"{profile_prestation_str} {profile_cat_str}"
+
+                    disjoint_candidates = ["transport", "engin", "citerne", "gardiennage", "denree", "denrée", "terrassement", "gardien"]
+                    for dp in disjoint_candidates:
+                        if dp not in combined_profile_terms:
+                            stmt = stmt.where(
+                                or_(
+                                    Tender.prestation_type.is_(None),
+                                    ~Tender.prestation_type.ilike(f"%{dp}%"),
                                 )
-                            ])
-                        word_clauses.append(or_(*variant_ors))
-                    stmt = stmt.where(and_(*word_clauses))
-        elif not is_all_sectors:
-            # High-recall pre-filter across title, prestation_type, AND line_items
-            candidate_kws = extract_profile_candidate_keywords(profile)
-            aligned_ids = list(feedback_manager.get_aligned_portal_ids(profile_name))
+                            )
 
-            if candidate_kws:
-                title_conditions = [Tender.title.ilike(f"%{kw}%") for kw in candidate_kws[:40]]
-                prestation_conditions = [Tender.prestation_type.ilike(f"%{kw}%") for kw in candidate_kws[:25]]
-                line_item_conditions = [LineItem.designation.ilike(f"%{kw}%") for kw in candidate_kws[:20]]
-                match_conditions = [
-                    *title_conditions,
-                    *prestation_conditions,
-                    Tender.line_items.any(or_(*line_item_conditions)),
-                ]
-                if aligned_ids:
-                    match_conditions.append(Tender.portal_id.in_(aligned_ids))
+                    neg_kws = getattr(profile.negative_constraints, "keywords", [])
+                    if neg_kws:
+                        for nkw in neg_kws[:15]:
+                            if len(nkw) >= 4:
+                                stmt = stmt.where(~Tender.title.ilike(f"%{nkw}%"))
 
-                stmt = stmt.where(or_(*match_conditions))
-            elif aligned_ids:
-                stmt = stmt.where(Tender.portal_id.in_(aligned_ids))
+                if has_search or not use_cache:
+                    if region and region != "all":
+                        region_list = [r.strip() for r in region.split(",") if r.strip() and r.strip().lower() != "all"]
+                        if region_list:
+                            stmt = stmt.where(or_(*[Tender.execution_location.ilike(f"%{r}%") for r in region_list]))
 
-            profile_prestation_str = " ".join(getattr(profile.macro_filters, "prestation_types", [])).lower()
-            profile_cat_str = " ".join([getattr(c, "label", "") for c in getattr(profile, "catalog", [])]).lower()
-            combined_profile_terms = f"{profile_prestation_str} {profile_cat_str}"
+                    if category and category != "all":
+                        cat_clean = category.lower().strip()
+                        if cat_clean in ("both", "materiel_services", "fournitures_services", "materiel_service", "all_tech"):
+                            stmt = stmt.where(Tender.main_category.in_(["Fournitures", "Services"]))
+                        elif "," in category:
+                            cats = [c.strip() for c in category.split(",") if c.strip()]
+                            stmt = stmt.where(or_(*[Tender.main_category.ilike(f"%{c}%") for c in cats]))
+                        elif cat_clean in ("fournitures", "materiel", "matériel"):
+                            stmt = stmt.where(or_(Tender.main_category.ilike("%Fourniture%"), Tender.main_category.ilike("%materiel%")))
+                        elif cat_clean in ("services", "service"):
+                            stmt = stmt.where(Tender.main_category.ilike("%Service%"))
+                        elif cat_clean in ("travaux", "travail"):
+                            stmt = stmt.where(Tender.main_category.ilike("%Travaux%"))
+                        else:
+                            stmt = stmt.where(Tender.main_category.ilike(f"%{category}%"))
 
-            disjoint_candidates = ["transport", "engin", "citerne", "gardiennage", "denree", "denrée", "terrassement", "gardien"]
-            for dp in disjoint_candidates:
-                if dp not in combined_profile_terms:
-                    stmt = stmt.where(
-                        or_(
-                            Tender.prestation_type.is_(None),
-                            ~Tender.prestation_type.ilike(f"%{dp}%"),
+                now = datetime.now(timezone.utc)
+                is_open_only = (status_filter == "open" or exclude_closed)
+
+                if has_search or not use_cache:
+                    if is_open_only:
+                        stmt = stmt.where(
+                            Tender.deadline_at > now,
+                            Tender.status != "annule",
+                            Tender.status != "cancelled",
+                            ~Tender.title.ilike("%annulation%"),
+                            ~Tender.title.ilike("%annule et remplace%"),
+                            ~Tender.reference.ilike("DA%")
+                        )
+                    elif status_filter == "closed":
+                        stmt = stmt.where(Tender.deadline_at <= now)
+                    elif status_filter == "cancelled":
+                        stmt = stmt.where(
+                            or_(
+                                Tender.status.in_(["annule", "cancelled"]),
+                                Tender.title.ilike("%annulation%"),
+                                Tender.title.ilike("%annule et remplace%"),
+                                Tender.reference.ilike("DA%")
+                            )
+                        )
+
+                    if urgency and urgency.strip() and urgency.strip().lower() != "all":
+                        raw_keys = [k.strip() for k in urgency.split(",") if k.strip()]
+                        valid_intervals = [URGENCY_RANGE_MAP[k] for k in raw_keys if k in URGENCY_RANGE_MAP]
+
+                        if valid_intervals:
+                            interval_conditions = []
+                            for min_days, max_days in valid_intervals:
+                                min_boundary = now + timedelta(days=min_days) if min_days > 0 else now
+                                if max_days is not None:
+                                    max_boundary = now + timedelta(days=max_days)
+                                    interval_conditions.append(
+                                        and_(Tender.deadline_at > min_boundary, Tender.deadline_at <= max_boundary)
+                                    )
+                                else:
+                                    interval_conditions.append(Tender.deadline_at > min_boundary)
+
+                            if interval_conditions:
+                                stmt = stmt.where(or_(*interval_conditions))
+
+                pool_limit = 5000
+                stmt = stmt.order_by(Tender.deadline_at.asc()).limit(pool_limit)
+
+                res = await session.execute(stmt)
+                tenders = res.scalars().all()
+
+                ao_ids = [t.portal_id for t in tenders if getattr(t, "source_type", "bdc") == "ao"]
+                ao_details_map: Dict[int, Dict[str, Any]] = {}
+                if ao_ids:
+                    from src.ingestion.ao.dce_inbox import load_ao_extra_cache
+
+                    ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))
+                    for aod in ao_res.scalars().all():
+                        extra = load_ao_extra_cache(int(aod.tender_id))
+                        ao_details_map[int(aod.tender_id)] = {
+                            "ref_consultation": aod.ref_consultation,
+                            "org_acronyme": aod.org_acronyme,
+                            "procedure_type": aod.procedure_type,
+                            "attribution_mode": aod.attribution_mode,
+                            "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
+                            "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
+                            "lots": aod.lots or [],
+                            "visite_obligatoire": bool(aod.visite_obligatoire),
+                            "visite_date": aod.visite_date,
+                            "references_requises": aod.references_requises or [],
+                            "dce_url": aod.dce_url,
+                            "portal_detail_url": aod.portal_detail_url,
+                            **extra,
+                        }
+
+                # Preload alignment feedback for all sectors or specific profile
+                if is_all_sectors:
+                    aligned_ids = set()
+                    misaligned_ids = set()
+                    all_profs = [p.profile_id for p in load_all_profiles()] + ["all"]
+                    for p_id in all_profs:
+                        aligned_ids.update(feedback_manager.get_aligned_portal_ids(p_id))
+                        misaligned_ids.update(feedback_manager.get_misaligned_portal_ids(p_id))
+                else:
+                    aligned_ids = set(feedback_manager.get_aligned_portal_ids(profile_name))
+                    misaligned_ids = set(feedback_manager.get_misaligned_portal_ids(profile_name))
+
+                # Score all candidates against profile
+                scored_items = []
+                new_ai_computed = False
+                for t in tenders:
+                    tender_dict = {
+                        "portal_id": t.portal_id,
+                        "reference": t.reference,
+                        "title": t.title,
+                        "buyer_name": t.buyer.official_name if t.buyer else "Inconnu",
+                        "execution_location": t.execution_location,
+                        "main_category": t.main_category,
+                        "prestation_type": t.prestation_type,
+                        "published_at": t.published_at.isoformat() if t.published_at else "",
+                        "deadline_at": t.deadline_at.isoformat() if t.deadline_at else "",
+                        "status": t.status,
+                        "line_items": [
+                            {
+                                "item_order": item.item_order,
+                                "designation": item.designation,
+                                "technical_specs": item.technical_specs,
+                                "unit": item.unit,
+                                "quantity": float(item.quantity) if item.quantity is not None else 1.0,
+                                "tva_rate": float(item.tva_rate or 20.0),
+                                "warranty_required": item.warranty_required
+                            }
+                            for item in t.line_items
+                        ],
+                        "source_type": getattr(t, "source_type", "bdc") or "bdc",
+                        "ao_detail": ao_details_map.get(t.portal_id),
+                    }
+
+                    # Deep AI diagnosis against Programming, Web, Data & AI profile (defer disk write until loop ends)
+                    ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id)
+                    if ai_diag is None:
+                        ai_diag = ai_matching_agent.diagnose_tender_dict(tender_dict, persist=False)
+                        new_ai_computed = True
+
+                    if is_all_sectors:
+                        hours_left = (t.deadline_at - now).total_seconds() / 3600.0 if t.deadline_at else 999.0
+                        is_urgent = 0 < hours_left < 24.0
+
+                        user_feedback = None
+                        if t.portal_id in aligned_ids:
+                            user_feedback = "aligned"
+                        elif t.portal_id in misaligned_ids:
+                            user_feedback = "misaligned"
+
+                        if t.status in ("annule", "annulé", "cancelled") or is_cancellation_notice(t.title, t.reference):
+                            decision_verdict = "ANNULÉ"
+                            overall_score = 0.0
+                        elif hours_left <= 0:
+                            decision_verdict = "CLÔTURÉ"
+                            overall_score = 0.0
+                        elif user_feedback == "misaligned":
+                            decision_verdict = "NO-GO"
+                            overall_score = 20.0
+                        elif user_feedback == "aligned":
+                            decision_verdict = "GO"
+                            overall_score = 100.0
+                        elif is_urgent:
+                            decision_verdict = "CONSIDER"
+                            overall_score = 75.0
+                        else:
+                            decision_verdict = "GO"
+                            overall_score = 100.0
+
+                        alignment_feedback = user_feedback
+                        from src.engine.antigravity_study import antigravity_study_manager
+                        from src.engine.cps_extractor import CPSDeterministicExtractor
+                        from src.engine.opportunity_xyz import OpportunityXYZEngine, OpportunityXYZResult, AttentionDriver
+
+                        ag_rec = antigravity_study_manager.get_study(t.portal_id)
+                        ag_study_dict = ag_rec.model_dump() if ag_rec else None
+                        if ag_rec and decision_verdict not in ("CLÔTURÉ", "ANNULÉ"):
+                            overall_score = round(ag_rec.opportunity_score, 1)
+                            decision_verdict = ag_rec.verdict
+                            xyz_eval = OpportunityXYZResult(
+                                opportunity_score=ag_rec.opportunity_score,
+                                technical_fit_x=ag_rec.technical_fit_x or overall_score,
+                                commercial_value_y=ag_rec.commercial_value_y or 55.0,
+                                win_probability_z=ag_rec.win_probability_z or 70.0,
+                                priority_tier=ag_rec.priority_tier,
+                                attention_drivers=[
+                                    AttentionDriver(axis="X", impact="ANTIGRAVITY", label="Analyse Experte", detail=r)
+                                    for r in ag_rec.why_reasons[:5]
+                                ],
+                                cps_findings=CPSDeterministicExtractor.extract(tender_dict),
+                                source="antigravity",
+                            ).model_dump()
+                        else:
+                            xyz_eval = OpportunityXYZEngine.evaluate(
+                                tender_data=tender_dict,
+                                technical_fit_x=ai_diag.matching_rate if ai_diag else overall_score,
+                                hardware_dependency=ai_diag.hardware_dependency if ai_diag else "NONE",
+                                primary_domain=ai_diag.primary_domain if ai_diag else "",
+                                cps_findings=CPSDeterministicExtractor.extract(tender_dict),
+                            ).model_dump()
+                    else:
+                        cascade_res = await scoring_engine.evaluate_tender(tender_dict, profile)
+
+                        decision_verdict = cascade_res.decision_recommendation
+                        if t.status in ("annule", "annulé", "cancelled") or is_cancellation_notice(t.title, t.reference):
+                            decision_verdict = "ANNULÉ"
+                            overall_score = 0.0
+                        else:
+                            overall_score = cascade_res.overall_score
+                        alignment_feedback = cascade_res.alignment_feedback
+                        xyz_eval = cascade_res.xyz_evaluation
+                        ag_study_dict = cascade_res.antigravity_study
+
+                    t_source = getattr(t, "source_type", "bdc") or "bdc"
+                    ao_info = ao_details_map.get(t.portal_id)
+                    p_url = (
+                        ao_info["portal_detail_url"]
+                        if (t_source == "ao" and ao_info and ao_info.get("portal_detail_url"))
+                        else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
+                    )
+                    scored_items.append(
+                        TenderFeedItem(
+                            portal_id=t.portal_id,
+                            source_type=t_source,
+                            reference=t.reference,
+                            title=t.title,
+                            buyer_name=t.buyer.official_name if t.buyer else "Acheteur Inconnu",
+                            execution_location=t.execution_location or "Maroc (National)",
+                            main_category=t.main_category,
+                            published_at=t.published_at.strftime("%d/%m/%Y %H:%M"),
+                            deadline_at=t.deadline_at.strftime("%d/%m/%Y %H:%M"),
+                            status=t.status,
+                            match_score=overall_score,
+                            decision_verdict=decision_verdict,
+                            line_item_count=len(t.line_items),
+                            portal_url=p_url,
+                            alignment_feedback=alignment_feedback,
+                            ai_matching=ai_diag,
+                            xyz_evaluation=xyz_eval,
+                            antigravity_study=ag_study_dict,
+                            ao_detail=ao_info,
                         )
                     )
 
-            neg_kws = getattr(profile.negative_constraints, "keywords", [])
-            if neg_kws:
-                for nkw in neg_kws[:15]:
-                    if len(nkw) >= 4:
-                        stmt = stmt.where(~Tender.title.ilike(f"%{nkw}%"))
+                if new_ai_computed:
+                    ai_matching_agent._persist_ledger()
 
-        if has_search or not use_cache:
-            if region and region != "all":
-                region_list = [r.strip() for r in region.split(",") if r.strip() and r.strip().lower() != "all"]
-                if region_list:
-                    stmt = stmt.where(or_(*[Tender.execution_location.ilike(f"%{r}%") for r in region_list]))
-
-            if category and category != "all":
-                cat_clean = category.lower().strip()
-                if cat_clean in ("both", "materiel_services", "fournitures_services", "materiel_service", "all_tech"):
-                    stmt = stmt.where(Tender.main_category.in_(["Fournitures", "Services"]))
-                elif "," in category:
-                    cats = [c.strip() for c in category.split(",") if c.strip()]
-                    stmt = stmt.where(or_(*[Tender.main_category.ilike(f"%{c}%") for c in cats]))
-                elif cat_clean in ("fournitures", "materiel", "matériel"):
-                    stmt = stmt.where(or_(Tender.main_category.ilike("%Fourniture%"), Tender.main_category.ilike("%materiel%")))
-                elif cat_clean in ("services", "service"):
-                    stmt = stmt.where(Tender.main_category.ilike("%Service%"))
-                elif cat_clean in ("travaux", "travail"):
-                    stmt = stmt.where(Tender.main_category.ilike("%Travaux%"))
-                else:
-                    stmt = stmt.where(Tender.main_category.ilike(f"%{category}%"))
-
-        now = datetime.now(timezone.utc)
-        is_open_only = (status_filter == "open" or exclude_closed)
-
-        if has_search or not use_cache:
-            if is_open_only:
-                stmt = stmt.where(
-                    Tender.deadline_at > now,
-                    Tender.status != "annule",
-                    Tender.status != "cancelled",
-                    ~Tender.title.ilike("%annulation%"),
-                    ~Tender.title.ilike("%annule et remplace%"),
-                    ~Tender.reference.ilike("DA%")
-                )
-            elif status_filter == "closed":
-                stmt = stmt.where(Tender.deadline_at <= now)
-            elif status_filter == "cancelled":
-                stmt = stmt.where(
-                    or_(
-                        Tender.status.in_(["annule", "cancelled"]),
-                        Tender.title.ilike("%annulation%"),
-                        Tender.title.ilike("%annule et remplace%"),
-                        Tender.reference.ilike("DA%")
+                if use_cache and not has_search:
+                    _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), list(scored_items))
+                    _save_disk_feed_cache(profile_name, source_type, scored_items)
+                    scored_items = _filter_scored_pool(
+                        scored_items,
+                        region=region,
+                        category=category,
+                        urgency=urgency,
+                        status_filter=status_filter,
+                        exclude_closed=exclude_closed,
                     )
-                )
-
-            if urgency and urgency.strip() and urgency.strip().lower() != "all":
-                raw_keys = [k.strip() for k in urgency.split(",") if k.strip()]
-                valid_intervals = [URGENCY_RANGE_MAP[k] for k in raw_keys if k in URGENCY_RANGE_MAP]
-
-                if valid_intervals:
-                    interval_conditions = []
-                    for min_days, max_days in valid_intervals:
-                        min_boundary = now + timedelta(days=min_days) if min_days > 0 else now
-                        if max_days is not None:
-                            max_boundary = now + timedelta(days=max_days)
-                            interval_conditions.append(
-                                and_(Tender.deadline_at > min_boundary, Tender.deadline_at <= max_boundary)
-                            )
-                        else:
-                            interval_conditions.append(Tender.deadline_at > min_boundary)
-
-                    if interval_conditions:
-                        stmt = stmt.where(or_(*interval_conditions))
-
-        pool_limit = 5000
-        stmt = stmt.order_by(Tender.deadline_at.asc()).limit(pool_limit)
-
-        res = await session.execute(stmt)
-        tenders = res.scalars().all()
-
-        ao_ids = [t.portal_id for t in tenders if getattr(t, "source_type", "bdc") == "ao"]
-        ao_details_map: Dict[int, Dict[str, Any]] = {}
-        if ao_ids:
-            from src.ingestion.ao.dce_inbox import load_ao_extra_cache
-
-            ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))
-            for aod in ao_res.scalars().all():
-                extra = load_ao_extra_cache(int(aod.tender_id))
-                ao_details_map[int(aod.tender_id)] = {
-                    "ref_consultation": aod.ref_consultation,
-                    "org_acronyme": aod.org_acronyme,
-                    "procedure_type": aod.procedure_type,
-                    "attribution_mode": aod.attribution_mode,
-                    "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
-                    "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
-                    "lots": aod.lots or [],
-                    "visite_obligatoire": bool(aod.visite_obligatoire),
-                    "visite_date": aod.visite_date,
-                    "references_requises": aod.references_requises or [],
-                    "dce_url": aod.dce_url,
-                    "portal_detail_url": aod.portal_detail_url,
-                    **extra,
-                }
-
-        # Preload alignment feedback for all sectors or specific profile
-        if is_all_sectors:
-            aligned_ids = set()
-            misaligned_ids = set()
-            all_profs = [p.profile_id for p in load_all_profiles()] + ["all"]
-            for p_id in all_profs:
-                aligned_ids.update(feedback_manager.get_aligned_portal_ids(p_id))
-                misaligned_ids.update(feedback_manager.get_misaligned_portal_ids(p_id))
-        else:
-            aligned_ids = set(feedback_manager.get_aligned_portal_ids(profile_name))
-            misaligned_ids = set(feedback_manager.get_misaligned_portal_ids(profile_name))
-
-        # Score all candidates against profile
-        scored_items = []
-        new_ai_computed = False
-        for t in tenders:
-            tender_dict = {
-                "portal_id": t.portal_id,
-                "reference": t.reference,
-                "title": t.title,
-                "buyer_name": t.buyer.official_name if t.buyer else "Inconnu",
-                "execution_location": t.execution_location,
-                "main_category": t.main_category,
-                "prestation_type": t.prestation_type,
-                "published_at": t.published_at.isoformat() if t.published_at else "",
-                "deadline_at": t.deadline_at.isoformat() if t.deadline_at else "",
-                "status": t.status,
-                "line_items": [
-                    {
-                        "item_order": item.item_order,
-                        "designation": item.designation,
-                        "technical_specs": item.technical_specs,
-                        "unit": item.unit,
-                        "quantity": float(item.quantity) if item.quantity is not None else 1.0,
-                        "tva_rate": float(item.tva_rate or 20.0),
-                        "warranty_required": item.warranty_required
-                    }
-                    for item in t.line_items
-                ],
-                "source_type": getattr(t, "source_type", "bdc") or "bdc",
-                "ao_detail": ao_details_map.get(t.portal_id),
-            }
-
-            # Deep AI diagnosis against Programming, Web, Data & AI profile (defer disk write until loop ends)
-            ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id)
-            if ai_diag is None:
-                ai_diag = ai_matching_agent.diagnose_tender_dict(tender_dict, persist=False)
-                new_ai_computed = True
-
-            if is_all_sectors:
-                hours_left = (t.deadline_at - now).total_seconds() / 3600.0 if t.deadline_at else 999.0
-                is_urgent = 0 < hours_left < 24.0
-
-                user_feedback = None
-                if t.portal_id in aligned_ids:
-                    user_feedback = "aligned"
-                elif t.portal_id in misaligned_ids:
-                    user_feedback = "misaligned"
-
-                if t.status in ("annule", "annulé", "cancelled") or is_cancellation_notice(t.title, t.reference):
-                    decision_verdict = "ANNULÉ"
-                    overall_score = 0.0
-                elif hours_left <= 0:
-                    decision_verdict = "CLÔTURÉ"
-                    overall_score = 0.0
-                elif user_feedback == "misaligned":
-                    decision_verdict = "NO-GO"
-                    overall_score = 20.0
-                elif user_feedback == "aligned":
-                    decision_verdict = "GO"
-                    overall_score = 100.0
-                elif is_urgent:
-                    decision_verdict = "CONSIDER"
-                    overall_score = 75.0
                 else:
-                    decision_verdict = "GO"
-                    overall_score = 100.0
+                    # Eliminate closed/expired or cancelled offers if requested
+                    if is_open_only:
+                        scored_items = [
+                            item for item in scored_items
+                            if item.decision_verdict not in ("CLÔTURÉ", "ANNULÉ")
+                            and not is_cancellation_notice(item.title, item.reference)
+                        ]
+                    elif status_filter == "closed":
+                        scored_items = [
+                            item for item in scored_items
+                            if item.decision_verdict == "CLÔTURÉ"
+                        ]
+                    elif status_filter == "cancelled":
+                        scored_items = [
+                            item for item in scored_items
+                            if item.decision_verdict == "ANNULÉ" or is_cancellation_notice(item.title, item.reference)
+                        ]
 
-                alignment_feedback = user_feedback
-                from src.engine.antigravity_study import antigravity_study_manager
-                from src.engine.cps_extractor import CPSDeterministicExtractor
-                from src.engine.opportunity_xyz import OpportunityXYZEngine, OpportunityXYZResult, AttentionDriver
-
-                ag_rec = antigravity_study_manager.get_study(t.portal_id)
-                ag_study_dict = ag_rec.model_dump() if ag_rec else None
-                if ag_rec and decision_verdict not in ("CLÔTURÉ", "ANNULÉ"):
-                    overall_score = round(ag_rec.opportunity_score, 1)
-                    decision_verdict = ag_rec.verdict
-                    xyz_eval = OpportunityXYZResult(
-                        opportunity_score=ag_rec.opportunity_score,
-                        technical_fit_x=ag_rec.technical_fit_x or overall_score,
-                        commercial_value_y=ag_rec.commercial_value_y or 55.0,
-                        win_probability_z=ag_rec.win_probability_z or 70.0,
-                        priority_tier=ag_rec.priority_tier,
-                        attention_drivers=[
-                            AttentionDriver(axis="X", impact="ANTIGRAVITY", label="Analyse Experte", detail=r)
-                            for r in ag_rec.why_reasons[:5]
-                        ],
-                        cps_findings=CPSDeterministicExtractor.extract(tender_dict),
-                        source="antigravity",
-                    ).model_dump()
-                else:
-                    xyz_eval = OpportunityXYZEngine.evaluate(
-                        tender_data=tender_dict,
-                        technical_fit_x=ai_diag.matching_rate if ai_diag else overall_score,
-                        hardware_dependency=ai_diag.hardware_dependency if ai_diag else "NONE",
-                        primary_domain=ai_diag.primary_domain if ai_diag else "",
-                        cps_findings=CPSDeterministicExtractor.extract(tender_dict),
-                    ).model_dump()
-            else:
-                cascade_res = await scoring_engine.evaluate_tender(tender_dict, profile)
-
-                decision_verdict = cascade_res.decision_recommendation
-                if t.status in ("annule", "annulé", "cancelled") or is_cancellation_notice(t.title, t.reference):
-                    decision_verdict = "ANNULÉ"
-                    overall_score = 0.0
-                else:
-                    overall_score = cascade_res.overall_score
-                alignment_feedback = cascade_res.alignment_feedback
-                xyz_eval = cascade_res.xyz_evaluation
-                ag_study_dict = cascade_res.antigravity_study
-
-            t_source = getattr(t, "source_type", "bdc") or "bdc"
-            ao_info = ao_details_map.get(t.portal_id)
-            p_url = (
-                ao_info["portal_detail_url"]
-                if (t_source == "ao" and ao_info and ao_info.get("portal_detail_url"))
-                else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
-            )
-            scored_items.append(
-                TenderFeedItem(
-                    portal_id=t.portal_id,
-                    source_type=t_source,
-                    reference=t.reference,
-                    title=t.title,
-                    buyer_name=t.buyer.official_name if t.buyer else "Acheteur Inconnu",
-                    execution_location=t.execution_location or "Maroc (National)",
-                    main_category=t.main_category,
-                    published_at=t.published_at.strftime("%d/%m/%Y %H:%M"),
-                    deadline_at=t.deadline_at.strftime("%d/%m/%Y %H:%M"),
-                    status=t.status,
-                    match_score=overall_score,
-                    decision_verdict=decision_verdict,
-                    line_item_count=len(t.line_items),
-                    portal_url=p_url,
-                    alignment_feedback=alignment_feedback,
-                    ai_matching=ai_diag,
-                    xyz_evaluation=xyz_eval,
-                    antigravity_study=ag_study_dict,
-                    ao_detail=ao_info,
-                )
-            )
-
-        if new_ai_computed:
-            ai_matching_agent._persist_ledger()
-
-        if use_cache and not has_search:
-            _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), list(scored_items))
-            _save_disk_feed_cache(profile_name, source_type, scored_items)
-            scored_items = _filter_scored_pool(
-                scored_items,
-                region=region,
-                category=category,
-                urgency=urgency,
-                status_filter=status_filter,
-                exclude_closed=exclude_closed,
-            )
-        else:
-            # Eliminate closed/expired or cancelled offers if requested
-            if is_open_only:
-                scored_items = [
-                    item for item in scored_items
-                    if item.decision_verdict not in ("CLÔTURÉ", "ANNULÉ")
-                    and not is_cancellation_notice(item.title, item.reference)
-                ]
-            elif status_filter == "closed":
-                scored_items = [
-                    item for item in scored_items
-                    if item.decision_verdict == "CLÔTURÉ"
-                ]
-            elif status_filter == "cancelled":
-                scored_items = [
-                    item for item in scored_items
-                    if item.decision_verdict == "ANNULÉ" or is_cancellation_notice(item.title, item.reference)
-                ]
-
-            if use_cache:
-                _FEED_SCORED_CACHE[cache_key] = (_time.monotonic(), list(scored_items))
+                    if use_cache:
+                        _FEED_SCORED_CACHE[cache_key] = (_time.monotonic(), list(scored_items))
+        finally:
+            if lock is not None:
+                lock.release()
 
     # Compute comprehensive sector statistics across all scored candidate items
     total_candidates = len(scored_items)
