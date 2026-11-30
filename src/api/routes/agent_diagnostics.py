@@ -305,8 +305,8 @@ async def save_antigravity_study(
     )
     saved = antigravity_study_manager.save_study(record)
     invalidate_tender_cache(portal_id)
-    from src.api.routes.feed import _FEED_SCORED_CACHE
-    _FEED_SCORED_CACHE.clear()
+    from src.api.routes.feed import invalidate_feed_cache
+    invalidate_feed_cache()
     return {"success": True, "study": saved.model_dump()}
 
 
@@ -319,6 +319,6 @@ async def batch_update_antigravity_studies(
     count = antigravity_study_manager.save_batch(payload.studies)
     for rec in payload.studies:
         invalidate_tender_cache(rec.portal_id)
-    from src.api.routes.feed import _FEED_SCORED_CACHE
-    _FEED_SCORED_CACHE.clear()
+    from src.api.routes.feed import invalidate_feed_cache
+    invalidate_feed_cache()
     return {"success": True, "updated_count": count}

@@ -1,6 +1,8 @@
 import uuid
 import io
 import csv
+import json
+import re
 import zipfile
 import mimetypes
 from urllib.parse import quote
@@ -155,10 +157,11 @@ async def update_profile_configuration(
             payload["profile_name"] = profile_id.replace("_", " ").title()
 
         saved = save_profile(payload, profile_id)
-        # Invalidate evaluation caches
+        # Invalidate evaluation caches & 24h scored feed cache for this profile
         _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
         if isinstance(_STAGE23_CACHE, dict):
             _STAGE23_CACHE.clear()
+        invalidate_feed_cache(profile_id)
 
         return {
             "success": True,
@@ -331,13 +334,160 @@ import time as _time
 
 urgency_range_map = URGENCY_RANGE_MAP
 
-# Fast 30-second TTL cache for scored feed pools (key -> (timestamp, scored_items))
+# 24-hour TTL cache for pre-computed scored feed pools (key -> (timestamp, scored_items))
+# Invalidated automatically on: daily expiry (24h), ingestion completion, or profile/tuner/alignment updates.
 _FEED_SCORED_CACHE: Dict[tuple, Tuple[float, List[Any]]] = {}
-FEED_CACHE_TTL_SECONDS = 120.0
+FEED_CACHE_TTL_SECONDS = 86400.0
+FEED_DISK_CACHE_DIR = Path("data/feed_score_cache")
 
 
-def invalidate_feed_cache():
-    _FEED_SCORED_CACHE.clear()
+def _safe_cache_filename(profile_name: str, source_type: str) -> Path:
+    safe_prof = re.sub(r"[^a-zA-Z0-9_-]", "_", profile_name or "default")
+    safe_src = re.sub(r"[^a-zA-Z0-9_-]", "_", source_type or "bdc")
+    return FEED_DISK_CACHE_DIR / f"{safe_prof}__{safe_src}.json"
+
+
+def _load_disk_feed_cache(profile_name: str, source_type: str) -> Optional[List[TenderFeedItem]]:
+    path = _safe_cache_filename(profile_name, source_type)
+    if not path.exists():
+        return None
+    try:
+        age = _time.time() - path.stat().st_mtime
+        if age > FEED_CACHE_TTL_SECONDS:
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            return None
+        return [TenderFeedItem.model_validate(item) for item in raw]
+    except Exception as e:
+        logger.debug(f"Disk feed cache read skipped ({path.name}): {e}")
+        return None
+
+
+def _save_disk_feed_cache(profile_name: str, source_type: str, items: List[TenderFeedItem]) -> None:
+    try:
+        FEED_DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path = _safe_cache_filename(profile_name, source_type)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps([item.model_dump(mode="json") for item in items], ensure_ascii=False),
+            encoding="utf-8",
+        )
+        tmp.replace(path)
+    except Exception as e:
+        logger.debug(f"Disk feed cache write skipped: {e}")
+
+
+def invalidate_feed_cache(profile_name: Optional[str] = None):
+    if profile_name is None:
+        _FEED_SCORED_CACHE.clear()
+        if FEED_DISK_CACHE_DIR.exists():
+            for p in FEED_DISK_CACHE_DIR.glob("*.json"):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+    else:
+        keys_to_drop = [k for k in _FEED_SCORED_CACHE if len(k) > 1 and k[0] == profile_name or (len(k) > 2 and k[0] == "search" and k[1] == profile_name)]
+        for k in keys_to_drop:
+            _FEED_SCORED_CACHE.pop(k, None)
+        if FEED_DISK_CACHE_DIR.exists():
+            safe_prof = re.sub(r"[^a-zA-Z0-9_-]", "_", profile_name)
+            for p in FEED_DISK_CACHE_DIR.glob(f"{safe_prof}__*.json"):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+
+
+def _parse_display_deadline(dl_str: str) -> Optional[datetime]:
+    if not dl_str:
+        return None
+    try:
+        return datetime.strptime(dl_str, "%d/%m/%Y %H:%M").replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _filter_scored_pool(
+    pool: List[TenderFeedItem],
+    region: Optional[str],
+    category: Optional[str],
+    urgency: Optional[str],
+    status_filter: Optional[str],
+    exclude_closed: bool,
+) -> List[TenderFeedItem]:
+    """Applies region, category, urgency, and status filters in-memory (<2ms) on a pre-scored pool."""
+    now = datetime.now(timezone.utc)
+    is_open_only = (status_filter == "open" or exclude_closed)
+
+    region_terms: List[str] = []
+    if region and region != "all":
+        region_terms = [r.strip().lower() for r in region.split(",") if r.strip() and r.strip().lower() != "all"]
+
+    cat_clean = (category or "all").lower().strip()
+    cat_terms: List[str] = []
+    if cat_clean != "all":
+        if cat_clean in ("both", "materiel_services", "fournitures_services", "materiel_service", "all_tech"):
+            cat_terms = ["fournitures", "services"]
+        elif "," in (category or ""):
+            cat_terms = [c.strip().lower() for c in category.split(",") if c.strip()]
+        elif cat_clean in ("fournitures", "materiel", "matériel"):
+            cat_terms = ["fourniture", "materiel"]
+        elif cat_clean in ("services", "service"):
+            cat_terms = ["service"]
+        elif cat_clean in ("travaux", "travail"):
+            cat_terms = ["travaux"]
+        else:
+            cat_terms = [cat_clean]
+
+    valid_intervals = []
+    if urgency and urgency.strip() and urgency.strip().lower() != "all":
+        raw_keys = [k.strip() for k in urgency.split(",") if k.strip()]
+        valid_intervals = [URGENCY_RANGE_MAP[k] for k in raw_keys if k in URGENCY_RANGE_MAP]
+
+    out: List[TenderFeedItem] = []
+    for item in pool:
+        dl = _parse_display_deadline(item.deadline_at)
+        is_cancelled = item.decision_verdict == "ANNULÉ" or item.status in ("annule", "cancelled") or is_cancellation_notice(item.title, item.reference)
+        is_closed = item.decision_verdict == "CLÔTURÉ" or (dl is not None and dl <= now)
+
+        if is_open_only and (is_closed or is_cancelled):
+            continue
+        if status_filter == "closed" and not is_closed:
+            continue
+        if status_filter == "cancelled" and not is_cancelled:
+            continue
+
+        if region_terms:
+            loc = (item.execution_location or "").lower()
+            if not any(rt in loc for rt in region_terms):
+                continue
+
+        if cat_terms:
+            mcat = (item.main_category or "").lower()
+            if not any(ct in mcat for ct in cat_terms):
+                continue
+
+        if valid_intervals:
+            if dl is None:
+                continue
+            matched_urg = False
+            for min_days, max_days in valid_intervals:
+                min_b = now + timedelta(days=min_days) if min_days > 0 else now
+                if max_days is not None:
+                    max_b = now + timedelta(days=max_days)
+                    if min_b < dl <= max_b:
+                        matched_urg = True
+                        break
+                elif dl > min_b:
+                    matched_urg = True
+                    break
+            if not matched_urg:
+                continue
+
+        out.append(item)
+    return out
 
 
 _FRENCH_ACCENT_EQUIV = {
@@ -423,22 +573,43 @@ async def get_tender_feed(
     effective_min_score = min_score if (search and search.strip()) else (max(min_score, 75.0) if effective_role == "viewer" else min_score)
 
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    search_clean = (search or "").strip().lower()
+    has_search = bool(search_clean)
+
+    base_key = (profile_name, source_type)
     cache_key = (
-        profile_name,
-        source_type,
-        (search or "").strip().lower(),
-        region or "all",
-        category or "all",
-        urgency or "all",
-        status_filter or "all",
-        bool(exclude_closed),
+        ("search", profile_name, source_type, search_clean, region or "all", category or "all", urgency or "all", status_filter or "all", bool(exclude_closed))
+        if has_search
+        else base_key
     )
 
     scored_items: Optional[List[TenderFeedItem]] = None
-    if use_cache and cache_key in _FEED_SCORED_CACHE:
-        ts, cached_list = _FEED_SCORED_CACHE[cache_key]
-        if (_time.monotonic() - ts) < FEED_CACHE_TTL_SECONDS:
-            scored_items = list(cached_list)
+    if use_cache:
+        if has_search:
+            if cache_key in _FEED_SCORED_CACHE:
+                ts, cached_list = _FEED_SCORED_CACHE[cache_key]
+                if (_time.monotonic() - ts) < FEED_CACHE_TTL_SECONDS:
+                    scored_items = list(cached_list)
+        else:
+            base_pool: Optional[List[TenderFeedItem]] = None
+            if base_key in _FEED_SCORED_CACHE:
+                ts, cached_list = _FEED_SCORED_CACHE[base_key]
+                if (_time.monotonic() - ts) < FEED_CACHE_TTL_SECONDS:
+                    base_pool = cached_list
+            if base_pool is None:
+                disk_pool = _load_disk_feed_cache(profile_name, source_type)
+                if disk_pool is not None:
+                    _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), disk_pool)
+                    base_pool = disk_pool
+            if base_pool is not None:
+                scored_items = _filter_scored_pool(
+                    base_pool,
+                    region=region,
+                    category=category,
+                    urgency=urgency,
+                    status_filter=status_filter,
+                    exclude_closed=exclude_closed,
+                )
 
     if scored_items is None:
         # Build candidate selection query
@@ -524,69 +695,71 @@ async def get_tender_feed(
                     if len(nkw) >= 4:
                         stmt = stmt.where(~Tender.title.ilike(f"%{nkw}%"))
 
-        if region and region != "all":
-            region_list = [r.strip() for r in region.split(",") if r.strip() and r.strip().lower() != "all"]
-            if region_list:
-                stmt = stmt.where(or_(*[Tender.execution_location.ilike(f"%{r}%") for r in region_list]))
+        if has_search or not use_cache:
+            if region and region != "all":
+                region_list = [r.strip() for r in region.split(",") if r.strip() and r.strip().lower() != "all"]
+                if region_list:
+                    stmt = stmt.where(or_(*[Tender.execution_location.ilike(f"%{r}%") for r in region_list]))
 
-        if category and category != "all":
-            cat_clean = category.lower().strip()
-            if cat_clean in ("both", "materiel_services", "fournitures_services", "materiel_service", "all_tech"):
-                stmt = stmt.where(Tender.main_category.in_(["Fournitures", "Services"]))
-            elif "," in category:
-                cats = [c.strip() for c in category.split(",") if c.strip()]
-                stmt = stmt.where(or_(*[Tender.main_category.ilike(f"%{c}%") for c in cats]))
-            elif cat_clean in ("fournitures", "materiel", "matériel"):
-                stmt = stmt.where(or_(Tender.main_category.ilike("%Fourniture%"), Tender.main_category.ilike("%materiel%")))
-            elif cat_clean in ("services", "service"):
-                stmt = stmt.where(Tender.main_category.ilike("%Service%"))
-            elif cat_clean in ("travaux", "travail"):
-                stmt = stmt.where(Tender.main_category.ilike("%Travaux%"))
-            else:
-                stmt = stmt.where(Tender.main_category.ilike(f"%{category}%"))
+            if category and category != "all":
+                cat_clean = category.lower().strip()
+                if cat_clean in ("both", "materiel_services", "fournitures_services", "materiel_service", "all_tech"):
+                    stmt = stmt.where(Tender.main_category.in_(["Fournitures", "Services"]))
+                elif "," in category:
+                    cats = [c.strip() for c in category.split(",") if c.strip()]
+                    stmt = stmt.where(or_(*[Tender.main_category.ilike(f"%{c}%") for c in cats]))
+                elif cat_clean in ("fournitures", "materiel", "matériel"):
+                    stmt = stmt.where(or_(Tender.main_category.ilike("%Fourniture%"), Tender.main_category.ilike("%materiel%")))
+                elif cat_clean in ("services", "service"):
+                    stmt = stmt.where(Tender.main_category.ilike("%Service%"))
+                elif cat_clean in ("travaux", "travail"):
+                    stmt = stmt.where(Tender.main_category.ilike("%Travaux%"))
+                else:
+                    stmt = stmt.where(Tender.main_category.ilike(f"%{category}%"))
 
         now = datetime.now(timezone.utc)
         is_open_only = (status_filter == "open" or exclude_closed)
 
-        if is_open_only:
-            stmt = stmt.where(
-                Tender.deadline_at > now,
-                Tender.status != "annule",
-                Tender.status != "cancelled",
-                ~Tender.title.ilike("%annulation%"),
-                ~Tender.title.ilike("%annule et remplace%"),
-                ~Tender.reference.ilike("DA%")
-            )
-        elif status_filter == "closed":
-            stmt = stmt.where(Tender.deadline_at <= now)
-        elif status_filter == "cancelled":
-            stmt = stmt.where(
-                or_(
-                    Tender.status.in_(["annule", "cancelled"]),
-                    Tender.title.ilike("%annulation%"),
-                    Tender.title.ilike("%annule et remplace%"),
-                    Tender.reference.ilike("DA%")
+        if has_search or not use_cache:
+            if is_open_only:
+                stmt = stmt.where(
+                    Tender.deadline_at > now,
+                    Tender.status != "annule",
+                    Tender.status != "cancelled",
+                    ~Tender.title.ilike("%annulation%"),
+                    ~Tender.title.ilike("%annule et remplace%"),
+                    ~Tender.reference.ilike("DA%")
                 )
-            )
+            elif status_filter == "closed":
+                stmt = stmt.where(Tender.deadline_at <= now)
+            elif status_filter == "cancelled":
+                stmt = stmt.where(
+                    or_(
+                        Tender.status.in_(["annule", "cancelled"]),
+                        Tender.title.ilike("%annulation%"),
+                        Tender.title.ilike("%annule et remplace%"),
+                        Tender.reference.ilike("DA%")
+                    )
+                )
 
-        if urgency and urgency.strip() and urgency.strip().lower() != "all":
-            raw_keys = [k.strip() for k in urgency.split(",") if k.strip()]
-            valid_intervals = [URGENCY_RANGE_MAP[k] for k in raw_keys if k in URGENCY_RANGE_MAP]
+            if urgency and urgency.strip() and urgency.strip().lower() != "all":
+                raw_keys = [k.strip() for k in urgency.split(",") if k.strip()]
+                valid_intervals = [URGENCY_RANGE_MAP[k] for k in raw_keys if k in URGENCY_RANGE_MAP]
 
-            if valid_intervals:
-                interval_conditions = []
-                for min_days, max_days in valid_intervals:
-                    min_boundary = now + timedelta(days=min_days) if min_days > 0 else now
-                    if max_days is not None:
-                        max_boundary = now + timedelta(days=max_days)
-                        interval_conditions.append(
-                            and_(Tender.deadline_at > min_boundary, Tender.deadline_at <= max_boundary)
-                        )
-                    else:
-                        interval_conditions.append(Tender.deadline_at > min_boundary)
+                if valid_intervals:
+                    interval_conditions = []
+                    for min_days, max_days in valid_intervals:
+                        min_boundary = now + timedelta(days=min_days) if min_days > 0 else now
+                        if max_days is not None:
+                            max_boundary = now + timedelta(days=max_days)
+                            interval_conditions.append(
+                                and_(Tender.deadline_at > min_boundary, Tender.deadline_at <= max_boundary)
+                            )
+                        else:
+                            interval_conditions.append(Tender.deadline_at > min_boundary)
 
-                if interval_conditions:
-                    stmt = stmt.where(or_(*interval_conditions))
+                    if interval_conditions:
+                        stmt = stmt.where(or_(*interval_conditions))
 
         pool_limit = 5000
         stmt = stmt.order_by(Tender.deadline_at.asc()).limit(pool_limit)
@@ -774,26 +947,38 @@ async def get_tender_feed(
         if new_ai_computed:
             ai_matching_agent._persist_ledger()
 
-        # Eliminate closed/expired or cancelled offers if requested
-        if is_open_only:
-            scored_items = [
-                item for item in scored_items
-                if item.decision_verdict not in ("CLÔTURÉ", "ANNULÉ")
-                and not is_cancellation_notice(item.title, item.reference)
-            ]
-        elif status_filter == "closed":
-            scored_items = [
-                item for item in scored_items
-                if item.decision_verdict == "CLÔTURÉ"
-            ]
-        elif status_filter == "cancelled":
-            scored_items = [
-                item for item in scored_items
-                if item.decision_verdict == "ANNULÉ" or is_cancellation_notice(item.title, item.reference)
-            ]
+        if use_cache and not has_search:
+            _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), list(scored_items))
+            _save_disk_feed_cache(profile_name, source_type, scored_items)
+            scored_items = _filter_scored_pool(
+                scored_items,
+                region=region,
+                category=category,
+                urgency=urgency,
+                status_filter=status_filter,
+                exclude_closed=exclude_closed,
+            )
+        else:
+            # Eliminate closed/expired or cancelled offers if requested
+            if is_open_only:
+                scored_items = [
+                    item for item in scored_items
+                    if item.decision_verdict not in ("CLÔTURÉ", "ANNULÉ")
+                    and not is_cancellation_notice(item.title, item.reference)
+                ]
+            elif status_filter == "closed":
+                scored_items = [
+                    item for item in scored_items
+                    if item.decision_verdict == "CLÔTURÉ"
+                ]
+            elif status_filter == "cancelled":
+                scored_items = [
+                    item for item in scored_items
+                    if item.decision_verdict == "ANNULÉ" or is_cancellation_notice(item.title, item.reference)
+                ]
 
-        if use_cache:
-            _FEED_SCORED_CACHE[cache_key] = (_time.monotonic(), list(scored_items))
+            if use_cache:
+                _FEED_SCORED_CACHE[cache_key] = (_time.monotonic(), list(scored_items))
 
     # Compute comprehensive sector statistics across all scored candidate items
     total_candidates = len(scored_items)
@@ -1928,6 +2113,7 @@ async def submit_alignment_feedback(
 
     # Invalidate scoring cache so the new score recalculates with the feedback
     invalidate_tender_cache(req.portal_id, req.profile_name)
+    invalidate_feed_cache(req.profile_name)
 
     is_all_sectors = bool(req.profile_name and req.profile_name.lower().strip() in ("all", "tous", "all_sectors", "*"))
     if is_all_sectors:
@@ -1989,6 +2175,7 @@ async def delete_alignment_feedback(
     """Resets human feedback for a tender back to neutral AI evaluation"""
     success = feedback_manager.delete_feedback(portal_id, profile_name)
     invalidate_tender_cache(portal_id, profile_name)
+    invalidate_feed_cache(profile_name)
     return {"success": success, "portal_id": portal_id, "profile_name": profile_name}
 
 @router.get("/feed/feedback/stats")

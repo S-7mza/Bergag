@@ -163,12 +163,15 @@ async def confirm_tuner_rule(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Confirms a specific exclusion rule or disambiguation reason after a rejection."""
-    return active_tuner.confirm_rejection_rule(
+    res = active_tuner.confirm_rejection_rule(
         profile_id=req.profile_id,
         rule_type=req.rule_type,
         rule_value=req.rule_value,
         portal_id=req.portal_id,
     )
+    from src.api.routes.feed import invalidate_feed_cache
+    invalidate_feed_cache(req.profile_id)
+    return res
 
 
 @router.post("/undo")
@@ -199,7 +202,10 @@ async def save_tuner_logic(
     and clears scoring caches so the main feed reflects the refined logic immediately.
     """
     try:
-        return active_tuner.save_logic_to_profile(req.profile_id)
+        res = active_tuner.save_logic_to_profile(req.profile_id)
+        from src.api.routes.feed import invalidate_feed_cache
+        invalidate_feed_cache(req.profile_id)
+        return res
     except Exception as e:
         logger.error(f"[TunerRoute] Failed to save logic: {e}")
         raise HTTPException(status_code=500, detail=f"Erreur lors de la sauvegarde : {e}")
