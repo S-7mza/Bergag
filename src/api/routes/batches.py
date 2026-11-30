@@ -328,11 +328,37 @@ async def trigger_daily_digest_now(
 ao_router = APIRouter(prefix="/api/admin/ao", tags=["Admin Appels d'Offres"])
 
 
+_AO_STATUS_CACHE: Optional[tuple] = None
+_AO_STATUS_LOCK = None
+
+
 @ao_router.get("/status")
 async def get_ao_status(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Returns count, recent ingested AOs with decision scores, and isolated ingestion status."""
+    import asyncio
+    import time as _time
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+
+    global _AO_STATUS_CACHE, _AO_STATUS_LOCK
+    if _AO_STATUS_LOCK is None:
+        _AO_STATUS_LOCK = asyncio.Lock()
+
+    is_running = bool(getattr(ao_ingestion_manager, "state", None) and ao_ingestion_manager.state.get("is_running"))
+    ttl = 3.0 if is_running else 30.0
+    if _AO_STATUS_CACHE and (_time.monotonic() - _AO_STATUS_CACHE[0]) < ttl:
+        return _AO_STATUS_CACHE[1]
+
+    async with _AO_STATUS_LOCK:
+        if _AO_STATUS_CACHE and (_time.monotonic() - _AO_STATUS_CACHE[0]) < ttl:
+            return _AO_STATUS_CACHE[1]
+        result = await _compute_ao_status()
+        _AO_STATUS_CACHE = (_time.monotonic(), result)
+        return result
+
+
+async def _compute_ao_status():
     from datetime import datetime, timezone
     from sqlalchemy import func, select
     from sqlalchemy.orm import selectinload

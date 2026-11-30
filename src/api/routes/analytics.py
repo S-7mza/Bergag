@@ -1,5 +1,8 @@
+import asyncio
 import logging
-from typing import Optional, List, Dict, Any
+import os
+import time
+from typing import Optional, List, Dict, Any, Tuple
 from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.database.session import get_db_session
@@ -11,6 +14,10 @@ from src.scraper.client import PortalHttpClient
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/analytics", tags=["Market Intelligence Radar"])
 
+_MARKET_PULSE_CACHE: Optional[Tuple[float, Dict[str, Any]]] = None
+_MARKET_PULSE_LOCK = asyncio.Lock()
+_MARKET_PULSE_TTL_SECONDS = 60.0
+
 @router.get("/market-pulse")
 async def get_market_pulse(
     session: AsyncSession = Depends(get_db_session),
@@ -19,68 +26,80 @@ async def get_market_pulse(
     Lightweight live market telemetry for the top navigation bar:
     active BDCs, active AOs, urgent (<24h) tenders, historical awards, and last sync timestamp.
     """
-    from datetime import datetime, timedelta, timezone
-    from sqlalchemy import func, select
-    from src.models.raw import RawIngestionLog
-    from src.models.tender import Award, Tender
+    global _MARKET_PULSE_CACHE
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    if use_cache and _MARKET_PULSE_CACHE and (time.monotonic() - _MARKET_PULSE_CACHE[0]) < _MARKET_PULSE_TTL_SECONDS:
+        return _MARKET_PULSE_CACHE[1]
 
-    now = datetime.now(timezone.utc)
-    urgent_cutoff = now + timedelta(hours=24)
+    async with _MARKET_PULSE_LOCK:
+        if use_cache and _MARKET_PULSE_CACHE and (time.monotonic() - _MARKET_PULSE_CACHE[0]) < _MARKET_PULSE_TTL_SECONDS:
+            return _MARKET_PULSE_CACHE[1]
 
-    active_bdc = 0
-    active_ao = 0
-    closing_24h = 0
-    total_awards = 0
-    last_sync_display = None
+        from datetime import datetime, timedelta, timezone
+        from sqlalchemy import func, select
+        from src.models.raw import RawIngestionLog
+        from src.models.tender import Award, Tender
 
-    try:
-        active_bdc = (
-            await session.execute(
-                select(func.count(Tender.portal_id)).where(
-                    Tender.source_type == "bdc",
-                    Tender.status == "active",
-                    Tender.deadline_at > now,
+        now = datetime.now(timezone.utc)
+        urgent_cutoff = now + timedelta(hours=24)
+
+        active_bdc = 0
+        active_ao = 0
+        closing_24h = 0
+        total_awards = 0
+        last_sync_display = None
+
+        try:
+            active_bdc = (
+                await session.execute(
+                    select(func.count(Tender.portal_id)).where(
+                        Tender.source_type == "bdc",
+                        Tender.status == "active",
+                        Tender.deadline_at > now,
+                    )
                 )
-            )
-        ).scalar() or 0
+            ).scalar() or 0
 
-        active_ao = (
-            await session.execute(
-                select(func.count(Tender.portal_id)).where(
-                    Tender.source_type == "ao",
-                    Tender.status == "active",
-                    Tender.deadline_at > now,
+            active_ao = (
+                await session.execute(
+                    select(func.count(Tender.portal_id)).where(
+                        Tender.source_type == "ao",
+                        Tender.status == "active",
+                        Tender.deadline_at > now,
+                    )
                 )
-            )
-        ).scalar() or 0
+            ).scalar() or 0
 
-        closing_24h = (
-            await session.execute(
-                select(func.count(Tender.portal_id)).where(
-                    Tender.status == "active",
-                    Tender.deadline_at > now,
-                    Tender.deadline_at <= urgent_cutoff,
+            closing_24h = (
+                await session.execute(
+                    select(func.count(Tender.portal_id)).where(
+                        Tender.status == "active",
+                        Tender.deadline_at > now,
+                        Tender.deadline_at <= urgent_cutoff,
+                    )
                 )
-            )
-        ).scalar() or 0
+            ).scalar() or 0
 
-        total_awards = (await session.execute(select(func.count(Award.id)))).scalar() or 0
+            total_awards = (await session.execute(select(func.count(Award.id)))).scalar() or 0
 
-        latest_fetch = (
-            await session.execute(select(func.max(RawIngestionLog.fetched_at)))
-        ).scalar()
-        if latest_fetch:
-            last_sync_display = latest_fetch.strftime("%d/%m %H:%M")
-    except Exception as e:
-        logger.debug(f"Market pulse query fallback: {e}")
+            latest_fetch = (
+                await session.execute(select(func.max(RawIngestionLog.fetched_at)))
+            ).scalar()
+            if latest_fetch:
+                last_sync_display = latest_fetch.strftime("%d/%m %H:%M")
+        except Exception as e:
+            logger.debug(f"Market pulse query fallback: {e}")
 
-    return {
-        "active_bdc": int(active_bdc),
-        "active_ao": int(active_ao),
-        "closing_24h": int(closing_24h),
-        "total_awards": int(total_awards),
-        "last_sync_display": last_sync_display,
-    }
+        payload = {
+            "active_bdc": int(active_bdc),
+            "active_ao": int(active_ao),
+            "closing_24h": int(closing_24h),
+            "total_awards": int(total_awards),
+            "last_sync_display": last_sync_display,
+        }
+        if use_cache:
+            _MARKET_PULSE_CACHE = (time.monotonic(), payload)
+        return payload
 
 
 @router.get("/competitors")

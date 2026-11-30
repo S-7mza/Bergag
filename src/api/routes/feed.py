@@ -900,7 +900,9 @@ async def get_tender_feed(
                 # Score all candidates against profile
                 scored_items = []
                 new_ai_computed = False
-                for t in tenders:
+                for idx, t in enumerate(tenders):
+                    if idx % 50 == 49:
+                        await asyncio.sleep(0)
                     tender_dict = {
                         "portal_id": t.portal_id,
                         "reference": t.reference,

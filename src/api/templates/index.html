@@ -10248,10 +10248,10 @@
                         this.authModalOpen = false;
                     }
 
-                    // Start ticking clock for 48h BDC countdown
+                    // Refresh countdown clock every 30s (avoids 1s full-DOM Alpine re-evaluation)
                     setInterval(() => {
                         this.nowTimestamp = Date.now();
-                    }, 1000);
+                    }, 30000);
 
                     window.addEventListener('hashchange', () => {
                         if (this.isAuthenticated) this.checkUrlHash();
@@ -13424,8 +13424,11 @@
                     } catch (e) {}
                 },
 
-                async fetchIngestionDashboard() {
+                _dashboardInFlight: false,
 
+                async fetchIngestionDashboard() {
+                    if (this._dashboardInFlight) return;
+                    this._dashboardInFlight = true;
                     try {
 
                         const res = await fetch('/api/admin/ingestion/dashboard');
@@ -13452,6 +13455,10 @@
 
                         console.error('Error fetching ingestion dashboard:', e);
 
+                    } finally {
+
+                        this._dashboardInFlight = false;
+
                     }
 
                 },
@@ -13474,7 +13481,9 @@
 
                     this.heartbeatTimer = setInterval(async () => {
 
-                        if (this.activePollingTimer || this.currentUser?.role !== 'admin') return;
+                        if (document.hidden || this.activePollingTimer || this._dashboardInFlight || this.currentUser?.role !== 'admin') return;
+
+                        this._dashboardInFlight = true;
 
                         try {
 
@@ -13494,9 +13503,13 @@
 
                             }
 
-                        } catch (e) {}
+                        } catch (e) {} finally {
 
-                    }, 15000);
+                            this._dashboardInFlight = false;
+
+                        }
+
+                    }, 60000);
 
                 },
 

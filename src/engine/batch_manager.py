@@ -1523,6 +1523,31 @@ class IngestionBatchManager:
 
     async def get_dashboard_state(self) -> Dict[str, Any]:
         """
+        Computes full ingestion status with single-flight locking and a short TTL cache
+        so concurrent/polled UI calls never pile up heavy PostgreSQL aggregate scans.
+        """
+        import time as _time
+
+        ttl = 3.0 if self.active_batch else 30.0
+        cached = getattr(self, "_dashboard_cache", None)
+        if cached and (_time.monotonic() - cached[0]) < ttl:
+            return cached[1]
+
+        lock = getattr(self, "_dashboard_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._dashboard_lock = lock
+
+        async with lock:
+            cached = getattr(self, "_dashboard_cache", None)
+            if cached and (_time.monotonic() - cached[0]) < ttl:
+                return cached[1]
+            result = await self._compute_dashboard_state()
+            self._dashboard_cache = (_time.monotonic(), result)
+            return result
+
+    async def _compute_dashboard_state(self) -> Dict[str, Any]:
+        """
         Computes full ingestion status, data freshness answer, quality by category,
         and diagnostic gap analysis.
         """
@@ -1569,8 +1594,8 @@ class IngestionBatchManager:
                 # Urgent un-actioned tenders (<48h deadline)
                 res = await session.execute(
                     select(Tender.portal_id)
-                    .where(Tender.submission_deadline > now)
-                    .where(Tender.submission_deadline <= now + timedelta(hours=48))
+                    .where(Tender.deadline_at > now)
+                    .where(Tender.deadline_at <= now + timedelta(hours=48))
                     .limit(5)
                 )
                 urgent_tenders = [row[0] for row in res.all()]
