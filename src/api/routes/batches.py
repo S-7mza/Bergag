@@ -515,16 +515,20 @@ async def get_ao_coverage_audit(
     from src.scraper.client import PortalHttpClient
 
     now = datetime.now(timezone.utc)
-    async with async_session_factory() as session:
-        db_active_ao = (
-            await session.execute(
-                select(func.count(Tender.portal_id)).where(
-                    Tender.source_type == "ao",
-                    Tender.status == "active",
-                    Tender.deadline_at > now,
+    db_active_ao = 0
+    try:
+        async with async_session_factory() as session:
+            db_active_ao = (
+                await session.execute(
+                    select(func.count(Tender.portal_id)).where(
+                        Tender.source_type == "ao",
+                        Tender.status == "active",
+                        Tender.deadline_at > now,
+                    )
                 )
-            )
-        ).scalar() or 0
+            ).scalar() or 0
+    except Exception as e:
+        logger.warning(f"[AO Audit] DB count failed: {e}")
 
     now_ts = time.time()
     portal_total = _AO_AUDIT_CACHE.get("portal_total_active")
@@ -534,16 +538,19 @@ async def get_ao_coverage_audit(
         client = PortalHttpClient()
         try:
             html = await client.get("/index.php?page=entreprise.EntrepriseAdvancedSearch&AllCons&EnCours&searchAnnCons")
-            soup = BeautifulSoup(html, "html.parser")
+            soup = BeautifulSoup(html or "", "html.parser")
             el = soup.select_one("#ctl0_CONTENU_PAGE_resultSearch_nombreElement")
             if el and el.get_text(strip=True).isdigit():
                 portal_total = int(el.get_text(strip=True))
                 _AO_AUDIT_CACHE["portal_total_active"] = portal_total
                 _AO_AUDIT_CACHE["ts"] = now_ts
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[AO Audit] Portal fetch failed: {e}")
         finally:
-            await client.close()
+            try:
+                await client.close()
+            except Exception:
+                pass
 
     missing_ao = max(0, (portal_total - db_active_ao)) if portal_total is not None else 0
     coverage_pct = round(min(100.0, (db_active_ao / portal_total) * 100.0), 1) if portal_total else (100.0 if db_active_ao > 0 else 0.0)
