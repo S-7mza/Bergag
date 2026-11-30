@@ -42,6 +42,27 @@ def test_auto_download_requires_company_profile(tmp_path, monkeypatch):
 
 def test_block_and_captcha_detection():
     assert dce_downloader._detect_block_or_captcha("<html><title>Accès refusé</title></html>", 433) == "blocked"
+    assert dce_downloader._detect_block_or_captcha("<html></html>", 888) == "blocked"
+    assert dce_downloader._detect_block_or_captcha("<html></html>", 403) == "blocked"
     assert dce_downloader._detect_block_or_captcha("<html><title>Accès refusé</title></html>", 200) == "blocked"
     assert dce_downloader._detect_block_or_captcha('<div class="g-recaptcha"></div>', 200) == "captcha"
     assert dce_downloader._detect_block_or_captcha("<html><body>OK</body></html>", 200) is None
+
+
+def test_download_progress_stepper_transitions():
+    dce_downloader._set_progress(10001066463, "form_fill", "running")
+    prog = dce_downloader.get_download_progress(10001066463)
+    assert prog["status"] == "running"
+    assert prog["current_step_index"] == 4
+    assert prog["total_steps"] == 6
+    assert "4." in prog["current_step_label"]
+    assert "5." in prog["next_step_label"]
+    assert prog["steps"][0]["status"] == "done"
+    assert prog["steps"][3]["status"] == "in_progress"
+    assert prog["steps"][4]["status"] == "pending"
+
+    dce_downloader._set_progress(10001066463, "form_submit", "blocked", "HTTP 433")
+    blocked_prog = dce_downloader.get_download_progress(10001066463)
+    assert blocked_prog["status"] == "blocked"
+    assert blocked_prog["steps"][4]["status"] == "failed"
+    assert blocked_prog["error_message"] == "HTTP 433"

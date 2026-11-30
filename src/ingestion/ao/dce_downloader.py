@@ -5,7 +5,7 @@ import zipfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from src.api.routes.company_profile import load_company_profile
 
@@ -14,6 +14,79 @@ logger = logging.getLogger(__name__)
 ATTACHMENTS_CACHE_DIR = Path("data/attachments")
 PLAYWRIGHT_PROFILE_DIR = Path("data/playwright_profile")
 _DOWNLOAD_LOCK = asyncio.Lock()
+
+DOWNLOAD_STEPS = [
+    ("cache_check", "1. Vérification du cache local (.ZIP)"),
+    ("browser_init", "2. Démarrage du navigateur Playwright"),
+    ("portal_open", "3. Ouverture du formulaire Atexo"),
+    ("form_fill", "4. Remplissage coordonnées & CGU"),
+    ("form_submit", "5. Validation & génération du lien DCE"),
+    ("zip_capture", "6. Capture & vérification de l'archive .ZIP"),
+]
+
+_DOWNLOAD_PROGRESS: Dict[int, Dict[str, Any]] = {}
+
+
+def _set_progress(
+    portal_id: int,
+    step_key: str,
+    status: str = "running",
+    error_message: Optional[str] = None,
+) -> None:
+    keys = [k for k, _ in DOWNLOAD_STEPS]
+    idx = keys.index(step_key) if step_key in keys else 0
+    steps_state: List[Dict[str, str]] = []
+    for i, (k, label) in enumerate(DOWNLOAD_STEPS):
+        if status in ("downloaded", "already_cached"):
+            st = "done"
+        elif status in ("blocked", "captcha", "missing_profile", "error"):
+            st = "done" if i < idx else ("failed" if i == idx else "pending")
+        else:
+            st = "done" if i < idx else ("in_progress" if i == idx else "pending")
+        steps_state.append({"key": k, "label": label, "status": st})
+
+    total = len(DOWNLOAD_STEPS)
+    if status in ("downloaded", "already_cached"):
+        pct = 100
+        next_label = "Terminé — Ouverture des documents"
+    elif status in ("blocked", "captcha", "missing_profile", "error"):
+        pct = round((idx / total) * 100)
+        next_label = "Action manuelle requise" if status in ("blocked", "captcha", "missing_profile") else "Arrêté sur erreur"
+    else:
+        pct = round(((idx + 0.5) / total) * 100)
+        next_label = DOWNLOAD_STEPS[idx + 1][1] if idx + 1 < total else "Ouverture de l'explorateur de fichiers"
+
+    _DOWNLOAD_PROGRESS[int(portal_id)] = {
+        "portal_id": int(portal_id),
+        "status": status,
+        "current_step_index": idx + 1,
+        "total_steps": total,
+        "current_step_key": step_key,
+        "current_step_label": DOWNLOAD_STEPS[idx][1],
+        "next_step_label": next_label,
+        "percent": pct,
+        "steps": steps_state,
+        "error_message": error_message,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def get_download_progress(portal_id: int) -> Dict[str, Any]:
+    return _DOWNLOAD_PROGRESS.get(
+        int(portal_id),
+        {
+            "portal_id": int(portal_id),
+            "status": "idle",
+            "current_step_index": 0,
+            "total_steps": len(DOWNLOAD_STEPS),
+            "current_step_key": None,
+            "current_step_label": "En attente",
+            "next_step_label": DOWNLOAD_STEPS[0][1],
+            "percent": 0,
+            "steps": [{"key": k, "label": label, "status": "pending"} for k, label in DOWNLOAD_STEPS],
+            "error_message": None,
+        },
+    )
 
 
 @dataclass
@@ -39,7 +112,7 @@ def _compute_sha256(path: Path) -> str:
 
 
 def _detect_block_or_captcha(html_text: str, status_code: Optional[int] = None) -> Optional[str]:
-    if status_code == 433:
+    if status_code in (403, 433, 888) or (status_code is not None and status_code >= 400):
         return "blocked"
     low = (html_text or "").lower()
     if "accès refusé" in low or "acces refuse" in low or "http 433" in low:
@@ -57,14 +130,17 @@ async def download_ao_dce_with_playwright(
     """
     One-click Atexo DCE downloader using a persistent Playwright Chromium context
     and the user's saved real company profile (no hardcoded PII, no evasion/stealth).
-    Saves directly to data/attachments/tender_{portal_id}.zip.
+    Updates live step-by-step progress in _DOWNLOAD_PROGRESS[portal_id].
     """
     now_iso = datetime.now(timezone.utc).isoformat()
     ATTACHMENTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     target_zip = ATTACHMENTS_CACHE_DIR / f"tender_{portal_id}.zip"
 
+    _set_progress(portal_id, "cache_check", "running")
+
     # Skip if already cached and valid
     if target_zip.exists() and target_zip.stat().st_size > 0 and zipfile.is_zipfile(target_zip):
+        _set_progress(portal_id, "cache_check", "already_cached")
         return DownloadResult(
             status="already_cached",
             portal_id=portal_id,
@@ -80,30 +156,36 @@ async def download_ao_dce_with_playwright(
         if not (profile.get(k) or "").strip()
     ]
     if missing_fields:
+        msg = (
+            "Profil entreprise incomplet (" + ", ".join(missing_fields) + "). "
+            "Renseignez vos coordonnées dans Administration → Profil Entreprise & DCE."
+        )
+        _set_progress(portal_id, "cache_check", "missing_profile", msg)
         return DownloadResult(
             status="missing_profile",
             portal_id=portal_id,
             timestamp=now_iso,
-            error_message=(
-                "Profil entreprise incomplet (" + ", ".join(missing_fields) + "). "
-                "Renseignez vos coordonnées dans Administration → Profil Entreprise & DCE."
-            ),
+            error_message=msg,
         )
 
     try:
         from playwright.async_api import async_playwright
     except ImportError:
+        msg = "Playwright n'est pas installé sur ce serveur."
+        _set_progress(portal_id, "browser_init", "error", msg)
         return DownloadResult(
             status="error",
             portal_id=portal_id,
             timestamp=now_iso,
-            error_message="Playwright n'est pas installé sur ce serveur.",
+            error_message=msg,
         )
 
     PLAYWRIGHT_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
 
     async with _DOWNLOAD_LOCK:
+        current_stage = "browser_init"
         try:
+            _set_progress(portal_id, "browser_init", "running")
             async with async_playwright() as p:
                 context = await p.chromium.launch_persistent_context(
                     user_data_dir=str(PLAYWRIGHT_PROFILE_DIR),
@@ -112,23 +194,24 @@ async def download_ao_dce_with_playwright(
                 )
                 try:
                     page = context.pages[0] if context.pages else await context.new_page()
+
+                    current_stage = "portal_open"
+                    _set_progress(portal_id, "portal_open", "running")
                     resp = await page.goto(dce_url, wait_until="domcontentloaded", timeout=45000)
                     html1 = await page.content()
                     gate = _detect_block_or_captcha(html1, resp.status if resp else None)
 
                     if gate and not interactive_fallback:
-                        return DownloadResult(
-                            status=gate,
-                            portal_id=portal_id,
-                            timestamp=now_iso,
-                            error_message=(
-                                "Atexo a bloqué la requête automatique (HTTP 433 / contrôle anti-bot). "
-                                "Utilisez le mode manuel assisté."
-                            ),
-                        )
+                        status_num = resp.status if resp else "WAF"
+                        msg = f"Atexo a bloqué la requête automatique (HTTP {status_num}). Utilisez le mode manuel assisté ou Télécharger DCE (Atexo) ↗."
+                        _set_progress(portal_id, "portal_open", gate, msg)
+                        return DownloadResult(status=gate, portal_id=portal_id, timestamp=now_iso, error_message=msg)
 
                     # Fill form using user's saved real company profile (if form is present)
                     if await page.locator("#ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_nom").count() > 0:
+                        current_stage = "form_fill"
+                        _set_progress(portal_id, "form_fill", "running")
+
                         radio_dce = page.locator("#ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_choixTelechargement")
                         if await radio_dce.count() > 0:
                             await radio_dce.check()
@@ -157,6 +240,8 @@ async def download_ao_dce_with_playwright(
                             if val and await page.locator(sel).count() > 0:
                                 await page.fill(sel, str(val))
 
+                        current_stage = "form_submit"
+                        _set_progress(portal_id, "form_submit", "running")
                         if not interactive_fallback:
                             await page.click("#ctl0_CONTENU_PAGE_validateButton")
                             await page.wait_for_load_state("domcontentloaded", timeout=45000)
@@ -165,16 +250,20 @@ async def download_ao_dce_with_playwright(
                     html2 = await page.content()
                     gate2 = _detect_block_or_captcha(html2)
                     if gate2 and not interactive_fallback:
-                        return DownloadResult(
-                            status=gate2,
-                            portal_id=portal_id,
-                            timestamp=now_iso,
-                            error_message="Atexo a bloqué l'étape de téléchargement (HTTP 433). Utilisez le mode manuel assisté.",
-                        )
+                        msg = "Atexo a bloqué l'étape de téléchargement (HTTP 433). Utilisez le mode manuel assisté."
+                        _set_progress(portal_id, "form_submit", gate2, msg)
+                        return DownloadResult(status=gate2, portal_id=portal_id, timestamp=now_iso, error_message=msg)
 
+                    dl_btn = page.locator("#ctl0_CONTENU_PAGE_EntrepriseDownloadDce_completeDownload")
+                    if not interactive_fallback and await dl_btn.count() == 0:
+                        msg = "Lien de téléchargement introuvable après validation (blocage WAF ou erreur formulaire). Utilisez Télécharger DCE (Atexo) ↗."
+                        _set_progress(portal_id, "form_submit", "blocked", msg)
+                        return DownloadResult(status="blocked", portal_id=portal_id, timestamp=now_iso, error_message=msg)
+
+                    current_stage = "zip_capture"
+                    _set_progress(portal_id, "zip_capture", "running")
                     download_timeout = 180000 if interactive_fallback else 90000
                     async with page.expect_download(timeout=download_timeout) as dl_info:
-                        dl_btn = page.locator("#ctl0_CONTENU_PAGE_EntrepriseDownloadDce_completeDownload")
                         if not interactive_fallback and await dl_btn.count() > 0:
                             await dl_btn.click()
 
@@ -185,14 +274,12 @@ async def download_ao_dce_with_playwright(
                     if not tmp_path.exists() or tmp_path.stat().st_size == 0 or not zipfile.is_zipfile(tmp_path):
                         if tmp_path.exists():
                             tmp_path.unlink(missing_ok=True)
-                        return DownloadResult(
-                            status="blocked",
-                            portal_id=portal_id,
-                            timestamp=now_iso,
-                            error_message="Le fichier reçu n'est pas une archive .ZIP valide (probablement bloqué par HTTP 433).",
-                        )
+                        msg = "Le fichier reçu n'est pas une archive .ZIP valide (probablement bloqué par HTTP 433)."
+                        _set_progress(portal_id, "zip_capture", "blocked", msg)
+                        return DownloadResult(status="blocked", portal_id=portal_id, timestamp=now_iso, error_message=msg)
 
                     tmp_path.replace(target_zip)
+                    _set_progress(portal_id, "zip_capture", "downloaded")
                     return DownloadResult(
                         status="downloaded",
                         portal_id=portal_id,
@@ -205,9 +292,11 @@ async def download_ao_dce_with_playwright(
                     await context.close()
         except Exception as e:
             logger.warning(f"Playwright DCE download failed for #{portal_id}: {e}")
+            msg = f"Échec téléchargement Playwright : {str(e)[:220]}"
+            _set_progress(portal_id, current_stage, "error", msg)
             return DownloadResult(
                 status="error",
                 portal_id=portal_id,
                 timestamp=now_iso,
-                error_message=f"Échec téléchargement Playwright : {str(e)[:220]}",
+                error_message=msg,
             )

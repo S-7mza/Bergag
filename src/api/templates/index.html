@@ -8451,6 +8451,46 @@
                                 <span>🏛️</span> Fiche Atexo ↗
                             </a>
                         </div>
+
+                        <!-- Live Step-by-Step Download Progress Stepper -->
+                        <div x-show="aoDownloadProgress && (aoAutoDownloading || ['blocked','captcha','missing_profile','error'].includes(aoDownloadProgress?.status))"
+                             x-cloak
+                             class="w-full mt-2 pt-3 border-t border-cyan-500/20 space-y-2.5 text-xs">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex items-center gap-2">
+                                    <span class="font-bold text-cyan-300" x-text="'Étape ' + (aoDownloadProgress?.current_step_index || 0) + '/' + (aoDownloadProgress?.total_steps || 6) + ' : ' + (aoDownloadProgress?.current_step_label || '')"></span>
+                                </div>
+                                <span class="font-mono text-[11px] text-slate-400" x-text="'Prochaine : ' + (aoDownloadProgress?.next_step_label || '')"></span>
+                            </div>
+
+                            <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                                <div class="h-full transition-all duration-300 rounded-full"
+                                     :class="['blocked','captcha','missing_profile','error'].includes(aoDownloadProgress?.status) ? 'bg-amber-500' : 'bg-gradient-to-r from-cyan-500 to-emerald-400'"
+                                     :style="'width: ' + (aoDownloadProgress?.percent || 0) + '%'"></div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                                <template x-for="st in (aoDownloadProgress?.steps || [])" :key="st.key">
+                                    <div class="px-2.5 py-1.5 rounded-lg border text-[11px] flex items-center gap-2"
+                                         :class="{
+                                             'bg-emerald-500/10 border-emerald-500/30 text-emerald-300': st.status === 'done',
+                                             'bg-cyan-500/15 border-cyan-500/40 text-cyan-200 font-semibold': st.status === 'in_progress',
+                                             'bg-rose-500/10 border-rose-500/30 text-rose-300': st.status === 'failed',
+                                             'bg-slate-950/60 border-slate-800/80 text-slate-500': st.status === 'pending'
+                                         }">
+                                        <span x-show="st.status === 'done'">✅</span>
+                                        <span x-show="st.status === 'in_progress'" class="animate-spin">⚙️</span>
+                                        <span x-show="st.status === 'failed'">❌</span>
+                                        <span x-show="st.status === 'pending'">○</span>
+                                        <span class="truncate" x-text="st.label"></span>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <div x-show="aoDownloadProgress?.error_message"
+                                 class="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-[11px]"
+                                 x-text="aoDownloadProgress?.error_message"></div>
+                        </div>
                     </div>
 
                     <!-- Official Attachment & CPS/DCE Documents - Folder Discovery (BDC & Cached/Imported AO ZIP) -->
@@ -11687,18 +11727,54 @@
 
                 aoAutoDownloading: false,
                 aoDownloadStatus: null,
+                aoDownloadProgress: null,
+                _aoProgressTimer: null,
+
+                stopAoProgressPolling() {
+                    if (this._aoProgressTimer) {
+                        clearInterval(this._aoProgressTimer);
+                        this._aoProgressTimer = null;
+                    }
+                },
+
+                async fetchAoDownloadProgress(portalId) {
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch(`/api/tenders/${portalId}/attachment/download-status`, {
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
+                        });
+                        if (res.ok) {
+                            this.aoDownloadProgress = await res.json();
+                        }
+                    } catch (e) {}
+                },
 
                 async autoDownloadAoDce(interactive = false) {
                     if (!this.activeTender?.portal_id) return;
+                    const pid = this.activeTender.portal_id;
                     this.aoAutoDownloading = true;
-                    this.aoDownloadStatus = 'downloading';
+                    this.aoDownloadStatus = 'running';
+                    this.aoDownloadProgress = {
+                        status: 'running',
+                        current_step_index: 1,
+                        total_steps: 6,
+                        current_step_label: '1. Vérification du cache local (.ZIP)',
+                        next_step_label: '2. Démarrage du navigateur Playwright',
+                        percent: 8,
+                        steps: [],
+                        error_message: null,
+                    };
+                    this.stopAoProgressPolling();
+                    this._aoProgressTimer = setInterval(() => this.fetchAoDownloadProgress(pid), 600);
+
                     try {
                         const tok = localStorage.getItem('bergag_token') || '';
-                        const res = await fetch(`/api/tenders/${this.activeTender.portal_id}/attachment/auto-download?interactive=${interactive ? 'true' : 'false'}`, {
+                        const res = await fetch(`/api/tenders/${pid}/attachment/auto-download?interactive=${interactive ? 'true' : 'false'}`, {
                             method: 'POST',
                             headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
                         });
                         const data = await res.json();
+                        await this.fetchAoDownloadProgress(pid);
                         this.aoDownloadStatus = data.download_status || null;
                         if (res.ok && data.available) {
                             this.attachmentFilesData = data;
@@ -11716,6 +11792,7 @@
                         this.aoDownloadStatus = 'error';
                         this.showToast('Erreur réseau téléchargement DCE : ' + (e.message || e), 'error');
                     } finally {
+                        this.stopAoProgressPolling();
                         this.aoAutoDownloading = false;
                     }
                 },
@@ -11759,6 +11836,8 @@
 
                 closeModal() {
                     this.stopAoDcePolling();
+                    this.stopAoProgressPolling();
+                    this.aoDownloadProgress = null;
                     this.modalOpen = false;
 
                     // Cleanly clear tender hash from URL without jumping

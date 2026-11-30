@@ -1840,6 +1840,17 @@ async def upload_tender_attachment_archive(
     return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
 
 
+@router.get("/tenders/{portal_id}/attachment/download-status")
+async def get_ao_dce_download_status(
+    portal_id: int,
+    user: User = Depends(require_role(["admin", "analyst", "viewer"])),
+) -> Dict[str, Any]:
+    """Returns live step-by-step progress of an active or recent Playwright AO DCE download."""
+    from src.ingestion.ao.dce_downloader import get_download_progress
+
+    return get_download_progress(portal_id)
+
+
 @router.post("/tenders/{portal_id}/attachment/auto-download")
 async def auto_download_ao_dce(
     portal_id: int,
