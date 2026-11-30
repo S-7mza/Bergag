@@ -8608,6 +8608,120 @@
                         </template>
                     </div>
 
+                    <!-- Unified AO AI Prompt & Saved Summary Workspace -->
+                    <div x-show="activeTender?.source_type === 'ao'" x-cloak
+                         class="bg-slate-900/90 border border-indigo-500/30 rounded-2xl p-4 space-y-4 shadow-xl">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div class="flex items-center gap-2.5">
+                                <div class="w-8 h-8 rounded-xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-base shrink-0">
+                                    🤖
+                                </div>
+                                <div>
+                                    <h4 class="font-bold text-white text-xs flex items-center gap-2">
+                                        <span>Assistant Décision IA (Go/No-Go · RC · CPS · BPDE)</span>
+                                        <span x-show="aoBriefDecision === 'GO'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">🟢 GO</span>
+                                        <span x-show="aoBriefDecision === 'STUDY'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">🟡 À ÉTUDIER</span>
+                                        <span x-show="aoBriefDecision === 'NO-GO'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">🔴 NO-GO</span>
+                                    </h4>
+                                    <p class="text-[11px] text-slate-400">
+                                        Générez un prompt complet (AO + Radar + pièces DCE extraites) pour votre IA, puis sauvegardez la synthèse ici.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div class="flex flex-wrap items-center gap-2 text-xs">
+                                <select x-model.number="aoPromptMaxChars"
+                                        class="px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-[11px] text-slate-200 outline-none">
+                                    <option value="45000">Standard (45k car.)</option>
+                                    <option value="120000">Complet (120k car.)</option>
+                                </select>
+                                <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none px-2">
+                                    <input type="checkbox" x-model="aoPromptIncludeRadar" class="rounded border-slate-700 bg-slate-950 text-indigo-500">
+                                    <span>Radar Concurrence</span>
+                                </label>
+                                <button type="button" @click="generateAoPrompt()" :disabled="aoPromptLoading"
+                                        class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                                    <span x-show="!aoPromptLoading">✨</span>
+                                    <span x-show="aoPromptLoading" class="animate-spin">⚙️</span>
+                                    <span x-text="aoPromptLoading ? 'Extraction...' : 'Générer le Prompt'"></span>
+                                </button>
+                                <button type="button" x-show="aoPromptText" @click="copyAoPrompt()"
+                                        class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                                    <span>📋</span> Copier le Prompt
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Generated Prompt Metadata & Preview -->
+                        <div x-show="aoPromptText" x-cloak class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-2 text-[11px]">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span class="font-bold text-indigo-300" x-text="(aoPromptMeta?.char_count || 0).toLocaleString() + ' car. (~' + (aoPromptMeta?.approx_tokens || 0).toLocaleString() + ' tokens)'"></span>
+                                    <template x-for="f in (aoPromptMeta?.files_included || [])" :key="f.filename">
+                                        <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono text-[10px]"
+                                              x-text="f.filename + ' (' + f.role + ')'"></span>
+                                    </template>
+                                    <span x-show="aoPromptMeta && !aoPromptMeta.has_zip" class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px]">
+                                        ⚠️ DCE .zip non importé (métadonnées seules)
+                                    </span>
+                                </div>
+                                <button type="button" @click="aoPromptShowPreview = !aoPromptShowPreview"
+                                        class="text-slate-400 hover:text-white font-semibold">
+                                    <span x-text="aoPromptShowPreview ? '🙈 Masquer le prompt' : '👁️ Aperçu du prompt'"></span>
+                                </button>
+                            </div>
+                            <textarea x-show="aoPromptShowPreview" readonly rows="7" x-model="aoPromptText"
+                                      class="w-full p-2.5 bg-slate-900 border border-slate-800 rounded-lg text-[11px] font-mono text-slate-300 outline-none"></textarea>
+                        </div>
+
+                        <!-- Saved AI Summary Workspace -->
+                        <div class="border-t border-slate-800 pt-3 space-y-2.5">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                    <span class="font-bold text-slate-300 mr-1">Décision :</span>
+                                    <button type="button" @click="aoBriefDecision = (aoBriefDecision === 'GO' ? '' : 'GO')"
+                                            class="px-2.5 py-1 rounded-lg font-bold border transition-all"
+                                            :class="aoBriefDecision === 'GO' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'">
+                                        🟢 GO
+                                    </button>
+                                    <button type="button" @click="aoBriefDecision = (aoBriefDecision === 'STUDY' ? '' : 'STUDY')"
+                                            class="px-2.5 py-1 rounded-lg font-bold border transition-all"
+                                            :class="aoBriefDecision === 'STUDY' ? 'bg-amber-500/20 text-amber-300 border-amber-500/50' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'">
+                                        🟡 À étudier
+                                    </button>
+                                    <button type="button" @click="aoBriefDecision = (aoBriefDecision === 'NO-GO' ? '' : 'NO-GO')"
+                                            class="px-2.5 py-1 rounded-lg font-bold border transition-all"
+                                            :class="aoBriefDecision === 'NO-GO' ? 'bg-rose-500/20 text-rose-300 border-rose-500/50' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'">
+                                        🔴 NO-GO
+                                    </button>
+                                </div>
+
+                                <div class="flex items-center gap-2 text-[11px]">
+                                    <span x-show="aoBriefUpdatedAt" class="text-slate-500"
+                                          x-text="'Enregistré le ' + new Date(aoBriefUpdatedAt).toLocaleString('fr-FR')"></span>
+                                    <button type="button" x-show="aoBriefSummary" @click="aoBriefEditMode = !aoBriefEditMode"
+                                            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold">
+                                        <span x-text="aoBriefEditMode ? '👁️ Aperçu' : '✏️ Éditer'"></span>
+                                    </button>
+                                    <button type="button" x-show="currentUser.role !== 'viewer'" @click="saveAoBrief()" :disabled="aoBriefSaving"
+                                            class="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-xs transition-all">
+                                        <span x-text="aoBriefSaving ? 'Sauvegarde...' : '💾 Enregistrer la Synthèse'"></span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <textarea x-show="aoBriefEditMode || !aoBriefSummary"
+                                      x-model="aoBriefSummary"
+                                      rows="6"
+                                      placeholder="Collez ici la synthèse générée par votre IA (ChatGPT, Claude, Gemini...) — Verdict Go/No-Go, Caution, Visite des lieux, CPS, BPDE, Checklist..."
+                                      class="w-full p-3 bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl text-xs text-slate-200 leading-relaxed outline-none font-mono"></textarea>
+
+                            <div x-show="!aoBriefEditMode && aoBriefSummary"
+                                 class="p-4 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 leading-relaxed space-y-2 max-h-96 overflow-y-auto"
+                                 x-html="renderAoBriefMarkdown(aoBriefSummary)"></div>
+                        </div>
+                    </div>
+
                     <!-- Line Items Table -->
 
                     <div>
@@ -11681,6 +11795,9 @@
                             .catch(() => {})
                             .finally(() => { this.similarAwardsLoading = false; });
 
+                        // Fetch saved AO AI brief & reset prompt state
+                        this.loadAoBrief(portalId);
+
 
 
                         this.modalOpen = true;
@@ -11784,6 +11901,136 @@
                 aoDcePollTimer: null,
                 aoDceWaiting: false,
 
+                aoPromptLoading: false,
+                aoPromptText: '',
+                aoPromptMeta: null,
+                aoPromptShowPreview: false,
+                aoPromptMaxChars: 45000,
+                aoPromptIncludeRadar: true,
+                aoBriefDecision: '',
+                aoBriefSummary: '',
+                aoBriefUpdatedAt: null,
+                aoBriefUpdatedBy: null,
+                aoBriefSaving: false,
+                aoBriefEditMode: true,
+
+                async loadAoBrief(portalId) {
+                    this.aoPromptText = '';
+                    this.aoPromptMeta = null;
+                    this.aoPromptShowPreview = false;
+                    this.aoBriefDecision = '';
+                    this.aoBriefSummary = '';
+                    this.aoBriefUpdatedAt = null;
+                    this.aoBriefUpdatedBy = null;
+                    this.aoBriefEditMode = true;
+                    if (!portalId || this.activeTender?.source_type !== 'ao') return;
+                    try {
+                        const res = await fetch(`/api/ao/${portalId}/ai-brief`);
+                        if (res.ok) {
+                            const data = await res.json();
+                            this.aoBriefDecision = data.decision || '';
+                            this.aoBriefSummary = data.summary || '';
+                            this.aoBriefUpdatedAt = data.updated_at || null;
+                            this.aoBriefUpdatedBy = data.updated_by || null;
+                            this.aoBriefEditMode = !this.aoBriefSummary;
+                        }
+                    } catch (e) {}
+                },
+
+                async generateAoPrompt() {
+                    const portalId = this.activeTender?.portal_id;
+                    if (!portalId) return;
+                    this.aoPromptLoading = true;
+                    try {
+                        const url = `/api/ao/${portalId}/ai-prompt?max_chars=${this.aoPromptMaxChars}&include_radar=${this.aoPromptIncludeRadar}`;
+                        const res = await fetch(url);
+                        const data = await res.json();
+                        if (res.ok) {
+                            this.aoPromptText = data.prompt || '';
+                            this.aoPromptMeta = data;
+                            this.aoPromptShowPreview = true;
+                            this.showToast(`✨ Prompt généré (${(data.char_count || 0).toLocaleString()} car.)`, 'success');
+                        } else {
+                            this.showToast(data.detail || 'Erreur génération du prompt.', 'error');
+                        }
+                    } catch (e) {
+                        this.showToast('Erreur réseau lors de la génération du prompt.', 'error');
+                    } finally {
+                        this.aoPromptLoading = false;
+                    }
+                },
+
+                async copyAoPrompt() {
+                    if (!this.aoPromptText) return;
+                    try {
+                        await navigator.clipboard.writeText(this.aoPromptText);
+                        this.showToast('📋 Prompt copié ! Collez-le dans votre IA (ChatGPT, Claude, Gemini...).', 'success');
+                    } catch (e) {
+                        this.showToast('Impossible de copier automatiquement — utilisez l’aperçu.', 'warning');
+                    }
+                },
+
+                async saveAoBrief() {
+                    const portalId = this.activeTender?.portal_id;
+                    if (!portalId) return;
+                    this.aoBriefSaving = true;
+                    try {
+                        const res = await fetch(`/api/ao/${portalId}/ai-brief`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                decision: this.aoBriefDecision,
+                                summary: this.aoBriefSummary,
+                            }),
+                        });
+                        const data = await res.json();
+                        if (res.ok) {
+                            this.aoBriefUpdatedAt = data.updated_at || new Date().toISOString();
+                            this.aoBriefUpdatedBy = data.updated_by || null;
+                            if (this.aoBriefSummary) this.aoBriefEditMode = false;
+                            this.showToast('💾 Synthèse AO enregistrée !', 'success');
+                        } else {
+                            this.showToast(data.detail || 'Erreur sauvegarde synthèse.', 'error');
+                        }
+                    } catch (e) {
+                        this.showToast('Erreur réseau sauvegarde synthèse.', 'error');
+                    } finally {
+                        this.aoBriefSaving = false;
+                    }
+                },
+
+                renderAoBriefMarkdown(md) {
+                    const esc = (s) => String(s || '')
+                        .replace(/&/g, '&amp;')
+                        .replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;');
+                    const lines = esc(md).split(/\r?\n/);
+                    const out = [];
+                    for (const line of lines) {
+                        const fmt = (t) => t
+                            .replace(/\*\*(.+?)\*\*/g, '<strong class="text-white">$1</strong>')
+                            .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 bg-slate-800 text-cyan-300 rounded text-[11px]">$1</code>');
+                        if (line.startsWith('### ')) {
+                            out.push(`<h5 class="text-xs font-bold text-cyan-300 mt-3">${fmt(line.slice(4))}</h5>`);
+                        } else if (line.startsWith('## ')) {
+                            out.push(`<h4 class="text-sm font-bold text-indigo-300 mt-4 border-b border-slate-800 pb-1">${fmt(line.slice(3))}</h4>`);
+                        } else if (line.startsWith('# ')) {
+                            out.push(`<h3 class="text-sm font-bold text-white mt-3">${fmt(line.slice(2))}</h3>`);
+                        } else if (/^\s*[-*] \[x\] /i.test(line)) {
+                            out.push(`<div class="pl-2 text-emerald-300">☑ ${fmt(line.replace(/^\s*[-*] \[x\] /i, ''))}</div>`);
+                        } else if (/^\s*[-*] \[ \] /.test(line)) {
+                            out.push(`<div class="pl-2 text-slate-300">☐ ${fmt(line.replace(/^\s*[-*] \[ \] /, ''))}</div>`);
+                        } else if (/^\s*[-*] /.test(line)) {
+                            out.push(`<div class="pl-3">• ${fmt(line.replace(/^\s*[-*] /, ''))}</div>`);
+                        } else if (!line.trim()) {
+                            out.push('<div class="h-1"></div>');
+                        } else {
+                            out.push(`<div>${fmt(line)}</div>`);
+                        }
+                    }
+                    return out.join('');
+                },
+
                 stopAoDcePolling() {
                     if (this.aoDcePollTimer) {
                         clearInterval(this.aoDcePollTimer);
@@ -11795,6 +12042,27 @@
                 async openAtexoDceWithToken() {
                     const targetPortalId = this.activeTender?.portal_id;
                     if (!targetPortalId) return;
+                    try {
+                        const stRes = await fetch(`/api/ao/${targetPortalId}/dce-status`);
+                        if (stRes.ok) {
+                            const st = await stRes.json();
+                            if (st && (st.available || st.status === 'received')) {
+                                const filesRes = await fetch(`/api/tenders/${targetPortalId}/attachment/files`);
+                                if (filesRes.ok) {
+                                    const filesData = await filesRes.json();
+                                    if (filesData && filesData.available) {
+                                        this.attachmentFilesData = filesData;
+                                        this.activeTender.cached_zip_available = true;
+                                        this.activeTender.attachment_available = true;
+                                        this.showToast('✅ DCE déjà en cache sur Bergag — ouverture directe des pièces.', 'success');
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e) {
+                        // Proceed normally if status check fails
+                    }
                     const baseUrl = this.activeTender?.ao_detail?.dce_url || (`/api/tenders/${targetPortalId}/attachment/download`);
                     let targetUrl = baseUrl;
                     try {
