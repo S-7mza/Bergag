@@ -69,7 +69,148 @@
             background-size: 200% 100%;
             animation: shimmer 1.5s infinite;
         }
+
+        /* ============================================================== */
+        /* LIGHT MODE (WHITE) THEME OVERRIDES (toggled via html.light)    */
+        /* ============================================================== */
+        html.light {
+            color-scheme: light;
+            background-color: #f8fafc !important;
+            color: #0f172a !important;
+        }
+        html.light body {
+            background-color: #f8fafc !important;
+            color: #0f172a !important;
+        }
+        html.light select {
+            color-scheme: light;
+        }
+        html.light select option {
+            background-color: #ffffff !important;
+            color: #0f172a !important;
+        }
+        html.light select option:checked,
+        html.light select option:hover {
+            background-color: #ecfdf5 !important;
+            color: #047857 !important;
+        }
+        html.light ::-webkit-scrollbar-track { background: #f1f5f9; }
+        html.light ::-webkit-scrollbar-thumb { background: #cbd5e1; }
+        html.light ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        html.light .skeleton {
+            background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+            background-size: 200% 100%;
+        }
+
+        /* Dark surface backgrounds -> clean crisp white / slate-50 */
+        html.light .bg-\[\#0a0c10\],
+        html.light .bg-\[\#0b0e14\],
+        html.light .bg-\[\#0d1117\],
+        html.light .bg-slate-950,
+        html.light .bg-slate-950\/90,
+        html.light .bg-slate-950\/80,
+        html.light .bg-slate-950\/60 {
+            background-color: #f1f5f9 !important;
+        }
+        html.light .bg-\[\#0f1623\],
+        html.light .bg-\[\#11141b\],
+        html.light .bg-\[\#111622\],
+        html.light .bg-slate-900,
+        html.light .bg-slate-900\/95,
+        html.light .bg-slate-900\/90,
+        html.light .bg-slate-900\/80,
+        html.light .bg-slate-900\/60 {
+            background-color: #ffffff !important;
+        }
+        html.light .bg-slate-800,
+        html.light .bg-slate-800\/80,
+        html.light .bg-slate-800\/60,
+        html.light .bg-white\/\[0\.03\],
+        html.light .bg-white\/\[0\.04\],
+        html.light .bg-white\/\[0\.06\],
+        html.light .bg-white\/\[0\.07\],
+        html.light .bg-white\/\[0\.08\],
+        html.light .bg-white\/\[0\.09\],
+        html.light .bg-white\/\[0\.10\] {
+            background-color: #f1f5f9 !important;
+        }
+        html.light .hover\:bg-white\/\[0\.04\]:hover,
+        html.light .hover\:bg-white\/\[0\.06\]:hover,
+        html.light .hover\:bg-white\/\[0\.07\]:hover,
+        html.light .hover\:bg-white\/\[0\.10\]:hover,
+        html.light .hover\:bg-slate-800:hover,
+        html.light .hover\:bg-slate-700:hover {
+            background-color: #e2e8f0 !important;
+        }
+        html.light .bg-gradient-to-r.from-slate-900 {
+            background: #ffffff !important;
+        }
+
+        /* Borders */
+        html.light .border-slate-800,
+        html.light .border-slate-800\/80,
+        html.light .border-slate-700,
+        html.light .border-white\/\[0\.05\],
+        html.light .border-white\/\[0\.06\],
+        html.light .border-white\/\[0\.07\],
+        html.light .border-white\/\[0\.08\],
+        html.light .border-white\/10,
+        html.light .border-white\/20,
+        html.light .divide-white\/\[0\.05\] > :not([hidden]) ~ :not([hidden]),
+        html.light .divide-slate-800\/70 > :not([hidden]) ~ :not([hidden]) {
+            border-color: #e2e8f0 !important;
+        }
+
+        /* Text contrast */
+        html.light .text-white {
+            color: #0f172a !important;
+        }
+        html.light .text-slate-100,
+        html.light .text-slate-200 {
+            color: #1e293b !important;
+        }
+        html.light .text-slate-300 {
+            color: #334155 !important;
+        }
+        html.light .text-slate-400 {
+            color: #475569 !important;
+        }
+        html.light .text-slate-500 {
+            color: #64748b !important;
+        }
+        /* Keep white text on solid accent buttons */
+        html.light .bg-emerald-600.text-white,
+        html.light .bg-emerald-500.text-white,
+        html.light .bg-indigo-600.text-white,
+        html.light .bg-cyan-600.text-white,
+        html.light .bg-rose-600.text-white,
+        html.light .bg-amber-600.text-white {
+            color: #ffffff !important;
+        }
+
+        /* Readable accent text in light mode */
+        html.light .text-emerald-300,
+        html.light .text-emerald-400 { color: #047857 !important; }
+        html.light .text-indigo-300,
+        html.light .text-indigo-400 { color: #4338ca !important; }
+        html.light .text-cyan-300,
+        html.light .text-cyan-400 { color: #0e7490 !important; }
+        html.light .text-amber-300,
+        html.light .text-amber-400 { color: #b45309 !important; }
+        html.light .text-rose-300,
+        html.light .text-rose-400 { color: #be123c !important; }
+        html.light .bg-indigo-950\/40 { background-color: #eef2ff !important; }
+        html.light .bg-emerald-950\/40 { background-color: #ecfdf5 !important; }
     </style>
+    <script>
+        (function() {
+            try {
+                var savedTheme = localStorage.getItem('bergag_theme') || 'dark';
+                document.documentElement.classList.remove('dark', 'light');
+                document.documentElement.classList.add(savedTheme === 'light' ? 'light' : 'dark');
+            } catch (e) {}
+        })();
+    </script>
 </head>
 <body class="h-full font-sans antialiased bg-[#0a0c10] text-slate-200"
       x-data="dashboardApp()"
@@ -275,7 +416,7 @@
                         </div>
 
                         <!-- Button to open Sector & Keyword Manager (Admin only) -->
-                        <button x-show="currentUser.role === 'admin'" @click="openSectorManager()" title="Gérer les secteurs, catalogues de mots-clés et pondérations de priorités"
+                    <button x-show="currentUser.role === 'admin'" @click="openSectorManager()" title="Gérer les secteurs, catalogues de mots-clés et pondérations de priorités"
                                 class="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-emerald-500/50 hover:bg-emerald-950/20 text-slate-400 hover:text-emerald-400 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm">
                             <span>⚙️</span>
                             <span class="hidden md:inline">Gérer Mots-Clés</span>
@@ -388,15 +529,73 @@
                     </button>
                 </nav>
 
-                <!-- Right Controls: Discreet Freshness Indicator + Unified Admin Console Entry -->
+                <!-- Right Controls: Live Market Pulse (BDC, AO, Urgency, Awards, Freshness) + Admin -->
                 <div class="flex items-center gap-2 flex-shrink-0">
-                    <div @click="currentUser.role === 'admin' ? (activeModule = 'admin', adminSection = 'ingestion', fetchIngestionDashboard()) : null"
-                         :class="currentUser.role === 'admin' ? 'cursor-pointer hover:bg-white/[0.06]' : ''"
-                         class="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white/[0.03] border border-white/[0.07] text-[11px] font-medium text-slate-400 tabular-nums">
-                        <span class="w-1.5 h-1.5 rounded-full"
-                              :class="(activeAudit?.total_unimported_count > 0) ? 'bg-amber-400' : 'bg-emerald-400'"></span>
-                        <span x-text="activeAudit?.db_total_active ? (activeAudit.db_total_active + ' avis actifs') : 'Base à jour'"></span>
+                    <div class="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.03] border border-white/[0.07] text-[11px] font-medium text-slate-400 tabular-nums">
+                        <span class="w-1.5 h-1.5 rounded-full shrink-0"
+                              :class="(activeAudit?.total_unimported_count > 0) ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'"></span>
+
+                        <button type="button" @click="activeModule = 'feed'; sourceType = 'bdc'; fetchFeed()"
+                                class="hover:text-emerald-300 transition-colors"
+                                title="Afficher les Bons de Commande actifs">
+                            <span class="text-slate-200 font-semibold" x-text="(marketPulse?.active_bdc ?? activeAudit?.db_total_active ?? 0).toLocaleString('fr-FR')"></span> BDC
+                        </button>
+
+                        <span class="text-slate-600">&bull;</span>
+
+                        <button type="button" @click="activeModule = 'feed'; sourceType = 'ao'; fetchFeed()"
+                                class="hover:text-cyan-300 transition-colors"
+                                title="Afficher les Appels d'Offres actifs">
+                            <span class="text-cyan-300 font-semibold" x-text="(marketPulse?.active_ao ?? 0).toLocaleString('fr-FR')"></span> AO
+                        </button>
+
+                        <template x-if="(marketPulse?.closing_24h || 0) > 0">
+                            <span class="inline-flex items-center gap-1.5">
+                                <span class="text-slate-600">&bull;</span>
+                                <button type="button" @click="activeModule = 'feed'; selectedUrgency = 'urgent'; fetchFeed()"
+                                        class="text-amber-300 hover:text-amber-200 font-semibold transition-colors"
+                                        title="Consultations clôturant dans moins de 24h">
+                                    <span x-text="marketPulse.closing_24h"></span> &lt;24h
+                                </button>
+                            </span>
+                        </template>
+
+                        <template x-if="(marketPulse?.total_awards || 0) > 0">
+                            <span class="inline-flex items-center gap-1.5">
+                                <span class="text-slate-600">&bull;</span>
+                                <button type="button" @click="activeModule = 'market_radar'; fetchMarketRadar()"
+                                        class="hover:text-indigo-300 transition-colors"
+                                        title="Archive des attributions (Radar)">
+                                    <span x-text="marketPulse.total_awards >= 1000 ? (Math.round(marketPulse.total_awards / 1000) + 'k') : marketPulse.total_awards"></span> attr.
+                                </button>
+                            </span>
+                        </template>
+
+                        <template x-if="(activeAudit?.total_unimported_count || 0) > 0 && currentUser.role === 'admin'">
+                            <span class="inline-flex items-center gap-1.5">
+                                <span class="text-slate-600">&bull;</span>
+                                <button type="button" @click="activeModule = 'admin'; adminSection = 'ingestion'; fetchIngestionDashboard()"
+                                        class="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-semibold">
+                                    +<span x-text="activeAudit.total_unimported_count"></span> manq.
+                                </button>
+                            </span>
+                        </template>
+
+                        <template x-if="marketPulse?.last_sync_display || ingestionData?.freshness?.last_sync_formatted">
+                            <span class="hidden lg:inline-flex items-center gap-1.5 text-slate-500">
+                                <span>&bull;</span>
+                                <span x-text="'Sync ' + (marketPulse?.last_sync_display || ingestionData?.freshness?.last_sync_formatted)"></span>
+                            </span>
+                        </template>
                     </div>
+
+                    <button type="button"
+                            @click="toggleTheme()"
+                            :title="themeMode === 'light' ? 'Passer au mode sombre (Black)' : 'Passer au mode clair (White)'"
+                            class="px-2.5 py-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] text-slate-300 hover:text-white text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap">
+                        <span x-text="themeMode === 'light' ? '🌙' : '☀️'"></span>
+                        <span class="hidden sm:inline" x-text="themeMode === 'light' ? 'Dark' : 'White'"></span>
+                    </button>
 
                     <button x-show="currentUser.role === 'admin'"
                             @click="activeModule = 'admin'; if (!['ingestion','profiles','crawler','team','emails'].includes(adminSection)) adminSection = 'ingestion'; if (adminSection === 'emails') { fetchEmailHistory(); } else { fetchIngestionDashboard(); }"
@@ -728,6 +927,87 @@
 
                 </div>
 
+            </div>
+
+            <!-- GLOBAL LIVE AO INGESTION ACTIVITY BANNER (Identical 3-Column X/Y/Z Design as Avis) -->
+            <div x-show="aoStatus?.is_running && aoStatus?.current_run" x-cloak
+                 class="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-cyan-950/60 to-slate-900 border-2 border-cyan-500/60 p-4 sm:p-5 shadow-2xl shadow-cyan-500/20 animate-in fade-in duration-300 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <span class="relative flex h-3.5 w-3.5 flex-shrink-0">
+                            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
+                            <span class="relative inline-flex rounded-full h-3.5 w-3.5 bg-cyan-500"></span>
+                        </span>
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs font-black uppercase tracking-wider text-cyan-400 font-mono">⚡ Ingestion AO Active en Direct</span>
+                                <span class="text-xs text-slate-500">&bull;</span>
+                                <span class="text-xs font-mono font-bold text-slate-300" x-text="aoStatus?.current_run?.batch_id || 'BATCH-AO'"></span>
+                            </div>
+                            <div class="text-xs text-slate-300 font-mono mt-0.5 truncate max-w-xl" x-text="aoStatus?.current_run?.phase_label || 'Extraction des Appels d\'Offres (Atexo)...'"></div>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center gap-2.5 flex-shrink-0">
+                        <span class="px-3 py-1 rounded-xl text-xs font-mono font-black bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
+                              x-text="((aoStatus?.current_run?.progress_pct ?? 0).toFixed(0)) + '%'"></span>
+                        <button type="button" @click="activeModule = 'admin'; adminSection = 'ingestion'; ingestionDomain = 'ao'; fetchAoStatus()"
+                                class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm">
+                            <span>Inspecter la File</span> <span>→</span>
+                        </button>
+                        <button type="button" @click="abortAoSync()"
+                                class="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-xs font-bold transition-all flex items-center gap-1 shadow-sm">
+                            <span>⏹️</span> <span>Stop</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Live Sequential Queue Preview: X Loaded -> Y Loading -> Z Waiting -->
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3 font-mono text-xs">
+                    <!-- X: Loaded -->
+                    <div class="p-3 rounded-xl bg-slate-950/90 border border-emerald-500/40 flex flex-col justify-between space-y-1">
+                        <div class="flex items-center justify-between text-[11px]">
+                            <span class="text-emerald-400 font-bold flex items-center gap-1">
+                                <span>✓</span> <span>1. CHARGÉ EN BASE (X)</span>
+                            </span>
+                            <span class="text-[10px] text-emerald-400 font-bold px-1.5 py-0.2 rounded bg-emerald-500/20"
+                                  x-text="(aoStatus?.current_run?.ingested || 0) + ' persistés'"></span>
+                        </div>
+                        <div class="text-slate-200 truncate font-semibold pt-1"
+                             x-text="aoStatus?.current_run?.last_loaded_summary || 'En attente 1er AO...'"></div>
+                    </div>
+
+                    <!-- Y: Currently Loading -->
+                    <div class="p-3 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex flex-col justify-between space-y-1">
+                        <div class="flex items-center justify-between text-[11px]">
+                            <span class="text-amber-400 font-bold flex items-center gap-1">
+                                <span>⚡</span> <span>2. EN COURS (Y)</span>
+                            </span>
+                            <span class="text-[10px] text-amber-300 font-bold px-1.5 py-0.2 rounded bg-amber-500/20 animate-pulse">Extraction Atexo</span>
+                        </div>
+                        <div class="text-white truncate font-bold pt-1"
+                             x-text="aoStatus?.current_run?.current_item || 'Connexion portail Atexo...'"></div>
+                    </div>
+
+                    <!-- Z: Next Waiting in Queue -->
+                    <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between space-y-1">
+                        <div class="flex items-center justify-between text-[11px]">
+                            <span class="text-slate-400 font-bold flex items-center gap-1">
+                                <span>⏳</span> <span>3. EN ATTENTE (Z)</span>
+                            </span>
+                            <span class="text-[10px] text-slate-400 px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800"
+                                  x-text="(aoStatus?.current_run?.remaining_count ?? Math.max(0, (aoStatus?.current_run?.total || 0) - (aoStatus?.current_run?.processed || 0))) + ' à suivre'"></span>
+                        </div>
+                        <div class="text-slate-300 truncate font-semibold pt-1"
+                             x-text="aoStatus?.current_run?.next_waiting_summary || 'File en préparation...'"></div>
+                    </div>
+                </div>
+
+                <!-- Progress Line -->
+                <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden p-0.5 border border-slate-800">
+                    <div class="bg-gradient-to-r from-cyan-500 via-teal-400 to-emerald-500 h-1 rounded-full transition-all duration-300"
+                         :style="'width: ' + Math.min(100, aoStatus?.current_run?.progress_pct || 5) + '%'"></div>
+                </div>
             </div>
 
 
@@ -2918,7 +3198,7 @@
                             </span>
                         </template>
 
-                        <button x-show="currentUser.role === 'admin'"
+                    <button x-show="currentUser.role === 'admin'"
                                 @click="triggerAwardsSync(5)"
                                 :disabled="awardsSyncState?.is_running"
                                 class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50">
@@ -9295,6 +9575,8 @@
 
                 adminSection: 'ingestion',
 
+                themeMode: localStorage.getItem('bergag_theme') || 'dark',
+
                 sourceType: 'bdc',
 
                 aoSyncing: false,
@@ -9810,6 +10092,8 @@
                     this.fetchFeed();
 
                     this.fetchPipeline();
+
+                    this.fetchMarketPulse();
 
                     this.recalcStudioPricing();
 
@@ -10471,6 +10755,7 @@
                         await this.fetchProfiles();
                         await this.fetchFeed();
                         this.fetchPipeline();
+                        this.fetchMarketPulse();
                         this.recalcStudioPricing();
                         this.checkUrlHash();
                         if (this.currentUser?.role === 'admin') {
@@ -10970,6 +11255,13 @@
                     }
                 },
 
+                toggleTheme() {
+                    this.themeMode = this.themeMode === 'light' ? 'dark' : 'light';
+                    localStorage.setItem('bergag_theme', this.themeMode);
+                    document.documentElement.classList.remove('dark', 'light');
+                    document.documentElement.classList.add(this.themeMode);
+                },
+
                 async fetchAoStatus() {
                     try {
                         const tok = localStorage.getItem('bergag_token') || '';
@@ -11076,6 +11368,21 @@
                         }
                     } catch (e) {
                         this.showToast('Erreur réseau téléchargement serveur', 'error');
+                    }
+                },
+
+                async abortAoSync() {
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch('/api/admin/ao/abort', {
+                            method: 'POST',
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
+                        });
+                        const data = await res.json();
+                        this.showToast(data.message || 'Arrêt AO demandé.', 'info');
+                        await this.fetchAoStatus();
+                    } catch (e) {
+                        this.showToast('Erreur arrêt AO : ' + (e.message || e), 'error');
                     }
                 },
 
@@ -12591,6 +12898,20 @@
                 },
 
 
+
+                marketPulse: null,
+
+                async fetchMarketPulse() {
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch('/api/analytics/market-pulse', {
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
+                        });
+                        if (res.ok) {
+                            this.marketPulse = await res.json();
+                        }
+                    } catch (e) {}
+                },
 
                 async fetchIngestionDashboard() {
 
