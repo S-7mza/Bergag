@@ -337,6 +337,7 @@ urgency_range_map = URGENCY_RANGE_MAP
 # 24-hour TTL cache for pre-computed scored feed pools (key -> (timestamp, scored_items))
 # Invalidated automatically on: daily expiry (24h), ingestion completion, or profile/tuner/alignment updates.
 _FEED_SCORED_CACHE: Dict[tuple, Tuple[float, List[Any]]] = {}
+_FEED_DISK_MTIMES: Dict[tuple, float] = {}
 _FEED_COMPUTE_LOCKS: Dict[tuple, Any] = {}
 FEED_CACHE_TTL_SECONDS = 86400.0
 FEED_DISK_CACHE_DIR = Path("data/feed_score_cache")
@@ -375,6 +376,7 @@ def _save_disk_feed_cache(profile_name: str, source_type: str, items: List[Tende
             encoding="utf-8",
         )
         tmp.replace(path)
+        _FEED_DISK_MTIMES[(profile_name, source_type)] = path.stat().st_mtime
     except Exception as e:
         logger.debug(f"Disk feed cache write skipped: {e}")
 
@@ -382,6 +384,7 @@ def _save_disk_feed_cache(profile_name: str, source_type: str, items: List[Tende
 def invalidate_feed_cache(profile_name: Optional[str] = None, prewarm: bool = True):
     if profile_name is None:
         _FEED_SCORED_CACHE.clear()
+        _FEED_DISK_MTIMES.clear()
         if FEED_DISK_CACHE_DIR.exists():
             for p in FEED_DISK_CACHE_DIR.glob("*.json"):
                 try:
@@ -392,6 +395,8 @@ def invalidate_feed_cache(profile_name: Optional[str] = None, prewarm: bool = Tr
         keys_to_drop = [k for k in _FEED_SCORED_CACHE if len(k) > 1 and k[0] == profile_name or (len(k) > 2 and k[0] == "search" and k[1] == profile_name)]
         for k in keys_to_drop:
             _FEED_SCORED_CACHE.pop(k, None)
+        for k in [k for k in _FEED_DISK_MTIMES if k[0] == profile_name]:
+            _FEED_DISK_MTIMES.pop(k, None)
         if FEED_DISK_CACHE_DIR.exists():
             safe_prof = re.sub(r"[^a-zA-Z0-9_-]", "_", profile_name)
             for p in FEED_DISK_CACHE_DIR.glob(f"{safe_prof}__*.json"):
@@ -403,6 +408,22 @@ def invalidate_feed_cache(profile_name: Optional[str] = None, prewarm: bool = Tr
         schedule_feed_prewarm(profile_name)
 
 
+def _all_prewarm_targets(profile_name: Optional[str] = None) -> List[Tuple[str, str]]:
+    if profile_name:
+        return [(profile_name, "bdc"), (profile_name, "ao")]
+    try:
+        profiles = [p["id"] for p in ProfileManager().list_profiles() if p.get("id")]
+    except Exception:
+        profiles = ["special_ai_hybrid", "it_hardware"]
+    if "all" not in profiles:
+        profiles.append("all")
+    targets: List[Tuple[str, str]] = []
+    for pid in profiles:
+        targets.append((pid, "bdc"))
+        targets.append((pid, "ao"))
+    return targets
+
+
 def schedule_feed_prewarm(profile_name: Optional[str] = None) -> None:
     """Schedules non-blocking background pre-warming of 24h scored feed pools."""
     import asyncio
@@ -410,11 +431,7 @@ def schedule_feed_prewarm(profile_name: Optional[str] = None) -> None:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    targets = [(profile_name, "bdc"), (profile_name, "ao")] if profile_name else [
-        ("special_ai_hybrid", "bdc"),
-        ("special_ai_hybrid", "ao"),
-        ("it_hardware", "bdc"),
-    ]
+    targets = _all_prewarm_targets(profile_name)
     loop.create_task(prewarm_feed_caches(targets))
 
 
@@ -424,11 +441,7 @@ async def prewarm_feed_caches(targets: Optional[List[Tuple[str, str]]] = None) -
     from src.api.auth import User
 
     if targets is None:
-        targets = [
-            ("special_ai_hybrid", "bdc"),
-            ("special_ai_hybrid", "ao"),
-            ("it_hardware", "bdc"),
-        ]
+        targets = _all_prewarm_targets()
 
     dummy_admin = User(
         id="system-prewarm",
@@ -599,6 +612,38 @@ def _expand_search_word_variants(word: str) -> List[str]:
     return [v for v in variants if v]
 
 
+@router.post("/recalculate-scores")
+async def recalculate_scores_endpoint(
+    profile_name: Optional[str] = Query(None, description="Specific profile ID or None for all profiles"),
+    source_type: str = Query("all", description="bdc, ao, or all"),
+    user: User = Depends(get_current_user),
+):
+    """
+    Explicitly invalidates the 24h score cache and immediately recalculates scores
+    for BDC and/or AO tenders on demand.
+    """
+    if user.role == "viewer":
+        raise HTTPException(status_code=403, detail="Permissions insuffisantes pour recalculer les scores.")
+
+    _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
+    if isinstance(_STAGE23_CACHE, dict):
+        _STAGE23_CACHE.clear()
+
+    invalidate_feed_cache(profile_name, prewarm=False)
+
+    targets = _all_prewarm_targets(profile_name)
+    if source_type in ("bdc", "ao"):
+        targets = [(p, s) for p, s in targets if s == source_type]
+
+    await prewarm_feed_caches(targets)
+    return {
+        "status": "ok",
+        "recalculated": [f"{p}:{s}" for p, s in targets],
+        "count": len(targets),
+        "calculated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 @router.get("/feed", response_model=List[TenderFeedItem])
 async def get_tender_feed(
     response: Response,
@@ -666,16 +711,31 @@ async def get_tender_feed(
                     scored_items = list(cached_list)
         else:
             base_pool: Optional[List[TenderFeedItem]] = None
+            disk_path = _safe_cache_filename(profile_name, source_type)
+            disk_exists = disk_path.exists()
+            disk_mtime = disk_path.stat().st_mtime if disk_exists else None
+
             if base_key in _FEED_SCORED_CACHE:
                 ts, cached_list = _FEED_SCORED_CACHE[base_key]
-                if (_time.monotonic() - ts) < FEED_CACHE_TTL_SECONDS:
+                mem_mtime = _FEED_DISK_MTIMES.get(base_key)
+                # Cross-process coherence: if mp_worker updated or deleted the disk cache, reload/recompute
+                if disk_exists and mem_mtime is not None and disk_mtime is not None and disk_mtime > mem_mtime:
+                    _FEED_SCORED_CACHE.pop(base_key, None)
+                elif not disk_exists and mem_mtime is not None:
+                    _FEED_SCORED_CACHE.pop(base_key, None)
+                    _FEED_DISK_MTIMES.pop(base_key, None)
+                elif (_time.monotonic() - ts) < FEED_CACHE_TTL_SECONDS:
                     base_pool = cached_list
+
             if base_pool is None:
                 disk_pool = _load_disk_feed_cache(profile_name, source_type)
                 if disk_pool is not None:
                     _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), disk_pool)
+                    if disk_mtime is not None:
+                        _FEED_DISK_MTIMES[base_key] = disk_mtime
                     base_pool = disk_pool
             if base_pool is not None:
+                response.headers["X-Score-Cache"] = "HIT"
                 scored_items = _filter_scored_pool(
                     base_pool,
                     region=region,

@@ -1885,6 +1885,14 @@
                             <svg class="w-3.5 h-3.5" :class="{'animate-spin': aiSyncing}" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14.9-4M20 12a8 8 0 0 1-14.9 4"/></svg>
                             <span x-text="aiSyncing ? 'Diagnostic...' : 'Diagnostic IA BD'"></span>
                         </button>
+
+                        <!-- Dedicated Recalculate Scores Button (24h Cache Refresh on Demand) -->
+                        <button x-show="currentUser.role !== 'viewer'" @click="recalculateScores()" :disabled="recalculatingScores"
+                                class="px-3 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                                title="Recalculer immédiatement les scores BDC & AO pour ce profil (sinon recalcul automatique 1x/24h et à chaque ingestion)">
+                            <svg class="w-3.5 h-3.5" :class="{'animate-spin': recalculatingScores}" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                            <span x-text="recalculatingScores ? 'Recalcul...' : 'Recalculer les scores'"></span>
+                        </button>
                     </div>
 
                     <!-- Row 2: Single-Line Quick Decision & Status Pills -->
@@ -2039,8 +2047,8 @@
                                 <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path>
                             </svg>
                             <div>
-                                <div class="text-xs font-semibold text-white">Chargement des opportunités en cours...</div>
-                                <div class="text-[11px] text-slate-400">Calcul des scores et application des filtres métier</div>
+                                <div class="text-xs font-semibold text-white">Chargement des opportunités...</div>
+                                <div class="text-[11px] text-slate-400">Lecture du cache 24h et application des filtres métier</div>
                             </div>
                         </div>
                         <span class="px-2.5 py-1 rounded-md bg-white/[0.04] border border-white/[0.07] text-[11px] text-slate-300 font-mono" x-text="getProfileLabel(selectedProfile)"></span>
@@ -8014,6 +8022,13 @@
                 <span class="text-slate-500">&rsaquo;</span>
             </button>
             <button type="button" x-show="currentUser.role !== 'viewer'"
+                    @click="recalculateScores(); mobileMoreSheetOpen = false"
+                    :disabled="recalculatingScores"
+                    class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-sm font-semibold text-emerald-300 tap-scale disabled:opacity-50">
+                <span class="flex items-center gap-3"><span>🔄</span> <span x-text="recalculatingScores ? 'Recalcul en cours...' : 'Recalculer les scores (BDC & AO)'"></span></span>
+                <span class="text-slate-500">&rsaquo;</span>
+            </button>
+            <button type="button" x-show="currentUser.role !== 'viewer'"
                     @click="triggerAiDbSync(); mobileMoreSheetOpen = false"
                     class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-sm font-semibold text-indigo-300 tap-scale">
                 <span class="flex items-center gap-3"><span>🤖</span> Diagnostic IA Base de Données</span>
@@ -9960,6 +9975,7 @@
                 mobileSectorSheetOpen: false,
                 mobileFilterSheetOpen: false,
                 mobileMoreSheetOpen: false,
+                recalculatingScores: false,
 
                 availableProfiles: [],
                 sectorModalOpen: false,
@@ -10877,6 +10893,28 @@
                         this.showToast('Erreur lors du diagnostic IA : ' + e, 'error');
                     } finally {
                         this.aiSyncing = false;
+                    }
+                },
+
+                async recalculateScores() {
+                    this.recalculatingScores = true;
+                    try {
+                        const prof = encodeURIComponent(this.selectedProfile || 'special_ai_hybrid');
+                        const res = await fetch(`/api/tenders/recalculate-scores?profile_name=${prof}&source_type=all`, {
+                            method: 'POST',
+                            headers: window.BergagAPI ? window.BergagAPI.authHeaders() : {},
+                        });
+                        const data = await res.json();
+                        if (res.ok && data.status === 'ok') {
+                            this.showToast('Scores BDC & AO recalculés avec succès !', 'success');
+                            await this.fetchFeed();
+                        } else {
+                            this.showToast('Erreur recalcul : ' + (data.detail || 'Accès refusé'), 'error');
+                        }
+                    } catch (e) {
+                        this.showToast('Erreur lors du recalcul des scores : ' + e, 'error');
+                    } finally {
+                        this.recalculatingScores = false;
                     }
                 },
 
