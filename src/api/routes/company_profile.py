@@ -104,7 +104,7 @@ def _render_userscript(profile: Dict[str, Any], server_url: str = "") -> str:
     return f"""// ==UserScript==
 // @name         Bergag - Assistant Retrait DCE Atexo
 // @namespace    https://bergag.nexenflow.com/
-// @version      1.1.0
+// @version      1.3.0
 // @description  Pré-remplit vos coordonnées réelles sur marchespublics.gov.ma et transfère automatiquement le DCE ZIP vers Bergag.
 // @match        https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDemandeTelechargementDce*
 {update_lines}{connect_lines}
@@ -247,7 +247,10 @@ def _render_userscript(profile: Dict[str, Any], server_url: str = "") -> str:
                     onload: function (res) {{
                         if (res.status >= 200 && res.status < 300) {{
                             try {{ sessionStorage.removeItem(STORAGE_KEY); }} catch (e) {{}}
-                            showBanner('✅ DCE reçu par Bergag ! Vous pouvez fermer cet onglet.', 'success');
+                            showBanner('✅ DCE reçu par Bergag ! Fermeture...', 'success');
+                            setTimeout(() => {{
+                                try {{ window.close(); }} catch (e) {{}}
+                            }}, 900);
                         }} else {{
                             showBanner(`❌ Envoi Bergag refusé (HTTP ${{res.status}}).`, 'error');
                         }}
@@ -285,15 +288,36 @@ def _render_userscript(profile: Dict[str, Any], server_url: str = "") -> str:
     setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_tel', PROFILE.tel);
     setVal('ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_fax', PROFILE.fax);
 
-    if (ctx) {{
-        showBanner('Bergag prêt : cliquez sur Valider pour transférer le DCE automatiquement.', 'info');
-    }}
-
     const validateBtn = document.getElementById('ctl0_CONTENU_PAGE_validateButton');
     if (validateBtn) {{
         validateBtn.style.outline = '3px solid #10b981';
         validateBtn.style.outlineOffset = '2px';
         validateBtn.scrollIntoView({{ behavior: 'smooth', block: 'center' }});
+
+        if (ctx && !ctx.submitted) {{
+            const reqIds = [
+                'ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_nom',
+                'ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_prenom',
+                'ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_email',
+                'ctl0_CONTENU_PAGE_EntrepriseFormulaireDemande_raisonSocial',
+            ];
+            const allFilled = reqIds.every((id) => {{
+                const el = document.getElementById(id);
+                return el && el.value && el.value.trim().length > 0;
+            }});
+            const termsOk = !!(acceptBox && acceptBox.checked);
+
+            if (allFilled && termsOk) {{
+                ctx.submitted = true;
+                try {{ sessionStorage.setItem(STORAGE_KEY, JSON.stringify(ctx)); }} catch (e) {{}}
+                showBanner('⏳ Validation automatique du formulaire Atexo...', 'info');
+                setTimeout(() => validateBtn.click(), 350);
+            }} else {{
+                showBanner('⚠️ Profil incomplet : vérifiez les champs requis puis cliquez sur Valider.', 'warn');
+            }}
+        }} else if (ctx && ctx.submitted) {{
+            showBanner('⚠️ Validation déjà tentée : vérifiez le formulaire puis cliquez sur Valider.', 'warn');
+        }}
     }}
 }})();
 """

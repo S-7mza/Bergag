@@ -88,7 +88,9 @@ def test_userscript_includes_download_and_forward_logic():
         {"nom": "Doe", "prenom": "Jane", "email": "jane@example.com"},
         server_url="https://bergag.nexenflow.com",
     )
-    assert "// @version      1.1.0" in script
+    assert "// @version      1.3.0" in script
+    assert "window.close()" in script
+    assert "ctx.submitted" in script
     assert "// @grant        GM_xmlhttpRequest" in script
     assert "// @connect      bergag.nexenflow.com" in script
     assert "// @updateURL    https://bergag.nexenflow.com/api/admin/company-profile/userscript.user.js" in script

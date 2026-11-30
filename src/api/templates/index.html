@@ -11818,7 +11818,20 @@
                     } catch (e) {
                         // Fallback to plain URL if token generation fails
                     }
-                    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+                    const w = 960;
+                    const h = 780;
+                    const left = Math.max(0, Math.round((window.screen.width - w) / 2));
+                    const top = Math.max(0, Math.round((window.screen.height - h) / 2));
+                    const popup = window.open(
+                        targetUrl,
+                        'bergag_atexo_dce',
+                        `width=${w},height=${h},left=${left},top=${top},menubar=no,toolbar=no,location=yes,resizable=yes,scrollbars=yes`
+                    );
+                    if (!popup) {
+                        window.open(targetUrl, '_blank', 'noopener,noreferrer');
+                    } else {
+                        popup.focus();
+                    }
                     this.aoDownloadStatus = 'pending';
                     this.aoDownloadMessage = 'En attente du téléchargement DCE depuis votre navigateur (validez le formulaire Atexo)...';
                     this.startAoDcePolling();
