@@ -8416,27 +8416,11 @@
                             </div>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
-                            <button x-show="currentUser.role !== 'viewer'"
-                                    type="button"
-                                    @click="autoDownloadAoDce(false)"
-                                    :disabled="aoAutoDownloading"
-                                    class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
-                                <span x-show="!aoAutoDownloading">⚡</span>
-                                <span x-show="aoAutoDownloading" class="animate-spin">⚙️</span>
-                                <span x-text="aoAutoDownloading ? 'Téléchargement...' : 'Télécharger DCE Auto'"></span>
-                            </button>
-                            <button x-show="aoDownloadStatus === 'blocked' || aoDownloadStatus === 'captcha'"
-                                    x-cloak
-                                    type="button"
-                                    @click="autoDownloadAoDce(true)"
-                                    :disabled="aoAutoDownloading"
-                                    class="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
-                                <span>🖥️</span> Compléter manuellement
-                            </button>
                             <button type="button"
                                     @click="openAtexoDceWithToken()"
-                                    class="px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
-                                <span>📥</span>
+                                    class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                                <span x-show="!aoDceWaiting">📥</span>
+                                <span x-show="aoDceWaiting" class="animate-spin">⏳</span>
                                 <span x-text="aoDceWaiting ? 'En attente du DCE...' : 'Télécharger DCE (Atexo) ↗'"></span>
                             </button>
                             <label x-show="currentUser.role !== 'viewer'"
