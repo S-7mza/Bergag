@@ -10,6 +10,9 @@ document.addEventListener('alpine:init', () => {
             full_name: '',
             email: '',
             role: 'viewer',
+            title: '',
+            default_profile: 'it_hardware',
+            allowed_profiles: ['*'],
             permissions: [],
         },
         marketPulse: null,
@@ -42,6 +45,9 @@ document.addEventListener('alpine:init', () => {
                         full_name: data.full_name || data.email || 'Utilisateur',
                         email: data.email || '',
                         role: data.role || 'viewer',
+                        title: data.title || '',
+                        default_profile: data.default_profile || 'it_hardware',
+                        allowed_profiles: data.allowed_profiles || ['*'],
                         permissions: data.permissions || [],
                     };
                     this.isAuthenticated = true;

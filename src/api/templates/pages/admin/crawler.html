@@ -15,15 +15,15 @@
                 <p class="text-xs text-slate-400">Pilotage du daemon de collecte autonome et état du bypass WAF</p>
             </div>
 
-            <div x-show="$store.app.hasPermission('crawler:trigger')" class="flex items-center gap-3">
-                <select x-model="crawlPagesInput" class="bg-slate-950 border border-slate-800 text-xs rounded-xl px-3 py-2 text-slate-300 outline-none">
+            <div x-show="$store.app.hasPermission('crawler:trigger')" class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+                <select x-model="crawlPagesInput" class="bg-slate-950 border border-slate-800 text-xs rounded-2xl px-3.5 py-2.5 text-slate-300 outline-none">
                     <option value="1">1 page (50 avis)</option>
                     <option value="2">2 pages (100 avis)</option>
                     <option value="5">5 pages (250 avis)</option>
                 </select>
 
                 <button type="button" @click="triggerCrawl()" :disabled="crawlerTelemetry.status === 'crawling'"
-                        class="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 text-slate-950 font-bold text-xs rounded-xl transition-all shadow-lg shadow-emerald-500/20 flex items-center gap-2">
+                        class="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 text-slate-950 font-black text-xs rounded-2xl transition-all shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 tap-scale">
                     <span x-show="crawlerTelemetry.status !== 'crawling'">⚡</span>
                     <span x-show="crawlerTelemetry.status === 'crawling'" class="animate-spin">⚙️</span>
                     <span x-text="crawlerTelemetry.status === 'crawling' ? 'Collecte en cours...' : 'Lancer Collecte Live'"></span>
@@ -31,7 +31,7 @@
             </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
             <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
                 <span class="text-[10px] text-slate-500 font-semibold block uppercase">Statut Démon</span>
                 <span class="font-bold text-sm capitalize flex items-center gap-2 mt-1"

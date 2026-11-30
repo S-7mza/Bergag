@@ -8,6 +8,7 @@ client = TestClient(app)
 def test_all_feature_pages_render():
     pages = [
         ("/login", "Bergag Intelligence"),
+        ("/profil", "Mon Profil"),
         ("/pipeline", "Pipeline de Suivi"),
         ("/radar", "Radar &amp; Concurrence"),
         ("/tuner", "Swipe &amp; Tune"),
@@ -82,6 +83,7 @@ def test_all_static_assets_served():
         "/static/css/app.css",
         "/static/js/core/api.js",
         "/static/js/core/store.js",
+        "/static/js/pages/profile.js",
         "/static/js/pages/avis_detail.js",
         "/static/js/pages/ao_detail.js",
         "/static/js/pages/pipeline.js",

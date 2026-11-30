@@ -15,6 +15,12 @@ async def login_page(request: Request):
     return templates.TemplateResponse(request, "pages/login.html", {"active_nav": "login"})
 
 
+@router.get("/profil", response_class=HTMLResponse)
+async def user_profile_page(request: Request):
+    """Dedicated mobile-first user profile & preferences hub."""
+    return templates.TemplateResponse(request, "pages/profile.html", {"active_nav": "profile"})
+
+
 @router.get("/ao/{portal_id}", response_class=HTMLResponse)
 async def ao_detail_page(portal_id: int, request: Request):
     """Dedicated full-page Appel d'Offres (AO) dossier."""

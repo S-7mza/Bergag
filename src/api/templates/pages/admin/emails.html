@@ -37,9 +37,9 @@
                     <div class="p-6 text-center text-xs text-slate-500">Aucun e-mail enregistré pour le moment.</div>
                 </template>
                 <template x-for="em in emailHistory" :key="em.id">
-                    <button type="button" @click="openEmailDetail(em.id)"
+                    <button type="button" @click="openEmailDetail(em.id); $nextTick(() => { if (window.innerWidth < 1024) document.getElementById('email-viewer-panel')?.scrollIntoView({behavior: 'smooth', block: 'start'}); })"
                             :class="selectedEmail?.id === em.id ? 'bg-indigo-500/15 border-l-2 border-indigo-400' : 'hover:bg-white/[0.03]'"
-                            class="w-full text-left p-3.5 transition-colors block">
+                            class="w-full text-left p-3.5 transition-colors block tap-scale">
                         <div class="flex items-center justify-between gap-2 mb-1">
                             <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300"
                                   x-text="em.email_type === 'daily_digest' ? 'DIGEST 08H' : 'DECISION CARD'"></span>
@@ -62,7 +62,7 @@
         </div>
 
         <!-- Right: Full Content Viewer -->
-        <div class="lg:col-span-7 bg-[#0f1623] border border-white/[0.06] rounded-xl overflow-hidden flex flex-col">
+        <div id="email-viewer-panel" class="lg:col-span-7 bg-[#0f1623] border border-white/[0.06] rounded-xl overflow-hidden flex flex-col">
             <template x-if="!selectedEmail">
                 <div class="p-12 text-center text-xs text-slate-500 my-auto">
                     Sélectionnez un e-mail dans la liste de gauche pour afficher son contenu complet.

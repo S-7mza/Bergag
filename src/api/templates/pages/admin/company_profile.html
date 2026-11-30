@@ -7,19 +7,41 @@
 {% endblock %}
 
 {% block admin_content %}
-<div x-data="adminCompanyProfilePage()" class="space-y-6">
-    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-xl space-y-6">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
-            <div>
-                <h1 class="text-base font-bold text-white">Profil Entreprise Réel &amp; Assistant DCE Atexo</h1>
-                <p class="text-xs text-slate-400 mt-1">
-                    Enregistrez vos coordonnées officielles une seule fois pour pré-remplir Atexo via Tampermonkey et importer automatiquement les DCE depuis votre dossier Téléchargements.
-                </p>
+<div x-data="adminCompanyProfilePage()" class="space-y-4 sm:space-y-6">
+    <!-- Live Business Identity Card Preview (LinkedIn / WhatsApp Business Style) -->
+    <div class="bg-gradient-to-br from-[#11141b] via-[#131926] to-[#11141b] rounded-3xl border border-white/[0.08] p-5 shadow-2xl relative overflow-hidden">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="flex items-center gap-3.5 min-w-0">
+                <div class="w-14 h-14 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center font-black text-xl text-cyan-300 shrink-0"
+                     x-text="(profile.raison_social || 'E').substring(0, 2).toUpperCase()"></div>
+                <div class="min-w-0">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <h1 class="text-base font-extrabold text-white truncate" x-text="profile.raison_social || 'Profil Entreprise Réel'"></h1>
+                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold"
+                              :class="profileReady ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'"
+                              x-text="profileReady ? '✓ Prêt Atexo' : 'À compléter'"></span>
+                    </div>
+                    <div class="text-xs text-slate-400 mt-0.5 truncate" x-text="(profile.prenom || '') + ' ' + (profile.nom || '') + (profile.email ? ' • ' + profile.email : '')"></div>
+                    <div class="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-mono text-slate-400">
+                        <span x-show="profile.ice" x-text="'ICE: ' + profile.ice"></span>
+                        <span x-show="profile.ville" x-text="'📍 ' + profile.ville"></span>
+                    </div>
+                </div>
             </div>
+
             <button type="button" @click="downloadUserscript()"
-                    class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors shrink-0">
-                🧩 Télécharger Script Tampermonkey (.user.js)
+                    class="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors shrink-0 tap-scale flex items-center justify-center gap-1.5">
+                <span>🧩</span> Script Tampermonkey (.user.js)
             </button>
+        </div>
+    </div>
+
+    <div class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-5 sm:p-6 shadow-xl space-y-5">
+        <div class="border-b border-white/[0.07] pb-3">
+            <h2 class="text-sm font-bold text-white">Coordonnées Officielles &amp; Assistant DCE</h2>
+            <p class="text-xs text-slate-400 mt-0.5">
+                Enregistrez vos coordonnées une seule fois pour pré-remplir Atexo et importer automatiquement les DCE.
+            </p>
         </div>
 
         <form @submit.prevent="saveProfile()" class="space-y-4 text-xs">

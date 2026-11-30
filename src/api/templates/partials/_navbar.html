@@ -1,23 +1,35 @@
-<!-- Top App Bar -->
-<header class="bg-[#0e1117]/95 backdrop-blur-sm border-b border-white/[0.07] sticky top-0 z-40">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap justify-between items-center gap-4">
+<!-- Top App Bar + Native Mobile Shell -->
+<div x-data="{ mobileMoreOpen: false }">
+<header class="bg-[#0e1117]/90 backdrop-blur-xl border-b border-white/[0.07] sticky top-0 z-40 pt-safe">
+    <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-2.5 flex justify-between items-center gap-3">
         <!-- Brand -->
-        <a href="/" class="flex items-center gap-3 group">
-            <div class="w-8 h-8 rounded-lg bg-emerald-500 flex items-center justify-center font-bold text-sm text-zinc-950 tracking-tight group-hover:bg-emerald-400 transition-colors">
+        <a href="/" class="flex items-center gap-2.5 group tap-scale min-w-0">
+            <div class="w-8 h-8 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-sm text-zinc-950 tracking-tight group-hover:bg-emerald-400 transition-colors shrink-0 shadow-sm shadow-emerald-500/20">
                 B
             </div>
-            <div>
+            <div class="min-w-0">
                 <div class="flex items-center gap-2">
                     <span class="text-sm font-semibold tracking-tight text-white">Bergag</span>
                     <span class="text-[11px] text-slate-500 font-normal hidden sm:inline">&bull; Portail Marocain des Marchés Publics</span>
                 </div>
-                <p class="text-[11px] text-slate-500 sm:hidden">Portail Marocain des Marchés Publics</p>
+                <p class="text-[10px] text-slate-500 sm:hidden truncate">Marchés Publics Maroc</p>
             </div>
         </a>
 
-        <!-- User Account Pill -->
-        <div class="flex items-center gap-3">
-            <div x-show="$store.app.isAuthenticated" x-cloak class="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800">
+        <!-- User Account Pill + Mobile Live Pulse -->
+        <div class="flex items-center gap-2 shrink-0">
+            <!-- Mobile Live Pulse Pill -->
+            <button type="button" @click="mobileMoreOpen = true" x-show="$store.app.marketPulse" x-cloak
+                    class="md:hidden flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[10px] font-semibold text-slate-300 tabular-nums tap-scale">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span x-text="($store.app.marketPulse?.active_bdc || 0) + ' BDC'"></span>
+                <template x-if="($store.app.marketPulse?.closing_24h || 0) > 0">
+                    <span class="text-amber-300" x-text="'• ' + $store.app.marketPulse.closing_24h + ' <24h'"></span>
+                </template>
+            </button>
+
+            <a x-show="$store.app.isAuthenticated" x-cloak href="/profil" title="Mon Profil &amp; Préférences"
+               class="flex items-center gap-2 px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/40 transition-colors tap-scale">
                 <div class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs uppercase shadow-sm"
                      :class="{
                         'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30': $store.app.currentUser.role === 'admin',
@@ -38,11 +50,11 @@
                               x-text="$store.app.currentUser.role"></span>
                     </div>
                 </div>
-                <button type="button" @click="$store.app.logout()" title="Se déconnecter"
-                        class="ml-1 px-2 py-1 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 text-[11px] font-medium transition-colors">
+                <button type="button" @click.prevent.stop="$store.app.logout()" title="Se déconnecter"
+                        class="hidden sm:inline-flex ml-1 px-2 py-1 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 text-[11px] font-medium transition-colors">
                     Quitter
                 </button>
-            </div>
+            </a>
 
             <a x-show="!$store.app.isAuthenticated && !$store.app.authLoading" x-cloak href="/login"
                class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition-colors">
@@ -52,8 +64,8 @@
     </div>
 </header>
 
-<!-- Sub-Nav Modules Bar (Real Multi-Page Links) -->
-<div class="bg-[#0e1117] border-b border-white/[0.06] px-4 sm:px-6 lg:px-8">
+<!-- Desktop Sub-Nav Modules Bar -->
+<div class="hidden md:block bg-[#0e1117] border-b border-white/[0.06] px-4 sm:px-6 lg:px-8">
     <div class="max-w-7xl mx-auto flex items-center justify-between overflow-x-auto py-1.5 gap-4">
         <nav class="flex items-center gap-1 text-xs font-medium">
             <a href="/"
@@ -123,4 +135,124 @@
             </a>
         </div>
     </div>
+</div>
+
+<!-- Native Mobile Bottom Tab Bar -->
+<nav class="md:hidden fixed bottom-0 inset-x-0 z-40 mobile-bottom-nav px-2 pt-1.5" aria-label="Navigation mobile">
+    <div class="grid grid-cols-5 items-center gap-1 max-w-lg mx-auto">
+        <a href="/" class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale {{ 'text-emerald-400' if active_nav == 'feed' else 'text-slate-400 hover:text-slate-200' }}">
+            <span class="px-3 py-1 rounded-full {{ 'bg-emerald-500/15' if active_nav == 'feed' else '' }}">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+            </span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Flux</span>
+        </a>
+
+        <a href="/pipeline" class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale {{ 'text-emerald-400' if active_nav == 'pipeline' else 'text-slate-400 hover:text-slate-200' }}">
+            <span class="px-3 py-1 rounded-full {{ 'bg-emerald-500/15' if active_nav == 'pipeline' else '' }}">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h6M8 17h4"/></svg>
+            </span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Dossiers</span>
+        </a>
+
+        <a x-show="$store.app.hasPermission('radar:view_all') || $store.app.hasPermission('radar:view_competitors')" x-cloak
+           href="/radar" class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale {{ 'text-emerald-400' if active_nav == 'radar' else 'text-slate-400 hover:text-slate-200' }}">
+            <span class="px-3 py-1 rounded-full {{ 'bg-emerald-500/15' if active_nav == 'radar' else '' }}">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V8M17 16v-8"/></svg>
+            </span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Radar</span>
+        </a>
+
+        <a x-show="$store.app.currentUser.role !== 'viewer'" x-cloak
+           href="/tuner" class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale {{ 'text-indigo-400' if active_nav == 'tuner' else 'text-slate-400 hover:text-slate-200' }}">
+            <span class="px-3 py-1 rounded-full {{ 'bg-indigo-500/15' if active_nav == 'tuner' else '' }}">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
+            </span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Swipe IA</span>
+        </a>
+
+        <button type="button" @click="mobileMoreOpen = true"
+                class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale {{ 'text-emerald-400' if active_nav in ['pricing', 'admin'] else 'text-slate-400 hover:text-slate-200' }}">
+            <span class="px-3 py-1 rounded-full {{ 'bg-emerald-500/15' if active_nav in ['pricing', 'admin'] else '' }}">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></svg>
+            </span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Plus</span>
+        </button>
+    </div>
+</nav>
+
+<!-- Native Mobile "Plus / Menu" Bottom Sheet -->
+<div x-show="mobileMoreOpen" x-cloak
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     x-transition:leave="transition ease-in duration-150"
+     x-transition:leave-start="opacity-100"
+     x-transition:leave-end="opacity-0"
+     @click="mobileMoreOpen = false"
+     class="md:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end">
+    <div @click.stop
+         x-transition:enter="transition ease-out duration-220"
+         x-transition:enter-start="translate-y-full"
+         x-transition:enter-end="translate-y-0"
+         x-transition:leave="transition ease-in duration-160"
+         x-transition:leave-start="translate-y-0"
+         x-transition:leave-end="translate-y-full"
+         class="w-full bg-[#11141b] border-t border-white/10 rounded-t-3xl p-4 pb-safe space-y-4 max-h-[85dvh] overflow-y-auto shadow-2xl">
+        <div class="mobile-sheet-handle"></div>
+
+        <!-- Account Summary (Tap to open /profil) -->
+        <div x-show="$store.app.isAuthenticated" class="flex items-center justify-between p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07]">
+            <a href="/profil" class="flex items-center gap-3 min-w-0 flex-1 tap-scale">
+                <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center font-black text-sm uppercase shrink-0"
+                     x-text="($store.app.currentUser.full_name || 'U').substring(0, 2)"></div>
+                <div class="min-w-0">
+                    <div class="text-sm font-bold text-white truncate" x-text="$store.app.currentUser.full_name"></div>
+                    <div class="text-[11px] text-emerald-400 font-semibold" x-text="$store.app.currentUser.role.toUpperCase() + ' • Voir profil ›'"></div>
+                </div>
+            </a>
+            <button type="button" @click="$store.app.logout()" class="px-3 py-2 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30 text-xs font-bold tap-scale shrink-0">
+                Déconnexion
+            </button>
+        </div>
+
+        <!-- Live Market Pulse -->
+        <div x-show="$store.app.marketPulse" class="grid grid-cols-3 gap-2 text-center">
+            <div class="p-2.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                <div class="text-base font-black text-emerald-400 tabular-nums" x-text="($store.app.marketPulse?.active_bdc || 0).toLocaleString('fr-FR')"></div>
+                <div class="text-[10px] text-slate-400 font-medium">BDC Actifs</div>
+            </div>
+            <div class="p-2.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                <div class="text-base font-black text-cyan-400 tabular-nums" x-text="($store.app.marketPulse?.active_ao || 0).toLocaleString('fr-FR')"></div>
+                <div class="text-[10px] text-slate-400 font-medium">AO Actifs</div>
+            </div>
+            <div class="p-2.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                <div class="text-base font-black text-amber-400 tabular-nums" x-text="$store.app.marketPulse?.closing_24h || 0"></div>
+                <div class="text-[10px] text-slate-400 font-medium">Clôture &lt;24h</div>
+            </div>
+        </div>
+
+        <!-- Tools & Admin Links -->
+        <div class="space-y-1.5">
+            <a x-show="$store.app.hasPermission('tender:pricing_calculator')" href="/chiffrage"
+               class="flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-sm font-semibold text-white tap-scale">
+                <span class="flex items-center gap-3"><span>💰</span> Chiffrage &amp; Simulateur Art. 91</span>
+                <span class="text-slate-500">&rsaquo;</span>
+            </a>
+
+            <template x-if="$store.app.currentUser.role === 'admin'">
+                <div class="pt-2 space-y-1.5">
+                    <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Administration</div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <a href="/admin/ingestion" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">⚡ Couverture &amp; Lots</a>
+                        <a href="/admin/crawler" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">🕷️ Crawler WAF</a>
+                        <a href="/admin/profils" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">🏷️ Profils YAML</a>
+                        <a href="/admin/equipe" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">👥 Équipe &amp; RBAC</a>
+                        <a href="/admin/emails" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">✉️ E-mails</a>
+                        <a href="/admin/profil-entreprise" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">🏢 Entreprise &amp; DCE</a>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+</div>
 </div>

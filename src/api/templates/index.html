@@ -2,7 +2,13 @@
 <html lang="fr" class="dark h-full bg-[#0a0c10] text-slate-100 selection:bg-emerald-500/30 selection:text-emerald-200">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0a0c10">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Bergag">
+    <link rel="manifest" href="/static/manifest.json">
+    <link rel="stylesheet" href="/static/css/app.css">
     <title>Bergag &bull; Veille Marchés Publics Maroc</title>
     <!-- OG_META_PLACEHOLDER -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -376,20 +382,24 @@
         <div x-show="isAuthenticated" x-cloak class="flex-1 flex flex-col">
 
         <!-- Top App Bar -->
-        <header class="bg-[#0e1117]/95 backdrop-blur-sm border-b border-white/[0.07] sticky top-0 z-40">
-            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap justify-between items-center gap-4">
+        <header class="bg-[#0e1117]/90 backdrop-blur-xl border-b border-white/[0.07] sticky top-0 z-40 pt-safe">
+            <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-2.5 flex justify-between items-center gap-2.5">
 
                 <!-- Brand -->
-                <div class="flex items-center gap-3">
-                    <div class="w-8 h-8 rounded-lg bg-emerald-500 flex items-center justify-center font-bold text-sm text-zinc-950 tracking-tight">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="w-8 h-8 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-sm text-zinc-950 tracking-tight shrink-0 shadow-sm shadow-emerald-500/20">
                         B
                     </div>
-                    <div>
+                    <div class="min-w-0">
                         <div class="flex items-center gap-2">
                             <h1 class="text-sm font-semibold tracking-tight text-white">Bergag</h1>
                             <span class="text-[11px] text-slate-500 font-normal hidden sm:inline">&bull; Portail Marocain des Marchés Publics</span>
                         </div>
-                        <p class="text-[11px] text-slate-500 sm:hidden">Portail Marocain des Marchés Publics</p>
+                        <button type="button" @click="mobileSectorSheetOpen = true"
+                                class="sm:hidden flex items-center gap-1 text-[11px] text-emerald-400 font-semibold truncate max-w-[175px] tap-scale">
+                            <span class="truncate" x-text="getProfileLabel(selectedProfile)"></span>
+                            <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+                        </button>
                     </div>
                 </div>
 
@@ -544,8 +554,8 @@
 
 
 
-        <!-- Sub-Nav Modules Bar -->
-        <div class="bg-[#0e1117] border-b border-white/[0.06] px-4 sm:px-6 lg:px-8">
+        <!-- Sub-Nav Modules Bar (Desktop) -->
+        <div class="hidden md:block bg-[#0e1117] border-b border-white/[0.06] px-4 sm:px-6 lg:px-8">
             <div class="max-w-7xl mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between py-1.5 gap-2">
                 <nav class="flex flex-wrap items-center gap-1 text-xs font-medium">
                     <button @click="activeModule = 'feed'"
@@ -665,7 +675,7 @@
 
         <!-- Main Workspace -->
 
-        <main class="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full">
+        <main class="flex-1 max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 pb-24 md:py-6 w-full">
 
 
 
@@ -1764,8 +1774,62 @@
 
 
 
-                <!-- Clean Progressive-Disclosure Filter Bar -->
-                <div class="bg-[#11141b] rounded-xl border border-white/[0.07] p-3.5 space-y-3">
+                <!-- Native Mobile Search & Swipeable Quick-Filter Chip Rail -->
+                <div class="md:hidden space-y-2.5">
+                    <div class="flex items-center gap-2">
+                        <div class="relative flex-1">
+                            <svg class="w-4 h-4 text-slate-500 absolute left-3.5 top-3 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                            <input type="search" x-model="searchQuery" @input.debounce.250ms="fetchFeed()" placeholder="Rechercher un marché, acheteur..."
+                                   class="w-full bg-[#11141b] border border-white/[0.09] pl-10 pr-8 py-2.5 rounded-2xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 shadow-sm">
+                            <button x-show="searchQuery" @click="searchQuery = ''; fetchFeed()" class="absolute right-3 top-2.5 text-slate-400 text-base leading-none">&times;</button>
+                        </div>
+                        <button type="button" @click="mobileFilterSheetOpen = true"
+                                :class="activeFilterChips.length > 0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-[#11141b] text-slate-200 border-white/[0.09]'"
+                                class="relative h-[44px] px-3.5 rounded-2xl border flex items-center justify-center gap-1.5 shrink-0 tap-scale shadow-sm">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
+                            <span class="text-xs font-semibold">Filtres</span>
+                            <span x-show="activeFilterChips.length > 0" class="px-1.5 py-0.5 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-black leading-none" x-text="activeFilterChips.length"></span>
+                        </button>
+                    </div>
+
+                    <!-- Horizontal Swipeable Chip Rail -->
+                    <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-3.5 px-3.5">
+                        <button type="button" @click="minScore = 0; alignmentFilter = 'all'; fetchFeed()"
+                                :class="minScore === 0 && alignmentFilter === 'all' ? 'bg-white text-slate-950 font-bold' : 'bg-[#11141b] text-slate-300 border border-white/[0.08]'"
+                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
+                            Tous (<span x-text="feedStats.total || items.length"></span>)
+                        </button>
+                        <button type="button" @click="minScore = 80; alignmentFilter = 'all'; fetchFeed()"
+                                :class="minScore === 80 && alignmentFilter === 'all' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#11141b] text-emerald-300 border border-emerald-500/25'"
+                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
+                            🎯 GO ≥80% <span x-show="feedStats.ge80 > 0" x-text="'(' + feedStats.ge80 + ')'"></span>
+                        </button>
+                        <button type="button" @click="minScore = 50; alignmentFilter = 'all'; fetchFeed()"
+                                :class="minScore === 50 && alignmentFilter === 'all' ? 'bg-amber-400 text-slate-950 font-bold' : 'bg-[#11141b] text-amber-300 border border-amber-500/25'"
+                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
+                            ≥ 50% <span x-show="feedStats.ge50 > 0" x-text="'(' + feedStats.ge50 + ')'"></span>
+                        </button>
+                        <button type="button" @click="statusFilter = (statusFilter === 'open' ? 'all' : 'open'); fetchFeed()"
+                                :class="statusFilter === 'open' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-semibold' : 'bg-[#11141b] text-slate-400 border-white/[0.08]'"
+                                class="px-3.5 py-1.5 rounded-full border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5">
+                            <span class="w-1.5 h-1.5 rounded-full" :class="statusFilter === 'open' ? 'bg-emerald-400' : 'bg-slate-600'"></span>
+                            <span>Actifs</span>
+                        </button>
+                        <button type="button" @click="selectedUrgency = (selectedUrgency === 'urgent' ? 'all' : 'urgent'); fetchFeed()"
+                                :class="selectedUrgency === 'urgent' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
+                                class="px-3.5 py-1.5 rounded-full border text-xs whitespace-nowrap shrink-0 tap-scale">
+                            🔥 Urgent &lt;48h
+                        </button>
+                        <button type="button" @click="alignmentFilter = (alignmentFilter === 'aligned' ? 'all' : 'aligned'); minScore = 0; fetchFeed()"
+                                :class="alignmentFilter === 'aligned' ? 'bg-teal-500/20 text-teal-300 border-teal-500/40 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
+                                class="px-3.5 py-1.5 rounded-full border text-xs whitespace-nowrap shrink-0 tap-scale">
+                            ✅ Confirmés
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Clean Progressive-Disclosure Filter Bar (Desktop) -->
+                <div class="hidden md:block bg-[#11141b] rounded-xl border border-white/[0.07] p-3.5 space-y-3">
 
                     <!-- Row 1: Primary Search + Sort + Filters Toggle + View Mode -->
                     <div class="flex flex-wrap lg:flex-nowrap items-center gap-2.5">
@@ -7681,13 +7745,208 @@
 
         </main>
 
+<!-- Native Mobile Bottom Tab Bar (SPA Modules) -->
+<nav class="md:hidden fixed bottom-0 inset-x-0 z-40 mobile-bottom-nav px-2 pt-1.5" aria-label="Navigation mobile">
+    <div class="grid grid-cols-5 items-center gap-1 max-w-lg mx-auto">
+        <button type="button" @click="activeModule = 'feed'; window.scrollTo({top: 0, behavior: 'smooth'})"
+                :class="activeModule === 'feed' ? 'text-emerald-400' : 'text-slate-400'"
+                class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale relative">
+            <span class="px-3 py-1 rounded-full" :class="activeModule === 'feed' ? 'bg-emerald-500/15' : ''">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+            </span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Flux</span>
+        </button>
+
+        <button type="button" @click="activeModule = 'pipeline'; fetchPipeline(); window.scrollTo({top: 0, behavior: 'smooth'})"
+                :class="activeModule === 'pipeline' ? 'text-emerald-400' : 'text-slate-400'"
+                class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale relative">
+            <span class="px-3 py-1 rounded-full relative" :class="activeModule === 'pipeline' ? 'bg-emerald-500/15' : ''">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h6M8 17h4"/></svg>
+                <span x-show="pipelineItems.length > 0" class="absolute -top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-slate-950 text-[9px] font-black flex items-center justify-center" x-text="pipelineItems.length"></span>
+            </span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Dossiers</span>
+        </button>
+
+        <button type="button" x-show="hasPermission('radar:view_all') || hasPermission('radar:view_competitors')"
+                @click="activeModule = 'market_radar'; fetchMarketRadar(); window.scrollTo({top: 0, behavior: 'smooth'})"
+                :class="activeModule === 'market_radar' ? 'text-emerald-400' : 'text-slate-400'"
+                class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale">
+            <span class="px-3 py-1 rounded-full" :class="activeModule === 'market_radar' ? 'bg-emerald-500/15' : ''">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V8M17 16v-8"/></svg>
+            </span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Radar</span>
+        </button>
+
+        <button type="button" x-show="currentUser.role !== 'viewer'"
+                @click="activeModule = 'tuner'; initTuner(); window.scrollTo({top: 0, behavior: 'smooth'})"
+                :class="activeModule === 'tuner' ? 'text-indigo-400' : 'text-slate-400'"
+                class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale">
+            <span class="px-3 py-1 rounded-full" :class="activeModule === 'tuner' ? 'bg-indigo-500/15' : ''">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
+            </span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Swipe IA</span>
+        </button>
+
+        <button type="button" @click="mobileMoreSheetOpen = true"
+                :class="['pricing', 'admin'].includes(activeModule) ? 'text-emerald-400' : 'text-slate-400'"
+                class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale">
+            <span class="px-3 py-1 rounded-full" :class="['pricing', 'admin'].includes(activeModule) ? 'bg-emerald-500/15' : ''">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></svg>
+            </span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Plus</span>
+        </button>
+    </div>
+</nav>
+
+<!-- Mobile Bottom Sheet: Sector Switcher -->
+<div x-show="mobileSectorSheetOpen" x-cloak @click="mobileSectorSheetOpen = false"
+     class="md:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end">
+    <div @click.stop class="w-full bg-[#11141b] border-t border-white/10 rounded-t-3xl p-4 pb-safe space-y-3 max-h-[82dvh] overflow-y-auto shadow-2xl">
+        <div class="mobile-sheet-handle"></div>
+        <div class="flex items-center justify-between px-1">
+            <h3 class="text-sm font-bold text-white">Secteur Métier</h3>
+            <span class="text-xs font-mono text-emerald-400" x-text="(availableProfiles.filter(p => p.id !== 'all').length) + ' profils'"></span>
+        </div>
+        <div class="space-y-1.5">
+            <button type="button" @click="selectedProfile = 'all'; mobileSectorSheetOpen = false; fetchFeed()"
+                    :class="selectedProfile === 'all' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-[#0a0c10] border-white/[0.07] text-slate-200'"
+                    class="w-full text-left p-3.5 rounded-2xl border flex items-center gap-3 tap-scale">
+                <span class="text-xl">🌐</span>
+                <div class="flex-1 min-w-0">
+                    <div class="text-sm font-bold truncate">Tous les Secteurs</div>
+                    <div class="text-[11px] text-slate-400">Recherche transversale sans filtre</div>
+                </div>
+                <span x-show="selectedProfile === 'all'" class="text-emerald-400 font-bold">✓</span>
+            </button>
+            <template x-for="p in availableProfiles.filter(p => p.id !== 'all')" :key="p.id">
+                <button type="button" @click="selectedProfile = p.id; mobileSectorSheetOpen = false; fetchFeed()"
+                        :class="selectedProfile === p.id ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-[#0a0c10] border-white/[0.07] text-slate-200'"
+                        class="w-full text-left p-3.5 rounded-2xl border flex items-center gap-3 tap-scale">
+                    <span class="text-xl" x-text="p.icon || '🏷️'"></span>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-sm font-bold truncate" x-text="p.profile_name"></div>
+                        <div class="text-[11px] text-slate-400" x-text="p.catalog_count + ' concepts · ' + p.keywords_count + ' mots-clés'"></div>
+                    </div>
+                    <span x-show="selectedProfile === p.id" class="text-emerald-400 font-bold">✓</span>
+                </button>
+            </template>
+        </div>
+    </div>
+</div>
+
+<!-- Mobile Bottom Sheet: Filters & Sort -->
+<div x-show="mobileFilterSheetOpen" x-cloak @click="mobileFilterSheetOpen = false"
+     class="md:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end">
+    <div @click.stop class="w-full bg-[#11141b] border-t border-white/10 rounded-t-3xl p-4 pb-safe space-y-4 max-h-[88dvh] overflow-y-auto shadow-2xl">
+        <div class="mobile-sheet-handle"></div>
+        <div class="flex items-center justify-between">
+            <h3 class="text-base font-bold text-white">Trier &amp; Filtrer</h3>
+            <button type="button" @click="resetFilters(); mobileFilterSheetOpen = false" class="text-xs font-semibold text-rose-400">Réinitialiser</button>
+        </div>
+
+        <div class="space-y-3.5">
+            <div>
+                <label class="text-xs font-semibold text-slate-400 block mb-1.5">Trier par</label>
+                <select x-model="sortBy" @change="sortLocalItems(); fetchFeed()" class="w-full bg-[#0a0c10] border border-white/10 text-white rounded-2xl px-3.5 py-3 outline-none">
+                    <option value="score_desc">Score Profil (Décroissant)</option>
+                    <option value="ai_score_desc">Score IA (Top IA)</option>
+                    <option value="deadline_asc">Échéance la plus urgente</option>
+                    <option value="id_desc">Plus récents (# ID)</option>
+                    <option value="items_desc">Nombre d'articles (Max)</option>
+                </select>
+            </div>
+            <div>
+                <label class="text-xs font-semibold text-slate-400 block mb-1.5">Région / Territoire</label>
+                <select x-model="selectedRegion" @change="fetchFeed()" class="w-full bg-[#0a0c10] border border-white/10 text-white rounded-2xl px-3.5 py-3 outline-none">
+                    <option value="all">Toutes les régions</option>
+                    <option value="Casablanca">Casablanca-Settat</option>
+                    <option value="Rabat">Rabat-Salé-Kénitra</option>
+                    <option value="Fès">Fès-Meknès</option>
+                    <option value="Marrakech">Marrakech-Safi</option>
+                    <option value="Tanger">Tanger-Tétouan-Al Hoceïma</option>
+                    <option value="Souss">Souss-Massa</option>
+                    <option value="Oriental">L'Oriental</option>
+                </select>
+            </div>
+            <div>
+                <label class="text-xs font-semibold text-slate-400 block mb-1.5">Catégorie &amp; Nature</label>
+                <select x-model="selectedCategory" @change="fetchFeed()" class="w-full bg-[#0a0c10] border border-white/10 text-white rounded-2xl px-3.5 py-3 outline-none">
+                    <option value="all">Toutes les catégories</option>
+                    <option value="both">Matériel &amp; Services</option>
+                    <option value="Fournitures">Matériel seul (Fournitures)</option>
+                    <option value="Services">Services seuls</option>
+                    <option value="Travaux">Travaux</option>
+                </select>
+            </div>
+            <div>
+                <label class="text-xs font-semibold text-slate-400 block mb-1.5">Studio Antigravity</label>
+                <select x-model="studioFilter" @change="fetchFeed()" class="w-full bg-[#0a0c10] border border-white/10 text-white rounded-2xl px-3.5 py-3 outline-none">
+                    <option value="all">Tous</option>
+                    <option value="studied">✅ Étudiés Studio</option>
+                    <option value="pending">⏳ À étudier</option>
+                    <option value="p1">🚀 Studio P1</option>
+                    <option value="go">💎 Studio GO</option>
+                </select>
+            </div>
+        </div>
+
+        <button type="button" @click="mobileFilterSheetOpen = false"
+                class="w-full py-3.5 rounded-2xl bg-emerald-500 text-slate-950 font-black text-sm tap-scale shadow-lg shadow-emerald-500/20">
+            Voir les résultats (<span x-text="feedStats.total || items.length"></span>)
+        </button>
+    </div>
+</div>
+
+<!-- Mobile Bottom Sheet: Plus / Outils & Admin -->
+<div x-show="mobileMoreSheetOpen" x-cloak @click="mobileMoreSheetOpen = false"
+     class="md:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end">
+    <div @click.stop class="w-full bg-[#11141b] border-t border-white/10 rounded-t-3xl p-4 pb-safe space-y-4 max-h-[85dvh] overflow-y-auto shadow-2xl">
+        <div class="mobile-sheet-handle"></div>
+        <div class="flex items-center justify-between p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07]">
+            <div class="min-w-0">
+                <div class="text-sm font-bold text-white truncate" x-text="currentUser.full_name || 'Utilisateur'"></div>
+                <div class="text-[11px] text-emerald-400 uppercase font-semibold" x-text="currentUser.role"></div>
+            </div>
+            <button type="button" @click="logout()" class="px-3 py-2 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30 text-xs font-bold tap-scale">
+                Déconnexion
+            </button>
+        </div>
+
+        <div class="space-y-2">
+            <a href="/profil"
+               class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-sm font-semibold text-white tap-scale">
+                <span class="flex items-center gap-3"><span>👤</span> Mon Profil &amp; Préférences</span>
+                <span class="text-slate-500">&rsaquo;</span>
+            </a>
+            <button type="button" x-show="hasPermission('tender:pricing_calculator')"
+                    @click="activeModule = 'pricing'; mobileMoreSheetOpen = false"
+                    class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-sm font-semibold text-white tap-scale">
+                <span class="flex items-center gap-3"><span>💰</span> Chiffrage &amp; Simulateur Art. 91</span>
+                <span class="text-slate-500">&rsaquo;</span>
+            </button>
+            <button type="button" x-show="currentUser.role !== 'viewer'"
+                    @click="triggerAiDbSync(); mobileMoreSheetOpen = false"
+                    class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-sm font-semibold text-indigo-300 tap-scale">
+                <span class="flex items-center gap-3"><span>🤖</span> Diagnostic IA Base de Données</span>
+                <span class="text-slate-500">&rsaquo;</span>
+            </button>
+            <button type="button" x-show="currentUser.role === 'admin'"
+                    @click="activeModule = 'admin'; adminSection = 'ingestion'; fetchIngestionDashboard(); mobileMoreSheetOpen = false"
+                    class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-sm font-semibold text-emerald-300 tap-scale">
+                <span class="flex items-center gap-3"><span>⚙️</span> Administration &amp; Ingestion</span>
+                <span class="text-slate-500">&rsaquo;</span>
+            </button>
+        </div>
+    </div>
+</div>
+
 
 
         <!-- 60-Second Decision Card Modal with Real Pricing & Bordereau Export -->
 
-        <div x-show="modalOpen" x-cloak class="fixed inset-0 z-[60] overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div x-show="modalOpen" x-cloak class="fixed inset-0 z-[60] overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4">
 
-            <div @click.away="closeModal()" class="bg-slate-900 rounded-3xl shadow-2xl border border-slate-800 max-w-5xl w-full max-h-[94vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div @click.away="closeModal()" class="bg-slate-900 mobile-fullscreen-sheet md:rounded-3xl shadow-2xl border border-slate-800 max-w-5xl w-full md:max-h-[94vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
 
                 
 
@@ -9609,6 +9868,9 @@
                 tunerIsDragging: false,
                 showFeedAuditControls: false,
                 showAdvancedFilters: false,
+                mobileSectorSheetOpen: false,
+                mobileFilterSheetOpen: false,
+                mobileMoreSheetOpen: false,
 
                 availableProfiles: [],
                 sectorModalOpen: false,

@@ -1,0 +1,178 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Mon Profil &bull; Bergag{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/pages/profile.js"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="userProfilePage()" class="max-w-2xl mx-auto space-y-4">
+    <!-- Social-Style Profile Hero Card -->
+    <div class="bg-[#11141b] rounded-3xl border border-white/[0.08] overflow-hidden shadow-2xl">
+        <!-- Cover Banner -->
+        <div class="h-24 sm:h-28 bg-gradient-to-r from-emerald-600/30 via-indigo-600/25 to-cyan-600/30 relative">
+            <div class="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(16,185,129,0.22),transparent_60%)]"></div>
+            <div class="absolute top-3 right-3 flex items-center gap-2">
+                <span class="px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider backdrop-blur-md border"
+                      :class="{
+                          'bg-emerald-500/20 text-emerald-300 border-emerald-400/40': $store.app.currentUser.role === 'admin',
+                          'bg-indigo-500/20 text-indigo-300 border-indigo-400/40': $store.app.currentUser.role === 'analyst',
+                          'bg-amber-500/20 text-amber-300 border-amber-400/40': $store.app.currentUser.role === 'viewer'
+                      }"
+                      x-text="$store.app.currentUser.role === 'admin' ? '✓ Administrateur' : ($store.app.currentUser.role === 'analyst' ? '✓ Analyste' : 'Observateur')">
+                </span>
+            </div>
+        </div>
+
+        <!-- Avatar & Identity -->
+        <div class="px-5 pb-5 -mt-10 relative">
+            <div class="flex items-end justify-between gap-3">
+                <div class="relative">
+                    <div class="w-20 h-20 rounded-3xl bg-[#0a0c10] border-4 border-[#11141b] flex items-center justify-center font-black text-2xl uppercase shadow-xl"
+                         :class="{
+                             'text-emerald-400': $store.app.currentUser.role === 'admin',
+                             'text-indigo-400': $store.app.currentUser.role === 'analyst',
+                             'text-amber-400': $store.app.currentUser.role === 'viewer'
+                         }"
+                         x-text="($store.app.currentUser.full_name || 'U').substring(0, 2)">
+                    </div>
+                    <span class="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-emerald-400 border-2 border-[#11141b]" title="Session active"></span>
+                </div>
+
+                <a x-show="$store.app.currentUser.role === 'admin'" x-cloak href="/admin/ingestion"
+                   class="px-3.5 py-2 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white tap-scale flex items-center gap-1.5">
+                    <span>⚙️</span> <span>Console Admin</span>
+                </a>
+            </div>
+
+            <div class="mt-3">
+                <h1 class="text-lg font-extrabold text-white tracking-tight" x-text="$store.app.currentUser.full_name || 'Utilisateur'"></h1>
+                <p class="text-xs text-slate-400 mt-0.5" x-text="$store.app.currentUser.title || 'Membre Bergag Intelligence'"></p>
+                <div class="flex flex-wrap items-center gap-2 mt-2">
+                    <span class="text-[11px] font-mono text-slate-400 bg-[#0a0c10] px-2.5 py-1 rounded-xl border border-white/[0.06]" x-text="$store.app.currentUser.email"></span>
+                    <span class="text-[11px] font-semibold text-emerald-300 bg-emerald-500/10 px-2.5 py-1 rounded-xl border border-emerald-500/25"
+                          x-text="(getProfileMeta($store.app.currentUser.default_profile).icon || '🏷️') + ' ' + getProfileMeta($store.app.currentUser.default_profile).profile_name"></span>
+                </div>
+            </div>
+
+            <!-- 3-Column Social Stats Strip -->
+            <div class="grid grid-cols-3 gap-2 mt-4 pt-4 border-t border-white/[0.06] text-center">
+                <a href="/pipeline" class="p-2.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06] tap-scale block">
+                    <div class="text-lg font-black text-white tabular-nums" x-text="pipelineCount"></div>
+                    <div class="text-[10px] text-slate-400 font-medium">Mes Dossiers</div>
+                </a>
+                <a href="/" class="p-2.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06] tap-scale block">
+                    <div class="text-lg font-black text-emerald-400 tabular-nums" x-text="($store.app.marketPulse?.active_bdc || 0).toLocaleString('fr-FR')"></div>
+                    <div class="text-[10px] text-slate-400 font-medium">BDC Actifs</div>
+                </a>
+                <div class="p-2.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                    <div class="text-lg font-black text-indigo-400 tabular-nums" x-text="($store.app.currentUser.permissions || []).length"></div>
+                    <div class="text-[10px] text-slate-400 font-medium">Permissions</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Segmented Tabs (Instagram / LinkedIn Style) -->
+    <div class="bg-[#11141b] p-1 rounded-2xl border border-white/[0.07] grid grid-cols-3 gap-1 text-xs font-semibold">
+        <button type="button" @click="activeTab = 'access'"
+                :class="activeTab === 'access' ? 'bg-white/[0.10] text-white shadow' : 'text-slate-400 hover:text-slate-200'"
+                class="py-2.5 rounded-xl transition-all tap-scale">
+            🔐 Accès
+        </button>
+        <button type="button" @click="activeTab = 'prefs'"
+                :class="activeTab === 'prefs' ? 'bg-white/[0.10] text-white shadow' : 'text-slate-400 hover:text-slate-200'"
+                class="py-2.5 rounded-xl transition-all tap-scale">
+            🎨 Préférences
+        </button>
+        <button type="button" @click="activeTab = 'session'"
+                :class="activeTab === 'session' ? 'bg-white/[0.10] text-white shadow' : 'text-slate-400 hover:text-slate-200'"
+                class="py-2.5 rounded-xl transition-all tap-scale">
+            ⚡ Raccourcis
+        </button>
+    </div>
+
+    <!-- Tab 1: Access & Permissions -->
+    <div x-show="activeTab === 'access'" class="space-y-3">
+        <div class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-4 space-y-3">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Secteurs Autorisés</h2>
+            <div class="flex flex-wrap gap-2">
+                <template x-for="prof in ($store.app.currentUser.allowed_profiles || ['*'])" :key="prof">
+                    <span class="px-3 py-1.5 rounded-xl bg-[#0a0c10] border border-white/[0.08] text-xs font-semibold text-slate-200">
+                        <span x-text="prof === '*' ? '🌐 Tous les secteurs' : ((getProfileMeta(prof).icon || '🏷️') + ' ' + getProfileMeta(prof).profile_name)"></span>
+                    </span>
+                </template>
+            </div>
+        </div>
+
+        <div class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-4 space-y-2.5">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Capacités du Rôle</h2>
+            <div class="divide-y divide-white/[0.05]">
+                <template x-for="perm in groupedPermissions()" :key="perm.key">
+                    <div class="py-2.5 flex items-center justify-between gap-2 text-xs">
+                        <span class="text-slate-200 font-medium" x-text="perm.label"></span>
+                        <span class="text-emerald-400 font-bold shrink-0">✓</span>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 2: Preferences (iOS / Instagram Settings Style) -->
+    <div x-show="activeTab === 'prefs'" x-cloak class="bg-[#11141b] rounded-3xl border border-white/[0.07] divide-y divide-white/[0.06] overflow-hidden">
+        <div class="p-4 flex items-center justify-between gap-3">
+            <div>
+                <div class="text-sm font-semibold text-white">Apparence</div>
+                <div class="text-xs text-slate-400">Choisir le thème de l'application</div>
+            </div>
+            <div class="flex bg-[#0a0c10] p-1 rounded-xl border border-white/[0.08] text-xs font-semibold">
+                <button type="button" @click="toggleTheme('dark')"
+                        :class="theme === 'dark' ? 'bg-slate-800 text-white' : 'text-slate-400'"
+                        class="px-3 py-1.5 rounded-lg tap-scale">🌙 Sombre</button>
+                <button type="button" @click="toggleTheme('light')"
+                        :class="theme === 'light' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'"
+                        class="px-3 py-1.5 rounded-lg tap-scale">☀️ Clair</button>
+            </div>
+        </div>
+
+        <div class="p-4 flex items-center justify-between gap-3">
+            <div>
+                <div class="text-sm font-semibold text-white">Affichage du Flux</div>
+                <div class="text-xs text-slate-400">Format préféré sur mobile</div>
+            </div>
+            <div class="flex bg-[#0a0c10] p-1 rounded-xl border border-white/[0.08] text-xs font-semibold">
+                <button type="button" @click="setDefaultView('cards')"
+                        :class="defaultView === 'cards' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'"
+                        class="px-3 py-1.5 rounded-lg tap-scale">Cartes</button>
+                <button type="button" @click="setDefaultView('table')"
+                        :class="defaultView === 'table' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'"
+                        class="px-3 py-1.5 rounded-lg tap-scale">Table</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 3: Shortcuts & Session -->
+    <div x-show="activeTab === 'session'" x-cloak class="space-y-3">
+        <div class="grid grid-cols-2 gap-2.5">
+            <a href="/" class="p-4 rounded-2xl bg-[#11141b] border border-white/[0.07] text-xs font-semibold text-white flex items-center gap-2.5 tap-scale">
+                <span class="text-lg">🎯</span> Opportunités
+            </a>
+            <a href="/pipeline" class="p-4 rounded-2xl bg-[#11141b] border border-white/[0.07] text-xs font-semibold text-white flex items-center gap-2.5 tap-scale">
+                <span class="text-lg">📋</span> Mes Dossiers
+            </a>
+            <a x-show="$store.app.hasPermission('tender:pricing_calculator')" href="/chiffrage" class="p-4 rounded-2xl bg-[#11141b] border border-white/[0.07] text-xs font-semibold text-white flex items-center gap-2.5 tap-scale">
+                <span class="text-lg">💰</span> Chiffrage Art. 91
+            </a>
+            <a x-show="$store.app.currentUser.role !== 'viewer'" href="/tuner" class="p-4 rounded-2xl bg-[#11141b] border border-white/[0.07] text-xs font-semibold text-white flex items-center gap-2.5 tap-scale">
+                <span class="text-lg">🧠</span> Swipe &amp; Tune
+            </a>
+        </div>
+
+        <button type="button" @click="$store.app.logout()"
+                class="w-full py-3.5 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 font-bold text-sm tap-scale">
+            Se déconnecter de la session
+        </button>
+    </div>
+</div>
+{% endblock %}

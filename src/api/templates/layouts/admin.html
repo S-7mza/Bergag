@@ -1,56 +1,56 @@
 {% extends "layouts/base.html" %}
 
 {% block content %}
-<div class="flex flex-col lg:flex-row gap-6 items-start">
-    <!-- Structured Admin Console Left Sidebar -->
-    <aside class="w-full lg:w-60 shrink-0 bg-[#11141b] border border-white/[0.07] rounded-xl p-2.5 space-y-1 lg:sticky lg:top-20">
-        <div class="px-2.5 py-2 border-b border-white/[0.06] mb-1.5">
+<div class="flex flex-col lg:flex-row gap-4 lg:gap-6 items-start">
+    <!-- Structured Admin Console Navigation (Horizontal Pill Rail on Mobile, Sidebar on Desktop) -->
+    <aside class="w-full lg:w-60 shrink-0 bg-[#11141b] border border-white/[0.07] rounded-2xl lg:rounded-xl p-2 lg:p-2.5 flex lg:flex-col overflow-x-auto no-scrollbar gap-1.5 lg:gap-1 lg:sticky lg:top-20">
+        <div class="hidden lg:block px-2.5 py-2 border-b border-white/[0.06] mb-1.5">
             <div class="text-xs font-semibold text-white tracking-tight">Administration</div>
             <div class="text-[11px] text-slate-500 mt-0.5">Système &bull; Décret 2-22-431</div>
         </div>
 
         <a href="/admin/ingestion"
-           class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center gap-2.5 {{ 'bg-white/[0.08] text-white font-medium' if admin_section == 'ingestion' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
-            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-            <span>Couverture &amp; Lots TGR</span>
+           class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center gap-2 lg:gap-2.5 whitespace-nowrap tap-scale {{ 'bg-white/[0.10] text-white font-semibold' if admin_section == 'ingestion' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+            <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            <span>Couverture &amp; Lots</span>
         </a>
 
         <a href="/admin/profils"
-           class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center gap-2.5 {{ 'bg-white/[0.08] text-white font-medium' if admin_section == 'profiles' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
-            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+           class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center gap-2 lg:gap-2.5 whitespace-nowrap tap-scale {{ 'bg-white/[0.10] text-white font-semibold' if admin_section == 'profiles' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+            <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
             <span>Profils YAML &amp; IA</span>
         </a>
 
         <a href="/admin/equipe"
-           class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center gap-2.5 {{ 'bg-white/[0.08] text-white font-medium' if admin_section == 'team' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
-            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.2.4 4 2.3 4 4.5"/></svg>
-            <span>Équipe, RBAC &amp; Accès</span>
+           class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center gap-2 lg:gap-2.5 whitespace-nowrap tap-scale {{ 'bg-white/[0.10] text-white font-semibold' if admin_section == 'team' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+            <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.2.4 4 2.3 4 4.5"/></svg>
+            <span>Équipe &amp; RBAC</span>
         </a>
 
         <a href="/admin/crawler"
-           class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center justify-between gap-2 {{ 'bg-white/[0.08] text-white font-medium' if admin_section == 'crawler' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
-            <span class="flex items-center gap-2.5">
-                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>
-                <span>Centre Crawler</span>
+           class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center justify-between gap-2 whitespace-nowrap tap-scale {{ 'bg-white/[0.10] text-white font-semibold' if admin_section == 'crawler' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+            <span class="flex items-center gap-2 lg:gap-2.5">
+                <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>
+                <span>Crawler</span>
             </span>
             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
         </a>
 
         <a href="/admin/emails"
-           class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center justify-between gap-2 {{ 'bg-white/[0.08] text-white font-medium' if admin_section == 'emails' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
-            <span class="flex items-center gap-2.5">
-                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
-                <span>Historique E-mails</span>
+           class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center justify-between gap-2 whitespace-nowrap tap-scale {{ 'bg-white/[0.10] text-white font-semibold' if admin_section == 'emails' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+            <span class="flex items-center gap-2 lg:gap-2.5">
+                <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+                <span>E-mails</span>
             </span>
         </a>
 
         <a href="/admin/profil-entreprise"
-           class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center gap-2.5 {{ 'bg-white/[0.08] text-white font-medium' if admin_section == 'company_profile' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
-            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 21h18M5 21V7l7-4 7 4v14"/></svg>
-            <span>Profil Entreprise &amp; DCE</span>
+           class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center gap-2 lg:gap-2.5 whitespace-nowrap tap-scale {{ 'bg-white/[0.10] text-white font-semibold' if admin_section == 'company_profile' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+            <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 21h18M5 21V7l7-4 7 4v14"/></svg>
+            <span>Entreprise &amp; DCE</span>
         </a>
 
-        <div class="pt-2 mt-2 border-t border-white/[0.06]">
+        <div class="hidden lg:block pt-2 mt-2 border-t border-white/[0.06]">
             <a href="/"
                class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/[0.04] text-slate-400 hover:text-white text-xs font-medium transition-colors flex items-center gap-2">
                 <span>&larr;</span> Retour aux Opportunités

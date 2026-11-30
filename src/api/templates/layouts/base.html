@@ -2,7 +2,12 @@
 <html lang="fr" class="dark h-full bg-[#0a0c10] text-slate-100 selection:bg-emerald-500/30 selection:text-emerald-200">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0a0c10">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Bergag">
+    <link rel="manifest" href="/static/manifest.json">
     <title>{% block title %}Bergag &bull; Veille Marchés Publics Maroc{% endblock %}</title>
     {% block og_meta %}{% endblock %}
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -27,6 +32,12 @@
     </script>
 
     <!-- Core App Scripts (must load before Alpine) -->
+    <script>
+        if (localStorage.getItem('bergag_theme') === 'light') {
+            document.documentElement.classList.remove('dark');
+            document.documentElement.classList.add('light');
+        }
+    </script>
     <script src="/static/js/core/api.js"></script>
     <script src="/static/js/core/store.js"></script>
     {% block head_scripts %}{% endblock %}
@@ -60,7 +71,7 @@
 
         {% block shell %}
             {% include "partials/_navbar.html" %}
-            <main class="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full">
+            <main class="flex-1 max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 pb-24 md:py-6 w-full">
                 {% block content %}{% endblock %}
             </main>
         {% endblock %}

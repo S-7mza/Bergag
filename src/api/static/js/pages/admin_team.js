@@ -8,6 +8,9 @@ function adminTeamPage() {
         loading: false,
         newUserModalOpen: false,
         creatingUser: false,
+        teamSearch: '',
+        roleFilter: 'all',
+        expandedUserEmail: null,
         newUserForm: {
             full_name: '',
             email: '',
@@ -48,6 +51,23 @@ function adminTeamPage() {
             } finally {
                 this.loading = false;
             }
+        },
+
+        filteredTeamUsers() {
+            const q = (this.teamSearch || '').trim().toLowerCase();
+            return (this.teamUsers || []).filter((u) => {
+                if (this.roleFilter !== 'all' && u.role !== this.roleFilter) return false;
+                if (!q) return true;
+                return (
+                    (u.full_name || '').toLowerCase().includes(q) ||
+                    (u.email || '').toLowerCase().includes(q) ||
+                    (u.title || '').toLowerCase().includes(q)
+                );
+            });
+        },
+
+        countByRole(role) {
+            return (this.teamUsers || []).filter((u) => u.role === role).length;
         },
 
         async updateUserAccess(u) {

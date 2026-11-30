@@ -1,10 +1,87 @@
 :root {
     color-scheme: dark;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+html, body {
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
 }
 
 body {
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     background-color: #0a0c10;
+    touch-action: manipulation;
+}
+
+/* Hide scrollbars cleanly for horizontal mobile chip rails */
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
+}
+.no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+
+/* Native Mobile Press & Safe Area Helpers */
+.tap-scale {
+    transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.14s ease;
+}
+.tap-scale:active {
+    transform: scale(0.97);
+}
+
+.pb-safe {
+    padding-bottom: max(0.5rem, var(--safe-bottom));
+}
+
+.pt-safe {
+    padding-top: var(--safe-top);
+}
+
+/* Mobile Bottom Tab Bar (Native iOS / Android Feel) */
+.mobile-bottom-nav {
+    background: rgba(14, 17, 23, 0.88);
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding-bottom: max(0.45rem, var(--safe-bottom));
+}
+
+html.light .mobile-bottom-nav {
+    background: rgba(255, 255, 255, 0.92) !important;
+    border-top: 1px solid #e2e8f0 !important;
+}
+
+/* Native Bottom Sheet Handle */
+.mobile-sheet-handle {
+    width: 36px;
+    height: 4px;
+    border-radius: 9999px;
+    background: rgba(148, 163, 184, 0.35);
+    margin: 0 auto;
+}
+
+/* Prevent iOS Safari zoom on input focus & ensure comfortable touch targets */
+@media (max-width: 767px) {
+    input[type="text"],
+    input[type="search"],
+    input[type="number"],
+    input[type="email"],
+    input[type="password"],
+    select,
+    textarea {
+        font-size: 16px !important;
+    }
+
+    .mobile-fullscreen-sheet {
+        border-radius: 0 !important;
+        max-height: 100dvh !important;
+        height: 100dvh !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+    }
 }
 
 .tabular-nums {
