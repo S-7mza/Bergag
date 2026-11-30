@@ -62,8 +62,8 @@ class PortalHttpClient:
         await asyncio.sleep(delay)
 
     @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1.5, min=2, max=10),
+        stop=stop_after_attempt(4),
+        wait=wait_exponential(multiplier=2.0, min=2, max=16),
         retry=retry_if_exception_type((httpx.RequestError, TimeoutError))
     )
     async def get(self, url: str, params: dict | None = None) -> str:
@@ -84,6 +84,10 @@ class PortalHttpClient:
         if response.status_code == 403:
             logger.error(f"F5 WAF 403 Forbidden encountered at {full_url}")
             raise httpx.RequestError(f"WAF 403 Forbidden on {full_url}")
+
+        if response.status_code in (429, 502, 503, 504):
+            logger.warning(f"Transient HTTP {response.status_code} on {full_url}; retrying...")
+            raise httpx.RequestError(f"Transient HTTP {response.status_code} on {full_url}")
 
         response.raise_for_status()
         return response.text

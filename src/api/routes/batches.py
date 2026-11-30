@@ -455,3 +455,70 @@ async def trigger_ao_sync(
         "message": f"Synchronisation AO lancée ({max_pages} pages × 50/page" + (", Awards 2026 inclus" if include_awards else "") + ").",
     }
 
+
+_AO_AUDIT_CACHE: dict = {"ts": 0.0, "portal_total_active": None}
+
+
+@ao_router.get("/audit")
+async def get_ao_coverage_audit(
+    force: bool = Query(False),
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """
+    Compares active Appels d'Offres (AO) in PostgreSQL against the live count
+    of open consultations on Atexo (AllCons&EnCours), cached for 180s.
+    """
+    import time
+    from datetime import datetime, timezone
+    from bs4 import BeautifulSoup
+    from sqlalchemy import func, select
+    from src.database.session import async_session_factory
+    from src.models.tender import Tender
+    from src.scraper.client import PortalHttpClient
+
+    now = datetime.now(timezone.utc)
+    async with async_session_factory() as session:
+        db_active_ao = (
+            await session.execute(
+                select(func.count(Tender.portal_id)).where(
+                    Tender.source_type == "ao",
+                    Tender.status == "active",
+                    Tender.deadline_at > now,
+                )
+            )
+        ).scalar() or 0
+
+    now_ts = time.time()
+    portal_total = _AO_AUDIT_CACHE.get("portal_total_active")
+    is_cached = True
+    if force or portal_total is None or (now_ts - _AO_AUDIT_CACHE.get("ts", 0.0)) > 180.0:
+        is_cached = False
+        client = PortalHttpClient()
+        try:
+            html = await client.get("/index.php?page=entreprise.EntrepriseAdvancedSearch&AllCons&EnCours&searchAnnCons")
+            soup = BeautifulSoup(html, "html.parser")
+            el = soup.select_one("#ctl0_CONTENU_PAGE_resultSearch_nombreElement")
+            if el and el.get_text(strip=True).isdigit():
+                portal_total = int(el.get_text(strip=True))
+                _AO_AUDIT_CACHE["portal_total_active"] = portal_total
+                _AO_AUDIT_CACHE["ts"] = now_ts
+        except Exception:
+            pass
+        finally:
+            await client.close()
+
+    missing_ao = max(0, (portal_total - db_active_ao)) if portal_total is not None else 0
+    coverage_pct = round(min(100.0, (db_active_ao / portal_total) * 100.0), 1) if portal_total else (100.0 if db_active_ao > 0 else 0.0)
+    pages_needed = min(200, max(1, (missing_ao + 49) // 50)) if missing_ao > 0 else 0
+
+    return {
+        "success": True,
+        "db_active_ao": db_active_ao,
+        "portal_total_active_ao": portal_total,
+        "missing_ao_count": missing_ao,
+        "coverage_pct": coverage_pct,
+        "pages_needed": pages_needed,
+        "is_cached": is_cached,
+        "is_fully_covered": (portal_total is not None and missing_ao == 0),
+    }
+

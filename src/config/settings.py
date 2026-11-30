@@ -35,10 +35,12 @@ class Settings(BaseSettings):
     alert_min_score: float = Field(default=70.0, alias="ALERT_MIN_SCORE")
     alert_enable_email: bool = Field(default=True, alias="ALERT_ENABLE_EMAIL")
     alert_enable_webhook: bool = Field(default=True, alias="ALERT_ENABLE_WEBHOOK")
-    daily_digest_hour: int = Field(default=8, alias="DAILY_DIGEST_HOUR")
+    daily_digest_hour: int = Field(default=9, alias="DAILY_DIGEST_HOUR")
     daily_digest_minute: int = Field(default=0, alias="DAILY_DIGEST_MINUTE")
-    daily_sync_hour: int = Field(default=7, alias="DAILY_SYNC_HOUR")
-    daily_sync_minute: int = Field(default=30, alias="DAILY_SYNC_MINUTE")
+    daily_sync_hour: int = Field(default=8, alias="DAILY_SYNC_HOUR")
+    daily_sync_minute: int = Field(default=10, alias="DAILY_SYNC_MINUTE")
+    ao_sync_hour: int = Field(default=8, alias="AO_SYNC_HOUR")
+    ao_sync_minute: int = Field(default=40, alias="AO_SYNC_MINUTE")
     digest_timezone: str = Field(default="Africa/Casablanca", alias="DIGEST_TIMEZONE")
 
     # Security & RBAC

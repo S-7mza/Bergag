@@ -767,25 +767,52 @@
 
                 
 
-                <!-- Admin-Only Compact Market Sync Strip (Hidden from regular users for a clean workspace) -->
-                <div x-show="currentUser.role === 'admin' && (activeAudit?.missing_count > 0 || activeAudit?.total_unimported_count > 0)" x-cloak
-                     class="px-4 py-2.5 rounded-xl bg-slate-900/90 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
-                    <div class="flex items-center gap-2.5 text-xs">
-                        <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-                        <span class="font-bold text-amber-300">Couverture TGR :</span>
-                        <span class="text-slate-300" x-text="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) + ' avis ouverts manquants en base'"></span>
+                <!-- Admin-Only Compact Market Sync Strip (BDC + AO) -->
+                <div class="space-y-2">
+                    <div x-show="currentUser.role === 'admin' && (activeAudit?.missing_count > 0 || activeAudit?.total_unimported_count > 0)" x-cloak
+                         class="px-4 py-2.5 rounded-xl bg-slate-900/90 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex items-center gap-2.5 text-xs">
+                            <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                            <span class="font-bold text-amber-300">Couverture TGR (BDC) :</span>
+                            <span class="text-slate-300" x-text="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) + ' avis ouverts manquants en base'"></span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button type="button" @click="showFeedAuditControls = !showFeedAuditControls"
+                                    class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 text-[11px] font-semibold transition-all">
+                                <span x-text="showFeedAuditControls ? 'Masquer Audit' : 'Détails Audit'"></span>
+                            </button>
+                            <button type="button" @click="triggerFullActiveSync()" :disabled="remediating"
+                                    class="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50">
+                                <span x-show="!remediating">🛡️</span>
+                                <span x-show="remediating" class="animate-spin">⚙️</span>
+                                <span x-text="remediating ? 'Sync...' : ('Sync 100% (' + (activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) + ')')"></span>
+                            </button>
+                        </div>
                     </div>
-                    <div class="flex items-center gap-2">
-                        <button type="button" @click="showFeedAuditControls = !showFeedAuditControls"
-                                class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 text-[11px] font-semibold transition-all">
-                            <span x-text="showFeedAuditControls ? 'Masquer Audit' : 'Détails Audit'"></span>
-                        </button>
-                        <button type="button" @click="triggerFullActiveSync()" :disabled="remediating"
-                                class="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50">
-                            <span x-show="!remediating">🛡️</span>
-                            <span x-show="remediating" class="animate-spin">⚙️</span>
-                            <span x-text="remediating ? 'Sync...' : ('Sync 100% (' + (activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) + ')')"></span>
-                        </button>
+
+                    <!-- AO Coverage Strip -->
+                    <div x-show="currentUser.role === 'admin' && (aoAudit?.missing_ao_count > 0 || aoStatus?.is_running)" x-cloak
+                         class="px-4 py-2.5 rounded-xl bg-slate-900/90 border border-cyan-500/30 flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex items-center gap-2.5 text-xs">
+                            <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
+                            <span class="font-bold text-cyan-300">Couverture AO (Atexo) :</span>
+                            <span x-show="!aoStatus?.is_running" class="text-slate-300"
+                                  x-text="(aoAudit?.missing_ao_count || 0) + ' AO ouverts manquants en base (Base : ' + (aoAudit?.db_active_ao ?? 0) + ' / Portail : ' + (aoAudit?.portal_total_active_ao ?? '...') + ' · ' + (aoAudit?.coverage_pct ?? 0) + '%)'"></span>
+                            <span x-show="aoStatus?.is_running" class="text-cyan-200 font-mono"
+                                  x-text="(aoStatus?.current_run?.phase_label || 'Sync AO en cours...') + ' (' + ((aoStatus?.current_run?.progress_pct ?? 0).toFixed(1)) + '%)'"></span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button type="button" @click="fetchAoAudit(true)" title="Actualiser l'audit AO"
+                                    class="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 text-[11px] font-semibold">
+                                ↻
+                            </button>
+                            <button type="button" @click="triggerAoSync(aoAudit?.pages_needed || 130)" :disabled="aoSyncing || aoStatus?.is_running"
+                                    class="px-3 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-[11px] flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50">
+                                <span x-show="!(aoSyncing || aoStatus?.is_running)">🏛️</span>
+                                <span x-show="aoSyncing || aoStatus?.is_running" class="animate-spin">⚙️</span>
+                                <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Sync AO...' : ('Sync AO (' + (aoAudit?.missing_ao_count || 0) + ')')"></span>
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -9126,6 +9153,7 @@
                 aoIncludeAwards: true,
 
                 aoStatus: null,
+                aoAudit: null,
 
                 emailHistory: [],
 
@@ -10771,6 +10799,21 @@
                 },
 
 
+
+                async fetchAoAudit(force = false) {
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        if (!tok) return;
+                        const res = await fetch(`/api/admin/ao/audit?force=${force ? 'true' : 'false'}`, {
+                            headers: { 'Authorization': `Bearer ${tok}` }
+                        });
+                        if (res.ok) {
+                            this.aoAudit = await res.json();
+                        }
+                    } catch (e) {
+                        console.error('Error fetching AO audit:', e);
+                    }
+                },
 
                 async fetchAoStatus() {
                     try {
@@ -13026,6 +13069,8 @@
 
 
                 async runActiveAudit(force = false) {
+                    this.fetchAoAudit(force);
+                    if (this.currentUser?.role === 'admin') this.fetchAoStatus();
 
                     this.auditingActive = true;
 

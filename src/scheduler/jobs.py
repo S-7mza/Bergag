@@ -762,73 +762,99 @@ async def run_daily_digest_job(
         return {"sent": bool(sent_ok), "count": len(digest_items), "digest_date": today_str}
 
 
-async def run_ao_crawl_cycle(max_pages: int = 2) -> dict:
+async def run_ao_crawl_cycle(max_pages: int = 130, include_awards: bool = True) -> dict:
     """Executes an isolated Appels d'Offres (AO) ingestion & scoring cycle."""
-    from src.ingestion.ao.pipeline import AoIngestionPipeline
-    return await AoIngestionPipeline().run(max_pages=max_pages)
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+    return await ao_ingestion_manager.run(max_pages=max_pages, include_awards=include_awards)
 
 
 async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_emails: bool = False):
     """
-    Runs the autonomous ingestion, AI scoring, and 08:00 AM daily digest loop:
-    - Every `interval_seconds` (default 1h): incremental crawl + post-ingestion AI scoring.
-    - Daily at `settings.daily_sync_hour:daily_sync_minute` (default 07:30 Africa/Casablanca):
-      full 100% active market sync + AI scoring.
-    - Daily at `settings.daily_digest_hour:daily_digest_minute` (default 08:00 Africa/Casablanca):
-      consolidated email digest of all NEW offers with AI/Cascade score >= 70%.
+    Runs the autonomous ingestion, AI scoring, and daily digest loop (Africa/Casablanca):
+    - 08:10 AM (1st morning sync): 100% active BDC market sync + AI scoring (retries every 15m if portal 5xx).
+    - 08:40 AM (2nd morning sync): Full AO sync (130 pages + 2026 awards) + AI scoring (retries every 15m if 0/5xx).
+    - 09:00 AM: Consolidated daily email digest for NEW offers >= 70%.
+    - 14:00 PM: Fast AO delta refresh (5 pages).
+    - Hourly (08:00–23:59): Incremental BDC crawl + AI scoring.
     """
     from src.engine.batch_manager import batch_manager
 
-    logger.info(f"Starting Bergag Crawler Daemon loop (interval: {interval_seconds}s, pages: {pages})...")
+    logger.info(
+        f"Starting Bergag Crawler Daemon loop (interval: {interval_seconds}s, pages: {pages}, "
+        f"BDC sync: {settings.daily_sync_hour:02d}:{settings.daily_sync_minute:02d}, "
+        f"AO sync: {settings.ao_sync_hour:02d}:{settings.ao_sync_minute:02d})..."
+    )
     await wait_for_database_ready()
 
     tz = ZoneInfo(settings.digest_timezone)
     cycle_count = 0
     last_full_sync_date: Optional[str] = None
+    last_full_sync_attempt_at: Optional[datetime] = None
     last_digest_date: Optional[str] = None
     last_ao_sync_slot: Optional[str] = None
-    sleep_step = min(300, interval_seconds)  # Wake every 5 min to hit 07:30 / 08:00 accurately
+    last_ao_attempt_at: Optional[datetime] = None
+    sleep_step = min(300, interval_seconds)  # Wake every 5 min to hit 08:10 / 08:40 / 09:00 accurately
     last_incremental_at: Optional[datetime] = None
 
     while True:
         now_local = datetime.now(tz)
+        now_utc = datetime.now(timezone.utc)
         today_str = now_local.strftime("%Y-%m-%d")
 
         try:
-            # 0. Appels d'Offres (AO) isolated sync twice daily (06:30 & 14:00)
-            ao_slot = f"{today_str}-am" if (now_local.hour, now_local.minute) >= (6, 30) and now_local.hour < 14 else (f"{today_str}-pm" if now_local.hour >= 14 else None)
-            if ao_slot and last_ao_sync_slot != ao_slot:
-                logger.info(f"[Daemon] Running Appels d'Offres (AO) sync ({ao_slot})...")
-                await run_ao_crawl_cycle(max_pages=2)
-                last_ao_sync_slot = ao_slot
-            # 1. Daily 07:30 (or first run) 100% active market sync + automatic AI scoring
+            # 1. 1st Morning Sync (08:10 AM): 100% active BDC market sync + automatic AI scoring
             sync_due = (
                 last_full_sync_date != today_str
+                and (now_local.hour, now_local.minute) >= (settings.daily_sync_hour, settings.daily_sync_minute)
                 and (
-                    last_full_sync_date is None
-                    or (now_local.hour, now_local.minute) >= (settings.daily_sync_hour, settings.daily_sync_minute)
+                    last_full_sync_attempt_at is None
+                    or (now_utc - last_full_sync_attempt_at).total_seconds() >= 900
                 )
             )
             if sync_due and batch_manager.active_batch is None:
-                logger.info(f"[Daemon] Running daily 100% active market sync + AI scoring ({today_str})...")
-                await batch_manager.execute_active_sync_batch(user_name="Daemon Worker (Sync Quotidien 100%)")
-                last_full_sync_date = today_str
-                last_incremental_at = datetime.now(timezone.utc)
+                logger.info(f"[Daemon] Running 08:10 AM 100% active BDC market sync ({today_str})...")
+                last_full_sync_attempt_at = now_utc
+                batch_res = await batch_manager.execute_active_sync_batch(user_name="Daemon Worker (Sync Quotidien 100%)")
+                if getattr(batch_res, "status", None) != "failed":
+                    last_full_sync_date = today_str
+                    last_incremental_at = datetime.now(timezone.utc)
+                else:
+                    logger.warning("[Daemon] Daily 100% BDC sync failed (portal 5xx?); will retry in 15 min.")
 
-            # 2. Daily 08:00 AM consolidated digest email for NEW offers >= 70%
+            # 2. 2nd Morning Sync (08:40 AM, 130 pages) & Afternoon AO Refresh (14:00 PM, 5 pages)
+            ao_slot = None
+            ao_pages = 5
+            if (now_local.hour, now_local.minute) >= (settings.ao_sync_hour, settings.ao_sync_minute) and now_local.hour < 14:
+                ao_slot = f"{today_str}-am"
+                ao_pages = 130
+            elif now_local.hour >= 14:
+                ao_slot = f"{today_str}-pm"
+                ao_pages = 5
+
+            ao_retry_ok = last_ao_attempt_at is None or (now_utc - last_ao_attempt_at).total_seconds() >= 900
+            if ao_slot and last_ao_sync_slot != ao_slot and ao_retry_ok:
+                logger.info(f"[Daemon] Running Appels d'Offres (AO) sync ({ao_slot}, max_pages={ao_pages})...")
+                last_ao_attempt_at = now_utc
+                ao_res = await run_ao_crawl_cycle(max_pages=ao_pages, include_awards=True)
+                if ao_res.get("status") == "completed" and (ao_res.get("ingested", 0) > 0 or ao_res.get("awards_ingested", 0) > 0):
+                    last_ao_sync_slot = ao_slot
+                else:
+                    logger.warning(f"[Daemon] AO sync ({ao_slot}) returned {ao_res.get('ingested', 0)} ingested; will retry in 15 min.")
+
+            # 3. Daily 09:00 AM consolidated digest email for NEW offers >= 70%
             digest_due = (
                 last_digest_date != today_str
                 and (now_local.hour, now_local.minute) >= (settings.daily_digest_hour, settings.daily_digest_minute)
             )
             if digest_due and settings.alert_enable_email:
-                logger.info(f"[Daemon] Running 08:00 AM daily digest job (min_score={settings.alert_min_score}%)...")
+                logger.info(f"[Daemon] Running daily digest job (min_score={settings.alert_min_score}%)...")
                 await run_daily_digest_job(min_score=settings.alert_min_score, digest_date=today_str)
                 last_digest_date = today_str
 
-            # 3. Hourly incremental crawl + AI scoring (no per-tender email spam)
-            now_utc = datetime.now(timezone.utc)
+            # 4. Hourly incremental BDC crawl (skip overnight portal maintenance 00:00–07:59)
             if (
-                batch_manager.active_batch is None
+                now_local.hour >= 8
+                and batch_manager.active_batch is None
                 and (last_incremental_at is None or (now_utc - last_incremental_at).total_seconds() >= interval_seconds)
             ):
                 cycle_count += 1
