@@ -93,7 +93,16 @@ def extract_dce_texts_for_prompt(zip_path: Path, max_chars: int = 45000) -> Dict
         }
 
     worker = AttachmentWorker()
-    result = worker.extract_from_zip_bytes(zip_path.read_bytes(), archive_name=zip_path.name)
+    try:
+        result = worker.extract_from_zip_bytes(zip_path.read_bytes(), archive_name=zip_path.name)
+    except Exception as e:
+        logger.warning(f"DCE zip extraction failed for {zip_path.name}: {e}")
+        return {
+            "has_zip": True,
+            "files_included": [],
+            "files_skipped": [f"{zip_path.name} (erreur lecture archive: {e})"],
+            "sections": [],
+        }
 
     ranked = sorted(
         result.files,
@@ -205,8 +214,8 @@ Analyse cet Appel d'Offres (AO) et l'ensemble des pièces du DCE fournies ci-des
 - Estimation de l'Administration : {est_line}
 - Caution provisoire : {caution_line}
 - Visite des lieux obligatoire : {"OUI" if visite_oblig else "À vérifier dans le RC"}{f" ({visite_date})" if visite_date else ""}
-- Lots connus : {json.dumps(lots, ensure_ascii=False) if lots else "Unique / à vérifier dans le RC"}
-- Qualifications / Références connues : {json.dumps(refs_req, ensure_ascii=False) if refs_req else "À vérifier dans le RC"}
+- Lots connus : {json.dumps(lots, ensure_ascii=False, default=str) if lots else "Unique / à vérifier dans le RC"}
+- Qualifications / Références connues : {json.dumps(refs_req, ensure_ascii=False, default=str) if refs_req else "À vérifier dans le RC"}
 - Seuils Décret 2-22-431 : {threshold_notes}
 
 ================================================================
@@ -273,7 +282,7 @@ async def generate_ao_ai_prompt(
     if getattr(t, "buyer_id", None):
         buyer = (await session.execute(select(Buyer).where(Buyer.id == t.buyer_id))).scalar_one_or_none()
         if buyer:
-            buyer_name = buyer.name_normalized or buyer.name_raw or buyer_name
+            buyer_name = getattr(buyer, "official_name", None) or buyer_name
 
     radar_awards: List[Award] = []
     if include_radar:

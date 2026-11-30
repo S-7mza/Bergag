@@ -99,7 +99,7 @@ def test_ai_prompt_and_brief_end_to_end(tmp_path, monkeypatch):
         lots=[{"num": "1", "title": "Lot unique"}],
         references_requises=["2 attestations similaires"],
     )
-    fake_buyer = SimpleNamespace(name_normalized="Ministère de la Santé", name_raw="MS")
+    fake_buyer = SimpleNamespace(official_name="Ministère de la Santé")
     fake_award = SimpleNamespace(
         reference="AO-12/2025",
         winner_name="NETCORP SARL",
