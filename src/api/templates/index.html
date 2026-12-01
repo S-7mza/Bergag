@@ -3093,6 +3093,13 @@
                                             </span>
                                             <span class="px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold"
                                                   x-text="tunerCards[0].sampling_label"></span>
+                                            <span :class="{
+                                                    'bg-sky-500/20 text-sky-300 border-sky-500/40': (tunerCards[0].main_category || '').toLowerCase().includes('fourniture'),
+                                                    'bg-purple-500/20 text-purple-300 border-purple-500/40': (tunerCards[0].main_category || '').toLowerCase().includes('service'),
+                                                    'bg-amber-500/20 text-amber-300 border-amber-500/40': (tunerCards[0].main_category || '').toLowerCase().includes('travaux')
+                                                  }"
+                                                  class="px-2.5 py-1 rounded-full border text-[11px] font-extrabold uppercase tracking-wide"
+                                                  x-text="(tunerCards[0].main_category || '').toLowerCase().includes('fourniture') ? '📦 MATÉRIEL' : ((tunerCards[0].main_category || '').toLowerCase().includes('service') ? '🛠️ SERVICES' : '🏗️ ' + (tunerCards[0].main_category || 'MARCHÉ'))"></span>
                                         </div>
 
                                         <div class="flex items-center gap-2 text-xs font-mono">
@@ -3217,6 +3224,18 @@
                                             <span x-text="item.term"></span>
                                             <span class="opacity-75" x-text="' +' + item.weight"></span>
                                         </span>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <!-- Learned Category Weights (Matériel vs Services vs Travaux) -->
+                            <div x-show="tunerStats?.category_weights?.length > 0" class="space-y-2 pt-3 border-t border-slate-800">
+                                <div class="text-[11px] font-bold text-cyan-400 uppercase tracking-wider">⚖️ Poids par Nature (Appris)</div>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <template x-for="cw in (tunerStats?.category_weights || [])" :key="cw.category">
+                                        <span :class="cw.delta_pct >= 0 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-rose-500/15 text-rose-300 border-rose-500/30'"
+                                              class="px-2.5 py-1 rounded-lg border text-[11px] font-mono font-semibold"
+                                              x-text="cw.label + ' ' + (cw.delta_pct >= 0 ? '+' : '') + cw.delta_pct + '%'"></span>
                                     </template>
                                 </div>
                             </div>
@@ -8637,7 +8656,8 @@
                                     <span x-text="(activeTender?.ai_matching?.matching_rate !== undefined ? activeTender.ai_matching.matching_rate.toFixed(0) : '0') + '%'"></span>
                                     <span class="text-[10px] opacity-80" x-text="'(' + activeTender?.ai_matching?.rating_label + ')'"></span>
                                 </span>
-                                <span class="px-2 py-0.5 rounded-lg text-[10px] font-mono font-semibold border"
+                                <span x-show="activeTender?.profile_config?.show_hardware_dependency !== false"
+                                      class="px-2 py-0.5 rounded-lg text-[10px] font-mono font-semibold border"
                                       :class="{
                                           'bg-emerald-500/10 text-emerald-400 border-emerald-500/30': activeTender?.ai_matching?.hardware_dependency === 'NONE',
                                           'bg-amber-500/10 text-amber-400 border-amber-500/30': activeTender?.ai_matching?.hardware_dependency === 'LOW' || activeTender?.ai_matching?.hardware_dependency === 'MEDIUM',
@@ -8856,15 +8876,15 @@
 
                         <div class="space-y-1">
 
-                            <input type="range" min="15" max="50" step="1" x-model="targetMarginPct" @input="recalculatePricing()" class="w-full accent-emerald-500 cursor-pointer">
+                            <input type="range" :min="activeTender?.profile_config?.pricing_defaults?.min_margin_pct ?? 10" :max="activeTender?.profile_config?.pricing_defaults?.max_margin_pct ?? 55" step="1" x-model="targetMarginPct" @input="recalculatePricing()" class="w-full accent-emerald-500 cursor-pointer">
 
                             <div class="flex justify-between text-[10px] text-slate-500 font-mono">
 
-                                <span>15% (Agressif)</span>
+                                <span x-text="(activeTender?.profile_config?.pricing_defaults?.min_margin_pct ?? 10) + '% (Agressif)'"></span>
 
-                                <span>30% (Standard Équilibré)</span>
+                                <span x-text="(activeTender?.profile_config?.pricing_defaults?.default_margin_pct ?? 25) + '% (Cible Profil)'"></span>
 
-                                <span>50% (Confortable)</span>
+                                <span x-text="(activeTender?.profile_config?.pricing_defaults?.max_margin_pct ?? 55) + '% (Confortable)'"></span>
 
                             </div>
 
@@ -12554,7 +12574,10 @@
 
                         this.activeTender = await res.json();
 
-                        
+                        const pDef = this.activeTender?.profile_config?.pricing_defaults;
+                        if (pDef && pDef.default_margin_pct !== undefined) {
+                            this.targetMarginPct = pDef.default_margin_pct;
+                        }
 
                         // Fetch real pricing intelligence from backend
 
@@ -13100,8 +13123,9 @@
                     const t = this.activeTender;
                     const itemsText = (t.line_items || []).map(i => `- [${i.item_order}] ${i.designation} (${i.quantity} ${i.unit}) : ${i.technical_specs || ''}`).join('\n');
                     const cps = t.xyz_evaluation?.cps_findings || {};
+                    const activePrompt = localStorage.getItem('bergag_ag_prompt') || t.profile_config?.expert_prompt || this.agCustomPrompt;
                     const promptPack = [
-                        this.agCustomPrompt,
+                        activePrompt,
                         `Avis #${t.portal_id} | Réf: ${t.reference} | Acheteur: ${t.buyer_name} | Lieu: ${t.execution_location} | Clôture: ${t.deadline_at}`,
                         `<tender_cps_data>\nIntitulé: ${t.title}\nPrestation: ${t.prestation_type || 'N/A'}\nBordereau:\n${itemsText || '(Aucun article HTML)'}\n${cps.cps_excerpt ? 'Extrait CPS:\n' + cps.cps_excerpt : ''}\n</tender_cps_data>`,
                         `Format JSON attendu pour POST /api/agent/antigravity/study/${t.portal_id}: {"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3|ARCHIVE","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"..."}`

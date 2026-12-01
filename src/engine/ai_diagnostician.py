@@ -728,6 +728,23 @@ class AIAvisDiagnostician:
                 if terms:
                     note = f" [Active Learning {'+' if delta > 0 else ''}{delta:.0f}%: {', '.join(terms[:2])}]"
 
+            # Apply YAML category_weights & Swipe Tuner category_bias
+            main_cat = (tender_data.get("main_category") or "").strip()
+            cat_weights = getattr(getattr(profile, "macro_filters", None), "category_weights", None) or {}
+            if cat_weights and main_cat:
+                cw = next((float(v) for k, v in cat_weights.items() if k.lower() == main_cat.lower()), None)
+                if cw is not None and cw != 1.0:
+                    rate = min(100.0, max(0.0, round(rate * max(0.0, cw), 1)))
+                    note += f" [Nature {main_cat} ×{cw:.2f}]"
+            try:
+                from src.engine.active_learning import active_tuner
+                cat_delta = active_tuner.get_category_adjustment_pct(prof_id, main_cat)
+                if cat_delta != 0.0:
+                    rate = min(100.0, max(0.0, round(rate + cat_delta, 1)))
+                    note += f" [Swipe {main_cat} {'+' if cat_delta > 0 else ''}{cat_delta:.0f}%]"
+            except Exception:
+                pass
+
         if note:
             label, verdict = cls._rate_to_labels(rate)
             diag = diag.model_copy(update={

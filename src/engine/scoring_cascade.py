@@ -298,6 +298,31 @@ class ScoringCascadeEngine:
                 if matched_terms:
                     reasoning += f" • 🧠 Modèle calibré par retours d'expérience (+{learned_delta}% sur: {', '.join(matched_terms[:3])})"
 
+            # Category Weights (YAML) & Swipe Tuner Category Bias (Matériel vs Services vs Travaux)
+            if not is_cancelled and not is_expired:
+                main_cat = (tender_data.get("main_category") or "").strip()
+                cat_weights = getattr(getattr(profile, "macro_filters", None), "category_weights", None) or {}
+                if cat_weights and main_cat:
+                    cw = next((float(v) for k, v in cat_weights.items() if k.lower() == main_cat.lower()), None)
+                    if cw is not None and cw != 1.0:
+                        overall_score = min(100.0, max(0.0, round(overall_score * max(0.0, cw), 1)))
+                        reasoning += f" • ⚖️ Pondération nature ({main_cat}: ×{cw:.2f})"
+                try:
+                    from src.engine.active_learning import active_tuner
+                    prof_key = getattr(profile, "profile_id", None) or profile.profile_name
+                    cat_delta = active_tuner.get_category_adjustment_pct(prof_key, main_cat)
+                    if cat_delta != 0.0:
+                        overall_score = min(100.0, max(0.0, round(overall_score + cat_delta, 1)))
+                        reasoning += f" • 🎯 Préférence Swipe ({main_cat}: {'+' if cat_delta > 0 else ''}{cat_delta:.0f}%)"
+                except Exception:
+                    pass
+                if overall_score >= 80.0 and verdict not in ("CLÔTURÉ", "ANNULÉ") and not is_urgent:
+                    verdict = "GO"
+                elif overall_score >= 50.0 and verdict == "NO-GO":
+                    verdict = "CONSIDER"
+                elif overall_score < 50.0 and verdict in ("GO", "CONSIDER"):
+                    verdict = "NO-GO"
+
         # --- Stage 6: CPS Extraction, X/Y/Z Opportunity Drivers & Antigravity Manual Study ---
         cps_findings = CPSDeterministicExtractor.extract(tender_data)
         xyz_res = OpportunityXYZEngine.evaluate(

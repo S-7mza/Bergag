@@ -1487,6 +1487,28 @@ async def get_tender_detail(
     cache_zip_path = Path("data/attachments") / f"tender_{t.portal_id}.zip"
     has_cached_zip = cache_zip_path.exists() and cache_zip_path.stat().st_size > 0
 
+    show_hw = getattr(profile, "show_hardware_dependency", None)
+    if show_hw is None:
+        show_hw = bool(getattr(getattr(profile, "scoring_weights", None), "enable_hardware_damping", False))
+    p_defaults = getattr(profile, "pricing_defaults", None)
+    profile_cfg_payload = {
+        "profile_id": getattr(profile, "profile_id", None) or profile_name,
+        "profile_name": getattr(profile, "profile_name", profile_name),
+        "show_hardware_dependency": bool(show_hw),
+        "expert_prompt": getattr(profile, "expert_prompt", None) or (
+            f"Agis en expert marchés publics marocains ({getattr(profile, 'profile_name', profile_name)}). "
+            "Analyse cet avis (objet, articles, acheteur, délai) et propose une stratégie Go/No-Go et de prix."
+        ),
+        "pricing_defaults": p_defaults.model_dump() if p_defaults is not None else {
+            "default_margin_pct": 25.0,
+            "min_margin_pct": 10.0,
+            "max_margin_pct": 55.0,
+            "default_logistics_mad": 1500.0,
+            "default_tva_rate": 20.0,
+            "default_base_cost_ht": 25000.0,
+        },
+    }
+
     return TenderDetailResponse(
         portal_id=t.portal_id,
         source_type=t_source,
@@ -1513,6 +1535,7 @@ async def get_tender_detail(
         xyz_evaluation=xyz_out,
         antigravity_study=ag_study_out,
         ao_detail=ao_info_detail,
+        profile_config=profile_cfg_payload,
         line_items=[
             LineItemSchema(
                 item_order=i.item_order,

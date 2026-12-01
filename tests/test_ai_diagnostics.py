@@ -512,3 +512,38 @@ def test_ai_diagnostician_feedback_calibration(monkeypatch):
     assert diag_neg.verdict == "NO-GO"
 
 
+def test_category_weights_and_swipe_category_bias(monkeypatch):
+    from src.profiles.loader import load_profile
+    from src.engine import active_learning as al_mod
+
+    it_profile = load_profile("it_hardware")
+    it_profile.macro_filters.category_weights = {"Fournitures": 1.0, "Services": 0.5}
+
+    tender_mat = {
+        "portal_id": 888010,
+        "title": "Acquisition d'ordinateurs portables et switchs réseau",
+        "main_category": "Fournitures",
+        "line_items": [{"designation": "PC Portable Core i7", "technical_specs": ""}],
+    }
+    tender_srv = {
+        "portal_id": 888011,
+        "title": "Maintenance d'ordinateurs portables et switchs réseau",
+        "main_category": "Services",
+        "line_items": [{"designation": "Maintenance PC Portable", "technical_specs": ""}],
+    }
+
+    monkeypatch.setattr(al_mod.active_tuner, "get_category_adjustment_pct", lambda prof, cat: 0.0)
+    diag_mat = AIAvisDiagnostician.diagnose_tender(tender_mat, profile=it_profile)
+    diag_srv = AIAvisDiagnostician.diagnose_tender(tender_srv, profile=it_profile)
+    assert diag_mat.matching_rate > diag_srv.matching_rate
+
+    # Swipe preference boost on Services (+12%)
+    monkeypatch.setattr(
+        al_mod.active_tuner,
+        "get_category_adjustment_pct",
+        lambda prof, cat: 12.0 if cat == "Services" else 0.0,
+    )
+    diag_srv_boosted = AIAvisDiagnostician.diagnose_tender(tender_srv, profile=it_profile)
+    assert diag_srv_boosted.matching_rate > diag_srv.matching_rate
+
+

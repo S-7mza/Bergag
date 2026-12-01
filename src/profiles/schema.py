@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 
 class MacroFilters(BaseModel):
     categories: list[str] = Field(default_factory=list)
+    category_weights: dict[str, float] = Field(default_factory=dict)
     prestation_types: list[str] = Field(default_factory=list)
     geographic_coverage: dict[str, Any] = Field(default_factory=dict)
     financial_bands: dict[str, float] = Field(default_factory=dict)
@@ -30,6 +31,14 @@ class ScoringWeights(BaseModel):
     cascade_weight: float = 1.0            # Weight given to sector catalog cascade engine (0.0 to 1.0)
     enable_hardware_damping: bool = True   # Automatically mitigate score when heavy hardware dominates
 
+class PricingDefaults(BaseModel):
+    default_margin_pct: float = 25.0
+    min_margin_pct: float = 10.0
+    max_margin_pct: float = 55.0
+    default_logistics_mad: float = 1500.0
+    default_tva_rate: float = 20.0
+    default_base_cost_ht: float = 25000.0
+
 class CompanyProfileSchema(BaseModel):
     version: str = "1.0"
     tenant_id: str
@@ -43,3 +52,6 @@ class CompanyProfileSchema(BaseModel):
     catalog: list[CatalogItem]
     negative_constraints: NegativeConstraints
     scoring_weights: ScoringWeights
+    pricing_defaults: PricingDefaults = Field(default_factory=PricingDefaults)
+    show_hardware_dependency: bool | None = None
+    expert_prompt: str | None = None

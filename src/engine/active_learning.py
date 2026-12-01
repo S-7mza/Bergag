@@ -583,16 +583,49 @@ class ActiveLearningTuner:
             key=lambda x: x[1],
         )[:12]
 
+        cat_bias: Dict[str, float] = weights.get("category_bias", {})
+        cat_labels = {
+            "fournitures": "📦 Matériel (Fournitures)",
+            "services": "🛠️ Services",
+            "travaux": "🏗️ Travaux",
+        }
+        category_weights_list = [
+            {
+                "category": c_key,
+                "label": cat_labels.get(c_key, c_key.title()),
+                "bias": round(float(c_val), 3),
+                "delta_pct": round(max(-25.0, min(20.0, float(c_val) * 15.0)), 1),
+            }
+            for c_key, c_val in sorted(cat_bias.items(), key=lambda x: -abs(x[1]))
+            if abs(float(c_val)) >= 0.01
+        ]
+
         return {
             "profile_id": key,
             "metrics": session["metrics"],
             "top_positive_keywords": [{"term": k, "weight": v} for k, v in top_positive],
             "top_negative_keywords": [{"term": k, "weight": v} for k, v in top_negative],
             "exclusion_keywords": weights.get("exclusion_keywords", []),
+            "category_weights": category_weights_list,
             "pending_probes_count": len(session.get("pending_probes", [])),
             "last_updated": session.get("last_updated"),
             "last_saved_to_profile_at": session.get("last_saved_to_profile_at"),
         }
+
+    def get_category_adjustment_pct(self, profile_id: str, main_category: Optional[str]) -> float:
+        """Returns learned score adjustment (-25 to +20 pts) for a tender's main_category."""
+        if not main_category:
+            return 0.0
+        key = normalize_profile_key(profile_id)
+        session = self._sessions.get(key)
+        if not session:
+            return 0.0
+        cat_bias: Dict[str, float] = session.get("feature_weights", {}).get("category_bias", {})
+        c_key = strip_accents(main_category)
+        bias = float(cat_bias.get(c_key, 0.0))
+        if abs(bias) < 0.01:
+            return 0.0
+        return round(max(-25.0, min(20.0, bias * 15.0)), 1)
 
     def save_logic_to_profile(self, profile_id: str) -> Dict[str, Any]:
         """
