@@ -9,9 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.api.auth import User, get_current_user, require_role
 from src.database.session import get_db_session
+from src.engine.award_similarity import AwardSimilarityEngine
 from src.models.tender import AoDetail, Award, Buyer, Tender
 from src.scraper.attachment_worker import AttachmentWorker
 
@@ -259,27 +261,183 @@ Réponds uniquement avec une synthèse structurée, factuelle et actionnable (ci
 """
 
 
+def build_bdc_ai_prompt(
+    tender: Tender,
+    buyer_name: str,
+    radar_awards: List[Award],
+    similarity_data: Dict[str, Any],
+    dce_bundle: Dict[str, Any],
+    target_margin_pct: float = 25.0,
+    tjm_mad: float = 1500.0,
+) -> str:
+    """Builds a local-AI-friendly Go/No-Go + Detailed Devis & Effort Costing prompt for a BDC."""
+    deadline_str = tender.deadline_at.strftime("%Y-%m-%d %H:%M") if getattr(tender, "deadline_at", None) else "Non précisée"
+    line_items = list(getattr(tender, "line_items", None) or [])
+
+    if line_items:
+        item_rows = ["| N° | Désignation | Spécifications techniques | Unité | Qté | TVA % | Garantie | Marque |",
+                     "|---:|---|---|---|---:|---:|---|---|"]
+        for it in line_items:
+            qty_str = f"{float(it.quantity):g}" if getattr(it, "quantity", None) is not None else "1"
+            tva_str = f"{float(it.tva_rate):g}%" if getattr(it, "tva_rate", None) is not None else "20%"
+            des = (getattr(it, "designation", None) or "").replace("\n", " ").replace("|", "/")[:160]
+            specs = (getattr(it, "technical_specs", None) or "—").replace("\n", " ").replace("|", "/")[:180]
+            unit = (getattr(it, "unit", None) or "U").replace("|", "/")
+            warr = (getattr(it, "warranty_required", None) or "—").replace("|", "/")[:60]
+            brand = (getattr(it, "extracted_brand", None) or "—").replace("|", "/")[:60]
+            item_rows.append(f"| {it.item_order} | {des} | {specs} | {unit} | {qty_str} | {tva_str} | {warr} | {brand} |")
+        items_block = "\n".join(item_rows)
+    else:
+        items_block = "(Aucune ligne structurée en base — analyser à partir de l'objet et des pièces jointes.)"
+
+    # Market Corridor & Competitors from AwardSimilarityEngine
+    pe = (similarity_data or {}).get("price_estimation") or {}
+    if pe.get("sample_size"):
+        corridor_lines = [
+            f"- Échantillon BDC similaires : {pe.get('sample_size')} attributions (confiance : {pe.get('confidence', 'N/A')})",
+            f"- P25 (Positionnement agressif) : {float(pe.get('p25_mad', 0)):,.2f} MAD TTC",
+            f"- Médiane marché : {float(pe.get('median_mad', 0)):,.2f} MAD TTC",
+            f"- Moyenne pondérée : {float(pe.get('weighted_avg_mad', 0)):,.2f} MAD TTC",
+            f"- P75 (Positionnement confort) : {float(pe.get('p75_mad', 0)):,.2f} MAD TTC",
+        ]
+    else:
+        corridor_lines = ["- Aucun corridor historique similaire disponible pour cet objet."]
+
+    top_comps = (similarity_data or {}).get("top_competitors") or []
+    if top_comps:
+        comp_strs = [
+            f"{c.get('name')} ({c.get('wins_count', 1)} gain(s), moy. {float(c.get('avg_amount_mad', 0)):,.0f} MAD)"
+            for c in top_comps[:5]
+        ]
+        corridor_lines.append("- Concurrents récurrents sur ce segment : " + " | ".join(comp_strs))
+
+    sim_awards = (similarity_data or {}).get("similar_awards") or []
+    if sim_awards:
+        corridor_lines.append("- Top BDC similaires attribués :")
+        for aw in sim_awards[:5]:
+            amt = f"{float(aw.get('amount_ttc', 0)):,.2f} MAD" if aw.get("amount_ttc") is not None else "N/A"
+            devis_n = aw.get("devis_received_count") or "?"
+            corridor_lines.append(
+                f"  * [{aw.get('published_at', '')[:10]}] {aw.get('winner_name', 'N/A')} — {amt} "
+                f"({devis_n} devis reçus) | {str(aw.get('title_raw', ''))[:90]}"
+            )
+
+    buyer_hist_lines: List[str] = []
+    if radar_awards:
+        for aw in radar_awards[:5]:
+            amt = f"{float(aw.amount_ttc):,.2f} MAD" if getattr(aw, "amount_ttc", None) is not None else "N/A"
+            dt = aw.published_at.strftime("%Y-%m-%d") if getattr(aw, "published_at", None) else ""
+            buyer_hist_lines.append(f"- [{dt}] {aw.winner_name} — {amt} | {aw.title_raw[:90]}")
+    else:
+        buyer_hist_lines.append("- Aucune attribution antérieure trouvée pour cet acheteur.")
+
+    dce_text_block = "\n\n".join(dce_bundle.get("sections") or [])
+    if not dce_text_block:
+        dce_text_block = "(Aucune pièce jointe .zip extraite — chiffrer sur la base du bordereau et des spécifications ci-dessus.)"
+
+    return f"""Tu es un ingénieur avant-vente & expert achats publics marocains (Décret n° 2-22-431, Article 91 — Bons de Commande ≤ 500 000 MAD TTC).
+Analyse ce Bon de Commande (BDC) de bout en bout pour aider à décider **GO / NO-GO** et produire une **proposition complète de Devis chiffré** (coût matériel, effort jours-homme, marge et positionnement marché).
+
+================================================================
+1. FICHE BDC & CADRE LÉGAL (ART. 91)
+================================================================
+- Référence : {tender.reference} (ID Bergag: {tender.portal_id})
+- Objet : {tender.title}
+- Catégorie / Prestation : {getattr(tender, "main_category", "Fournitures")} / {getattr(tender, "prestation_type", None) or "Standard"}
+- Acheteur public : {buyer_name}
+- Lieu d'exécution : {getattr(tender, "execution_location", None) or "Non précisé"}
+- Date limite de remise des devis : {deadline_str}
+- Plafond légal BDC (Art. 91) : 500 000,00 MAD TTC maximum (vérifier cumul annuel acheteur sur cette ligne)
+- Paramètres internes de chiffrage : Marge nette cible = {target_margin_pct:.1f}% | TJM Main-d'œuvre / Ingénierie = {tjm_mad:,.0f} MAD HT/jour
+
+================================================================
+2. ARTICLES AU BORDEREAU ({len(line_items)} LIGNE(S))
+================================================================
+{items_block}
+
+================================================================
+3. CORRIDOR EMPIRIQUE & RADAR CONCURRENCE
+================================================================
+{chr(10).join(corridor_lines)}
+
+Historique récent de cet acheteur :
+{chr(10).join(buyer_hist_lines)}
+
+================================================================
+4. EXTRAIT CPS / PIÈCES JOINTES
+================================================================
+{dce_text_block}
+
+================================================================
+5. FORMAT DE RÉPONSE ATTENDU (EN MARKDOWN STRICT)
+================================================================
+Réponds directement de façon concise, chiffrée et réaliste pour le marché marocain selon exactement ces 5 sections :
+
+## 1. Verdict Go / No-Go BDC & Risques
+- **Décision recommandée** : `GO` / `GO SOUS RÉSERVE` / `NO-GO` (justification en 2–3 lignes)
+- **Faisabilité délai & livraison** : charge vs date limite, disponibilité stock/import, lieu d'exécution
+- **Pièges techniques & marques** : contraintes de marques, garanties exigées, pénalités ou risque plafond 500 000 MAD TTC
+- **Intensité concurrentielle** : niveau de guerre des prix attendu selon le nombre de devis historiques
+
+## 2. Estimation Effort & Coûts Internes
+Détaille l'estimation de coût de revient réel (HT) :
+- **Coût matériel / fournitures / licences (HT)** : fourchette réaliste poste par poste au Maroc
+- **Effort mise en œuvre (Jours/Homme)** : nombre de jours estimés × {tjm_mad:,.0f} MAD HT/j (étude, paramétrage, installation, tests, recette)
+- **Logistique, transport, garantie & imprévus (HT)**
+- **Total Prix Plancher (Seuil de rentabilité)** : Total HT et Total TTC (marge 0%)
+
+## 3. Proposition de Devis Client Détaillé
+Produis obligatoirement ce tableau en reprenant **chaque ligne du bordereau** :
+| N° | Désignation | Unité | Qté | Coût Revient HT | Marge % | PU Proposé HT | Total HT | Total TTC |
+|---:|---|---|---:|---:|---:|---:|---:|---:|
+
+Suivi du récapitulatif :
+- **Total HT Proposé**
+- **TVA (20%)**
+- **Total TTC Proposé** (confirmer qu'il reste `≤ 500 000 MAD TTC`)
+
+## 4. 3 Scénarios de Positionnement Prix
+Compare avec le corridor historique ci-dessus :
+- **Scénario Agressif (P25)** : montant TTC, marge estimée %, probabilité de gain
+- **Scénario Équilibré (Médiane)** : montant TTC, marge estimée %, arbitrage recommandé
+- **Scénario Confort (P75)** : montant TTC, marge estimée %, quand l'utiliser
+
+## 5. Checklist Avant Dépôt TGR & Questions à Valider
+- Liste `- [ ] ...` des vérifications immédiates (fiches techniques/catalogues, attestation fiscale & CNSS, validité offre, délai livraison engageant).
+"""
+
+
 class AoBriefSaveRequest(BaseModel):
     decision: str = ""
     summary: str = ""
 
 
+@router.get("/api/tenders/{portal_id}/ai-prompt")
 @router.get("/api/ao/{portal_id}/ai-prompt")
 async def generate_ao_ai_prompt(
     portal_id: int,
-    max_chars: int = Query(45000, ge=4000, le=150000),
+    max_chars: int = Query(32000, ge=3000, le=150000),
     include_radar: bool = Query(True),
+    target_margin_pct: float = Query(25.0, ge=0.0, le=100.0),
+    tjm_mad: float = Query(1500.0, ge=0.0, le=50000.0),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """Generates a complete Go/No-Go + Technical/Pricing AI prompt using AO metadata, Radar, and DCE files."""
-    t = (await session.execute(select(Tender).where(Tender.portal_id == portal_id))).scalar_one_or_none()
+    """Generates a complete Go/No-Go + Technical/Pricing/Devis AI prompt for either an AO or a BDC."""
+    stmt = (
+        select(Tender)
+        .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+        .where(Tender.portal_id == portal_id)
+    )
+    t = (await session.execute(stmt)).scalar_one_or_none()
     if not t:
         raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
 
-    ao_detail = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+    source_type = (getattr(t, "source_type", None) or "bdc").lower()
     buyer_name = "Administration publique"
-    if getattr(t, "buyer_id", None):
+    if getattr(t, "buyer", None):
+        buyer_name = getattr(t.buyer, "official_name", None) or buyer_name
+    elif getattr(t, "buyer_id", None):
         buyer = (await session.execute(select(Buyer).where(Buyer.id == t.buyer_id))).scalar_one_or_none()
         if buyer:
             buyer_name = getattr(buyer, "official_name", None) or buyer_name
@@ -289,22 +447,51 @@ async def generate_ao_ai_prompt(
         try:
             search_term = (buyer_name or "").split("(")[0].strip()[:40]
             if search_term and search_term != "Administration publique":
-                stmt = (
+                aw_stmt = (
                     select(Award)
                     .where(Award.buyer_name_raw.ilike(f"%{search_term}%"))
                     .order_by(desc(Award.published_at))
                     .limit(8)
                 )
-                radar_awards = list((await session.execute(stmt)).scalars().all())
+                radar_awards = list((await session.execute(aw_stmt)).scalars().all())
         except Exception as e:
             logger.debug(f"Radar lookup skipped for #{portal_id}: {e}")
 
     zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{portal_id}.zip"
-    dce_bundle = extract_dce_texts_for_prompt(zip_path, max_chars=max_chars)
-    prompt = build_ao_ai_prompt(t, ao_detail, buyer_name, radar_awards, dce_bundle)
+
+    if source_type == "ao":
+        ao_detail = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        dce_bundle = extract_dce_texts_for_prompt(zip_path, max_chars=max_chars)
+        prompt = build_ao_ai_prompt(t, ao_detail, buyer_name, radar_awards, dce_bundle)
+    else:
+        similarity_data: Dict[str, Any] = {}
+        if include_radar:
+            try:
+                similarity_data = await AwardSimilarityEngine.find_similar_awards(
+                    session=session,
+                    tender=t,
+                    min_similarity=20.0,
+                    limit=8,
+                )
+            except Exception as e:
+                logger.debug(f"Similarity lookup skipped for BDC #{portal_id}: {e}")
+
+        # Reserve budget for BDC line-item table + corridor so compact 12k local AI prompts stay lean
+        dce_budget = max(2500, max_chars - 3500)
+        dce_bundle = extract_dce_texts_for_prompt(zip_path, max_chars=dce_budget)
+        prompt = build_bdc_ai_prompt(
+            tender=t,
+            buyer_name=buyer_name,
+            radar_awards=radar_awards,
+            similarity_data=similarity_data,
+            dce_bundle=dce_bundle,
+            target_margin_pct=target_margin_pct,
+            tjm_mad=tjm_mad,
+        )
 
     return {
         "portal_id": portal_id,
+        "source_type": source_type,
         "reference": t.reference,
         "prompt": prompt,
         "char_count": len(prompt),
@@ -316,22 +503,24 @@ async def generate_ao_ai_prompt(
     }
 
 
+@router.get("/api/tenders/{portal_id}/ai-brief")
 @router.get("/api/ao/{portal_id}/ai-brief")
 async def get_ao_ai_brief(
     portal_id: int,
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Returns the saved AI summary and Go/No-Go decision for an AO."""
+    """Returns the saved AI summary and Go/No-Go decision for an AO or BDC."""
     return load_ao_brief(portal_id)
 
 
+@router.post("/api/tenders/{portal_id}/ai-brief")
 @router.post("/api/ao/{portal_id}/ai-brief")
 async def save_ao_ai_brief(
     portal_id: int,
     payload: AoBriefSaveRequest,
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
-    """Saves the AI-generated summary and Go/No-Go decision for an AO."""
+    """Saves the AI-generated summary and Go/No-Go decision for an AO or BDC."""
     decision = (payload.decision or "").strip().upper()
     if decision not in VALID_DECISIONS:
         raise HTTPException(status_code=400, detail="Décision invalide (GO, STUDY, NO-GO ou vide).")

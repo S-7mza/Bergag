@@ -9265,8 +9265,8 @@
                         </template>
                     </div>
 
-                    <!-- Unified AO AI Prompt & Saved Summary Workspace -->
-                    <div x-show="activeTender?.source_type === 'ao'" x-cloak
+                    <!-- Unified Tender AI Prompt (BDC Devis & AO Decision) + Saved Summary Workspace -->
+                    <div x-show="!!activeTender" x-cloak
                          class="bg-slate-900/90 border border-indigo-500/30 rounded-2xl p-4 space-y-4 shadow-xl">
                         <div class="flex flex-wrap items-center justify-between gap-3">
                             <div class="flex items-center gap-2.5">
@@ -9274,24 +9274,38 @@
                                     🤖
                                 </div>
                                 <div>
-                                    <h4 class="font-bold text-white text-xs flex items-center gap-2">
-                                        <span>Assistant Décision IA (Go/No-Go · RC · CPS · BPDE)</span>
+                                    <h4 class="font-bold text-white text-xs flex flex-wrap items-center gap-2">
+                                        <span x-text="activeTender?.source_type === 'ao' ? 'Assistant Décision IA (Go/No-Go · RC · CPS · BPDE)' : 'Assistant Décision IA &amp; Proposition Devis (BDC)'"></span>
                                         <span x-show="aoBriefDecision === 'GO'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">🟢 GO</span>
                                         <span x-show="aoBriefDecision === 'STUDY'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">🟡 À ÉTUDIER</span>
                                         <span x-show="aoBriefDecision === 'NO-GO'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">🔴 NO-GO</span>
                                     </h4>
-                                    <p class="text-[11px] text-slate-400">
-                                        Générez un prompt complet (AO + Radar + pièces DCE extraites) pour votre IA, puis sauvegardez la synthèse ici.
-                                    </p>
+                                    <p class="text-[11px] text-slate-400"
+                                       x-text="activeTender?.source_type === 'ao' ? 'Générez un prompt complet (AO + Radar + pièces DCE extraites) pour votre IA, puis sauvegardez la synthèse ici.' : 'Générez un prompt optimisé IA locale (articles, corridor marché, effort J/H, coûts &amp; devis détaillé), puis sauvegardez la synthèse.'"></p>
                                 </div>
                             </div>
 
                             <div class="flex flex-wrap items-center gap-2 text-xs">
                                 <select x-model.number="aoPromptMaxChars"
                                         class="px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-[11px] text-slate-200 outline-none">
-                                    <option value="45000">Standard (45k car.)</option>
-                                    <option value="120000">Complet (120k car.)</option>
+                                    <option value="12000">Local Compact (12k car.)</option>
+                                    <option value="32000">Local Étendu / Standard (32k car.)</option>
+                                    <option value="90000">Complet (90k car.)</option>
                                 </select>
+                                <template x-if="activeTender?.source_type !== 'ao'">
+                                    <div class="flex items-center gap-1.5">
+                                        <label class="inline-flex items-center gap-1 text-[11px] text-slate-300 bg-slate-950 border border-slate-700 rounded-xl px-2 py-1">
+                                            <span>Marge %</span>
+                                            <input type="number" min="0" max="100" step="1" x-model.number="bdcTargetMarginPct"
+                                                   class="w-11 bg-transparent text-emerald-300 font-bold text-right outline-none">
+                                        </label>
+                                        <label class="inline-flex items-center gap-1 text-[11px] text-slate-300 bg-slate-950 border border-slate-700 rounded-xl px-2 py-1" title="Coût jour-homme ingénierie/installation (MAD HT)">
+                                            <span>TJM</span>
+                                            <input type="number" min="0" max="50000" step="100" x-model.number="bdcTjmMad"
+                                                   class="w-14 bg-transparent text-cyan-300 font-bold text-right outline-none">
+                                        </label>
+                                    </div>
+                                </template>
                                 <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none px-2">
                                     <input type="checkbox" x-model="aoPromptIncludeRadar" class="rounded border-slate-700 bg-slate-950 text-indigo-500">
                                     <span>Radar Concurrence</span>
@@ -9318,7 +9332,7 @@
                                         <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono text-[10px]"
                                               x-text="f.filename + ' (' + f.role + ')'"></span>
                                     </template>
-                                    <span x-show="aoPromptMeta && !aoPromptMeta.has_zip" class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px]">
+                                    <span x-show="activeTender?.source_type === 'ao' && aoPromptMeta && !aoPromptMeta.has_zip" class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px]">
                                         ⚠️ DCE .zip non importé (métadonnées seules)
                                     </span>
                                 </div>
@@ -12724,8 +12738,10 @@
                 aoPromptText: '',
                 aoPromptMeta: null,
                 aoPromptShowPreview: false,
-                aoPromptMaxChars: 45000,
+                aoPromptMaxChars: 12000,
                 aoPromptIncludeRadar: true,
+                bdcTargetMarginPct: 25,
+                bdcTjmMad: 1500,
                 aoBriefDecision: '',
                 aoBriefSummary: '',
                 aoBriefUpdatedAt: null,
@@ -12742,9 +12758,10 @@
                     this.aoBriefUpdatedAt = null;
                     this.aoBriefUpdatedBy = null;
                     this.aoBriefEditMode = true;
-                    if (!portalId || this.activeTender?.source_type !== 'ao') return;
+                    this.aoPromptMaxChars = this.activeTender?.source_type === 'ao' ? 32000 : 12000;
+                    if (!portalId) return;
                     try {
-                        const res = await fetch(`/api/ao/${portalId}/ai-brief`);
+                        const res = await fetch(`/api/tenders/${portalId}/ai-brief`);
                         if (res.ok) {
                             const data = await res.json();
                             this.aoBriefDecision = data.decision || '';
@@ -12761,8 +12778,13 @@
                     if (!portalId) return;
                     this.aoPromptLoading = true;
                     try {
-                        const url = `/api/ao/${portalId}/ai-prompt?max_chars=${this.aoPromptMaxChars}&include_radar=${this.aoPromptIncludeRadar}`;
-                        const res = await fetch(url);
+                        const params = new URLSearchParams({
+                            max_chars: String(this.aoPromptMaxChars || 12000),
+                            include_radar: String(!!this.aoPromptIncludeRadar),
+                            target_margin_pct: String(this.bdcTargetMarginPct ?? 25),
+                            tjm_mad: String(this.bdcTjmMad ?? 1500),
+                        });
+                        const res = await fetch(`/api/tenders/${portalId}/ai-prompt?${params.toString()}`);
                         const data = await res.json();
                         if (res.ok) {
                             this.aoPromptText = data.prompt || '';
@@ -12783,7 +12805,7 @@
                     if (!this.aoPromptText) return;
                     try {
                         await navigator.clipboard.writeText(this.aoPromptText);
-                        this.showToast('📋 Prompt copié ! Collez-le dans votre IA (ChatGPT, Claude, Gemini...).', 'success');
+                        this.showToast('📋 Prompt copié ! Collez-le dans votre IA locale ou cloud (Ollama, LM Studio, ChatGPT, Claude...).', 'success');
                     } catch (e) {
                         this.showToast('Impossible de copier automatiquement — utilisez l’aperçu.', 'warning');
                     }
@@ -12794,7 +12816,7 @@
                     if (!portalId) return;
                     this.aoBriefSaving = true;
                     try {
-                        const res = await fetch(`/api/ao/${portalId}/ai-brief`, {
+                        const res = await fetch(`/api/tenders/${portalId}/ai-brief`, {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
@@ -12807,7 +12829,7 @@
                             this.aoBriefUpdatedAt = data.updated_at || new Date().toISOString();
                             this.aoBriefUpdatedBy = data.updated_by || null;
                             if (this.aoBriefSummary) this.aoBriefEditMode = false;
-                            this.showToast('💾 Synthèse AO enregistrée !', 'success');
+                            this.showToast('💾 Synthèse enregistrée !', 'success');
                         } else {
                             this.showToast(data.detail || 'Erreur sauvegarde synthèse.', 'error');
                         }
@@ -12823,12 +12845,31 @@
                         .replace(/&/g, '&amp;')
                         .replace(/</g, '&lt;')
                         .replace(/>/g, '&gt;');
+                    const fmt = (t) => t
+                        .replace(/\*\*(.+?)\*\*/g, '<strong class="text-white">$1</strong>')
+                        .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 bg-slate-800 text-cyan-300 rounded text-[11px]">$1</code>');
+
                     const lines = esc(md).split(/\r?\n/);
                     const out = [];
-                    for (const line of lines) {
-                        const fmt = (t) => t
-                            .replace(/\*\*(.+?)\*\*/g, '<strong class="text-white">$1</strong>')
-                            .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 bg-slate-800 text-cyan-300 rounded text-[11px]">$1</code>');
+                    let i = 0;
+                    while (i < lines.length) {
+                        const line = lines[i];
+                        // Markdown table block
+                        if (line.trim().startsWith('|') && (i + 1) < lines.length && /^\s*\|?[\s:|-]+\|/.test(lines[i + 1])) {
+                            const parseRow = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+                            const headers = parseRow(line);
+                            i += 2; // skip header & separator
+                            const rows = [];
+                            while (i < lines.length && lines[i].trim().startsWith('|')) {
+                                rows.push(parseRow(lines[i]));
+                                i++;
+                            }
+                            let tbl = '<div class="overflow-x-auto my-2 border border-slate-800 rounded-lg"><table class="w-full text-[11px] text-left border-collapse">';
+                            tbl += '<thead class="bg-slate-900 text-slate-300 border-b border-slate-800"><tr>' + headers.map(h => `<th class="px-2.5 py-1.5 font-bold whitespace-nowrap">${fmt(h)}</th>`).join('') + '</tr></thead>';
+                            tbl += '<tbody class="divide-y divide-slate-800/70">' + rows.map(r => '<tr>' + headers.map((_, ci) => `<td class="px-2.5 py-1.5 text-slate-200">${fmt(r[ci] || '')}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>';
+                            out.push(tbl);
+                            continue;
+                        }
                         if (line.startsWith('### ')) {
                             out.push(`<h5 class="text-xs font-bold text-cyan-300 mt-3">${fmt(line.slice(4))}</h5>`);
                         } else if (line.startsWith('## ')) {
@@ -12846,6 +12887,7 @@
                         } else {
                             out.push(`<div>${fmt(line)}</div>`);
                         }
+                        i++;
                     }
                     return out.join('');
                 },

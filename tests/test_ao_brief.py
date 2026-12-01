@@ -83,9 +83,12 @@ def test_ai_prompt_and_brief_end_to_end(tmp_path, monkeypatch):
 
     fake_tender = SimpleNamespace(
         portal_id=10001062292,
+        source_type="ao",
         reference="AO-45/2026",
         title="Fourniture et installation d'équipements réseau",
         buyer_id="b1",
+        buyer=SimpleNamespace(official_name="Ministère de la Santé"),
+        line_items=[],
         deadline_at=datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc),
         execution_location="Rabat",
     )
@@ -164,5 +167,133 @@ def test_ai_prompt_and_brief_end_to_end(tmp_path, monkeypatch):
         assert loaded["decision"] == "GO"
         assert "GO recommandé" in loaded["summary"]
         assert loaded["updated_by"] == "admin@bergag.local"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_bdc_ai_prompt_and_devis_brief(tmp_path, monkeypatch):
+    monkeypatch.setattr(ab, "ATTACHMENTS_CACHE_DIR", tmp_path / "attachments")
+    monkeypatch.setattr(ab, "AO_BRIEFS_DIR", tmp_path / "briefs")
+
+    async def _fake_similarity(session, tender, min_similarity=20.0, limit=8):
+        return {
+            "price_estimation": {
+                "sample_size": 4,
+                "confidence": "Haute",
+                "p25_mad": 120000.0,
+                "median_mad": 145000.0,
+                "weighted_avg_mad": 148000.0,
+                "p75_mad": 170000.0,
+            },
+            "top_competitors": [{"name": "ATLAS TECH", "wins_count": 3, "avg_amount_mad": 142000.0}],
+            "similar_awards": [
+                {
+                    "published_at": "2025-10-15T00:00:00Z",
+                    "winner_name": "ATLAS TECH",
+                    "amount_ttc": 140000.0,
+                    "devis_received_count": 6,
+                    "title_raw": "Switchs et caméras IP",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(ab.AwardSimilarityEngine, "find_similar_awards", staticmethod(_fake_similarity))
+
+    fake_buyer = SimpleNamespace(official_name="Commune de Tanger")
+    fake_items = [
+        SimpleNamespace(
+            item_order=1,
+            designation="Caméra IP dôme 4MP PoE",
+            technical_specs="IR 30m IP67 IK10",
+            unit="U",
+            quantity=Decimal("10"),
+            tva_rate=Decimal("20.00"),
+            warranty_required="24 mois",
+            extracted_brand="Hikvision",
+        ),
+        SimpleNamespace(
+            item_order=2,
+            designation="Installation et paramétrage NVR",
+            technical_specs="Pose + câblage + recette",
+            unit="Forfait",
+            quantity=Decimal("1"),
+            tva_rate=Decimal("20.00"),
+            warranty_required="12 mois",
+            extracted_brand=None,
+        ),
+    ]
+    fake_tender = SimpleNamespace(
+        portal_id=416955,
+        source_type="bdc",
+        reference="BDC-99/2026",
+        title="Acquisition et installation de système vidéosurveillance",
+        main_category="Fournitures",
+        prestation_type="Équipements sécurité",
+        buyer_id="b2",
+        buyer=fake_buyer,
+        line_items=fake_items,
+        deadline_at=datetime(2026, 12, 12, 11, 0, tzinfo=timezone.utc),
+        execution_location="Tanger",
+    )
+    fake_award = SimpleNamespace(
+        reference="BDC-11/2025",
+        winner_name="SECUMAROC",
+        amount_ttc=Decimal("135000.00"),
+        published_at=datetime(2025, 9, 10, tzinfo=timezone.utc),
+        title_raw="Maintenance vidéosurveillance",
+    )
+    fake_session = _FakeAsyncSession(
+        tender_obj=fake_tender,
+        buyer_obj=fake_buyer,
+        awards_list=[fake_award],
+    )
+
+    async def _override_user():
+        return User(
+            id="1",
+            email="admin@bergag.local",
+            full_name="Admin",
+            role="admin",
+            title="Admin",
+            avatar_color="#10b981",
+            permissions=["*"],
+        )
+
+    async def _override_db():
+        yield fake_session
+
+    app.dependency_overrides[get_current_user] = _override_user
+    app.dependency_overrides[get_db_session] = _override_db
+
+    try:
+        client = TestClient(app)
+
+        res = client.get(
+            "/api/tenders/416955/ai-prompt?max_chars=12000&include_radar=true&target_margin_pct=28&tjm_mad=1800"
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["source_type"] == "bdc"
+        assert "BDC-99/2026" in data["prompt"]
+        assert "Caméra IP dôme 4MP PoE" in data["prompt"]
+        assert "Marge nette cible = 28.0%" in data["prompt"]
+        assert "1,800 MAD HT/jour" in data["prompt"]
+        assert "ATLAS TECH" in data["prompt"]
+        assert "145,000.00 MAD TTC" in data["prompt"]
+        assert "Proposition de Devis Client Détaillé" in data["prompt"]
+
+        save_res = client.post(
+            "/api/tenders/416955/ai-brief",
+            json={
+                "decision": "STUDY",
+                "summary": "## 3. Proposition de Devis Client Détaillé\n| N° | Désignation | Total TTC |\n|---:|---|---:|\n| 1 | Caméras | 48 000 |",
+            },
+        )
+        assert save_res.status_code == 200
+        assert save_res.json()["decision"] == "STUDY"
+
+        get_res = client.get("/api/tenders/416955/ai-brief")
+        assert get_res.status_code == 200
+        assert "48 000" in get_res.json()["summary"]
     finally:
         app.dependency_overrides.clear()
