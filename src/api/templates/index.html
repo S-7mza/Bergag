@@ -8092,11 +8092,30 @@
 
                 
 
-                <!-- Compact Sticky Modal Header -->
+                <!-- Compact Sticky Modal Header (Ultra-Slim 48px on Mobile, Full on Desktop) -->
 
-                <div class="bg-slate-950 px-5 py-3.5 border-b border-slate-800 flex justify-between items-start gap-4 shrink-0">
+                <div class="bg-slate-950 px-3.5 sm:px-5 py-2.5 sm:py-3.5 border-b border-slate-800 flex justify-between items-center md:items-start gap-3 shrink-0">
 
-                    <div class="min-w-0 flex-1">
+                    <!-- Mobile Ultra-Slim Header -->
+                    <div class="flex md:hidden items-center gap-2 min-w-0 flex-1">
+                        <button type="button" @click="closeModal()" class="w-8 h-8 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 flex items-center justify-center shrink-0 tap-scale" aria-label="Retour">
+                            &larr;
+                        </button>
+                        <span class="text-xs font-mono font-bold truncate"
+                              :class="activeTender?.source_type === 'ao' ? 'text-cyan-400' : 'text-emerald-400'"
+                              x-text="activeTender?.portal_id ? ((activeTender?.source_type === 'ao' ? 'AO #' : 'BDC #') + activeTender.portal_id) : 'ARCHIVE'"></span>
+                        <span :class="{
+                            'bg-emerald-500/15 text-emerald-400 border-emerald-500/30': activeTender?.decision_verdict === 'GO' || (activeTender?.match_score >= 80 && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'),
+                            'bg-amber-500/15 text-amber-400 border-amber-500/30': activeTender?.decision_verdict === 'CONSIDER' || (activeTender?.match_score >= 50 && activeTender?.match_score < 80 && activeTender?.decision_verdict !== 'CLÔTURÉ'),
+                            'bg-purple-500/15 text-purple-300 border-purple-500/30': activeTender?.decision_verdict === 'CLÔTURÉ',
+                            'bg-rose-500/15 text-rose-400 border-rose-500/30': activeTender?.decision_verdict === 'NO-GO' || activeTender?.decision_verdict === 'ANNULÉ'
+                        }" class="px-2 py-0.5 rounded-full font-bold border inline-flex items-center gap-1 text-[11px] shrink-0 tabular-nums">
+                            <span x-text="(activeTender?.match_score ? activeTender.match_score.toFixed(0) + '% ' : '') + (activeTender?.decision_verdict || '')"></span>
+                        </span>
+                    </div>
+
+                    <!-- Desktop Full Header -->
+                    <div class="hidden md:block min-w-0 flex-1">
 
                         <div class="flex flex-wrap items-center gap-2 mb-1.5">
 
@@ -8163,14 +8182,14 @@
 
                     </div>
 
-                    <div class="flex items-center gap-2 flex-shrink-0">
+                    <div class="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
 
                         <button x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
                                 @click="copyFicheLink()" 
 
                                 title="Copier le lien direct vers cette Fiche 60s" 
 
-                                class="px-2.5 py-1.5 bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg text-xs font-medium border border-slate-700 transition-colors inline-flex items-center gap-1.5">
+                                class="px-2.5 py-1.5 bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg text-xs font-medium border border-slate-700 transition-colors inline-flex items-center gap-1.5 tap-scale">
 
                             <span>🔗</span> <span class="hidden sm:inline">Partager</span>
 
@@ -8186,7 +8205,17 @@
 
                 <!-- Modal Body -->
 
-                <div class="p-5 overflow-y-auto space-y-4 flex-1 text-xs">
+                <div class="p-3.5 sm:p-5 overflow-y-auto space-y-3.5 sm:space-y-4 flex-1 text-xs">
+
+                    <!-- Mobile Scrollable Title & Ref Block (keeps sticky header 48px) -->
+                    <div class="md:hidden space-y-1.5 pb-2 border-b border-slate-800/80">
+                        <div class="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-1.5">
+                            <span x-text="'Réf: ' + (activeTender?.reference || 'N/A')"></span>
+                            <span>&bull;</span>
+                            <span x-text="activeTender?.main_category"></span>
+                        </div>
+                        <h3 class="text-base font-bold text-white leading-snug" x-text="activeTender?.title"></h3>
+                    </div>
 
                     <!-- AO Official Metadata Card (Inside Scrollable Body for Clean Header UX) -->
                     <div x-show="activeTender?.source_type === 'ao' && activeTender?.ao_detail" x-cloak class="p-4 rounded-2xl bg-cyan-950/20 border border-cyan-500/30 space-y-3 text-xs">
@@ -9238,9 +9267,70 @@
 
 
 
-                <!-- Modal Footer with Workflow Actions -->
+                <!-- Mobile Single-Line Action Bar + More Sheet (56px max) -->
+                <div x-data="{ mobileModalMore: false }" class="md:hidden bg-slate-950 border-t border-slate-800 px-3 py-2 pb-safe shrink-0 relative">
+                    <!-- Popover Menu for Secondary Actions -->
+                    <div x-show="mobileModalMore" x-cloak @click.away="mobileModalMore = false"
+                         class="absolute bottom-full right-3 mb-2 w-60 bg-[#11141b] border border-white/10 rounded-2xl shadow-2xl p-2 space-y-1 z-50">
+                        <button x-show="hasPermission('tender:action') && !activeTender?.is_closed_award && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'"
+                                type="button" @click="recordAction('rejected'); mobileModalMore = false"
+                                class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-rose-500/15 text-rose-300 text-xs font-semibold flex items-center gap-2.5">
+                            <span>❌</span> Ignorer cette consultation
+                        </button>
+                        <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
+                           :href="(activeTender?.source_type === 'ao' ? '/ao/' : '/avis/') + activeTender?.portal_id"
+                           class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold flex items-center gap-2.5">
+                            <span>📄</span> <span x-text="activeTender?.source_type === 'ao' ? 'Fiche AO complète' : 'Ouvrir en pleine page'"></span>
+                        </a>
+                        <template x-if="((activeTender?.source_type !== 'ao' && activeTender?.attachment_available) || activeTender?.cached_zip_available) && activeTender?.portal_id">
+                            <a :href="'/api/tenders/' + activeTender?.portal_id + '/attachment/download'" download
+                               class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-indigo-500/15 text-indigo-300 text-xs font-semibold flex items-center gap-2.5">
+                                <span>📦</span> Dossier CPS (.ZIP)
+                            </a>
+                        </template>
+                        <template x-if="activeTender?.source_type === 'ao' && (activeTender?.ao_detail?.dce_url || activeTender?.portal_id) && !activeTender?.cached_zip_available">
+                            <a :href="activeTender?.ao_detail?.dce_url || ('/api/tenders/' + activeTender?.portal_id + '/attachment/download')" target="_blank" rel="noopener noreferrer"
+                               class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-cyan-500/15 text-cyan-300 text-xs font-semibold flex items-center gap-2.5">
+                                <span>📥</span> Dossier DCE (Atexo)
+                            </a>
+                        </template>
+                        <a x-show="activeTender?.portal_url && !activeTender?.is_closed_award"
+                           :href="activeTender?.portal_url" target="_blank" rel="noopener noreferrer"
+                           class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold flex items-center gap-2.5">
+                            <span>🏛️</span> <span x-text="activeTender?.source_type === 'ao' ? 'Voir sur Marchés Publics' : 'Dépôt sur Portail TGR'"></span>
+                        </a>
+                    </div>
 
-                <div class="bg-slate-950 border-t border-slate-800 px-5 py-3 flex flex-wrap justify-between items-center gap-2 shrink-0">
+                    <div class="flex items-center gap-2">
+                        <template x-if="hasPermission('tender:action') && !activeTender?.is_closed_award && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'">
+                            <div class="flex items-center gap-2 flex-1">
+                                <button type="button" @click="recordAction('shortlisted')"
+                                        class="flex-1 py-2.5 px-3 bg-emerald-500 text-slate-950 rounded-xl text-xs font-black tap-scale flex items-center justify-center gap-1.5">
+                                    <span>⭐</span> <span>Retenir</span>
+                                </button>
+                                <button type="button" @click="recordAction('in_preparation')"
+                                        class="flex-1 py-2.5 px-3 bg-indigo-600 text-white rounded-xl text-xs font-bold tap-scale flex items-center justify-center gap-1.5">
+                                    <span>📝</span> <span>Chiffrer</span>
+                                </button>
+                            </div>
+                        </template>
+                        <template x-if="!hasPermission('tender:action') || activeTender?.is_closed_award || activeTender?.decision_verdict === 'CLÔTURÉ' || activeTender?.decision_verdict === 'ANNULÉ'">
+                            <button type="button" @click="closeModal()"
+                                    class="flex-1 py-2.5 px-3 bg-slate-800 text-slate-200 rounded-xl text-xs font-bold tap-scale">
+                                Fermer
+                            </button>
+                        </template>
+                        <button type="button" @click="mobileModalMore = !mobileModalMore"
+                                class="px-3.5 py-2.5 bg-slate-900 border border-slate-700 text-slate-200 rounded-xl text-xs font-bold tap-scale shrink-0"
+                                title="Plus d'actions">
+                            •••
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Modal Footer with Workflow Actions (Desktop) -->
+
+                <div class="hidden md:flex bg-slate-950 border-t border-slate-800 px-5 py-3 flex-wrap justify-between items-center gap-2 shrink-0">
 
                     <div x-show="hasPermission('tender:action') && !activeTender?.is_closed_award && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'" class="flex flex-wrap items-center gap-1.5">
 
