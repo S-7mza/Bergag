@@ -8622,7 +8622,7 @@
                             <div class="flex items-center gap-2">
                                 <span class="text-xl">🤖</span>
                                 <div>
-                                    <span class="font-bold text-white text-xs block">Diagnostic Approfondi IA &bull; Profil Web, Logiciel & Data</span>
+                                    <span class="font-bold text-white text-xs block" x-text="'Diagnostic Approfondi IA • ' + getProfileLabel(selectedProfile)"></span>
                                     <span class="text-[10px] text-indigo-300 font-mono" x-text="'Domaine identifié : ' + (activeTender?.ai_matching?.primary_domain || 'Génie Logiciel & Web')"></span>
                                 </div>
                             </div>
@@ -8657,53 +8657,20 @@
                             </template>
                         </div>
 
-                        <!-- Sub-scores breakdown -->
-                        <div x-show="activeTender?.ai_matching?.sub_scores" class="grid grid-cols-2 sm:grid-cols-5 gap-2 bg-slate-950/70 p-2.5 rounded-xl border border-slate-800/80 text-[10px]">
-                            <div>
-                                <span class="text-slate-400 block font-mono text-[9px]">Web & Portails</span>
-                                <div class="flex items-center gap-1.5 mt-0.5">
-                                    <div class="flex-1 bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                                        <div class="bg-indigo-400 h-full rounded-full" :style="'width: ' + (activeTender?.ai_matching?.sub_scores?.web_development || 0) + '%'"></div>
+                        <!-- Sub-scores breakdown (Dynamic per Profile) -->
+                        <div x-show="activeTender?.ai_matching?.sub_scores && Object.keys(activeTender?.ai_matching?.sub_scores || {}).length > 0" class="grid grid-cols-2 sm:grid-cols-5 gap-2 bg-slate-950/70 p-2.5 rounded-xl border border-slate-800/80 text-[10px]">
+                            <template x-for="[pKey, pVal] in Object.entries(activeTender?.ai_matching?.sub_scores || {}).slice(0, 5)" :key="pKey">
+                                <div>
+                                    <span class="text-slate-400 block font-mono text-[9px] truncate" :title="pKey"
+                                          x-text="({web_development:'Web & Portails', software_programming:'Génie Logiciel', data_engineering_bi:'Data & BI', ai_automation:'IA & Auto', cloud_devops:'Cloud & DevOps'})[pKey] || pKey"></span>
+                                    <div class="flex items-center gap-1.5 mt-0.5">
+                                        <div class="flex-1 bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                                            <div class="bg-indigo-400 h-full rounded-full" :style="'width: ' + Math.min(100, pVal || 0) + '%'"></div>
+                                        </div>
+                                        <span class="font-mono font-bold text-white text-[10px]" x-text="Math.round(pVal || 0) + '%'"></span>
                                     </div>
-                                    <span class="font-mono font-bold text-white text-[10px]" x-text="(activeTender?.ai_matching?.sub_scores?.web_development || 0).toFixed(0) + '%'"></span>
                                 </div>
-                            </div>
-                            <div>
-                                <span class="text-slate-400 block font-mono text-[9px]">Génie Logiciel</span>
-                                <div class="flex items-center gap-1.5 mt-0.5">
-                                    <div class="flex-1 bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                                        <div class="bg-sky-400 h-full rounded-full" :style="'width: ' + (activeTender?.ai_matching?.sub_scores?.software_programming || 0) + '%'"></div>
-                                    </div>
-                                    <span class="font-mono font-bold text-white text-[10px]" x-text="(activeTender?.ai_matching?.sub_scores?.software_programming || 0).toFixed(0) + '%'"></span>
-                                </div>
-                            </div>
-                            <div>
-                                <span class="text-slate-400 block font-mono text-[9px]">Data & BI</span>
-                                <div class="flex items-center gap-1.5 mt-0.5">
-                                    <div class="flex-1 bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                                        <div class="bg-emerald-400 h-full rounded-full" :style="'width: ' + (activeTender?.ai_matching?.sub_scores?.data_engineering_bi || 0) + '%'"></div>
-                                    </div>
-                                    <span class="font-mono font-bold text-white text-[10px]" x-text="(activeTender?.ai_matching?.sub_scores?.data_engineering_bi || 0).toFixed(0) + '%'"></span>
-                                </div>
-                            </div>
-                            <div>
-                                <span class="text-slate-400 block font-mono text-[9px]">IA & Automatisation</span>
-                                <div class="flex items-center gap-1.5 mt-0.5">
-                                    <div class="flex-1 bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                                        <div class="bg-purple-400 h-full rounded-full" :style="'width: ' + (activeTender?.ai_matching?.sub_scores?.ai_automation || 0) + '%'"></div>
-                                    </div>
-                                    <span class="font-mono font-bold text-white text-[10px]" x-text="(activeTender?.ai_matching?.sub_scores?.ai_automation || 0).toFixed(0) + '%'"></span>
-                                </div>
-                            </div>
-                            <div>
-                                <span class="text-slate-400 block font-mono text-[9px]">Cloud & DevOps</span>
-                                <div class="flex items-center gap-1.5 mt-0.5">
-                                    <div class="flex-1 bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                                        <div class="bg-teal-400 h-full rounded-full" :style="'width: ' + (activeTender?.ai_matching?.sub_scores?.cloud_devops || 0) + '%'"></div>
-                                    </div>
-                                    <span class="font-mono font-bold text-white text-[10px]" x-text="(activeTender?.ai_matching?.sub_scores?.cloud_devops || 0).toFixed(0) + '%'"></span>
-                                </div>
-                            </div>
+                            </template>
                         </div>
 
                         <!-- Strategic recommendation -->

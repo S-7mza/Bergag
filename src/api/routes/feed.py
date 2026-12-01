@@ -1422,10 +1422,14 @@ async def get_tender_detail(
     else:
         cascade_res = await scoring_engine.evaluate_tender(tender_dict, profile)
 
-    # Deep AI Diagnosis against Programming, Web, Data & AI profile
-    ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id)
+    # Deep AI Diagnosis calibrated per active sector profile + feedback
+    ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id, profile_id=profile_name)
     if ai_diag is None:
-        ai_diag = ai_matching_agent.diagnose_tender_dict(tender_dict)
+        ai_diag = ai_matching_agent.diagnose_tender_dict(
+            tender_dict,
+            profile=None if is_all_sectors else profile,
+            profile_id=profile_name,
+        )
 
     # Enrich X/Y/Z with live Buyer Art.91 & AwardSimilarity market context when DB is available
     from src.engine.antigravity_study import antigravity_study_manager
