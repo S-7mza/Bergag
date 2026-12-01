@@ -108,3 +108,40 @@ def test_filter_scored_pool_published_within():
     assert [i.portal_id for i in res_24h] == [1]
     assert [i.portal_id for i in res_48h] == [1, 2]
     assert [i.portal_id for i in res_7d] == [1, 2, 3]
+
+
+def test_recalculate_scores_endpoint_constructs_user_and_prewarms(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from src.api.auth import User
+
+    called_targets = []
+
+    async def fake_prewarm(targets=None):
+        called_targets.extend(targets or [])
+
+    monkeypatch.setattr(feed_mod, "prewarm_feed_caches", fake_prewarm)
+    monkeypatch.setattr(feed_mod, "invalidate_feed_cache", lambda *a, **kw: None)
+    monkeypatch.setattr(feed_mod.ai_matching_agent, "invalidate_diagnosis", lambda *a, **kw: None)
+    monkeypatch.setattr(feed_mod.ai_matching_agent, "_persist_ledger", lambda: None)
+
+    admin_user = User(
+        id="u1",
+        email="admin@bergag.ma",
+        full_name="Admin",
+        title="Admin",
+        role="admin",
+        avatar_color="emerald",
+        permissions=["*"],
+        allowed_profiles=["*"],
+    )
+    out = asyncio.run(
+        feed_mod.recalculate_scores_endpoint(
+            profile_name="special_ai_hybrid",
+            source_type="all",
+            user=admin_user,
+        )
+    )
+    assert out["status"] == "ok"
+    assert ("special_ai_hybrid", "bdc") in called_targets
+    assert ("special_ai_hybrid", "ao") in called_targets

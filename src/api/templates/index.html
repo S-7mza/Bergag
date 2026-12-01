@@ -758,12 +758,10 @@
 
                     </button>
 
-                    <button type="button" @click="activeModule = 'admin'; adminSection = 'ingestion'; runPeriodAudit()"
-
+                    <button type="button" @click="activeModule = 'admin'; adminSection = 'ingestion'; setDayPreset('today')"
+                            title="Auditer l'exhaustivité des avis publiés aujourd'hui sur TGR vs la base locale"
                             class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition-all flex items-center gap-1 shadow-sm">
-
-                        <span>🛡️ Audit 19 Nov</span>
-
+                        <span x-text="'🛡️ Audit ' + getShortTodayLabel()"></span>
                     </button>
 
                     <button type="button" @click="showIdlePipeline = !showIdlePipeline"
@@ -14722,6 +14720,16 @@
 
                 },
 
+                getShortTodayLabel() {
+
+                    const d = new Date();
+
+                    const months = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+
+                    return String(d.getDate()).padStart(2, '0') + ' ' + months[d.getMonth()];
+
+                },
+
                 getYesterdayStr() {
 
                     const d = new Date();
@@ -14836,9 +14844,10 @@
 
                         const months = {'01':'Janvier','02':'Février','03':'Mars','04':'Avril','05':'Mai','06':'Juin','07':'Juillet','08':'Août','09':'Septembre','10':'Octobre','11':'Novembre','12':'Décembre'};
 
-                        const parts = (this.auditSelectedMonth || '11/2026').split('/');
-
-                        return `Mois de ${months[parts[0]] || parts[0]} ${parts[1] || '2026'}`;
+                        const now = new Date();
+                        const fallbackMonth = String(now.getMonth() + 1).padStart(2, '0') + '/' + now.getFullYear();
+                        const parts = (this.auditSelectedMonth || fallbackMonth).split('/');
+                        return `Mois de ${months[parts[0]] || parts[0]} ${parts[1] || now.getFullYear()}`;
 
                     }
 

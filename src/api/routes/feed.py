@@ -449,6 +449,7 @@ async def prewarm_feed_caches(targets: Optional[List[Tuple[str, str]]] = None) -
         full_name="System Prewarm",
         title="System",
         role="admin",
+        avatar_color="emerald",
         permissions=["*"],
         allowed_profiles=["*"],
     )
@@ -471,6 +472,7 @@ async def prewarm_feed_caches(targets: Optional[List[Tuple[str, str]]] = None) -
                     region="all",
                     category="all",
                     urgency="all",
+                    published_within="all",
                     status_filter="all",
                     alignment_filter="all",
                     studio_filter="all",
