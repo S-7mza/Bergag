@@ -4550,6 +4550,18 @@
 
                         </button>
 
+                        <button type="button" @click="ingestionDomain = 'recent'; fetchRecentIngestedProfile();"
+
+                                :class="ingestionDomain === 'recent' ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
+
+                                class="px-3 sm:px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
+
+                            <span>✨</span> <span>Nouveautés</span>
+
+                            <span x-show="recentProfileData?.summary?.go_count > 0" class="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500/30 text-emerald-200 font-mono font-bold" x-text="recentProfileData?.summary?.go_count + ' GO'"></span>
+
+                        </button>
+
                     </div>
 
 
@@ -7738,6 +7750,170 @@
                 </div>
                 <!-- END DOMAIN 3: APPELS D'OFFRES (AO) INGESTION   -->
 
+                <!-- ============================================== -->
+                <!-- DOMAIN 4: NOUVEAUTÉS INGÉRÉES (PROFIL & SCORES) -->
+                <!-- ============================================== -->
+                <div x-show="ingestionDomain === 'recent'" x-cloak class="space-y-4">
+                    <!-- Controls Bar -->
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div>
+                                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                                    <span>✨</span> Profil des Nouveautés Ingérées (BDC &amp; AO)
+                                </h3>
+                                <p class="text-[11px] text-slate-400 mt-0.5">Analysez la nature, les domaines IA et le score des derniers avis importés.</p>
+                            </div>
+                            <button type="button" @click="fetchRecentIngestedProfile()" :disabled="loadingRecentProfile"
+                                    class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-200 hover:bg-slate-800 tap-scale shrink-0">
+                                <span x-text="loadingRecentProfile ? 'Analyse...' : '↻ Actualiser'"></span>
+                            </button>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2 text-xs">
+                            <div class="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+                                <button type="button" @click="recentProfileDays = 1; fetchRecentIngestedProfile()"
+                                        :class="recentProfileDays === 1 ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'"
+                                        class="px-3 py-1.5 rounded-lg transition-colors">Aujourd'hui (24h)</button>
+                                <button type="button" @click="recentProfileDays = 2; fetchRecentIngestedProfile()"
+                                        :class="recentProfileDays === 2 ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'"
+                                        class="px-3 py-1.5 rounded-lg transition-colors">48h (2 jours)</button>
+                                <button type="button" @click="recentProfileDays = 7; fetchRecentIngestedProfile()"
+                                        :class="recentProfileDays === 7 ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'"
+                                        class="px-3 py-1.5 rounded-lg transition-colors">7 jours</button>
+                            </div>
+
+                            <div class="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+                                <button type="button" @click="recentProfileSource = 'all'; fetchRecentIngestedProfile()"
+                                        :class="recentProfileSource === 'all' ? 'bg-white/15 text-white font-bold' : 'text-slate-400'"
+                                        class="px-2.5 py-1.5 rounded-lg">Tous</button>
+                                <button type="button" @click="recentProfileSource = 'bdc'; fetchRecentIngestedProfile()"
+                                        :class="recentProfileSource === 'bdc' ? 'bg-amber-500/20 text-amber-300 font-bold' : 'text-slate-400'"
+                                        class="px-2.5 py-1.5 rounded-lg">BDC</button>
+                                <button type="button" @click="recentProfileSource = 'ao'; fetchRecentIngestedProfile()"
+                                        :class="recentProfileSource === 'ao' ? 'bg-cyan-500/20 text-cyan-300 font-bold' : 'text-slate-400'"
+                                        class="px-2.5 py-1.5 rounded-lg">AO</button>
+                            </div>
+
+                            <select x-model="selectedProfile" @change="fetchRecentIngestedProfile()"
+                                    class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none max-w-full">
+                                <template x-for="p in availableProfiles.filter(x => x.id !== 'all')" :key="'rec-prof-' + p.id">
+                                    <option :value="p.id" x-text="(p.icon || '🏷️') + ' ' + p.profile_name"></option>
+                                </template>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- KPI Grid (2x2 mobile, 4-col desktop) -->
+                    <div x-show="recentProfileData" class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4">
+                            <div class="text-[10px] uppercase font-semibold text-slate-400">Total Ingérés</div>
+                            <div class="text-2xl font-black text-white mt-1 tabular-nums" x-text="recentProfileData?.summary?.total_ingested || 0"></div>
+                            <div class="text-[11px] font-mono text-slate-400 mt-0.5" x-text="(recentProfileData?.summary?.bdc_count || 0) + ' BDC · ' + (recentProfileData?.summary?.ao_count || 0) + ' AO'"></div>
+                        </div>
+                        <div class="bg-slate-900 rounded-2xl border border-emerald-500/30 p-4">
+                            <div class="text-[10px] uppercase font-semibold text-emerald-400">Pépites GO (≥80%)</div>
+                            <div class="text-2xl font-black text-emerald-400 mt-1 tabular-nums" x-text="recentProfileData?.summary?.go_count || 0"></div>
+                            <div class="text-[11px] text-slate-400 mt-0.5">Haute priorité</div>
+                        </div>
+                        <div class="bg-slate-900 rounded-2xl border border-amber-500/30 p-4">
+                            <div class="text-[10px] uppercase font-semibold text-amber-400">À Étudier (50–79%)</div>
+                            <div class="text-2xl font-black text-amber-400 mt-1 tabular-nums" x-text="recentProfileData?.summary?.consider_count || 0"></div>
+                            <div class="text-[11px] text-slate-400 mt-0.5">Potentiel intermédiaire</div>
+                        </div>
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4">
+                            <div class="text-[10px] uppercase font-semibold text-slate-400">Score Moyen</div>
+                            <div class="text-2xl font-black text-indigo-400 mt-1 tabular-nums" x-text="(recentProfileData?.summary?.avg_score || 0) + '%'"></div>
+                            <div class="text-[11px] text-slate-400 mt-0.5" x-text="(recentProfileData?.summary?.nogo_count || 0) + ' hors profil'"></div>
+                        </div>
+                    </div>
+
+                    <!-- Category & AI Domain Breakdown -->
+                    <div x-show="recentProfileData && (recentProfileData.summary?.total_ingested || 0) > 0" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
+                            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">Répartition par Catégorie</h4>
+                            <div class="space-y-2.5">
+                                <template x-for="cat in (recentProfileData?.by_category || [])" :key="cat.name">
+                                    <div class="space-y-1">
+                                        <div class="flex items-center justify-between text-xs">
+                                            <span class="font-semibold text-white" x-text="cat.name"></span>
+                                            <span class="font-mono text-[11px] text-slate-300">
+                                                <strong x-text="cat.count"></strong> (<span x-text="cat.pct + '%'"></span>)
+                                                <span x-show="cat.go_count > 0" class="text-emerald-400 ml-1" x-text="'· ' + cat.go_count + ' GO'"></span>
+                                            </span>
+                                        </div>
+                                        <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden">
+                                            <div class="h-full bg-indigo-500 rounded-full" :style="'width:' + cat.pct + '%'"></div>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
+                            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300">Domaines IA Détectés</h4>
+                            <div class="space-y-2.5">
+                                <template x-for="dom in (recentProfileData?.by_domain || [])" :key="dom.name">
+                                    <div class="space-y-1">
+                                        <div class="flex items-center justify-between text-xs gap-2">
+                                            <span class="font-semibold text-white truncate" x-text="dom.name"></span>
+                                            <span class="font-mono text-[11px] text-slate-300 shrink-0">
+                                                <strong x-text="dom.count"></strong>
+                                                <span class="text-indigo-300 ml-1" x-text="'moy ' + dom.avg_score + '%'"></span>
+                                                <span x-show="dom.go_count > 0" class="text-emerald-400 ml-1" x-text="'· ' + dom.go_count + ' GO'"></span>
+                                            </span>
+                                        </div>
+                                        <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden">
+                                            <div class="h-full bg-emerald-500 rounded-full" :style="'width:' + dom.pct + '%'"></div>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Important New Items List -->
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <h4 class="text-xs font-bold uppercase tracking-wider text-white">Nouveautés les Plus Pertinentes (Top 25 par Score)</h4>
+                            <span class="text-[11px] font-mono text-slate-400" x-text="(recentProfileData?.important_items || []).length + ' affichées'"></span>
+                        </div>
+
+                        <div x-show="!loadingRecentProfile && (!recentProfileData?.important_items || recentProfileData.important_items.length === 0)"
+                             class="py-8 text-center text-xs text-slate-400">
+                            Aucun avis ingéré sur cette période.
+                        </div>
+
+                        <div class="space-y-2">
+                            <template x-for="it in (recentProfileData?.important_items || [])" :key="'rec-it-' + it.portal_id">
+                                <button type="button" @click="openModal(it.portal_id)"
+                                        class="w-full text-left bg-slate-950/80 hover:bg-slate-950 rounded-2xl border border-slate-800/90 p-3.5 space-y-1.5 tap-scale transition-colors">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <div class="flex items-center gap-1.5 flex-wrap">
+                                            <span :class="{
+                                                'bg-emerald-500/15 text-emerald-400 border-emerald-500/30': it.match_score >= 80,
+                                                'bg-amber-500/15 text-amber-400 border-amber-500/30': it.match_score >= 50 && it.match_score < 80,
+                                                'bg-slate-800 text-slate-400 border-slate-700': it.match_score < 50
+                                            }" class="px-2 py-0.5 rounded-full text-[11px] font-bold border tabular-nums"
+                                                  x-text="it.match_score.toFixed(0) + '% · ' + it.decision_verdict"></span>
+                                            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold"
+                                                  :class="it.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300' : 'bg-amber-500/15 text-amber-300'"
+                                                  x-text="(it.source_type || 'bdc').toUpperCase()"></span>
+                                            <span x-show="it.ai_rate !== null" class="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-mono"
+                                                  x-text="'IA ' + it.ai_rate + '%'"></span>
+                                        </div>
+                                        <span class="text-[10px] font-mono text-slate-500 shrink-0" x-text="'#' + it.portal_id"></span>
+                                    </div>
+                                    <div class="text-xs sm:text-sm font-bold text-white line-clamp-2" x-text="it.title"></div>
+                                    <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                                        <span class="truncate" x-text="it.buyer_name + ' • ' + it.primary_domain"></span>
+                                        <span class="shrink-0 text-emerald-400 font-semibold">Ouvrir &rsaquo;</span>
+                                    </div>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+
 
 
             </div>
@@ -10227,7 +10403,11 @@
 
                 // Awards Ingestion & Archive Domain
 
-                ingestionDomain: 'bdc', // 'bdc' | 'awards'
+                ingestionDomain: 'bdc', // 'bdc' | 'awards' | 'ao' | 'recent'
+                recentProfileDays: 2,
+                recentProfileSource: 'all',
+                recentProfileData: null,
+                loadingRecentProfile: false,
 
                 awardsStats: null,
 
@@ -12056,6 +12236,24 @@
                         }
                     } catch (e) {
                         console.error('Error fetching AO status:', e);
+                    }
+                },
+
+                async fetchRecentIngestedProfile() {
+                    this.loadingRecentProfile = true;
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const prof = encodeURIComponent(this.selectedProfile === 'all' ? 'special_ai_hybrid' : (this.selectedProfile || 'special_ai_hybrid'));
+                        const res = await fetch(`/api/admin/ingestion/recent-profile?days=${this.recentProfileDays}&profile_name=${prof}&source_type=${this.recentProfileSource}`, {
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
+                        });
+                        if (res.ok) {
+                            this.recentProfileData = await res.json();
+                        }
+                    } catch (e) {
+                        console.error('Error fetching recent ingested profile:', e);
+                    } finally {
+                        this.loadingRecentProfile = false;
                     }
                 },
 

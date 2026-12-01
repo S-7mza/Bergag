@@ -101,3 +101,50 @@ def test_all_static_assets_served():
         res = client.get(path)
         assert res.status_code == 200, f"Expected 200 for {path}, got {res.status_code}"
         assert len(res.text) > 0
+
+
+def test_recent_ingested_profile_summarizer():
+    from src.api.routes.batches import _summarize_recent_tenders
+
+    rows = [
+        {
+            "portal_id": 101,
+            "source_type": "bdc",
+            "title": "Serveurs & Switchs",
+            "main_category": "Fournitures",
+            "primary_domain": "Infrastructure IT",
+            "execution_location": "Rabat",
+            "match_score": 88.0,
+            "decision_verdict": "GO",
+        },
+        {
+            "portal_id": 102,
+            "source_type": "ao",
+            "title": "Portail Web IA",
+            "main_category": "Services",
+            "primary_domain": "Web & IA",
+            "execution_location": "Casablanca",
+            "match_score": 65.0,
+            "decision_verdict": "CONSIDER",
+        },
+        {
+            "portal_id": 103,
+            "source_type": "bdc",
+            "title": "Travaux de voirie",
+            "main_category": "Travaux",
+            "primary_domain": "BTP",
+            "execution_location": "Rabat",
+            "match_score": 10.0,
+            "decision_verdict": "NO-GO",
+        },
+    ]
+    res = _summarize_recent_tenders(rows, days=2, profile_name="special_ai_hybrid")
+    assert res["summary"]["total_ingested"] == 3
+    assert res["summary"]["bdc_count"] == 2
+    assert res["summary"]["ao_count"] == 1
+    assert res["summary"]["go_count"] == 1
+    assert res["summary"]["consider_count"] == 1
+    assert res["summary"]["nogo_count"] == 1
+    assert res["important_items"][0]["portal_id"] == 101
+    assert len(res["by_category"]) == 3
+    assert len(res["by_domain"]) == 3

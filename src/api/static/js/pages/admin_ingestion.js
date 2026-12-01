@@ -19,12 +19,25 @@ function adminIngestionPage() {
         aoSyncing: false,
         batchPages: 5,
         batchFilter: 'all',
+        recentProfileDays: 2,
+        recentProfileSource: 'all',
+        recentProfileId: 'special_ai_hybrid',
+        recentProfileData: null,
+        loadingRecentProfile: false,
+        availableProfiles: [],
 
         async init() {
             const ok = await Alpine.store('app').initAuth({ requireAdmin: true });
             if (ok) {
-                await this.fetchIngestionDashboard();
+                await Promise.all([this.fetchIngestionDashboard(), this.fetchProfiles()]);
             }
+        },
+
+        async fetchProfiles() {
+            try {
+                const res = await window.BergagAPI.get('/api/profiles');
+                if (res.ok) this.availableProfiles = await res.json();
+            } catch (e) {}
         },
 
         get filteredBatches() {
@@ -164,6 +177,23 @@ function adminIngestionPage() {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
             } finally {
                 this.aoSyncing = false;
+            }
+        },
+
+        async fetchRecentIngestedProfile() {
+            this.loadingRecentProfile = true;
+            try {
+                const prof = encodeURIComponent(this.recentProfileId || 'special_ai_hybrid');
+                const res = await window.BergagAPI.get(
+                    `/api/admin/ingestion/recent-profile?days=${this.recentProfileDays}&profile_name=${prof}&source_type=${this.recentProfileSource}`
+                );
+                if (res.ok) {
+                    this.recentProfileData = await res.json();
+                }
+            } catch (e) {
+                console.error('Error fetching recent ingested profile:', e);
+            } finally {
+                this.loadingRecentProfile = false;
             }
         },
     };

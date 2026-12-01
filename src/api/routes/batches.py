@@ -288,6 +288,190 @@ async def abort_active_batch(
     return batch_manager.abort_active_batch(user_name=user.full_name)
 
 
+def _summarize_recent_tenders(
+    rows: List[Dict[str, Any]],
+    days: int,
+    profile_name: str,
+) -> Dict[str, Any]:
+    """Aggregates newly ingested BDC & AO items by verdict, category, AI domain, and location."""
+    total = len(rows)
+    bdc_count = sum(1 for r in rows if r.get("source_type") != "ao")
+    ao_count = sum(1 for r in rows if r.get("source_type") == "ao")
+    go_count = sum(1 for r in rows if r.get("decision_verdict") == "GO" or r.get("match_score", 0) >= 80)
+    consider_count = sum(
+        1 for r in rows
+        if r.get("decision_verdict") == "CONSIDER" or (50 <= r.get("match_score", 0) < 80 and r.get("decision_verdict") not in ("GO", "CLÔTURÉ", "ANNULÉ"))
+    )
+    nogo_count = max(0, total - go_count - consider_count)
+    avg_score = round(sum(float(r.get("match_score", 0)) for r in rows) / total, 1) if total else 0.0
+
+    cat_map: Dict[str, Dict[str, int]] = {}
+    dom_map: Dict[str, Dict[str, Any]] = {}
+    loc_map: Dict[str, Dict[str, int]] = {}
+
+    for r in rows:
+        is_go = 1 if (r.get("decision_verdict") == "GO" or r.get("match_score", 0) >= 80) else 0
+        cat = r.get("main_category") or "Autre"
+        c_entry = cat_map.setdefault(cat, {"name": cat, "count": 0, "go_count": 0})
+        c_entry["count"] += 1
+        c_entry["go_count"] += is_go
+
+        dom = r.get("primary_domain") or "Général / Non classé"
+        d_entry = dom_map.setdefault(dom, {"name": dom, "count": 0, "go_count": 0, "score_sum": 0.0})
+        d_entry["count"] += 1
+        d_entry["go_count"] += is_go
+        d_entry["score_sum"] += float(r.get("match_score", 0))
+
+        loc = (r.get("execution_location") or "Maroc").strip() or "Maroc"
+        l_entry = loc_map.setdefault(loc, {"name": loc, "count": 0, "go_count": 0})
+        l_entry["count"] += 1
+        l_entry["go_count"] += is_go
+
+    by_category = sorted(
+        [{**v, "pct": round(v["count"] * 100 / total, 1) if total else 0.0} for v in cat_map.values()],
+        key=lambda x: (-x["count"], -x["go_count"]),
+    )
+    by_domain = sorted(
+        [
+            {
+                "name": v["name"],
+                "count": v["count"],
+                "go_count": v["go_count"],
+                "avg_score": round(v["score_sum"] / v["count"], 1) if v["count"] else 0.0,
+                "pct": round(v["count"] * 100 / total, 1) if total else 0.0,
+            }
+            for v in dom_map.values()
+        ],
+        key=lambda x: (-x["go_count"], -x["count"]),
+    )[:8]
+    by_location = sorted(loc_map.values(), key=lambda x: (-x["count"], -x["go_count"]))[:6]
+
+    important_items = sorted(
+        rows,
+        key=lambda x: (-float(x.get("match_score", 0)), x.get("ingested_at") or ""),
+    )[:25]
+
+    return {
+        "success": True,
+        "summary": {
+            "total_ingested": total,
+            "bdc_count": bdc_count,
+            "ao_count": ao_count,
+            "go_count": go_count,
+            "consider_count": consider_count,
+            "nogo_count": nogo_count,
+            "avg_score": avg_score,
+            "days": days,
+            "profile_name": profile_name,
+        },
+        "by_category": by_category,
+        "by_domain": by_domain,
+        "by_location": by_location,
+        "important_items": important_items,
+    }
+
+
+@router.get("/recent-profile")
+async def get_recent_ingested_profile(
+    days: int = Query(2, ge=1, le=30, description="Lookback window in days (1=today/24h, 2=48h, 7=7d)"),
+    profile_name: str = Query("special_ai_hybrid", description="Sector profile to score against"),
+    source_type: str = Query("all", pattern="^(all|bdc|ao)$", description="Filter by bdc, ao, or all"),
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """
+    Returns an analytical profile of newly ingested BDC & AO tenders over the last N days,
+    including score distribution, category & AI domain breakdown, and top important items.
+    """
+    from datetime import timedelta, timezone
+    from sqlalchemy import desc, select
+    from sqlalchemy.orm import selectinload
+    from src.database.session import async_session_factory
+    from src.models.tender import Tender
+    from src.api.routes.feed import _FEED_SCORED_CACHE, _load_disk_feed_cache
+    from src.engine.ai_matching_agent import ai_matching_agent
+    from src.engine.scoring_cascade import ScoringCascadeEngine
+    from src.profiles.manager import ProfileManager
+
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+
+    # Build O(1) lookup from existing 24h scored pools
+    cached_by_id: Dict[int, Any] = {}
+    for src in ("bdc", "ao"):
+        if source_type != "all" and src != source_type:
+            continue
+        pool = None
+        mem_entry = _FEED_SCORED_CACHE.get((profile_name, src))
+        if mem_entry:
+            pool = mem_entry[1]
+        if pool is None:
+            pool = _load_disk_feed_cache(profile_name, src)
+        if pool:
+            for item in pool:
+                cached_by_id[int(item.portal_id)] = item
+
+    tenders = []
+    try:
+        async with async_session_factory() as session:
+            stmt = (
+                select(Tender)
+                .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                .where(Tender.created_at >= since)
+                .order_by(desc(Tender.created_at))
+                .limit(500)
+            )
+            if source_type != "all":
+                stmt = stmt.where(Tender.source_type == source_type)
+            res = await session.execute(stmt)
+            tenders = res.scalars().all()
+    except Exception as e:
+        logger.warning(f"[RecentProfile] DB query failed: {e}")
+        return _summarize_recent_tenders([], days=days, profile_name=profile_name)
+
+    engine = None
+    profile_cfg = None
+    rows: List[Dict[str, Any]] = []
+
+    for t in tenders:
+        cached = cached_by_id.get(int(t.portal_id))
+        ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id)
+
+        if cached is not None:
+            score = float(cached.match_score)
+            verdict = cached.decision_verdict
+            ai_rate = cached.ai_matching.matching_rate if cached.ai_matching else (ai_diag.matching_rate if ai_diag else None)
+            primary_domain = (cached.ai_matching.primary_domain if cached.ai_matching else None) or (ai_diag.primary_domain if ai_diag else None)
+        else:
+            if engine is None:
+                profile_cfg = ProfileManager().load_profile(profile_name if profile_name != "all" else "special_ai_hybrid")
+                engine = ScoringCascadeEngine(profile_cfg)
+            eval_res = engine.evaluate_tender(t)
+            score = float(eval_res.match_score)
+            verdict = eval_res.decision_verdict
+            if ai_diag is None:
+                ai_diag = ai_matching_agent.diagnose_tender(t)
+            ai_rate = ai_diag.matching_rate if ai_diag else None
+            primary_domain = ai_diag.primary_domain if ai_diag else None
+
+        rows.append({
+            "portal_id": t.portal_id,
+            "source_type": t.source_type or "bdc",
+            "reference": t.reference,
+            "title": t.title,
+            "buyer_name": t.buyer.name_raw if t.buyer else "Acheteur Public",
+            "main_category": t.main_category or "Fournitures",
+            "execution_location": t.execution_location or "Maroc",
+            "match_score": round(score, 1),
+            "decision_verdict": verdict,
+            "ai_rate": round(float(ai_rate), 1) if ai_rate is not None else None,
+            "primary_domain": primary_domain or (t.main_category or "Autre"),
+            "ingested_at": t.created_at.isoformat() if t.created_at else None,
+            "deadline_at": t.deadline_at.isoformat() if t.deadline_at else None,
+            "line_item_count": len(t.line_items) if t.line_items else 0,
+        })
+
+    return _summarize_recent_tenders(rows, days=days, profile_name=profile_name)
+
+
 email_router = APIRouter(prefix="/api/admin/emails", tags=["Admin Email History"])
 
 

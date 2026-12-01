@@ -30,6 +30,13 @@
                 <span>🏛️</span> <span>Appels d'Offres (AO)</span>
                 <span x-show="aoStatus?.total_ao > 0" class="px-1.5 py-0.5 rounded-full text-[10px] bg-cyan-500/30 text-cyan-200 font-mono" x-text="aoStatus?.total_ao"></span>
             </button>
+
+            <button type="button" @click="ingestionDomain = 'recent'; fetchRecentIngestedProfile()"
+                    :class="ingestionDomain === 'recent' ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/40' : 'text-slate-400 hover:text-white'"
+                    class="px-3 sm:px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
+                <span>✨</span> <span>Nouveautés</span>
+                <span x-show="recentProfileData?.summary?.go_count > 0" class="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-500/30 text-emerald-200 font-mono" x-text="recentProfileData?.summary?.go_count + ' GO'"></span>
+            </button>
         </div>
 
         <button type="button" @click="fetchIngestionDashboard()"
@@ -169,6 +176,81 @@
                 <span class="text-slate-500 uppercase text-[10px] block">Dernière Sync AO</span>
                 <span class="text-sm font-bold text-cyan-300 font-mono" x-text="aoStatus?.last_sync_at || '—'"></span>
             </div>
+        </div>
+    </div>
+
+    <!-- DOMAIN 4: NOUVEAUTÉS INGÉRÉES -->
+    <div x-show="ingestionDomain === 'recent'" x-cloak class="space-y-4">
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-sm font-bold text-white">✨ Profil des Nouveautés Ingérées (BDC &amp; AO)</h2>
+                    <p class="text-[11px] text-slate-400 mt-0.5">Nature, domaines IA et scores des derniers avis importés.</p>
+                </div>
+                <button type="button" @click="fetchRecentIngestedProfile()" :disabled="loadingRecentProfile"
+                        class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-200 hover:bg-slate-800 tap-scale shrink-0">
+                    <span x-text="loadingRecentProfile ? 'Analyse...' : '↻ Actualiser'"></span>
+                </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+                <div class="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+                    <button type="button" @click="recentProfileDays = 1; fetchRecentIngestedProfile()" :class="recentProfileDays === 1 ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400'" class="px-3 py-1.5 rounded-lg">Aujourd'hui (24h)</button>
+                    <button type="button" @click="recentProfileDays = 2; fetchRecentIngestedProfile()" :class="recentProfileDays === 2 ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400'" class="px-3 py-1.5 rounded-lg">48h</button>
+                    <button type="button" @click="recentProfileDays = 7; fetchRecentIngestedProfile()" :class="recentProfileDays === 7 ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400'" class="px-3 py-1.5 rounded-lg">7 jours</button>
+                </div>
+                <div class="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800">
+                    <button type="button" @click="recentProfileSource = 'all'; fetchRecentIngestedProfile()" :class="recentProfileSource === 'all' ? 'bg-white/15 text-white font-bold' : 'text-slate-400'" class="px-2.5 py-1.5 rounded-lg">Tous</button>
+                    <button type="button" @click="recentProfileSource = 'bdc'; fetchRecentIngestedProfile()" :class="recentProfileSource === 'bdc' ? 'bg-amber-500/20 text-amber-300 font-bold' : 'text-slate-400'" class="px-2.5 py-1.5 rounded-lg">BDC</button>
+                    <button type="button" @click="recentProfileSource = 'ao'; fetchRecentIngestedProfile()" :class="recentProfileSource === 'ao' ? 'bg-cyan-500/20 text-cyan-300 font-bold' : 'text-slate-400'" class="px-2.5 py-1.5 rounded-lg">AO</button>
+                </div>
+                <select x-model="recentProfileId" @change="fetchRecentIngestedProfile()" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none max-w-full">
+                    <template x-for="p in availableProfiles.filter(x => x.id !== 'all')" :key="'mpa-rec-' + p.id">
+                        <option :value="p.id" x-text="(p.icon || '🏷️') + ' ' + p.profile_name"></option>
+                    </template>
+                </select>
+            </div>
+        </div>
+
+        <div x-show="recentProfileData" class="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4">
+                <div class="text-[10px] uppercase font-semibold text-slate-400">Total Ingérés</div>
+                <div class="text-2xl font-black text-white mt-1 tabular-nums" x-text="recentProfileData?.summary?.total_ingested || 0"></div>
+                <div class="text-[11px] font-mono text-slate-400 mt-0.5" x-text="(recentProfileData?.summary?.bdc_count || 0) + ' BDC · ' + (recentProfileData?.summary?.ao_count || 0) + ' AO'"></div>
+            </div>
+            <div class="bg-slate-900 rounded-2xl border border-emerald-500/30 p-4">
+                <div class="text-[10px] uppercase font-semibold text-emerald-400">Pépites GO (≥80%)</div>
+                <div class="text-2xl font-black text-emerald-400 mt-1 tabular-nums" x-text="recentProfileData?.summary?.go_count || 0"></div>
+            </div>
+            <div class="bg-slate-900 rounded-2xl border border-amber-500/30 p-4">
+                <div class="text-[10px] uppercase font-semibold text-amber-400">À Étudier (50–79%)</div>
+                <div class="text-2xl font-black text-amber-400 mt-1 tabular-nums" x-text="recentProfileData?.summary?.consider_count || 0"></div>
+            </div>
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4">
+                <div class="text-[10px] uppercase font-semibold text-slate-400">Score Moyen</div>
+                <div class="text-2xl font-black text-indigo-400 mt-1 tabular-nums" x-text="(recentProfileData?.summary?.avg_score || 0) + '%'"></div>
+            </div>
+        </div>
+
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-white">Nouveautés les Plus Pertinentes (Top 25)</h3>
+            <template x-for="it in (recentProfileData?.important_items || [])" :key="'mpa-it-' + it.portal_id">
+                <a :href="(it.source_type === 'ao' ? '/ao/' : '/avis/') + it.portal_id"
+                   class="block bg-slate-950/80 rounded-2xl border border-slate-800/90 p-3.5 space-y-1.5 tap-scale">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold border tabular-nums"
+                                  :class="it.match_score >= 80 ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : (it.match_score >= 50 ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' : 'bg-slate-800 text-slate-400 border-slate-700')"
+                                  x-text="it.match_score.toFixed(0) + '% · ' + it.decision_verdict"></span>
+                            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold"
+                                  :class="it.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300' : 'bg-amber-500/15 text-amber-300'"
+                                  x-text="(it.source_type || 'bdc').toUpperCase()"></span>
+                        </div>
+                        <span class="text-[10px] font-mono text-slate-500" x-text="'#' + it.portal_id"></span>
+                    </div>
+                    <div class="text-xs sm:text-sm font-bold text-white line-clamp-2" x-text="it.title"></div>
+                    <div class="text-[11px] text-slate-400 truncate" x-text="it.buyer_name + ' • ' + it.primary_domain"></div>
+                </a>
+            </template>
         </div>
     </div>
 </div>
