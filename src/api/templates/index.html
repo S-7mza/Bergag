@@ -4033,66 +4033,66 @@
 
             <!-- ========================================== -->
 
-            <div x-show="activeModule === 'admin' || ['ingestion', 'crawler', 'team', 'profiles'].includes(activeModule)" x-cloak class="flex flex-col lg:flex-row gap-6 items-start">
+            <div x-show="activeModule === 'admin' || ['ingestion', 'crawler', 'team', 'profiles'].includes(activeModule)" x-cloak class="flex flex-col lg:flex-row gap-4 lg:gap-6 items-start w-full min-w-0">
 
-                <!-- Structured Admin Console Left Sidebar -->
-                <aside class="w-full lg:w-60 shrink-0 bg-[#11141b] border border-white/[0.07] rounded-xl p-2.5 space-y-1 lg:sticky lg:top-20">
-                    <div class="px-2.5 py-2 border-b border-white/[0.06] mb-1.5">
+                <!-- Structured Admin Console Left Sidebar (Horizontal Pill Rail on Mobile, Sidebar on Desktop) -->
+                <aside class="w-full lg:w-60 shrink-0 bg-[#11141b] border border-white/[0.07] rounded-2xl lg:rounded-xl p-2 lg:p-2.5 flex lg:flex-col overflow-x-auto no-scrollbar gap-1.5 lg:gap-1 lg:sticky lg:top-20">
+                    <div class="hidden lg:block px-2.5 py-2 border-b border-white/[0.06] mb-1.5">
                         <div class="text-xs font-semibold text-white tracking-tight">Administration</div>
                         <div class="text-[11px] text-slate-500 mt-0.5">Système &bull; Décret 2-22-431</div>
                     </div>
 
                     <button type="button" @click="activeModule = 'admin'; adminSection = 'ingestion'; fetchIngestionDashboard()"
-                            :class="adminSection === 'ingestion' ? 'bg-white/[0.08] text-white font-medium' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center justify-between gap-2">
-                        <span class="flex items-center gap-2.5">
-                            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-                            Couverture &amp; Lots TGR
+                            :class="adminSection === 'ingestion' ? 'bg-white/[0.10] text-white font-semibold' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+                            class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center justify-between gap-2 whitespace-nowrap tap-scale">
+                        <span class="flex items-center gap-2 lg:gap-2.5">
+                            <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                            Couverture &amp; Lots
                         </span>
                         <span x-show="activeAudit?.total_unimported_count > 0" class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-mono tabular-nums" x-text="activeAudit?.total_unimported_count"></span>
                     </button>
 
                     <button type="button" @click="activeModule = 'admin'; adminSection = 'profiles'; fetchProfiles()"
-                            :class="adminSection === 'profiles' ? 'bg-white/[0.08] text-white font-medium' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center gap-2.5">
-                        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+                            :class="adminSection === 'profiles' ? 'bg-white/[0.10] text-white font-semibold' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+                            class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center gap-2 lg:gap-2.5 whitespace-nowrap tap-scale">
+                        <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
                         Profils YAML &amp; IA
                     </button>
 
                     <button type="button" @click="activeModule = 'admin'; adminSection = 'team'; fetchTeamUsers()"
-                            :class="adminSection === 'team' ? 'bg-white/[0.08] text-white font-medium' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center gap-2.5">
-                        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.2.4 4 2.3 4 4.5"/></svg>
-                        Équipe, RBAC &amp; Accès
+                            :class="adminSection === 'team' ? 'bg-white/[0.10] text-white font-semibold' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+                            class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center gap-2 lg:gap-2.5 whitespace-nowrap tap-scale">
+                        <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.2.4 4 2.3 4 4.5"/></svg>
+                        Équipe &amp; RBAC
                     </button>
 
                     <button type="button" @click="activeModule = 'admin'; adminSection = 'crawler'; fetchCrawlerStatus(); fetchAoStatus()"
-                            :class="adminSection === 'crawler' ? 'bg-white/[0.08] text-white font-medium' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center justify-between gap-2">
-                        <span class="flex items-center gap-2.5">
-                            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>
-                            Centre Crawler
+                            :class="adminSection === 'crawler' ? 'bg-white/[0.10] text-white font-semibold' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+                            class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center justify-between gap-2 whitespace-nowrap tap-scale">
+                        <span class="flex items-center gap-2 lg:gap-2.5">
+                            <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>
+                            Crawler
                         </span>
                         <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                     </button>
 
                     <button type="button" @click="activeModule = 'admin'; adminSection = 'emails'; fetchEmailHistory()"
-                            :class="adminSection === 'emails' ? 'bg-white/[0.08] text-white font-medium' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center justify-between gap-2">
-                        <span class="flex items-center gap-2.5">
-                            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
-                            Historique E-mails
+                            :class="adminSection === 'emails' ? 'bg-white/[0.10] text-white font-semibold' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
+                            class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center justify-between gap-2 whitespace-nowrap tap-scale">
+                        <span class="flex items-center gap-2 lg:gap-2.5">
+                            <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+                            E-mails
                         </span>
                         <span x-show="emailHistory.length > 0" class="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-[10px] font-mono tabular-nums" x-text="emailHistory.length"></span>
                     </button>
 
                     <a href="/admin/profil-entreprise"
-                       class="w-full text-left px-2.5 py-2 rounded-lg text-xs transition-colors flex items-center gap-2.5 text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
-                        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 21h18M5 21V7l7-4 7 4v14"/></svg>
-                        <span>Profil Entreprise &amp; DCE</span>
+                       class="shrink-0 lg:w-full text-left px-3 lg:px-2.5 py-2 rounded-xl lg:rounded-lg text-xs transition-colors flex items-center gap-2 lg:gap-2.5 text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] whitespace-nowrap tap-scale">
+                        <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 21h18M5 21V7l7-4 7 4v14"/></svg>
+                        <span>Entreprise &amp; DCE</span>
                     </a>
 
-                    <div class="pt-2 mt-2 border-t border-white/[0.06]">
+                    <div class="hidden lg:block pt-2 mt-2 border-t border-white/[0.06]">
                         <button type="button" @click="activeModule = 'feed'"
                                 class="w-full text-left px-2.5 py-2 rounded-lg hover:bg-white/[0.04] text-slate-400 hover:text-white text-xs font-medium transition-colors flex items-center gap-2">
                             <span>&larr;</span> Retour aux Opportunités
@@ -4101,7 +4101,7 @@
                 </aside>
 
                 <!-- Admin Console Main Content Area -->
-                <div class="flex-1 min-w-0 w-full space-y-6">
+                <div class="flex-1 min-w-0 w-full space-y-6 overflow-x-hidden">
 
                 <!-- Admin Sub-Section: Email History & Content Viewer -->
                 <div x-show="adminSection === 'emails'" x-cloak class="space-y-6">
@@ -4512,17 +4512,17 @@
 
                 <!-- TOP-LEVEL INGESTION DOMAIN SELECTOR: BDC vs AWARDS -->
 
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg min-w-0">
 
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar w-full sm:w-auto">
 
                         <button type="button" @click="ingestionDomain = 'bdc'"
 
                                 :class="ingestionDomain === 'bdc' ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
 
-                                class="px-4 py-2 rounded-xl transition-all flex items-center gap-2 text-xs">
+                                class="px-3 sm:px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
 
-                            <span>📌</span> <span>Consultations Actives (BDC)</span>
+                            <span>📌</span> <span>BDC Actifs</span>
 
                         </button>
 
@@ -4530,9 +4530,9 @@
 
                                 :class="ingestionDomain === 'awards' ? 'bg-indigo-500/20 text-indigo-300 font-bold border border-indigo-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
 
-                                class="px-4 py-2 rounded-xl transition-all flex items-center gap-2 text-xs">
+                                class="px-3 sm:px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
 
-                            <span>🏆</span> <span>Résultats & Attributions (Awards)</span>
+                            <span>🏆</span> <span>Attributions</span>
 
                             <span x-show="awardsStats?.total_awards > 0" class="px-1.5 py-0.2 rounded-full text-[10px] bg-indigo-500/30 text-indigo-200 font-mono font-bold" x-text="awardsStats?.total_awards"></span>
 
@@ -4542,9 +4542,9 @@
 
                                 :class="ingestionDomain === 'ao' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40 shadow-sm' : 'text-slate-400 hover:text-white'"
 
-                                class="px-4 py-2 rounded-xl transition-all flex items-center gap-2 text-xs">
+                                class="px-3 sm:px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
 
-                            <span>🏛️</span> <span>Appels d'Offres (AO)</span>
+                            <span>🏛️</span> <span>Appels d'Offres</span>
 
                             <span x-show="aoStatus?.total_ao > 0" class="px-1.5 py-0.2 rounded-full text-[10px] bg-cyan-500/30 text-cyan-200 font-mono font-bold" x-text="aoStatus?.total_ao"></span>
 

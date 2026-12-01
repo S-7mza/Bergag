@@ -9,24 +9,24 @@
 {% block admin_content %}
 <div x-data="adminIngestionPage()" class="space-y-6">
     <!-- Domain Selector: BDC vs Awards vs AO -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg">
-        <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg min-w-0">
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar w-full sm:w-auto">
             <button type="button" @click="ingestionDomain = 'bdc'"
                     :class="ingestionDomain === 'bdc' ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40' : 'text-slate-400 hover:text-white'"
-                    class="px-4 py-2 rounded-xl transition-all flex items-center gap-2 text-xs">
+                    class="px-3 sm:px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
                 <span>📌</span> <span>Consultations Actives (BDC)</span>
             </button>
 
             <button type="button" @click="ingestionDomain = 'awards'; fetchAwardsData()"
                     :class="ingestionDomain === 'awards' ? 'bg-indigo-500/20 text-indigo-300 font-bold border border-indigo-500/40' : 'text-slate-400 hover:text-white'"
-                    class="px-4 py-2 rounded-xl transition-all flex items-center gap-2 text-xs">
+                    class="px-3 sm:px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
                 <span>🏆</span> <span>Résultats &amp; Attributions</span>
                 <span x-show="awardsStats?.total_awards > 0" class="px-1.5 py-0.5 rounded-full text-[10px] bg-indigo-500/30 text-indigo-200 font-mono" x-text="awardsStats?.total_awards"></span>
             </button>
 
             <button type="button" @click="ingestionDomain = 'ao'; fetchAoStatus()"
                     :class="ingestionDomain === 'ao' ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40' : 'text-slate-400 hover:text-white'"
-                    class="px-4 py-2 rounded-xl transition-all flex items-center gap-2 text-xs">
+                    class="px-3 sm:px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
                 <span>🏛️</span> <span>Appels d'Offres (AO)</span>
                 <span x-show="aoStatus?.total_ao > 0" class="px-1.5 py-0.5 rounded-full text-[10px] bg-cyan-500/30 text-cyan-200 font-mono" x-text="aoStatus?.total_ao"></span>
             </button>
