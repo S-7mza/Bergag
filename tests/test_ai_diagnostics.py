@@ -457,3 +457,58 @@ def test_diagnose_false_positive_regressions():
     assert diag_indh.matching_rate < 20.0
 
 
+def test_dynamic_profile_driven_ai_and_keyed_ledger(tmp_path):
+    from src.profiles.loader import load_profile
+    from src.engine.ai_matching_agent import AIAvisMatchingAgent
+
+    it_profile = load_profile("it_hardware")
+    sw_profile = load_profile("software_data")
+
+    tender = {
+        "portal_id": 888001,
+        "title": "Acquisition d'ordinateurs portables, imprimantes et switchs réseau",
+        "main_category": "Fournitures",
+        "line_items": [
+            {"designation": "PC Portable Core i7 16Go RAM", "technical_specs": "SSD 512Go"},
+            {"designation": "Switch Cisco 24 ports", "technical_specs": "PoE+"},
+        ],
+    }
+
+    agent = AIAvisMatchingAgent(ledger_file=tmp_path / "ledger.json")
+    diag_it = agent.diagnose_tender_dict(tender, persist=True, profile=it_profile, profile_id="it_hardware")
+    diag_sw = agent.diagnose_tender_dict(tender, persist=True, profile=sw_profile, profile_id="software_data")
+
+    assert diag_it.matching_rate > diag_sw.matching_rate
+    assert diag_it.matching_rate >= 60.0
+
+    # Reload from keyed ledger
+    agent2 = AIAvisMatchingAgent(ledger_file=tmp_path / "ledger.json")
+    assert agent2.get_cached_diagnosis(888001, profile_id="it_hardware").matching_rate == diag_it.matching_rate
+    assert agent2.get_cached_diagnosis(888001, profile_id="software_data").matching_rate == diag_sw.matching_rate
+
+
+def test_ai_diagnostician_feedback_calibration(monkeypatch):
+    from src.profiles.loader import load_profile
+    from src.engine import feedback_manager as fm_mod
+
+    it_profile = load_profile("it_hardware")
+    tender = {
+        "portal_id": 888002,
+        "title": "Fourniture de mobilier divers",
+        "main_category": "Fournitures",
+        "line_items": [{"designation": "Table bureau", "technical_specs": ""}],
+    }
+
+    # Direct positive alignment feedback boosts AI matching_rate >= 88% and verdict GO
+    monkeypatch.setattr(fm_mod.feedback_manager, "get_feedback", lambda pid, prof: {"is_aligned": True})
+    diag_pos = AIAvisDiagnostician.diagnose_tender(tender, profile=it_profile)
+    assert diag_pos.matching_rate >= 88.0
+    assert diag_pos.verdict == "GO"
+
+    # Direct negative alignment feedback caps AI matching_rate <= 15% and verdict NO-GO
+    monkeypatch.setattr(fm_mod.feedback_manager, "get_feedback", lambda pid, prof: {"is_aligned": False})
+    diag_neg = AIAvisDiagnostician.diagnose_tender(tender, profile=it_profile)
+    assert diag_neg.matching_rate <= 15.0
+    assert diag_neg.verdict == "NO-GO"
+
+

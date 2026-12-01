@@ -450,7 +450,7 @@ async def get_recent_ingested_profile(
 
     for t in tenders:
         cached = cached_by_id.get(int(t.portal_id))
-        ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id)
+        ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id, profile_id=profile_name)
 
         if cached is not None:
             score = float(cached.match_score)
@@ -486,7 +486,12 @@ async def get_recent_ingested_profile(
             verdict = eval_res.decision_recommendation
             if ai_diag is None:
                 try:
-                    ai_diag = ai_matching_agent.diagnose_tender_dict(tender_dict, persist=False)
+                    ai_diag = ai_matching_agent.diagnose_tender_dict(
+                        tender_dict,
+                        persist=False,
+                        profile=profile_cfg,
+                        profile_id=profile_name,
+                    )
                 except Exception:
                     ai_diag = None
             ai_rate = ai_diag.matching_rate if ai_diag else None

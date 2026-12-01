@@ -644,6 +644,7 @@ async def recalculate_scores_endpoint(
     if isinstance(_STAGE23_CACHE, dict):
         _STAGE23_CACHE.clear()
 
+    ai_matching_agent.invalidate_diagnosis(profile_id=profile_name)
     invalidate_feed_cache(profile_name, prewarm=False)
 
     targets = _all_prewarm_targets(profile_name)
@@ -651,6 +652,7 @@ async def recalculate_scores_endpoint(
         targets = [(p, s) for p, s in targets if s == source_type]
 
     await prewarm_feed_caches(targets)
+    ai_matching_agent._persist_ledger()
     return {
         "status": "ok",
         "recalculated": [f"{p}:{s}" for p, s in targets],
@@ -1008,10 +1010,15 @@ async def get_tender_feed(
                         "ao_detail": ao_details_map.get(t.portal_id),
                     }
 
-                    # Deep AI diagnosis against Programming, Web, Data & AI profile (defer disk write until loop ends)
-                    ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id)
+                    # Deep AI diagnosis calibrated per active sector profile + feedback (defer disk write until loop ends)
+                    ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id, profile_id=profile_name)
                     if ai_diag is None:
-                        ai_diag = ai_matching_agent.diagnose_tender_dict(tender_dict, persist=False)
+                        ai_diag = ai_matching_agent.diagnose_tender_dict(
+                            tender_dict,
+                            persist=False,
+                            profile=None if is_all_sectors else profile,
+                            profile_id=profile_name,
+                        )
                         new_ai_computed = True
 
                     if is_all_sectors:
@@ -2364,7 +2371,9 @@ async def submit_alignment_feedback(
         line_items_text=line_items_text
     )
 
-    # Invalidate scoring cache so the new score recalculates with the feedback
+    # Invalidate scoring & AI caches so the new score recalculates with the feedback
+    ai_matching_agent.invalidate_diagnosis(portal_id=req.portal_id, profile_id=req.profile_name)
+    ai_matching_agent._persist_ledger()
     invalidate_tender_cache(req.portal_id, req.profile_name)
     invalidate_feed_cache(req.profile_name)
 
@@ -2427,6 +2436,8 @@ async def delete_alignment_feedback(
 ):
     """Resets human feedback for a tender back to neutral AI evaluation"""
     success = feedback_manager.delete_feedback(portal_id, profile_name)
+    ai_matching_agent.invalidate_diagnosis(portal_id=portal_id, profile_id=profile_name)
+    ai_matching_agent._persist_ledger()
     invalidate_tender_cache(portal_id, profile_name)
     invalidate_feed_cache(profile_name)
     return {"success": success, "portal_id": portal_id, "profile_name": profile_name}

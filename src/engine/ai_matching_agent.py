@@ -29,12 +29,12 @@ class AIAvisMatchingAgent:
         self._load_ledger()
 
     def _load_ledger(self):
-        """Loads persistent JSON ledger of AI matching diagnoses"""
+        """Loads persistent JSON ledger of AI matching diagnoses (supports both 'profile_id:portal_id' and legacy int keys)."""
         if self.ledger_file.exists():
             try:
                 with open(self.ledger_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    self._diagnoses_cache = {int(k): v for k, v in data.items()}
+                    self._diagnoses_cache = {str(k): v for k, v in data.items()}
                 logger.info(f"Loaded {len(self._diagnoses_cache)} cached AI diagnoses from {self.ledger_file}")
             except Exception as e:
                 logger.warning(f"Could not load AI diagnoses ledger: {e}")
@@ -51,31 +51,71 @@ class AIAvisMatchingAgent:
         except Exception as e:
             logger.error(f"Failed to persist AI diagnoses ledger: {e}")
 
-    def get_cached_diagnosis(self, portal_id: int) -> Optional[AIMatchingDiagnosis]:
-        """Returns cached diagnosis if available (with in-memory model instance cache)"""
+    @staticmethod
+    def _cache_key(portal_id: int, profile_id: Optional[str] = None) -> str:
+        prof = (profile_id or "special_ai_hybrid").strip()
+        return f"{prof}:{int(portal_id)}"
+
+    def invalidate_diagnosis(self, portal_id: Optional[int] = None, profile_id: Optional[str] = None) -> None:
+        """Invalidates cached AI diagnosis for a specific (profile_id, portal_id) or whole profile."""
         if not hasattr(self, "_parsed_models_cache"):
-            self._parsed_models_cache: Dict[int, AIMatchingDiagnosis] = {}
-        if portal_id in self._parsed_models_cache:
-            return self._parsed_models_cache[portal_id]
-        cached = self._diagnoses_cache.get(portal_id)
+            self._parsed_models_cache = {}
+        if portal_id is not None and profile_id is not None:
+            key = self._cache_key(portal_id, profile_id)
+            self._diagnoses_cache.pop(key, None)
+            self._parsed_models_cache.pop(key, None)
+            if profile_id in ("special_ai_hybrid", "software_data"):
+                self._diagnoses_cache.pop(str(int(portal_id)), None)
+                self._parsed_models_cache.pop(str(int(portal_id)), None)
+        elif profile_id is not None:
+            prefix = f"{profile_id}:"
+            for k in [k for k in list(self._diagnoses_cache.keys()) if str(k).startswith(prefix)]:
+                self._diagnoses_cache.pop(k, None)
+                self._parsed_models_cache.pop(k, None)
+        elif portal_id is not None:
+            suffix = f":{int(portal_id)}"
+            for k in [k for k in list(self._diagnoses_cache.keys()) if str(k).endswith(suffix) or str(k) == str(int(portal_id))]:
+                self._diagnoses_cache.pop(k, None)
+                self._parsed_models_cache.pop(k, None)
+
+    def get_cached_diagnosis(self, portal_id: int, profile_id: Optional[str] = None) -> Optional[AIMatchingDiagnosis]:
+        """Returns cached diagnosis for (profile_id, portal_id) if available."""
+        if not hasattr(self, "_parsed_models_cache"):
+            self._parsed_models_cache: Dict[str, AIMatchingDiagnosis] = {}
+        key = self._cache_key(portal_id, profile_id)
+        if key in self._parsed_models_cache:
+            return self._parsed_models_cache[key]
+
+        cached = self._diagnoses_cache.get(key)
+        # Backward compatibility: legacy integer-keyed diagnoses apply only to Web/Data/AI profiles
+        if cached is None and (profile_id is None or profile_id in ("special_ai_hybrid", "software_data")):
+            legacy_key = str(int(portal_id))
+            cached = self._diagnoses_cache.get(legacy_key)
         if cached:
             try:
                 model = AIMatchingDiagnosis(**cached)
-                self._parsed_models_cache[portal_id] = model
+                self._parsed_models_cache[key] = model
                 return model
             except Exception:
                 return None
         return None
 
-    def diagnose_tender_dict(self, tender_dict: Dict[str, Any], persist: bool = True) -> AIMatchingDiagnosis:
-        """Diagnoses a raw tender dictionary and records the result"""
+    def diagnose_tender_dict(
+        self,
+        tender_dict: Dict[str, Any],
+        persist: bool = True,
+        profile: Optional[Any] = None,
+        profile_id: Optional[str] = None,
+    ) -> AIMatchingDiagnosis:
+        """Diagnoses a raw tender dictionary against the given profile + feedback and records the result."""
         portal_id = tender_dict.get("portal_id")
-        diagnosis = AIAvisDiagnostician.diagnose_tender(tender_dict)
+        eff_prof_id = profile_id or getattr(profile, "profile_id", None) or "special_ai_hybrid"
+        diagnosis = AIAvisDiagnostician.diagnose_tender(tender_dict, profile=profile)
         if portal_id:
-            pid = int(portal_id)
-            self._diagnoses_cache[pid] = diagnosis.model_dump()
+            key = self._cache_key(int(portal_id), eff_prof_id)
+            self._diagnoses_cache[key] = diagnosis.model_dump()
             if hasattr(self, "_parsed_models_cache"):
-                self._parsed_models_cache[pid] = diagnosis
+                self._parsed_models_cache[key] = diagnosis
             if persist:
                 self._persist_ledger()
         return diagnosis

@@ -230,6 +230,12 @@ class AIAvisDiagnostician:
                 diagnostic_summary=f"Consultation {ref} de {buyer_name} classée sans suite ou annulée."
             )
 
+        # Route to dynamic profile-driven AI engine for non-Web/Data/AI sector profiles
+        prof_id = getattr(profile, "profile_id", None) or getattr(profile, "id", None) or ""
+        if profile is not None and prof_id not in ("", "special_ai_hybrid", "software_data"):
+            diag = cls._diagnose_for_profile(tender_data, profile)
+            return cls._apply_feedback_calibration(diag, tender_data, profile)
+
         # Full corpus construction
         combined_text_parts = [title, prestation, category]
         items_text_list = []
@@ -525,7 +531,7 @@ class AIAvisDiagnostician:
         if is_cancelled:
             confidence = 100.0
 
-        return AIMatchingDiagnosis(
+        diag = AIMatchingDiagnosis(
             matching_rate=matching_rate,
             rating_label=rating_label,
             verdict=verdict,
@@ -540,3 +546,194 @@ class AIAvisDiagnostician:
             diagnostic_summary=summary,
             evaluated_at=datetime.now(timezone.utc).isoformat()
         )
+        return cls._apply_feedback_calibration(diag, tender_data, profile)
+
+    @classmethod
+    def _diagnose_for_profile(
+        cls,
+        tender_data: Dict[str, Any],
+        profile: Any,
+    ) -> AIMatchingDiagnosis:
+        """
+        Dynamic Profile-Driven AI Engine: builds semantic pillars from any YAML profile's
+        catalog, macro_filters, and negative_constraints with zero external API calls.
+        """
+        title = (tender_data.get("title") or "").strip()
+        prestation = (tender_data.get("prestation_type") or "").strip()
+        buyer_name = (tender_data.get("buyer_name") or "Acheteur Public").strip()
+        category = (tender_data.get("main_category") or "Fournitures").strip()
+        line_items = tender_data.get("line_items", []) or []
+
+        corpus_parts = [title, prestation]
+        item_texts = []
+        for it in line_items:
+            d = f"{it.get('designation') or ''} {it.get('technical_specs') or ''}".strip()
+            corpus_parts.append(d)
+            item_texts.append(d.lower())
+        full_text = " ".join(corpus_parts).lower()
+
+        red_flags: List[str] = []
+        allowed_cats = [c.lower() for c in (getattr(getattr(profile, "macro_filters", None), "categories", None) or [])]
+        if allowed_cats and category.lower() not in allowed_cats:
+            red_flags.append(f"Catégorie '{category}' hors filtre secteur ({', '.join(allowed_cats)}).")
+
+        neg_kws = getattr(getattr(profile, "negative_constraints", None), "keywords", None) or []
+        neg_hits = [kw for kw in neg_kws if kw and kw.lower() in full_text]
+        if neg_hits:
+            red_flags.append(f"Veto négatif détecté : {', '.join(neg_hits[:4])}")
+
+        catalog = getattr(profile, "catalog", None) or []
+        sub_scores: Dict[str, float] = {}
+        detected_terms: List[str] = []
+        matched_weight = 0.0
+        total_weight = 0.0
+        top_concept = None
+        top_concept_score = 0.0
+
+        for cat_item in catalog:
+            concept = getattr(cat_item, "label", None) or getattr(cat_item, "id", "") or ""
+            synonyms = [
+                *(getattr(cat_item, "synonyms_fr", None) or []),
+                *(getattr(cat_item, "synonyms_ar", None) or []),
+                *(getattr(cat_item, "technical_keywords", None) or []),
+            ]
+            weight = float(getattr(cat_item, "weight", 1.0) or 1.0)
+            total_weight += weight
+            terms = [t.strip() for t in [concept, *synonyms] if t and t.strip()]
+            hits = [t for t in terms if re.search(r"\b" + re.escape(t.lower()) + r"\b", full_text)]
+            if hits:
+                # Title hit gets higher confidence than body-only hit
+                title_hit = any(t.lower() in title.lower() for t in hits)
+                c_score = min(100.0, (75.0 if title_hit else 55.0) + min(25.0, (len(hits) - 1) * 10.0))
+                matched_weight += weight * (c_score / 100.0)
+                sub_scores[concept] = round(c_score, 1)
+                detected_terms.extend(hits[:3])
+                if c_score > top_concept_score:
+                    top_concept_score = c_score
+                    top_concept = concept
+            else:
+                sub_scores[concept] = 0.0
+
+        items_matched = 0
+        if item_texts and catalog:
+            all_terms = [
+                t.strip().lower()
+                for c in catalog
+                for t in [
+                    getattr(c, "label", ""),
+                    *(getattr(c, "synonyms_fr", None) or []),
+                    *(getattr(c, "synonyms_ar", None) or []),
+                    *(getattr(c, "technical_keywords", None) or []),
+                ]
+                if t and t.strip()
+            ]
+            for it_txt in item_texts:
+                if any(t in it_txt for t in all_terms):
+                    items_matched += 1
+
+        coverage_ratio = (items_matched / len(item_texts)) * 100.0 if item_texts else 0.0
+        catalog_score = (matched_weight / total_weight) * 100.0 if total_weight > 0 else 0.0
+        # Combine peak concept match + breadth + line-item coverage
+        raw_rate = min(100.0, (top_concept_score * 0.55) + (catalog_score * 0.25) + (coverage_ratio * 0.20))
+
+        if allowed_cats and category.lower() not in allowed_cats:
+            raw_rate = min(raw_rate, 25.0)
+        if neg_hits:
+            raw_rate = min(raw_rate, 18.0)
+
+        matching_rate = round(min(100.0, max(0.0, raw_rate)), 1)
+        rating_label, verdict = cls._rate_to_labels(matching_rate)
+        prof_label = getattr(profile, "profile_name", None) or "Profil Secteur"
+        primary_domain = top_concept or prof_label
+
+        return AIMatchingDiagnosis(
+            matching_rate=matching_rate,
+            rating_label=rating_label,
+            verdict=verdict,
+            confidence=90.0 if line_items else 75.0,
+            primary_domain=primary_domain,
+            sub_scores=sub_scores,
+            detected_technologies=sorted(list(set(detected_terms)))[:12],
+            deliverability_feasibility="HIGH" if not red_flags else "LOW",
+            hardware_dependency="NONE",
+            red_flags_and_gaps=red_flags,
+            strategic_recommendation=(
+                f"🚀 Opportunité alignée avec {prof_label}." if matching_rate >= 75.0
+                else (f"🎯 À étudier pour {prof_label}." if matching_rate >= 50.0 else f"⛔ Hors cible pour {prof_label}.")
+            ),
+            diagnostic_summary=(
+                f"Diagnostic IA dynamique pour '{prof_label}' : correspondance de {matching_rate:.0f}% "
+                f"sur '{title}' ({buyer_name}). Domaine : {primary_domain}."
+            ),
+            evaluated_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+    @staticmethod
+    def _rate_to_labels(rate: float) -> Tuple[str, str]:
+        if rate >= 80.0:
+            return "EXCELLENT_MATCH", "GO"
+        if rate >= 65.0:
+            return "STRONG_MATCH", "GO"
+        if rate >= 45.0:
+            return "MODERATE_MATCH", "CONSIDER"
+        if rate >= 25.0:
+            return "LOW_MATCH", "NO-GO"
+        return "MISMATCH", "NO-GO"
+
+    @classmethod
+    def _apply_feedback_calibration(
+        cls,
+        diag: AIMatchingDiagnosis,
+        tender_data: Dict[str, Any],
+        profile: Optional[Any] = None,
+    ) -> AIMatchingDiagnosis:
+        """
+        Dual-Loop Feedback Calibration:
+        1) Direct item feedback (👍/👎) overrides/boosts AI matching rate for that (profile, tender).
+        2) Active Learning term weights adjust AI matching rate on similar unreviewed tenders.
+        """
+        try:
+            from src.engine.feedback_manager import feedback_manager
+        except Exception:
+            return diag
+
+        portal_id = tender_data.get("portal_id")
+        prof_name = (
+            getattr(profile, "profile_name", None)
+            or getattr(profile, "profile_id", None)
+            or "special_ai_hybrid"
+        )
+        prof_id = getattr(profile, "profile_id", None) or prof_name
+
+        fb = None
+        if portal_id:
+            fb = feedback_manager.get_feedback(int(portal_id), prof_id) or feedback_manager.get_feedback(int(portal_id), prof_name)
+
+        rate = float(diag.matching_rate)
+        note = ""
+        if fb is not None:
+            if fb.get("is_aligned"):
+                rate = max(88.0, min(100.0, round(rate + 15.0, 1)))
+                note = " [Calibré 👍 Aligné]"
+            else:
+                rate = min(15.0, round(rate, 1))
+                note = " [Calibré 👎 Hors profil]"
+        else:
+            full_text = f"{tender_data.get('title', '')} {tender_data.get('prestation_type', '')}"
+            delta, terms = feedback_manager.calculate_active_learning_adjustment(full_text, prof_id)
+            if delta == 0.0 and prof_name != prof_id:
+                delta, terms = feedback_manager.calculate_active_learning_adjustment(full_text, prof_name)
+            if delta != 0.0:
+                rate = min(100.0, max(0.0, round(rate + delta, 1)))
+                if terms:
+                    note = f" [Active Learning {'+' if delta > 0 else ''}{delta:.0f}%: {', '.join(terms[:2])}]"
+
+        if note:
+            label, verdict = cls._rate_to_labels(rate)
+            diag = diag.model_copy(update={
+                "matching_rate": rate,
+                "rating_label": label,
+                "verdict": verdict,
+                "diagnostic_summary": diag.diagnostic_summary + note,
+            })
+        return diag
