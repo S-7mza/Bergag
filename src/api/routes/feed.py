@@ -503,10 +503,20 @@ def _filter_scored_pool(
     urgency: Optional[str],
     status_filter: Optional[str],
     exclude_closed: bool,
+    published_within: Optional[str] = "all",
 ) -> List[TenderFeedItem]:
-    """Applies region, category, urgency, and status filters in-memory (<2ms) on a pre-scored pool."""
+    """Applies region, category, urgency, publication recency, and status filters in-memory (<2ms) on a pre-scored pool."""
     now = datetime.now(timezone.utc)
     is_open_only = (status_filter == "open" or exclude_closed)
+
+    pub_cutoff: Optional[datetime] = None
+    pw = (published_within or "all").strip().lower()
+    if pw == "24h":
+        pub_cutoff = now - timedelta(hours=24)
+    elif pw == "48h":
+        pub_cutoff = now - timedelta(hours=48)
+    elif pw in ("7d", "1w"):
+        pub_cutoff = now - timedelta(days=7)
 
     region_terms: List[str] = []
     if region and region != "all":
@@ -571,6 +581,11 @@ def _filter_scored_pool(
                     matched_urg = True
                     break
             if not matched_urg:
+                continue
+
+        if pub_cutoff is not None:
+            pub_dt = _parse_display_deadline(item.published_at)
+            if pub_dt is None or pub_dt < pub_cutoff:
                 continue
 
         out.append(item)
@@ -653,6 +668,7 @@ async def get_tender_feed(
     region: Optional[str] = Query(None, description="Filter by location/region"),
     category: Optional[str] = Query(None, description="Filter by category (Fournitures, Services, etc.)"),
     urgency: Optional[str] = Query(None, description="Urgency / Deadline filter ('1d', '2d', '3d', '4d', '1w', '2w', '1m', 'urgent_24h', 'urgent_48h')"),
+    published_within: Optional[str] = Query("all", description="Launch recency filter ('all', '24h', '48h', '7d')"),
     status_filter: Optional[str] = Query("all", description="Status filter: 'all', 'open' (eliminate closed), 'closed'"),
     alignment_filter: Optional[str] = Query("all", description="Filter by expert alignment: 'all', 'aligned' (confirmés alignés), 'misaligned', 'unreviewed')"),
     studio_filter: Optional[str] = Query("all", description="Filter by Antigravity Studio diagnosis: 'all', 'studied', 'pending', 'p1', 'p2', 'go', 'consider', 'nogo'"),
@@ -697,7 +713,7 @@ async def get_tender_feed(
 
     base_key = (profile_name, source_type)
     cache_key = (
-        ("search", profile_name, source_type, search_clean, region or "all", category or "all", urgency or "all", status_filter or "all", bool(exclude_closed))
+        ("search", profile_name, source_type, search_clean, region or "all", category or "all", urgency or "all", published_within or "all", status_filter or "all", bool(exclude_closed))
         if has_search
         else base_key
     )
@@ -743,6 +759,7 @@ async def get_tender_feed(
                     urgency=urgency,
                     status_filter=status_filter,
                     exclude_closed=exclude_closed,
+                    published_within=published_within,
                 )
 
     if scored_items is None:
@@ -762,6 +779,7 @@ async def get_tender_feed(
                         urgency=urgency,
                         status_filter=status_filter,
                         exclude_closed=exclude_closed,
+                        published_within=published_within,
                     )
 
             if scored_items is None:
@@ -1113,8 +1131,18 @@ async def get_tender_feed(
                         urgency=urgency,
                         status_filter=status_filter,
                         exclude_closed=exclude_closed,
+                        published_within=published_within,
                     )
                 else:
+                    pw_val = (published_within or "all").strip().lower()
+                    if pw_val in ("24h", "48h", "7d", "1w"):
+                        now_utc = datetime.now(timezone.utc)
+                        delta = timedelta(hours=24) if pw_val == "24h" else (timedelta(hours=48) if pw_val == "48h" else timedelta(days=7))
+                        cutoff = now_utc - delta
+                        scored_items = [
+                            item for item in scored_items
+                            if (_parse_display_deadline(item.published_at) or datetime.min.replace(tzinfo=timezone.utc)) >= cutoff
+                        ]
                     # Eliminate closed/expired or cancelled offers if requested
                     if is_open_only:
                         scored_items = [

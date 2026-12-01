@@ -1818,6 +1818,21 @@
                             <span class="w-1.5 h-1.5 rounded-full" :class="statusFilter === 'open' ? 'bg-emerald-400' : 'bg-slate-600'"></span>
                             <span>Actifs</span>
                         </button>
+                        <button type="button" @click="publishedWithin = (publishedWithin === '24h' ? 'all' : '24h'); fetchFeed()"
+                                :class="publishedWithin === '24h' ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-[#11141b] text-cyan-300 border border-cyan-500/25'"
+                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
+                            🆕 &lt;24h
+                        </button>
+                        <button type="button" @click="publishedWithin = (publishedWithin === '48h' ? 'all' : '48h'); fetchFeed()"
+                                :class="publishedWithin === '48h' ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-[#11141b] text-slate-300 border border-white/[0.08]'"
+                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
+                            🆕 48h
+                        </button>
+                        <button type="button" @click="publishedWithin = (publishedWithin === '7d' ? 'all' : '7d'); fetchFeed()"
+                                :class="publishedWithin === '7d' ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-[#11141b] text-slate-300 border border-white/[0.08]'"
+                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
+                            🆕 7j
+                        </button>
                         <button type="button" @click="selectedUrgency = (selectedUrgency === 'urgent' ? 'all' : 'urgent'); fetchFeed()"
                                 :class="selectedUrgency === 'urgent' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
                                 class="px-3.5 py-1.5 rounded-full border text-xs whitespace-nowrap shrink-0 tap-scale">
@@ -1920,6 +1935,23 @@
                             <span class="w-1.5 h-1.5 rounded-full" :class="statusFilter === 'open' ? 'bg-emerald-400' : 'bg-slate-600'"></span>
                             <span x-text="statusFilter === 'open' ? 'Actifs uniquement' : 'Masquer clôturés'"></span>
                         </button>
+
+                        <!-- Launch Recency Pills (Just Launched BDC / AO) -->
+                        <div class="flex items-center bg-[#0a0c10] p-1 rounded-lg border border-white/[0.07]" title="Avis publiés / lancés récemment">
+                            <span class="px-2 text-[11px] text-slate-500 font-medium">🆕 Lancés :</span>
+                            <button type="button" @click="publishedWithin = 'all'; fetchFeed()"
+                                    :class="publishedWithin === 'all' ? 'bg-white/[0.09] text-white font-medium' : 'text-slate-400 hover:text-slate-200'"
+                                    class="px-2 py-1 rounded-md transition-colors whitespace-nowrap">Tous</button>
+                            <button type="button" @click="publishedWithin = (publishedWithin === '24h' ? 'all' : '24h'); fetchFeed()"
+                                    :class="publishedWithin === '24h' ? 'bg-cyan-500/20 text-cyan-300 font-semibold' : 'text-slate-400 hover:text-slate-200'"
+                                    class="px-2 py-1 rounded-md transition-colors whitespace-nowrap">&lt;24h</button>
+                            <button type="button" @click="publishedWithin = (publishedWithin === '48h' ? 'all' : '48h'); fetchFeed()"
+                                    :class="publishedWithin === '48h' ? 'bg-cyan-500/20 text-cyan-300 font-semibold' : 'text-slate-400 hover:text-slate-200'"
+                                    class="px-2 py-1 rounded-md transition-colors whitespace-nowrap">48h</button>
+                            <button type="button" @click="publishedWithin = (publishedWithin === '7d' ? 'all' : '7d'); fetchFeed()"
+                                    :class="publishedWithin === '7d' ? 'bg-cyan-500/20 text-cyan-300 font-semibold' : 'text-slate-400 hover:text-slate-200'"
+                                    class="px-2 py-1 rounded-md transition-colors whitespace-nowrap">7j</button>
+                        </div>
 
                         <button x-show="isAuthenticated && currentUser.role !== 'viewer'"
                                 @click="agBatchModalOpen = true"
@@ -10287,6 +10319,7 @@
                 mobileFilterSheetOpen: false,
                 mobileMoreSheetOpen: false,
                 recalculatingScores: false,
+                publishedWithin: 'all',
 
                 availableProfiles: [],
                 sectorModalOpen: false,
@@ -11021,6 +11054,7 @@
                     if (this.selectedRegion !== 'all') url += `&region=${encodeURIComponent(this.selectedRegion)}`;
                     if (this.selectedCategory !== 'all') url += `&category=${encodeURIComponent(this.selectedCategory)}`;
                     if (this.selectedUrgency !== 'all') url += `&urgency=${encodeURIComponent(this.selectedUrgency)}`;
+                    if (this.publishedWithin && this.publishedWithin !== 'all') url += `&published_within=${encodeURIComponent(this.publishedWithin)}`;
                     if (this.statusFilter && this.statusFilter !== 'all') url += `&status_filter=${encodeURIComponent(this.statusFilter)}`;
                     if (this.alignmentFilter && this.alignmentFilter !== 'all') url += `&alignment_filter=${encodeURIComponent(this.alignmentFilter)}`;
                     if (this.studioFilter && this.studioFilter !== 'all') url += `&studio_filter=${encodeURIComponent(this.studioFilter)}`;
@@ -11805,6 +11839,7 @@
                         && this.selectedRegion === 'all'
                         && this.selectedCategory === 'all'
                         && this.selectedUrgency === 'all'
+                        && this.publishedWithin === 'all'
                         && this.minScore === 0
                         && this.alignmentFilter === 'all'
                         && this.studioFilter === 'all'
@@ -12191,6 +12226,8 @@
                     this.selectedUrgencies = [];
 
                     this.selectedUrgency = 'all';
+
+                    this.publishedWithin = 'all';
 
                     this.alignmentFilter = 'all';
 

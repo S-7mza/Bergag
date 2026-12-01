@@ -84,3 +84,27 @@ def test_filter_scored_pool_in_memory():
         exclude_closed=False,
     )
     assert [i.portal_id for i in closed_only] == [3]
+
+
+def test_filter_scored_pool_published_within():
+    now = datetime.now(timezone.utc)
+
+    def _item_pub(pid: int, hours_ago: int) -> TenderFeedItem:
+        it = _make_item(pid, "RABAT", "Services", 72, verdict="GO")
+        it.published_at = (now - timedelta(hours=hours_ago)).strftime("%d/%m/%Y %H:%M")
+        return it
+
+    pool = [
+        _item_pub(1, 6),     # 6h ago -> in 24h, 48h, 7d
+        _item_pub(2, 36),    # 36h ago -> in 48h, 7d
+        _item_pub(3, 96),    # 4d ago -> in 7d
+        _item_pub(4, 240),   # 10d ago -> none
+    ]
+
+    res_24h = feed_mod._filter_scored_pool(pool, "all", "all", "all", "open", False, published_within="24h")
+    res_48h = feed_mod._filter_scored_pool(pool, "all", "all", "all", "open", False, published_within="48h")
+    res_7d = feed_mod._filter_scored_pool(pool, "all", "all", "all", "open", False, published_within="7d")
+
+    assert [i.portal_id for i in res_24h] == [1]
+    assert [i.portal_id for i in res_48h] == [1, 2]
+    assert [i.portal_id for i in res_7d] == [1, 2, 3]
