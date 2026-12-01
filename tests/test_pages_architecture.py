@@ -148,3 +148,61 @@ def test_recent_ingested_profile_summarizer():
     assert res["important_items"][0]["portal_id"] == 101
     assert len(res["by_category"]) == 3
     assert len(res["by_domain"]) == 3
+
+
+def test_recent_ingested_profile_endpoint_scores_uncached_tender(monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from src.api.routes import batches as batches_mod
+    from src.api.auth import User
+
+    fake_tender = SimpleNamespace(
+        portal_id=999991,
+        source_type="bdc",
+        reference="10/2026/TEST",
+        title="Développement d'une plateforme web et IA",
+        buyer=SimpleNamespace(name_raw="Ministère Test"),
+        main_category="Services",
+        execution_location="Rabat",
+        created_at=datetime.now(timezone.utc),
+        deadline_at=datetime.now(timezone.utc),
+        line_items=[SimpleNamespace(designation="Développement portail web", technical_specs="", quantity=1, unit="F")],
+    )
+
+    mock_scalars = MagicMock()
+    mock_scalars.all.return_value = [fake_tender]
+    mock_res = MagicMock()
+    mock_res.scalars.return_value = mock_scalars
+
+    mock_session = AsyncMock()
+    mock_session.execute.return_value = mock_res
+    mock_cm = MagicMock()
+    mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_cm.__aexit__ = AsyncMock(return_value=False)
+
+    import src.database.session as db_sess
+    monkeypatch.setattr(db_sess, "async_session_factory", lambda: mock_cm)
+
+    admin_user = User(
+        id="u1",
+        email="admin@bergag.ma",
+        full_name="Admin",
+        title="Admin",
+        role="admin",
+        avatar_color="emerald",
+        permissions=["*"],
+        allowed_profiles=["*"],
+    )
+    out = asyncio.run(
+        batches_mod.get_recent_ingested_profile(
+            days=2,
+            profile_name="special_ai_hybrid",
+            source_type="all",
+            user=admin_user,
+        )
+    )
+    assert out["success"] is True
+    assert out["summary"]["total_ingested"] == 1
+    assert out["important_items"][0]["portal_id"] == 999991

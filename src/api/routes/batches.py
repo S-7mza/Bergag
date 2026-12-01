@@ -485,7 +485,10 @@ async def get_recent_ingested_profile(
             score = float(eval_res.overall_score)
             verdict = eval_res.decision_recommendation
             if ai_diag is None:
-                ai_diag = ai_matching_agent.diagnose_tender(tender_dict)
+                try:
+                    ai_diag = ai_matching_agent.diagnose_tender_dict(tender_dict, persist=False)
+                except Exception:
+                    ai_diag = None
             ai_rate = ai_diag.matching_rate if ai_diag else None
             primary_domain = ai_diag.primary_domain if ai_diag else None
 
