@@ -7803,6 +7803,13 @@
                         </div>
                     </div>
 
+                    <!-- Fallback Notice if no items in exact window -->
+                    <div x-show="recentProfileData?.summary?.is_fallback" x-cloak
+                         class="px-3.5 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 flex items-center gap-2">
+                        <span>ℹ️</span>
+                        <span>Aucun nouvel avis sur cette fenêtre exacte — affichage automatique des <strong>100 derniers avis ingérés</strong>.</span>
+                    </div>
+
                     <!-- KPI Grid (2x2 mobile, 4-col desktop) -->
                     <div x-show="recentProfileData" class="grid grid-cols-2 md:grid-cols-4 gap-3">
                         <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4">

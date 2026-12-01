@@ -292,6 +292,7 @@ def _summarize_recent_tenders(
     rows: List[Dict[str, Any]],
     days: int,
     profile_name: str,
+    is_fallback: bool = False,
 ) -> Dict[str, Any]:
     """Aggregates newly ingested BDC & AO items by verdict, category, AI domain, and location."""
     total = len(rows)
@@ -363,6 +364,7 @@ def _summarize_recent_tenders(
             "avg_score": avg_score,
             "days": days,
             "profile_name": profile_name,
+            "is_fallback": is_fallback,
         },
         "by_category": by_category,
         "by_domain": by_domain,
@@ -383,7 +385,7 @@ async def get_recent_ingested_profile(
     including score distribution, category & AI domain breakdown, and top important items.
     """
     from datetime import timedelta, timezone
-    from sqlalchemy import desc, select
+    from sqlalchemy import desc, or_, select
     from sqlalchemy.orm import selectinload
     from src.database.session import async_session_factory
     from src.models.tender import Tender
@@ -410,12 +412,13 @@ async def get_recent_ingested_profile(
                 cached_by_id[int(item.portal_id)] = item
 
     tenders = []
+    is_fallback = False
     try:
         async with async_session_factory() as session:
             stmt = (
                 select(Tender)
                 .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
-                .where(Tender.created_at >= since)
+                .where(or_(Tender.created_at >= since, Tender.published_at >= since))
                 .order_by(desc(Tender.created_at))
                 .limit(500)
             )
@@ -423,6 +426,20 @@ async def get_recent_ingested_profile(
                 stmt = stmt.where(Tender.source_type == source_type)
             res = await session.execute(stmt)
             tenders = res.scalars().all()
+
+            # Smart fallback: if nothing arrived in the exact window, show the latest 100 ingested items
+            if not tenders:
+                is_fallback = True
+                fb_stmt = (
+                    select(Tender)
+                    .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                    .order_by(desc(Tender.created_at))
+                    .limit(100)
+                )
+                if source_type != "all":
+                    fb_stmt = fb_stmt.where(Tender.source_type == source_type)
+                fb_res = await session.execute(fb_stmt)
+                tenders = fb_res.scalars().all()
     except Exception as e:
         logger.warning(f"[RecentProfile] DB query failed: {e}")
         return _summarize_recent_tenders([], days=days, profile_name=profile_name)
@@ -469,7 +486,7 @@ async def get_recent_ingested_profile(
             "line_item_count": len(t.line_items) if t.line_items else 0,
         })
 
-    return _summarize_recent_tenders(rows, days=days, profile_name=profile_name)
+    return _summarize_recent_tenders(rows, days=days, profile_name=profile_name, is_fallback=is_fallback)
 
 
 email_router = APIRouter(prefix="/api/admin/emails", tags=["Admin Email History"])
