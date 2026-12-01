@@ -12293,6 +12293,9 @@
                         });
                         if (res.ok) {
                             this.recentProfileData = await res.json();
+                        } else {
+                            const err = await res.json().catch(() => ({}));
+                            this.showToast(err.detail || `Erreur Nouveautés (${res.status})`, 'error');
                         }
                     } catch (e) {
                         console.error('Error fetching recent ingested profile:', e);
