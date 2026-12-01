@@ -392,7 +392,7 @@ async def get_recent_ingested_profile(
     from src.api.routes.feed import _FEED_SCORED_CACHE, _load_disk_feed_cache
     from src.engine.ai_matching_agent import ai_matching_agent
     from src.engine.scoring_cascade import ScoringCascadeEngine
-    from src.profiles.manager import ProfileManager
+    from src.profiles.loader import load_profile
 
     since = datetime.now(timezone.utc) - timedelta(days=days)
 
@@ -455,17 +455,37 @@ async def get_recent_ingested_profile(
         if cached is not None:
             score = float(cached.match_score)
             verdict = cached.decision_verdict
-            ai_rate = cached.ai_matching.matching_rate if cached.ai_matching else (ai_diag.matching_rate if ai_diag else None)
-            primary_domain = (cached.ai_matching.primary_domain if cached.ai_matching else None) or (ai_diag.primary_domain if ai_diag else None)
+            ai_obj = cached.ai_matching
+            ai_rate = (ai_obj.get("matching_rate") if isinstance(ai_obj, dict) else getattr(ai_obj, "matching_rate", None)) if ai_obj else (ai_diag.matching_rate if ai_diag else None)
+            primary_domain = ((ai_obj.get("primary_domain") if isinstance(ai_obj, dict) else getattr(ai_obj, "primary_domain", None)) if ai_obj else None) or (ai_diag.primary_domain if ai_diag else None)
         else:
             if engine is None:
-                profile_cfg = ProfileManager().load_profile(profile_name if profile_name != "all" else "special_ai_hybrid")
-                engine = ScoringCascadeEngine(profile_cfg)
-            eval_res = engine.evaluate_tender(t)
-            score = float(eval_res.match_score)
-            verdict = eval_res.decision_verdict
+                profile_cfg = load_profile(profile_name if profile_name != "all" else "special_ai_hybrid")
+                engine = ScoringCascadeEngine()
+            tender_dict = {
+                "portal_id": t.portal_id,
+                "source_type": t.source_type or "bdc",
+                "reference": t.reference,
+                "title": t.title,
+                "buyer_name": t.buyer.name_raw if t.buyer else "Acheteur Public",
+                "main_category": t.main_category or "Fournitures",
+                "execution_location": t.execution_location or "Maroc",
+                "deadline_at": t.deadline_at,
+                "line_items": [
+                    {
+                        "designation": li.designation,
+                        "technical_specs": li.technical_specs or "",
+                        "quantity": float(li.quantity or 1),
+                        "unit": li.unit or "U",
+                    }
+                    for li in (t.line_items or [])
+                ],
+            }
+            eval_res = await engine.evaluate_tender(tender_dict, profile_cfg)
+            score = float(eval_res.overall_score)
+            verdict = eval_res.decision_recommendation
             if ai_diag is None:
-                ai_diag = ai_matching_agent.diagnose_tender(t)
+                ai_diag = ai_matching_agent.diagnose_tender(tender_dict)
             ai_rate = ai_diag.matching_rate if ai_diag else None
             primary_domain = ai_diag.primary_domain if ai_diag else None
 
