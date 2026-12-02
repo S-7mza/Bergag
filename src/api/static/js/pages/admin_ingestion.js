@@ -26,11 +26,44 @@ function adminIngestionPage() {
         loadingRecentProfile: false,
         availableProfiles: [],
 
+        // Daily BDC & AO ingestion volume (Main Info)
+        dailyVolume: null,
+        dailyDays: 14,
+        loadingDaily: false,
+        selectedDay: null,
+        showSyncTools: false,
+
         async init() {
             const ok = await Alpine.store('app').initAuth({ requireAdmin: true });
             if (ok) {
-                await Promise.all([this.fetchIngestionDashboard(), this.fetchProfiles()]);
+                await Promise.all([
+                    this.fetchDailyVolume(this.dailyDays),
+                    this.fetchIngestionDashboard(),
+                    this.fetchProfiles(),
+                ]);
             }
+        },
+
+        async fetchDailyVolume(daysOverride = undefined) {
+            if (daysOverride !== undefined) this.dailyDays = daysOverride;
+            this.loadingDaily = true;
+            try {
+                const res = await window.BergagAPI.get(`/api/admin/ingestion/daily-volume?days=${this.dailyDays}`);
+                if (res.ok) {
+                    this.dailyVolume = await res.json();
+                    const series = this.dailyVolume?.daily_series || [];
+                    this.selectedDay = series.length ? series[series.length - 1] : null;
+                }
+            } catch (e) {
+                console.error('Error fetching daily ingestion volume:', e);
+            } finally {
+                this.loadingDaily = false;
+            }
+        },
+
+        get dailySeriesNewestFirst() {
+            const series = this.dailyVolume?.daily_series || [];
+            return [...series].reverse();
         },
 
         async fetchProfiles() {

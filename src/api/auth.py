@@ -133,14 +133,14 @@ class User(BaseModel):
 
 class UserCreate(BaseModel):
     email: str
-    username: str
+    username: Optional[str] = None
     password: str
     full_name: str
     role: str = "viewer"
     title: str = "Collaborateur"
     avatar_color: str = "emerald"
     default_profile: str = "special_ai_hybrid"
-    allowed_profiles: List[str] = Field(default_factory=lambda: ["special_ai_hybrid"])
+    allowed_profiles: Optional[List[str]] = None
 
 # Initial seed users with both bcrypt-compatible & legacy compatibility
 def _init_seed_users() -> Dict[str, Dict[str, Any]]:

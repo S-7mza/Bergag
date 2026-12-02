@@ -1,10 +1,14 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, Optional, List
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import select, func
+from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.auth import User, require_role
+from src.database.session import get_db_session
 from src.engine.batch_manager import batch_manager
+from src.models.tender import Tender
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +54,125 @@ async def get_ingestion_dashboard(user: User = Depends(require_role(["admin", "a
     6. Date Exhaustiveness Audit for mathematical reconciliation
     """
     return await batch_manager.get_dashboard_state()
+
+
+@router.get("/daily-volume")
+async def get_daily_ingestion_volume(
+    days: int = Query(14, ge=1, le=90, description="Number of days for the daily breakdown (7, 14, 30, 60)"),
+    user: User = Depends(require_role(["admin", "analyst"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """
+    Returns daily ingested BDC and AO counts over the requested window (plus 7d and 14d KPIs)
+    so admins can immediately see whether daily ingestion is healthy or under-ingesting.
+    """
+    now_utc = datetime.now(timezone.utc)
+    today_date = now_utc.date()
+    window_days = max(days, 14)
+    cutoff_dt = datetime.combine(today_date - timedelta(days=window_days - 1), datetime.min.time(), tzinfo=timezone.utc)
+
+    ts_col = func.coalesce(Tender.created_at, Tender.published_at)
+    day_col = func.date(ts_col).label("ingest_day")
+    stmt = (
+        select(
+            day_col,
+            Tender.source_type,
+            func.count(Tender.portal_id).label("cnt"),
+        )
+        .where(ts_col >= cutoff_dt)
+        .group_by(day_col, Tender.source_type)
+    )
+    res = await session.execute(stmt)
+    counts_by_day: Dict[str, Dict[str, int]] = {}
+    for row in res.all():
+        d_raw = row.ingest_day
+        d_key = d_raw.isoformat() if hasattr(d_raw, "isoformat") else str(d_raw)[:10]
+        bucket = counts_by_day.setdefault(d_key, {"bdc": 0, "ao": 0})
+        src = (row.source_type or "bdc").lower()
+        if src == "ao":
+            bucket["ao"] += int(row.cnt or 0)
+        else:
+            bucket["bdc"] += int(row.cnt or 0)
+
+    # Build 14-day baseline averages
+    last_14d_list = []
+    for offset in range(13, -1, -1):
+        d = today_date - timedelta(days=offset)
+        c = counts_by_day.get(d.isoformat(), {"bdc": 0, "ao": 0})
+        last_14d_list.append((d, c["bdc"], c["ao"], c["bdc"] + c["ao"]))
+
+    last_14d_bdc = sum(x[1] for x in last_14d_list)
+    last_14d_ao = sum(x[2] for x in last_14d_list)
+    last_14d_total = last_14d_bdc + last_14d_ao
+    avg_14d_bdc = round(last_14d_bdc / 14.0, 1)
+    avg_14d_ao = round(last_14d_ao / 14.0, 1)
+    avg_14d_total = round(last_14d_total / 14.0, 1)
+
+    last_7d_list = last_14d_list[-7:]
+    last_7d_bdc = sum(x[1] for x in last_7d_list)
+    last_7d_ao = sum(x[2] for x in last_7d_list)
+    avg_7d_bdc = round(last_7d_bdc / 7.0, 1)
+    avg_7d_ao = round(last_7d_ao / 7.0, 1)
+
+    today_c = counts_by_day.get(today_date.isoformat(), {"bdc": 0, "ao": 0})
+    yesterday_c = counts_by_day.get((today_date - timedelta(days=1)).isoformat(), {"bdc": 0, "ao": 0})
+
+    day_names_fr = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
+    daily_series: List[Dict[str, Any]] = []
+    max_total = 1
+    for offset in range(days - 1, -1, -1):
+        d = today_date - timedelta(days=offset)
+        c = counts_by_day.get(d.isoformat(), {"bdc": 0, "ao": 0})
+        tot = c["bdc"] + c["ao"]
+        if tot > max_total:
+            max_total = tot
+        is_weekend = d.weekday() >= 5
+        if tot == 0:
+            status = "weekend" if is_weekend else "zero"
+        elif avg_14d_total >= 4 and tot < (avg_14d_total * 0.4):
+            status = "low"
+        else:
+            status = "ok"
+        daily_series.append({
+            "date": d.isoformat(),
+            "label": d.strftime("%d/%m"),
+            "weekday": day_names_fr[d.weekday()],
+            "is_today": d == today_date,
+            "is_weekend": is_weekend,
+            "bdc_count": c["bdc"],
+            "ao_count": c["ao"],
+            "total": tot,
+            "health_status": status,
+        })
+
+    period_bdc = sum(x["bdc_count"] for x in daily_series)
+    period_ao = sum(x["ao_count"] for x in daily_series)
+    avg_period_bdc = round(period_bdc / max(days, 1), 1)
+    avg_period_ao = round(period_ao / max(days, 1), 1)
+
+    today_tot = today_c["bdc"] + today_c["ao"]
+    if today_tot == 0 and today_date.weekday() < 5:
+        overall_health = "critical"
+        verdict = f"⚠️ 0 avis ingéré aujourd'hui (moy. 14j : {avg_14d_bdc} BDC + {avg_14d_ao} AO / jour)"
+    elif avg_14d_total >= 4 and today_tot < (avg_14d_total * 0.4) and today_date.weekday() < 5:
+        overall_health = "warning"
+        verdict = f"⚠️ Rythme bas aujourd'hui ({today_c['bdc']} BDC, {today_c['ao']} AO) vs moy. {avg_14d_total}/j"
+    else:
+        overall_health = "ok"
+        verdict = f"✅ Rythme normal : {avg_7d_bdc} BDC/j & {avg_7d_ao} AO/j sur les 7 derniers jours"
+
+    return {
+        "days": days,
+        "max_daily_total": max_total,
+        "overall_health": overall_health,
+        "verdict": verdict,
+        "today": {"bdc": today_c["bdc"], "ao": today_c["ao"], "total": today_tot},
+        "yesterday": {"bdc": yesterday_c["bdc"], "ao": yesterday_c["ao"], "total": yesterday_c["bdc"] + yesterday_c["ao"]},
+        "last_7d": {"bdc": last_7d_bdc, "ao": last_7d_ao, "total": last_7d_bdc + last_7d_ao, "avg_bdc": avg_7d_bdc, "avg_ao": avg_7d_ao},
+        "last_14d": {"bdc": last_14d_bdc, "ao": last_14d_ao, "total": last_14d_total, "avg_bdc": avg_14d_bdc, "avg_ao": avg_14d_ao, "avg_total": avg_14d_total},
+        "period": {"days": days, "bdc": period_bdc, "ao": period_ao, "total": period_bdc + period_ao, "avg_bdc": avg_period_bdc, "avg_ao": avg_period_ao},
+        "daily_series": daily_series,
+    }
 
 @router.get("/audit-date")
 async def audit_date_exhaustiveness_endpoint(

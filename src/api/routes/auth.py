@@ -169,7 +169,21 @@ async def create_user(
 ):
     """Creates a new team user with bcrypt password and assigned role (Admin only)"""
     clean_email = req.email.strip().lower()
-    clean_username = req.username.strip().lower()
+    raw_username = (req.username or "").strip().lower()
+    if not raw_username:
+        import re as _re
+        raw_username = _re.sub(r"[^a-z0-9._-]", "", clean_email.split("@")[0]) or f"usr_{uuid.uuid4().hex[:6]}"
+    clean_username = raw_username
+
+    clean_default_prof = (req.default_profile or "special_ai_hybrid").strip() or "special_ai_hybrid"
+    if req.allowed_profiles is None:
+        clean_allowed = ["*"] if req.role == "admin" else [clean_default_prof]
+    else:
+        clean_allowed = [p.strip() for p in req.allowed_profiles if p and p.strip()]
+        if not clean_allowed:
+            clean_allowed = ["*"] if req.role == "admin" else [clean_default_prof]
+        elif "*" not in clean_allowed and clean_default_prof not in clean_allowed:
+            clean_allowed.append(clean_default_prof)
 
     if req.role not in ROLE_PERMISSIONS:
         raise HTTPException(
@@ -200,7 +214,7 @@ async def create_user(
         await session.commit()
         await session.refresh(new_db_user)
 
-        set_user_profile_scope(new_db_user.email, req.default_profile, req.allowed_profiles)
+        set_user_profile_scope(new_db_user.email, clean_default_prof, clean_allowed)
         logger.info(f"Admin {admin.email} created user {new_db_user.email} in DB with role {new_db_user.role}")
         return User(
             id=str(new_db_user.id),
@@ -212,8 +226,8 @@ async def create_user(
             avatar_color=new_db_user.avatar_color,
             permissions=new_db_user.permissions,
             is_active=new_db_user.is_active,
-            default_profile=req.default_profile,
-            allowed_profiles=req.allowed_profiles,
+            default_profile=clean_default_prof,
+            allowed_profiles=clean_allowed,
         )
     except HTTPException:
         raise
@@ -240,7 +254,7 @@ async def create_user(
         "is_active": True
     }
     SYSTEM_USERS[clean_email] = user_dict
-    set_user_profile_scope(clean_email, req.default_profile, req.allowed_profiles)
+    set_user_profile_scope(clean_email, clean_default_prof, clean_allowed)
 
     return User(
         id=user_id,
@@ -252,8 +266,8 @@ async def create_user(
         avatar_color=req.avatar_color,
         permissions=ROLE_PERMISSIONS[req.role],
         is_active=True,
-        default_profile=req.default_profile,
-        allowed_profiles=req.allowed_profiles,
+        default_profile=clean_default_prof,
+        allowed_profiles=clean_allowed,
     )
 
 

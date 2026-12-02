@@ -165,3 +165,28 @@ def test_ao_spider_parses_award_winner_and_amount():
     parsed = spider.parse_ao_detail(html, ref_consultation=55501, org_acronyme="abht")
     assert parsed.get("winner_name") == "GEOMATIQUE MAROC SA"
     assert parsed.get("awarded_amount_mad") == 1245000.0
+
+
+@pytest.mark.asyncio
+async def test_daily_ingestion_volume_endpoint():
+    from src.api.routes.batches import get_daily_ingestion_volume
+
+    today = datetime.now(timezone.utc).date()
+    mock_session = AsyncMock()
+    res_mock = MagicMock()
+    res_mock.all.return_value = [
+        MagicMock(ingest_day=today, source_type="bdc", cnt=25),
+        MagicMock(ingest_day=today, source_type="ao", cnt=4),
+    ]
+    mock_session.execute.return_value = res_mock
+
+    payload = await get_daily_ingestion_volume(days=14, user=MagicMock(), session=mock_session)
+    assert payload["days"] == 14
+    assert payload["today"]["bdc"] == 25
+    assert payload["today"]["ao"] == 4
+    assert payload["today"]["total"] == 29
+    assert payload["last_7d"]["total"] == 29
+    assert payload["last_14d"]["total"] == 29
+    assert len(payload["daily_series"]) == 14
+    assert payload["daily_series"][-1]["is_today"] is True
+

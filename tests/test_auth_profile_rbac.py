@@ -143,6 +143,7 @@ def test_login_form_ui_and_username_password_role_resolution(client):
     mock_res = MagicMock()
     mock_res.scalar_one_or_none.return_value = None
     mock_session = AsyncMock()
+    mock_session.add = MagicMock()
     mock_session.execute.return_value = mock_res
     app.dependency_overrides[get_db_session] = lambda: mock_session
 
@@ -176,4 +177,102 @@ def test_login_form_ui_and_username_password_role_resolution(client):
             assert me_res.status_code == 200
             assert me_res.json()["role"] == expected_role
     finally:
+        app.dependency_overrides.pop(get_db_session, None)
+
+
+def test_admin_onboard_user_and_prepare_custom_profile(client, tmp_path, monkeypatch):
+    import shutil
+    from unittest.mock import AsyncMock, MagicMock
+    from src.api import auth as auth_mod
+    from src.database.session import get_db_session
+    from src.profiles import loader as prof_loader
+
+    # Copy real configs into tmp_path so tests never pollute src/profiles/configs
+    tmp_profiles = tmp_path / "configs"
+    shutil.copytree(prof_loader.PROFILES_DIR, tmp_profiles)
+    monkeypatch.setattr(prof_loader, "PROFILES_DIR", tmp_profiles)
+    monkeypatch.setattr(auth_mod, "RBAC_PROFILE_FILE", tmp_path / "rbac.json")
+    monkeypatch.setitem(auth_mod.SYSTEM_USERS, "__sentinel__", {})
+    auth_mod.SYSTEM_USERS.pop("__sentinel__", None)
+
+    mock_res = MagicMock()
+    mock_res.scalar_one_or_none.return_value = None
+    mock_session = AsyncMock()
+    mock_session.add = MagicMock()
+    mock_session.execute.return_value = mock_res
+    mock_session.commit.side_effect = RuntimeError("use memory fallback")
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+
+    try:
+        admin_token = create_session_token("admin@bergag.ma", "admin")
+        headers = {"Authorization": f"Bearer {admin_token}"}
+
+        # 1. Non-admin cannot create a sector profile
+        viewer_token = create_session_token("viewer@bergag.ma", "viewer")
+        forbidden = client.post(
+            "/api/profiles",
+            json={"profile_name": "Unauthorized"},
+            headers={"Authorization": f"Bearer {viewer_token}"},
+        )
+        assert forbidden.status_code == 403
+
+        # 2. Admin prepares a custom profile cloned from special_ai_hybrid + keywords
+        prof_res = client.post(
+            "/api/profiles",
+            json={
+                "profile_name": "Cyber & Réseaux — Nadia",
+                "template_profile_id": "special_ai_hybrid",
+                "scoring_mode": "hybrid",
+                "categories": ["Fournitures", "Services"],
+                "positive_keywords": "fortinet, firewall, cisco",
+                "negative_keywords": "gardiennage, nettoyage",
+                "contact_email": "nadia.cyber@bergag.ma",
+            },
+            headers=headers,
+        )
+        assert prof_res.status_code == 200
+        prof_data = prof_res.json()
+        custom_pid = prof_data["profile_id"]
+        assert prof_data["profile"]["contact_email"] == "nadia.cyber@bergag.ma"
+        assert "gardiennage" in prof_data["profile"]["negative_constraints"]["keywords"]
+
+        # 3. Admin creates user without explicit username (auto-derived) bound to custom profile
+        user_res = client.post(
+            "/api/auth/users",
+            json={
+                "email": "nadia.cyber@bergag.ma",
+                "full_name": "Nadia Benali",
+                "role": "analyst",
+                "title": "Ingénieure Cyber",
+                "password": "NadiaPassword2026!",
+                "default_profile": custom_pid,
+                "allowed_profiles": [custom_pid],
+            },
+            headers=headers,
+        )
+        assert user_res.status_code == 201
+        created = user_res.json()
+        assert created["username"] == "nadia.cyber"
+        assert created["default_profile"] == custom_pid
+        assert created["allowed_profiles"] == [custom_pid]
+
+        # 4. Admin can also create another admin account with full access
+        adm_res = client.post(
+            "/api/auth/users",
+            json={
+                "email": "co.admin@bergag.ma",
+                "full_name": "Co Admin",
+                "role": "admin",
+                "password": "CoAdminPassword2026!",
+            },
+            headers=headers,
+        )
+        assert adm_res.status_code == 201
+        assert adm_res.json()["role"] == "admin"
+        assert adm_res.json()["allowed_profiles"] == ["*"]
+    finally:
+        auth_mod.SYSTEM_USERS.pop("nadia.cyber@bergag.ma", None)
+        auth_mod.SYSTEM_USERS.pop("co.admin@bergag.ma", None)
+        auth_mod._USER_PROFILE_RBAC.pop("nadia.cyber@bergag.ma", None)
+        auth_mod._USER_PROFILE_RBAC.pop("co.admin@bergag.ma", None)
         app.dependency_overrides.pop(get_db_session, None)

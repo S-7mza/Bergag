@@ -10173,6 +10173,18 @@
 
                     </div>
 
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label class="block text-slate-400">Profil métier par défaut</label>
+                            <a href="/admin/equipe" class="text-[11px] text-indigo-400 hover:text-indigo-300 font-semibold">✨ Créer un profil dédié &rarr;</a>
+                        </div>
+                        <select x-model="newUserForm.default_profile" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white outline-none focus:border-emerald-500">
+                            <template x-for="prof in availableProfiles.filter(x => x.id !== 'all')" :key="prof.id">
+                                <option :value="prof.id" x-text="(prof.icon || '🏷️') + ' ' + prof.profile_name + ' (' + prof.id + ')'"></option>
+                            </template>
+                        </select>
+                    </div>
+
                     <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
 
                         <button type="button" @click="newUserModalOpen = false" class="px-3.5 py-2 bg-slate-800 text-slate-300 font-semibold rounded-xl">Annuler</button>
@@ -10797,7 +10809,9 @@
 
                     role: 'analyst',
 
-                    title: 'Ingénieur Chiffrage'
+                    title: 'Ingénieur Chiffrage',
+
+                    default_profile: 'special_ai_hybrid'
 
                 },
 
@@ -14588,13 +14602,20 @@
 
                     try {
 
+                        const payload = {
+                            ...this.newUserForm,
+                            allowed_profiles: this.newUserForm.role === 'admin'
+                                ? ['*']
+                                : [this.newUserForm.default_profile || 'special_ai_hybrid']
+                        };
+
                         const res = await fetch('/api/auth/users', {
 
                             method: 'POST',
 
                             headers: {'Content-Type': 'application/json'},
 
-                            body: JSON.stringify(this.newUserForm)
+                            body: JSON.stringify(payload)
 
                         });
 
@@ -14606,7 +14627,7 @@
 
                             this.newUserModalOpen = false;
 
-                            this.newUserForm = { email: '', username: '', password: '', full_name: '', role: 'analyst', title: '' };
+                            this.newUserForm = { email: '', username: '', password: '', full_name: '', role: 'analyst', title: 'Ingénieur Chiffrage', default_profile: 'special_ai_hybrid' };
 
                             await this.fetchTeamUsers();
 
