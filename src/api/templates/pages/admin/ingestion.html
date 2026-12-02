@@ -430,7 +430,10 @@
                         </div>
                         <span class="text-[10px] font-mono text-slate-500" x-text="'#' + it.portal_id"></span>
                     </div>
-                    <div class="text-xs sm:text-sm font-bold text-white line-clamp-2" x-text="it.title"></div>
+                    <div data-title-box>
+                        <div class="text-xs sm:text-sm font-bold text-white line-clamp-2 break-words whitespace-normal leading-snug" :data-full-title="it.title" :data-title-meta="it.buyer_name || ''" x-text="it.title"></div>
+                        <button type="button" data-title-expand x-show="(it.title || '').length > 95" class="mt-0.5 text-[10px] font-semibold text-amber-300/90 hover:text-amber-200">Voir tout ▾</button>
+                    </div>
                     <div class="text-[11px] text-slate-400 truncate" x-text="it.buyer_name + ' • ' + it.primary_domain"></div>
                 </a>
             </template>

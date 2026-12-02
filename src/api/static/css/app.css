@@ -235,3 +235,51 @@ html.light [class*="bg-gradient-to-"][class*="from-cyan-5"] *,
 html.light [class*="bg-gradient-to-"][class*="from-cyan-6"] *,
 html.light [class*="bg-gradient-to-"][class*="from-purple-"] *,
 html.light [class*="bg-gradient-to-"][class*="from-rose-"] * { color: #ffffff !important; }
+
+/* Best-in-class floating title popover */
+.bergag-title-popover {
+    position: fixed;
+    z-index: 90;
+    max-width: min(32rem, calc(100vw - 24px));
+    padding: 0.75rem 0.9rem;
+    border-radius: 0.85rem;
+    background: rgba(15, 23, 42, 0.98);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    box-shadow: 0 20px 45px -10px rgba(0, 0, 0, 0.65);
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(3px);
+    transition: opacity 110ms ease, transform 110ms ease;
+    backdrop-filter: blur(10px);
+}
+.bergag-title-popover.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+}
+.bergag-title-popover-text {
+    font-size: 0.8rem;
+    line-height: 1.45;
+    font-weight: 600;
+    color: #f8fafc;
+    word-break: break-word;
+}
+.bergag-title-popover-meta {
+    margin-top: 0.35rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid rgba(51, 65, 85, 0.7);
+    font-size: 0.7rem;
+    font-family: 'JetBrains Mono', monospace;
+    color: #94a3b8;
+}
+html.light .bergag-title-popover {
+    background: rgba(255, 255, 255, 0.98);
+    border-color: rgba(16, 185, 129, 0.4);
+    box-shadow: 0 18px 40px -10px rgba(15, 23, 42, 0.2);
+}
+html.light .bergag-title-popover-text {
+    color: #0f172a;
+}
+html.light .bergag-title-popover-meta {
+    border-top-color: #e2e8f0;
+    color: #475569;
+}

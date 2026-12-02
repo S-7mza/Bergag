@@ -232,7 +232,7 @@
                                             <div class="flex items-center gap-1.5">
                                                 <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30" x-text="aw.similarity_pct + '%'"></span>
                                                 <span x-show="aw.is_ao_award" class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">AO</span>
-                                                <span class="text-slate-200 truncate" x-text="aw.title"></span>
+                                                <span class="text-slate-200 line-clamp-2 break-words whitespace-normal leading-snug" :data-full-title="aw.title" :data-title-meta="(aw.winner_name || '') + (aw.buyer_name ? ' · ' + aw.buyer_name : '')" x-text="aw.title"></span>
                                             </div>
                                             <div class="text-[10px] text-slate-400 truncate mt-0.5" x-text="aw.winner_name + ' · ' + aw.buyer_name"></div>
                                         </div>

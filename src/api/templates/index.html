@@ -35,6 +35,7 @@
 
     <!-- Alpine.js CDN -->
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script defer src="/static/js/core/title_preview.js?v=20261202d"></script>
 
     <!-- Chart.js CDN for Executive Visualizations -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -285,33 +286,33 @@
 
         <!-- Toast Notification Stack -->
 
-        <div class="fixed top-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none">
+        <div class="fixed top-3 inset-x-3 sm:inset-x-auto sm:top-5 sm:right-5 z-50 flex flex-col gap-2.5 sm:max-w-sm sm:w-full pointer-events-none">
 
             <template x-for="t in toasts" :key="t.id">
 
-                <div class="pointer-events-auto p-4 rounded-2xl shadow-2xl border text-xs font-semibold flex items-center justify-between gap-3 animate-in fade-in slide-in-from-top-4 duration-200"
+                <div class="pointer-events-auto w-full p-3.5 sm:p-4 rounded-2xl shadow-2xl border text-xs font-semibold flex items-start justify-between gap-3 animate-in fade-in slide-in-from-top-4 duration-200"
 
                      :class="{
 
-                        'bg-emerald-950/90 text-emerald-200 border-emerald-500/40': t.type === 'success',
+                        'bg-emerald-950/95 text-emerald-200 border-emerald-500/40': t.type === 'success',
 
-                        'bg-indigo-950/90 text-indigo-200 border-indigo-500/40': t.type === 'info',
+                        'bg-indigo-950/95 text-indigo-200 border-indigo-500/40': t.type === 'info',
 
-                        'bg-amber-950/90 text-amber-200 border-amber-500/40': t.type === 'warning',
+                        'bg-amber-950/95 text-amber-200 border-amber-500/40': t.type === 'warning',
 
-                        'bg-rose-950/90 text-rose-200 border-rose-500/40': t.type === 'error'
+                        'bg-rose-950/95 text-rose-200 border-rose-500/40': t.type === 'error'
 
                      }">
 
-                    <div class="flex items-center gap-2.5">
+                    <div class="flex items-start gap-2.5 min-w-0 flex-1">
 
-                        <span class="text-base" x-text="t.type === 'success' ? '✅' : (t.type === 'warning' ? '⚠️' : (t.type === 'error' ? '❌' : 'ℹ️'))"></span>
+                        <span class="text-base shrink-0 leading-none pt-0.5" x-text="t.type === 'success' ? '✅' : (t.type === 'warning' ? '⚠️' : (t.type === 'error' ? '❌' : 'ℹ️'))"></span>
 
-                        <span x-text="t.message"></span>
+                        <span class="min-w-0 break-words leading-snug" x-text="t.message"></span>
 
                     </div>
 
-                    <button @click="removeToast(t.id)" class="text-slate-400 hover:text-white">&times;</button>
+                    <button @click="removeToast(t.id)" class="shrink-0 text-slate-400 hover:text-white leading-none text-base">&times;</button>
 
                 </div>
 
@@ -812,7 +813,7 @@
 
                             </div>
 
-                            <div class="font-bold text-slate-100 text-sm truncate" :title="item.title" x-text="item.title"></div>
+                            <div class="font-bold text-slate-100 text-sm line-clamp-2 break-words whitespace-normal leading-snug" :data-full-title="item.title" :data-title-meta="(item.reference || '') + (item.buyer ? ' • ' + item.buyer : '')" x-text="item.title"></div>
 
                             <div class="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800/60">
 
@@ -836,13 +837,13 @@
 
             <div x-show="ingestionData?.active_batch || remediating || reconcilingMissing" x-cloak
 
-                 class="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-2 border-indigo-500/60 p-4 sm:p-5 shadow-2xl shadow-indigo-500/20 animate-in fade-in duration-300 space-y-4">
+                 class="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-2 border-indigo-500/60 p-4 sm:p-5 shadow-2xl shadow-indigo-500/20 animate-in fade-in duration-300 space-y-4 overflow-hidden">
 
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
 
-                    <div class="flex items-center gap-3">
+                    <div class="flex items-start gap-3 min-w-0 flex-1">
 
-                        <span class="relative flex h-3.5 w-3.5 flex-shrink-0">
+                        <span class="relative flex h-3.5 w-3.5 flex-shrink-0 mt-1">
 
                             <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
 
@@ -850,19 +851,19 @@
 
                         </span>
 
-                        <div>
+                        <div class="min-w-0 flex-1">
 
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
 
                                 <span class="text-xs font-black uppercase tracking-wider text-emerald-400 font-mono">⚡ Ingestion Active en Direct</span>
 
-                                <span class="text-xs text-slate-500">&bull;</span>
+                                <span class="text-xs text-slate-500 hidden sm:inline">&bull;</span>
 
-                                <span class="text-xs font-mono font-bold text-slate-300" x-text="ingestionData?.active_batch?.batch_id || 'Session Ingestion'"></span>
+                                <span class="px-2 py-0.5 rounded-md bg-slate-950/80 border border-slate-800 text-[11px] font-mono font-bold text-slate-300 break-all" x-text="ingestionData?.active_batch?.batch_id || 'Session Ingestion'"></span>
 
                             </div>
 
-                            <div class="text-xs text-slate-300 font-mono mt-0.5 truncate max-w-xl" x-text="ingestionData?.active_batch?.current_step || 'Extraction des avis et indexation PostgreSQL en cours...'"></div>
+                            <div class="text-xs text-slate-300 font-mono mt-1 break-words whitespace-normal leading-relaxed" x-text="ingestionData?.active_batch?.current_step || 'Extraction des avis et indexation PostgreSQL en cours...'"></div>
 
                         </div>
 
@@ -870,7 +871,7 @@
 
 
 
-                    <div class="flex items-center gap-2.5 flex-shrink-0">
+                    <div class="flex flex-wrap items-center gap-2 sm:flex-nowrap flex-shrink-0">
 
                         <span class="px-3 py-1 rounded-xl text-xs font-mono font-black bg-indigo-500/20 text-indigo-300 border border-indigo-500/40"
 
@@ -904,9 +905,9 @@
 
                     <!-- X: Loaded -->
 
-                    <div class="p-3 rounded-xl bg-slate-950/90 border border-emerald-500/40 flex flex-col justify-between space-y-1">
+                    <div class="p-3 rounded-xl bg-slate-950/90 border border-emerald-500/40 flex flex-col justify-between space-y-1 min-w-0">
 
-                        <div class="flex items-center justify-between text-[11px]">
+                        <div class="flex items-center justify-between gap-2 text-[11px]">
 
                             <span class="text-emerald-400 font-bold flex items-center gap-1">
 
@@ -914,13 +915,13 @@
 
                             </span>
 
-                            <span class="text-[10px] text-emerald-400 font-bold px-1.5 py-0.2 rounded bg-emerald-500/20"
+                            <span class="text-[10px] text-emerald-400 font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 shrink-0"
 
                                   x-text="(ingestionData?.active_batch?.total_loaded || 0) + ' persistés'"></span>
 
                         </div>
 
-                        <div class="text-slate-200 truncate font-semibold pt-1"
+                        <div class="text-slate-200 break-words whitespace-normal leading-snug font-semibold pt-1"
 
                              x-text="ingestionData?.active_batch?.loaded_items?.[0] ? ('#' + ingestionData.active_batch.loaded_items[0].portal_id + ' • ' + (ingestionData.active_batch.loaded_items[0].line_items_count || 0) + ' articles • ' + (ingestionData.active_batch.loaded_items[0].buyer || '')) : 'En attente 1er avis...'"></div>
 
@@ -930,9 +931,9 @@
 
                     <!-- Y: Currently Loading -->
 
-                    <div class="p-3 rounded-xl bg-indigo-950/60 border border-indigo-500/60 flex flex-col justify-between space-y-1">
+                    <div class="p-3 rounded-xl bg-indigo-950/60 border border-indigo-500/60 flex flex-col justify-between space-y-1 min-w-0">
 
-                        <div class="flex items-center justify-between text-[11px]">
+                        <div class="flex items-center justify-between gap-2 text-[11px]">
 
                             <span class="text-amber-400 font-bold flex items-center gap-1">
 
@@ -940,11 +941,11 @@
 
                             </span>
 
-                            <span class="text-[10px] text-amber-300 font-bold px-1.5 py-0.2 rounded bg-amber-500/20 animate-pulse">Extraction TGR</span>
+                            <span class="text-[10px] text-amber-300 font-bold px-1.5 py-0.2 rounded bg-amber-500/20 animate-pulse shrink-0">Extraction TGR</span>
 
                         </div>
 
-                        <div class="text-white truncate font-bold pt-1"
+                        <div class="text-white break-words whitespace-normal leading-snug font-bold pt-1"
 
                              x-text="ingestionData?.active_batch?.current_loading_item ? ('#' + ingestionData.active_batch.current_loading_item.portal_id + ' • ' + (ingestionData.active_batch.current_loading_item.title || '')) : (ingestionData?.active_batch?.current_bdc ? ('#' + ingestionData.active_batch.current_bdc.portal_id + ' • ' + ingestionData.active_batch.current_bdc.title) : 'Analyse devis & scoring...')"></div>
 
@@ -954,9 +955,9 @@
 
                     <!-- Z: Next Waiting in Queue -->
 
-                    <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between space-y-1">
+                    <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between space-y-1 min-w-0">
 
-                        <div class="flex items-center justify-between text-[11px]">
+                        <div class="flex items-center justify-between gap-2 text-[11px]">
 
                             <span class="text-slate-400 font-bold flex items-center gap-1">
 
@@ -964,13 +965,13 @@
 
                             </span>
 
-                            <span class="text-[10px] text-slate-400 px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800"
+                            <span class="text-[10px] text-slate-400 px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800 shrink-0"
 
                                   x-text="(ingestionData?.active_batch?.total_queued || 0) + ' à suivre'"></span>
 
                         </div>
 
-                        <div class="text-slate-300 truncate font-semibold pt-1"
+                        <div class="text-slate-300 break-words whitespace-normal leading-snug font-semibold pt-1"
 
                              x-text="ingestionData?.active_batch?.queued_items?.[0] ? ('#' + ingestionData.active_batch.queued_items[0].portal_id + ' (Prochain) • ' + (ingestionData.active_batch.queued_items[0].buyer || 'TGR')) : (ingestionData?.active_batch?.total_queued ? (ingestionData.active_batch.total_queued + ' en attente') : 'Fin de file')"></div>
 
@@ -994,24 +995,24 @@
 
             <!-- GLOBAL LIVE AO INGESTION ACTIVITY BANNER (Identical 3-Column X/Y/Z Design as Avis) -->
             <div x-show="aoStatus?.is_running && aoStatus?.current_run" x-cloak
-                 class="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-cyan-950/60 to-slate-900 border-2 border-cyan-500/60 p-4 sm:p-5 shadow-2xl shadow-cyan-500/20 animate-in fade-in duration-300 space-y-4">
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div class="flex items-center gap-3">
-                        <span class="relative flex h-3.5 w-3.5 flex-shrink-0">
+                 class="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-cyan-950/60 to-slate-900 border-2 border-cyan-500/60 p-4 sm:p-5 shadow-2xl shadow-cyan-500/20 animate-in fade-in duration-300 space-y-4 overflow-hidden">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+                    <div class="flex items-start gap-3 min-w-0 flex-1">
+                        <span class="relative flex h-3.5 w-3.5 flex-shrink-0 mt-1">
                             <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
                             <span class="relative inline-flex rounded-full h-3.5 w-3.5 bg-cyan-500"></span>
                         </span>
-                        <div>
-                            <div class="flex items-center gap-2">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                                 <span class="text-xs font-black uppercase tracking-wider text-cyan-400 font-mono">⚡ Ingestion AO Active en Direct</span>
-                                <span class="text-xs text-slate-500">&bull;</span>
-                                <span class="text-xs font-mono font-bold text-slate-300" x-text="aoStatus?.current_run?.batch_id || 'BATCH-AO'"></span>
+                                <span class="text-xs text-slate-500 hidden sm:inline">&bull;</span>
+                                <span class="px-2 py-0.5 rounded-md bg-slate-950/80 border border-slate-800 text-[11px] font-mono font-bold text-slate-300 break-all" x-text="aoStatus?.current_run?.batch_id || 'BATCH-AO'"></span>
                             </div>
-                            <div class="text-xs text-slate-300 font-mono mt-0.5 truncate max-w-xl" x-text="aoStatus?.current_run?.phase_label || 'Extraction des Appels d\'Offres (Atexo)...'"></div>
+                            <div class="text-xs text-slate-300 font-mono mt-1 break-words whitespace-normal leading-relaxed" x-text="aoStatus?.current_run?.phase_label || 'Extraction des Appels d\'Offres (Atexo)...'"></div>
                         </div>
                     </div>
 
-                    <div class="flex items-center gap-2.5 flex-shrink-0">
+                    <div class="flex flex-wrap items-center gap-2 sm:flex-nowrap flex-shrink-0">
                         <span class="px-3 py-1 rounded-xl text-xs font-mono font-black bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
                               x-text="((aoStatus?.current_run?.progress_pct ?? 0).toFixed(0)) + '%'"></span>
                         <button type="button" @click="activeModule = 'admin'; adminSection = 'ingestion'; ingestionDomain = 'ao'; fetchAoStatus()"
@@ -1028,40 +1029,40 @@
                 <!-- Live Sequential Queue Preview: X Loaded -> Y Loading -> Z Waiting -->
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-3 font-mono text-xs">
                     <!-- X: Loaded -->
-                    <div class="p-3 rounded-xl bg-slate-950/90 border border-emerald-500/40 flex flex-col justify-between space-y-1">
-                        <div class="flex items-center justify-between text-[11px]">
+                    <div class="p-3 rounded-xl bg-slate-950/90 border border-emerald-500/40 flex flex-col justify-between space-y-1 min-w-0">
+                        <div class="flex items-center justify-between gap-2 text-[11px]">
                             <span class="text-emerald-400 font-bold flex items-center gap-1">
                                 <span>✓</span> <span>1. CHARGÉ EN BASE (X)</span>
                             </span>
-                            <span class="text-[10px] text-emerald-400 font-bold px-1.5 py-0.2 rounded bg-emerald-500/20"
+                            <span class="text-[10px] text-emerald-400 font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 shrink-0"
                                   x-text="(aoStatus?.current_run?.ingested || 0) + ' persistés'"></span>
                         </div>
-                        <div class="text-slate-200 truncate font-semibold pt-1"
+                        <div class="text-slate-200 break-words whitespace-normal leading-snug font-semibold pt-1"
                              x-text="aoStatus?.current_run?.last_loaded_summary || 'En attente 1er AO...'"></div>
                     </div>
 
                     <!-- Y: Currently Loading -->
-                    <div class="p-3 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex flex-col justify-between space-y-1">
-                        <div class="flex items-center justify-between text-[11px]">
+                    <div class="p-3 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex flex-col justify-between space-y-1 min-w-0">
+                        <div class="flex items-center justify-between gap-2 text-[11px]">
                             <span class="text-amber-400 font-bold flex items-center gap-1">
                                 <span>⚡</span> <span>2. EN COURS (Y)</span>
                             </span>
-                            <span class="text-[10px] text-amber-300 font-bold px-1.5 py-0.2 rounded bg-amber-500/20 animate-pulse">Extraction Atexo</span>
+                            <span class="text-[10px] text-amber-300 font-bold px-1.5 py-0.2 rounded bg-amber-500/20 animate-pulse shrink-0">Extraction Atexo</span>
                         </div>
-                        <div class="text-white truncate font-bold pt-1"
+                        <div class="text-white break-words whitespace-normal leading-snug font-bold pt-1"
                              x-text="aoStatus?.current_run?.current_item || 'Connexion portail Atexo...'"></div>
                     </div>
 
                     <!-- Z: Next Waiting in Queue -->
-                    <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between space-y-1">
-                        <div class="flex items-center justify-between text-[11px]">
+                    <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between space-y-1 min-w-0">
+                        <div class="flex items-center justify-between gap-2 text-[11px]">
                             <span class="text-slate-400 font-bold flex items-center gap-1">
                                 <span>⏳</span> <span>3. EN ATTENTE (Z)</span>
                             </span>
-                            <span class="text-[10px] text-slate-400 px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800"
+                            <span class="text-[10px] text-slate-400 px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800 shrink-0"
                                   x-text="(aoStatus?.current_run?.remaining_count ?? Math.max(0, (aoStatus?.current_run?.total || 0) - (aoStatus?.current_run?.processed || 0))) + ' à suivre'"></span>
                         </div>
-                        <div class="text-slate-300 truncate font-semibold pt-1"
+                        <div class="text-slate-300 break-words whitespace-normal leading-snug font-semibold pt-1"
                              x-text="aoStatus?.current_run?.next_waiting_summary || 'File en préparation...'"></div>
                     </div>
                 </div>
@@ -1545,7 +1546,7 @@
 
                                             <span class="font-mono text-slate-400 truncate max-w-[100px]" x-text="item.reference"></span>
 
-                                            <span class="text-slate-100 font-medium text-xs sm:text-sm truncate max-w-sm" :title="item.title" x-text="item.title"></span>
+                                            <span class="text-slate-100 font-medium text-xs sm:text-sm line-clamp-2 break-words whitespace-normal leading-snug" :data-full-title="item.title" :data-title-meta="item.reference || ''" x-text="item.title"></span>
 
                                         </div>
 
@@ -2282,8 +2283,9 @@
                                         </td>
 
                                         <!-- Objet de la Consultation -->
-                                        <td class="py-3.5 px-3 align-middle">
-                                            <div class="font-semibold text-slate-100 group-hover:text-emerald-300 line-clamp-2 text-[13px] leading-snug tracking-tight transition-colors" :title="item.title" x-text="item.title"></div>
+                                        <td class="py-3.5 px-3 align-middle" data-title-box>
+                                            <div class="font-semibold text-slate-100 group-hover:text-emerald-300 line-clamp-2 break-words whitespace-normal text-[13px] leading-snug tracking-tight transition-colors" :data-full-title="item.title" :data-title-meta="(item.reference || '') + (item.buyer_name ? ' • ' + item.buyer_name : '')" x-text="item.title"></div>
+                                            <button type="button" data-title-expand x-show="(item.title || '').length > 95" @click.stop class="mt-0.5 text-[10px] font-semibold text-emerald-400/90 hover:text-emerald-300">Voir tout ▾</button>
                                             <div class="mt-1.5 flex items-center gap-2 flex-wrap">
                                                 <span class="bg-slate-800/80 text-slate-300 border border-slate-700/60 px-2 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-medium"
                                                       x-text="item.line_item_count + (item.line_item_count > 1 ? ' articles' : ' article')"></span>

@@ -87,7 +87,10 @@
                         <span class="px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-bold shrink-0"
                               x-text="(item.match_score || 0) + '%'"></span>
                     </div>
-                    <a :href="(item.source_type === 'ao' ? '/ao/' : '/avis/') + item.portal_id" class="block text-sm font-bold text-white hover:text-emerald-400 transition-colors line-clamp-2 break-words" x-text="item.title"></a>
+                    <div data-title-box>
+                        <a :href="(item.source_type === 'ao' ? '/ao/' : '/avis/') + item.portal_id" class="block text-sm font-bold text-white hover:text-emerald-400 transition-colors line-clamp-2 break-words whitespace-normal leading-snug" :data-full-title="item.title" :data-title-meta="item.buyer_name || 'Acheteur Public'" x-text="item.title"></a>
+                        <button type="button" data-title-expand x-show="(item.title || '').length > 95" class="mt-0.5 text-[10px] font-semibold text-emerald-400/90 hover:text-emerald-300">Voir tout ▾</button>
+                    </div>
                     <div class="text-xs text-slate-400 truncate" x-text="item.buyer_name || 'Acheteur Public'"></div>
                 </div>
 
