@@ -17,7 +17,8 @@ DEFAULT_SECTOR_ICONS: Dict[str, str] = {
     "nettoyage_gardiennage": "🧹",
     "bureau_mobilier": "📑",
     "etudes_conseil": "📊",
-    "communication_event": "📢"
+    "communication_event": "📢",
+    "bascule_mondial": "⚖️"
 }
 
 def load_profile(profile_path: Path | str) -> CompanyProfileSchema:

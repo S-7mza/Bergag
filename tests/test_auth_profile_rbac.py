@@ -276,3 +276,70 @@ def test_admin_onboard_user_and_prepare_custom_profile(client, tmp_path, monkeyp
         auth_mod._USER_PROFILE_RBAC.pop("nadia.cyber@bergag.ma", None)
         auth_mod._USER_PROFILE_RBAC.pop("co.admin@bergag.ma", None)
         app.dependency_overrides.pop(get_db_session, None)
+
+
+@pytest.mark.asyncio
+async def test_bascule_mondial_profile_scoring_and_rbac():
+    from datetime import datetime, timedelta, timezone
+    from src.api.auth import User, get_user_profile_scope, user_can_access_profile
+    from src.engine.scoring_cascade import ScoringCascadeEngine
+    from src.profiles.loader import load_profile
+
+    prof = load_profile("bascule_mondial")
+    assert prof.profile_id == "bascule_mondial"
+    assert prof.scoring_weights.enable_hardware_damping is False
+    assert prof.scoring_mode == "cascade_only"
+
+    scope = get_user_profile_scope("info@basculemondial.com", "analyst")
+    assert scope["default_profile"] == "bascule_mondial"
+    assert scope["allowed_profiles"] == ["bascule_mondial"]
+
+    bm_user = User(
+        id="usr-bm-04",
+        email="info@basculemondial.com",
+        username="basculemondial",
+        full_name="Les Bascules Mondial",
+        role="analyst",
+        title="Direction & Chiffrage Pesage",
+        avatar_color="cyan",
+        permissions=["tender:pricing_calculator"],
+        default_profile=scope["default_profile"],
+        allowed_profiles=scope["allowed_profiles"],
+    )
+    assert user_can_access_profile(bm_user, "bascule_mondial") is True
+    assert user_can_access_profile(bm_user, "it_hardware") is False
+
+    engine = ScoringCascadeEngine()
+    future_dl = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+
+    good_tender = {
+        "portal_id": 990001,
+        "reference": "AO-10/2026",
+        "title": "Fourniture et installation d'un pont bascule 60 tonnes et étalonnage de balances de laboratoire",
+        "main_category": "Fournitures",
+        "prestation_type": "Pesage",
+        "execution_location": "Casablanca",
+        "deadline_at": future_dl,
+        "status": "active",
+        "line_items": [
+            {"designation": "Pont-bascule routier électronique 60 tonnes 18m", "quantity": 1, "unit": "U"},
+            {"designation": "Balance analytique de précision 0.1 mg avec masses étalons", "quantity": 2, "unit": "U"},
+        ],
+    }
+    res_good = await engine.evaluate_tender(good_tender, prof)
+    assert res_good.decision_recommendation in ("GO", "CONSIDER")
+    assert res_good.overall_score >= 60.0
+
+    false_positive_tender = {
+        "portal_id": 990002,
+        "reference": "BDC-11/2026",
+        "title": "Acquisition de camion benne basculante pour travaux de voirie",
+        "main_category": "Fournitures",
+        "execution_location": "Rabat",
+        "deadline_at": future_dl,
+        "status": "active",
+        "line_items": [{"designation": "Camion benne basculante 12m3", "quantity": 1, "unit": "U"}],
+    }
+    res_bad = await engine.evaluate_tender(false_positive_tender, prof)
+    assert res_bad.decision_recommendation == "NO-GO"
+    assert res_bad.overall_score == 0.0

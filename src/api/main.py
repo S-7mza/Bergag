@@ -100,9 +100,21 @@ async def on_startup_sync_ai_matches():
     import os
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return
+    asyncio.create_task(_startup_seed_users())
     asyncio.create_task(_background_db_matching_sync())
     asyncio.create_task(_background_prewarm_feed_caches())
     asyncio.create_task(_autonomous_ingestion_scheduler())
+
+
+async def _startup_seed_users():
+    from src.api.auth import seed_initial_users_to_db
+    from src.database.session import async_session_factory
+
+    try:
+        async with async_session_factory() as session:
+            await seed_initial_users_to_db(session)
+    except Exception as e:
+        logger.debug(f"Startup user seed skipped: {e}")
 
 
 async def _run_scheduled_check_once():

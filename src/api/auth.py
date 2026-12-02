@@ -63,6 +63,8 @@ def get_user_profile_scope(email: str, role: str) -> Dict[str, Any]:
             "default_profile": entry.get("default_profile", "special_ai_hybrid"),
             "allowed_profiles": entry.get("allowed_profiles") or (["*"] if role == "admin" else ["special_ai_hybrid"]),
         }
+    if clean_email == "info@basculemondial.com":
+        return {"default_profile": "bascule_mondial", "allowed_profiles": ["bascule_mondial"]}
     if role == "admin":
         return {"default_profile": "special_ai_hybrid", "allowed_profiles": ["*"]}
     if role == "analyst":
@@ -186,6 +188,19 @@ def _init_seed_users() -> Dict[str, Dict[str, Any]]:
             "title": "Responsable Commerciale",
             "avatar_color": "amber",
             "permissions": ROLE_PERMISSIONS["viewer"],
+            "is_active": True
+        },
+        "info@basculemondial.com": {
+            "id": "usr-bm-04",
+            "email": "info@basculemondial.com",
+            "username": "basculemondial",
+            "password_hash": "22b3fcb7307012f674678d56282d9cc67b5abf7f1a5a9e8a6956e5b29d5fa814",
+            "bcrypt_hash": "$2b$12$M7Zj7SblzX7NJS7E5rp7XOKq5Hj4gccuFBK1lI/Zl2eX8LVV00W.6",
+            "full_name": "Les Bascules Mondial",
+            "role": "analyst",
+            "title": "Direction & Chiffrage Pesage (Casablanca)",
+            "avatar_color": "cyan",
+            "permissions": ROLE_PERMISSIONS["analyst"],
             "is_active": True
         }
     }
@@ -377,19 +392,25 @@ async def authenticate_user_async(
     return authenticate_user(email_or_username, password)
 
 async def seed_initial_users_to_db(session: AsyncSession):
-    """Seeds default admin, analyst, and viewer accounts into DB if empty"""
+    """Idempotently ensures built-in and client-onboarded seed accounts exist in PostgreSQL."""
     try:
-        stmt = select(DBUser).limit(1)
-        res = await session.execute(stmt)
-        if res.scalar_one_or_none() is not None:
-            return  # Already seeded
-
-        logger.info("Database users table empty. Seeding initial RBAC users...")
+        id_map = {
+            "usr-admin-01": "00000000-0000-0000-0000-000000000001",
+            "usr-analyst-02": "00000000-0000-0000-0000-000000000002",
+            "usr-viewer-03": "00000000-0000-0000-0000-000000000003",
+            "usr-bm-04": "00000000-0000-0000-0000-000000000004",
+        }
+        existing_emails = {
+            (e or "").strip().lower()
+            for e in (await session.execute(select(DBUser.email))).scalars().all()
+        }
+        inserted = 0
         for data in SYSTEM_USERS.values():
+            if data["email"].strip().lower() in existing_emails:
+                continue
+            uid_str = id_map.get(data["id"])
             new_user = DBUser(
-                id=uuid.UUID(data["id"].replace("usr-admin-01", "00000000-0000-0000-0000-000000000001")
-                             .replace("usr-analyst-02", "00000000-0000-0000-0000-000000000002")
-                             .replace("usr-viewer-03", "00000000-0000-0000-0000-000000000003")),
+                id=uuid.UUID(uid_str) if uid_str else uuid.uuid4(),
                 email=data["email"],
                 username=data["username"],
                 password_hash=data["bcrypt_hash"],
@@ -397,11 +418,13 @@ async def seed_initial_users_to_db(session: AsyncSession):
                 role=data["role"],
                 title=data["title"],
                 avatar_color=data["avatar_color"],
-                is_active=True
+                is_active=True,
             )
             session.add(new_user)
-        await session.commit()
-        logger.info("Successfully seeded default RBAC users into PostgreSQL.")
+            inserted += 1
+        if inserted > 0:
+            await session.commit()
+            logger.info(f"Seeded {inserted} user account(s) into PostgreSQL.")
     except Exception as e:
         logger.debug(f"Could not auto-seed users to DB (table might not exist yet): {e}")
 
