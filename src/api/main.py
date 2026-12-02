@@ -284,11 +284,21 @@ async def _background_db_matching_sync():
 
 # Template loader (dynamic reload to reflect template edits immediately)
 def load_dashboard_html() -> str:
-    """Loads dashboard HTML from templates directory with fallback"""
+    """Loads dashboard HTML from templates directory and swaps CDN Tailwind for compiled CSS in production."""
     template_path = TEMPLATES_DIR / "index.html"
-    if template_path.exists():
-        return template_path.read_text(encoding="utf-8")
-    return "<html><body><h1>Dashboard template not found</h1></body></html>"
+    if not template_path.exists():
+        return "<html><body><h1>Dashboard template not found</h1></body></html>"
+    html = template_path.read_text(encoding="utf-8")
+    if (STATIC_DIR / "css" / "tailwind.min.css").exists():
+        import re
+        html = re.sub(
+            r"<!--\s*Tailwind CSS CDN\s*-->.*?<script>\s*tailwind\.config\s*=.*?</script>",
+            '<link rel="stylesheet" href="/static/css/tailwind.min.css?v=20261202e">',
+            html,
+            count=1,
+            flags=re.DOTALL,
+        )
+    return html
 
 @app.get("/favicon.ico", include_in_schema=False)
 async def favicon():

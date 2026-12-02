@@ -193,12 +193,19 @@ class ActiveLearningTuner:
         scoring_engine = ScoringCascadeEngine()
         scored_pool: List[Dict[str, Any]] = []
 
-        for c in candidates:
+        import asyncio
+
+        for idx, c in enumerate(candidates):
+            if idx % 15 == 14:
+                await asyncio.sleep(0)
             pid = int(c.get("portal_id", 0))
             if not pid or pid in swiped_ids:
                 continue
 
-            eval_res = await scoring_engine.evaluate_tender(c, profile)
+            try:
+                eval_res = await scoring_engine.evaluate_tender(c, profile)
+            except Exception:
+                continue
             tuned_score, feat_info = self.compute_tuned_score(eval_res.overall_score, c, profile_id)
             ai_score = eval_res.ai_matching_rate if eval_res.ai_matching_rate is not None else eval_res.overall_score
             cascade_score = eval_res.overall_score

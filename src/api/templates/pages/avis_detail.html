@@ -22,29 +22,29 @@
 
     <template x-if="!loading && tender">
         <div class="bg-slate-900 rounded-3xl border border-slate-800 shadow-2xl overflow-hidden flex flex-col">
-            <!-- 1. Sticky 48px Header -->
-            <div class="bg-slate-950 px-4 h-12 border-b border-slate-800 flex items-center justify-between gap-2 sticky top-0 z-20">
-                <div class="flex items-center gap-2 min-w-0">
+            <!-- 1. Sticky Header (2-row responsive on mobile, single 48px row on sm+) -->
+            <div class="bg-slate-950 px-3 sm:px-4 py-2 sm:py-0 sm:h-12 border-b border-slate-800 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sticky top-0 z-20">
+                <div class="flex items-center gap-2 min-w-0 flex-1">
                     <a href="/" class="w-8 h-8 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white flex items-center justify-center shrink-0" title="Retour">&larr;</a>
-                    <span class="text-xs font-mono font-bold text-emerald-400 truncate" x-text="'BDC #' + tender.portal_id"></span>
+                    <span class="text-xs font-mono font-bold text-emerald-400 whitespace-nowrap shrink-0" x-text="'BDC #' + tender.portal_id"></span>
                     <span :class="{
                         'bg-emerald-500/15 text-emerald-400 border-emerald-500/30': tender.decision_verdict === 'GO' || (tender.match_score >= 80 && tender.decision_verdict !== 'CLÔTURÉ'),
                         'bg-amber-500/15 text-amber-400 border-amber-500/30': tender.decision_verdict === 'CONSIDER' || (tender.match_score >= 50 && tender.match_score < 80),
                         'bg-purple-500/15 text-purple-300 border-purple-500/30': tender.decision_verdict === 'CLÔTURÉ',
                         'bg-rose-500/15 text-rose-400 border-rose-500/30': tender.decision_verdict === 'NO-GO' || tender.decision_verdict === 'ANNULÉ'
-                    }" class="px-2 py-0.5 rounded-full font-bold border inline-flex items-center gap-1 text-[11px] shrink-0 tabular-nums">
+                    }" class="px-2 py-0.5 rounded-full font-bold border inline-flex items-center gap-1 text-[11px] shrink-0 whitespace-nowrap tabular-nums">
                         <span x-text="tender.decision_verdict === 'GO' ? '🎯' : (tender.decision_verdict === 'CONSIDER' ? '⚠️' : '❌')"></span>
                         <span x-text="(tender.decision_verdict || 'ANALYSE') + (tender.match_score ? ' ' + Math.round(tender.match_score) + '%' : '')"></span>
                     </span>
                 </div>
-                <div class="flex items-center gap-1.5 shrink-0">
+                <div class="flex items-center justify-end gap-1.5 w-full sm:w-auto pt-1.5 sm:pt-0 border-t border-slate-800/70 sm:border-t-0 shrink-0">
                     <button type="button" @click="accExperts = true; generateAoPrompt()"
-                            class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1 shadow-sm"
+                            class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1 shadow-sm whitespace-nowrap"
                             title="Générer le Prompt IA complet pour ce BDC">
-                        <span>✨</span> <span class="hidden sm:inline">Prompt IA</span>
+                        <span>✨</span> <span class="sm:hidden">IA</span><span class="hidden sm:inline">Prompt IA</span>
                     </button>
-                    <button type="button" @click="copyDirectLink()" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-300">🔗 <span class="hidden sm:inline">Lien</span></button>
-                    <a href="/pipeline" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-emerald-400 font-semibold">Mes Dossiers →</a>
+                    <button type="button" @click="copyDirectLink()" class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-300 inline-flex items-center gap-1 whitespace-nowrap"><span>🔗</span> <span>Lien</span></button>
+                    <a href="/pipeline" class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-emerald-400 font-semibold whitespace-nowrap">Mes Dossiers →</a>
                 </div>
             </div>
 

@@ -8,7 +8,8 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.auth import User, require_role
+from src.api.auth import User, require_role, user_can_access_profile
+from src.core.redis_bus import get_cached_json, set_cached_json
 from src.database.session import get_db_session
 from src.engine.active_learning import active_tuner
 from src.models.tender import Tender
@@ -80,6 +81,9 @@ async def get_tuner_cards(
     Returns an actively sampled deck of tender cards (both active and closed)
     prioritized by Information Gain (uncertainty sampling, confirmation probes, hard negatives).
     """
+    if not user_can_access_profile(user, profile_id):
+        profile_id = user.default_profile or profile_id
+
     try:
         profile = load_profile(profile_id)
     except FileNotFoundError:
@@ -87,12 +91,17 @@ async def get_tuner_cards(
 
     now_utc = datetime.now(timezone.utc)
     swiped_ids = active_tuner.get_swiped_ids(profile_id)
+    cache_key = f"bergag:tuner_deck:{profile_id}:{scope}:{limit}:{len(swiped_ids)}"
+    cached = await get_cached_json(cache_key)
+    if cached is not None:
+        return cached
 
+    pool_limit = min(max(limit * 4, 40), 80)
     stmt = (
         select(Tender)
         .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
         .order_by(desc(Tender.portal_id))
-        .limit(220)
+        .limit(pool_limit)
     )
     if scope == "active":
         stmt = stmt.where(Tender.status == "active", Tender.deadline_at > now_utc)
@@ -114,13 +123,15 @@ async def get_tuner_cards(
     )
 
     stats = active_tuner.get_stats(profile_id)
-    return {
+    payload = {
         "profile_id": profile_id,
         "profile_name": profile.profile_name,
         "cards": selected_cards,
         "remaining_in_pool": max(0, len(candidates) - len(selected_cards)),
         "stats": stats,
     }
+    await set_cached_json(cache_key, payload, ttl_seconds=120)
+    return payload
 
 
 @router.post("/swipe")
