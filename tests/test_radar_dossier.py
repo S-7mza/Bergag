@@ -120,13 +120,21 @@ async def test_buyer_ligne_budgetaire_and_concentration():
     res_rows = MagicMock()
     res_rows.all.return_value = [(aw1, "bdc"), (aw2, "bdc"), (aw3, "bdc"), (aw4, "bdc"), (aw5, "bdc")]
 
-    mock_session.execute.side_effect = [res_years, res_rows]
+    res_other = MagicMock()
+    res_other.all.return_value = [MagicMock(status="Infructueux", cnt=2)]
+
+    res_active = MagicMock()
+    res_active.scalar.return_value = 3
+
+    mock_session.execute.side_effect = [res_years, res_rows, res_other, res_active]
     buyer_radar = BuyerRadar(mock_session)
     dossier = await buyer_radar.get_buyer_dossier("Agence Régionale X", year=2026)
 
     assert dossier["found"] is True
     assert dossier["lignes_count"] == 2
     assert dossier["total_bdc_count"] == 5
+    assert dossier["reconciliation"]["infructueux_count"] == 2
+    assert dossier["reconciliation"]["active_tenders_count"] == 3
 
     line1 = dossier["lignes_budgetaires"][0]
     assert line1["ligne_label"] == "Matériel IT, Réseau & Sécurité"

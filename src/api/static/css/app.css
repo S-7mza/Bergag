@@ -140,8 +140,8 @@ select option:hover {
 }
 
 /* Light Mode Parity for MPA Pages */
-html.light { color-scheme: light; }
-html.light body { background-color: #f8fafc !important; color: #0f172a !important; }
+html.light { color-scheme: light; background-color: #f1f5f9 !important; }
+html.light body { background-color: #f1f5f9 !important; color: #0f172a !important; }
 html.light header,
 html.light .bg-\[\#0e1117\],
 html.light .bg-\[\#0e1117\]\/95,
@@ -165,7 +165,8 @@ html.light [class*="bg-gradient-to-"][class*="from-\[\#1"] {
 }
 html.light [class*="border-slate-8"],
 html.light [class*="border-slate-7"],
-html.light [class*="border-white\/"] {
+html.light [class*="border-white\/"],
+html.light [class*="divide-slate-8"] > :not([hidden]) ~ :not([hidden]) {
     border-color: #e2e8f0 !important;
 }
 html.light .text-white { color: #0f172a !important; }

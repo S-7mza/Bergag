@@ -2,14 +2,27 @@
 
 <!-- Competitor Dossier Modal -->
 <div x-show="competitorDossierOpen" x-cloak
-     @keydown.escape.window="competitorDossierOpen = false"
+     @keydown.escape.window="closeAllDossiers()"
      class="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4">
-    <div @click.outside="competitorDossierOpen = false"
+    <div @click.outside="closeAllDossiers()"
          class="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[86vh] flex flex-col overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-950/70">
-            <div class="min-w-0 flex-1">
-                <span class="text-[10px] font-semibold uppercase tracking-wider text-indigo-400 block">Dossier Concurrent 360° (AO &amp; BDC)</span>
-                <h3 class="text-sm font-bold text-white truncate" x-text="competitorDossier?.winner_name || 'Chargement...'"></h3>
+        <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2.5 bg-slate-950/70">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+                <div x-show="dossierHistory.length > 1" class="flex items-center gap-1 shrink-0">
+                    <button type="button" @click="dossierBack()" :disabled="!canDossierBack"
+                            :title="canDossierBack ? ('Retour à ' + previousDossierLabel) : 'Aucun historique'"
+                            class="w-7 h-7 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-35 border border-slate-800 text-slate-200 flex items-center justify-center text-xs font-bold">←</button>
+                    <button type="button" @click="dossierForward()" :disabled="!canDossierForward"
+                            title="Suivant"
+                            class="w-7 h-7 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-35 border border-slate-800 text-slate-200 flex items-center justify-center text-xs font-bold">→</button>
+                </div>
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-[10px] font-semibold uppercase tracking-wider text-indigo-400">Dossier Concurrent 360° (AO &amp; BDC)</span>
+                        <span x-show="dossierHistory.length > 1" class="text-[10px] font-mono text-slate-400" x-text="(dossierHistoryIndex + 1) + '/' + dossierHistory.length"></span>
+                    </div>
+                    <h3 class="text-sm font-bold text-white truncate" x-text="competitorDossier?.winner_name || 'Chargement...'"></h3>
+                </div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
                 <template x-for="yr in (competitorDossier?.years_available || [new Date().getFullYear()])" :key="'myr-' + yr">
@@ -20,7 +33,7 @@
                 <button type="button" @click="openCompetitorDossier(competitorDossier?.winner_name, null)"
                         :class="!competitorDossierYear ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
                         class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold">Tout</button>
-                <button type="button" @click="competitorDossierOpen = false" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs ml-1">✕</button>
+                <button type="button" @click="closeAllDossiers()" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs ml-1" title="Fermer">✕</button>
             </div>
         </div>
 
@@ -77,19 +90,24 @@
 
                     <div class="divide-y divide-slate-800/70 bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
                         <template x-for="(w, idx) in (competitorDossier.recent_wins || []).filter(x => competitorDossierSourceFilter === 'all' || x.source_type === competitorDossierSourceFilter)" :key="w.reference + '-' + idx">
-                            <div class="px-3 py-2.5 flex items-center justify-between gap-3 text-xs">
+                            <div @click="openClosedAwardPopup(w)"
+                                 title="Cliquer pour voir le détail de cet avis clôturé"
+                                 class="px-3 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-800/50 cursor-pointer transition-colors group">
                                 <div class="min-w-0">
                                     <div class="flex items-center gap-1.5">
                                         <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border shrink-0"
                                               :class="w.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'"
                                               x-text="(w.source_type || 'bdc').toUpperCase()"></span>
-                                        <span class="font-medium text-slate-100 truncate" x-text="w.title"></span>
+                                        <span class="font-medium text-slate-100 group-hover:text-emerald-300 truncate transition-colors" x-text="w.title"></span>
                                     </div>
                                     <div class="text-[11px] text-slate-400 truncate mt-0.5">
                                         <span class="font-mono text-slate-300" x-text="w.reference"></span> · <span x-text="w.buyer"></span> · <span x-text="w.awarded_at"></span>
                                     </div>
                                 </div>
-                                <span class="font-mono font-bold text-emerald-400 tabular-nums shrink-0" x-text="Math.round(w.amount_ttc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                <div class="flex items-center gap-2 shrink-0">
+                                    <span class="font-mono font-bold text-emerald-400 tabular-nums" x-text="Math.round(w.amount_ttc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                    <span class="text-[10px] font-mono text-indigo-300 opacity-70 group-hover:opacity-100">Détail →</span>
+                                </div>
                             </div>
                         </template>
                     </div>
@@ -101,14 +119,27 @@
 
 <!-- Buyer Ligne Budgétaire Dossier Modal -->
 <div x-show="buyerDossierOpen" x-cloak
-     @keydown.escape.window="buyerDossierOpen = false"
+     @keydown.escape.window="closeAllDossiers()"
      class="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4">
-    <div @click.outside="buyerDossierOpen = false"
+    <div @click.outside="closeAllDossiers()"
          class="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[86vh] flex flex-col overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-950/70">
-            <div class="min-w-0 flex-1">
-                <span class="text-[10px] font-semibold uppercase tracking-wider text-indigo-400 block">Dossier Acheteur · Plafond Art. 91 (500k DH / ligne)</span>
-                <h3 class="text-sm font-bold text-white truncate" x-text="buyerDossier?.buyer_name || 'Chargement...'"></h3>
+        <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2.5 bg-slate-950/70">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+                <div x-show="dossierHistory.length > 1" class="flex items-center gap-1 shrink-0">
+                    <button type="button" @click="dossierBack()" :disabled="!canDossierBack"
+                            :title="canDossierBack ? ('Retour à ' + previousDossierLabel) : 'Aucun historique'"
+                            class="w-7 h-7 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-35 border border-slate-800 text-slate-200 flex items-center justify-center text-xs font-bold">←</button>
+                    <button type="button" @click="dossierForward()" :disabled="!canDossierForward"
+                            title="Suivant"
+                            class="w-7 h-7 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-35 border border-slate-800 text-slate-200 flex items-center justify-center text-xs font-bold">→</button>
+                </div>
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-[10px] font-semibold uppercase tracking-wider text-indigo-400">Dossier Acheteur · Plafond Art. 91 (500k DH / ligne)</span>
+                        <span x-show="dossierHistory.length > 1" class="text-[10px] font-mono text-slate-400" x-text="(dossierHistoryIndex + 1) + '/' + dossierHistory.length"></span>
+                    </div>
+                    <h3 class="text-sm font-bold text-white truncate" x-text="buyerDossier?.buyer_name || 'Chargement...'"></h3>
+                </div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
                 <template x-for="yr in (buyerDossier?.years_available || [new Date().getFullYear()])" :key="'mbyr-' + yr">
@@ -119,7 +150,7 @@
                 <button type="button" @click="openBuyerDossier(buyerDossier?.buyer_name, 0)"
                         :class="buyerDossierYear === 0 ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
                         class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold">Tout</button>
-                <button type="button" @click="buyerDossierOpen = false" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs ml-1">✕</button>
+                <button type="button" @click="closeAllDossiers()" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs ml-1" title="Fermer">✕</button>
             </div>
         </div>
 
@@ -132,7 +163,43 @@
             </div>
 
             <template x-if="!buyerDossierLoading && buyerDossier && buyerDossier.found">
-                <div class="space-y-3">
+                <div class="space-y-3.5">
+                    <!-- Grand Total 4-KPI Summary + Reconciliation Bar -->
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono">
+                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
+                            <span class="text-[10px] text-slate-500 block uppercase font-sans">BDC attribués</span>
+                            <span class="text-base font-bold text-emerald-400 tabular-nums" x-text="buyerDossier.total_bdc_count"></span>
+                        </div>
+                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
+                            <span class="text-[10px] text-slate-500 block uppercase font-sans">Volume Total BDC</span>
+                            <span class="text-base font-bold text-white tabular-nums" x-text="Math.round(buyerDossier.total_bdc_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                        </div>
+                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
+                            <span class="text-[10px] text-slate-500 block uppercase font-sans">Lignes actives</span>
+                            <span class="text-base font-bold text-indigo-300 tabular-nums" x-text="buyerDossier.lignes_count"></span>
+                        </div>
+                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
+                            <span class="text-[10px] text-slate-500 block uppercase font-sans">Concurrence</span>
+                            <span class="text-xs font-bold block mt-0.5 font-sans"
+                                  :class="buyerDossier.overall_concentration?.competition_verdict === 'monopoly' ? 'text-rose-300' : 'text-emerald-300'"
+                                  x-text="(buyerDossier.overall_concentration?.distinct_winners_count || 0) + ' société(s)'"></span>
+                        </div>
+                    </div>
+
+                    <!-- Reconciliation Strip (En cours / Infructueux / Montant N/P) -->
+                    <div x-show="buyerDossier.reconciliation && (buyerDossier.reconciliation.active_tenders_count > 0 || buyerDossier.reconciliation.infructueux_count > 0 || buyerDossier.reconciliation.annule_count > 0 || buyerDossier.reconciliation.zero_amount_bdc_count > 0)"
+                         class="flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] font-mono text-slate-400">
+                        <span class="font-sans font-semibold text-slate-300">Réconciliation :</span>
+                        <span x-show="buyerDossier.reconciliation?.active_tenders_count > 0" class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/25"
+                              x-text="buyerDossier.reconciliation.active_tenders_count + ' en cours'"></span>
+                        <span x-show="buyerDossier.reconciliation?.infructueux_count > 0" class="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/25"
+                              x-text="buyerDossier.reconciliation.infructueux_count + ' infructueux'"></span>
+                        <span x-show="buyerDossier.reconciliation?.annule_count > 0" class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/25"
+                              x-text="buyerDossier.reconciliation.annule_count + ' annulé(s)'"></span>
+                        <span x-show="buyerDossier.reconciliation?.zero_amount_bdc_count > 0" class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700"
+                              x-text="buyerDossier.reconciliation.zero_amount_bdc_count + ' BDC à montant N/P (0 DH)'"></span>
+                    </div>
+
                     <template x-for="(lg, lIdx) in (buyerDossier.lignes_budgetaires || [])" :key="lg.ligne_label">
                         <div class="bg-slate-950/80 border border-slate-800 rounded-2xl overflow-hidden">
                             <button type="button" @click="buyerDossierExpandedLine = (buyerDossierExpandedLine === lIdx ? -1 : lIdx)"
@@ -165,23 +232,133 @@
                                 </div>
                                 <div class="divide-y divide-slate-800/70 bg-slate-950/80 border border-slate-800 rounded-xl overflow-hidden">
                                     <template x-for="(bdc, bIdx) in (lg.bdcs || [])" :key="bdc.award_id || bIdx">
-                                        <div class="px-3 py-2 flex items-center justify-between gap-3 text-xs">
+                                        <div @click="openClosedAwardPopup(bdc)"
+                                             title="Cliquer pour voir le détail de ce BDC clôturé"
+                                             class="px-3 py-2 flex items-center justify-between gap-3 text-xs hover:bg-slate-800/50 cursor-pointer transition-colors group">
                                             <div class="min-w-0">
-                                                <div class="font-medium text-slate-100 truncate" x-text="bdc.title"></div>
+                                                <div class="font-medium text-slate-100 group-hover:text-indigo-300 truncate transition-colors" x-text="bdc.title"></div>
                                                 <div class="text-[11px] text-slate-400 truncate mt-0.5">
                                                     <span class="font-mono text-slate-300" x-text="bdc.reference"></span> ·
-                                                    <button type="button" @click="buyerDossierOpen = false; openCompetitorDossier(bdc.winner_name)"
+                                                    <button type="button" @click.stop="openCompetitorDossier(bdc.winner_name)"
                                                             class="text-amber-300 hover:underline font-semibold" x-text="bdc.winner_name"></button>
                                                     <span x-show="bdc.awarded_at" x-text="' · ' + bdc.awarded_at"></span>
                                                 </div>
                                             </div>
-                                            <span class="font-mono font-bold text-emerald-400 tabular-nums shrink-0" x-text="Math.round(bdc.amount_ttc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                            <div class="flex items-center gap-2 shrink-0">
+                                                <span class="font-mono font-bold text-emerald-400 tabular-nums" x-text="Math.round(bdc.amount_ttc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                                <span class="text-[10px] font-mono text-indigo-300 opacity-70 group-hover:opacity-100">Détail →</span>
+                                            </div>
                                         </div>
                                     </template>
                                 </div>
                             </div>
                         </div>
                     </template>
+                </div>
+            </template>
+        </div>
+    </div>
+</div>
+
+<!-- Closed Avis Detail Modal (with Back / Forward Stack) -->
+<div x-show="awardDetailOpen" x-cloak
+     @keydown.escape.window="closeAllDossiers()"
+     class="fixed inset-0 z-[72] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4">
+    <div @click.outside="closeAllDossiers()"
+         class="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[86vh] flex flex-col overflow-hidden">
+        <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2.5 bg-slate-950/70">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+                <div x-show="dossierHistory.length > 1" class="flex items-center gap-1 shrink-0">
+                    <button type="button" @click="dossierBack()" :disabled="!canDossierBack"
+                            :title="canDossierBack ? ('Retour à ' + previousDossierLabel) : 'Aucun historique'"
+                            class="w-7 h-7 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-35 border border-slate-800 text-slate-200 flex items-center justify-center text-xs font-bold">←</button>
+                    <button type="button" @click="dossierForward()" :disabled="!canDossierForward"
+                            title="Suivant"
+                            class="w-7 h-7 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-35 border border-slate-800 text-slate-200 flex items-center justify-center text-xs font-bold">→</button>
+                </div>
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-[10px] font-semibold uppercase tracking-wider text-purple-300">Archive Attribution · Avis Clôturé</span>
+                        <span x-show="dossierHistory.length > 1" class="text-[10px] font-mono text-slate-400" x-text="(dossierHistoryIndex + 1) + '/' + dossierHistory.length"></span>
+                    </div>
+                    <h3 class="text-sm font-bold text-white truncate" x-text="awardDetailData?.reference || 'Chargement...'"></h3>
+                </div>
+            </div>
+            <button type="button" @click="closeAllDossiers()" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs" title="Fermer">✕</button>
+        </div>
+
+        <div class="p-4 sm:p-5 overflow-y-auto space-y-4">
+            <div x-show="awardDetailLoading" class="py-10 text-center text-xs text-slate-400">Chargement du détail de l'avis clôturé...</div>
+
+            <template x-if="!awardDetailLoading && awardDetailData">
+                <div class="space-y-4 text-xs">
+                    <h4 class="text-sm sm:text-base font-bold text-white leading-snug" x-text="awardDetailData.title"></h4>
+
+                    <!-- Winner & Amount Banner -->
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800 col-span-2 sm:col-span-2">
+                            <span class="text-[10px] text-slate-500 block uppercase font-mono">Attributaire</span>
+                            <button type="button" @click="openCompetitorDossier(awardDetailData.winner_name)"
+                                    class="font-bold text-slate-100 hover:text-indigo-300 underline decoration-slate-700 text-left mt-0.5"
+                                    x-text="awardDetailData.winner_name || 'N/P'"></button>
+                        </div>
+                        <div class="bg-emerald-950/20 p-3 rounded-xl border border-emerald-500/30">
+                            <span class="text-[10px] text-emerald-300 block uppercase font-mono">Montant Adjugé</span>
+                            <span class="font-mono font-black text-emerald-400 text-sm block mt-0.5"
+                                  x-text="Math.round(awardDetailData.amount_ttc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                        </div>
+                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
+                            <span class="text-[10px] text-slate-500 block uppercase font-mono">Concurrence</span>
+                            <span class="font-mono font-bold text-indigo-300 block mt-0.5"
+                                  x-text="awardDetailData.devis_count ? (awardDetailData.devis_count + ' devis reçus') : (awardDetailData.source_type === 'ao' ? 'AO Formels' : 'Attribué')"></span>
+                        </div>
+                    </div>
+
+                    <!-- Buyer & Date -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
+                        <div>
+                            <span class="text-[10px] text-slate-500 block uppercase font-mono">Acheteur Public</span>
+                            <button type="button" @click="openBuyerDossier(awardDetailData.buyer_name)"
+                                    class="font-semibold text-slate-100 hover:text-indigo-300 underline decoration-slate-700 text-left"
+                                    x-text="awardDetailData.buyer_name || 'Organisme Public'"></button>
+                        </div>
+                        <div>
+                            <span class="text-[10px] text-slate-500 block uppercase font-mono">Date d'attribution / Réf</span>
+                            <span class="font-mono text-slate-300" x-text="(awardDetailData.awarded_at || 'N/P') + ' · ' + (awardDetailData.reference || '')"></span>
+                        </div>
+                    </div>
+
+                    <!-- Line Items (when linked to a Tender) -->
+                    <div x-show="(awardDetailData.line_items || []).length > 0" class="space-y-2">
+                        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                            Articles de la consultation (<span x-text="awardDetailData.line_items.length"></span>)
+                        </span>
+                        <div class="divide-y divide-slate-800/60 bg-slate-950/70 rounded-xl border border-slate-800 max-h-48 overflow-y-auto">
+                            <template x-for="(li, lIdx) in (awardDetailData.line_items || [])" :key="lIdx">
+                                <div class="px-3 py-2 flex items-center justify-between gap-3 text-[11px]">
+                                    <span class="text-slate-200" x-text="(li.item_order || (lIdx+1)) + '. ' + (li.designation || li.title)"></span>
+                                    <span class="font-mono font-bold text-slate-300 shrink-0" x-text="(li.quantity ?? '—') + ' ' + (li.unit || 'U')"></span>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Actions -->
+                    <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+                        <button x-show="canDossierBack" type="button" @click="dossierBack()"
+                                class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold">
+                            ← Retour à <span x-text="previousDossierLabel"></span>
+                        </button>
+                        <a x-show="awardDetailData.portal_id && awardDetailData.attachment_available"
+                           :href="'/api/tenders/' + awardDetailData.portal_id + '/attachment/download'" download
+                           class="px-3.5 py-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/45 text-indigo-200 border border-indigo-500/40 text-xs font-bold">
+                            📦 Télécharger Dossier CPS (.ZIP)
+                        </a>
+                        <a x-show="awardDetailData.portal_url" :href="awardDetailData.portal_url" target="_blank" rel="noopener noreferrer"
+                           class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-semibold">
+                            🏛️ Portail TGR ↗
+                        </a>
+                    </div>
                 </div>
             </template>
         </div>

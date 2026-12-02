@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" class="dark h-full bg-[#0a0c10] text-slate-100 selection:bg-emerald-500/30 selection:text-emerald-200">
+<html lang="fr" class="dark min-h-full bg-[#0a0c10] text-slate-100 selection:bg-emerald-500/30 selection:text-emerald-200">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -35,8 +35,8 @@
     <!-- Core App Scripts (must load before Alpine) -->
     <script>
         if (localStorage.getItem('bergag_theme') === 'light') {
-            document.documentElement.classList.remove('dark');
-            document.documentElement.classList.add('light');
+            document.documentElement.classList.remove('dark', 'bg-[#0a0c10]');
+            document.documentElement.classList.add('light', 'bg-slate-100');
         }
     </script>
     <script src="/static/js/core/api.js"></script>
@@ -49,7 +49,7 @@
     <link rel="stylesheet" href="/static/css/app.css">
     {% block head_extra %}{% endblock %}
 </head>
-<body class="h-full font-sans antialiased bg-[#0a0c10] text-slate-200" x-data>
+<body class="min-h-full font-sans antialiased bg-[#0a0c10] text-slate-200" x-data>
     <div class="min-h-full flex flex-col">
         <!-- Global Toast Notification Stack -->
         <div class="fixed top-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none">

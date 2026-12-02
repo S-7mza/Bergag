@@ -18,6 +18,73 @@ window.BergagDossierMixin = function () {
         competitorDossierSourceFilter: 'all',
         competitorDossierTab: 'wins',
 
+        awardDetailOpen: false,
+        awardDetailLoading: false,
+        awardDetailData: null,
+
+        // Modal navigation history stack (Back / Forward across Buyer <-> Competitor <-> Closed Avis popups)
+        dossierHistory: [],
+        dossierHistoryIndex: -1,
+
+        get canDossierBack() {
+            return this.dossierHistoryIndex > 0;
+        },
+        get canDossierForward() {
+            return this.dossierHistoryIndex >= 0 && this.dossierHistoryIndex < (this.dossierHistory.length - 1);
+        },
+        get previousDossierLabel() {
+            return this.canDossierBack ? (this.dossierHistory[this.dossierHistoryIndex - 1]?.name || '') : '';
+        },
+
+        _pushDossierHistory(type, name, year, item = null) {
+            const cur = this.dossierHistory[this.dossierHistoryIndex];
+            if (cur && cur.type === type && cur.name === name) {
+                cur.year = year;
+                if (item) cur.item = item;
+                return;
+            }
+            const nextList = this.dossierHistory.slice(0, this.dossierHistoryIndex + 1);
+            nextList.push({ type, name, year, item });
+            this.dossierHistory = nextList;
+            this.dossierHistoryIndex = nextList.length - 1;
+        },
+
+        async dossierBack() {
+            if (!this.canDossierBack) return;
+            this.dossierHistoryIndex -= 1;
+            const entry = this.dossierHistory[this.dossierHistoryIndex];
+            if (!entry) return;
+            if (entry.type === 'buyer') {
+                await this.openBuyerDossier(entry.name, entry.year, true);
+            } else if (entry.type === 'competitor') {
+                await this.openCompetitorDossier(entry.name, entry.year, true);
+            } else if (entry.type === 'award' && entry.item) {
+                await this.openClosedAwardPopup(entry.item, true);
+            }
+        },
+
+        async dossierForward() {
+            if (!this.canDossierForward) return;
+            this.dossierHistoryIndex += 1;
+            const entry = this.dossierHistory[this.dossierHistoryIndex];
+            if (!entry) return;
+            if (entry.type === 'buyer') {
+                await this.openBuyerDossier(entry.name, entry.year, true);
+            } else if (entry.type === 'competitor') {
+                await this.openCompetitorDossier(entry.name, entry.year, true);
+            } else if (entry.type === 'award' && entry.item) {
+                await this.openClosedAwardPopup(entry.item, true);
+            }
+        },
+
+        closeAllDossiers() {
+            this.buyerDossierOpen = false;
+            this.competitorDossierOpen = false;
+            this.awardDetailOpen = false;
+            this.dossierHistory = [];
+            this.dossierHistoryIndex = -1;
+        },
+
         // Zone 2 expand & 4-step Je postule checklist state
         showAllItems: false,
         applyStep1Done: false,
@@ -93,13 +160,16 @@ window.BergagDossierMixin = function () {
             } catch (e) {}
         },
 
-        async openBuyerDossier(buyerName, yearOverride = undefined) {
+        async openBuyerDossier(buyerName, yearOverride = undefined, fromHistory = false) {
             if (!buyerName) return;
+            this.competitorDossierOpen = false;
+            this.awardDetailOpen = false;
             this.buyerDossierOpen = true;
             this.buyerDossierLoading = true;
             this.buyerDossierExpandedLine = 0;
             if (yearOverride !== undefined) this.buyerDossierYear = yearOverride;
             const yr = this.buyerDossierYear;
+            if (!fromHistory) this._pushDossierHistory('buyer', buyerName, yr);
             const qs = (yr !== null && yr !== undefined) ? `?year=${encodeURIComponent(yr)}` : '';
             try {
                 const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(buyerName)}${qs}`);
@@ -115,14 +185,17 @@ window.BergagDossierMixin = function () {
             }
         },
 
-        async openCompetitorDossier(winnerName, yearOverride = undefined) {
+        async openCompetitorDossier(winnerName, yearOverride = undefined, fromHistory = false) {
             if (!winnerName) return;
+            this.buyerDossierOpen = false;
+            this.awardDetailOpen = false;
             this.competitorDossierOpen = true;
             this.competitorDossierLoading = true;
             this.competitorDossierSourceFilter = 'all';
             this.competitorDossierTab = 'wins';
             if (yearOverride !== undefined) this.competitorDossierYear = yearOverride;
             const yr = this.competitorDossierYear;
+            if (!fromHistory) this._pushDossierHistory('competitor', winnerName, yr);
             const qs = yr ? `?year=${encodeURIComponent(yr)}` : '';
             try {
                 const res = await window.BergagAPI.get(`/api/analytics/competitors/${encodeURIComponent(winnerName)}${qs}`);
@@ -135,6 +208,63 @@ window.BergagDossierMixin = function () {
                 this.competitorDossier = { winner_name: winnerName, found: false, recent_wins: [], years_available: [] };
             } finally {
                 this.competitorDossierLoading = false;
+            }
+        },
+
+        async openClosedAwardPopup(item, fromHistory = false) {
+            if (!item) return;
+            this.buyerDossierOpen = false;
+            this.competitorDossierOpen = false;
+            this.awardDetailOpen = true;
+            this.awardDetailLoading = true;
+            this.awardDetailData = null;
+
+            const label = item.reference || item.title || 'Avis clôturé';
+            if (!fromHistory) this._pushDossierHistory('award', label, null, item);
+
+            try {
+                let merged = {
+                    ...item,
+                    buyer_name: item.buyer_name || item.buyer || '',
+                    is_closed_award: true,
+                    line_items: [],
+                };
+
+                let tid = item.tender_id;
+                if (item.award_id) {
+                    const awRes = await window.BergagAPI.get(`/api/analytics/awards/${encodeURIComponent(item.award_id)}`);
+                    if (awRes.ok) {
+                        const awPayload = await awRes.json();
+                        if (awPayload.award) {
+                            merged = { ...merged, ...awPayload.award };
+                        }
+                        if (!tid && awPayload.tender_id) {
+                            tid = awPayload.tender_id;
+                        }
+                    }
+                }
+
+                if (tid) {
+                    const profile = localStorage.getItem('bergag_selected_profile') || 'special_ai_hybrid';
+                    const tRes = await window.BergagAPI.get(`/api/tenders/${tid}?profile_name=${encodeURIComponent(profile)}`);
+                    if (tRes.ok) {
+                        const tData = await tRes.json();
+                        merged = {
+                            ...tData,
+                            ...merged,
+                            portal_id: tData.portal_id,
+                            line_items: tData.line_items || [],
+                            attachment_available: tData.attachment_available || tData.cached_zip_available,
+                            portal_url: tData.portal_url,
+                        };
+                    }
+                }
+
+                this.awardDetailData = merged;
+            } catch (e) {
+                this.awardDetailData = { ...item, buyer_name: item.buyer_name || item.buyer || '', is_closed_award: true };
+            } finally {
+                this.awardDetailLoading = false;
             }
         },
     };

@@ -352,9 +352,32 @@ class BuyerRadar:
         if title_keyword and title_keyword.strip():
             stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
 
-        stmt = stmt.order_by(desc(Award.published_at)).limit(400)
+        stmt = stmt.order_by(desc(Award.published_at))
         res = await self.session.execute(stmt)
         rows = res.all()
+
+        # Reconciliation counts (non-attributed awards & active tenders for this buyer)
+        other_award_stmt = (
+            select(Award.status, func.count(Award.id).label("cnt"))
+            .where(Award.buyer_name_raw.ilike(clean_buyer))
+            .where(Award.status != "Attribué")
+        )
+        if target_year:
+            other_award_stmt = other_award_stmt.where(extract("year", Award.published_at) == target_year)
+        other_award_stmt = other_award_stmt.group_by(Award.status)
+        other_res = await self.session.execute(other_award_stmt)
+        other_raw = other_res.all()
+        other_counts = {str(r.status): int(r.cnt or 0) for r in other_raw} if isinstance(other_raw, list) else {}
+
+        active_stmt = (
+            select(func.count(Tender.portal_id))
+            .join(Buyer, Tender.buyer_id == Buyer.id)
+            .where(Buyer.official_name.ilike(clean_buyer))
+            .where(Tender.status == "active")
+        )
+        active_res = await self.session.execute(active_stmt)
+        active_scalar = active_res.scalar()
+        active_tenders_count = int(active_scalar) if isinstance(active_scalar, (int, float)) else 0
 
         if not rows:
             return {
@@ -364,6 +387,12 @@ class BuyerRadar:
                 "years_available": years_available,
                 "lignes_budgetaires": [],
                 "ao_awards": [],
+                "reconciliation": {
+                    "active_tenders_count": active_tenders_count,
+                    "infructueux_count": other_counts.get("Infructueux", 0),
+                    "annule_count": other_counts.get("Annulé", 0),
+                    "zero_amount_bdc_count": 0,
+                },
             }
 
         bdc_by_line: Dict[str, List[Dict[str, Any]]] = {}
@@ -413,6 +442,7 @@ class BuyerRadar:
 
         lignes_budgetaires.sort(key=lambda x: (-x["exhaustion_pct"], -x["total_spent_mad"]))
         overall_conc = _compute_concentration_metrics(all_bdcs)
+        zero_amount_bdc_count = sum(1 for x in all_bdcs if (x.get("amount_ttc") or 0.0) <= 0.0)
 
         return {
             "buyer_name": buyer_name,
@@ -427,6 +457,12 @@ class BuyerRadar:
             "overall_concentration": overall_conc,
             "lignes_budgetaires": lignes_budgetaires,
             "ao_awards": ao_awards,
+            "reconciliation": {
+                "active_tenders_count": active_tenders_count,
+                "infructueux_count": other_counts.get("Infructueux", 0),
+                "annule_count": other_counts.get("Annulé", 0),
+                "zero_amount_bdc_count": zero_amount_bdc_count,
+            },
         }
 
     async def get_seasonality_radar(self) -> Dict[str, Any]:

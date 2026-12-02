@@ -70,11 +70,19 @@ NATURE_RULES = [
         ],
     ),
     (
+        "Études Techniques & Génie Civil",
+        [
+            "assainissement", "voirie", "hydraulique", "topograph", "géotechnique",
+            "geotechnique", "architecture", "maîtrise d'œuvre", "maitrise d'oeuvre",
+            "génie civil", "genie civil", "bâtiment", "batiment", "reconfiguration",
+        ],
+    ),
+    (
         "Études, Conseil & Audit",
         [
             "étude", "etude", "conseil", "audit", "expertise", "assistance technique",
             "accompagnement", "diagnostic", "contrôle technique", "controle technique",
-            "analyse", "laboratoire", "essai", "métrologie", "metrologie",
+            "analyse", "laboratoire", "essai", "métrologie", "metrologie", "smsi",
         ],
     ),
     (
