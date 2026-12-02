@@ -89,20 +89,43 @@ SECTOR_KEYWORDS_MAP = {
 }
 
 def normalize_profile_key(profile_identifier: str) -> str:
-    """Canonicalizes profile identifiers (slugs, file names, or display titles) to standard profile slugs"""
+    """
+    Canonicalizes profile identifiers (slugs, file names, or display titles) to exact profile IDs.
+    Prioritizes actual YAML profile slugs/names on disk and uses word-boundary matching
+    so short tokens like 'ia' never collide with 'mondial' or 'special'.
+    """
     if not profile_identifier:
         return "it_hardware"
     norm = strip_accents(profile_identifier).strip().lower()
 
-    # 1. Direct match on recognized slug
+    # 1. Exact known slug or custom YAML file slug on disk
     clean_slug = re.sub(r'[^a-z0-9_]', '_', norm).strip('_')
     if clean_slug in SECTOR_KEYWORDS_MAP:
         return clean_slug
 
-    # 2. Check keyword/alias mapping
+    try:
+        from src.profiles.loader import PROFILES_DIR, load_all_profiles
+
+        if clean_slug and (PROFILES_DIR / f"{clean_slug}.yaml").exists():
+            return clean_slug
+
+        # Match exact YAML display name -> profile_id (e.g. "Pesage, Balances & Métrologie (Bascule Mondial)" -> "bascule_mondial")
+        for prof in load_all_profiles():
+            if strip_accents(prof.profile_name).strip().lower() == norm and prof.profile_id:
+                return prof.profile_id
+    except Exception:
+        pass
+
+    # 2. Word-boundary / prefix keyword mapping (short tokens <=3 chars like 'ia' require full word match)
     for slug, keywords in SECTOR_KEYWORDS_MAP.items():
-        if slug in norm or any(kw in norm for kw in keywords):
+        if re.search(rf"(?:^|[^a-z0-9]){re.escape(slug)}(?:$|[^a-z0-9])", norm):
             return slug
+        for kw in keywords:
+            if len(kw) <= 3:
+                if re.search(rf"(?:^|[^a-z0-9]){re.escape(kw)}(?:$|[^a-z0-9])", norm):
+                    return slug
+            elif re.search(rf"(?:^|[^a-z0-9]){re.escape(kw)}", norm):
+                return slug
 
     # 3. For any custom profile created by user, use its sanitized slug
     return clean_slug or "custom_sector"

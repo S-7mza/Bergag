@@ -267,7 +267,8 @@ class ScoringCascadeEngine:
                 red_flags.append(f"Articles non couverts : {', '.join(unmatched_items[:3])}")
 
         # --- Stage 5: Domain Expert Reinforcement (RLHF) & Active Learning Adjustment ---
-        feedback = feedback_manager.get_feedback(portal_id, profile.profile_name) if portal_id else None
+        feedback_profile_key = getattr(profile, "profile_id", None) or profile.profile_name
+        feedback = feedback_manager.get_feedback(portal_id, feedback_profile_key) if portal_id else None
         feedback_status = None
         learned_bonus = 0.0
 
@@ -287,7 +288,7 @@ class ScoringCascadeEngine:
         else:
             # Active Learning vocabulary adjustment for unreviewed tenders
             full_tender_text = f"{tender_data.get('title', '')} {tender_data.get('prestation_type', '')}"
-            learned_delta, matched_terms = feedback_manager.calculate_active_learning_adjustment(full_tender_text, profile.profile_name)
+            learned_delta, matched_terms = feedback_manager.calculate_active_learning_adjustment(full_tender_text, feedback_profile_key)
             if learned_delta != 0.0 and not is_cancelled and not is_expired:
                 overall_score = min(100.0, max(0.0, round(overall_score + learned_delta, 1)))
                 learned_bonus = learned_delta

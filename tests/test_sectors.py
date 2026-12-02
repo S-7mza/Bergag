@@ -114,11 +114,17 @@ def test_sector_feedback_namespace_isolation():
         assert fb_btp is None
         assert test_portal_id not in feedback_manager.get_aligned_portal_ids("btp_construction")
 
+        # bascule_mondial and special_ai_hybrid must remain strictly isolated (no 'ia' substring collision)
+        assert feedback_manager.get_feedback(test_portal_id, "bascule_mondial") is None
+        assert test_portal_id not in feedback_manager.get_aligned_portal_ids("bascule_mondial")
+        assert feedback_manager.get_feedback(test_portal_id, "special_ai_hybrid") is None
+        assert test_portal_id not in feedback_manager.get_aligned_portal_ids("special_ai_hybrid")
+
     finally:
         feedback_manager.delete_feedback(test_portal_id, "software_data")
 
 def test_profile_key_normalization():
-    """Verifies that normalize_profile_key handles standard slugs and title strings"""
+    """Verifies that normalize_profile_key handles standard slugs, display titles, and isolates custom profiles"""
     assert normalize_profile_key("it_hardware") == "it_hardware"
     assert normalize_profile_key("Matériel Informatique, Bureautique & Réseaux") == "it_hardware"
     assert normalize_profile_key("btp_construction") == "btp_construction"
@@ -126,6 +132,9 @@ def test_profile_key_normalization():
     assert normalize_profile_key("medical_pharma") == "medical_pharma"
     assert normalize_profile_key("Fournitures Médicales et Hospitalières") == "medical_pharma"
     assert normalize_profile_key("custom_secteur_test") == "custom_secteur_test"
+    assert normalize_profile_key("bascule_mondial") == "bascule_mondial"
+    assert normalize_profile_key("Pesage, Balances & Métrologie (Bascule Mondial)") == "bascule_mondial"
+    assert normalize_profile_key("special_ai_hybrid") == "special_ai_hybrid"
 
 def test_all_sectors_system_profile(client):
     """Verifies that 'all' (Tous les Secteurs) behaves as a protected system-global profile"""

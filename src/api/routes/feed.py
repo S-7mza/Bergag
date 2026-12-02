@@ -398,7 +398,7 @@ FEED_DISK_CACHE_DIR = Path("data/feed_score_cache")
 def _safe_cache_filename(profile_name: str, source_type: str) -> Path:
     safe_prof = re.sub(r"[^a-zA-Z0-9_-]", "_", profile_name or "default")
     safe_src = re.sub(r"[^a-zA-Z0-9_-]", "_", source_type or "bdc")
-    return FEED_DISK_CACHE_DIR / f"{safe_prof}__{safe_src}.json"
+    return FEED_DISK_CACHE_DIR / f"{safe_prof}__{safe_src}__v2.json"
 
 
 def _load_disk_feed_cache(profile_name: str, source_type: str) -> Optional[List[TenderFeedItem]]:
