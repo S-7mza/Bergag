@@ -1,9 +1,52 @@
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional
-from sqlalchemy import select, func, desc, extract, or_
+from sqlalchemy import select, func, desc, extract, or_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import Award, Tender
+
+AO_PLACEHOLDER_WINNER = "Attribué (Voir Avis AO)"
+
+
+def _is_ao_award_expr():
+    """SQLAlchemy boolean expression identifying AO awards via Tender.source_type or AO: key prefix."""
+    return or_(
+        Tender.source_type == "ao",
+        Award.compound_ref_key.like("AO:%"),
+    )
+
+
+def _resolve_award_source_type(award: Award, tender_source_type: Optional[str]) -> str:
+    """Resolves whether an Award row belongs to an Appel d'Offres ('ao') or BDC ('bdc')."""
+    if (tender_source_type or "").strip().lower() == "ao":
+        return "ao"
+    if (award.compound_ref_key or "").startswith("AO:"):
+        return "ao"
+    return "bdc"
+
+
+def _summarize_split(items: List[Dict[str, Any]], include_devis: bool = False) -> Dict[str, Any]:
+    """Computes count, total MAD, average ticket, and top natures for a subset of wins."""
+    count = len(items)
+    total_mad = sum(float(i.get("amount_ttc") or 0.0) for i in items)
+    nature_counts: Dict[str, int] = {}
+    for i in items:
+        n = i.get("nature") or "Autre / Divers"
+        nature_counts[n] = nature_counts.get(n, 0) + 1
+    top_natures = [
+        {"nature": k, "count": v}
+        for k, v in sorted(nature_counts.items(), key=lambda kv: -kv[1])[:4]
+    ]
+    summary: Dict[str, Any] = {
+        "count": count,
+        "total_mad": round(total_mad, 2),
+        "avg_mad": round(total_mad / count, 2) if count else 0.0,
+        "top_natures": top_natures,
+    }
+    if include_devis:
+        devis_vals = [int(i["devis_count"]) for i in items if i.get("devis_count")]
+        summary["avg_devis"] = round(sum(devis_vals) / len(devis_vals), 1) if devis_vals else None
+    return summary
 
 logger = logging.getLogger(__name__)
 
@@ -93,26 +136,44 @@ class CompetitorRadar:
         months: Optional[int] = None,
         sort_by: str = "amount",
         nature: Optional[str] = None,
+        source_type: str = "all",
     ) -> List[Dict[str, Any]]:
         """
         Calculates the top winning suppliers filtered by object keyword, buyer/city,
-        procurement nature/section, time window, and sort metric (amount, wins, avg_amount, competition).
+        procurement nature/section, time window, source_type (all/ao/bdc), and sort metric.
         """
+        is_ao_expr = _is_ao_award_expr()
         stmt = (
             select(
                 Award.winner_name,
                 func.count(Award.id).label("total_wins"),
                 func.sum(Award.amount_ttc).label("total_awarded_mad"),
                 func.avg(Award.amount_ttc).label("avg_contract_mad"),
-                func.sum(Award.devis_received_count).label("total_devis")
+                func.sum(Award.devis_received_count).label("total_devis"),
+                func.sum(case((is_ao_expr, 1), else_=0)).label("ao_wins"),
+                func.sum(case((is_ao_expr, 0), else_=1)).label("bdc_wins"),
+                func.sum(case((is_ao_expr, Award.amount_ttc), else_=0)).label("ao_total_mad"),
+                func.sum(case((is_ao_expr, 0), else_=Award.amount_ttc)).label("bdc_total_mad"),
             )
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
             .where(Award.winner_name != "")
             .where(Award.winner_name != "—")
+            .where(Award.winner_name != AO_PLACEHOLDER_WINNER)
         )
 
+        st_clean = (source_type or "all").strip().lower()
+        if st_clean == "ao":
+            stmt = stmt.where(is_ao_expr)
+        elif st_clean == "bdc":
+            stmt = stmt.where(~is_ao_expr)
+
         nature_clean = (nature or "").strip()
-        has_filters = any([title_keyword, buyer_keyword, winner_keyword, year, months, nature_clean and nature_clean.lower() != "all"])
+        has_filters = any([
+            title_keyword, buyer_keyword, winner_keyword, year, months,
+            nature_clean and nature_clean.lower() != "all",
+            st_clean in ("ao", "bdc"),
+        ])
 
         if nature_clean and nature_clean.lower() != "all":
             matched_kws = None
@@ -163,21 +224,25 @@ class CompetitorRadar:
                 return []
             # Moroccan Procurement market baseline (Fournitures, IT & Sécurité) when DB is empty
             return [
-                {"winner_name": "OMNIDATA MAROC SA", "total_wins": 14, "total_awarded_mad": 4820000.0, "avg_contract_mad": 344285.0, "total_devis": 45},
-                {"winner_name": "CBI (Compagnie Bur. Informatique)", "total_wins": 11, "total_awarded_mad": 3650000.0, "avg_contract_mad": 331818.0, "total_devis": 31},
-                {"winner_name": "DISWAY SYSTEMS", "total_wins": 9, "total_awarded_mad": 2980000.0, "avg_contract_mad": 331111.0, "total_devis": 37},
-                {"winner_name": "IB MAROC TECHNOLOGIES", "total_wins": 7, "total_awarded_mad": 2450000.0, "avg_contract_mad": 350000.0, "total_devis": 18},
-                {"winner_name": "SECURITAS MAROC SARL", "total_wins": 6, "total_awarded_mad": 1920000.0, "avg_contract_mad": 320000.0, "total_devis": 18},
-                {"winner_name": "DATA PROTECT MAROC", "total_wins": 5, "total_awarded_mad": 1680000.0, "avg_contract_mad": 336000.0, "total_devis": 11}
+                {"winner_name": "OMNIDATA MAROC SA", "total_wins": 14, "ao_wins": 4, "bdc_wins": 10, "total_awarded_mad": 4820000.0, "ao_total_mad": 2900000.0, "bdc_total_mad": 1920000.0, "avg_contract_mad": 344285.0, "total_devis": 45},
+                {"winner_name": "CBI (Compagnie Bur. Informatique)", "total_wins": 11, "ao_wins": 3, "bdc_wins": 8, "total_awarded_mad": 3650000.0, "ao_total_mad": 2100000.0, "bdc_total_mad": 1550000.0, "avg_contract_mad": 331818.0, "total_devis": 31},
+                {"winner_name": "DISWAY SYSTEMS", "total_wins": 9, "ao_wins": 2, "bdc_wins": 7, "total_awarded_mad": 2980000.0, "ao_total_mad": 1500000.0, "bdc_total_mad": 1480000.0, "avg_contract_mad": 331111.0, "total_devis": 37},
+                {"winner_name": "IB MAROC TECHNOLOGIES", "total_wins": 7, "ao_wins": 2, "bdc_wins": 5, "total_awarded_mad": 2450000.0, "ao_total_mad": 1400000.0, "bdc_total_mad": 1050000.0, "avg_contract_mad": 350000.0, "total_devis": 18},
+                {"winner_name": "SECURITAS MAROC SARL", "total_wins": 6, "ao_wins": 1, "bdc_wins": 5, "total_awarded_mad": 1920000.0, "ao_total_mad": 800000.0, "bdc_total_mad": 1120000.0, "avg_contract_mad": 320000.0, "total_devis": 18},
+                {"winner_name": "DATA PROTECT MAROC", "total_wins": 5, "ao_wins": 1, "bdc_wins": 4, "total_awarded_mad": 1680000.0, "ao_total_mad": 750000.0, "bdc_total_mad": 930000.0, "avg_contract_mad": 336000.0, "total_devis": 11},
             ][:limit]
 
         return [
             {
                 "winner_name": r.winner_name,
-                "total_wins": r.total_wins,
+                "total_wins": int(r.total_wins or 0),
+                "ao_wins": int(r.ao_wins or 0),
+                "bdc_wins": int(r.bdc_wins or 0),
                 "total_awarded_mad": float(r.total_awarded_mad or 0.0),
+                "ao_total_mad": float(r.ao_total_mad or 0.0),
+                "bdc_total_mad": float(r.bdc_total_mad or 0.0),
                 "avg_contract_mad": float(r.avg_contract_mad or 0.0),
-                "total_devis": int(r.total_devis or 0)
+                "total_devis": int(r.total_devis or 0),
             }
             for r in rows
         ]
@@ -189,16 +254,43 @@ class CompetitorRadar:
         months: Optional[int] = None,
         title_keyword: Optional[str] = None,
         buyer_keyword: Optional[str] = None,
+        source_type: str = "all",
     ) -> Dict[str, Any]:
         """
         Generates a 360-degree intelligence dossier for a specific competitor,
-        classifying and sorting closed awards by procurement nature and price.
+        splitting Appels d'Offres (AO) vs Bons de Commande (BDC), classifying by nature,
+        and surfacing client buyers & rival winners.
         """
+        clean_winner = winner_name.strip()
+
+        # Fetch distinct years available for this winner (for UI year tabs)
+        years_stmt = (
+            select(extract("year", Award.published_at).label("yr"))
+            .where(Award.winner_name.ilike(clean_winner))
+            .where(Award.status == "Attribué")
+            .where(Award.published_at.isnot(None))
+            .distinct()
+        )
+        years_res = await self.session.execute(years_stmt)
+        years_raw = years_res.all()
+        years_available = sorted(
+            {int(r.yr) for r in years_raw if getattr(r, "yr", None) is not None},
+            reverse=True,
+        ) if isinstance(years_raw, list) else []
+
+        is_ao_expr = _is_ao_award_expr()
         stmt = (
-            select(Award)
-            .where(Award.winner_name.ilike(winner_name.strip()))
+            select(Award, Tender.source_type)
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(Award.winner_name.ilike(clean_winner))
             .where(Award.status == "Attribué")
         )
+        st_clean = (source_type or "all").strip().lower()
+        if st_clean == "ao":
+            stmt = stmt.where(is_ao_expr)
+        elif st_clean == "bdc":
+            stmt = stmt.where(~is_ao_expr)
+
         if title_keyword and title_keyword.strip():
             stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
         if buyer_keyword and buyer_keyword.strip():
@@ -209,20 +301,43 @@ class CompetitorRadar:
             cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
             stmt = stmt.where(Award.published_at >= cutoff)
 
-        stmt = stmt.order_by(desc(Award.published_at)).limit(100)
+        stmt = stmt.order_by(desc(Award.published_at)).limit(200)
         res = await self.session.execute(stmt)
-        awards = res.scalars().all()
+        raw_rows = res.all()
+        if isinstance(raw_rows, list) and raw_rows:
+            rows = raw_rows
+        else:
+            scalars_rows = res.scalars().all()
+            rows = [(a, None) for a in scalars_rows] if isinstance(scalars_rows, list) else []
 
-        if not awards:
-            return {"winner_name": winner_name, "found": False, "awards": [], "recent_wins": [], "nature_breakdown": []}
+        if not rows:
+            return {
+                "winner_name": winner_name,
+                "found": False,
+                "years_available": years_available,
+                "active_year": year,
+                "awards": [],
+                "recent_wins": [],
+                "nature_breakdown": [],
+                "ao_summary": _summarize_split([]),
+                "bdc_summary": _summarize_split([], include_devis=True),
+                "top_client_buyers_detail": [],
+            }
 
-        total_mad = sum(a.amount_ttc for a in awards)
-        buyers_set = {a.buyer_name_raw for a in awards}
+        normalized_rows = [
+            (r[0], r[1]) if (isinstance(r, tuple) or (hasattr(r, "__len__") and len(r) == 2)) else (r, None)
+            for r in rows
+        ]
+        total_mad = sum(float(a.amount_ttc or 0.0) for a, _ in normalized_rows)
+        buyers_set = {a.buyer_name_raw for a, _ in normalized_rows}
 
-        wins = []
+        wins: List[Dict[str, Any]] = []
         nature_stats: Dict[str, Dict[str, Any]] = {}
-        for a in awards:
+        buyer_stats: Dict[str, Dict[str, Any]] = {}
+
+        for a, t_src in normalized_rows:
             nature = classify_award_nature(a.title_raw)
+            src_type = _resolve_award_source_type(a, t_src)
             amt = float(a.amount_ttc or 0.0)
             wins.append({
                 "award_id": str(a.id),
@@ -230,15 +345,30 @@ class CompetitorRadar:
                 "reference": a.reference,
                 "title": a.title_raw,
                 "nature": nature,
+                "source_type": src_type,
                 "buyer": a.buyer_name_raw,
                 "amount_ttc": amt,
                 "devis_count": a.devis_received_count,
                 "awarded_at": a.published_at.strftime("%d/%m/%Y") if a.published_at else "",
+                "award_year": a.published_at.year if a.published_at else None,
             })
             if nature not in nature_stats:
-                nature_stats[nature] = {"nature": nature, "count": 0, "total_mad": 0.0}
+                nature_stats[nature] = {"nature": nature, "count": 0, "ao_count": 0, "bdc_count": 0, "total_mad": 0.0}
             nature_stats[nature]["count"] += 1
+            nature_stats[nature]["ao_count" if src_type == "ao" else "bdc_count"] += 1
             nature_stats[nature]["total_mad"] += amt
+
+            b_key = a.buyer_name_raw or "Organisme Public"
+            b_entry = buyer_stats.setdefault(b_key, {
+                "buyer_name": b_key,
+                "wins_count": 0,
+                "ao_count": 0,
+                "bdc_count": 0,
+                "total_mad": 0.0,
+            })
+            b_entry["wins_count"] += 1
+            b_entry["ao_count" if src_type == "ao" else "bdc_count"] += 1
+            b_entry["total_mad"] += amt
 
         # Sort awards by nature (grouped), then highest price first within each nature
         wins.sort(key=lambda w: (w["nature"], -w["amount_ttc"]))
@@ -246,6 +376,15 @@ class CompetitorRadar:
             nature_stats.values(),
             key=lambda n: (-n["count"], -n["total_mad"]),
         )
+        top_client_buyers_detail = sorted(
+            buyer_stats.values(),
+            key=lambda b: (-b["total_mad"], -b["wins_count"]),
+        )[:10]
+
+        ao_wins_list = [w for w in wins if w["source_type"] == "ao"]
+        bdc_wins_list = [w for w in wins if w["source_type"] == "bdc"]
+        ao_summary = _summarize_split(ao_wins_list)
+        bdc_summary = _summarize_split(bdc_wins_list, include_devis=True)
 
         # Fetch awards won by OTHER suppliers at the same public buyers (rival context)
         rival_awards: List[Dict[str, Any]] = []
@@ -253,12 +392,14 @@ class CompetitorRadar:
         target_buyers = [b for b in buyers_set if b][:10]
         if target_buyers:
             rival_stmt = (
-                select(Award)
+                select(Award, Tender.source_type)
+                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
                 .where(Award.buyer_name_raw.in_(target_buyers))
                 .where(Award.status == "Attribué")
                 .where(Award.winner_name != "")
                 .where(Award.winner_name != "—")
-                .where(~Award.winner_name.ilike(winner_name.strip()))
+                .where(Award.winner_name != AO_PLACEHOLDER_WINNER)
+                .where(~Award.winner_name.ilike(clean_winner))
             )
             if title_keyword and title_keyword.strip():
                 rival_stmt = rival_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
@@ -270,13 +411,26 @@ class CompetitorRadar:
 
             rival_stmt = rival_stmt.order_by(desc(Award.published_at)).limit(40)
             rival_res = await self.session.execute(rival_stmt)
-            for ra in rival_res.scalars().all():
+            rival_raw = rival_res.all()
+            if not isinstance(rival_raw, list):
+                rival_scalars = rival_res.scalars().all()
+                rival_raw = [(ra, None) for ra in rival_scalars] if isinstance(rival_scalars, list) else []
+            for r_row in rival_raw:
+                ra, ra_src = (
+                    (r_row[0], r_row[1])
+                    if (isinstance(r_row, tuple) or (hasattr(r_row, "__len__") and len(r_row) == 2))
+                    else (r_row, None)
+                )
                 amt = float(ra.amount_ttc or 0.0)
                 nature = classify_award_nature(ra.title_raw)
+                src_type = _resolve_award_source_type(ra, ra_src)
                 rival_awards.append({
+                    "award_id": str(ra.id),
+                    "tender_id": ra.tender_id,
                     "reference": ra.reference,
                     "title": ra.title_raw,
                     "nature": nature,
+                    "source_type": src_type,
                     "buyer": ra.buyer_name_raw,
                     "winner_name": ra.winner_name,
                     "amount_ttc": amt,
@@ -299,11 +453,16 @@ class CompetitorRadar:
         return {
             "winner_name": winner_name,
             "found": True,
-            "total_recorded_wins": len(awards),
+            "active_year": year,
+            "years_available": years_available,
+            "total_recorded_wins": len(rows),
             "total_awarded_mad": float(total_mad),
-            "avg_amount_mad": float(total_mad / len(awards)) if awards else 0.0,
+            "avg_amount_mad": float(total_mad / len(rows)) if rows else 0.0,
+            "ao_summary": ao_summary,
+            "bdc_summary": bdc_summary,
             "unique_buyers_count": len(buyers_set),
-            "top_client_buyers": list(buyers_set)[:5],
+            "top_client_buyers": [b["buyer_name"] for b in top_client_buyers_detail[:5]],
+            "top_client_buyers_detail": top_client_buyers_detail,
             "nature_breakdown": nature_breakdown,
             "recent_wins": wins,
             "rival_awards_at_buyers": rival_awards,

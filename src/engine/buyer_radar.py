@@ -4,10 +4,80 @@ from typing import List, Dict, Any, Optional
 from sqlalchemy import select, func, desc, extract
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import Award, Buyer, Tender
+from src.engine.competitor_radar import (
+    AO_PLACEHOLDER_WINNER,
+    classify_award_nature,
+    _is_ao_award_expr,
+    _resolve_award_source_type,
+)
 
 logger = logging.getLogger(__name__)
 
 LEGAL_BDC_ANNUAL_CEILING_MAD = 500000.0  # Decree 2-22-431 Article 91
+
+
+def _compute_concentration_metrics(bdcs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Computes supplier concentration (monopoly vs competitive) across a list of BDC dicts.
+    """
+    bdc_count = len(bdcs)
+    total_mad = sum(float(b.get("amount_ttc") or 0.0) for b in bdcs)
+    winner_map: Dict[str, Dict[str, Any]] = {}
+    for b in bdcs:
+        w = (b.get("winner_name") or "").strip()
+        if not w or w in ("—", AO_PLACEHOLDER_WINNER):
+            w = "Non précisé"
+        entry = winner_map.setdefault(w, {"winner_name": w, "wins_count": 0, "total_mad": 0.0})
+        entry["wins_count"] += 1
+        entry["total_mad"] += float(b.get("amount_ttc") or 0.0)
+
+    winners_breakdown = []
+    for entry in winner_map.values():
+        share = (
+            round((entry["total_mad"] / total_mad) * 100.0, 1)
+            if total_mad > 0
+            else round((entry["wins_count"] / bdc_count) * 100.0, 1) if bdc_count else 0.0
+        )
+        winners_breakdown.append({
+            "winner_name": entry["winner_name"],
+            "wins_count": entry["wins_count"],
+            "total_mad": round(entry["total_mad"], 2),
+            "share_pct": share,
+        })
+
+    winners_breakdown.sort(key=lambda x: (-x["total_mad"], -x["wins_count"]))
+    distinct_winners_count = len([w for w in winners_breakdown if w["winner_name"] != "Non précisé"]) or len(winners_breakdown)
+    top_winner_name = winners_breakdown[0]["winner_name"] if winners_breakdown else None
+    top_winner_share_pct = winners_breakdown[0]["share_pct"] if winners_breakdown else 0.0
+    hhi_index = int(round(sum((w["share_pct"] ** 2) for w in winners_breakdown)))
+
+    if bdc_count <= 1:
+        verdict = "single"
+    elif distinct_winners_count == 1 or top_winner_share_pct >= 80.0:
+        verdict = "monopoly"
+    elif distinct_winners_count < bdc_count and top_winner_share_pct >= 50.0:
+        verdict = "concentrated"
+    else:
+        verdict = "competitive"
+
+    return {
+        "distinct_winners_count": distinct_winners_count,
+        "top_winner_name": top_winner_name,
+        "top_winner_share_pct": top_winner_share_pct,
+        "hhi_index": hhi_index,
+        "competition_verdict": verdict,
+        "winners_breakdown": winners_breakdown,
+    }
+
+
+def _line_cap_status(spent: float) -> str:
+    if spent >= LEGAL_BDC_ANNUAL_CEILING_MAD:
+        return "exceeded"
+    if spent >= 400000.0:
+        return "critical"
+    if spent >= 250000.0:
+        return "approaching"
+    return "open"
 
 class BuyerRadar:
     """
@@ -33,6 +103,7 @@ class BuyerRadar:
         target_year = year or datetime.now().year
         has_filters = any([buyer_keyword, title_keyword, winner_keyword, alert_filter != "all"])
 
+        is_ao_expr = _is_ao_award_expr()
         stmt = (
             select(
                 Award.buyer_name_raw,
@@ -40,7 +111,9 @@ class BuyerRadar:
                 func.sum(Award.amount_ttc).label("total_spent_mad"),
                 func.avg(Award.amount_ttc).label("avg_bdc_mad")
             )
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
+            .where(~is_ao_expr)
             .where(extract("year", Award.published_at) == target_year)
         )
 
@@ -118,35 +191,92 @@ class BuyerRadar:
                 }
             ]
 
+        # Fetch individual BDC rows for candidate buyers to compute hottest Ligne Budgétaire & supplier concentration
+        buyer_names = [r.buyer_name_raw for r in rows if r.buyer_name_raw]
+        buyer_awards_map: Dict[str, List[Dict[str, Any]]] = {bn: [] for bn in buyer_names}
+        if buyer_names:
+            detail_stmt = (
+                select(Award)
+                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                .where(Award.buyer_name_raw.in_(buyer_names))
+                .where(Award.status == "Attribué")
+                .where(~is_ao_expr)
+                .where(extract("year", Award.published_at) == target_year)
+            )
+            if title_keyword and title_keyword.strip():
+                detail_stmt = detail_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+            if winner_keyword and winner_keyword.strip():
+                detail_stmt = detail_stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+            detail_res = await self.session.execute(detail_stmt)
+            for a in detail_res.scalars().all():
+                buyer_awards_map.setdefault(a.buyer_name_raw, []).append({
+                    "title": a.title_raw,
+                    "winner_name": a.winner_name,
+                    "amount_ttc": float(a.amount_ttc or 0.0),
+                })
+
         results = []
         is_scoped = bool(title_keyword and title_keyword.strip())
         for r in rows:
             spent = float(r.total_spent_mad or 0.0)
-            raw_pct = (spent / LEGAL_BDC_ANNUAL_CEILING_MAD) * 100.0
+            b_items = buyer_awards_map.get(r.buyer_name_raw, [])
+
+            # Group by ligne budgétaire (prestation nature)
+            lines_map: Dict[str, List[Dict[str, Any]]] = {}
+            for item in b_items:
+                lbl = classify_award_nature(item["title"])
+                lines_map.setdefault(lbl, []).append(item)
+
+            top_ligne = None
+            if lines_map:
+                line_summaries = []
+                for lbl, l_items in lines_map.items():
+                    l_spent = sum(x["amount_ttc"] for x in l_items)
+                    l_pct = round((l_spent / LEGAL_BDC_ANNUAL_CEILING_MAD) * 100.0, 1)
+                    l_conc = _compute_concentration_metrics(l_items)
+                    line_summaries.append({
+                        "ligne_label": lbl,
+                        "bdc_count": len(l_items),
+                        "total_spent_mad": round(l_spent, 2),
+                        "remaining_mad": round(max(0.0, LEGAL_BDC_ANNUAL_CEILING_MAD - l_spent), 2),
+                        "exhaustion_pct": l_pct,
+                        "cap_status": _line_cap_status(l_spent),
+                        **l_conc,
+                    })
+                line_summaries.sort(key=lambda x: (-x["exhaustion_pct"], -x["total_spent_mad"]))
+                top_ligne = line_summaries[0]
+
+            overall_conc = _compute_concentration_metrics(b_items) if b_items else {
+                "distinct_winners_count": 0,
+                "top_winner_name": None,
+                "top_winner_share_pct": 0.0,
+                "hhi_index": 0,
+                "competition_verdict": "single",
+            }
+
+            # Use hottest ligne budgétaire for Art. 91 alert when unscoped, or total spent when scoped
+            ref_spent = spent if is_scoped else (top_ligne["total_spent_mad"] if top_ligne else spent)
+            raw_pct = (ref_spent / LEGAL_BDC_ANNUAL_CEILING_MAD) * 100.0
             exhaustion_pct = min(100.0, raw_pct)
             cap_ratio = round(spent / LEGAL_BDC_ANNUAL_CEILING_MAD, 1)
 
-            # Classify Art. 91 status without falsely flagging multi-line institutions as 100% red errors.
-            # Decree 2-22-431 Art. 91 applies per nature of prestation/budget line, not institution-wide.
-            if not is_scoped and spent > LEGAL_BDC_ANNUAL_CEILING_MAD:
+            if ref_spent >= 400000.0:
+                cap_status = "ao_signal"
+                upcoming_ao_signal = True
+                ligne_hint = f" sur « {top_ligne['ligne_label']} »" if (not is_scoped and top_ligne) else ""
+                signal_rationale = (
+                    f"{raw_pct:.0f}% du seuil 500k DH atteint{ligne_hint}. Appel d'Offres (AO) probable."
+                )
+            elif ref_spent >= 250000.0:
+                cap_status = "approaching"
+                upcoming_ao_signal = False
+                signal_rationale = f"Consommation modérée ({raw_pct:.0f}%). Marge BDC restante."
+            elif not is_scoped and spent > LEGAL_BDC_ANNUAL_CEILING_MAD:
                 cap_status = "multi_line"
                 upcoming_ao_signal = False
                 signal_rationale = (
-                    f"Volume global multi-prestations ({cap_ratio}× 500k DH). "
-                    "Filtrez par Objet/Créneau pour estimer le plafond Art. 91 sur votre prestation."
+                    f"Volume global multi-prestations ({cap_ratio}× 500k DH répartis sur {len(lines_map)} lignes)."
                 )
-            elif spent >= 400000.0:
-                cap_status = "ao_signal"
-                upcoming_ao_signal = True
-                signal_rationale = (
-                    f"{exhaustion_pct:.0f}% du seuil 500k DH atteint"
-                    + (" sur ce créneau." if is_scoped else ".")
-                    + " Appel d'Offres (AO) probable."
-                )
-            elif spent >= 250000.0:
-                cap_status = "approaching"
-                upcoming_ao_signal = False
-                signal_rationale = f"Consommation modérée ({exhaustion_pct:.0f}%). Marge BDC restante."
             else:
                 cap_status = "available"
                 upcoming_ao_signal = False
@@ -156,7 +286,7 @@ class BuyerRadar:
                 continue
             if alert_filter == "warning" and cap_status != "approaching":
                 continue
-            if alert_filter == "available" and spent >= 300000.0:
+            if alert_filter == "available" and ref_spent >= 300000.0:
                 continue
 
             results.append({
@@ -170,12 +300,134 @@ class BuyerRadar:
                 "cap_status": cap_status,
                 "is_scoped_by_keyword": is_scoped,
                 "upcoming_ao_signal": upcoming_ao_signal,
-                "signal_rationale": signal_rationale
+                "signal_rationale": signal_rationale,
+                "lignes_count": len(lines_map),
+                "top_ligne": top_ligne,
+                "distinct_winners_count": overall_conc["distinct_winners_count"],
+                "competition_verdict": overall_conc["competition_verdict"],
+                "top_winner_name": overall_conc["top_winner_name"],
+                "top_winner_share_pct": overall_conc["top_winner_share_pct"],
             })
             if len(results) >= limit:
                 break
 
         return results
+
+    async def get_buyer_dossier(
+        self,
+        buyer_name: str,
+        year: Optional[int] = None,
+        title_keyword: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Builds a full Article 91 intelligence dossier for a public buyer:
+        groups awarded BDCs by ligne budgétaire ranked by proximity to the 500k MAD ceiling,
+        computes supplier concentration (monopoly vs distinct winners) per line,
+        and lists every awarded BDC with exact price & winner (plus AO awards).
+        """
+        clean_buyer = buyer_name.strip()
+        target_year = datetime.now().year if year is None else (year if year > 0 else None)
+
+        years_stmt = (
+            select(extract("year", Award.published_at).label("yr"))
+            .where(Award.buyer_name_raw.ilike(clean_buyer))
+            .where(Award.status == "Attribué")
+            .where(Award.published_at.isnot(None))
+            .distinct()
+        )
+        years_res = await self.session.execute(years_stmt)
+        years_available = sorted(
+            {int(r.yr) for r in years_res.all() if r.yr is not None},
+            reverse=True,
+        )
+
+        stmt = (
+            select(Award, Tender.source_type)
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(Award.buyer_name_raw.ilike(clean_buyer))
+            .where(Award.status == "Attribué")
+        )
+        if target_year:
+            stmt = stmt.where(extract("year", Award.published_at) == target_year)
+        if title_keyword and title_keyword.strip():
+            stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+
+        stmt = stmt.order_by(desc(Award.published_at)).limit(400)
+        res = await self.session.execute(stmt)
+        rows = res.all()
+
+        if not rows:
+            return {
+                "buyer_name": buyer_name,
+                "found": False,
+                "active_year": target_year,
+                "years_available": years_available,
+                "lignes_budgetaires": [],
+                "ao_awards": [],
+            }
+
+        bdc_by_line: Dict[str, List[Dict[str, Any]]] = {}
+        all_bdcs: List[Dict[str, Any]] = []
+        ao_awards: List[Dict[str, Any]] = []
+
+        for a, t_src in rows:
+            src_type = _resolve_award_source_type(a, t_src)
+            amt = float(a.amount_ttc or 0.0)
+            ligne = classify_award_nature(a.title_raw)
+            item = {
+                "award_id": str(a.id),
+                "tender_id": a.tender_id,
+                "reference": a.reference,
+                "title": a.title_raw,
+                "ligne_label": ligne,
+                "source_type": src_type,
+                "winner_name": a.winner_name,
+                "amount_ttc": amt,
+                "devis_count": a.devis_received_count,
+                "awarded_at": a.published_at.strftime("%d/%m/%Y") if a.published_at else "",
+            }
+            if src_type == "ao":
+                ao_awards.append(item)
+            else:
+                all_bdcs.append(item)
+                bdc_by_line.setdefault(ligne, []).append(item)
+
+        lignes_budgetaires: List[Dict[str, Any]] = []
+        for ligne_label, items in bdc_by_line.items():
+            spent = sum(x["amount_ttc"] for x in items)
+            exhaustion_pct = round((spent / LEGAL_BDC_ANNUAL_CEILING_MAD) * 100.0, 1)
+            remaining = round(max(0.0, LEGAL_BDC_ANNUAL_CEILING_MAD - spent), 2)
+            conc = _compute_concentration_metrics(items)
+            sorted_bdcs = sorted(items, key=lambda x: (-x["amount_ttc"], x["awarded_at"]))
+            lignes_budgetaires.append({
+                "ligne_label": ligne_label,
+                "bdc_count": len(items),
+                "total_spent_mad": round(spent, 2),
+                "cap_mad": LEGAL_BDC_ANNUAL_CEILING_MAD,
+                "remaining_mad": remaining,
+                "exhaustion_pct": exhaustion_pct,
+                "cap_status": _line_cap_status(spent),
+                **conc,
+                "bdcs": sorted_bdcs,
+            })
+
+        lignes_budgetaires.sort(key=lambda x: (-x["exhaustion_pct"], -x["total_spent_mad"]))
+        overall_conc = _compute_concentration_metrics(all_bdcs)
+
+        return {
+            "buyer_name": buyer_name,
+            "found": True,
+            "active_year": target_year,
+            "years_available": years_available,
+            "total_bdc_count": len(all_bdcs),
+            "total_bdc_mad": round(sum(x["amount_ttc"] for x in all_bdcs), 2),
+            "total_ao_count": len(ao_awards),
+            "total_ao_mad": round(sum(x["amount_ttc"] for x in ao_awards), 2),
+            "lignes_count": len(lignes_budgetaires),
+            "overall_concentration": overall_conc,
+            "lignes_budgetaires": lignes_budgetaires,
+            "ao_awards": ao_awards,
+        }
 
     async def get_seasonality_radar(self) -> Dict[str, Any]:
         """

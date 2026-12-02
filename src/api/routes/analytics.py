@@ -113,6 +113,7 @@ async def get_top_competitors(
     months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
     sort_by: str = Query("amount", description="Sort by: amount, wins, avg_amount, competition"),
     nature: Optional[str] = Query(None, description="Filter by procurement nature/section tag"),
+    source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
     session: AsyncSession = Depends(get_db_session)
 ) -> List[Dict[str, Any]]:
     """
@@ -130,6 +131,7 @@ async def get_top_competitors(
         months=months,
         sort_by=sort_by,
         nature=nature,
+        source_type=source_type,
     )
 
 @router.get("/supplier-awards")
@@ -162,6 +164,7 @@ async def get_competitor_profile(
     months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
     buyer: Optional[str] = Query(None, description="Filter by public buyer or city"),
+    source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
     session: AsyncSession = Depends(get_db_session)
 ) -> Dict[str, Any]:
     """
@@ -174,6 +177,7 @@ async def get_competitor_profile(
         months=months,
         title_keyword=keyword,
         buyer_keyword=buyer,
+        source_type=source_type,
     )
     if not result.get("found"):
         raise HTTPException(status_code=404, detail=f"No award records found for '{winner_name}'")
@@ -217,6 +221,28 @@ async def get_buyer_spending_velocity(
         alert_filter=alert,
         limit=limit,
     )
+
+@router.get("/buyers/{buyer_name:path}")
+async def get_buyer_dossier(
+    buyer_name: str,
+    year: Optional[int] = Query(None, description="Fiscal year (0 = all years, omit = current year)"),
+    keyword: Optional[str] = Query(None, description="Filter by title keyword"),
+    session: AsyncSession = Depends(get_db_session)
+) -> Dict[str, Any]:
+    """
+    Retrieves full Article 91 intelligence dossier for a public buyer:
+    lignes budgétaires ranked by proximity to 500k MAD, supplier concentration,
+    and every awarded BDC with exact price and winner.
+    """
+    radar = BuyerRadar(session)
+    result = await radar.get_buyer_dossier(
+        buyer_name=buyer_name,
+        year=year,
+        title_keyword=keyword,
+    )
+    if not result.get("found"):
+        raise HTTPException(status_code=404, detail=f"No award records found for buyer '{buyer_name}'")
+    return result
 
 @router.get("/seasonality")
 async def get_seasonality_radar(

@@ -29,6 +29,13 @@ function radarPage() {
         ],
         selectedCompetitor: null,
         dossierOpen: false,
+        competitorYear: new Date().getFullYear(),
+        competitorSourceFilter: 'all',
+        selectedBuyer: null,
+        buyerDossierOpen: false,
+        buyerDossierLoading: false,
+        buyerDossierYear: new Date().getFullYear(),
+        buyerExpandedLine: 0,
 
         async init() {
             const ok = await Alpine.store('app').initAuth({ requireAuth: true });
@@ -107,15 +114,44 @@ function radarPage() {
             this.fetchMarketRadar();
         },
 
-        async openCompetitorDossier(winnerName) {
+        async openCompetitorDossier(winnerName, yearOverride = undefined) {
+            if (!winnerName) return;
+            this.dossierOpen = true;
+            this.competitorSourceFilter = 'all';
+            if (yearOverride !== undefined) this.competitorYear = yearOverride;
+            const qs = this.competitorYear ? `?year=${encodeURIComponent(this.competitorYear)}` : '';
             try {
-                const res = await window.BergagAPI.get(`/api/analytics/competitors/${encodeURIComponent(winnerName)}`);
+                const res = await window.BergagAPI.get(`/api/analytics/competitors/${encodeURIComponent(winnerName)}${qs}`);
                 if (res.ok) {
                     this.selectedCompetitor = await res.json();
-                    this.dossierOpen = true;
+                } else {
+                    this.selectedCompetitor = { winner_name: winnerName, found: false, recent_wins: [], years_available: [] };
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur ouverture dossier concurrent.', 'error');
+            }
+        },
+
+        async openBuyerDossier(buyerName, yearOverride = undefined) {
+            if (!buyerName) return;
+            this.buyerDossierOpen = true;
+            this.buyerDossierLoading = true;
+            this.buyerExpandedLine = 0;
+            if (yearOverride !== undefined) this.buyerDossierYear = yearOverride;
+            const qs = (this.buyerDossierYear !== null && this.buyerDossierYear !== undefined)
+                ? `?year=${encodeURIComponent(this.buyerDossierYear)}`
+                : '';
+            try {
+                const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(buyerName)}${qs}`);
+                if (res.ok) {
+                    this.selectedBuyer = await res.json();
+                } else {
+                    this.selectedBuyer = { buyer_name: buyerName, found: false, lignes_budgetaires: [], ao_awards: [] };
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur ouverture dossier acheteur.', 'error');
+            } finally {
+                this.buyerDossierLoading = false;
             }
         },
     };

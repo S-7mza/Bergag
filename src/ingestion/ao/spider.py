@@ -401,6 +401,42 @@ class AoIngestionSpider:
         if not refs and ("attestation" in low or "référence" in low):
             refs.append("Attestations de référence similaires exigées")
         data["references_requises"] = refs
+
+        # Award attribution fields (for AvisAttribution detail pages)
+        winner_el = soup.select_one(
+            "#ctl0_CONTENU_PAGE_panelAttributaire, "
+            "[id*='Attributaire'], [id*='Titulaire'], "
+            ".attributaire-name"
+        )
+        winner_name = ""
+        if winner_el:
+            raw_w = clean_text(winner_el.get_text(" ", strip=True))
+            raw_w = re.sub(r"^(?:attributaire|titulaire|entreprise\s+retenue)\s*[:\-]\s*", "", raw_w, flags=re.IGNORECASE).strip()
+            if raw_w and raw_w not in ("-", "—", "N/A"):
+                winner_name = raw_w[:255]
+        if not winner_name:
+            m_win = re.search(
+                r"(?:attributaire|titulaire\s+du\s+march[ée]|entreprise\s+retenue)\s*[:\-]\s*([^\n\r;|]{3,140})",
+                full_text,
+                re.IGNORECASE,
+            )
+            if m_win:
+                cand = clean_text(m_win.group(1))
+                if cand and cand not in ("-", "—", "N/A"):
+                    winner_name = cand[:255]
+        if winner_name:
+            data["winner_name"] = winner_name
+
+        m_award_amt = re.search(
+            r"(?:montant\s+(?:d['’]attribution|du\s+march[ée]|retenu|ttc)(?:\s+(?:ttc|ht))?)\s*[:\-]?\s*([\d\s.,]+)\s*(?:dh|mad)?",
+            full_text,
+            re.IGNORECASE,
+        )
+        if m_award_amt:
+            parsed_amt = _parse_mad_amount(m_award_amt.group(1))
+            if parsed_amt and parsed_amt > 0:
+                data["awarded_amount_mad"] = parsed_amt
+
         return data
 
     def _extract_prado_form(self, html: str) -> Dict[str, str]:
@@ -583,4 +619,42 @@ class AoIngestionSpider:
             if year_str in ref or (dl and dl.year >= year):
                 c["status"] = "awarded"
                 filtered.append(c)
-        return filtered
+
+        if not filtered:
+            return []
+
+        sem = asyncio.Semaphore(2)
+        enriched_count = 0
+        total_cards = len(filtered)
+
+        async def _enrich_award(card: Dict[str, Any]) -> Dict[str, Any]:
+            nonlocal enriched_count
+            if card.get("winner_name") and card.get("awarded_amount_mad"):
+                return card
+            async with sem:
+                try:
+                    detail_html = await self.client.get(card["portal_detail_url"])
+                    res = self.parse_ao_detail(
+                        detail_html,
+                        ref_consultation=card["ref_consultation"],
+                        org_acronyme=card.get("org_acronyme", ""),
+                        base_card=card,
+                    )
+                except Exception as e:
+                    logger.debug(f"AO award detail fetch failed for #{card.get('ref_consultation')}: {e}")
+                    res = card
+                enriched_count += 1
+                if progress_cb:
+                    try:
+                        progress_cb({
+                            "stage": "enrich_ao_awards",
+                            "processed": enriched_count,
+                            "total": total_cards,
+                            "current_item": f"{res.get('reference', '')} — {str(res.get('title', ''))[:70]}",
+                        })
+                    except Exception:
+                        pass
+                return res
+
+        enriched = list(await asyncio.gather(*[_enrich_award(c) for c in filtered]))
+        return enriched

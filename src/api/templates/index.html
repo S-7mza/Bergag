@@ -3731,8 +3731,8 @@
                                             <span class="font-semibold text-slate-200" x-text="Math.round(c.avg_contract_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
                                         </div>
                                         <div class="bg-slate-900/80 rounded-xl px-2.5 py-1.5 border border-slate-800/60 flex items-center justify-between">
-                                            <span class="text-[9px] uppercase text-slate-500 font-sans">Victoires</span>
-                                            <span class="font-bold text-indigo-300" x-text="c.total_wins"></span>
+                                            <span class="text-[9px] uppercase text-slate-500 font-sans">AO / BDC</span>
+                                            <span class="font-bold text-indigo-300" x-text="(c.ao_wins || 0) + ' AO · ' + (c.bdc_wins ?? c.total_wins ?? 0) + ' BDC'"></span>
                                         </div>
                                         <div class="bg-slate-900/80 rounded-xl px-2.5 py-1.5 border border-slate-800/60 flex items-center justify-between">
                                             <span class="text-[9px] uppercase text-slate-500 font-sans">Devis reçus</span>
@@ -3763,6 +3763,10 @@
                                             class="hover:bg-slate-800/45 transition-colors cursor-pointer group">
                                             <td class="py-2.5 px-3">
                                                 <div class="font-semibold text-slate-100 group-hover:text-emerald-300 truncate max-w-[190px] transition-colors" :title="c.winner_name" x-text="c.winner_name"></div>
+                                                <div class="text-[10px] font-mono text-slate-400 mt-0.5 flex items-center gap-1.5">
+                                                    <span x-show="(c.ao_wins || 0) > 0" class="px-1 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30" x-text="c.ao_wins + ' AO'"></span>
+                                                    <span class="px-1 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/25" x-text="(c.bdc_wins ?? c.total_wins ?? 0) + ' BDC'"></span>
+                                                </div>
                                             </td>
                                             <td class="py-2.5 px-2 text-center font-semibold text-indigo-300 font-mono tabular-nums" x-text="c.total_wins"></td>
                                             <td class="py-2.5 px-2 text-right font-mono tabular-nums text-slate-300" x-text="Math.round(c.avg_contract_mad || 0).toLocaleString('fr-FR') + ' DH'"></td>
@@ -3876,45 +3880,44 @@
 
                         <div x-show="marketRadar.buyers.length > 0" class="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
                             <template x-for="b in marketRadar.buyers" :key="b.buyer_name">
-                                <div @click="radarFilters.buyer = b.buyer_name; fetchMarketRadar()"
-                                     :title="b.signal_rationale || 'Cliquer pour filtrer les concurrents sur cet acheteur'"
-                                     class="bg-slate-950/80 hover:bg-slate-950 p-3.5 rounded-xl border border-slate-800 hover:border-indigo-500/40 space-y-2 transition-colors cursor-pointer">
+                                <div @click="openBuyerDossier(b.buyer_name)"
+                                     :title="b.signal_rationale || 'Cliquer pour voir les lignes budgétaires Art. 91 et BDC attribués'"
+                                     class="bg-slate-950/80 hover:bg-slate-950 p-3.5 rounded-xl border border-slate-800 hover:border-indigo-500/40 space-y-2 transition-colors cursor-pointer group">
                                     <div class="flex items-center justify-between gap-2">
-                                        <span class="font-semibold text-xs text-slate-100 truncate" :title="b.buyer_name" x-text="b.buyer_name"></span>
-
-                                        <!-- Multi-line high-volume buyer (calm slate/indigo badge, not red error) -->
-                                        <span x-show="b.cap_status === 'multi_line'"
-                                              class="text-[10px] font-mono tabular-nums font-medium px-2 py-0.5 rounded shrink-0 bg-indigo-500/12 text-indigo-300 border border-indigo-500/25"
-                                              x-text="'Multi-lignes · ' + b.bdc_count + ' BDC'"></span>
-
-                                        <!-- Scoped / near-cap buyer -->
-                                        <span x-show="b.cap_status !== 'multi_line'"
-                                              class="text-[10px] font-mono tabular-nums font-semibold px-2 py-0.5 rounded shrink-0"
-                                              :class="b.cap_status === 'ao_signal' ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' : (b.cap_status === 'approaching' ? 'bg-sky-500/12 text-sky-300 border border-sky-500/25' : 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/25')"
-                                              x-text="b.total_spent_mad > 500000 ? (b.cap_ratio + '× seuil 500k') : (b.budget_exhaustion_pct + '% du seuil')"></span>
+                                        <span class="font-semibold text-xs text-slate-100 group-hover:text-indigo-300 truncate transition-colors" :title="b.buyer_name" x-text="b.buyer_name"></span>
+                                        <span class="text-[10px] font-mono tabular-nums font-semibold px-2 py-0.5 rounded shrink-0"
+                                              :class="b.cap_status === 'ao_signal' ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' : (b.cap_status === 'approaching' ? 'bg-sky-500/12 text-sky-300 border border-sky-500/25' : (b.cap_status === 'multi_line' ? 'bg-indigo-500/12 text-indigo-300 border border-indigo-500/25' : 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/25'))"
+                                              x-text="b.top_ligne ? (b.top_ligne.exhaustion_pct + '% · ' + (b.lignes_count || 1) + ' lignes') : (b.budget_exhaustion_pct + '% du seuil')"></span>
                                     </div>
 
-                                    <!-- Progress bar ONLY when comparable to 500k cap (scoped or <= 500k) -->
-                                    <div x-show="b.cap_status !== 'multi_line'" class="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
-                                        <div class="h-full rounded-full transition-all duration-500"
-                                             :style="'width: ' + Math.min(100, b.budget_exhaustion_pct) + '%'"
-                                             :class="b.cap_status === 'ao_signal' ? 'bg-amber-400' : (b.cap_status === 'approaching' ? 'bg-sky-400' : 'bg-emerald-400')"></div>
+                                    <!-- Hottest Ligne Budgétaire Bar -->
+                                    <div x-show="b.top_ligne" class="space-y-1">
+                                        <div class="flex items-center justify-between text-[10px] text-slate-400">
+                                            <span class="truncate font-medium text-slate-300" x-text="'🔥 Ligne max : ' + b.top_ligne.ligne_label"></span>
+                                            <span class="font-mono shrink-0" x-text="Math.round(b.top_ligne.total_spent_mad || 0).toLocaleString('fr-FR') + ' / 500k DH'"></span>
+                                        </div>
+                                        <div class="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
+                                            <div class="h-full rounded-full transition-all duration-500"
+                                                 :style="'width: ' + Math.min(100, b.top_ligne?.exhaustion_pct || 0) + '%'"
+                                                 :class="(b.top_ligne?.exhaustion_pct || 0) >= 80 ? 'bg-amber-400' : ((b.top_ligne?.exhaustion_pct || 0) >= 50 ? 'bg-sky-400' : 'bg-emerald-400')"></div>
+                                        </div>
                                     </div>
 
-                                    <div class="flex justify-between items-center text-[11px] text-slate-400 font-mono tabular-nums">
+                                    <div class="flex justify-between items-center text-[10px] text-slate-400 font-mono tabular-nums">
                                         <span>
-                                            <span class="text-slate-200 font-semibold" x-text="Math.round(b.total_spent_mad).toLocaleString('fr-FR') + ' DH'"></span>
-                                            <span x-show="b.cap_status !== 'multi_line'" class="text-slate-500" x-text="' (' + b.bdc_count + ' BDC)'"></span>
+                                            <span class="text-slate-200 font-semibold" x-text="b.bdc_count + ' BDC'"></span>
+                                            <span class="text-slate-500" x-text="' · ' + Math.round(b.total_spent_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
                                         </span>
-                                        <span x-show="b.cap_status === 'multi_line'" class="text-slate-400" x-text="'Ticket moy. ' + Math.round(b.avg_bdc_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
-                                        <span x-show="b.cap_status === 'ao_signal'" class="text-amber-300 font-sans font-semibold">Seuil AO approché</span>
-                                        <span x-show="b.cap_status !== 'multi_line' && b.cap_status !== 'ao_signal'" class="text-emerald-400/90" x-text="'Reste ' + Math.max(0, Math.round(500000 - b.total_spent_mad)).toLocaleString('fr-FR') + ' DH'"></span>
+                                        <span class="px-1.5 py-0.5 rounded border font-sans font-semibold"
+                                              :class="b.competition_verdict === 'monopoly' ? 'bg-rose-500/10 text-rose-300 border-rose-500/25' : (b.competition_verdict === 'concentrated' ? 'bg-amber-500/10 text-amber-300 border-amber-500/25' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25')"
+                                              x-text="b.competition_verdict === 'monopoly' ? ('🔒 Captif (1 sté)') : ((b.distinct_winners_count || 0) + ' sté(s) · Détail →')"></span>
                                     </div>
                                 </div>
                             </template>
                         </div>
                     </div>
                 </div>
+
 
                 <!-- Seasonality Insight Card -->
                 <div x-show="marketRadar.seasonality" class="bg-slate-900/95 rounded-2xl border border-slate-800/90 p-5 shadow-lg flex items-center gap-4">
@@ -3934,11 +3937,26 @@
                     <div @click.outside="competitorDossierOpen = false"
                          class="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden">
                         <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-950/70">
-                            <div class="min-w-0">
-                                <span class="text-[10px] font-semibold uppercase tracking-wider text-indigo-400 block">Dossier Concurrent</span>
+                            <div class="min-w-0 flex-1">
+                                <span class="text-[10px] font-semibold uppercase tracking-wider text-indigo-400 block">Dossier Concurrent 360° (AO &amp; BDC)</span>
                                 <h3 class="text-sm font-bold text-white truncate" x-text="competitorDossier?.winner_name || 'Chargement...'"></h3>
                             </div>
-                            <button @click="competitorDossierOpen = false" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs">✕</button>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <template x-for="yr in (competitorDossier?.years_available || [new Date().getFullYear()])" :key="yr">
+                                    <button type="button"
+                                            @click="openCompetitorDossier(competitorDossier?.winner_name, yr)"
+                                            :class="competitorDossierYear === yr ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
+                                            class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold transition-colors"
+                                            x-text="yr"></button>
+                                </template>
+                                <button type="button"
+                                        @click="openCompetitorDossier(competitorDossier?.winner_name, null)"
+                                        :class="!competitorDossierYear ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
+                                        class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold transition-colors">
+                                    Tout
+                                </button>
+                                <button @click="competitorDossierOpen = false" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs ml-1">✕</button>
+                            </div>
                         </div>
 
                         <div class="p-5 overflow-y-auto space-y-4">
@@ -3946,69 +3964,102 @@
                                 Chargement de l'historique d'attribution...
                             </div>
 
-                            <div x-show="!competitorDossierLoading && competitorDossier && !competitorDossier.found" class="py-6 text-center text-xs text-slate-400">
-                                Aucun historique détaillé enregistré en base pour ce prestataire.
+                            <div x-show="!competitorDossierLoading && competitorDossier && !competitorDossier.found" class="py-6 text-center text-xs text-slate-400 space-y-2">
+                                <p>Aucun marché attribué enregistré pour cette année.</p>
+                                <button x-show="competitorDossierYear" type="button"
+                                        @click="openCompetitorDossier(competitorDossier?.winner_name, null)"
+                                        class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">
+                                    Voir tout l'historique
+                                </button>
                             </div>
 
                             <template x-if="!competitorDossierLoading && competitorDossier && competitorDossier.found">
                                 <div class="space-y-4">
-                                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono">
-                                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
-                                            <span class="text-[10px] text-slate-500 block uppercase">Marchés gagnés</span>
-                                            <span class="text-base font-bold text-indigo-300 tabular-nums" x-text="competitorDossier.total_recorded_wins"></span>
+                                    <!-- AO vs BDC Split Scorecards -->
+                                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <div class="bg-cyan-950/20 border border-cyan-500/30 rounded-xl p-3 space-y-1">
+                                            <div class="flex items-center justify-between">
+                                                <span class="text-[10px] font-mono font-bold uppercase text-cyan-300">🏛️ Appels d'Offres (AO)</span>
+                                                <span class="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-200 font-mono font-bold text-[11px]"
+                                                      x-text="(competitorDossier.ao_summary?.count || 0) + ' AO'"></span>
+                                            </div>
+                                            <div class="text-base font-mono font-black text-white tabular-nums"
+                                                 x-text="Math.round(competitorDossier.ao_summary?.total_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
+                                            <div class="text-[10px] font-mono text-slate-400"
+                                                 x-text="'Ticket moy. ' + Math.round(competitorDossier.ao_summary?.avg_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
                                         </div>
-                                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
-                                            <span class="text-[10px] text-slate-500 block uppercase">Total adjugé</span>
-                                            <span class="text-base font-bold text-emerald-400 tabular-nums" x-text="Math.round(competitorDossier.total_awarded_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
-                                        </div>
-                                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
-                                            <span class="text-[10px] text-slate-500 block uppercase">Ticket moyen</span>
-                                            <span class="text-base font-bold text-slate-100 tabular-nums" x-text="Math.round(competitorDossier.avg_amount_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
-                                        </div>
-                                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
-                                            <span class="text-[10px] text-slate-500 block uppercase">Acheteurs clients</span>
-                                            <span class="text-base font-bold text-sky-300 tabular-nums" x-text="competitorDossier.unique_buyers_count"></span>
+                                        <div class="bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-3 space-y-1">
+                                            <div class="flex items-center justify-between">
+                                                <span class="text-[10px] font-mono font-bold uppercase text-emerald-300">📄 Bons de Commande (BDC)</span>
+                                                <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-200 font-mono font-bold text-[11px]"
+                                                      x-text="(competitorDossier.bdc_summary?.count || 0) + ' BDC'"></span>
+                                            </div>
+                                            <div class="text-base font-mono font-black text-white tabular-nums"
+                                                 x-text="Math.round(competitorDossier.bdc_summary?.total_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
+                                            <div class="text-[10px] font-mono text-slate-400"
+                                                 x-text="'Ticket moy. ' + Math.round(competitorDossier.bdc_summary?.avg_mad || 0).toLocaleString('fr-FR') + ' DH' + (competitorDossier.bdc_summary?.avg_devis ? (' · ' + competitorDossier.bdc_summary.avg_devis + ' devis moy.') : '')"></div>
                                         </div>
                                     </div>
 
                                     <div x-show="competitorDossier.top_client_buyers?.length" class="space-y-1.5">
-                                        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">Acheteurs récurrents</span>
+                                        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">Acheteurs clients (cliquer pour voir leurs lignes Art. 91)</span>
                                         <div class="flex flex-wrap gap-1.5">
-                                            <template x-for="cb in competitorDossier.top_client_buyers" :key="cb">
+                                            <template x-for="cb in (competitorDossier.top_client_buyers_detail || [])" :key="cb.buyer_name">
                                                 <button type="button"
-                                                        @click="radarFilters.buyer = cb; competitorDossierOpen = false; fetchMarketRadar()"
-                                                        class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-indigo-500/15 text-slate-300 hover:text-indigo-200 border border-slate-800 hover:border-indigo-500/30 text-[11px] transition-colors">
-                                                    <span x-text="cb"></span>
+                                                        @click="competitorDossierOpen = false; openBuyerDossier(cb.buyer_name)"
+                                                        class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-indigo-500/15 text-slate-300 hover:text-indigo-200 border border-slate-800 hover:border-indigo-500/30 text-[11px] transition-colors flex items-center gap-1.5">
+                                                    <span x-text="cb.buyer_name"></span>
+                                                    <span class="font-mono text-[10px] text-indigo-300" x-text="'(' + cb.wins_count + '×)'"></span>
                                                 </button>
                                             </template>
                                         </div>
                                     </div>
 
                                     <!-- Dossier Tabs: Won Bids vs Rival Awards at Same Buyers -->
-                                    <div class="flex items-center gap-2 border-b border-slate-800 pb-2">
-                                        <button type="button"
-                                                @click="competitorDossierTab = 'wins'"
-                                                :class="competitorDossierTab === 'wins' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'"
-                                                class="px-3 py-1.5 rounded-lg border text-xs transition-colors">
-                                            Ses marchés remportés (<span x-text="competitorDossier.recent_wins?.length || 0"></span>)
-                                        </button>
-                                        <button type="button"
-                                                @click="competitorDossierTab = 'rivals'"
-                                                :class="competitorDossierTab === 'rivals' ? 'bg-amber-500/15 text-amber-300 border-amber-500/35 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'"
-                                                class="px-3 py-1.5 rounded-lg border text-xs transition-colors">
-                                            Concurrents chez ses acheteurs (<span x-text="competitorDossier.rival_awards_at_buyers?.length || 0"></span>)
-                                        </button>
+                                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                                        <div class="flex items-center gap-2">
+                                            <button type="button"
+                                                    @click="competitorDossierTab = 'wins'"
+                                                    :class="competitorDossierTab === 'wins' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'"
+                                                    class="px-3 py-1.5 rounded-lg border text-xs transition-colors">
+                                                Ses marchés (<span x-text="competitorDossier.recent_wins?.length || 0"></span>)
+                                            </button>
+                                            <button type="button"
+                                                    @click="competitorDossierTab = 'rivals'"
+                                                    :class="competitorDossierTab === 'rivals' ? 'bg-amber-500/15 text-amber-300 border-amber-500/35 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'"
+                                                    class="px-3 py-1.5 rounded-lg border text-xs transition-colors">
+                                                Concurrents chez ses acheteurs (<span x-text="competitorDossier.rival_awards_at_buyers?.length || 0"></span>)
+                                            </button>
+                                        </div>
+
+                                        <!-- AO vs BDC Filter Pills inside Tab 1 -->
+                                        <div x-show="competitorDossierTab === 'wins'" class="flex items-center gap-1 text-[10px] font-mono">
+                                            <button type="button" @click="competitorDossierSourceFilter = 'all'"
+                                                    :class="competitorDossierSourceFilter === 'all' ? 'bg-slate-700 text-white' : 'bg-slate-950 text-slate-400'"
+                                                    class="px-2 py-1 rounded border border-slate-800">Tous</button>
+                                            <button type="button" @click="competitorDossierSourceFilter = 'ao'"
+                                                    :class="competitorDossierSourceFilter === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' : 'bg-slate-950 text-slate-400 border-slate-800'"
+                                                    class="px-2 py-1 rounded border">AO (<span x-text="competitorDossier.ao_summary?.count || 0"></span>)</button>
+                                            <button type="button" @click="competitorDossierSourceFilter = 'bdc'"
+                                                    :class="competitorDossierSourceFilter === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-950 text-slate-400 border-slate-800'"
+                                                    class="px-2 py-1 rounded border">BDC (<span x-text="competitorDossier.bdc_summary?.count || 0"></span>)</button>
+                                        </div>
                                     </div>
 
                                     <!-- Tab 1: Won Contracts -->
                                     <div x-show="competitorDossierTab === 'wins'" class="space-y-1.5">
                                         <div class="divide-y divide-slate-800/70 bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
-                                            <template x-for="(w, idx) in (competitorDossier.recent_wins || [])" :key="w.reference + '-' + w.awarded_at + '-' + idx">
+                                            <template x-for="(w, idx) in (competitorDossier.recent_wins || []).filter(x => competitorDossierSourceFilter === 'all' || x.source_type === competitorDossierSourceFilter)" :key="w.reference + '-' + w.awarded_at + '-' + idx">
                                                 <div @click="openAwardDetail(w)"
                                                      title="Cliquer pour ouvrir le détail de cet avis"
                                                      class="px-3 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-800/55 transition-colors cursor-pointer group">
                                                     <div class="min-w-0">
-                                                        <div class="font-medium text-slate-100 group-hover:text-emerald-300 truncate transition-colors" :title="w.title" x-text="w.title"></div>
+                                                        <div class="flex items-center gap-1.5">
+                                                            <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border shrink-0"
+                                                                  :class="w.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'"
+                                                                  x-text="(w.source_type || 'bdc').toUpperCase()"></span>
+                                                            <span class="font-medium text-slate-100 group-hover:text-emerald-300 truncate transition-colors" :title="w.title" x-text="w.title"></span>
+                                                        </div>
                                                         <div class="text-[11px] text-slate-400 truncate mt-0.5">
                                                             <span class="font-mono text-slate-300" x-text="w.reference"></span>
                                                             <span> · </span>
@@ -4064,6 +4115,191 @@
                                                         </div>
                                                     </div>
                                                     <div class="font-mono font-bold text-slate-200 tabular-nums shrink-0" x-text="Math.round(ra.amount_ttc || 0).toLocaleString('fr-FR') + ' DH'"></div>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Buyer Ligne Budgétaire Dossier Modal (Art. 91 · 500k Cap & Supplier Concentration) -->
+                <div x-show="buyerDossierOpen" x-cloak
+                     @keydown.escape.window="buyerDossierOpen = false"
+                     class="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4">
+                    <div @click.outside="buyerDossierOpen = false"
+                         class="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
+                        <!-- Header -->
+                        <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-950/70">
+                            <div class="min-w-0 flex-1">
+                                <span class="text-[10px] font-semibold uppercase tracking-wider text-indigo-400 block">Dossier Acheteur · Plafond Art. 91 (500k DH / ligne)</span>
+                                <h3 class="text-sm font-bold text-white truncate" x-text="buyerDossier?.buyer_name || 'Chargement...'"></h3>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <template x-for="yr in (buyerDossier?.years_available || [new Date().getFullYear()])" :key="'byr-' + yr">
+                                    <button type="button"
+                                            @click="openBuyerDossier(buyerDossier?.buyer_name, yr)"
+                                            :class="buyerDossierYear === yr ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
+                                            class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold transition-colors"
+                                            x-text="yr"></button>
+                                </template>
+                                <button type="button"
+                                        @click="openBuyerDossier(buyerDossier?.buyer_name, 0)"
+                                        :class="buyerDossierYear === 0 ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
+                                        class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold transition-colors">
+                                    Tout
+                                </button>
+                                <button type="button" @click="buyerDossierOpen = false" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs ml-1">✕</button>
+                            </div>
+                        </div>
+
+                        <!-- Body -->
+                        <div class="p-4 sm:p-5 overflow-y-auto space-y-4">
+                            <div x-show="buyerDossierLoading" class="py-10 text-center text-xs text-slate-400">
+                                Analyse des lignes budgétaires et des attributaires...
+                            </div>
+
+                            <div x-show="!buyerDossierLoading && buyerDossier && !buyerDossier.found" class="py-8 text-center text-xs text-slate-400 space-y-2">
+                                <p>Aucune attribution BDC enregistrée pour cet acheteur sur cette période.</p>
+                                <button x-show="buyerDossierYear !== 0" type="button"
+                                        @click="openBuyerDossier(buyerDossier?.buyer_name, 0)"
+                                        class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">
+                                    Voir tout l'historique
+                                </button>
+                            </div>
+
+                            <template x-if="!buyerDossierLoading && buyerDossier && buyerDossier.found">
+                                <div class="space-y-4">
+                                    <!-- Top KPIs + Global Concentration -->
+                                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono">
+                                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
+                                            <span class="text-[10px] text-slate-500 block uppercase font-sans">BDC attribués</span>
+                                            <span class="text-base font-bold text-emerald-400 tabular-nums" x-text="buyerDossier.total_bdc_count"></span>
+                                        </div>
+                                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
+                                            <span class="text-[10px] text-slate-500 block uppercase font-sans">Volume BDC</span>
+                                            <span class="text-base font-bold text-white tabular-nums" x-text="Math.round(buyerDossier.total_bdc_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                        </div>
+                                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
+                                            <span class="text-[10px] text-slate-500 block uppercase font-sans">Lignes actives</span>
+                                            <span class="text-base font-bold text-indigo-300 tabular-nums" x-text="buyerDossier.lignes_count"></span>
+                                        </div>
+                                        <div class="bg-slate-950/80 p-3 rounded-xl border border-slate-800">
+                                            <span class="text-[10px] text-slate-500 block uppercase font-sans">Concurrence</span>
+                                            <span class="text-xs font-bold block mt-0.5 font-sans"
+                                                  :class="buyerDossier.overall_concentration?.competition_verdict === 'monopoly' ? 'text-rose-300' : (buyerDossier.overall_concentration?.competition_verdict === 'concentrated' ? 'text-amber-300' : 'text-emerald-300')"
+                                                  x-text="(buyerDossier.overall_concentration?.distinct_winners_count || 0) + ' société(s) distincte(s)'"></span>
+                                        </div>
+                                    </div>
+
+                                    <!-- Lignes Budgétaires Ranked by Proximity to 500K Cap -->
+                                    <div class="space-y-2.5">
+                                        <div class="flex items-center justify-between">
+                                            <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Lignes budgétaires classées par proximité au plafond 500 000 DH</span>
+                                        </div>
+
+                                        <template x-for="(lg, lIdx) in (buyerDossier.lignes_budgetaires || [])" :key="lg.ligne_label">
+                                            <div class="bg-slate-950/80 border border-slate-800 rounded-2xl overflow-hidden">
+                                                <!-- Accordion Header -->
+                                                <button type="button"
+                                                        @click="buyerDossierExpandedLine = (buyerDossierExpandedLine === lIdx ? -1 : lIdx)"
+                                                        class="w-full p-3.5 text-left hover:bg-slate-900/60 transition-colors space-y-2">
+                                                    <div class="flex items-center justify-between gap-2">
+                                                        <div class="flex items-center gap-2 min-w-0">
+                                                            <span class="text-slate-400 text-[10px]" x-text="buyerDossierExpandedLine === lIdx ? '▾' : '▸'"></span>
+                                                            <span class="font-bold text-xs text-white truncate" x-text="lg.ligne_label"></span>
+                                                        </div>
+                                                        <div class="flex items-center gap-1.5 shrink-0">
+                                                            <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold border"
+                                                                  :class="lg.cap_status === 'exceeded' ? 'bg-rose-500/15 text-rose-300 border-rose-500/30' : (lg.cap_status === 'critical' ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : (lg.cap_status === 'approaching' ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'))"
+                                                                  x-text="lg.exhaustion_pct + '% (' + (lg.cap_status === 'exceeded' ? 'Dépassé' : (lg.cap_status === 'critical' ? 'Signal AO' : 'Reste ' + Math.round(lg.remaining_mad/1000) + 'k')) + ')'"></span>
+                                                        </div>
+                                                    </div>
+
+                                                    <div class="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
+                                                        <div class="h-full rounded-full transition-all"
+                                                             :style="'width:' + Math.min(100, lg.exhaustion_pct || 0) + '%'"
+                                                             :class="lg.cap_status === 'exceeded' ? 'bg-rose-400' : (lg.cap_status === 'critical' ? 'bg-amber-400' : (lg.cap_status === 'approaching' ? 'bg-sky-400' : 'bg-emerald-400'))"></div>
+                                                    </div>
+
+                                                    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                                                        <span>
+                                                            <strong class="text-slate-200" x-text="Math.round(lg.total_spent_mad).toLocaleString('fr-FR') + ' DH'"></strong>
+                                                            <span> / 500 000 DH · </span>
+                                                            <span x-text="lg.bdc_count + ' BDC'"></span>
+                                                        </span>
+                                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-sans font-semibold border"
+                                                              :class="lg.competition_verdict === 'monopoly' ? 'bg-rose-500/10 text-rose-300 border-rose-500/30' : (lg.competition_verdict === 'concentrated' ? 'bg-amber-500/10 text-amber-300 border-amber-500/30' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30')"
+                                                              x-text="lg.competition_verdict === 'monopoly' ? ('🔒 Captif : 1 société (' + lg.top_winner_name + ')') : (lg.competition_verdict === 'concentrated' ? ('⚠️ Concentré : ' + lg.top_winner_name + ' (' + lg.top_winner_share_pct + '%)') : ('⚖️ Concurrentiel (' + lg.distinct_winners_count + ' sociétés)'))"></span>
+                                                    </div>
+                                                </button>
+
+                                                <!-- Expanded Line Details: Winners Breakdown + Every BDC -->
+                                                <div x-show="buyerDossierExpandedLine === lIdx" x-cloak class="border-t border-slate-800/80 p-3.5 space-y-3 bg-slate-900/40">
+                                                    <!-- Winners Share Pills -->
+                                                    <div class="space-y-1.5">
+                                                        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">Répartition par attributaire (cliquer pour ouvrir le dossier)</span>
+                                                        <div class="flex flex-wrap gap-1.5">
+                                                            <template x-for="wb in (lg.winners_breakdown || [])" :key="wb.winner_name">
+                                                                <button type="button"
+                                                                        @click="buyerDossierOpen = false; openCompetitorDossier(wb.winner_name)"
+                                                                        class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-indigo-500/15 border border-slate-800 hover:border-indigo-500/40 text-[11px] transition-colors flex items-center gap-1.5">
+                                                                    <span class="font-semibold text-slate-200" x-text="wb.winner_name"></span>
+                                                                    <span class="font-mono text-emerald-400 font-bold" x-text="wb.share_pct + '%'"></span>
+                                                                    <span class="font-mono text-slate-500" x-text="'(' + wb.wins_count + '× · ' + Math.round(wb.total_mad).toLocaleString('fr-FR') + ' DH)'"></span>
+                                                                </button>
+                                                            </template>
+                                                        </div>
+                                                    </div>
+
+                                                    <!-- Individual BDC List -->
+                                                    <div class="divide-y divide-slate-800/70 bg-slate-950/80 border border-slate-800 rounded-xl overflow-hidden">
+                                                        <template x-for="(bdc, bIdx) in (lg.bdcs || [])" :key="bdc.award_id || bIdx">
+                                                            <div class="px-3 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-800/40 transition-colors">
+                                                                <div class="min-w-0 flex-1">
+                                                                    <div class="font-medium text-slate-100 truncate cursor-pointer hover:text-indigo-300"
+                                                                         @click="openAwardDetail(bdc)"
+                                                                         :title="bdc.title"
+                                                                         x-text="bdc.title"></div>
+                                                                    <div class="text-[11px] text-slate-400 truncate mt-0.5 flex flex-wrap items-center gap-1.5">
+                                                                        <span class="font-mono text-slate-300" x-text="bdc.reference"></span>
+                                                                        <span>·</span>
+                                                                        <button type="button" @click="buyerDossierOpen = false; openCompetitorDossier(bdc.winner_name)"
+                                                                                class="text-amber-300 hover:text-amber-200 font-semibold underline decoration-slate-700"
+                                                                                x-text="bdc.winner_name"></button>
+                                                                        <span x-show="bdc.awarded_at" x-text="'· ' + bdc.awarded_at"></span>
+                                                                        <span x-show="bdc.devis_count" class="text-slate-500" x-text="'· ' + bdc.devis_count + ' devis'"></span>
+                                                                    </div>
+                                                                </div>
+                                                                <span class="font-mono font-bold text-emerald-400 tabular-nums shrink-0"
+                                                                      x-text="Math.round(bdc.amount_ttc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                                            </div>
+                                                        </template>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </template>
+                                    </div>
+
+                                    <!-- AO Awards by Same Buyer -->
+                                    <div x-show="buyerDossier.ao_awards?.length > 0" class="space-y-2 pt-2 border-t border-slate-800">
+                                        <span class="text-[10px] font-semibold uppercase tracking-wider text-cyan-300 block">🏛️ Appels d'Offres (AO) déjà attribués par cet acheteur (<span x-text="buyerDossier.total_ao_count"></span>)</span>
+                                        <div class="divide-y divide-slate-800/70 bg-slate-950/70 border border-cyan-500/20 rounded-xl overflow-hidden">
+                                            <template x-for="(ao, aIdx) in (buyerDossier.ao_awards || [])" :key="ao.award_id || aIdx">
+                                                <div @click="openAwardDetail(ao)" class="px-3 py-2 flex items-center justify-between gap-3 text-xs cursor-pointer hover:bg-slate-800/40">
+                                                    <div class="min-w-0">
+                                                        <div class="font-medium text-slate-100 truncate" x-text="ao.title"></div>
+                                                        <div class="text-[11px] text-slate-400 truncate">
+                                                            <span class="font-mono text-cyan-300" x-text="ao.reference"></span>
+                                                            <span> · </span>
+                                                            <span class="text-slate-200" x-text="ao.winner_name"></span>
+                                                            <span x-show="ao.awarded_at" x-text="' · ' + ao.awarded_at"></span>
+                                                        </div>
+                                                    </div>
+                                                    <span class="font-mono font-bold text-cyan-300 tabular-nums shrink-0"
+                                                          x-text="Math.round(ao.amount_ttc || 0).toLocaleString('fr-FR') + ' DH'"></span>
                                                 </div>
                                             </template>
                                         </div>
@@ -4253,6 +4489,7 @@
                         </div>
                     </div>
                 </div>
+
 
                 <!-- Admin Sub-Section 4: Profiles -->
 
@@ -7974,6 +8211,7 @@
 
 
 
+
             </div>
 
 
@@ -8326,132 +8564,211 @@
 
                 
 
-                <!-- Compact Sticky Modal Header (Ultra-Slim 48px on Mobile, Full on Desktop) -->
-
-                <div class="bg-slate-950 px-3.5 sm:px-5 py-2.5 sm:py-3.5 border-b border-slate-800 flex justify-between items-center md:items-start gap-3 shrink-0">
-
-                    <!-- Mobile Ultra-Slim Header -->
-                    <div class="flex md:hidden items-center gap-2 min-w-0 flex-1">
-                        <button type="button" @click="closeModal()" class="w-8 h-8 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 flex items-center justify-center shrink-0 tap-scale" aria-label="Retour">
+                <!-- Unified 48px Sticky Modal Header -->
+                <div class="bg-slate-950 px-3.5 sm:px-5 h-12 border-b border-slate-800 flex justify-between items-center gap-2 shrink-0">
+                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                        <button type="button" @click="closeModal()" class="md:hidden w-8 h-8 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 flex items-center justify-center shrink-0 tap-scale" aria-label="Retour">
                             &larr;
                         </button>
                         <span class="text-xs font-mono font-bold truncate"
                               :class="activeTender?.source_type === 'ao' ? 'text-cyan-400' : 'text-emerald-400'"
-                              x-text="activeTender?.portal_id ? ((activeTender?.source_type === 'ao' ? 'AO #' : 'BDC #') + activeTender.portal_id) : 'ARCHIVE'"></span>
+                              x-text="activeTender?.portal_id ? ((activeTender?.source_type === 'ao' ? 'AO #' : 'BDC #') + activeTender.portal_id) : 'ARCHIVE TGR'"></span>
                         <span :class="{
                             'bg-emerald-500/15 text-emerald-400 border-emerald-500/30': activeTender?.decision_verdict === 'GO' || (activeTender?.match_score >= 80 && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'),
                             'bg-amber-500/15 text-amber-400 border-amber-500/30': activeTender?.decision_verdict === 'CONSIDER' || (activeTender?.match_score >= 50 && activeTender?.match_score < 80 && activeTender?.decision_verdict !== 'CLÔTURÉ'),
                             'bg-purple-500/15 text-purple-300 border-purple-500/30': activeTender?.decision_verdict === 'CLÔTURÉ',
                             'bg-rose-500/15 text-rose-400 border-rose-500/30': activeTender?.decision_verdict === 'NO-GO' || activeTender?.decision_verdict === 'ANNULÉ'
                         }" class="px-2 py-0.5 rounded-full font-bold border inline-flex items-center gap-1 text-[11px] shrink-0 tabular-nums">
-                            <span x-text="(activeTender?.match_score ? activeTender.match_score.toFixed(0) + '% ' : '') + (activeTender?.decision_verdict || '')"></span>
+                            <span x-text="activeTender?.decision_verdict === 'GO' ? '🎯' : (activeTender?.decision_verdict === 'CONSIDER' ? '⚠️' : (activeTender?.decision_verdict === 'CLÔTURÉ' ? '⏳' : '❌'))"></span>
+                            <span x-text="(activeTender?.decision_verdict || 'ANALYSE') + (activeTender?.match_score ? ' ' + activeTender.match_score.toFixed(0) + '%' : '')"></span>
                         </span>
                     </div>
 
-                    <!-- Desktop Full Header -->
-                    <div class="hidden md:block min-w-0 flex-1">
-
-                        <div class="flex flex-wrap items-center gap-2 mb-1.5">
-
-                            <span class="text-xs uppercase tracking-wider font-mono font-bold"
-                                  :class="activeTender?.source_type === 'ao' ? 'text-cyan-400' : 'text-emerald-400'"
-                                  x-text="(activeTender?.portal_id ? ((activeTender?.source_type === 'ao' ? 'AO #' : 'BDC #') + activeTender.portal_id) : 'ARCHIVE TGR') + ' • Réf: ' + (activeTender?.reference || 'N/A')"></span>
-
-                            <span class="text-xs text-slate-500">&bull;</span>
-
-                            <span class="text-xs text-slate-400" x-text="activeTender?.main_category"></span>
-
-                            <span :class="{
-
-                                'bg-emerald-500/10 text-emerald-400 border-emerald-500/30': activeTender?.decision_verdict === 'GO' || (activeTender?.match_score >= 80 && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'),
-
-                                'bg-amber-500/10 text-amber-400 border-amber-500/30': activeTender?.decision_verdict === 'CONSIDER' || (activeTender?.match_score >= 50 && activeTender?.match_score < 80 && activeTender?.decision_verdict !== 'CLÔTURÉ'),
-
-                                'bg-purple-500/10 text-purple-300 border-purple-500/30': activeTender?.decision_verdict === 'CLÔTURÉ',
-
-                                'bg-rose-500/10 text-rose-400 border-rose-500/30': activeTender?.decision_verdict === 'NO-GO' || activeTender?.decision_verdict === 'ANNULÉ'
-
-                            }" class="px-2.5 py-0.5 rounded-full font-bold border inline-flex items-center gap-1.5 text-xs">
-
-                                <span x-text="activeTender?.decision_verdict === 'GO' ? '🎯' : (activeTender?.decision_verdict === 'CONSIDER' ? '⚠️' : (activeTender?.decision_verdict === 'CLÔTURÉ' ? '⏳' : '❌'))"></span>
-
-                                <span x-text="(activeTender?.match_score ? activeTender.match_score.toFixed(0) + '% ' : '') + (activeTender?.decision_verdict || 'ANALYSE')"></span>
-
-                            </span>
-
-                        </div>
-
-                        <div>
-                            <h3 class="text-base sm:text-lg font-bold text-white leading-snug line-clamp-2" x-text="activeTender?.title"></h3>
-                            <div x-show="activeTender?.is_closed_award" class="mt-2 p-2.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 flex flex-wrap items-center gap-4 text-xs">
-                                <div>
-                                    <span class="text-[10px] font-mono uppercase text-slate-400 block">Attributaire</span>
-                                    <span class="font-bold text-white" x-text="activeTender?.winner_name"></span>
-                                </div>
-                                <div>
-                                    <span class="text-[10px] font-mono uppercase text-slate-400 block">Montant Adjugé</span>
-                                    <span class="font-mono font-bold text-emerald-400" x-text="Math.round(activeTender?.amount_ttc || 0).toLocaleString('fr-FR') + ' DH TTC'"></span>
-                                </div>
-                                <div x-show="activeTender?.devis_count">
-                                    <span class="text-[10px] font-mono uppercase text-slate-400 block">Concurrence</span>
-                                    <span class="font-mono font-semibold text-indigo-300" x-text="activeTender?.devis_count + ' devis reçus'"></span>
-                                </div>
-                            </div>
-                            <!-- Compact Single-Line AO Key Metrics Strip in Header -->
-                            <div x-show="activeTender?.source_type === 'ao' && activeTender?.ao_detail" x-cloak class="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-mono">
-                                <span class="px-2 py-0.5 rounded-md bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-bold"
-                                      x-text="(activeTender?.ao_detail?.procedure_type || 'AOO') + ' · ' + (activeTender?.ao_detail?.attribution_mode || 'Moins-disant')"></span>
-                                <span class="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-bold"
-                                      x-text="'Est: ' + (activeTender?.ao_detail?.estimation_mad ? (Math.round(activeTender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH') : 'N/P')"></span>
-                                <span class="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 font-semibold"
-                                      x-text="'Caution: ' + (activeTender?.ao_detail?.caution_provisoire_mad ? (Math.round(activeTender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH') : 'N/P')"></span>
-                                <span class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-200"
-                                      x-text="(activeTender?.ao_detail?.lots?.length || 1) + ' lot(s)'"></span>
-                                <span x-show="activeTender?.ao_detail?.dce_size_label" class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-cyan-300"
-                                      x-text="'DCE: ' + activeTender?.ao_detail?.dce_size_label"></span>
-                                <span x-show="activeTender?.ao_detail?.visite_obligatoire" class="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 font-bold"
-                                      x-text="'⚠️ Visite' + (activeTender?.ao_detail?.visite_date ? ' (' + activeTender.ao_detail.visite_date + ')' : ' oblig.')"></span>
-                            </div>
-                        </div>
-
-                    </div>
-
-                    <div class="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-
+                    <div class="flex items-center gap-1.5 flex-shrink-0">
                         <button x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
-                                @click="copyFicheLink()" 
-
-                                title="Copier le lien direct vers cette Fiche 60s" 
-
-                                class="px-2.5 py-1.5 bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg text-xs font-medium border border-slate-700 transition-colors inline-flex items-center gap-1.5 tap-scale">
-
-                            <span>🔗</span> <span class="hidden sm:inline">Partager</span>
-
+                                @click="copyFicheLink()"
+                                title="Copier le lien direct vers cette Fiche 60s"
+                                class="w-8 h-8 sm:w-auto sm:px-2.5 sm:py-1 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg text-xs font-medium border border-slate-800 transition-colors inline-flex items-center justify-center gap-1.5 tap-scale">
+                            <span>🔗</span> <span class="hidden sm:inline">Lien</span>
                         </button>
-
-                        <button @click="closeModal()" class="text-slate-400 hover:text-white text-2xl font-light leading-none p-1">&times;</button>
-
+                        <button @click="closeModal()" class="w-8 h-8 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center text-lg leading-none border border-slate-800" aria-label="Fermer">&times;</button>
                     </div>
-
                 </div>
 
+                <!-- Modal Body (Fiche 60s Decision Sheet) -->
+                <div class="p-3.5 sm:p-5 overflow-y-auto space-y-3.5 flex-1 text-xs">
 
-
-                <!-- Modal Body -->
-
-                <div class="p-3.5 sm:p-5 overflow-y-auto space-y-3.5 sm:space-y-4 flex-1 text-xs">
-
-                    <!-- Mobile Scrollable Title & Ref Block (keeps sticky header 48px) -->
-                    <div class="md:hidden space-y-1.5 pb-2 border-b border-slate-800/80">
+                    <!-- 1. Title & Ref Block -->
+                    <div class="space-y-1.5">
+                        <h3 class="text-sm sm:text-base font-bold text-white leading-snug" x-text="activeTender?.title"></h3>
                         <div class="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-1.5">
                             <span x-text="'Réf: ' + (activeTender?.reference || 'N/A')"></span>
-                            <span>&bull;</span>
-                            <span x-text="activeTender?.main_category"></span>
+                            <span>&middot;</span>
+                            <span x-text="activeTender?.prestation_type || activeTender?.main_category || 'Consultation'"></span>
+                            <template x-if="activeTender?.source_type === 'ao' && activeTender?.ao_detail">
+                                <span class="px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-bold text-[10px]"
+                                      x-text="(activeTender?.ao_detail?.procedure_type || 'AOO') + ' · ' + (activeTender?.ao_detail?.attribution_mode || 'Moins-disant')"></span>
+                            </template>
                         </div>
-                        <h3 class="text-base font-bold text-white leading-snug" x-text="activeTender?.title"></h3>
+
+                        <!-- Closed Award Banner (when opened from Radar / Awards Archive) -->
+                        <div x-show="activeTender?.is_closed_award" class="mt-2 p-2.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 flex flex-wrap items-center gap-4 text-xs">
+                            <div>
+                                <span class="text-[10px] font-mono uppercase text-slate-400 block">Attributaire</span>
+                                <button type="button" @click="openCompetitorDossier(activeTender?.winner_name)" class="font-bold text-white hover:text-emerald-300 underline decoration-slate-600" x-text="activeTender?.winner_name"></button>
+                            </div>
+                            <div>
+                                <span class="text-[10px] font-mono uppercase text-slate-400 block">Montant Adjugé</span>
+                                <span class="font-mono font-bold text-emerald-400" x-text="Math.round(activeTender?.amount_ttc || 0).toLocaleString('fr-FR') + ' DH TTC'"></span>
+                            </div>
+                            <div x-show="activeTender?.devis_count">
+                                <span class="text-[10px] font-mono uppercase text-slate-400 block">Concurrence</span>
+                                <span class="font-mono font-semibold text-indigo-300" x-text="activeTender?.devis_count + ' devis reçus'"></span>
+                            </div>
+                        </div>
                     </div>
 
-                    <!-- AO Official Metadata Card (Inside Scrollable Body for Clean Header UX) -->
+                    <!-- 2. VERDICT & POINTS CLÉS (Always Visible) -->
+                    <div class="rounded-2xl border p-3.5 space-y-2"
+                         :class="{
+                             'bg-emerald-950/20 border-emerald-500/30': activeTender?.decision_verdict === 'GO',
+                             'bg-amber-950/20 border-amber-500/30': activeTender?.decision_verdict === 'CONSIDER',
+                             'bg-purple-950/20 border-purple-500/30': activeTender?.decision_verdict === 'CLÔTURÉ',
+                             'bg-rose-950/20 border-rose-500/30': activeTender?.decision_verdict === 'NO-GO' || activeTender?.decision_verdict === 'ANNULÉ',
+                             'bg-slate-950 border-slate-800': !activeTender?.decision_verdict
+                         }">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-300">Verdict &amp; Points Clés</span>
+                            <span x-show="activeTender?.source_type === 'ao' && activeTender?.ao_detail?.caution_provisoire_mad"
+                                  class="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold"
+                                  x-text="'Caution: ' + Math.round(activeTender?.ao_detail?.caution_provisoire_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                        </div>
+                        <ul class="space-y-1 text-[11px] leading-snug text-slate-200">
+                            <li x-show="activeTender?.llm_reasoning" class="flex items-start gap-1.5">
+                                <span class="shrink-0" x-text="activeTender?.decision_verdict === 'GO' ? '✅' : (activeTender?.decision_verdict === 'CONSIDER' ? '⚠️' : 'ℹ️')"></span>
+                                <span x-text="activeTender?.llm_reasoning"></span>
+                            </li>
+                            <li x-show="activeTender?.deadline_at && !activeTender?.is_closed_award && ((new Date(activeTender.deadline_at) - nowTimestamp) < 48*3600*1000) && ((new Date(activeTender.deadline_at) - nowTimestamp) > 0)"
+                                class="flex items-start gap-1.5 text-amber-300 font-medium">
+                                <span class="shrink-0">⚠️</span>
+                                <span x-text="'Clôture dans ' + formatCountdown(activeTender?.deadline_at) + ' — agir rapidement'"></span>
+                            </li>
+                            <li x-show="activeTender?.ao_detail?.visite_obligatoire" class="flex items-start gap-1.5 text-amber-300 font-medium">
+                                <span class="shrink-0">⚠️</span>
+                                <span x-text="'Visite des lieux obligatoire' + (activeTender?.ao_detail?.visite_date ? ' (' + activeTender.ao_detail.visite_date + ')' : '')"></span>
+                            </li>
+                            <template x-for="flag in (activeTender?.red_flags || []).slice(0, 2)" :key="flag">
+                                <li class="flex items-start gap-1.5 text-amber-200/90">
+                                    <span class="shrink-0">⚠️</span>
+                                    <span x-text="flag"></span>
+                                </li>
+                            </template>
+                        </ul>
+                    </div>
+
+                    <!-- 3. 2x2 Essential Metadata Grid (with Clickable Buyer -> Art. 91 Sheet) -->
+                    <div class="grid grid-cols-2 rounded-2xl border border-slate-800 bg-slate-950/90 overflow-hidden divide-x divide-y divide-slate-800/80">
+                        <div class="p-3 space-y-1">
+                            <span class="text-slate-500 text-[10px] block uppercase font-mono font-semibold">Acheteur</span>
+                            <button type="button"
+                                    @click="openBuyerDossier(activeTender?.buyer_name)"
+                                    class="text-left font-bold text-slate-100 hover:text-indigo-300 transition-colors line-clamp-2 leading-snug underline decoration-slate-700 hover:decoration-indigo-400"
+                                    x-text="activeTender?.buyer_name || 'Organisme Public'"></button>
+                            <div x-show="buyerArt91Hint?.found" class="pt-0.5 flex flex-wrap items-center gap-1">
+                                <button type="button" @click="openBuyerDossier(activeTender?.buyer_name)"
+                                        class="px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold border transition-colors"
+                                        :class="(buyerArt91Hint?.lignes_budgetaires?.[0]?.exhaustion_pct || 0) >= 80 ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-indigo-500/10 text-indigo-300 border-indigo-500/25'"
+                                        x-text="'Art.91: ' + (buyerArt91Hint?.lignes_budgetaires?.[0]?.exhaustion_pct || 0) + '% · ' + (buyerArt91Hint?.lignes_count || 0) + ' lignes →'"></button>
+                            </div>
+                        </div>
+                        <div class="p-3 space-y-1">
+                            <span class="text-slate-500 text-[10px] block uppercase font-mono font-semibold">Ville</span>
+                            <span class="font-bold text-slate-200 block leading-snug" x-text="activeTender?.execution_location || 'Maroc'"></span>
+                        </div>
+                        <div class="p-3 space-y-1">
+                            <span class="text-slate-500 text-[10px] block uppercase font-mono font-semibold">Clôture</span>
+                            <span class="font-bold font-mono block" :class="getCountdownUrgencyClass(activeTender?.deadline_at)" x-text="formatCountdown(activeTender?.deadline_at)"></span>
+                        </div>
+                        <div class="p-3 space-y-1">
+                            <span class="text-slate-500 text-[10px] block uppercase font-mono font-semibold">Prestation / Budget</span>
+                            <span class="font-bold text-slate-200 block"
+                                  x-text="activeTender?.source_type === 'ao'
+                                    ? ('Est: ' + (activeTender?.ao_detail?.estimation_mad ? Math.round(activeTender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH' : 'N/P') + ' · ' + (activeTender?.ao_detail?.lots?.length || 1) + ' lot(s)')
+                                    : ((activeTender?.line_items?.length || 0) + ' article(s) · BDC')"></span>
+                        </div>
+                    </div>
+
+                    <!-- 4. Visible Articles à livrer & Pièces CPS -->
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm">📦</span>
+                                <h4 class="font-bold text-white text-xs">
+                                    <span x-text="activeTender?.source_type === 'ao' ? 'Lots &amp; Pièces DCE' : 'Articles à livrer'"></span>
+                                    (<span x-text="activeTender?.source_type === 'ao' ? (activeTender?.ao_detail?.lots?.length || activeTender?.line_items?.length || 0) : (activeTender?.line_items?.length || 0)"></span>)
+                                    &amp; Pièces CPS
+                                </h4>
+                            </div>
+                            <div class="flex items-center gap-1.5">
+                                <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award && (activeTender?.line_items?.length || 0) > 0"
+                                   :href="'/api/tenders/' + activeTender?.portal_id + '/export-bordereau'" target="_blank"
+                                   class="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-emerald-400 rounded-lg text-[11px] font-semibold border border-slate-700/80 transition-colors">
+                                    📥 Bordereau CSV
+                                </a>
+                            </div>
+                        </div>
+
+                        <!-- Compact Numbered Line Items -->
+                        <div x-show="(activeTender?.line_items?.length || 0) > 0" class="divide-y divide-slate-800/60 bg-slate-900/50 rounded-xl border border-slate-800/70 max-h-48 overflow-y-auto">
+                            <template x-for="item in (activeTender?.line_items || [])" :key="item.item_order">
+                                <div class="px-3 py-2 flex items-center justify-between gap-3 text-[11px]">
+                                    <div class="min-w-0 flex-1">
+                                        <span class="font-mono text-slate-500 mr-1.5" x-text="item.item_order + '.'"></span>
+                                        <span class="font-semibold text-slate-200" x-text="item.designation"></span>
+                                        <div x-show="item.technical_specs" class="text-[10px] text-slate-400 line-clamp-1 pl-4" x-text="item.technical_specs"></div>
+                                    </div>
+                                    <span class="font-mono font-bold text-slate-300 shrink-0" x-text="item.quantity + ' ' + item.unit"></span>
+                                </div>
+                            </template>
+                        </div>
+
+                        <!-- Primary CPS / DCE Download Button -->
+                        <div class="flex flex-wrap items-center gap-2">
+                            <template x-if="((activeTender?.source_type !== 'ao' && activeTender?.attachment_available) || activeTender?.cached_zip_available) && activeTender?.portal_id">
+                                <a :href="'/api/tenders/' + activeTender?.portal_id + '/attachment/download'" download
+                                   class="flex-1 sm:flex-none px-3.5 py-2 bg-indigo-600/25 hover:bg-indigo-600/45 text-indigo-200 border border-indigo-500/40 rounded-xl text-xs font-bold transition-colors inline-flex items-center justify-center gap-2">
+                                    <span>📦</span>
+                                    <span>Télécharger Dossier CPS (.ZIP)</span>
+                                    <span x-show="attachmentFilesData?.file_count" class="text-[10px] font-mono text-indigo-300" x-text="'(' + attachmentFilesData.file_count + ' fic.)'"></span>
+                                </a>
+                            </template>
+                            <template x-if="activeTender?.source_type === 'ao' && !(attachmentFilesData && attachmentFilesData.available)">
+                                <button type="button" @click="openAtexoDceWithToken()"
+                                        class="flex-1 sm:flex-none px-3.5 py-2 bg-cyan-600/25 hover:bg-cyan-600/45 text-cyan-200 border border-cyan-500/40 rounded-xl text-xs font-bold transition-colors inline-flex items-center justify-center gap-2">
+                                    <span>📥</span>
+                                    <span x-text="aoDceWaiting ? 'En attente du DCE...' : 'Télécharger Dossier DCE (Atexo) ↗'"></span>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- 5. 4 Progressive Accordions (Ordered: 1 Pricing, 2 Concurrence, 3 Scores, 4 Experts) -->
+                    <div class="flex flex-col gap-2.5">
+
+                    <!-- Accordéon 3: 📊 Détail des scores (IA % · X/Y/Z · AO Details) -->
+                    <div class="order-3 bg-slate-950/70 border border-slate-800 rounded-2xl overflow-hidden">
+                        <button type="button" @click="modalAccScores = !modalAccScores"
+                                class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60 transition-colors">
+                            <span class="flex items-center gap-2 font-bold text-slate-100 text-xs">
+                                <span class="text-slate-400 text-[10px]" x-text="modalAccScores ? '▾' : '▸'"></span>
+                                <span>📊 Détail des scores</span>
+                            </span>
+                            <span class="text-[11px] font-mono text-indigo-300 font-semibold"
+                                  x-text="'IA ' + (activeTender?.ai_matching?.matching_rate !== undefined ? activeTender.ai_matching.matching_rate.toFixed(0) : (activeTender?.match_score ? activeTender.match_score.toFixed(0) : '0')) + '% · X/Y/Z'"></span>
+                        </button>
+                        <div x-show="modalAccScores" x-cloak class="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-slate-800/70">
+
+                    <!-- AO Official Metadata Card (Inside Scores/Details Accordion) -->
                     <div x-show="activeTender?.source_type === 'ao' && activeTender?.ao_detail" x-cloak class="p-4 rounded-2xl bg-cyan-950/20 border border-cyan-500/30 space-y-3 text-xs">
                         <div class="flex items-center justify-between border-b border-cyan-500/20 pb-2">
                             <span class="font-bold text-cyan-200 flex items-center gap-1.5"><span>🏛️</span> Détails Officiels de l'Appel d'Offres (Atexo)</span>
@@ -8506,6 +8823,22 @@
                             </div>
                         </template>
                     </div>
+
+                        </div>
+                    </div>
+
+                    <!-- Accordéon 4: 🛠️ Outils Experts & Feedback IA -->
+                    <div class="order-4 bg-slate-950/70 border border-slate-800 rounded-2xl overflow-hidden">
+                        <button type="button" @click="modalAccExperts = !modalAccExperts"
+                                class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60 transition-colors">
+                            <span class="flex items-center gap-2 font-bold text-slate-100 text-xs">
+                                <span class="text-slate-400 text-[10px]" x-text="modalAccExperts ? '▾' : '▸'"></span>
+                                <span>🛠️ Outils Experts &amp; Feedback IA</span>
+                            </span>
+                            <span class="text-[10px] font-mono text-slate-400"
+                                  x-text="activeTender?.alignment_feedback === 'aligned' ? '✅ Aligné' : (activeTender?.alignment_feedback === 'misaligned' ? '❌ Hors secteur' : 'CPS · OCR · IA')"></span>
+                        </button>
+                        <div x-show="modalAccExperts" x-cloak class="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-slate-800/70">
 
                     <!-- Sector Alignment & Active Learning Feedback Bar (active tenders only) -->
                     <div x-show="activeTender?.portal_id && !activeTender?.is_closed_award" class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-inner">
@@ -8587,53 +8920,11 @@
                             </template>
                         </div>
                     </div>
-
-                    <!-- Decision & Alignment Analysis Card -->
-
-                    <div x-show="activeTender?.llm_reasoning || activeTender?.red_flags?.length" class="p-4 rounded-2xl border text-xs space-y-2"
-
-                         :class="{
-
-                             'bg-emerald-950/20 border-emerald-500/30 text-emerald-200': activeTender?.decision_verdict === 'GO',
-
-                             'bg-amber-950/20 border-amber-500/30 text-amber-200': activeTender?.decision_verdict === 'CONSIDER',
-
-                             'bg-purple-950/20 border-purple-500/30 text-purple-200': activeTender?.decision_verdict === 'CLÔTURÉ',
-
-                             'bg-rose-950/20 border-rose-500/30 text-rose-200': activeTender?.decision_verdict === 'NO-GO' || activeTender?.decision_verdict === 'ANNULÉ'
-
-                         }">
-
-                        <div class="flex items-center justify-between">
-
-                            <span class="font-bold flex items-center gap-1.5 text-white">
-
-                                <span>🧠</span> Synthèse d'Arbitrage & Décision :
-
-                            </span>
-
-                            <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-slate-900 border border-slate-800"
-                                  x-text="activeTender?.source_type === 'ao' ? ('Lots : ' + (activeTender?.ao_detail?.lots?.length || 1) + ' · ' + (activeTender?.ao_detail?.procedure_type || 'AOO')) : ('Couverture Catalogue : ' + (activeTender?.coverage_score !== undefined ? activeTender.coverage_score.toFixed(0) : '0') + '%')"></span>
-
                         </div>
-
-                        <p class="text-[11px] leading-relaxed opacity-90" x-text="activeTender?.llm_reasoning"></p>
-
-                        <template x-if="activeTender?.red_flags && activeTender?.red_flags?.length > 0">
-
-                            <div class="pt-1.5 border-t border-slate-800/80 flex flex-wrap gap-1.5 text-[10px]">
-
-                                <template x-for="flag in activeTender.red_flags">
-
-                                    <span class="px-2 py-0.5 rounded-md bg-slate-900/90 border border-slate-800 text-amber-300 font-mono" x-text="'⚠️ ' + flag"></span>
-
-                                </template>
-
-                            </div>
-
-                        </template>
-
                     </div>
+
+                    <!-- Re-open Détail des scores content for AI Matching & XYZ -->
+                    <div x-show="modalAccScores" x-cloak class="order-3 bg-slate-950/70 border border-t-0 border-slate-800 rounded-b-2xl -mt-3 px-3.5 pb-3.5 space-y-3">
 
                     <!-- Deep AI Matching Diagnosis Card (Special Field: Web, Programmation & Data) -->
                     <div x-show="activeTender?.ai_matching" class="p-4 rounded-2xl border text-xs space-y-3 bg-gradient-to-br from-indigo-950/30 via-slate-900/60 to-purple-950/20 border-indigo-500/30 shadow-lg shadow-indigo-950/20">
@@ -8807,45 +9098,22 @@
                         </div>
                     </div>
 
-                    <!-- Metadata Grid -->
-
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-950 p-4 rounded-2xl border border-slate-800">
-
-                        <div>
-
-                            <span class="text-slate-500 text-[10px] block uppercase font-semibold">Acheteur Public</span>
-
-                            <span class="font-bold text-slate-200" x-text="activeTender?.buyer_name"></span>
-
-                        </div>
-
-                        <div>
-
-                            <span class="text-slate-500 text-[10px] block uppercase font-semibold">Territoire</span>
-
-                            <span class="font-bold text-slate-200" x-text="activeTender?.execution_location"></span>
-
-                        </div>
-
-                        <div>
-
-                            <span class="text-slate-500 text-[10px] block uppercase font-semibold">Compte à Rebours</span>
-
-                            <span class="font-bold font-mono" :class="getCountdownUrgencyClass(activeTender?.deadline_at)" x-text="formatCountdown(activeTender?.deadline_at)"></span>
-
-                        </div>
-
-                        <div>
-
-                            <span class="text-slate-500 text-[10px] block uppercase font-semibold" x-text="activeTender?.source_type === 'ao' ? 'Procédure &amp; Mode' : 'Prestation'"></span>
-
-                            <span class="font-bold text-slate-200" x-text="activeTender?.source_type === 'ao' ? ((activeTender?.ao_detail?.procedure_type || 'AOO') + ' · ' + (activeTender?.ao_detail?.attribution_mode || 'Moins-disant')) : (activeTender?.prestation_type || 'Non spécifié')"></span>
-
-                        </div>
-
                     </div>
+                    <!-- End Scores Accordion Tail -->
 
-
+                    <!-- Accordéon 1: 💰 Simuler mon prix -->
+                    <div x-show="hasPermission('tender:pricing_calculator') && !activeTender?.is_closed_award && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'"
+                         class="order-1 bg-slate-950/70 border border-slate-800 rounded-2xl overflow-hidden">
+                        <button type="button" @click="modalAccPricing = !modalAccPricing"
+                                class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60 transition-colors">
+                            <span class="flex items-center gap-2 font-bold text-slate-100 text-xs">
+                                <span class="text-slate-400 text-[10px]" x-text="modalAccPricing ? '▾' : '▸'"></span>
+                                <span>💰 Simuler mon prix</span>
+                            </span>
+                            <span class="text-[11px] font-mono text-emerald-400 font-bold"
+                                  x-text="'Conseillé: ' + Math.round(calculatedQuoteTtc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                        </button>
+                        <div x-show="modalAccPricing" x-cloak class="px-3.5 pb-3.5 pt-1 border-t border-slate-800/70">
 
                     <!-- Real Backend Pricing Corridor Tool (Open/Active tenders only — hidden for closed/awarded archives) -->
 
@@ -8923,6 +9191,34 @@
                         </div>
 
                     </div>
+                        </div>
+                    </div>
+
+                    <!-- Accordéon 2: 🏆 Concurrence (Médiane + Art. 91 acheteur + Rivals) -->
+                    <div class="order-2 bg-slate-950/70 border border-slate-800 rounded-2xl overflow-hidden">
+                        <button type="button" @click="modalAccConcurrence = !modalAccConcurrence"
+                                class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60 transition-colors">
+                            <span class="flex items-center gap-2 font-bold text-slate-100 text-xs">
+                                <span class="text-slate-400 text-[10px]" x-text="modalAccConcurrence ? '▾' : '▸'"></span>
+                                <span>🏆 Concurrence</span>
+                            </span>
+                            <span class="text-[11px] font-mono text-amber-300 font-semibold"
+                                  x-text="similarAwardsData?.price_estimation?.median_amount_mad ? ('Médiane: ' + Math.round(similarAwardsData.price_estimation.median_amount_mad).toLocaleString('fr-FR') + ' DH') : (similarAwardsData?.price_estimation?.sample_size ? (similarAwardsData.price_estimation.sample_size + ' avis') : 'Analyse marché')"></span>
+                        </button>
+                        <div x-show="modalAccConcurrence" x-cloak class="px-3.5 pb-3.5 pt-2 space-y-3 border-t border-slate-800/70">
+
+                            <!-- Buyer Art. 91 Ligne Budgétaire Alert Banner -->
+                            <div x-show="buyerArt91Hint?.found && buyerArt91Hint?.lignes_budgetaires?.length > 0"
+                                 @click="openBuyerDossier(activeTender?.buyer_name)"
+                                 class="p-3 rounded-xl bg-indigo-950/30 hover:bg-indigo-950/50 border border-indigo-500/30 cursor-pointer transition-colors flex items-center justify-between gap-3">
+                                <div class="min-w-0">
+                                    <div class="text-[11px] font-bold text-indigo-200 truncate"
+                                         x-text="'Art. 91 · ' + (buyerArt91Hint?.lignes_budgetaires?.[0]?.ligne_label || 'Ligne principale') + ' (' + (buyerArt91Hint?.lignes_budgetaires?.[0]?.exhaustion_pct || 0) + '% du 500k)'"></div>
+                                    <div class="text-[10px] text-slate-400 mt-0.5"
+                                         x-text="(buyerArt91Hint?.total_bdc_count || 0) + ' BDC attribués · ' + (buyerArt91Hint?.overall_concentration?.distinct_winners_count || 0) + ' société(s) distincte(s)'"></div>
+                                </div>
+                                <span class="text-[10px] font-mono text-indigo-300 font-bold shrink-0">Voir lignes →</span>
+                            </div>
 
                     <!-- Similarity Intelligence: Closed Avis & Historical Awards (Price Estimation & Competitors) -->
                     <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 space-y-3.5 shadow-lg">
@@ -8990,9 +9286,10 @@
                                          x-text="activeTender?.source_type === 'ao' ? 'Attributaires identifiés sur marchés similaires' : 'Concurrents identifiés sur avis similaires'"></div>
                                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                         <template x-for="comp in similarAwardsData.top_competitors.slice(0, 6)" :key="comp.winner_name">
-                                            <div class="bg-slate-950/80 border border-slate-800/90 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                                            <button type="button" @click="openCompetitorDossier(comp.winner_name)"
+                                                 class="w-full text-left bg-slate-950/80 hover:bg-slate-900 border border-slate-800/90 hover:border-indigo-500/40 rounded-xl px-3 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer group">
                                                 <div class="min-w-0">
-                                                    <div class="text-xs font-semibold text-slate-100 truncate" :title="comp.winner_name" x-text="comp.winner_name"></div>
+                                                    <div class="text-xs font-semibold text-slate-100 group-hover:text-emerald-300 truncate transition-colors" :title="comp.winner_name" x-text="comp.winner_name"></div>
                                                     <div class="text-[10px] text-slate-400 flex items-center gap-1.5 mt-0.5">
                                                         <span x-text="comp.wins_count + (comp.wins_count > 1 ? ' marchés gagnés' : ' marché gagné')"></span>
                                                         <span x-show="comp.same_buyer_wins > 0" class="px-1.5 py-0.2 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium">Même acheteur</span>
@@ -9000,9 +9297,9 @@
                                                 </div>
                                                 <div class="text-right font-mono shrink-0">
                                                     <div class="text-xs font-bold text-emerald-300 tabular-nums" x-text="(comp.avg_amount_mad || 0).toLocaleString('fr-FR', {maximumFractionDigits: 0}) + ' DH'"></div>
-                                                    <div class="text-[10px] text-slate-500 tabular-nums" x-text="'Sim. max ' + comp.max_similarity_pct + '%'"></div>
+                                                    <div class="text-[10px] text-slate-500 tabular-nums" x-text="'Dossier →'"></div>
                                                 </div>
-                                            </div>
+                                            </button>
                                         </template>
                                     </div>
                                 </div>
@@ -9047,6 +9344,11 @@
                             </div>
                         </template>
                     </div>
+                        </div>
+                    </div>
+
+                    <!-- Accordéon 4 Tail (CPS Explorer, DCE Drop, Synthèse IA) -->
+                    <div x-show="modalAccExperts" x-cloak class="order-4 bg-slate-950/70 border border-t-0 border-slate-800 rounded-b-2xl -mt-3 px-3.5 pb-3.5 space-y-3">
 
                     <!-- AO Official DCE Card (Atexo Portal + Drag & Drop / Auto-Inbox Archive Import) -->
                     <div x-show="activeTender?.source_type === 'ao' && !(attachmentFilesData && attachmentFilesData.available)"
@@ -9391,234 +9693,109 @@
                         </div>
                     </div>
 
-                    <!-- Line Items Table -->
-
-                    <div>
-
-                        <div class="flex justify-between items-center mb-2">
-
-                            <h4 class="font-bold text-white text-xs">
-
-                                <span x-text="activeTender?.source_type === 'ao' ? 'Lots &amp; Objet de l\'Appel d\'Offres' : 'Articles au Devis &amp; Spécifications'"></span> (<span x-text="activeTender?.line_items?.length || 0"></span>)
-
-                            </h4>
-
-                            
-
-                            <div class="flex items-center gap-2">
-                                <template x-if="activeTender?.source_type !== 'ao' && activeTender?.attachment_available">
-                                    <a :href="'/api/tenders/' + activeTender?.portal_id + '/attachment/download'" 
-                                       download
-                                       title="Télécharger l'archive officielle CPS (.ZIP)"
-                                       class="px-3 py-1 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 hover:text-indigo-300 rounded-lg text-[11px] font-semibold border border-indigo-500/30 transition-colors flex items-center gap-1.5">
-                                        <span>📦</span> Dossier CPS (.ZIP)
-                                    </a>
-                                </template>
-                                <!-- One-Click Export to Official Bordereau des Prix CSV -->
-                                <a :href="'/api/tenders/' + activeTender?.portal_id + '/export-bordereau'" target="_blank" class="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 rounded-lg text-[11px] font-semibold border border-slate-700/80 transition-colors flex items-center gap-1.5">
-
-                                <span>📥</span> Télécharger Bordereau Excel (CSV)
-                            </a>
-                        </div>
-
-                        </div>
-
-
-
-                        <div class="border border-slate-800 rounded-2xl overflow-hidden bg-slate-950">
-
-                            <table class="w-full text-xs">
-
-                                <thead class="bg-slate-900 border-b border-slate-800 text-slate-400 font-bold uppercase text-[10px]">
-
-                                    <tr>
-
-                                        <th class="py-2.5 px-3 text-left">N°</th>
-
-                                        <th class="py-2.5 px-3 text-left">Désignation & Spécifications</th>
-
-                                        <th class="py-2.5 px-3 text-center">Quantité</th>
-
-                                        <th class="py-2.5 px-3 text-right">TVA</th>
-
-                                    </tr>
-
-                                </thead>
-
-                                <tbody class="divide-y divide-slate-800/60">
-
-                                    <template x-for="item in activeTender?.line_items" :key="item.item_order">
-
-                                        <tr class="hover:bg-slate-900/50">
-
-                                            <td class="py-2 px-3 font-mono font-bold text-slate-500" x-text="'#' + item.item_order"></td>
-
-                                            <td class="py-2 px-3">
-
-                                                <div class="font-semibold text-slate-200" x-text="item.designation"></div>
-
-                                                <div class="text-[11px] text-slate-500 line-clamp-1 mt-0.5" x-text="item.technical_specs"></div>
-
-                                            </td>
-
-                                            <td class="py-2 px-3 text-center font-bold text-slate-300 font-mono" x-text="item.quantity + ' ' + item.unit"></td>
-
-                                            <td class="py-2 px-3 text-right text-slate-400 font-mono" x-text="item.tva_rate + '%'"></td>
-
-                                        </tr>
-
-                                    </template>
-
-                                </tbody>
-
-                            </table>
-
-                        </div>
+                    </div>
+                    <!-- End Accordéon 4 Tail -->
 
                     </div>
+                    <!-- End 4 Progressive Accordions -->
 
-
+                    <!-- Guided "Je postule" Checklist Drawer -->
+                    <div x-show="applyChecklistOpen" x-cloak
+                         class="p-4 rounded-2xl bg-emerald-950/25 border border-emerald-500/40 space-y-2.5 text-xs">
+                        <div class="flex items-center justify-between">
+                            <span class="font-bold text-emerald-300 flex items-center gap-1.5">
+                                <span>🚀</span> Plan d'Action Soumission (<span x-text="activeTender?.source_type === 'ao' ? 'AO' : 'BDC'"></span>)
+                            </span>
+                            <button type="button" @click="applyChecklistOpen = false" class="text-slate-400 hover:text-white">&times;</button>
+                        </div>
+                        <ul class="space-y-1.5 text-[11px] text-slate-200">
+                            <li class="flex items-center gap-2">
+                                <span class="text-emerald-400 font-bold">1.</span>
+                                <span>Télécharger le dossier <strong x-text="activeTender?.source_type === 'ao' ? 'DCE (CPS / RC / BPDE)' : 'CPS (.ZIP)'"></strong> &amp; vérifier les spécifications.</span>
+                            </li>
+                            <li x-show="activeTender?.source_type === 'ao' && activeTender?.ao_detail?.caution_provisoire_mad" class="flex items-center gap-2">
+                                <span class="text-amber-400 font-bold">2.</span>
+                                <span>Préparer la caution provisoire : <strong class="font-mono text-amber-300" x-text="Math.round(activeTender?.ao_detail?.caution_provisoire_mad || 0).toLocaleString('fr-FR') + ' DH'"></strong>.</span>
+                            </li>
+                            <li class="flex items-center gap-2">
+                                <span class="text-emerald-400 font-bold" x-text="(activeTender?.source_type === 'ao' && activeTender?.ao_detail?.caution_provisoire_mad) ? '3.' : '2.'"></span>
+                                <span>Prix cible simulé : <strong class="font-mono text-emerald-300" x-text="Math.round(calculatedQuoteTtc || 0).toLocaleString('fr-FR') + ' DH TTC'"></strong> (<span x-text="targetMarginPct + '% marge'"></span>).</span>
+                            </li>
+                        </ul>
+                        <div class="flex flex-wrap items-center gap-2 pt-1">
+                            <a x-show="activeTender?.portal_url" :href="activeTender?.portal_url" target="_blank" rel="noopener noreferrer"
+                               class="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl text-xs font-black transition-colors inline-flex items-center gap-1.5">
+                                <span>🏛️</span> <span x-text="activeTender?.source_type === 'ao' ? 'Déposer sur Marchés Publics ↗' : 'Déposer Devis sur TGR ↗'"></span>
+                            </a>
+                            <a x-show="activeTender?.portal_id" :href="'/api/tenders/' + activeTender?.portal_id + '/export-bordereau'" target="_blank"
+                               class="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold">
+                                📥 Exporter Bordereau CSV
+                            </a>
+                        </div>
+                    </div>
 
                 </div>
 
 
 
-                <!-- Mobile Single-Line Action Bar + More Sheet (56px max) -->
-                <div x-data="{ mobileModalMore: false }" class="md:hidden bg-slate-950 border-t border-slate-800 px-3 py-2 pb-safe shrink-0 relative">
-                    <!-- Popover Menu for Secondary Actions -->
-                    <div x-show="mobileModalMore" x-cloak @click.away="mobileModalMore = false"
-                         class="absolute bottom-full right-3 mb-2 w-60 bg-[#11141b] border border-white/10 rounded-2xl shadow-2xl p-2 space-y-1 z-50">
+                <!-- Unified 1-Line Sticky Footer ([ 🚀 Je postule ] [ 🔖 À étudier ] [ ••• ]) -->
+                <div class="bg-slate-950 border-t border-slate-800 px-3.5 sm:px-5 py-2.5 pb-safe shrink-0 relative">
+                    <!-- Overflow Menu (•••) -->
+                    <div x-show="modalMoreOpen" x-cloak @click.away="modalMoreOpen = false"
+                         class="absolute bottom-full right-4 mb-2 w-64 bg-[#11141b] border border-white/10 rounded-2xl shadow-2xl p-2 space-y-1 z-50">
                         <button x-show="hasPermission('tender:action') && !activeTender?.is_closed_award && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'"
-                                type="button" @click="recordAction('rejected'); mobileModalMore = false"
-                                class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-rose-500/15 text-rose-300 text-xs font-semibold flex items-center gap-2.5">
-                            <span>❌</span> Ignorer cette consultation
+                                type="button" @click="recordAction('rejected'); modalMoreOpen = false"
+                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-500/15 text-rose-300 text-xs font-semibold flex items-center gap-2.5">
+                            <span>❌</span> Ignorer cette consultation [X]
                         </button>
                         <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
                            :href="(activeTender?.source_type === 'ao' ? '/ao/' : '/avis/') + activeTender?.portal_id"
-                           class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold flex items-center gap-2.5">
-                            <span>📄</span> <span x-text="activeTender?.source_type === 'ao' ? 'Fiche AO complète' : 'Ouvrir en pleine page'"></span>
+                           class="w-full text-left px-3 py-2 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold flex items-center gap-2.5">
+                            <span>📄</span> <span x-text="activeTender?.source_type === 'ao' ? 'Ouvrir Fiche AO complète ↗' : 'Ouvrir en pleine page ↗'"></span>
                         </a>
                         <template x-if="((activeTender?.source_type !== 'ao' && activeTender?.attachment_available) || activeTender?.cached_zip_available) && activeTender?.portal_id">
                             <a :href="'/api/tenders/' + activeTender?.portal_id + '/attachment/download'" download
-                               class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-indigo-500/15 text-indigo-300 text-xs font-semibold flex items-center gap-2.5">
-                                <span>📦</span> Dossier CPS (.ZIP)
-                            </a>
-                        </template>
-                        <template x-if="activeTender?.source_type === 'ao' && (activeTender?.ao_detail?.dce_url || activeTender?.portal_id) && !activeTender?.cached_zip_available">
-                            <a :href="activeTender?.ao_detail?.dce_url || ('/api/tenders/' + activeTender?.portal_id + '/attachment/download')" target="_blank" rel="noopener noreferrer"
-                               class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-cyan-500/15 text-cyan-300 text-xs font-semibold flex items-center gap-2.5">
-                                <span>📥</span> Dossier DCE (Atexo)
+                               class="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-indigo-300 text-xs font-semibold flex items-center gap-2.5">
+                                <span>📦</span> Télécharger Dossier CPS (.ZIP)
                             </a>
                         </template>
                         <a x-show="activeTender?.portal_url && !activeTender?.is_closed_award"
                            :href="activeTender?.portal_url" target="_blank" rel="noopener noreferrer"
-                           class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold flex items-center gap-2.5">
-                            <span>🏛️</span> <span x-text="activeTender?.source_type === 'ao' ? 'Voir sur Marchés Publics' : 'Dépôt sur Portail TGR'"></span>
+                           class="w-full text-left px-3 py-2 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold flex items-center gap-2.5">
+                            <span>🏛️</span> <span x-text="activeTender?.source_type === 'ao' ? 'Voir sur Marchés Publics ↗' : 'Dépôt sur Portail TGR ↗'"></span>
                         </a>
                     </div>
 
                     <div class="flex items-center gap-2">
                         <template x-if="hasPermission('tender:action') && !activeTender?.is_closed_award && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'">
-                            <div class="flex items-center gap-2 flex-1">
-                                <button type="button" @click="recordAction('shortlisted')"
-                                        class="flex-1 py-2.5 px-3 bg-emerald-500 text-slate-950 rounded-xl text-xs font-black tap-scale flex items-center justify-center gap-1.5">
-                                    <span>⭐</span> <span>Retenir</span>
+                            <div class="flex items-center gap-2 flex-1 min-w-0">
+                                <button type="button" @click="applyChecklistOpen = !applyChecklistOpen; recordAction('in_preparation')"
+                                        class="flex-1 py-2.5 px-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl text-xs font-black tap-scale flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap">
+                                    <span>🚀</span> <span>Je postule</span>
                                 </button>
-                                <button type="button" @click="recordAction('in_preparation')"
-                                        class="flex-1 py-2.5 px-3 bg-indigo-600 text-white rounded-xl text-xs font-bold tap-scale flex items-center justify-center gap-1.5">
-                                    <span>📝</span> <span>Chiffrer</span>
+                                <button type="button" @click="recordAction('shortlisted')"
+                                        class="flex-1 py-2.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-xl text-xs font-bold tap-scale flex items-center justify-center gap-1.5 whitespace-nowrap">
+                                    <span>🔖</span> <span>À étudier</span>
                                 </button>
                             </div>
                         </template>
                         <template x-if="!hasPermission('tender:action') || activeTender?.is_closed_award || activeTender?.decision_verdict === 'CLÔTURÉ' || activeTender?.decision_verdict === 'ANNULÉ'">
-                            <button type="button" @click="closeModal()"
-                                    class="flex-1 py-2.5 px-3 bg-slate-800 text-slate-200 rounded-xl text-xs font-bold tap-scale">
-                                Fermer
-                            </button>
+                            <div class="flex items-center justify-between gap-2 flex-1 min-w-0">
+                                <span class="text-[11px] font-mono text-slate-400 truncate">
+                                    <span x-text="activeTender?.is_closed_award ? '📁 Archive d\'attribution TGR' : '📁 Consultation clôturée (lecture seule)'"></span>
+                                </span>
+                                <button type="button" @click="closeModal()"
+                                        class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold tap-scale shrink-0">
+                                    Fermer
+                                </button>
+                            </div>
                         </template>
-                        <button type="button" @click="mobileModalMore = !mobileModalMore"
-                                class="px-3.5 py-2.5 bg-slate-900 border border-slate-700 text-slate-200 rounded-xl text-xs font-bold tap-scale shrink-0"
+                        <button type="button" @click="modalMoreOpen = !modalMoreOpen"
+                                class="px-3.5 py-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl text-xs font-bold tap-scale shrink-0"
                                 title="Plus d'actions">
                             •••
                         </button>
                     </div>
-                </div>
-
-                <!-- Modal Footer with Workflow Actions (Desktop) -->
-
-                <div class="hidden md:flex bg-slate-950 border-t border-slate-800 px-5 py-3 flex-wrap justify-between items-center gap-2 shrink-0">
-
-                    <div x-show="hasPermission('tender:action') && !activeTender?.is_closed_award && activeTender?.decision_verdict !== 'CLÔTURÉ' && activeTender?.decision_verdict !== 'ANNULÉ'" class="flex flex-wrap items-center gap-1.5">
-
-                        <button @click="recordAction('shortlisted')" class="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl text-xs font-bold transition-colors whitespace-nowrap">
-
-                            ⭐ Retenir [S]
-
-                        </button>
-
-                        <button @click="recordAction('in_preparation')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-colors whitespace-nowrap">
-
-                            📝 En Chiffrage [Q]
-
-                        </button>
-
-                        <button @click="recordAction('rejected')" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-medium transition-colors whitespace-nowrap">
-
-                            ❌ Ignorer [X]
-
-                        </button>
-
-                    </div>
-
-                    <div x-show="activeTender?.is_closed_award || activeTender?.decision_verdict === 'CLÔTURÉ' || activeTender?.decision_verdict === 'ANNULÉ'" class="text-xs text-slate-400 font-mono flex items-center gap-2">
-                        <span>📁</span>
-                        <span x-text="activeTender?.is_closed_award ? 'Archive d\'attribution TGR — Consultation clôturée' : 'Consultation clôturée ou annulée (lecture seule)'"></span>
-                    </div>
-
-
-
-                    <div class="flex items-center gap-2 ml-auto">
-                        <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
-                           :href="(activeTender?.source_type === 'ao' ? '/ao/' : '/avis/') + activeTender?.portal_id"
-                           class="px-3 py-2 bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
-                            <span>📄</span> <span x-text="activeTender?.source_type === 'ao' ? 'Fiche AO complète' : 'Pleine page'"></span> <span>↗</span>
-                        </a>
-                        <template x-if="activeTender?.source_type === 'ao' && (activeTender?.ao_detail?.dce_url || activeTender?.portal_id) && !activeTender?.cached_zip_available">
-                            <button type="button" x-show="currentUser.role !== 'viewer'" @click="fetchSingleTenderOnServer()" :disabled="attachmentUploading"
-                                    class="px-3.5 py-1.5 bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
-                                <span :class="attachmentUploading ? 'animate-spin' : ''">🔄</span>
-                                <span x-text="attachmentUploading ? 'Vérification...' : 'Charger depuis Serveur'"></span>
-                            </button>
-                            <a :href="activeTender?.ao_detail?.dce_url || ('/api/tenders/' + activeTender?.portal_id + '/attachment/download')" target="_blank" rel="noopener noreferrer"
-                               class="px-3.5 py-2 bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-200 hover:text-white border border-cyan-500/40 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
-                                <span>📥</span> <span>Dossier DCE</span> <span class="text-[10px]">↗</span>
-                            </a>
-                        </template>
-                        <template x-if="((activeTender?.source_type !== 'ao' && activeTender?.attachment_available) || activeTender?.cached_zip_available) && activeTender?.portal_id">
-                            <a :href="'/api/tenders/' + activeTender?.portal_id + '/attachment/download'" download
-                               title="Télécharger directement l'archive complète des pièces jointes (.ZIP)"
-                               class="px-3.5 py-2 bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 hover:text-white border border-indigo-500/40 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
-                                <span>📦</span> <span>Dossier CPS (.ZIP)</span>
-                            </a>
-                        </template>
-                        <a x-show="activeTender?.portal_url && !activeTender?.is_closed_award"
-                           :href="activeTender?.portal_url" target="_blank" rel="noopener noreferrer" 
-
-                           title="Accéder au portail officiel marchespublics.gov.ma pour déposer votre offre ou consulter les pièces signées"
-
-                           class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5">
-
-                            <span>🏛️</span> <span x-text="activeTender?.source_type === 'ao' ? 'Voir sur Marchés Publics' : 'Dépôt sur Portail TGR'"></span> <span class="text-[10px] text-slate-400">↗</span>
-
-                        </a>
-                        <button x-show="activeTender?.is_closed_award || !activeTender?.portal_url"
-                                @click="closeModal()"
-                                class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold border border-slate-700 transition-colors">
-                            Fermer
-                        </button>
-
-                    </div>
-
                 </div>
 
 
@@ -10576,6 +10753,26 @@
                 docPreviewModalOpen: false,
                 docPreviewLoading: false,
                 docPreviewData: null,
+
+                // Fiche 60s progressive accordions & Je postule checklist
+                modalAccPricing: false,
+                modalAccConcurrence: false,
+                modalAccScores: false,
+                modalAccExperts: false,
+                applyChecklistOpen: false,
+                modalMoreOpen: false,
+                buyerArt91Hint: null,
+
+                // Buyer Ligne Budgetaire Dossier modal state
+                buyerDossierOpen: false,
+                buyerDossierLoading: false,
+                buyerDossier: null,
+                buyerDossierYear: new Date().getFullYear(),
+                buyerDossierExpandedLine: 0,
+
+                // Competitor Dossier AO/BDC & Year controls
+                competitorDossierYear: new Date().getFullYear(),
+                competitorDossierSourceFilter: 'all',
 
                 targetMarginPct: 30,
 
@@ -12588,6 +12785,22 @@
 
                         this.activeTender = await res.json();
 
+                        // Reset Fiche 60s progressive accordions & action drawers
+                        this.modalAccPricing = false;
+                        this.modalAccConcurrence = false;
+                        this.modalAccScores = false;
+                        this.modalAccExperts = false;
+                        this.applyChecklistOpen = false;
+                        this.modalMoreOpen = false;
+                        this.buyerArt91Hint = null;
+
+                        if (this.activeTender?.buyer_name) {
+                            fetch('/api/analytics/buyers/' + encodeURIComponent(this.activeTender.buyer_name))
+                                .then(r => r.ok ? r.json() : null)
+                                .then(d => { if (d && d.found) this.buyerArt91Hint = d; })
+                                .catch(() => {});
+                        }
+
                         const pDef = this.activeTender?.profile_config?.pricing_defaults;
                         if (pDef && pDef.default_margin_pct !== undefined) {
                             this.targetMarginPct = pDef.default_margin_pct;
@@ -13787,22 +14000,51 @@
                     }
                 },
 
-                async openCompetitorDossier(winnerName) {
+                async openCompetitorDossier(winnerName, yearOverride = undefined) {
                     if (!winnerName) return;
                     this.competitorDossierOpen = true;
                     this.competitorDossierLoading = true;
-                    this.competitorDossier = null;
+                    this.competitorDossierSourceFilter = 'all';
+                    if (yearOverride !== undefined) {
+                        this.competitorDossierYear = yearOverride;
+                    }
+                    const yr = this.competitorDossierYear;
+                    const qs = yr ? ('?year=' + encodeURIComponent(yr)) : '';
                     try {
-                        const res = await fetch('/api/analytics/competitors/' + encodeURIComponent(winnerName));
+                        const res = await fetch('/api/analytics/competitors/' + encodeURIComponent(winnerName) + qs);
                         if (res.ok) {
                             this.competitorDossier = await res.json();
                         } else {
-                            this.competitorDossier = { winner_name: winnerName, found: false, recent_wins: [] };
+                            this.competitorDossier = { winner_name: winnerName, found: false, recent_wins: [], years_available: [] };
                         }
                     } catch (e) {
-                        this.competitorDossier = { winner_name: winnerName, found: false, recent_wins: [] };
+                        this.competitorDossier = { winner_name: winnerName, found: false, recent_wins: [], years_available: [] };
                     } finally {
                         this.competitorDossierLoading = false;
+                    }
+                },
+
+                async openBuyerDossier(buyerName, yearOverride = undefined) {
+                    if (!buyerName) return;
+                    this.buyerDossierOpen = true;
+                    this.buyerDossierLoading = true;
+                    this.buyerDossierExpandedLine = 0;
+                    if (yearOverride !== undefined) {
+                        this.buyerDossierYear = yearOverride;
+                    }
+                    const yr = this.buyerDossierYear;
+                    const qs = yr !== null && yr !== undefined ? ('?year=' + encodeURIComponent(yr)) : '';
+                    try {
+                        const res = await fetch('/api/analytics/buyers/' + encodeURIComponent(buyerName) + qs);
+                        if (res.ok) {
+                            this.buyerDossier = await res.json();
+                        } else {
+                            this.buyerDossier = { buyer_name: buyerName, found: false, lignes_budgetaires: [], ao_awards: [] };
+                        }
+                    } catch (e) {
+                        this.buyerDossier = { buyer_name: buyerName, found: false, lignes_budgetaires: [], ao_awards: [] };
+                    } finally {
+                        this.buyerDossierLoading = false;
                     }
                 },
 

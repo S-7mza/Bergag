@@ -1,0 +1,159 @@
+"""Tests for Competitor AO/BDC split, Buyer Ligne Budgétaire Art. 91 ranking, and AO award parsing."""
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from unittest.mock import AsyncMock, MagicMock
+import pytest
+
+from src.models.tender import Award
+from src.engine.competitor_radar import CompetitorRadar
+from src.engine.buyer_radar import BuyerRadar
+from src.ingestion.ao.spider import AoIngestionSpider
+
+
+def _make_award(
+    award_id: int,
+    reference: str,
+    buyer_name: str,
+    title: str,
+    winner_name: str,
+    amount: float,
+    published_at: datetime,
+    tender_id: int | None = None,
+    compound_ref_key: str = "",
+    devis_count: int | None = 3,
+) -> Award:
+    aw = Award(
+        tender_id=tender_id,
+        compound_ref_key=compound_ref_key or f"KEY:{award_id}",
+        reference=reference,
+        buyer_name_raw=buyer_name,
+        title_raw=title,
+        winner_name=winner_name,
+        amount_ttc=Decimal(str(amount)),
+        devis_received_count=devis_count,
+        status="Attribué",
+        published_at=published_at,
+    )
+    aw.id = award_id
+    return aw
+
+
+@pytest.mark.asyncio
+async def test_competitor_ao_vs_bdc_split():
+    now_2026 = datetime(2026, 6, 15, tzinfo=timezone.utc)
+    mock_session = AsyncMock()
+
+    # 1) get_top_competitors()
+    row_top = MagicMock(
+        winner_name="TECH MAROC SARL",
+        total_wins=3,
+        ao_wins=1,
+        bdc_wins=2,
+        total_awarded_mad=1060000.0,
+        ao_total_mad=850000.0,
+        bdc_total_mad=210000.0,
+        avg_contract_mad=353333.33,
+        total_devis=7,
+    )
+    res_top = MagicMock()
+    res_top.all.return_value = [row_top]
+    mock_session.execute.return_value = res_top
+
+    radar = CompetitorRadar(mock_session)
+    top = await radar.get_top_competitors(limit=10)
+    assert len(top) == 1
+    assert top[0]["winner_name"] == "TECH MAROC SARL"
+    assert top[0]["ao_wins"] == 1
+    assert top[0]["bdc_wins"] == 2
+    assert top[0]["ao_total_mad"] == 850000.0
+    assert top[0]["bdc_total_mad"] == 210000.0
+
+    # 2) get_competitor_profile()
+    aw_ao = _make_award(
+        1, "AO-10/2026", "Ministère Test",
+        "Développement d'une plateforme web et portail IA",
+        "TECH MAROC SARL", 850000.0, now_2026, tender_id=9001, compound_ref_key="AO:9001", devis_count=None,
+    )
+    aw_bdc = _make_award(
+        2, "BDC-1/2026", "Commune Alpha",
+        "Fourniture de matériel informatique et ordinateurs",
+        "TECH MAROC SARL", 120000.0, now_2026, tender_id=None, compound_ref_key="CA:1:2026", devis_count=4,
+    )
+
+    res_years = MagicMock()
+    res_years.all.return_value = [MagicMock(yr=2026), MagicMock(yr=2025)]
+
+    res_profile = MagicMock()
+    res_profile.all.return_value = [(aw_ao, "ao"), (aw_bdc, "bdc")]
+
+    res_rivals = MagicMock()
+    res_rivals.all.return_value = []
+
+    mock_session.execute.side_effect = [res_years, res_profile, res_rivals]
+    dossier = await radar.get_competitor_profile("TECH MAROC SARL", year=2026)
+
+    assert dossier["found"] is True
+    assert dossier["years_available"] == [2026, 2025]
+    assert dossier["ao_summary"]["count"] == 1
+    assert dossier["ao_summary"]["total_mad"] == 850000.0
+    assert dossier["bdc_summary"]["count"] == 1
+    assert dossier["bdc_summary"]["total_mad"] == 120000.0
+    assert dossier["bdc_summary"]["avg_devis"] == 4.0
+    assert {w["source_type"] for w in dossier["recent_wins"]} == {"ao", "bdc"}
+
+
+@pytest.mark.asyncio
+async def test_buyer_ligne_budgetaire_and_concentration():
+    now_2026 = datetime(2026, 5, 20, tzinfo=timezone.utc)
+    mock_session = AsyncMock()
+
+    aw1 = _make_award(1, "1/2026", "Agence Régionale X", "Acquisition d'ordinateurs et serveurs informatiques", "MONOPOLE IT", 180000.0, now_2026, devis_count=2)
+    aw2 = _make_award(2, "2/2026", "Agence Régionale X", "Fourniture de caméras de vidéosurveillance et switch réseau", "MONOPOLE IT", 150000.0, now_2026, devis_count=1)
+    aw3 = _make_award(3, "3/2026", "Agence Régionale X", "Achat d'imprimantes et onduleurs informatique", "MONOPOLE IT", 120000.0, now_2026, devis_count=3)
+    aw4 = _make_award(4, "4/2026", "Agence Régionale X", "Travaux d'aménagement et peinture des bureaux", "BATI NORD", 90000.0, now_2026, devis_count=5)
+    aw5 = _make_award(5, "5/2026", "Agence Régionale X", "Travaux de climatisation et plomberie", "CLIM SUD", 70000.0, now_2026, devis_count=4)
+
+    res_years = MagicMock()
+    res_years.all.return_value = [MagicMock(yr=2026)]
+
+    res_rows = MagicMock()
+    res_rows.all.return_value = [(aw1, "bdc"), (aw2, "bdc"), (aw3, "bdc"), (aw4, "bdc"), (aw5, "bdc")]
+
+    mock_session.execute.side_effect = [res_years, res_rows]
+    buyer_radar = BuyerRadar(mock_session)
+    dossier = await buyer_radar.get_buyer_dossier("Agence Régionale X", year=2026)
+
+    assert dossier["found"] is True
+    assert dossier["lignes_count"] == 2
+    assert dossier["total_bdc_count"] == 5
+
+    line1 = dossier["lignes_budgetaires"][0]
+    assert line1["ligne_label"] == "Matériel IT, Réseau & Sécurité"
+    assert line1["exhaustion_pct"] == 90.0
+    assert line1["remaining_mad"] == 50000.0
+    assert line1["cap_status"] == "critical"
+    assert line1["competition_verdict"] == "monopoly"
+    assert line1["distinct_winners_count"] == 1
+    assert line1["top_winner_name"] == "MONOPOLE IT"
+    assert len(line1["bdcs"]) == 3
+
+    line2 = dossier["lignes_budgetaires"][1]
+    assert line2["ligne_label"] == "Travaux & Aménagement"
+    assert line2["exhaustion_pct"] == 32.0
+    assert line2["competition_verdict"] == "competitive"
+    assert line2["distinct_winners_count"] == 2
+
+
+def test_ao_spider_parses_award_winner_and_amount():
+    html = """
+    <html><body>
+        <div id="ctl0_CONTENU_PAGE_panelObjet">Système d'information géographique</div>
+        <div id="ctl0_CONTENU_PAGE_panelAttributaire">Attributaire : GEOMATIQUE MAROC SA</div>
+        <div>Montant d'attribution TTC : 1 245 000,00 DH</div>
+    </body></html>
+    """
+    spider = AoIngestionSpider(client=None)
+    parsed = spider.parse_ao_detail(html, ref_consultation=55501, org_acronyme="abht")
+    assert parsed.get("winner_name") == "GEOMATIQUE MAROC SA"
+    assert parsed.get("awarded_amount_mad") == 1245000.0

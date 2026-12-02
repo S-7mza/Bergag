@@ -143,19 +143,28 @@ class AoIngestionService:
         existing_aw = (
             await self.session.execute(select(Award).where(Award.tender_id == portal_id))
         ).scalar_one_or_none()
+        raw_amt = ao_data.get("awarded_amount_mad") or ao_data.get("estimation_mad")
+        amt = Decimal(str(raw_amt)) if raw_amt is not None else Decimal("0.00")
+        real_winner = (ao_data.get("winner_name") or "").strip()
+
         if existing_aw is None:
-            amt = Decimal(str(ao_data["estimation_mad"])) if ao_data.get("estimation_mad") is not None else Decimal("0.00")
             self.session.add(Award(
                 tender_id=portal_id,
                 compound_ref_key=f"AO:{ao_data.get('ref_consultation', portal_id)}",
                 reference=tender.reference,
                 buyer_name_raw=ao_data.get("buyer_name") or "Organisme Public",
                 title_raw=tender.title,
-                winner_name=ao_data.get("winner_name") or "Attribué (Voir Avis AO)",
+                winner_name=real_winner or "Attribué (Voir Avis AO)",
                 amount_ttc=amt,
                 status="Attribué",
                 published_at=tender.published_at,
             ))
+            save_ao_extra_cache(portal_id, ao_data)
+        else:
+            if real_winner and existing_aw.winner_name in ("", "—", "Attribué (Voir Avis AO)"):
+                existing_aw.winner_name = real_winner
+            if amt > 0 and (existing_aw.amount_ttc or Decimal("0.00")) <= 0:
+                existing_aw.amount_ttc = amt
             save_ao_extra_cache(portal_id, ao_data)
         await self.session.flush()
         return tender
