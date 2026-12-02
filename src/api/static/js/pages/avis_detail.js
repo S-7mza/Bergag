@@ -80,6 +80,9 @@ function avisDetailPage(portalId) {
                 if (this.tender?.buyer_name && this.fetchBuyerArt91Hint) {
                     this.fetchBuyerArt91Hint(this.tender.buyer_name);
                 }
+                if (this.loadAoBrief) {
+                    this.loadAoBrief(this.portalId);
+                }
             } catch (e) {
                 this.error = 'Erreur réseau lors du chargement du dossier.';
             } finally {

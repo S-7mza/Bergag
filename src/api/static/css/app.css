@@ -166,7 +166,8 @@ html.light [class*="bg-gradient-to-"][class*="from-\[\#1"] {
 html.light [class*="border-slate-8"],
 html.light [class*="border-slate-7"],
 html.light [class*="border-white\/"],
-html.light [class*="divide-slate-8"] > :not([hidden]) ~ :not([hidden]) {
+html.light [class*="divide-slate-"] > *,
+html.light [class*="divide-slate-"] > :not([hidden]) ~ :not([hidden]) {
     border-color: #e2e8f0 !important;
 }
 html.light .text-white { color: #0f172a !important; }

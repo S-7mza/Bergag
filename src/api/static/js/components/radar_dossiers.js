@@ -92,6 +92,24 @@ window.BergagDossierMixin = function () {
         applyStep3Note: '',
         alignmentFeedbackState: null,
 
+        // Prompt IA & Synthèse Stratégique state
+        aoPromptText: '',
+        aoPromptMeta: null,
+        aoPromptLoading: false,
+        aoPromptShowPreview: false,
+        aoPromptMaxChars: 16000,
+        aoPromptIncludeRadar: true,
+        aoBriefDecision: '',
+        aoBriefSummary: '',
+        aoBriefUpdatedAt: null,
+        aoBriefEditMode: true,
+        aoBriefSaving: false,
+
+        // Antigravity Study Editor state
+        agStudyEditorOpen: false,
+        agStudyJsonInput: '',
+        attachmentFetchingServer: false,
+
         formatCountdown(deadlineIso) {
             if (!deadlineIso) return 'En cours';
             const diff = new Date(deadlineIso).getTime() - Date.now();
@@ -265,6 +283,168 @@ window.BergagDossierMixin = function () {
                 this.awardDetailData = { ...item, buyer_name: item.buyer_name || item.buyer || '', is_closed_award: true };
             } finally {
                 this.awardDetailLoading = false;
+            }
+        },
+
+        async loadAoBrief(portalId) {
+            this.aoPromptText = '';
+            this.aoPromptMeta = null;
+            this.aoPromptShowPreview = false;
+            this.aoBriefDecision = '';
+            this.aoBriefSummary = '';
+            this.aoBriefUpdatedAt = null;
+            this.aoBriefEditMode = true;
+            this.aoPromptMaxChars = this.tender?.source_type === 'ao' ? 32000 : 12000;
+            if (!portalId) return;
+            try {
+                const res = await window.BergagAPI.get(`/api/tenders/${portalId}/ai-brief`);
+                if (res.ok) {
+                    const data = await res.json();
+                    this.aoBriefDecision = data.decision || '';
+                    this.aoBriefSummary = data.summary || '';
+                    this.aoBriefUpdatedAt = data.updated_at || null;
+                    this.aoBriefEditMode = !this.aoBriefSummary;
+                }
+            } catch (e) {}
+        },
+
+        async generateAoPrompt() {
+            const portalId = this.tender?.portal_id;
+            if (!portalId) return;
+            this.aoPromptLoading = true;
+            try {
+                const params = new URLSearchParams({
+                    max_chars: String(this.aoPromptMaxChars || 12000),
+                    include_radar: String(!!this.aoPromptIncludeRadar),
+                    target_margin_pct: String(this.targetMarginPct ?? 25),
+                    tjm_mad: '1500',
+                });
+                const res = await window.BergagAPI.get(`/api/tenders/${portalId}/ai-prompt?${params.toString()}`);
+                const data = await res.json();
+                if (res.ok) {
+                    this.aoPromptText = data.prompt || '';
+                    this.aoPromptMeta = data;
+                    this.aoPromptShowPreview = true;
+                    Alpine.store('app').showToast(`✨ Prompt généré (${(data.char_count || 0).toLocaleString()} car.)`, 'success');
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur génération du prompt.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau génération prompt.', 'error');
+            } finally {
+                this.aoPromptLoading = false;
+            }
+        },
+
+        async copyAoPrompt() {
+            if (!this.aoPromptText) return;
+            try {
+                await navigator.clipboard.writeText(this.aoPromptText);
+                Alpine.store('app').showToast('📋 Prompt copié ! Collez-le dans votre IA.', 'success');
+            } catch (e) {
+                Alpine.store('app').showToast('Utilisez l’aperçu pour copier.', 'warning');
+            }
+        },
+
+        async saveAoBrief() {
+            const portalId = this.tender?.portal_id;
+            if (!portalId) return;
+            this.aoBriefSaving = true;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${portalId}/ai-brief`, {
+                    decision: this.aoBriefDecision,
+                    summary: this.aoBriefSummary,
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    this.aoBriefUpdatedAt = data.updated_at || new Date().toISOString();
+                    if (this.aoBriefSummary) this.aoBriefEditMode = false;
+                    Alpine.store('app').showToast('💾 Synthèse enregistrée !', 'success');
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde synthèse.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau sauvegarde.', 'error');
+            } finally {
+                this.aoBriefSaving = false;
+            }
+        },
+
+        openAgStudyEditor() {
+            if (!this.tender) return;
+            const existing = this.tender.antigravity_study;
+            if (existing) {
+                this.agStudyJsonInput = JSON.stringify(existing, null, 2);
+            } else {
+                const xyz = this.tender.xyz_evaluation || {};
+                this.agStudyJsonInput = JSON.stringify({
+                    verdict: this.tender.decision_verdict === 'GO' ? 'GO' : 'CONSIDER',
+                    priority_tier: xyz.priority_tier || 'P2',
+                    opportunity_score: xyz.opportunity_score || this.tender.match_score || 50,
+                    technical_fit_x: xyz.technical_fit_x || 50,
+                    commercial_value_y: xyz.commercial_value_y || 55,
+                    win_probability_z: xyz.win_probability_z || 70,
+                    why_reasons: (xyz.attention_drivers || []).map(d => `${d.axis}: ${d.label} — ${d.detail}`),
+                    bid_strategy: '',
+                }, null, 2);
+            }
+            this.agStudyEditorOpen = !this.agStudyEditorOpen;
+        },
+
+        copyAntigravityPrompt() {
+            if (!this.tender) return;
+            const t = this.tender;
+            const itemsText = (t.line_items || []).map(i => `- [${i.item_order || ''}] ${i.designation || i.title} (${i.quantity || ''} ${i.unit || ''}) : ${i.technical_specs || ''}`).join('\n');
+            const cps = t.xyz_evaluation?.cps_findings || {};
+            const activePrompt = localStorage.getItem('bergag_ag_prompt') || t.profile_config?.expert_prompt || 'Analyse ce marché public marocain en tant qu’expert.';
+            const promptPack = [
+                activePrompt,
+                `Avis #${t.portal_id} | Réf: ${t.reference} | Acheteur: ${t.buyer_name} | Lieu: ${t.execution_location} | Clôture: ${t.deadline_at}`,
+                `<tender_cps_data>\nIntitulé: ${t.title}\nPrestation: ${t.prestation_type || 'N/A'}\nBordereau:\n${itemsText || '(Aucun article HTML)'}\n${cps.cps_excerpt ? 'Extrait CPS:\n' + cps.cps_excerpt : ''}\n</tender_cps_data>`,
+                `Format JSON attendu pour POST /api/agent/antigravity/study/${t.portal_id}: {"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3|ARCHIVE","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"..."}`,
+            ].filter(Boolean).join('\n\n');
+
+            navigator.clipboard.writeText(promptPack).then(() => {
+                Alpine.store('app').showToast(`Dossier #${t.portal_id} + prompt copié pour Antigravity !`, 'success');
+            }).catch(() => {
+                Alpine.store('app').showToast('Impossible de copier.', 'error');
+            });
+        },
+
+        async saveAntigravityJson() {
+            if (!this.tender) return;
+            try {
+                const parsed = JSON.parse(this.agStudyJsonInput);
+                const res = await window.BergagAPI.post(`/api/agent/antigravity/study/${this.tender.portal_id}`, parsed);
+                const data = await res.json();
+                if (!res.ok) {
+                    Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde Antigravity.', 'error');
+                    return;
+                }
+                this.agStudyEditorOpen = false;
+                Alpine.store('app').showToast(`Étude Antigravity enregistrée pour #${this.tender.portal_id} !`, 'success');
+                if (this.loadDossier) await this.loadDossier();
+            } catch (e) {
+                Alpine.store('app').showToast('JSON invalide : ' + (e.message || e), 'error');
+            }
+        },
+
+        async fetchSingleTenderOnServer() {
+            if (!this.tender?.portal_id) return;
+            this.attachmentFetchingServer = true;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${this.tender.portal_id}/attachment/fetch`, {});
+                if (res.ok) {
+                    Alpine.store('app').showToast('📦 Pièces récupérées depuis le serveur !', 'success');
+                    if (this.loadDossier) await this.loadDossier();
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || 'Récupération serveur indisponible.', 'warning');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.attachmentFetchingServer = false;
             }
         },
     };

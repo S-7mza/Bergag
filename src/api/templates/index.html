@@ -8717,8 +8717,8 @@
                     </div>
 
                     <!-- 3. 2x2 Essential Metadata Grid (with Clickable Buyer -> Art. 91 Sheet) -->
-                    <div class="grid grid-cols-2 rounded-2xl border border-slate-800 bg-slate-950/90 overflow-hidden divide-x divide-y divide-slate-800/80">
-                        <div class="p-3 space-y-1">
+                    <div class="grid grid-cols-2 gap-px rounded-2xl border border-slate-800 bg-slate-800/70 overflow-hidden">
+                        <div class="p-3.5 space-y-1 bg-slate-950">
                             <span class="text-slate-500 text-[10px] block uppercase font-mono font-semibold">Acheteur</span>
                             <button type="button"
                                     @click="openBuyerDossier(activeTender?.buyer_name)"
@@ -8731,15 +8731,15 @@
                                         x-text="'Art.91: ' + (buyerArt91Hint?.lignes_budgetaires?.[0]?.exhaustion_pct || 0) + '% · ' + (buyerArt91Hint?.lignes_count || 0) + ' lignes →'"></button>
                             </div>
                         </div>
-                        <div class="p-3 space-y-1">
+                        <div class="p-3.5 space-y-1 bg-slate-950">
                             <span class="text-slate-500 text-[10px] block uppercase font-mono font-semibold">Ville</span>
                             <span class="font-bold text-slate-200 block leading-snug" x-text="activeTender?.execution_location || 'Maroc'"></span>
                         </div>
-                        <div class="p-3 space-y-1">
+                        <div class="p-3.5 space-y-1 bg-slate-950">
                             <span class="text-slate-500 text-[10px] block uppercase font-mono font-semibold">Clôture</span>
                             <span class="font-bold font-mono block" :class="getCountdownUrgencyClass(activeTender?.deadline_at)" x-text="formatCountdown(activeTender?.deadline_at)"></span>
                         </div>
-                        <div class="p-3 space-y-1">
+                        <div class="p-3.5 space-y-1 bg-slate-950">
                             <span class="text-slate-500 text-[10px] block uppercase font-mono font-semibold">Prestation / Budget</span>
                             <span class="font-bold text-slate-200 block"
                                   x-text="activeTender?.source_type === 'ao'
