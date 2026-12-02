@@ -8783,7 +8783,7 @@
                         </div>
                         <button x-show="(activeTender?.line_items?.length || 0) > 5" type="button" @click="showAllLineItems = !showAllLineItems"
                                 class="text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 underline decoration-indigo-500/40"
-                                x-text="showAllLineItems ? 'Réduire la liste' : ('Voir les ' + activeTender.line_items.length + ' articles')"></button>
+                                x-text="showAllLineItems ? 'Réduire la liste' : ('Voir les ' + (activeTender?.line_items?.length || 0) + ' articles')"></button>
 
                         <!-- Primary CPS / DCE Download Button -->
                         <div class="flex flex-wrap items-center gap-2">
@@ -11586,7 +11586,8 @@
                     this.recalculatingScores = true;
                     try {
                         const prof = encodeURIComponent(this.selectedProfile || 'special_ai_hybrid');
-                        const res = await fetch(`/api/recalculate-scores?profile_name=${prof}&source_type=all`, {
+                        const srcType = encodeURIComponent(this.sourceType || 'bdc');
+                        const res = await fetch(`/api/recalculate-scores?profile_name=${prof}&source_type=${srcType}`, {
                             method: 'POST',
                             headers: window.BergagAPI ? window.BergagAPI.authHeaders() : {},
                         });

@@ -698,17 +698,26 @@ async def recalculate_scores_endpoint(
     if isinstance(_STAGE23_CACHE, dict):
         _STAGE23_CACHE.clear()
 
-    ai_matching_agent.invalidate_diagnosis(profile_id=profile_name)
+    if not profile_name or profile_name in ("all", "special_ai_hybrid", "software_data"):
+        ai_matching_agent.invalidate_diagnosis(profile_id=profile_name)
     invalidate_feed_cache(profile_name, prewarm=False)
 
     targets = _all_prewarm_targets(profile_name)
     if source_type in ("bdc", "ao"):
         targets = [(p, s) for p, s in targets if s == source_type]
 
-    await prewarm_feed_caches(targets)
-    ai_matching_agent._persist_ledger()
+    # Run prewarm asynchronously with a short foreground wait (avoids Cloudflare 100s 524 timeout)
+    import asyncio
+    task = asyncio.create_task(prewarm_feed_caches(targets))
+    background = False
+    try:
+        await asyncio.wait_for(asyncio.shield(task), timeout=20.0)
+    except asyncio.TimeoutError:
+        background = True
+
     return {
         "status": "ok",
+        "background": background,
         "recalculated": [f"{p}:{s}" for p, s in targets],
         "count": len(targets),
         "calculated_at": datetime.now(timezone.utc).isoformat(),
