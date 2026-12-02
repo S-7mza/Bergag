@@ -40,8 +40,16 @@ class PricingHelper:
         Retrieves real awarded prices from the awards table for similar objects or same buyer.
         """
         try:
+            from datetime import datetime, timedelta, timezone
+            from sqlalchemy import text as _sa_text
+            recent_cutoff = datetime.now(timezone.utc) - timedelta(days=365)
+            try:
+                await session.execute(_sa_text("SET LOCAL statement_timeout = '3000'"))
+            except Exception:
+                pass
             stmt = (
                 select(Award)
+                .where(Award.published_at >= recent_cutoff)
                 .where(Award.title_raw.ilike(f"%{title_keyword}%"))
                 .order_by(desc(Award.published_at))
                 .limit(limit)

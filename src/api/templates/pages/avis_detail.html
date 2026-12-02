@@ -139,7 +139,7 @@
                            class="px-3.5 py-2 bg-indigo-600/25 hover:bg-indigo-600/45 text-indigo-200 border border-indigo-500/40 rounded-xl text-xs font-bold inline-flex items-center gap-2">
                             <span>📦</span>
                             <span>Télécharger Dossier CPS (.ZIP)</span>
-                            <span x-show="attachmentFiles?.file_count" class="text-[10px] font-mono text-indigo-300" x-text="'(' + attachmentFiles.file_count + ' fic.)'"></span>
+                            <span x-show="attachmentFiles?.file_count" class="text-[10px] font-mono text-indigo-300" x-text="'(' + (attachmentFiles?.file_count || 0) + ' fic.)'"></span>
                         </a>
                     </div>
                 </div>
@@ -196,19 +196,19 @@
                             <div x-show="similarAwards?.price_estimation?.sample_size > 0" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center font-mono text-[11px]">
                                 <div class="bg-slate-900 p-2 rounded-xl border border-slate-800">
                                     <span class="text-[9px] text-slate-500 block uppercase">Médiane</span>
-                                    <span class="font-bold text-amber-300" x-text="Math.round(similarAwards.price_estimation.median_amount_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                    <span class="font-bold text-amber-300" x-text="Math.round(similarAwards?.price_estimation?.median_amount_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
                                 </div>
                                 <div class="bg-slate-900 p-2 rounded-xl border border-slate-800">
                                     <span class="text-[9px] text-slate-500 block uppercase">Fourchette</span>
-                                    <span class="font-semibold text-slate-200" x-text="Math.round((similarAwards.price_estimation.min_amount_mad||0)/1000) + 'k–' + Math.round((similarAwards.price_estimation.max_amount_mad||0)/1000) + 'k'"></span>
+                                    <span class="font-semibold text-slate-200" x-text="Math.round((similarAwards?.price_estimation?.min_amount_mad || 0)/1000) + 'k–' + Math.round((similarAwards?.price_estimation?.max_amount_mad || 0)/1000) + 'k'"></span>
                                 </div>
                                 <div class="bg-slate-900 p-2 rounded-xl border border-slate-800">
                                     <span class="text-[9px] text-slate-500 block uppercase">Moyenne</span>
-                                    <span class="font-bold text-emerald-300" x-text="Math.round(similarAwards.price_estimation.avg_amount_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                    <span class="font-bold text-emerald-300" x-text="Math.round(similarAwards?.price_estimation?.avg_amount_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
                                 </div>
                                 <div class="bg-slate-900 p-2 rounded-xl border border-slate-800">
                                     <span class="text-[9px] text-slate-500 block uppercase">Concurrence</span>
-                                    <span class="font-semibold text-sky-300" x-text="similarAwards.price_estimation.avg_devis_count ? (similarAwards.price_estimation.avg_devis_count + ' devis') : similarAwards.price_estimation.competition_level"></span>
+                                    <span class="font-semibold text-sky-300" x-text="similarAwards?.price_estimation?.avg_devis_count ? (similarAwards.price_estimation.avg_devis_count + ' devis') : (similarAwards?.price_estimation?.competition_level || '—')"></span>
                                 </div>
                             </div>
 

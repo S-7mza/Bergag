@@ -10,7 +10,7 @@ import logging
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any, Tuple
-from fastapi import APIRouter, Depends, Query, HTTPException, Response, UploadFile, File
+from fastapi import APIRouter, Depends, Query, HTTPException, Response, UploadFile, File, Header
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, desc, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1353,9 +1353,17 @@ async def trigger_cancellation_reconciliation(
 async def get_tender_detail(
     portal_id: int,
     profile_name: str = Query("it_hardware", description="Profile configuration to score against"),
+    authorization: Optional[str] = Header(None),
     session: AsyncSession = Depends(get_db_session)
 ):
     """Returns full details, specifications, line items, and real-time decision scoring for a tender"""
+    if authorization:
+        try:
+            current_user = await get_current_user(authorization=authorization, session=session)
+            if not user_can_access_profile(current_user, profile_name):
+                profile_name = current_user.default_profile or profile_name
+        except HTTPException:
+            pass
     stmt = (
         select(Tender)
         .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
@@ -1535,6 +1543,12 @@ async def get_tender_detail(
             similar_awards_median_mad=market_ctx.get("similar_awards_median_mad"),
             similar_awards_count=market_ctx.get("similar_awards_count", 0),
             incumbent_share_pct=market_ctx.get("incumbent_share_pct"),
+            profile_name=getattr(profile, "profile_name", None),
+            show_hardware_dependency=bool(
+                getattr(profile, "show_hardware_dependency", None)
+                if getattr(profile, "show_hardware_dependency", None) is not None
+                else getattr(getattr(profile, "scoring_weights", None), "enable_hardware_damping", False)
+            ),
         ).model_dump()
 
     detail_portal_url = (
@@ -2238,21 +2252,25 @@ async def get_tender_attachment_files(
                 "message": "Aucune pièce jointe disponible pour cette consultation.",
                 "files": []
             }
-        # Pre-fetch and cache BDC archive
+        # Pre-fetch and cache BDC archive (bounded to 12s so portal WAF never causes 524)
+        import asyncio
         client = PortalHttpClient()
         try:
-            attachment_url = t.attachment_url
-            if not attachment_url:
-                spider = DetailSpider(client)
-                _, detail_data = await spider.fetch_detail(portal_id)
-                attachment_url = detail_data.get("attachment_url")
+            async def _fetch_bdc_archive():
+                attachment_url = t.attachment_url
+                if not attachment_url:
+                    spider = DetailSpider(client)
+                    _, detail_data = await spider.fetch_detail(portal_id)
+                    attachment_url = detail_data.get("attachment_url")
+                    if attachment_url:
+                        t.attachment_available = True
+                        t.attachment_url = attachment_url
+                        await session.commit()
                 if attachment_url:
-                    t.attachment_available = True
-                    t.attachment_url = attachment_url
-                    await session.commit()
-            if attachment_url:
-                zip_bytes = await client.download_binary(attachment_url)
-                cache_file.write_bytes(zip_bytes)
+                    zip_bytes = await client.download_binary(attachment_url)
+                    cache_file.write_bytes(zip_bytes)
+
+            await asyncio.wait_for(_fetch_bdc_archive(), timeout=12.0)
         except Exception as e:
             logger.warning(f"Could not fetch attachment archive for #{portal_id}: {e}")
             return {

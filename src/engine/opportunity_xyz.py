@@ -43,19 +43,23 @@ class OpportunityXYZEngine:
         similar_awards_median_mad: Optional[float] = None,
         similar_awards_count: int = 0,
         incumbent_share_pct: Optional[float] = None,
+        profile_name: Optional[str] = None,
+        show_hardware_dependency: bool = False,
     ) -> OpportunityXYZResult:
         drivers: List[AttentionDriver] = []
         x_score = round(max(0.0, min(100.0, technical_fit_x)), 1)
 
         # --- Axis X Drivers ---
-        if x_score >= 75.0 and hardware_dependency in ("NONE", "LOW"):
+        if x_score >= 75.0 and (not show_hardware_dependency or hardware_dependency in ("NONE", "LOW")):
+            domain_label = primary_domain or profile_name or "Périmètre du profil"
+            hw_note = f" (dépendance matérielle : {hardware_dependency})" if show_hardware_dependency else ""
             drivers.append(AttentionDriver(
                 axis="X",
                 impact="+25 pts",
                 label="Adéquation Technique Forte",
-                detail=f"{primary_domain or 'Périmètre logiciel/web'} aligné à {x_score:.0f}% (dépendance matérielle : {hardware_dependency}).",
+                detail=f"{domain_label} aligné à {x_score:.0f}%{hw_note}.",
             ))
-        elif hardware_dependency == "HIGH":
+        elif show_hardware_dependency and hardware_dependency == "HIGH":
             drivers.append(AttentionDriver(
                 axis="RISK",
                 impact="-30 pts",
@@ -67,7 +71,7 @@ class OpportunityXYZEngine:
             drivers.append(AttentionDriver(
                 axis="X",
                 impact="+10 pts",
-                label="Livrables Logiciels Identifiés (CPS)",
+                label="Livrables & Exigences Identifiés (CPS)",
                 detail=", ".join(cps_findings.deliverables[:4]),
             ))
 

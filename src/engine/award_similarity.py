@@ -404,20 +404,32 @@ class AwardSimilarityEngine:
                 ),
             }
 
+        from datetime import timedelta
+        recent_cutoff = datetime.now(timezone.utc) - timedelta(days=540)
         tender_source_type = getattr(tender, "source_type", "bdc") or "bdc"
         filters = [Award.title_raw.ilike(f"%{kw}%") for kw in search_keywords]
         stmt = (
             select(Award)
             .where(Award.status == "Attribué")
             .where(Award.amount_ttc > 0)
+            .where(Award.published_at >= recent_cutoff)
             .where(or_(*filters))
         )
         if tender_source_type == "ao":
             stmt = stmt.where(or_(Award.compound_ref_key.ilike("AO:%"), Award.amount_ttc >= 150000))
         stmt = stmt.order_by(desc(Award.published_at)).limit(candidate_pool_limit)
 
-        res = await session.execute(stmt)
-        candidates = list(res.scalars().all())
+        try:
+            from sqlalchemy import text as _sa_text
+            await session.execute(_sa_text("SET LOCAL statement_timeout = '4000'"))
+        except Exception:
+            pass
+
+        try:
+            res = await session.execute(stmt)
+            candidates = list(res.scalars().all())
+        except Exception:
+            candidates = []
 
         analysis = cls.analyze_candidates(
             tender_title=tender.title or "",

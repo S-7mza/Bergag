@@ -326,12 +326,17 @@ class ScoringCascadeEngine:
 
         # --- Stage 6: CPS Extraction, X/Y/Z Opportunity Drivers & Antigravity Manual Study ---
         cps_findings = CPSDeterministicExtractor.extract(tender_data)
+        show_hw = getattr(profile, "show_hardware_dependency", None)
+        if show_hw is None:
+            show_hw = bool(getattr(getattr(profile, "scoring_weights", None), "enable_hardware_damping", False))
         xyz_res = OpportunityXYZEngine.evaluate(
             tender_data=tender_data,
             technical_fit_x=overall_score,
             hardware_dependency=(ai_diag.hardware_dependency if ai_diag else "NONE"),
             primary_domain=(ai_diag.primary_domain if ai_diag else ""),
             cps_findings=cps_findings,
+            profile_name=getattr(profile, "profile_name", None),
+            show_hardware_dependency=bool(show_hw),
         )
 
         ag_study: Optional[AntigravityStudyRecord] = (

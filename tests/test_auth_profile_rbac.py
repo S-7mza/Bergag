@@ -343,3 +343,56 @@ async def test_bascule_mondial_profile_scoring_and_rbac():
     res_bad = await engine.evaluate_tender(false_positive_tender, prof)
     assert res_bad.decision_recommendation == "NO-GO"
     assert res_bad.overall_score == 0.0
+
+
+@pytest.mark.asyncio
+async def test_bascule_mondial_fiche_no_hardcoded_it_text():
+    from datetime import datetime, timedelta, timezone
+    from src.engine.ai_diagnostician import AIAvisDiagnostician
+    from src.engine.scoring_cascade import ScoringCascadeEngine
+    from src.profiles.loader import load_profile
+
+    prof = load_profile("bascule_mondial")
+    engine = ScoringCascadeEngine()
+    future_dl = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+
+    non_matching_tender = {
+        "portal_id": 990003,
+        "reference": "BDC-99/2026",
+        "title": "Acquisition et livraison d'étalon de référence pour les champs neutroniques",
+        "buyer_name": "CNESTEN",
+        "main_category": "Fournitures",
+        "prestation_type": "Fournitures",
+        "execution_location": "Maâmora",
+        "deadline_at": future_dl,
+        "status": "active",
+        "line_items": [{"designation": "Étalon de référence neutronique", "quantity": 1, "unit": "U"}],
+    }
+
+    res = await engine.evaluate_tender(non_matching_tender, prof)
+    diag = AIAvisDiagnostician.diagnose_tender(non_matching_tender, profile=prof)
+
+    # Ensure zero hardcoded Web/Data/AI or IT-only strings leak into non-IT profile diagnostics/drivers
+    driver_texts = [
+        f"{d.get('label', '')} {d.get('detail', '')}"
+        for d in ((res.xyz_evaluation or {}).get("attention_drivers") or [])
+    ]
+    combined_text = " ".join([
+        diag.strategic_recommendation,
+        diag.diagnostic_summary,
+        diag.primary_domain,
+        res.llm_reasoning or "",
+        *driver_texts,
+    ]).lower()
+
+    for forbidden in (
+        "développement, web et data",
+        "informatique générale",
+        "logiciel/web",
+        "forte dominance matérielle",
+        "livrables logiciels",
+        "développement/données",
+    ):
+        assert forbidden not in combined_text, f"Unexpected hardcoded IT text '{forbidden}' in: {combined_text}"
+
+    assert prof.profile_name.lower() in diag.diagnostic_summary.lower()
