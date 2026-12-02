@@ -1,18 +1,25 @@
 /**
  * Core HTTP client for Bergag MPA pages.
- * Automatically attaches JWT Bearer token from localStorage.
+ * Uses HttpOnly SameSite=Lax cookies automatically (credentials: 'same-origin')
+ * with defensive localStorage Bearer fallback (safe under Tracking Prevention).
  */
 window.BergagAPI = {
     getToken() {
-        return localStorage.getItem('bergag_token') || '';
+        try {
+            return localStorage.getItem('bergag_token') || '';
+        } catch (e) {
+            return '';
+        }
     },
 
     setToken(token) {
-        if (token) {
-            localStorage.setItem('bergag_token', token);
-        } else {
-            localStorage.removeItem('bergag_token');
-        }
+        try {
+            if (token) {
+                localStorage.setItem('bergag_token', token);
+            } else {
+                localStorage.removeItem('bergag_token');
+            }
+        } catch (e) {}
     },
 
     authHeaders(extra = {}) {
@@ -29,7 +36,11 @@ window.BergagAPI = {
         if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
             headers['Content-Type'] = 'application/json';
         }
-        const res = await fetch(url, { ...options, headers });
+        const res = await fetch(url, {
+            credentials: 'same-origin',
+            ...options,
+            headers,
+        });
         if (res.status === 401 && !url.includes('/api/auth/')) {
             const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
             window.location.href = `/login?next=${nextUrl}`;

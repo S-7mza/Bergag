@@ -16,7 +16,11 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%2310b981%22/><text x=%2216%22 y=%2222%22 font-family=%22Inter,sans-serif%22 font-weight=%22700%22 font-size=%2218%22 fill=%22%2309090b%22 text-anchor=%22middle%22>B</text></svg>">
 
-    <!-- Tailwind CSS CDN -->
+    {% if has_compiled_tailwind %}
+    <!-- Precompiled Tailwind CSS (Production Build) -->
+    <link rel="stylesheet" href="/static/css/tailwind.min.css?v=20261202c">
+    {% else %}
+    <!-- Tailwind CSS CDN (Local Dev Fallback) -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
@@ -31,16 +35,21 @@
             }
         }
     </script>
+    {% endif %}
 
     <!-- Core App Scripts (must load before Alpine) -->
     <script>
-        if (localStorage.getItem('bergag_theme') === 'light') {
-            document.documentElement.classList.remove('dark', 'bg-[#0a0c10]');
-            document.documentElement.classList.add('light', 'bg-slate-100');
-        }
+        window.__BERGAG_SSR_USER__ = {{ (ssr_user.model_dump() if ssr_user is defined and ssr_user else none) | tojson }};
+        try {
+            if (localStorage.getItem('bergag_theme') === 'light') {
+                document.documentElement.classList.remove('dark', 'bg-[#0a0c10]');
+                document.documentElement.classList.add('light', 'bg-slate-100');
+            }
+        } catch (e) {}
     </script>
-    <script src="/static/js/core/api.js"></script>
-    <script src="/static/js/core/store.js"></script>
+    <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
+    <script src="/static/js/core/api.js?v=20261202c"></script>
+    <script src="/static/js/core/store.js?v=20261202c"></script>
     {% block head_scripts %}{% endblock %}
 
     <!-- Alpine.js CDN -->

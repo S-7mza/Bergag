@@ -25,12 +25,14 @@ pydantic>=2.7.0
 pydantic-settings>=2.2.0
 pyyaml>=6.0.1
 
-# Scheduling & Delivery
+# Scheduling, Queue & Delivery
 APScheduler>=3.10.4
+redis>=5.0.0
+arq>=0.26.0
 
 # Web Dashboard & API
 fastapi>=0.110.0
-uvicorn>=0.29.0
+uvicorn[standard]>=0.29.0
 python-multipart>=0.0.9
 jinja2>=3.1.4
 pillow>=10.0.0

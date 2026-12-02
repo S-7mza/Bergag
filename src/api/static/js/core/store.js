@@ -36,6 +36,28 @@ document.addEventListener('alpine:init', () => {
         },
 
         async initAuth({ requireAdmin = false, requireAuth = false } = {}) {
+            // Hydrate immediately from SSR HttpOnly cookie context if available (zero flicker)
+            const ssrUser = window.__BERGAG_SSR_USER__;
+            if (ssrUser && ssrUser.email) {
+                this.currentUser = {
+                    full_name: ssrUser.full_name || ssrUser.email || 'Utilisateur',
+                    email: ssrUser.email || '',
+                    role: ssrUser.role || 'viewer',
+                    title: ssrUser.title || '',
+                    default_profile: ssrUser.default_profile || 'it_hardware',
+                    allowed_profiles: ssrUser.allowed_profiles || ['*'],
+                    permissions: ssrUser.permissions || [],
+                };
+                this.isAuthenticated = true;
+                this.authLoading = false;
+                if (requireAdmin && this.currentUser.role !== 'admin') {
+                    this.showToast('Accès réservé aux administrateurs.', 'error');
+                    window.location.href = '/';
+                    return false;
+                }
+                this.fetchMarketPulse();
+                return true;
+            }
             this.authLoading = true;
             try {
                 const res = await window.BergagAPI.get('/api/auth/me');
@@ -85,7 +107,10 @@ document.addEventListener('alpine:init', () => {
             } catch (e) {}
         },
 
-        logout() {
+        async logout() {
+            try {
+                await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+            } catch (e) {}
             window.BergagAPI.setToken(null);
             this.isAuthenticated = false;
             this.currentUser = { full_name: '', email: '', role: 'viewer', permissions: [] };

@@ -1,0 +1,38 @@
+from arq.connections import RedisSettings
+
+from src.config.settings import settings
+from src.core.redis_bus import QUEUE_CRAWL, QUEUE_FAST
+from src.workers.tasks import (
+    task_attachment_fetch_and_extract,
+    task_recalculate_scores,
+    task_run_ingestion_batch,
+    task_send_daily_digest,
+    task_sync_all_profiles,
+)
+
+
+class FastWorkerSettings:
+    """Lightweight worker for scoring, DB match sync, feed prewarm, and email dispatch."""
+
+    functions = [
+        task_recalculate_scores,
+        task_sync_all_profiles,
+        task_send_daily_digest,
+    ]
+    queue_name = QUEUE_FAST
+    redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    max_jobs = 4
+    job_timeout = 600
+
+
+class CrawlWorkerSettings:
+    """Heavy worker (Playwright + Tesseract OCR) for WAF scraping and attachment extraction."""
+
+    functions = [
+        task_run_ingestion_batch,
+        task_attachment_fetch_and_extract,
+    ]
+    queue_name = QUEUE_CRAWL
+    redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    max_jobs = 2
+    job_timeout = 1800

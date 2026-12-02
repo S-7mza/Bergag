@@ -158,7 +158,7 @@ def render_decision_card_html(
             </div>
 
             <p style="font-size: 12px; color: #9CA3AF; text-align: center; margin-top: 24px;">
-                Alerte générée automatiquement par Antigravity Intelligence &bull; Profil : {profile.profile_name}
+                Alerte générée automatiquement par Bergag Alertes Marchés &bull; Profil : {profile.profile_name}
             </p>
         </div>
     </div>
@@ -376,15 +376,22 @@ class EmailDispatcher:
         self.password = settings.smtp_password.replace(" ", "").strip() if settings.smtp_password else ""
         self.recipient = (settings.alert_recipient_email or self.user).strip()
 
-    def _send_sync_with_status(self, subject: str, text_body: str, html_body: str) -> tuple[bool, str, Optional[str]]:
+    def _send_sync_with_status(
+        self,
+        subject: str,
+        text_body: str,
+        html_body: str,
+        recipient_override: Optional[str] = None,
+    ) -> tuple[bool, str, Optional[str]]:
+        target_recipient = (recipient_override or self.recipient or "").strip()
         if not self.user or not self.password:
-            logger.info(f"[MOCK EMAIL] Gmail SMTP not configured. Would send to {self.recipient}:\nSubject: {subject}")
+            logger.info(f"[MOCK EMAIL] Gmail SMTP not configured. Would send to {target_recipient}:\nSubject: {subject}")
             return True, "mocked", None
 
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
-        msg["From"] = f"Antigravity BDC Alerts <{self.user}>"
-        msg["To"] = self.recipient
+        msg["From"] = f"Bergag Alertes Marchés <{self.user}>"
+        msg["To"] = target_recipient
 
         msg.attach(MIMEText(text_body, "plain", "utf-8"))
         msg.attach(MIMEText(html_body, "html", "utf-8"))
@@ -396,35 +403,39 @@ class EmailDispatcher:
                 server.ehlo()
                 server.login(self.user, self.password)
                 server.send_message(msg)
-                logger.info(f"Decision Card email successfully sent to {self.recipient} via Gmail SMTP")
+                logger.info(f"Decision Card email successfully sent to {target_recipient} via Gmail SMTP")
                 return True, "sent", None
         except Exception as e:
             logger.error(f"Failed to send email via Gmail SMTP: {e}")
             return False, "failed", str(e)
 
-    def _send_sync(self, subject: str, text_body: str, html_body: str) -> bool:
-        ok, _, _ = self._send_sync_with_status(subject, text_body, html_body)
+    def _send_sync(self, subject: str, text_body: str, html_body: str, recipient_override: Optional[str] = None) -> bool:
+        ok, _, _ = self._send_sync_with_status(subject, text_body, html_body, recipient_override=recipient_override)
         return ok
 
     async def send_decision_card(
         self, 
         tender_data: Dict[str, Any], 
         result: CascadeEvaluationResult, 
-        profile: CompanyProfileSchema
+        profile: CompanyProfileSchema,
+        recipient_override: Optional[str] = None,
     ) -> bool:
         """Asynchronously dispatches decision card email and logs full history"""
         ref = tender_data.get("reference", "")
         portal_id = tender_data.get("portal_id")
+        target_recipient = (recipient_override or self.recipient or "unconfigured").strip()
         verdict = "RECOMMENDED GO" if result.decision_recommendation == "GO" else result.decision_recommendation
-        subject = f"[{result.overall_score:.0f}% {verdict}] {tender_data.get('title', '')[:50]} (Réf: {ref})"
+        subject = f"[Alerte {verdict} · {result.overall_score:.0f}%] {tender_data.get('title', '')[:50]} (Réf: {ref})"
 
         html_body = render_decision_card_html(tender_data, result, profile)
         text_body = render_decision_card_text(tender_data, result, profile)
 
-        ok, status, err = await asyncio.to_thread(self._send_sync_with_status, subject, text_body, html_body)
+        ok, status, err = await asyncio.to_thread(
+            self._send_sync_with_status, subject, text_body, html_body, target_recipient
+        )
         await email_history_manager.record(
             email_type="decision_card",
-            recipient=self.recipient or "unconfigured",
+            recipient=target_recipient,
             subject=subject,
             status=status,
             html_content=html_body,
@@ -439,25 +450,31 @@ class EmailDispatcher:
         items: List[Dict[str, Any]],
         digest_date: str,
         min_score: float = 70.0,
+        recipient_override: Optional[str] = None,
+        profile_name: Optional[str] = None,
     ) -> bool:
-        """Dispatches the 08:00 AM consolidated daily digest of new offers >= min_score and logs full history."""
+        """Dispatches the consolidated daily digest of new offers >= min_score and logs full history."""
         if not items:
             logger.info(f"[DailyDigest] No new offers >= {min_score:.0f}% for {digest_date}; skipping email.")
             return False
 
+        target_recipient = (recipient_override or self.recipient or "unconfigured").strip()
         count = len(items)
         top_score = max(max(float(i.get("ai_score", 0.0)), float(i.get("cascade_score", 0.0))) for i in items)
+        prefix = f"[{profile_name}] " if profile_name else ""
         subject = (
-            f"🎯 Opportunités Marchés Publics ({digest_date}) : "
+            f"📢 {prefix}Alertes Marchés Publics ({digest_date}) : "
             f"{count} nouvelle{'s' if count > 1 else ''} offre{'s' if count > 1 else ''} "
-            f"≥ {min_score:.0f}% · Top {top_score:.0f}%"
+            f"· Max {top_score:.0f}%"
         )
         html_body = render_daily_digest_html(items, digest_date, min_score)
         text_body = render_daily_digest_text(items, digest_date, min_score)
-        ok, status, err = await asyncio.to_thread(self._send_sync_with_status, subject, text_body, html_body)
+        ok, status, err = await asyncio.to_thread(
+            self._send_sync_with_status, subject, text_body, html_body, target_recipient
+        )
         await email_history_manager.record(
             email_type="daily_digest",
-            recipient=self.recipient or "unconfigured",
+            recipient=target_recipient,
             subject=subject,
             status=status,
             html_content=html_body,

@@ -1,35 +1,27 @@
 @echo off
-chcp 65001 >nul
-title Deploy ^& Update Bergag Production
-color 0E
-cls
+title Deploy Bergag Production
 echo ===============================================================================
-echo   1-Click Update ^& Deploy: Bergag Production Server (192.168.1.3)
+echo   1-Click Update and Deploy - Bergag Production Server (192.168.1.3)
 echo ===============================================================================
 echo.
-echo Running remote git pull and container restart in /opt/bergag...
+echo Running remote git pull, image build, migrations, and health check in /opt/bergag...
 echo.
 
-ssh 192.168.1.3 "cd /opt/bergag && echo '--> Pulling latest commits from GitHub...' && git pull origin main && echo '--> Restarting web & worker containers (fast no-build sync)...' && docker compose up -d --no-build && docker compose restart web ingestion-worker && echo '--> Container status:' && docker compose ps"
+ssh 192.168.1.3 "cd /opt/bergag && git pull origin main && docker compose up -d --build && { docker compose exec -T web env PYTHONPATH=. python scripts/migrate_json_to_postgres.py || true; } && docker compose ps && curl -fsS http://127.0.0.1:8000/health/ready"
 
 if errorlevel 1 (
-    color 0C
     echo.
     echo ===============================================================================
-    echo [ERROR] Deployment failed!
-    echo  - If you see "No route to host": verify VPN/LAN or jump host (41.214.254.0)
-    echo    and ensure 192.168.1.3 is powered on and reachable.
-    echo  - If Dockerfile/requirements.txt changed, run: docker compose up -d --build
+    echo [ERROR] Deployment failed. Check VPN/SSH connectivity to 192.168.1.3.
     echo ===============================================================================
     echo.
     pause
     exit /b 1
 )
 
-color 0A
 echo.
 echo ===============================================================================
-echo [OK] Deployment completed! Check status at https://bergag.nexenflow.com
+echo [OK] Deployment completed. Status: https://bergag.nexenflow.com/health/ready
 echo ===============================================================================
 echo.
 pause

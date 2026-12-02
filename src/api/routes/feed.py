@@ -681,18 +681,20 @@ def _expand_search_word_variants(word: str) -> List[str]:
     return [v for v in variants if v]
 
 
-@router.post("/recalculate-scores")
+@router.post("/recalculate-scores", status_code=202)
 async def recalculate_scores_endpoint(
     profile_name: Optional[str] = Query(None, description="Specific profile ID or None for all profiles"),
     source_type: str = Query("all", description="bdc, ao, or all"),
     user: User = Depends(get_current_user),
 ):
     """
-    Explicitly invalidates the 24h score cache and immediately recalculates scores
-    for BDC and/or AO tenders on demand.
+    Invalidates score caches immediately and offloads recalculation to the ARQ fast worker queue.
+    Returns HTTP 202 with a trackable job_id so web workers never block or hit Cloudflare 524 timeouts.
     """
     if user.role == "viewer":
         raise HTTPException(status_code=403, detail="Permissions insuffisantes pour recalculer les scores.")
+
+    from src.core.redis_bus import QUEUE_FAST, bump_feed_cache_epoch, enqueue_job
 
     _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
     if isinstance(_STAGE23_CACHE, dict):
@@ -701,23 +703,30 @@ async def recalculate_scores_endpoint(
     if not profile_name or profile_name in ("all", "special_ai_hybrid", "software_data"):
         ai_matching_agent.invalidate_diagnosis(profile_id=profile_name)
     invalidate_feed_cache(profile_name, prewarm=False)
+    await bump_feed_cache_epoch(profile_name)
 
     targets = _all_prewarm_targets(profile_name)
     if source_type in ("bdc", "ao"):
         targets = [(p, s) for p, s in targets if s == source_type]
 
-    # Run prewarm asynchronously with a short foreground wait (avoids Cloudflare 100s 524 timeout)
-    import asyncio
-    task = asyncio.create_task(prewarm_feed_caches(targets))
-    background = False
-    try:
-        await asyncio.wait_for(asyncio.shield(task), timeout=20.0)
-    except asyncio.TimeoutError:
-        background = True
+    async def _local_fallback(job_id: str):
+        from src.workers.tasks import task_recalculate_scores
+        return await task_recalculate_scores({"job_id": job_id}, profile_name=profile_name, source_type=source_type)
+
+    job_meta = await enqueue_job(
+        "task_recalculate_scores",
+        profile_name=profile_name,
+        source_type=source_type,
+        queue_name=QUEUE_FAST,
+        local_coro_factory=_local_fallback,
+    )
 
     return {
-        "status": "ok",
-        "background": background,
+        "status": "queued",
+        "job_id": job_meta["job_id"],
+        "queue": job_meta.get("queue_name", QUEUE_FAST),
+        "backend": job_meta.get("backend", "arq"),
+        "background": True,
         "recalculated": [f"{p}:{s}" for p, s in targets],
         "count": len(targets),
         "calculated_at": datetime.now(timezone.utc).isoformat(),

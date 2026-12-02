@@ -1,115 +1,165 @@
 from pathlib import Path
-from fastapi import APIRouter, Request
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from src.api.auth import User, get_optional_current_user
+
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 router = APIRouter(include_in_schema=False)
 
 
+def _page_ctx(ssr_user: Optional[User], **extra: Any) -> Dict[str, Any]:
+    return {
+        "ssr_user": ssr_user,
+        "has_compiled_tailwind": (STATIC_DIR / "css" / "tailwind.min.css").exists(),
+        **extra,
+    }
+
+
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     """Dedicated authentication page."""
-    return templates.TemplateResponse(request, "pages/login.html", {"active_nav": "login"})
+    return templates.TemplateResponse(request, "pages/login.html", _page_ctx(None, active_nav="login"))
 
 
 @router.get("/profil", response_class=HTMLResponse)
-async def user_profile_page(request: Request):
+async def user_profile_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Dedicated mobile-first user profile & preferences hub."""
-    return templates.TemplateResponse(request, "pages/profile.html", {"active_nav": "profile"})
+    return templates.TemplateResponse(request, "pages/profile.html", _page_ctx(ssr_user, active_nav="profile"))
 
 
 @router.get("/ao/{portal_id}", response_class=HTMLResponse)
-async def ao_detail_page(portal_id: int, request: Request):
+async def ao_detail_page(
+    portal_id: int,
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Dedicated full-page Appel d'Offres (AO) dossier."""
     return templates.TemplateResponse(
         request,
         "pages/ao_detail.html",
-        {"active_nav": "feed", "portal_id": portal_id},
+        _page_ctx(ssr_user, active_nav="feed", portal_id=portal_id),
     )
 
 
 @router.get("/pipeline", response_class=HTMLResponse)
-async def pipeline_page(request: Request):
+async def pipeline_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Founder CRM Pipeline page."""
-    return templates.TemplateResponse(request, "pages/pipeline.html", {"active_nav": "pipeline"})
+    return templates.TemplateResponse(request, "pages/pipeline.html", _page_ctx(ssr_user, active_nav="pipeline"))
 
 
 @router.get("/radar", response_class=HTMLResponse)
-async def radar_page(request: Request):
+async def radar_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Market Radar & Competitor Intelligence page."""
-    return templates.TemplateResponse(request, "pages/radar.html", {"active_nav": "radar"})
+    return templates.TemplateResponse(request, "pages/radar.html", _page_ctx(ssr_user, active_nav="radar"))
 
 
 @router.get("/tuner", response_class=HTMLResponse)
-async def tuner_page(request: Request):
+async def tuner_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Active Learning Swipe & Tune Studio page."""
-    return templates.TemplateResponse(request, "pages/tuner.html", {"active_nav": "tuner"})
+    return templates.TemplateResponse(request, "pages/tuner.html", _page_ctx(ssr_user, active_nav="tuner"))
 
 
 @router.get("/chiffrage", response_class=HTMLResponse)
-async def pricing_page(request: Request):
+async def pricing_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Pricing & Margin Simulator page."""
-    return templates.TemplateResponse(request, "pages/pricing.html", {"active_nav": "pricing"})
+    return templates.TemplateResponse(request, "pages/pricing.html", _page_ctx(ssr_user, active_nav="pricing"))
 
 
 @router.get("/admin/ingestion", response_class=HTMLResponse)
-async def admin_ingestion_page(request: Request):
+async def admin_ingestion_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Admin Ingestion, Coverage & Batches page."""
     return templates.TemplateResponse(
         request,
         "pages/admin/ingestion.html",
-        {"active_nav": "admin", "admin_section": "ingestion"},
+        _page_ctx(ssr_user, active_nav="admin", admin_section="ingestion"),
     )
 
 
 @router.get("/admin/profils", response_class=HTMLResponse)
-async def admin_profiles_page(request: Request):
+async def admin_profiles_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Admin YAML Sector Profiles page."""
     return templates.TemplateResponse(
         request,
         "pages/admin/profiles.html",
-        {"active_nav": "admin", "admin_section": "profiles"},
+        _page_ctx(ssr_user, active_nav="admin", admin_section="profiles"),
     )
 
 
 @router.get("/admin/equipe", response_class=HTMLResponse)
-async def admin_team_page(request: Request):
+async def admin_team_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Admin Team & RBAC Management page."""
     return templates.TemplateResponse(
         request,
         "pages/admin/team.html",
-        {"active_nav": "admin", "admin_section": "team"},
+        _page_ctx(ssr_user, active_nav="admin", admin_section="team"),
     )
 
 
 @router.get("/admin/crawler", response_class=HTMLResponse)
-async def admin_crawler_page(request: Request):
+async def admin_crawler_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Admin Crawler Operations & WAF Telemetry page."""
     return templates.TemplateResponse(
         request,
         "pages/admin/crawler.html",
-        {"active_nav": "admin", "admin_section": "crawler"},
+        _page_ctx(ssr_user, active_nav="admin", admin_section="crawler"),
     )
 
 
 @router.get("/admin/emails", response_class=HTMLResponse)
-async def admin_emails_page(request: Request):
+async def admin_emails_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Standalone Admin Email Digest & Alert History console page."""
     return templates.TemplateResponse(
         request,
         "pages/admin/emails.html",
-        {"active_nav": "admin", "admin_section": "emails"},
+        _page_ctx(ssr_user, active_nav="admin", admin_section="emails"),
     )
 
 
 @router.get("/admin/profil-entreprise", response_class=HTMLResponse)
-async def admin_company_profile_page(request: Request):
+async def admin_company_profile_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
     """Admin Real Company Profile & Tampermonkey DCE Assistant page."""
     return templates.TemplateResponse(
         request,
         "pages/admin/company_profile.html",
-        {"active_nav": "admin", "admin_section": "company_profile"},
+        _page_ctx(ssr_user, active_nav="admin", admin_section="company_profile"),
     )

@@ -13,7 +13,7 @@ except ImportError:
     bcrypt = None
     HAS_BCRYPT = False
 from typing import List, Dict, Any, Optional
-from fastapi import Header, HTTPException, Depends, status
+from fastapi import Cookie, Header, HTTPException, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -430,13 +430,15 @@ async def seed_initial_users_to_db(session: AsyncSession):
 
 async def get_current_user(
     authorization: Optional[str] = Header(None),
+    bergag_session: Optional[str] = Cookie(default=None),
     session: AsyncSession = Depends(get_db_session),
 ) -> User:
     """
     Dependency for authenticated endpoints.
-    Verifies Bearer token against PostgreSQL DB and seed memory store, enforcing active status and profile RBAC.
+    Verifies Bearer header OR HttpOnly session cookie against PostgreSQL DB and seed memory store.
     """
-    if not authorization:
+    raw_token = authorization.replace("Bearer ", "").strip() if authorization else (bergag_session or "").strip()
+    if not raw_token:
         if settings.allow_anonymous_dev_admin:
             admin_data = SYSTEM_USERS["admin@bergag.ma"]
             scope = get_user_profile_scope(admin_data["email"], admin_data["role"])
@@ -458,8 +460,7 @@ async def get_current_user(
             detail="Authentification requise. Veuillez fournir un jeton Bearer valide."
         )
 
-    token = authorization.replace("Bearer ", "").strip()
-    payload = verify_session_token(token)
+    payload = verify_session_token(raw_token)
     if not payload:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -517,6 +518,24 @@ async def get_current_user(
         default_profile=scope["default_profile"],
         allowed_profiles=scope["allowed_profiles"],
     )
+
+
+async def get_optional_current_user(
+    authorization: Optional[str] = Header(None),
+    bergag_session: Optional[str] = Cookie(default=None),
+    session: AsyncSession = Depends(get_db_session),
+) -> Optional[User]:
+    """Non-raising auth dependency for SSR Jinja2 pages (hydrates user when HttpOnly cookie is present)."""
+    if not authorization and not bergag_session and not settings.allow_anonymous_dev_admin:
+        return None
+    try:
+        return await get_current_user(
+            authorization=authorization,
+            bergag_session=bergag_session,
+            session=session,
+        )
+    except HTTPException:
+        return None
 
 def require_role(allowed_roles: List[str]):
     """Role-Based Access Control decorator/dependency"""

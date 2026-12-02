@@ -1,7 +1,8 @@
 import logging
 import uuid
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, HTTPException, Depends, status
+from fastapi import APIRouter, HTTPException, Depends, Request, Response, status
+from src.config.settings import settings
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,9 +45,30 @@ class UpdateUserRoleRequest(BaseModel):
     default_profile: Optional[str] = None
     allowed_profiles: Optional[List[str]] = None
 
+def _set_session_cookie(response: Response, request: Request, token: str) -> None:
+    is_https = (
+        request.url.scheme == "https"
+        or (request.headers.get("x-forwarded-proto") or "").lower() == "https"
+    )
+    response.set_cookie(
+        key="bergag_session",
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        max_age=settings.token_validity_seconds,
+        path="/",
+    )
+
+
 @router.post("/login", response_model=LoginResponse)
-async def login(req: LoginRequest, session: AsyncSession = Depends(get_db_session)):
-    """Authenticates user against DB or memory store and returns signed session token with RBAC & profile scope"""
+async def login(
+    req: LoginRequest,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Authenticates user against DB or memory store and sets HttpOnly session cookie + Bearer token"""
     check_login_rate_limit(req.username_or_email)
     user = await authenticate_user_async(req.username_or_email, req.password, session=session)
     if not user:
@@ -63,8 +85,16 @@ async def login(req: LoginRequest, session: AsyncSession = Depends(get_db_sessio
 
     clear_failed_logins(req.username_or_email)
     token = create_session_token(user.email, user.role)
+    _set_session_cookie(response, request, token)
     logger.info(f"User '{user.email}' logged in successfully with role '{user.role}' (profile: {user.default_profile})")
     return LoginResponse(token=token, user=user)
+
+
+@router.post("/logout")
+async def logout(response: Response):
+    """Clears HttpOnly session cookie cleanly."""
+    response.delete_cookie(key="bergag_session", path="/", samesite="lax")
+    return {"status": "ok"}
 
 @router.get("/me", response_model=User)
 async def get_me(user: User = Depends(get_current_user)):

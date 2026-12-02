@@ -51,14 +51,38 @@ class ProfileMatch(Base):
     feasibility_score: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
     commercial_score: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
     decision_recommendation: Mapped[str] = mapped_column(String(16), nullable=False) # 'GO', 'CONSIDER', 'NO-GO'
+    ai_matching_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), nullable=True)
     line_item_matches: Mapped[Any] = mapped_column(JSONB, nullable=False)
     red_flags: Mapped[Any] = mapped_column(JSONB, default=list, nullable=False)
+    ai_diagnosis: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
+    xyz_evaluation: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
     llm_reasoning: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     evaluated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 
         server_default=func.now(), 
         nullable=False
     )
+
+
+class ProfileAlertSubscription(Base, TimestampMixin):
+    """Per-profile email & webhook alert routing (replaces single global recipient)."""
+    __tablename__ = "profile_alert_subscriptions"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "user_email", name="uq_profile_alert_subscription"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    profile_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    user_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    min_score: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("70.00"), nullable=False)
+    digest_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    instant_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    webhook_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 class UserTenderAction(Base):
     """Founder interactive action tracking (shortlist, skip, bidded, etc.)"""

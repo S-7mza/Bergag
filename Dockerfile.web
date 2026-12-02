@@ -1,0 +1,62 @@
+# ==========================================
+# Slim Multi-stage Dockerfile for Web API / SSR
+# Base: Python 3.12 Slim (Zero Playwright/OCR bloat)
+# ==========================================
+FROM python:3.12-slim AS builder
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    pkg-config \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir --upgrade pip wheel && \
+    pip install --no-cache-dir -r requirements.txt && \
+    pip install --no-cache-dir "gunicorn>=22.0.0"
+
+# Compile production Tailwind CSS bundle using standalone CLI (zero Node.js runtime needed)
+COPY tailwind.config.js ./tailwind.config.js
+COPY src/api/templates ./src/api/templates
+COPY src/api/static ./src/api/static
+RUN curl -fsSL -o /usr/local/bin/tailwindcss https://github.com/tailwindlabs/tailwindcss/releases/download/v3.4.17/tailwindcss-linux-x64 && \
+    chmod +x /usr/local/bin/tailwindcss && \
+    /usr/local/bin/tailwindcss -c tailwind.config.js -i src/api/static/css/tailwind.input.css -o src/api/static/css/tailwind.min.css --minify
+
+# ==========================================
+# Final Runtime Stage
+# ==========================================
+FROM python:3.12-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq5 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+ENV PYTHONUNBUFFERED=1
+ENV TZ=Africa/Casablanca
+
+RUN useradd -m -u 1000 appuser && \
+    mkdir -p /app/data /app/logs && \
+    chown -R appuser:appuser /app
+
+USER appuser
+
+COPY --chown=appuser:appuser . .
+COPY --from=builder --chown=appuser:appuser /app/src/api/static/css/tailwind.min.css /opt/compiled/tailwind.min.css
+COPY --from=builder --chown=appuser:appuser /app/src/api/static/css/tailwind.min.css /app/src/api/static/css/tailwind.min.css
+
+EXPOSE 8000
+
+CMD ["sh", "-c", "alembic upgrade head && exec gunicorn src.api.main:app -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 --workers ${WEB_WORKERS:-4} --timeout 90 --graceful-timeout 30 --access-logfile -"]

@@ -1,12 +1,17 @@
+import asyncio
 import logging
+import os
+import time
+import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
 from fastapi import Depends, FastAPI, Query, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -27,16 +32,45 @@ from src.api.routes.pages import router as pages_router
 from src.api.routes.company_profile import router as company_profile_router
 from src.api.routes.dce_ingest import router as dce_ingest_router
 from src.api.routes.ao_brief import router as ao_brief_router
+from src.api.routes.jobs import router as jobs_router
+from src.api.routes.subscriptions import router as subscriptions_router
 
 logger = logging.getLogger(__name__)
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    FastAPI lifespan manager:
+    - Seeds initial users on startup.
+    - Only starts legacy in-web background loops when explicitly enabled (single-worker dev mode);
+      in multi-worker Docker production, ARQ workers & dedicated scheduler own ingestion/scoring.
+    """
+    bg_tasks = []
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        bg_tasks.append(asyncio.create_task(_startup_seed_users()))
+        if settings.enable_in_web_background_tasks:
+            bg_tasks.append(asyncio.create_task(_background_db_matching_sync()))
+            bg_tasks.append(asyncio.create_task(_background_prewarm_feed_caches()))
+            bg_tasks.append(asyncio.create_task(_autonomous_ingestion_scheduler()))
+        else:
+            logger.info("In-web background loops disabled (handled by dedicated worker/scheduler containers).")
+
+    try:
+        yield
+    finally:
+        for task in bg_tasks:
+            if not task.done():
+                task.cancel()
+
+
 app = FastAPI(
-    title="Antigravity Procurement Intelligence",
+    title="Bergag Procurement Intelligence",
     description="Autonomous Moroccan Public Procurement (BDC & AO) Intelligence Engine with RBAC",
-    version="2.2.0"
+    version="2.3.0",
+    lifespan=lifespan,
 )
 
 from src.config.settings import settings
@@ -61,12 +95,57 @@ app.add_middleware(
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
+    req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    start = time.perf_counter()
     response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - start) * 1000.0
+    response.headers.setdefault("X-Request-ID", req_id)
+    response.headers.setdefault("X-Process-Time-Ms", f"{elapsed_ms:.1f}")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if elapsed_ms >= 500.0:
+        logger.warning(f"Slow request [{req_id}] {request.method} {request.url.path} took {elapsed_ms:.1f}ms")
     return response
+
+
+@app.get("/health/live", include_in_schema=False)
+async def health_live():
+    """Instant liveness probe for container orchestrators and reverse proxies."""
+    return {"status": "ok", "service": "bergag-web"}
+
+
+@app.get("/health/ready", include_in_schema=False)
+async def health_ready():
+    """Readiness probe verifying PostgreSQL (and Redis when available)."""
+    from src.database.session import async_session_factory
+
+    checks: Dict[str, str] = {}
+    healthy = True
+    try:
+        async with async_session_factory() as session:
+            await session.execute(text("SELECT 1"))
+        checks["postgres"] = "ok"
+    except Exception as e:
+        checks["postgres"] = f"error: {type(e).__name__}"
+        healthy = False
+
+    try:
+        import redis.asyncio as aioredis
+        r = aioredis.from_url(settings.redis_url, socket_connect_timeout=1.5, socket_timeout=1.5)
+        try:
+            await r.ping()
+            checks["redis"] = "ok"
+        finally:
+            await r.aclose()
+    except Exception as e:
+        checks["redis"] = f"degraded: {type(e).__name__}"
+
+    return JSONResponse(
+        status_code=200 if healthy else 503,
+        content={"status": "ready" if healthy else "unavailable", "checks": checks},
+    )
 
 # Route registrations
 app.include_router(auth_router)
@@ -84,26 +163,12 @@ app.include_router(pages_router)
 app.include_router(company_profile_router)
 app.include_router(dce_ingest_router)
 app.include_router(ao_brief_router)
+app.include_router(jobs_router)
+app.include_router(subscriptions_router)
 
 # Mount static files directory if present
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-
-@app.on_event("startup")
-async def on_startup_sync_ai_matches():
-    """
-    Automatic update hooks:
-    1. Runs background AI diagnosis sync on startup.
-    2. Starts the fault-tolerant autonomous ingestion scheduler (hourly incremental + daily 100% sync).
-    """
-    import asyncio
-    import os
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return
-    asyncio.create_task(_startup_seed_users())
-    asyncio.create_task(_background_db_matching_sync())
-    asyncio.create_task(_background_prewarm_feed_caches())
-    asyncio.create_task(_autonomous_ingestion_scheduler())
 
 
 async def _startup_seed_users():
@@ -209,21 +274,11 @@ async def _background_prewarm_feed_caches():
 
 
 async def _background_db_matching_sync():
-    from src.database.session import async_session_factory
-    from src.engine.ai_matching_agent import ai_matching_agent
+    from src.workers.tasks import task_sync_all_profiles
     try:
-        async with async_session_factory() as session:
-            logger.info("Auto-sync: Starting background avis AI diagnosis and DB matching update...")
-            report = await ai_matching_agent.sync_avis_diagnoses_to_db(
-                session=session,
-                profile_name="software_data",
-                limit=2500,
-                force_refresh=False
-            )
-            logger.info(
-                f"Auto-sync completed: {report['total_scanned']} avis scanned, "
-                f"{report['matches_created']} created, {report['matches_updated']} updated in DB."
-            )
+        logger.info("Auto-sync: Starting background multi-profile DB matching update...")
+        res = await task_sync_all_profiles({}, profile_name=None, limit=2500, force_refresh=False)
+        logger.info(f"Auto-sync completed across {res.get('profiles_synced', 0)} active profile(s).")
     except Exception as e:
         logger.debug(f"Startup DB matching sync deferred (database offline/busy): {e}")
 
@@ -356,13 +411,19 @@ async def serve_avis_deep_link(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ):
-    """Serves the dedicated full-page tender dossier with Open Graph tags for WhatsApp/social sharing."""
-    from src.api.routes.pages import templates as page_templates
+    """Serves the dedicated full-page tender dossier with Open Graph tags and SSR user context."""
+    from src.api.auth import get_optional_current_user
+    from src.api.routes.pages import STATIC_DIR, templates as page_templates
 
     base_url = _get_public_base_url(request)
     tender_info = await _resolve_tender_og_info(portal_id, session)
     page_url = f"{base_url}/avis/{portal_id}"
     og_tags = render_og_meta_tags(base_url, tender_info=tender_info, page_url=page_url)
+    ssr_user = await get_optional_current_user(
+        authorization=request.headers.get("authorization"),
+        bergag_session=request.cookies.get("bergag_session"),
+        session=session,
+    )
     return page_templates.TemplateResponse(
         request,
         "pages/avis_detail.html",
@@ -370,5 +431,7 @@ async def serve_avis_deep_link(
             "active_nav": "feed",
             "portal_id": portal_id,
             "og_tags": og_tags,
+            "ssr_user": ssr_user,
+            "has_compiled_tailwind": (STATIC_DIR / "css" / "tailwind.min.css").exists(),
         },
     )

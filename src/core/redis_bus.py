@@ -1,0 +1,218 @@
+import asyncio
+import json
+import logging
+import os
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable, Dict, Optional
+
+from src.config.settings import settings
+
+logger = logging.getLogger(__name__)
+
+# In-memory fallback registry used ONLY when Redis/ARQ is unavailable (e.g., offline pytest or dev without Redis)
+_LOCAL_JOBS: Dict[str, Dict[str, Any]] = {}
+_LOCAL_FEED_EPOCHS: Dict[str, str] = {}
+
+QUEUE_FAST = "arq:queue:fast"
+QUEUE_CRAWL = "arq:queue:crawl"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def get_redis_client():
+    """Returns a short-lived or pooled async Redis client, or None if Redis is unavailable."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    try:
+        import redis.asyncio as aioredis
+        client = aioredis.from_url(
+            settings.redis_url,
+            encoding="utf-8",
+            decode_responses=True,
+            socket_connect_timeout=1.5,
+            socket_timeout=2.0,
+        )
+        await client.ping()
+        return client
+    except Exception:
+        return None
+
+
+async def bump_feed_cache_epoch(profile_name: Optional[str] = None) -> str:
+    """
+    Invalidates feed caches coherently across all Gunicorn web workers via Redis epoch key.
+    """
+    epoch = f"{time.time_ns()}"
+    key = f"bergag:feed_epoch:{profile_name or 'all'}"
+    _LOCAL_FEED_EPOCHS[key] = epoch
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            await r.set(key, epoch, ex=86400)
+            if profile_name is None:
+                await r.set("bergag:feed_epoch:global", epoch, ex=86400)
+        except Exception as e:
+            logger.debug(f"Redis epoch bump skipped: {e}")
+        finally:
+            await r.aclose()
+    return epoch
+
+
+async def set_cached_json(key: str, payload: Any, ttl_seconds: int = 3600) -> bool:
+    r = await get_redis_client()
+    if r is None:
+        return False
+    try:
+        await r.set(key, json.dumps(payload, ensure_ascii=False), ex=ttl_seconds)
+        return True
+    except Exception as e:
+        logger.debug(f"Redis set_cached_json skipped ({key}): {e}")
+        return False
+    finally:
+        await r.aclose()
+
+
+async def get_cached_json(key: str) -> Optional[Any]:
+    r = await get_redis_client()
+    if r is None:
+        return None
+    try:
+        raw = await r.get(key)
+        return json.loads(raw) if raw else None
+    except Exception as e:
+        logger.debug(f"Redis get_cached_json skipped ({key}): {e}")
+        return None
+    finally:
+        await r.aclose()
+
+
+async def update_job_state(
+    job_id: str,
+    *,
+    status: Optional[str] = None,
+    progress: Optional[int] = None,
+    message: Optional[str] = None,
+    result: Optional[Any] = None,
+    error: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Updates job progress/result in Redis (with local in-memory fallback)."""
+    record = dict(_LOCAL_JOBS.get(job_id) or {"job_id": job_id, "created_at": _now_iso()})
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            raw = await r.get(f"bergag:job:{job_id}")
+            if raw:
+                record.update(json.loads(raw))
+        except Exception:
+            pass
+
+    if status is not None:
+        record["status"] = status
+        if status in ("complete", "failed"):
+            record["finished_at"] = _now_iso()
+    if progress is not None:
+        record["progress"] = max(0, min(100, int(progress)))
+    if message is not None:
+        record["message"] = message
+    if result is not None:
+        record["result"] = result
+    if error is not None:
+        record["error"] = error
+    record["updated_at"] = _now_iso()
+
+    _LOCAL_JOBS[job_id] = record
+    if len(_LOCAL_JOBS) > 500:
+        oldest = list(_LOCAL_JOBS.keys())[:100]
+        for k in oldest:
+            _LOCAL_JOBS.pop(k, None)
+
+    if r is not None:
+        try:
+            await r.set(f"bergag:job:{job_id}", json.dumps(record, ensure_ascii=False), ex=86400)
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+    return record
+
+
+async def get_job_status(job_id: str) -> Optional[Dict[str, Any]]:
+    """Reads job status from Redis/ARQ (or local fallback registry)."""
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            raw = await r.get(f"bergag:job:{job_id}")
+            if raw:
+                return json.loads(raw)
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+    return _LOCAL_JOBS.get(job_id)
+
+
+async def enqueue_job(
+    task_name: str,
+    *args: Any,
+    queue_name: str = QUEUE_FAST,
+    local_coro_factory: Optional[Callable[[str], Awaitable[Any]]] = None,
+    **kwargs: Any,
+) -> Dict[str, Any]:
+    """
+    Enqueues an async job onto Redis/ARQ.
+    If Redis/ARQ is unavailable (e.g., pytest or single-process dev), executes cleanly in local background asyncio.
+    """
+    job_id = uuid.uuid4().hex
+    meta = await update_job_state(
+        job_id,
+        status="queued",
+        progress=0,
+        message=f"Tâche '{task_name}' mise en file ({queue_name})",
+    )
+    meta["task_name"] = task_name
+    meta["queue_name"] = queue_name
+
+    # Try ARQ + Redis first outside pytest
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            from arq import create_pool
+            from arq.connections import RedisSettings
+
+            pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+            try:
+                await pool.enqueue_job(
+                    task_name,
+                    *args,
+                    _job_id=job_id,
+                    _queue_name=queue_name,
+                    **kwargs,
+                )
+                meta["backend"] = "arq"
+                await update_job_state(job_id, status="queued", progress=5, message=f"En file ARQ ({queue_name})")
+                return meta
+            finally:
+                await pool.aclose()
+        except Exception as e:
+            logger.debug(f"ARQ enqueue unavailable for {task_name}, using local asyncio fallback: {e}")
+
+    # Graceful local fallback
+    meta["backend"] = "local_asyncio"
+    if local_coro_factory is not None:
+        async def _runner():
+            await update_job_state(job_id, status="in_progress", progress=15, message="Traitement en cours...")
+            try:
+                res = await local_coro_factory(job_id)
+                await update_job_state(job_id, status="complete", progress=100, message="Terminé", result=res)
+            except Exception as exc:
+                logger.warning(f"Local background task {task_name} failed: {exc}")
+                await update_job_state(job_id, status="failed", progress=100, error=str(exc))
+
+        try:
+            asyncio.get_running_loop().create_task(_runner())
+        except RuntimeError:
+            pass
+    return meta

@@ -10,6 +10,11 @@ class Settings(BaseSettings):
     postgres_db: str = Field(default="marchespublics", alias="POSTGRES_DB")
     postgres_user: str = Field(default="hamza", alias="POSTGRES_USER")
     postgres_password: str = Field(default="rootpassword", alias="POSTGRES_PASSWORD")
+    redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
+    enable_in_web_background_tasks: bool = Field(
+        default=True,
+        alias="ENABLE_IN_WEB_BACKGROUND_TASKS",
+    )
 
     # Application Base URL (for deep-linking Fiche 60s from alerts)
     app_url: str = Field(default="https://bergag.nexenflow.com", alias="APP_URL")

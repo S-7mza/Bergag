@@ -25,49 +25,132 @@ services:
       timeout: 5s
       retries: 5
 
-  # 2. Interactive Web Dashboard & API (applies migrations automatically)
+  # 2. Shared Cache & Async Task Broker (Redis 7)
+  redis:
+    image: redis:7-alpine
+    container_name: mp_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redisdata:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # 3. Interactive Web Dashboard & API (Slim multi-worker Gunicorn + Uvicorn)
   web:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.web
     container_name: mp_web
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     env_file:
       - .env
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-hamza}:${POSTGRES_PASSWORD:-rootpassword}@db:5432/${POSTGRES_DB:-marchespublics}
+      - REDIS_URL=redis://redis:6379/0
+      - ENABLE_IN_WEB_BACKGROUND_TASKS=false
+      - WEB_WORKERS=${WEB_WORKERS:-4}
     volumes:
       - .:/app
     ports:
       - "8000:8000"
-    command: sh -c "pip install --no-cache-dir python-multipart jinja2; alembic upgrade head; uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload"
+    command: >
+      sh -c "cp -f /opt/compiled/tailwind.min.css /app/src/api/static/css/tailwind.min.css 2>/dev/null || true;
+      alembic upgrade head &&
+      exec gunicorn src.api.main:app
+      -k uvicorn.workers.UvicornWorker
+      --bind 0.0.0.0:8000
+      --workers ${WEB_WORKERS:-4}
+      --timeout 90
+      --graceful-timeout 30
+      --access-logfile -"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
-  # 3. Autonomous Ingestion & Alert Worker Daemon
+  # 4. Autonomous Ingestion, Playwright DCE, OCR & Alert Worker Daemon
   ingestion-worker:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.worker
     container_name: mp_worker
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
-      web:
-        condition: service_started
+      redis:
+        condition: service_healthy
     env_file:
       - .env
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-hamza}:${POSTGRES_PASSWORD:-rootpassword}@db:5432/${POSTGRES_DB:-marchespublics}
+      - REDIS_URL=redis://redis:6379/0
     volumes:
       - .:/app
       - app_logs:/app/logs
     command: ["python", "-m", "src.scheduler.jobs", "--daemon", "--interval", "3600"]
 
+  # 5. Fast Async Worker (Scoring, DB Match Sync, Feed Prewarm, Alerts)
+  worker-fast:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    container_name: mp_worker_fast
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-hamza}:${POSTGRES_PASSWORD:-rootpassword}@db:5432/${POSTGRES_DB:-marchespublics}
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - .:/app
+      - app_logs:/app/logs
+    command: ["arq", "src.workers.arq_worker.FastWorkerSettings"]
+
+  # 6. Heavy Crawl & OCR Worker (Playwright Chromium + Tesseract OCR)
+  worker-crawl:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: mp_worker_crawl
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-hamza}:${POSTGRES_PASSWORD:-rootpassword}@db:5432/${POSTGRES_DB:-marchespublics}
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - .:/app
+      - app_logs:/app/logs
+    command: ["arq", "src.workers.arq_worker.CrawlWorkerSettings"]
+
 volumes:
   pgdata:
+    driver: local
+  redisdata:
     driver: local
   app_data:
     driver: local

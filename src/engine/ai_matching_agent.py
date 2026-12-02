@@ -325,10 +325,11 @@ class AIAvisMatchingAgent:
         for t in tenders:
             portal_id = t.portal_id
             tender_dict = self._serialize_tender(t)
-            diag = AIAvisDiagnostician.diagnose_tender(tender_dict)
+            diag = AIAvisDiagnostician.diagnose_tender(tender_dict, profile=profile_obj)
 
-            # Dual-persistence cache
-            self._diagnoses_cache[portal_id] = diag.model_dump()
+            # Dual-persistence cache scoped per profile_name
+            diag_dump = diag.model_dump()
+            self._diagnoses_cache[self._cache_key(portal_id, profile_name)] = diag_dump
 
             rating_distribution[diag.rating_label] = rating_distribution.get(diag.rating_label, 0) + 1
 
@@ -361,8 +362,10 @@ class AIAvisMatchingAgent:
                     feasibility_score=feas_val,
                     commercial_score=comm_val,
                     decision_recommendation=diag.verdict,
+                    ai_matching_rate=overall_val,
                     line_item_matches=line_item_data,
                     red_flags=diag.red_flags_and_gaps,
+                    ai_diagnosis=diag_dump,
                     llm_reasoning=llm_text,
                     evaluated_at=now_utc
                 )
@@ -375,8 +378,10 @@ class AIAvisMatchingAgent:
                 match_row.feasibility_score = feas_val
                 match_row.commercial_score = comm_val
                 match_row.decision_recommendation = diag.verdict
+                match_row.ai_matching_rate = overall_val
                 match_row.line_item_matches = line_item_data
                 match_row.red_flags = diag.red_flags_and_gaps
+                match_row.ai_diagnosis = diag_dump
                 match_row.llm_reasoning = llm_text
                 match_row.evaluated_at = now_utc
                 matches_updated += 1
