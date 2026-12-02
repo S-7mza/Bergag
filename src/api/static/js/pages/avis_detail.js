@@ -46,10 +46,12 @@ function avisDetailPage(portalId) {
             this.loading = true;
             this.error = '';
             try {
-                const profile = localStorage.getItem('bergag_selected_profile') || 'special_ai_hybrid';
+                const userDefault = Alpine.store('app').user?.default_profile;
+                const profile = localStorage.getItem('bergag_selected_profile') || userDefault || 'special_ai_hybrid';
                 const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}?profile_name=${encodeURIComponent(profile)}`);
                 if (!res.ok) {
                     this.error = `Consultation #${this.portalId} introuvable ou accès restreint.`;
+                    this.loading = false;
                     return;
                 }
                 this.tender = await res.json();
@@ -59,24 +61,34 @@ function avisDetailPage(portalId) {
                     this.targetMarginPct = pDef.default_margin_pct;
                 }
 
-                // Parallel non-blocking enrichment (pricing, similar awards, CPS files, Buyer Art. 91)
-                const [pricingRes, simRes, filesRes] = await Promise.all([
-                    window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}`),
-                    window.BergagAPI.get(`/api/tenders/${this.portalId}/similar-awards`),
-                    window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/files`),
-                ]);
+                // Render main Fiche 60s immediately; load secondary enrichment in background
+                this.recalculatePricing();
+                this.loading = false;
 
-                if (pricingRes.ok) {
-                    this.pricing = await pricingRes.json();
-                    this.recalculatePricing();
-                } else {
-                    this.recalculatePricing();
-                }
-                if (simRes.ok) this.similarAwards = await simRes.json();
-                if (filesRes.ok) {
-                    const f = await filesRes.json();
-                    if (f && f.available) this.attachmentFiles = f;
-                }
+                window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}`)
+                    .then(async (r) => {
+                        if (r.ok) {
+                            this.pricing = await r.json();
+                            this.recalculatePricing();
+                        }
+                    })
+                    .catch(() => {});
+
+                window.BergagAPI.get(`/api/tenders/${this.portalId}/similar-awards`)
+                    .then(async (r) => {
+                        if (r.ok) this.similarAwards = await r.json();
+                    })
+                    .catch(() => {});
+
+                window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/files`)
+                    .then(async (r) => {
+                        if (r.ok) {
+                            const f = await r.json();
+                            if (f && f.available) this.attachmentFiles = f;
+                        }
+                    })
+                    .catch(() => {});
+
                 if (this.tender?.buyer_name && this.fetchBuyerArt91Hint) {
                     this.fetchBuyerArt91Hint(this.tender.buyer_name);
                 }
@@ -85,7 +97,6 @@ function avisDetailPage(portalId) {
                 }
             } catch (e) {
                 this.error = 'Erreur réseau lors du chargement du dossier.';
-            } finally {
                 this.loading = false;
             }
         },

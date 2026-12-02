@@ -1679,13 +1679,19 @@ async def get_tender_pricing_intelligence(
 
     gross_margin_mad = recommended_bid_ttc - floor_price_ttc
 
-    # Query historical comparables
-    first_word = t.title.split()[0] if t.title else ""
-    comparables = await PricingHelper.get_historical_comparables(
-        session=session,
-        buyer_name=t.buyer.official_name if t.buyer else "",
-        title_keyword=first_word,
-        limit=3
+    # Query historical comparables using a meaningful domain keyword (not boilerplate like 'Fourniture'/'Achat')
+    from src.engine.award_similarity import extract_meaningful_tokens
+    meaningful = extract_meaningful_tokens(t.title or "")
+    best_kw = max(meaningful, key=len) if meaningful else ""
+    comparables = (
+        await PricingHelper.get_historical_comparables(
+            session=session,
+            buyer_name=t.buyer.official_name if t.buyer else "",
+            title_keyword=best_kw,
+            limit=3
+        )
+        if len(best_kw) >= 5
+        else []
     )
 
     statutory_cap = None if t_source == "ao" else 500000.0
@@ -1705,6 +1711,9 @@ async def get_tender_pricing_intelligence(
         "historical_comparables": comparables
     }
 
+_SIMILAR_AWARDS_CACHE: Dict[tuple, Tuple[float, Dict[str, Any]]] = {}
+
+
 @router.get("/tenders/{portal_id}/similar-awards")
 async def get_tender_similar_awards(
     portal_id: int,
@@ -1717,6 +1726,13 @@ async def get_tender_similar_awards(
     to provide empirical price estimation corridors (P25, Median, Weighted Avg, P75)
     and recurring winning competitors for this type of consultation.
     """
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    cache_key = (portal_id, round(min_similarity, 1), limit)
+    if use_cache and cache_key in _SIMILAR_AWARDS_CACHE:
+        ts, cached_val = _SIMILAR_AWARDS_CACHE[cache_key]
+        if (_time.monotonic() - ts) < 300.0:
+            return cached_val
+
     stmt = (
         select(Tender)
         .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
@@ -1735,6 +1751,8 @@ async def get_tender_similar_awards(
         limit=limit,
     )
     sim_res["source_type"] = t_source
+    if use_cache:
+        _SIMILAR_AWARDS_CACHE[cache_key] = (_time.monotonic(), sim_res)
     return sim_res
 
 @router.get("/tenders/{portal_id}/export-bordereau")
