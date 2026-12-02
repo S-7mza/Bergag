@@ -142,6 +142,8 @@ select option:hover {
 /* Light Mode Parity for MPA Pages */
 html.light { color-scheme: light; background-color: #f1f5f9 !important; }
 html.light body { background-color: #f1f5f9 !important; color: #0f172a !important; }
+html.light ::selection { background-color: #bbf7d0 !important; color: #064e3b !important; }
+html.light ::-moz-selection { background-color: #bbf7d0 !important; color: #064e3b !important; }
 html.light header,
 html.light .bg-\[\#0e1117\],
 html.light .bg-\[\#0e1117\]\/95,

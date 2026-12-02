@@ -110,6 +110,15 @@ window.BergagDossierMixin = function () {
         agStudyJsonInput: '',
         attachmentFetchingServer: false,
 
+        cleanLines(txt, singleLine = false) {
+            if (!txt) return '';
+            let s = String(txt).replace(/<br\s*\/?>/gi, singleLine ? ' ' : '\n').replace(/\r\n/g, '\n');
+            if (singleLine) {
+                return s.replace(/\s+/g, ' ').trim();
+            }
+            return s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+        },
+
         formatCountdown(deadlineIso) {
             if (!deadlineIso) return 'En cours';
             const diff = new Date(deadlineIso).getTime() - Date.now();
