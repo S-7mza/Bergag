@@ -1,25 +1,52 @@
 /**
- * Page controller for /avis/{portal_id} (Full-page 60s Decision Dossier).
+ * Page controller for /avis/{portal_id} (Dedicated BDC 60-Second Decision Sheet).
  */
 function avisDetailPage(portalId) {
+    const mixin = window.BergagDossierMixin ? window.BergagDossierMixin() : {};
     return {
+        ...mixin,
         portalId,
         tender: null,
         pricing: null,
-        attachments: [],
+        similarAwards: null,
+        attachmentFiles: null,
+        docPreviewOpen: false,
+        docPreviewLoading: false,
+        docPreviewData: null,
         loading: true,
         error: '',
+
+        // Pricing simulator
+        targetMarginPct: 25,
+        calculatedQuoteTtc: 0,
+        calculatedGrossMargin: 0,
+
+        // Progressive accordions & Je postule checklist
+        accPricing: false,
+        accConcurrence: false,
+        accScores: false,
+        accExperts: false,
+        applyChecklistOpen: false,
+        moreMenuOpen: false,
 
         async init() {
             await Alpine.store('app').initAuth({ requireAuth: false });
             await this.loadDossier();
         },
 
+        recalculatePricing() {
+            const baseCost = this.pricing?.base_cost_ht || 25000;
+            const margin = Number(this.targetMarginPct || 25) / 100;
+            const ht = baseCost * (1 + margin);
+            this.calculatedQuoteTtc = ht * 1.2;
+            this.calculatedGrossMargin = ht - baseCost;
+        },
+
         async loadDossier() {
             this.loading = true;
             this.error = '';
             try {
-                const profile = localStorage.getItem('bergag_selected_profile') || 'it_hardware';
+                const profile = localStorage.getItem('bergag_selected_profile') || 'special_ai_hybrid';
                 const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}?profile_name=${encodeURIComponent(profile)}`);
                 if (!res.ok) {
                     this.error = `Consultation #${this.portalId} introuvable ou accès restreint.`;
@@ -27,19 +54,57 @@ function avisDetailPage(portalId) {
                 }
                 this.tender = await res.json();
 
-                const [pricingRes, attRes] = await Promise.all([
-                    window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=25`),
-                    window.BergagAPI.get(`/api/tenders/${this.portalId}/attachments`),
+                const pDef = this.tender?.profile_config?.pricing_defaults;
+                if (pDef && pDef.default_margin_pct !== undefined) {
+                    this.targetMarginPct = pDef.default_margin_pct;
+                }
+
+                // Parallel non-blocking enrichment (pricing, similar awards, CPS files, Buyer Art. 91)
+                const [pricingRes, simRes, filesRes] = await Promise.all([
+                    window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}`),
+                    window.BergagAPI.get(`/api/tenders/${this.portalId}/similar-awards`),
+                    window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/files`),
                 ]);
-                if (pricingRes.ok) this.pricing = await pricingRes.json();
-                if (attRes.ok) {
-                    const attData = await attRes.json();
-                    this.attachments = attData.attachments || attData || [];
+
+                if (pricingRes.ok) {
+                    this.pricing = await pricingRes.json();
+                    this.recalculatePricing();
+                } else {
+                    this.recalculatePricing();
+                }
+                if (simRes.ok) this.similarAwards = await simRes.json();
+                if (filesRes.ok) {
+                    const f = await filesRes.json();
+                    if (f && f.available) this.attachmentFiles = f;
+                }
+                if (this.tender?.buyer_name && this.fetchBuyerArt91Hint) {
+                    this.fetchBuyerArt91Hint(this.tender.buyer_name);
                 }
             } catch (e) {
                 this.error = 'Erreur réseau lors du chargement du dossier.';
             } finally {
                 this.loading = false;
+            }
+        },
+
+        async openTextPreview(rawPath) {
+            this.docPreviewOpen = true;
+            this.docPreviewLoading = true;
+            this.docPreviewData = null;
+            try {
+                const res = await window.BergagAPI.get(
+                    `/api/tenders/${this.portalId}/attachment/text-preview?path=${encodeURIComponent(rawPath)}`
+                );
+                if (res.ok) {
+                    this.docPreviewData = await res.json();
+                } else {
+                    Alpine.store('app').showToast('Aperçu texte indisponible.', 'warning');
+                    this.docPreviewOpen = false;
+                }
+            } catch (e) {
+                this.docPreviewOpen = false;
+            } finally {
+                this.docPreviewLoading = false;
             }
         },
 

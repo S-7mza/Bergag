@@ -8585,6 +8585,12 @@
                     </div>
 
                     <div class="flex items-center gap-1.5 flex-shrink-0">
+                        <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
+                           :href="(activeTender?.source_type === 'ao' ? '/ao/' : '/avis/') + activeTender?.portal_id"
+                           title="Ouvrir la page dédiée légère"
+                           class="w-8 h-8 sm:w-auto sm:px-2.5 sm:py-1 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg text-xs font-medium border border-slate-800 transition-colors inline-flex items-center justify-center gap-1 tap-scale">
+                            <span>📄</span> <span class="hidden sm:inline">Page ↗</span>
+                        </a>
                         <button x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
                                 @click="copyFicheLink()"
                                 title="Copier le lien direct vers cette Fiche 60s"
@@ -8718,9 +8724,9 @@
                             </div>
                         </div>
 
-                        <!-- Compact Numbered Line Items -->
-                        <div x-show="(activeTender?.line_items?.length || 0) > 0" class="divide-y divide-slate-800/60 bg-slate-900/50 rounded-xl border border-slate-800/70 max-h-48 overflow-y-auto">
-                            <template x-for="item in (activeTender?.line_items || [])" :key="item.item_order">
+                        <!-- Compact Numbered Line Items (First 5 visible + Expand toggle) -->
+                        <div x-show="(activeTender?.line_items?.length || 0) > 0" class="divide-y divide-slate-800/60 bg-slate-900/50 rounded-xl border border-slate-800/70">
+                            <template x-for="item in (activeTender?.line_items || []).slice(0, showAllLineItems ? 999 : 5)" :key="item.item_order">
                                 <div class="px-3 py-2 flex items-center justify-between gap-3 text-[11px]">
                                     <div class="min-w-0 flex-1">
                                         <span class="font-mono text-slate-500 mr-1.5" x-text="item.item_order + '.'"></span>
@@ -8731,6 +8737,9 @@
                                 </div>
                             </template>
                         </div>
+                        <button x-show="(activeTender?.line_items?.length || 0) > 5" type="button" @click="showAllLineItems = !showAllLineItems"
+                                class="text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 underline decoration-indigo-500/40"
+                                x-text="showAllLineItems ? 'Réduire la liste' : ('Voir les ' + activeTender.line_items.length + ' articles')"></button>
 
                         <!-- Primary CPS / DCE Download Button -->
                         <div class="flex flex-wrap items-center gap-2">
@@ -8764,7 +8773,7 @@
                                 <span>📊 Détail des scores</span>
                             </span>
                             <span class="text-[11px] font-mono text-indigo-300 font-semibold"
-                                  x-text="'IA ' + (activeTender?.ai_matching?.matching_rate !== undefined ? activeTender.ai_matching.matching_rate.toFixed(0) : (activeTender?.match_score ? activeTender.match_score.toFixed(0) : '0')) + '% · X/Y/Z'"></span>
+                                  x-text="activeTender?.xyz_evaluation ? ('Fit ' + Math.round(activeTender.xyz_evaluation.technical_fit_x || 0) + '% · Potentiel ' + Math.round(activeTender.xyz_evaluation.commercial_value_y || 0) + '% · Gain ' + Math.round(activeTender.xyz_evaluation.win_probability_z || 0) + '%') : ('IA ' + (activeTender?.ai_matching?.matching_rate !== undefined ? activeTender.ai_matching.matching_rate.toFixed(0) : (activeTender?.match_score ? activeTender.match_score.toFixed(0) : '0')) + '%')"></span>
                         </button>
                         <div x-show="modalAccScores" x-cloak class="px-3.5 pb-3.5 pt-1 space-y-3 border-t border-slate-800/70">
 
@@ -9699,38 +9708,53 @@
                     </div>
                     <!-- End 4 Progressive Accordions -->
 
-                    <!-- Guided "Je postule" Checklist Drawer -->
+                    <!-- Guided 4-Step "Je postule" Checklist Drawer -->
                     <div x-show="applyChecklistOpen" x-cloak
-                         class="p-4 rounded-2xl bg-emerald-950/25 border border-emerald-500/40 space-y-2.5 text-xs">
+                         class="p-4 rounded-2xl bg-emerald-950/25 border border-emerald-500/40 space-y-3 text-xs">
                         <div class="flex items-center justify-between">
                             <span class="font-bold text-emerald-300 flex items-center gap-1.5">
-                                <span>🚀</span> Plan d'Action Soumission (<span x-text="activeTender?.source_type === 'ao' ? 'AO' : 'BDC'"></span>)
+                                <span>🚀</span> Plan d'Action Soumission en 4 Étapes (<span x-text="activeTender?.source_type === 'ao' ? 'AO' : 'BDC'"></span>)
                             </span>
                             <button type="button" @click="applyChecklistOpen = false" class="text-slate-400 hover:text-white">&times;</button>
                         </div>
-                        <ul class="space-y-1.5 text-[11px] text-slate-200">
-                            <li class="flex items-center gap-2">
-                                <span class="text-emerald-400 font-bold">1.</span>
-                                <span>Télécharger le dossier <strong x-text="activeTender?.source_type === 'ao' ? 'DCE (CPS / RC / BPDE)' : 'CPS (.ZIP)'"></strong> &amp; vérifier les spécifications.</span>
-                            </li>
-                            <li x-show="activeTender?.source_type === 'ao' && activeTender?.ao_detail?.caution_provisoire_mad" class="flex items-center gap-2">
-                                <span class="text-amber-400 font-bold">2.</span>
-                                <span>Préparer la caution provisoire : <strong class="font-mono text-amber-300" x-text="Math.round(activeTender?.ao_detail?.caution_provisoire_mad || 0).toLocaleString('fr-FR') + ' DH'"></strong>.</span>
-                            </li>
-                            <li class="flex items-center gap-2">
-                                <span class="text-emerald-400 font-bold" x-text="(activeTender?.source_type === 'ao' && activeTender?.ao_detail?.caution_provisoire_mad) ? '3.' : '2.'"></span>
-                                <span>Prix cible simulé : <strong class="font-mono text-emerald-300" x-text="Math.round(calculatedQuoteTtc || 0).toLocaleString('fr-FR') + ' DH TTC'"></strong> (<span x-text="targetMarginPct + '% marge'"></span>).</span>
-                            </li>
-                        </ul>
-                        <div class="flex flex-wrap items-center gap-2 pt-1">
+                        <div class="space-y-2 text-[11px] text-slate-200">
+                            <label class="flex items-start gap-2 cursor-pointer">
+                                <input type="checkbox" x-model="applyStep1Done" class="mt-0.5 accent-emerald-500 rounded">
+                                <span>
+                                    <strong>Étape 1 —</strong> Vérifier les exigences &amp; ouvrir <strong x-text="activeTender?.source_type === 'ao' ? 'le DCE (CPS / RC / BPDE)' : 'le Dossier CPS (.ZIP)'"></strong>
+                                    <span x-show="activeTender?.source_type === 'ao' && activeTender?.ao_detail?.caution_provisoire_mad" class="text-amber-300 font-semibold" x-text="' · Caution: ' + Math.round(activeTender?.ao_detail?.caution_provisoire_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                    <span x-show="activeTender?.ao_detail?.visite_obligatoire" class="text-amber-300 font-semibold" x-text="' · Visite oblig.'"></span>
+                                </span>
+                            </label>
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <label class="flex items-start gap-2 cursor-pointer">
+                                    <input type="checkbox" x-model="applyStep2Done" class="mt-0.5 accent-emerald-500 rounded">
+                                    <span>
+                                        <strong>Étape 2 —</strong> Chiffrer l'offre financière
+                                        (<strong class="font-mono text-emerald-300" x-text="Math.round(calculatedQuoteTtc || 0).toLocaleString('fr-FR') + ' DH TTC'"></strong>)
+                                    </span>
+                                </label>
+                                <div class="flex items-center gap-1.5">
+                                    <button type="button" @click="modalAccPricing = true" class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-emerald-300 text-[10px] font-semibold">💰 Simulateur</button>
+                                    <a x-show="activeTender?.portal_id" :href="'/api/tenders/' + activeTender?.portal_id + '/export-bordereau'" target="_blank"
+                                       class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-[10px] font-semibold">📥 Bordereau Excel</a>
+                                </div>
+                            </div>
+                            <div class="space-y-1">
+                                <span class="block text-slate-300"><strong>Étape 3 —</strong> Note rapide d'équipe (optionnel) :</span>
+                                <input type="text" x-model="applyStep3Note" placeholder="Ex: Demander prix fournisseur X avant jeudi..."
+                                       class="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none focus:border-emerald-500/50">
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-emerald-500/20">
                             <a x-show="activeTender?.portal_url" :href="activeTender?.portal_url" target="_blank" rel="noopener noreferrer"
                                class="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl text-xs font-black transition-colors inline-flex items-center gap-1.5">
-                                <span>🏛️</span> <span x-text="activeTender?.source_type === 'ao' ? 'Déposer sur Marchés Publics ↗' : 'Déposer Devis sur TGR ↗'"></span>
+                                <span>🏛️</span> <span x-text="activeTender?.source_type === 'ao' ? 'Étape 4 : Ouvrir Marchés Publics ↗' : 'Étape 4 : Ouvrir Portail TGR ↗'"></span>
                             </a>
-                            <a x-show="activeTender?.portal_id" :href="'/api/tenders/' + activeTender?.portal_id + '/export-bordereau'" target="_blank"
-                               class="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-xl text-xs font-semibold">
-                                📥 Exporter Bordereau CSV
-                            </a>
+                            <button type="button" @click="recordAction('bidded')"
+                                    class="px-3.5 py-2 bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-200 border border-cyan-500/40 rounded-xl text-xs font-bold transition-colors">
+                                ✓ Marquer comme Offre Soumise
+                            </button>
                         </div>
                     </div>
 
@@ -10760,6 +10784,10 @@
                 modalAccScores: false,
                 modalAccExperts: false,
                 applyChecklistOpen: false,
+                applyStep1Done: false,
+                applyStep2Done: false,
+                applyStep3Note: '',
+                showAllLineItems: false,
                 modalMoreOpen: false,
                 buyerArt91Hint: null,
 
@@ -13466,7 +13494,8 @@
 
                     if (!this.activeTender) return;
 
-                    const shareUrl = window.location.origin + '/avis/' + this.activeTender.portal_id;
+                    const pathPrefix = this.activeTender.source_type === 'ao' ? '/ao/' : '/avis/';
+                    const shareUrl = window.location.origin + pathPrefix + this.activeTender.portal_id;
 
                     if (navigator.clipboard && navigator.clipboard.writeText) {
 

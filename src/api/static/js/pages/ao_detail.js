@@ -1,8 +1,10 @@
 /**
- * Page controller for /ao/{portal_id} (Dedicated Appel d'Offres Dossier).
+ * Page controller for /ao/{portal_id} (Dedicated Appel d'Offres 60-Second Decision Sheet).
  */
 function aoDetailPage(portalId) {
+    const mixin = window.BergagDossierMixin ? window.BergagDossierMixin() : {};
     return {
+        ...mixin,
         portalId,
         tender: null,
         pricing: null,
@@ -15,6 +17,15 @@ function aoDetailPage(portalId) {
         loading: true,
         error: '',
         targetMarginPct: 20,
+
+        // Progressive accordions & Je postule checklist
+        accPricing: false,
+        accConcurrence: false,
+        accScores: false,
+        accAdmin: false,
+        accExperts: false,
+        applyChecklistOpen: false,
+        moreMenuOpen: false,
 
         async init() {
             await Alpine.store('app').initAuth({ requireAuth: false });
@@ -33,24 +44,20 @@ function aoDetailPage(portalId) {
                 }
                 this.tender = await res.json();
 
-                const pricingRes = await window.BergagAPI.get(
-                    `/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}`
-                );
-                if (pricingRes.ok) {
-                    this.pricing = await pricingRes.json();
-                }
+                const [pricingRes, simRes, filesRes] = await Promise.all([
+                    window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}`),
+                    window.BergagAPI.get(`/api/tenders/${this.portalId}/similar-awards`),
+                    window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/files`),
+                ]);
 
-                const simRes = await window.BergagAPI.get(`/api/tenders/${this.portalId}/similar-awards`);
-                if (simRes.ok) {
-                    this.similarAwards = await simRes.json();
-                }
-
-                const filesRes = await window.BergagAPI.get(`/api/tenders/${this.portalId}/attachment/files`);
+                if (pricingRes.ok) this.pricing = await pricingRes.json();
+                if (simRes.ok) this.similarAwards = await simRes.json();
                 if (filesRes.ok) {
                     const filesData = await filesRes.json();
-                    if (filesData && filesData.available) {
-                        this.attachmentFiles = filesData;
-                    }
+                    if (filesData && filesData.available) this.attachmentFiles = filesData;
+                }
+                if (this.tender?.buyer_name && this.fetchBuyerArt91Hint) {
+                    this.fetchBuyerArt91Hint(this.tender.buyer_name);
                 }
             } catch (e) {
                 this.error = "Erreur réseau lors du chargement de l'Appel d'Offres.";
