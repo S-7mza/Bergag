@@ -50,16 +50,24 @@ def upgrade() -> None:
         op.create_index("idx_pas_profile_id", "profile_alert_subscriptions", ["profile_id"])
         op.create_index("idx_pas_user_email", "profile_alert_subscriptions", ["user_email"])
 
-    # 3. PostgreSQL trigram & French FTS GIN indexes (safe no-op if extension not permitted)
+    # 3. PostgreSQL trigram & French FTS GIN indexes (use SAVEPOINT so privilege errors never abort the migration tx)
     if conn.dialect.name == "postgresql":
         try:
-            op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
-            op.execute("CREATE INDEX IF NOT EXISTS idx_tenders_title_fts ON tenders USING gin (to_tsvector('french', title))")
-            op.execute("CREATE INDEX IF NOT EXISTS idx_tenders_title_trgm ON tenders USING gin (title gin_trgm_ops)")
-            op.execute("CREATE INDEX IF NOT EXISTS idx_awards_title_trgm ON awards USING gin (title_raw gin_trgm_ops)")
-            op.execute("CREATE INDEX IF NOT EXISTS idx_line_items_designation_trgm ON line_items USING gin (designation gin_trgm_ops)")
+            with conn.begin_nested():
+                op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
         except Exception:
             pass
+        for sql in (
+            "CREATE INDEX IF NOT EXISTS idx_tenders_title_fts ON tenders USING gin (to_tsvector('french', title))",
+            "CREATE INDEX IF NOT EXISTS idx_tenders_title_trgm ON tenders USING gin (title gin_trgm_ops)",
+            "CREATE INDEX IF NOT EXISTS idx_awards_title_trgm ON awards USING gin (title_raw gin_trgm_ops)",
+            "CREATE INDEX IF NOT EXISTS idx_line_items_designation_trgm ON line_items USING gin (designation gin_trgm_ops)",
+        ):
+            try:
+                with conn.begin_nested():
+                    op.execute(sql)
+            except Exception:
+                pass
 
 
 def downgrade() -> None:
