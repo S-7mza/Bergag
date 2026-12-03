@@ -772,6 +772,7 @@ class AoIngestionSpider:
         progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
         skip_award_ids: Optional[set[int]] = None,
         abort_check: Optional[Callable[[], bool]] = None,
+        enrich_details: bool = True,
     ) -> List[Dict[str, Any]]:
         """Fetches AO definitive awards (AvisAttribution, 50/page via PRADO) filtered to `year`."""
         awards_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&AvisAttribution"
@@ -797,8 +798,8 @@ class AoIngestionSpider:
                 if int(c.get("portal_id", 0)) not in skip_set:
                     filtered.append(c)
 
-        if not filtered:
-            return []
+        if not filtered or not enrich_details:
+            return filtered
 
         sem = asyncio.Semaphore(2)
         enriched_count = 0

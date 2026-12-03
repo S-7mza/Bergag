@@ -231,6 +231,7 @@ class AoIngestionPipeline:
                     progress_cb=_on_spider_progress,
                     skip_award_ids=existing_award_ids,
                     abort_check=lambda: self.abort_requested,
+                    enrich_details=include_active,
                 )
                 total_aw_cards = len(aw_cards)
                 async with async_session_factory() as aw_session:

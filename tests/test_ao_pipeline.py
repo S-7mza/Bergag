@@ -237,3 +237,51 @@ def test_extract_ao_award_result_from_text_real_ocr_samples():
     assert links == [
         "https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDownloadAvisJAL&refConsultation=1048233&orgAcronyme=w9x&idAvis=536870"
     ]
+
+
+def test_fetch_ao_awards_skips_inline_ocr_when_enrich_details_false(monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+
+    spider = AoIngestionSpider(PortalHttpClient())
+    fake_cards = [
+        {
+            "portal_id": 10001099001,
+            "ref_consultation": 1099001,
+            "org_acronyme": "abc",
+            "reference": "12/2026",
+            "title": "Progiciel ERP",
+            "deadline_at": datetime(2028, 3, 1, tzinfo=timezone.utc),
+            "portal_detail_url": "https://example.test/1",
+        },
+        {
+            "portal_id": 10001099002,
+            "ref_consultation": 1099002,
+            "org_acronyme": "abc",
+            "reference": "13/2026",
+            "title": "Déjà en base",
+            "deadline_at": datetime(2028, 3, 1, tzinfo=timezone.utc),
+            "portal_detail_url": "https://example.test/2",
+        },
+    ]
+
+    async def fake_pages(*args, **kwargs):
+        return fake_cards
+
+    async def fail_enrich(*args, **kwargs):
+        raise AssertionError("enrich_award_from_url must not run when enrich_details=False")
+
+    monkeypatch.setattr(spider, "_fetch_prado_pages", fake_pages)
+    monkeypatch.setattr(spider, "enrich_award_from_url", fail_enrich)
+
+    out = asyncio.run(
+        spider.fetch_ao_awards(
+            max_pages=300,
+            year=2026,
+            skip_award_ids={10001099002},
+            enrich_details=False,
+        )
+    )
+    assert len(out) == 1
+    assert out[0]["portal_id"] == 10001099001
+    assert out[0]["status"] == "awarded"
