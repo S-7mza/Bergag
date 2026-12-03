@@ -533,6 +533,28 @@ async def get_tender_feed(
     Returns dynamically filtered, ranked active procurement opportunities
     scored against the selected profile and scoped by user role & profile RBAC.
     """
+    from fastapi.params import Param as _FastAPIParam
+
+    def _q(val: Any) -> Any:
+        return val.default if isinstance(val, _FastAPIParam) else val
+
+    profile_name = _q(profile_name)
+    min_score = _q(min_score)
+    search = _q(search)
+    region = _q(region)
+    category = _q(category)
+    urgency = _q(urgency)
+    published_within = _q(published_within)
+    status_filter = _q(status_filter)
+    alignment_filter = _q(alignment_filter)
+    studio_filter = _q(studio_filter)
+    exclude_closed = _q(exclude_closed)
+    sort_by = _q(sort_by)
+    source_type = _q(source_type)
+    role = _q(role)
+    limit = _q(limit)
+    offset = _q(offset)
+
     if not user_can_access_profile(user, profile_name):
         raise HTTPException(
             status_code=403,
@@ -1777,9 +1799,18 @@ async def get_high_score_alerts(
         response=response,
         profile_name=chosen_profile,
         min_score=0.0,
-        source_type="all",
+        search=None,
+        region="all",
+        category="all",
+        urgency="all",
+        published_within="all",
         status_filter="open",
+        alignment_filter="all",
+        studio_filter="all",
+        exclude_closed=False,
         sort_by="id_desc",
+        source_type="all",
+        role=user.role,
         limit=2500,
         offset=0,
         session=session,

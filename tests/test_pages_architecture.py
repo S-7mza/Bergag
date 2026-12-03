@@ -463,3 +463,38 @@ def test_home_smart_headroom_navigation():
     assert "scrollNavVisible: true" in feed_js
     assert "window.requestAnimationFrame" in feed_js
     assert "revealNavMenu()" in feed_js
+
+
+def test_high_score_alerts_calls_real_get_tender_feed_without_query_descriptor_error():
+    from unittest.mock import AsyncMock, MagicMock
+    from src.api.auth import User, get_current_user
+    from src.database.session import get_db_session
+
+    mock_scalars = MagicMock()
+    mock_scalars.all.return_value = []
+    mock_res = MagicMock()
+    mock_res.scalars.return_value = mock_scalars
+    mock_session = AsyncMock()
+    mock_session.execute.return_value = mock_res
+
+    admin_user = User(
+        id="u1",
+        email="admin@bergag.ma",
+        full_name="Admin",
+        title="Admin",
+        role="admin",
+        avatar_color="emerald",
+        permissions=["*"],
+        allowed_profiles=["*"],
+    )
+    app.dependency_overrides[get_current_user] = lambda: admin_user
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+    try:
+        res = client.get("/api/feed/high-score-alerts?profile_name=special_ai_hybrid&min_score=70&limit=15")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["success"] is True
+        assert body["profile_used"] == "special_ai_hybrid"
+        assert isinstance(body["items"], list)
+    finally:
+        app.dependency_overrides.clear()
