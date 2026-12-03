@@ -24,23 +24,28 @@
                     :class="ingestionDomain === 'bdc' ? 'bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
                 <span>📑</span> <span>BDC</span>
-                <span x-show="activeAudit?.missing_count > 0"
-                      class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 font-mono"
-                      x-text="'-' + activeAudit.missing_count"></span>
+                <span x-show="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0"
+                      class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 font-mono font-bold"
+                      x-text="'-' + (activeAudit?.total_unimported_count || activeAudit?.missing_count)"></span>
             </button>
 
             <button type="button" @click="ingestionDomain = 'ao'; fetchAoStatus(); auditAoCoverage(false)"
                     :class="ingestionDomain === 'ao' ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
                 <span>🏛️</span> <span>AO</span>
-                <span x-show="aoStatus?.total_ao > 0" class="px-1.5 py-0.5 rounded-full text-[10px] bg-cyan-500/20 text-cyan-200 font-mono" x-text="aoStatus?.total_ao"></span>
+                <span x-show="(aoAudit?.missing_ao_count || 0) > 0"
+                      class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 font-mono font-bold"
+                      x-text="'-' + aoAudit.missing_ao_count"></span>
             </button>
 
             <button type="button" @click="ingestionDomain = 'awards'; fetchAwardsData()"
                     :class="ingestionDomain === 'awards' ? 'bg-purple-500/15 text-purple-300 font-bold border border-purple-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
                 <span>🏆</span> <span>Attributions</span>
-                <span x-show="awardsStats?.total_awards > 0" class="px-1.5 py-0.5 rounded-full text-[10px] bg-purple-500/20 text-purple-200 font-mono" x-text="awardsStats?.total_awards"></span>
+                <span x-show="awardsStats?.is_fallback_active"
+                      class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 font-mono font-bold">!</span>
+                <span x-show="awardsSyncState?.is_running"
+                      class="px-1.5 py-0.5 rounded-full text-[10px] bg-purple-500/20 text-purple-300 font-mono font-bold">⏳</span>
             </button>
 
             <button type="button" @click="ingestionDomain = 'recent'; fetchRecentIngestedProfile()"
