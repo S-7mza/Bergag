@@ -190,3 +190,79 @@ async def test_daily_ingestion_volume_endpoint():
     assert len(payload["daily_series"]) == 14
     assert payload["daily_series"][-1]["is_today"] is True
 
+
+@pytest.mark.asyncio
+async def test_ao_awards_radar_includes_placeholder_and_named_winners():
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.database.session import get_db_session
+
+    now_2026 = datetime(2026, 7, 1, tzinfo=timezone.utc)
+    aw_named = _make_award(
+        10, "AO-20/2026", "Ministère Numérique", "Plateforme e-Gov",
+        "TECH MAROC SARL", 1450000.0, now_2026, tender_id=1000100001, compound_ref_key="AO:10001", devis_count=None,
+    )
+    aw_placeholder = _make_award(
+        11, "AO-21/2026", "ONEE Branche Eau", "Fourniture compteurs intelligents",
+        "Attribué (Voir Avis AO)", 920000.0, now_2026, tender_id=1000100002, compound_ref_key="AO:10002", devis_count=None,
+    )
+
+    mock_session = AsyncMock()
+    res_mock = MagicMock()
+    res_mock.all.return_value = [(aw_named, 1000100001), (aw_placeholder, 1000100002)]
+    mock_session.execute.return_value = res_mock
+
+    radar = CompetitorRadar(mock_session)
+    ao_data = await radar.get_ao_awards(limit=20)
+    assert ao_data["total_count"] == 2
+    assert ao_data["total_amount_mad"] == 2370000.0
+    assert ao_data["items"][0]["has_named_winner"] is True
+    assert ao_data["items"][1]["has_named_winner"] is False
+
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+    client = TestClient(app)
+    try:
+        api_res = client.get("/api/analytics/ao-awards?limit=20")
+        assert api_res.status_code == 200
+        assert api_res.json()["total_count"] == 2
+
+        page = client.get("/radar")
+        assert page.status_code == 200
+        assert "radarFilters.sourceType" in page.text
+        assert "marketRadar.aoAwards" in page.text
+        assert "selectedBuyer.ao_awards" in page.text
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+
+
+def test_ao_spider_parses_attribution_listing_card_and_variants():
+    listing_html = """
+    <html><body>
+        <div class="generalBox">
+            <a href="/index.php?page=entreprise.EntrepriseAvisAttribution&refConsultation=88201&orgAcronyme=mef">Voir</a>
+            <div class="status p-card">Référence : AO-88/2026</div>
+            <div class="p-objet">Objet : Audit cybersécurité SI central</div>
+            <div class="a-card">Acheteur public : Ministère des Finances</div>
+            <div>Attributaire : CYBERSEC MAROC SARL | Montant d'attribution : 640 000,00 DH</div>
+        </div>
+    </body></html>
+    """
+    spider = AoIngestionSpider(client=None)
+    cards = spider.parse_ao_listing(listing_html)
+    assert len(cards) == 1
+    assert cards[0]["ref_consultation"] == 88201
+    assert cards[0]["winner_name"] == "CYBERSEC MAROC SARL"
+    assert cards[0]["awarded_amount_mad"] == 640000.0
+
+    detail_html = """
+    <html><body>
+        <div id="ctl0_CONTENU_PAGE_panelObjet">Migration cloud hybride</div>
+        <div>Société retenue : CLOUD ATLAS MAROC</div>
+        <div>Montant de l'offre retenue : 1 890 000,00 DH</div>
+    </body></html>
+    """
+    parsed_detail = spider.parse_ao_detail(detail_html, ref_consultation=88202, org_acronyme="mef")
+    assert parsed_detail.get("winner_name") == "CLOUD ATLAS MAROC"
+    assert parsed_detail.get("awarded_amount_mad") == 1890000.0
+
+

@@ -74,7 +74,14 @@ class AoIngestionSpider:
         if boxes:
             seen_refs = set()
             for idx, box in enumerate(boxes, start=1):
-                link_el = box.select_one("a[href*='EntrepriseDetailsConsultation'], a[href*='EntrepriseDetailConsultation']")
+                link_el = box.select_one(
+                    "a[href*='EntrepriseDetailsConsultation'], "
+                    "a[href*='EntrepriseDetailConsultation'], "
+                    "a[href*='EntrepriseAvisAttribution'], "
+                    "a[href*='AvisAttribution'], "
+                    "a[href*='refConsultation='], "
+                    "a[href*='idLigne=']"
+                )
                 href = link_el.get("href", "") if link_el else ""
                 if not href:
                     continue
@@ -135,6 +142,27 @@ class AoIngestionSpider:
                 else:
                     cat = "Fournitures"
 
+                card_text = clean_text(box.get_text(" ", strip=True))
+                inline_winner = None
+                m_box_win = re.search(
+                    r"(?:entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|titulaire(?:\s+du\s+march[ée])?|attributaire)\s*[:\-]\s*([^|\n\r;]{3,140}?)(?=\s*(?:\||$|;|\bmontant\b|\bestimation\b|\bdate\b|\br[ée]f))",
+                    card_text,
+                    re.IGNORECASE,
+                )
+                if m_box_win:
+                    cand_w = clean_text(m_box_win.group(1))
+                    if cand_w and cand_w not in ("-", "—", "N/A"):
+                        inline_winner = cand_w[:255]
+
+                inline_award_amt = None
+                m_box_amt = re.search(
+                    r"(?:montant\s+(?:d['’]attribution|attribu[ée]|retenu|du\s+march[ée]|ttc))\s*[:\-]?\s*([\d\s.,]+)\s*(?:dh|mad)?",
+                    card_text,
+                    re.IGNORECASE,
+                )
+                if m_box_amt:
+                    inline_award_amt = _parse_mad_amount(m_box_amt.group(1))
+
                 results.append({
                     "portal_id": portal_id,
                     "ref_consultation": ref_consultation,
@@ -148,6 +176,8 @@ class AoIngestionSpider:
                     "procedure_type": proc_type,
                     "estimation_mad": estimation_mad,
                     "caution_provisoire_mad": caution_mad,
+                    "winner_name": inline_winner,
+                    "awarded_amount_mad": inline_award_amt,
                     "deadline_at": _parse_ao_deadline(deadline_raw),
                     "published_at": datetime.now(timezone.utc),
                     "portal_detail_url": detail_url,
@@ -406,17 +436,22 @@ class AoIngestionSpider:
         winner_el = soup.select_one(
             "#ctl0_CONTENU_PAGE_panelAttributaire, "
             "[id*='Attributaire'], [id*='Titulaire'], "
-            ".attributaire-name"
+            "[id*='EntrepriseRetenue'], .attributaire-name"
         )
         winner_name = ""
         if winner_el:
             raw_w = clean_text(winner_el.get_text(" ", strip=True))
-            raw_w = re.sub(r"^(?:attributaire|titulaire|entreprise\s+retenue)\s*[:\-]\s*", "", raw_w, flags=re.IGNORECASE).strip()
+            raw_w = re.sub(
+                r"^(?:entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|attributaire|titulaire(?:\s+du\s+march[ée])?|entreprise\s+retenue)\s*[:\-]\s*",
+                "",
+                raw_w,
+                flags=re.IGNORECASE,
+            ).strip()
             if raw_w and raw_w not in ("-", "—", "N/A"):
                 winner_name = raw_w[:255]
         if not winner_name:
             m_win = re.search(
-                r"(?:attributaire|titulaire\s+du\s+march[ée]|entreprise\s+retenue)\s*[:\-]\s*([^\n\r;|]{3,140})",
+                r"(?:entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|attributaire|titulaire\s+du\s+march[ée]|entreprise\s+retenue)\s*[:\-]\s*([^|\n\r;]{3,140}?)(?=\s*(?:\||$|;|\bmontant\b|\bestimation\b|\bdate\b|\br[ée]f))",
                 full_text,
                 re.IGNORECASE,
             )
@@ -428,7 +463,7 @@ class AoIngestionSpider:
             data["winner_name"] = winner_name
 
         m_award_amt = re.search(
-            r"(?:montant\s+(?:d['’]attribution|du\s+march[ée]|retenu|ttc)(?:\s+(?:ttc|ht))?)\s*[:\-]?\s*([\d\s.,]+)\s*(?:dh|mad)?",
+            r"(?:montant\s+(?:d['’]attribution|attribu[ée]|de\s+l['’]offre\s+retenue|du\s+march[ée]|retenu|ttc)(?:\s+(?:ttc|ht))?)\s*[:\-]?\s*([\d\s.,]+)\s*(?:dh|mad)?",
             full_text,
             re.IGNORECASE,
         )

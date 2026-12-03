@@ -8,6 +8,8 @@ function radarPage() {
         marketRadar: {
             competitors: [],
             buyers: [],
+            aoAwards: [],
+            aoAwardsTotalMad: 0,
             seasonality: [],
         },
         radarFilters: {
@@ -17,6 +19,7 @@ function radarPage() {
             nature: 'all',
             period: 'all',
             buyerAlert: 'all',
+            sourceType: 'all',
         },
         natureTags: [
             { id: 'all', label: 'Tous secteurs' },
@@ -46,6 +49,7 @@ function radarPage() {
             if (params.get('keyword')) this.radarFilters.keyword = params.get('keyword');
             if (params.get('buyer')) this.radarFilters.buyer = params.get('buyer');
             if (params.get('nature')) this.radarFilters.nature = params.get('nature');
+            if (params.get('source_type')) this.radarFilters.sourceType = params.get('source_type');
 
             await this.fetchMarketRadar();
         },
@@ -56,6 +60,7 @@ function radarPage() {
             if (this.radarFilters.keyword.trim()) params.set('keyword', this.radarFilters.keyword.trim());
             if (this.radarFilters.buyer.trim()) params.set('buyer', this.radarFilters.buyer.trim());
             if (this.radarFilters.nature && this.radarFilters.nature !== 'all') params.set('nature', this.radarFilters.nature);
+            if (this.radarFilters.sourceType && this.radarFilters.sourceType !== 'all') params.set('source_type', this.radarFilters.sourceType);
             const qs = params.toString();
             history.replaceState(null, '', qs ? `/radar?${qs}` : '/radar');
         },
@@ -64,42 +69,58 @@ function radarPage() {
             this.loadingRadar = true;
             this.syncUrl();
             try {
-                const compParams = new URLSearchParams({ limit: '30', page: '1' });
+                const compParams = new URLSearchParams({
+                    limit: '30',
+                    page: '1',
+                    source_type: this.radarFilters.sourceType || 'all',
+                });
+                const aoParams = new URLSearchParams({ limit: '50' });
                 const buyerParams = new URLSearchParams({ alert: this.radarFilters.buyerAlert || 'all', limit: '30' });
 
                 if (this.radarFilters.keyword.trim()) {
                     compParams.set('keyword', this.radarFilters.keyword.trim());
+                    aoParams.set('keyword', this.radarFilters.keyword.trim());
                     buyerParams.set('keyword', this.radarFilters.keyword.trim());
                 }
                 if (this.radarFilters.buyer.trim()) {
                     compParams.set('buyer', this.radarFilters.buyer.trim());
+                    aoParams.set('buyer', this.radarFilters.buyer.trim());
                     buyerParams.set('buyer', this.radarFilters.buyer.trim());
                 }
                 if (this.radarFilters.winner.trim()) {
                     compParams.set('winner', this.radarFilters.winner.trim());
+                    aoParams.set('winner', this.radarFilters.winner.trim());
                     buyerParams.set('winner', this.radarFilters.winner.trim());
                 }
                 if (this.radarFilters.nature && this.radarFilters.nature !== 'all') {
                     compParams.set('nature', this.radarFilters.nature);
+                    aoParams.set('nature', this.radarFilters.nature);
                 }
 
                 const period = this.radarFilters.period;
-                if (period === '3m') compParams.set('months', '3');
-                else if (period === '6m') compParams.set('months', '6');
-                else if (period === '12m') compParams.set('months', '12');
+                if (period === '3m') { compParams.set('months', '3'); aoParams.set('months', '3'); }
+                else if (period === '6m') { compParams.set('months', '6'); aoParams.set('months', '6'); }
+                else if (period === '12m') { compParams.set('months', '12'); aoParams.set('months', '12'); }
                 else if (period === 'year_2026') {
                     compParams.set('year', '2026');
+                    aoParams.set('year', '2026');
                     buyerParams.set('year', '2026');
                 }
 
-                const [compRes, buyerRes, statsRes] = await Promise.all([
+                const [compRes, buyerRes, aoRes, statsRes] = await Promise.all([
                     window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString()),
                     window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString()),
+                    window.BergagAPI.get('/api/analytics/ao-awards?' + aoParams.toString()),
                     window.BergagAPI.get('/api/admin/awards/stats'),
                 ]);
 
                 if (compRes.ok) this.marketRadar.competitors = await compRes.json();
                 if (buyerRes.ok) this.marketRadar.buyers = await buyerRes.json();
+                if (aoRes.ok) {
+                    const aoData = await aoRes.json();
+                    this.marketRadar.aoAwards = Array.isArray(aoData.items) ? aoData.items : [];
+                    this.marketRadar.aoAwardsTotalMad = Number(aoData.total_amount_mad || 0);
+                }
                 if (statsRes.ok) this.awardsStats = await statsRes.json();
             } catch (e) {
                 console.error('Error fetching market radar:', e);
@@ -110,7 +131,7 @@ function radarPage() {
         },
 
         resetRadarFilters() {
-            this.radarFilters = { winner: '', keyword: '', buyer: '', nature: 'all', period: 'all', buyerAlert: 'all' };
+            this.radarFilters = { winner: '', keyword: '', buyer: '', nature: 'all', period: 'all', buyerAlert: 'all', sourceType: 'all' };
             this.fetchMarketRadar();
         },
 

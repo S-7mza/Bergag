@@ -134,6 +134,33 @@ async def get_top_competitors(
         source_type=source_type,
     )
 
+
+@router.get("/ao-awards")
+async def get_ao_awards_radar(
+    keyword: Optional[str] = Query(None, description="Filter by title keyword"),
+    buyer: Optional[str] = Query(None, description="Filter by public buyer or city"),
+    winner: Optional[str] = Query(None, description="Filter by winning supplier name"),
+    year: Optional[int] = Query(None, description="Filter by award year"),
+    months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
+    nature: Optional[str] = Query(None, description="Filter by procurement nature/section tag"),
+    limit: int = Query(50, ge=1, le=200),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """
+    Lists Appels d'Offres (AO) award records for the Market Radar, including
+    records whose winner is still 'Attribué (Voir Avis AO)'.
+    """
+    radar = CompetitorRadar(session)
+    return await radar.get_ao_awards(
+        title_keyword=keyword,
+        buyer_keyword=buyer,
+        winner_keyword=winner,
+        year=year,
+        months=months,
+        nature=nature,
+        limit=limit,
+    )
+
 @router.get("/supplier-awards")
 async def get_supplier_awards(
     winner: str = Query(..., min_length=1, description="Prestataire attributaire name or partial match"),

@@ -194,6 +194,7 @@ class BuyerRadar:
         # Fetch individual BDC rows for candidate buyers to compute hottest Ligne Budgétaire & supplier concentration
         buyer_names = [r.buyer_name_raw for r in rows if r.buyer_name_raw]
         buyer_awards_map: Dict[str, List[Dict[str, Any]]] = {bn: [] for bn in buyer_names}
+        buyer_ao_map: Dict[str, Dict[str, Any]] = {}
         if buyer_names:
             detail_stmt = (
                 select(Award)
@@ -214,6 +215,29 @@ class BuyerRadar:
                     "winner_name": a.winner_name,
                     "amount_ttc": float(a.amount_ttc or 0.0),
                 })
+
+            ao_agg_stmt = (
+                select(
+                    Award.buyer_name_raw,
+                    func.count(Award.id).label("ao_count"),
+                    func.sum(Award.amount_ttc).label("ao_total_mad"),
+                )
+                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                .where(Award.buyer_name_raw.in_(buyer_names))
+                .where(Award.status == "Attribué")
+                .where(is_ao_expr)
+                .where(extract("year", Award.published_at) == target_year)
+                .group_by(Award.buyer_name_raw)
+            )
+            try:
+                ao_agg_res = await self.session.execute(ao_agg_stmt)
+                for ar in ao_agg_res.all():
+                    buyer_ao_map[ar.buyer_name_raw] = {
+                        "ao_count": int(ar.ao_count or 0),
+                        "ao_total_mad": round(float(ar.ao_total_mad or 0.0), 2),
+                    }
+            except Exception:
+                pass
 
         results = []
         is_scoped = bool(title_keyword and title_keyword.strip())
@@ -293,6 +317,8 @@ class BuyerRadar:
                 "buyer_name": r.buyer_name_raw,
                 "year": target_year,
                 "bdc_count": r.bdc_count,
+                "ao_count": buyer_ao_map.get(r.buyer_name_raw, {}).get("ao_count", 0),
+                "ao_total_mad": buyer_ao_map.get(r.buyer_name_raw, {}).get("ao_total_mad", 0.0),
                 "total_spent_mad": spent,
                 "avg_bdc_mad": round(float(r.avg_bdc_mad or 0.0), 2),
                 "budget_exhaustion_pct": round(exhaustion_pct, 1),

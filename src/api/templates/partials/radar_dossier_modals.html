@@ -254,6 +254,33 @@
                             </div>
                         </div>
                     </template>
+
+                    <template x-if="(buyerDossier.ao_awards || []).length > 0">
+                        <div class="bg-cyan-950/15 border border-cyan-500/30 rounded-xl overflow-hidden">
+                            <div class="px-3.5 py-2.5 border-b border-cyan-500/20 flex items-center justify-between gap-2 text-xs">
+                                <span class="font-bold text-cyan-200">🏛️ Appels d'Offres (AO) Attribués (<span x-text="buyerDossier.total_ao_count || buyerDossier.ao_awards.length"></span>)</span>
+                                <span class="font-mono font-bold text-cyan-300" x-text="Math.round(buyerDossier.total_ao_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                            </div>
+                            <div class="divide-y divide-slate-800/60">
+                                <template x-for="(ao, aoIdx) in (buyerDossier.ao_awards || [])" :key="ao.award_id || aoIdx">
+                                    <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 text-[11px]">
+                                        <div class="min-w-0">
+                                            <div class="text-slate-100 font-medium line-clamp-2" x-text="ao.title"></div>
+                                            <div class="text-slate-400 truncate mt-0.5">
+                                                <span class="font-mono text-cyan-300" x-text="ao.reference"></span> ·
+                                                <span class="text-amber-300" x-text="ao.winner_name"></span> ·
+                                                <span x-text="ao.awarded_at"></span>
+                                            </div>
+                                        </div>
+                                        <div class="flex items-center gap-2 shrink-0">
+                                            <span class="font-mono font-bold text-cyan-300" x-text="ao.amount_ttc ? (Math.round(ao.amount_ttc).toLocaleString('fr-FR') + ' DH') : 'N/P'"></span>
+                                            <a x-show="ao.tender_id" :href="'/ao/' + ao.tender_id" class="text-[10px] font-mono text-cyan-300 underline">AO &rarr;</a>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
                 </div>
             </template>
         </div>

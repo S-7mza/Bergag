@@ -3,7 +3,7 @@
 {% block title %}Radar &amp; Concurrence &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/radar.js"></script>
+<script src="/static/js/pages/radar.js?v=20261203b"></script>
 {% endblock %}
 
 {% block content %}
@@ -28,7 +28,33 @@
     </div>
 
     <!-- Filters -->
-    <div class="bg-slate-900/95 rounded-2xl border border-slate-800/90 p-4 shadow-lg">
+    <div class="bg-slate-900/95 rounded-2xl border border-slate-800/90 p-4 shadow-lg space-y-3">
+        <!-- Source Type Switch: Tous / AO / BDC -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+            <div class="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+                <button type="button" @click="radarFilters.sourceType = 'all'; fetchMarketRadar()"
+                        :class="radarFilters.sourceType === 'all' ? 'bg-indigo-600 text-white font-bold shadow' : 'text-slate-400 hover:text-white'"
+                        class="px-3 py-1.5 rounded-lg transition-colors">
+                    Tous (AO &amp; BDC)
+                </button>
+                <button type="button" @click="radarFilters.sourceType = 'ao'; fetchMarketRadar()"
+                        :class="radarFilters.sourceType === 'ao' ? 'bg-cyan-500 text-slate-950 font-bold shadow' : 'text-cyan-300/80 hover:text-cyan-200'"
+                        class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5">
+                    <span>🏛️ Appels d'Offres (AO)</span>
+                    <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono"
+                          :class="radarFilters.sourceType === 'ao' ? 'bg-slate-950/20 text-slate-950' : 'bg-cyan-500/15 text-cyan-300'"
+                          x-text="marketRadar.aoAwards.length"></span>
+                </button>
+                <button type="button" @click="radarFilters.sourceType = 'bdc'; fetchMarketRadar()"
+                        :class="radarFilters.sourceType === 'bdc' ? 'bg-emerald-500 text-slate-950 font-bold shadow' : 'text-emerald-300/80 hover:text-emerald-200'"
+                        class="px-3 py-1.5 rounded-lg transition-colors">
+                    📄 Bons de Commande (BDC)
+                </button>
+            </div>
+            <span class="text-[11px] font-mono text-slate-400"
+                  x-text="marketRadar.aoAwards.length + ' AO attribué(s) · ' + Math.round(marketRadar.aoAwardsTotalMad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+        </div>
+
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
             <div>
                 <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Prestataire Attributaire</label>
@@ -127,12 +153,70 @@
                                  :style="'width:' + Math.min(100, b.top_ligne?.exhaustion_pct ?? b.budget_exhaustion_pct ?? 0) + '%'"></div>
                         </div>
                         <div class="flex justify-between text-[10px] text-slate-400 font-mono">
-                            <span x-text="(b.bdc_count || 0) + ' BDC · ' + Math.round(b.total_spent_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                            <span>
+                                <span x-text="(b.bdc_count || 0) + ' BDC'"></span>
+                                <span x-show="b.ao_count > 0" class="text-cyan-300 font-semibold" x-text="' · ' + b.ao_count + ' AO'"></span>
+                                <span x-text="' · ' + Math.round(b.total_spent_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                            </span>
                             <span x-text="b.competition_verdict === 'monopoly' ? '🔒 Captif (1 sté)' : ((b.distinct_winners_count || 0) + ' sté(s) · Lignes →')"></span>
                         </div>
                     </button>
                 </template>
             </div>
+        </div>
+    </div>
+
+    <!-- Dedicated Appels d'Offres (AO) Attribués Section -->
+    <div x-show="radarFilters.sourceType !== 'bdc'" class="bg-slate-900 rounded-2xl border border-cyan-500/25 overflow-hidden shadow-xl">
+        <div class="px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-cyan-950/15">
+            <div>
+                <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                    <span>🏛️</span>
+                    <span>Appels d'Offres (AO) Attribués (<span x-text="marketRadar.aoAwards.length"></span>)</span>
+                </h2>
+                <p class="text-[11px] text-slate-400 mt-0.5">Inclut tous les marchés AO attribués (y compris ceux dont le PV attributaire reste à consulter sur la fiche)</p>
+            </div>
+            <span class="text-xs font-mono font-bold text-cyan-300"
+                  x-text="'Total : ' + Math.round(marketRadar.aoAwardsTotalMad || 0).toLocaleString('fr-FR') + ' DH TTC'"></span>
+        </div>
+
+        <div x-show="!loadingRadar && marketRadar.aoAwards.length === 0" class="p-6 text-center text-xs text-slate-400 space-y-2">
+            <p>Aucun Appel d'Offres (AO) attribué trouvé pour ces filtres ou aucune synchronisation d'attributions AO n'a encore été lancée.</p>
+            <a x-show="$store.app.currentUser.role === 'admin'" href="/admin/ingestion"
+               class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 font-semibold">
+                <span>⚡</span> Synchroniser AO + Attributions dans Administration &rarr;
+            </a>
+        </div>
+
+        <div x-show="marketRadar.aoAwards.length > 0" class="divide-y divide-slate-800/60 max-h-[420px] overflow-y-auto">
+            <template x-for="(ao, aIdx) in marketRadar.aoAwards" :key="ao.award_id || aIdx">
+                <div class="px-5 py-3 hover:bg-slate-800/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div class="min-w-0 space-y-1 flex-1">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">AO</span>
+                            <span class="font-mono text-[11px] text-slate-300 font-semibold" x-text="ao.reference"></span>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-semibold"
+                                  :class="ao.has_named_winner ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/10 text-amber-300 border border-amber-500/25'"
+                                  x-text="ao.winner_name"></span>
+                            <span class="text-[10px] text-slate-500 font-mono" x-text="ao.awarded_at"></span>
+                        </div>
+                        <div class="font-medium text-slate-100 line-clamp-2 break-words" x-text="ao.title"></div>
+                        <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+                            <button type="button" @click="openBuyerDossier(ao.buyer_name)" class="hover:text-cyan-300 underline decoration-slate-700" x-text="ao.buyer_name"></button>
+                            <span>&bull;</span>
+                            <span class="text-slate-500" x-text="ao.nature"></span>
+                        </div>
+                    </div>
+                    <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                        <span class="font-mono font-bold text-cyan-300 tabular-nums"
+                              x-text="ao.amount_ttc > 0 ? (Math.round(ao.amount_ttc).toLocaleString('fr-FR') + ' DH') : 'Montant N/P'"></span>
+                        <a x-show="ao.tender_id" :href="'/ao/' + ao.tender_id"
+                           class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 font-semibold text-[11px] border border-slate-700">
+                            Ouvrir AO &rarr;
+                        </a>
+                    </div>
+                </div>
+            </template>
         </div>
     </div>
 
@@ -244,6 +328,32 @@
                                             </div>
                                         </template>
                                     </div>
+                                </div>
+                            </div>
+                        </template>
+                        <template x-if="(selectedBuyer.ao_awards || []).length > 0">
+                            <div class="bg-cyan-950/15 border border-cyan-500/30 rounded-xl overflow-hidden">
+                                <div class="px-3.5 py-2.5 border-b border-cyan-500/20 flex items-center justify-between gap-2 text-xs">
+                                    <span class="font-bold text-cyan-200">🏛️ Appels d'Offres (AO) Attribués (<span x-text="selectedBuyer.total_ao_count || selectedBuyer.ao_awards.length"></span>)</span>
+                                    <span class="font-mono font-bold text-cyan-300" x-text="Math.round(selectedBuyer.total_ao_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                </div>
+                                <div class="divide-y divide-slate-800/60">
+                                    <template x-for="(ao, aoIdx) in (selectedBuyer.ao_awards || [])" :key="ao.award_id || aoIdx">
+                                        <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 text-[11px]">
+                                            <div class="min-w-0">
+                                                <div class="text-slate-100 font-medium line-clamp-2" x-text="ao.title"></div>
+                                                <div class="text-slate-400 truncate mt-0.5">
+                                                    <span class="font-mono text-cyan-300" x-text="ao.reference"></span> ·
+                                                    <span class="text-amber-300" x-text="ao.winner_name"></span> ·
+                                                    <span x-text="ao.awarded_at"></span>
+                                                </div>
+                                            </div>
+                                            <div class="flex items-center gap-2 shrink-0">
+                                                <span class="font-mono font-bold text-cyan-300" x-text="ao.amount_ttc ? (Math.round(ao.amount_ttc).toLocaleString('fr-FR') + ' DH') : 'N/P'"></span>
+                                                <a x-show="ao.tender_id" :href="'/ao/' + ao.tender_id" class="text-[10px] font-mono text-cyan-300 underline">AO &rarr;</a>
+                                            </div>
+                                        </div>
+                                    </template>
                                 </div>
                             </div>
                         </template>

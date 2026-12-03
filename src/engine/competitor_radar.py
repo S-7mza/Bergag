@@ -647,3 +647,81 @@ class CompetitorRadar:
             },
         }
 
+    async def get_ao_awards(
+        self,
+        title_keyword: Optional[str] = None,
+        buyer_keyword: Optional[str] = None,
+        winner_keyword: Optional[str] = None,
+        year: Optional[int] = None,
+        months: Optional[int] = None,
+        nature: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """
+        Lists formal Appels d'Offres (AO) award records, including notices whose
+        attributaire is still placeholder 'Attribué (Voir Avis AO)', so AO activity
+        is never hidden in Market Radar.
+        """
+        is_ao_expr = _is_ao_award_expr()
+        stmt = (
+            select(Award, Tender.portal_id)
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(Award.status == "Attribué")
+            .where(is_ao_expr)
+        )
+
+        nature_clean = (nature or "").strip()
+        if nature_clean and nature_clean.lower() != "all":
+            matched_kws = None
+            for rule_name, kws in NATURE_RULES:
+                if rule_name.lower() == nature_clean.lower() or nature_clean.lower() in rule_name.lower():
+                    matched_kws = kws
+                    break
+            if matched_kws:
+                stmt = stmt.where(or_(*[Award.title_raw.ilike(f"%{kw.strip()}%") for kw in matched_kws]))
+            else:
+                stmt = stmt.where(Award.title_raw.ilike(f"%{nature_clean}%"))
+
+        if title_keyword and title_keyword.strip():
+            stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+        if buyer_keyword and buyer_keyword.strip():
+            stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+        if winner_keyword and winner_keyword.strip():
+            stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+
+        if year:
+            stmt = stmt.where(extract("year", Award.published_at) == year)
+        elif months and months > 0:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
+            stmt = stmt.where(Award.published_at >= cutoff)
+
+        stmt = stmt.order_by(desc(Award.published_at), desc(Award.amount_ttc)).limit(limit)
+        res = await self.session.execute(stmt)
+        rows = res.all()
+
+        items: List[Dict[str, Any]] = []
+        total_mad = 0.0
+        for a, t_pid in rows:
+            amt = float(a.amount_ttc or 0.0)
+            total_mad += amt
+            w_name = (a.winner_name or "").strip() or AO_PLACEHOLDER_WINNER
+            has_named = w_name not in ("", "—", AO_PLACEHOLDER_WINNER)
+            items.append({
+                "award_id": str(a.id),
+                "tender_id": t_pid or a.tender_id,
+                "reference": a.reference,
+                "title": a.title_raw,
+                "nature": classify_award_nature(a.title_raw),
+                "buyer_name": a.buyer_name_raw,
+                "winner_name": w_name,
+                "has_named_winner": has_named,
+                "amount_ttc": amt,
+                "awarded_at": a.published_at.strftime("%d/%m/%Y") if a.published_at else "—",
+            })
+
+        return {
+            "total_count": len(items),
+            "total_amount_mad": round(total_mad, 2),
+            "items": items,
+        }
+
