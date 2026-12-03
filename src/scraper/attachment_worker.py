@@ -1,10 +1,13 @@
 import io
+import re
 import shutil
 import zipfile
 import logging
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
-from typing import List, Dict, Any, Optional
+from pathlib import Path
+from typing import List, Dict, Any, Optional, Tuple
 import pypdf
 from src.scraper.client import PortalHttpClient
 
@@ -18,7 +21,7 @@ HAS_PDFTOPPM = shutil.which("pdftoppm") is not None
 if HAS_TESSERACT:
     try:
         import pytesseract
-        from PIL import Image
+        from PIL import Image, ImageOps
     except ImportError:
         HAS_TESSERACT = False
 
@@ -33,6 +36,121 @@ try:
     HAS_FITZ = True
 except ImportError:
     HAS_FITZ = False
+
+try:
+    import pdfplumber
+    HAS_PDFPLUMBER = True
+except ImportError:
+    HAS_PDFPLUMBER = False
+
+_CID_GARBAGE_RE = re.compile(r"\(cid:\d+\)")
+_VALID_WORD_RE = re.compile(r"[A-Za-zÀ-ÿ0-9\u0600-\u06FF]{2,}")
+_VALID_CHAR_RE = re.compile(r"[A-Za-zÀ-ÿ0-9\u0600-\u06FF]")
+
+
+def _is_usable_native_text(text: str) -> bool:
+    """Validates that extracted PDF native text is real French/Arabic content rather than broken font encoding."""
+    cleaned = (text or "").strip()
+    if len(cleaned) < 25:
+        return False
+
+    # Reject heavy CID or Unicode replacement-character corruption
+    cid_matches = len(_CID_GARBAGE_RE.findall(cleaned))
+    if cid_matches >= 3:
+        return False
+
+    non_ws = [c for c in cleaned if not c.isspace()]
+    if not non_ws:
+        return False
+
+    replacement_ratio = cleaned.count("\ufffd") / len(non_ws)
+    if replacement_ratio > 0.03:
+        return False
+
+    valid_chars = len(_VALID_CHAR_RE.findall(cleaned))
+    if (valid_chars / len(non_ws)) < 0.35:
+        return False
+
+    words = _VALID_WORD_RE.findall(cleaned)
+    if len(cleaned) < 50:
+        return len(words) >= 3 and "\ufffd" not in cleaned
+
+    return len(words) >= 5
+
+
+def _rotate_clockwise_pil(pil_img: "Image.Image", clockwise_deg: int) -> "Image.Image":
+    """Rotates a PIL image clockwise by 90, 180, or 270 degrees."""
+    deg = clockwise_deg % 360
+    if deg == 90:
+        return pil_img.transpose(Image.Transpose.ROTATE_270)
+    if deg == 180:
+        return pil_img.transpose(Image.Transpose.ROTATE_180)
+    if deg == 270:
+        return pil_img.transpose(Image.Transpose.ROTATE_90)
+    return pil_img
+
+
+def _score_ocr_readability(pil_img: "Image.Image") -> Tuple[float, str]:
+    """Runs fast OCR and returns (readability_score, text) to disambiguate upside-down/rotated pages."""
+    data = pytesseract.image_to_data(
+        pil_img, lang="fra+ara", config="--psm 3", output_type=pytesseract.Output.DICT
+    )
+    confs = [float(c) for c in data.get("conf", []) if str(c).lstrip("-").isdigit() and float(c) >= 0]
+    words = [str(w).strip() for w in data.get("text", []) if str(w).strip()]
+    valid_words = [w for w in words if _VALID_WORD_RE.search(w)]
+    mean_conf = (sum(confs) / len(confs)) if confs else 0.0
+    score = mean_conf + min(40.0, len(valid_words) * 1.5)
+    return score, " ".join(words)
+
+
+def _correct_orientation_and_ocr(pil_img: "Image.Image") -> Tuple[str, int]:
+    """Detects page orientation via Tesseract OSD (with 0/180 fallback) and runs OCR upright."""
+    img = ImageOps.exif_transpose(pil_img)
+    gray = ImageOps.autocontrast(ImageOps.grayscale(img), cutoff=1)
+
+    applied_rotation = 0
+    osd_conf = 0.0
+    try:
+        osd = pytesseract.image_to_osd(gray, output_type=pytesseract.Output.DICT)
+        applied_rotation = int(osd.get("rotate", 0) or 0)
+        osd_conf = float(osd.get("orientation_conf", 0.0) or 0.0)
+    except Exception:
+        applied_rotation = 0
+        osd_conf = 0.0
+
+    if applied_rotation in (90, 180, 270) and osd_conf >= 1.5:
+        upright = _rotate_clockwise_pil(gray, applied_rotation)
+        text = pytesseract.image_to_string(upright, lang="fra+ara", config="--psm 3").strip()
+        return text, applied_rotation
+
+    # Fallback when OSD is unavailable or low-confidence (e.g. short upside-down Avis)
+    best_deg = 0
+    best_score = -1.0
+    for deg in (0, 180):
+        candidate = _rotate_clockwise_pil(gray, deg)
+        try:
+            score, _ = _score_ocr_readability(candidate)
+        except Exception:
+            score = -1.0
+        if score > best_score:
+            best_score = score
+            best_deg = deg
+
+    # If both 0 and 180 produced weak readability, also check 90 and 270
+    if best_score < 35.0:
+        for deg in (90, 270):
+            candidate = _rotate_clockwise_pil(gray, deg)
+            try:
+                score, _ = _score_ocr_readability(candidate)
+            except Exception:
+                score = -1.0
+            if score > best_score:
+                best_score = score
+                best_deg = deg
+
+    upright = _rotate_clockwise_pil(gray, best_deg)
+    text = pytesseract.image_to_string(upright, lang="fra+ara", config="--psm 3").strip()
+    return text, best_deg
 
 @dataclass
 class ExtractedFile:
@@ -110,100 +228,173 @@ class AttachmentWorker:
             combined_tables=all_tables
         )
 
+    def _render_pdf_page_image(
+        self,
+        pdf_bytes: bytes,
+        page_idx: int,
+        fitz_doc: Optional[Any],
+        pypdf_reader: Optional[Any],
+        ppm_dir: Optional[Path],
+    ) -> List["Image.Image"]:
+        """Renders a single PDF page to PIL image(s) for OCR (PyMuPDF -> pdftoppm -> pypdf images)."""
+        if fitz_doc is not None and page_idx < len(fitz_doc):
+            try:
+                pix = fitz_doc[page_idx].get_pixmap(dpi=250)
+                return [Image.open(io.BytesIO(pix.tobytes("png")))]
+            except Exception as err:
+                logger.warning(f"PyMuPDF rasterization failed on page {page_idx + 1}: {err}")
+
+        if HAS_PDFTOPPM and ppm_dir is not None:
+            try:
+                pdf_tmp = ppm_dir / "source.pdf"
+                if not pdf_tmp.exists():
+                    pdf_tmp.write_bytes(pdf_bytes)
+                prefix = ppm_dir / f"p{page_idx + 1}"
+                subprocess.run(
+                    [
+                        "pdftoppm", "-png", "-r", "250",
+                        "-f", str(page_idx + 1), "-l", str(page_idx + 1),
+                        str(pdf_tmp), str(prefix),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    timeout=25,
+                )
+                rendered = sorted(ppm_dir.glob(f"p{page_idx + 1}*.png"))
+                if rendered:
+                    return [Image.open(p) for p in rendered]
+            except Exception as ppm_err:
+                logger.warning(f"pdftoppm rasterization failed on page {page_idx + 1}: {ppm_err}")
+
+        if pypdf_reader is not None and page_idx < len(pypdf_reader.pages):
+            imgs: List["Image.Image"] = []
+            for img in pypdf_reader.pages[page_idx].images:
+                try:
+                    imgs.append(Image.open(io.BytesIO(img.data)))
+                except Exception:
+                    continue
+            return imgs
+
+        return []
+
     def _extract_pdf(self, pdf_bytes: bytes, filename: str) -> ExtractedFile:
-        """Dual-pass PDF extraction: native digital text (pypdf + PyMuPDF) first, scanned OCR fallback."""
+        """2-tier per-page PDF extraction: validated native text (+ tables) first, OSD-rotated OCR fallback."""
         text_pages: List[str] = []
+        extracted_tables: List[List[List[str]]] = []
         is_scanned = False
         ocr_applied = False
 
+        fitz_doc = None
+        plumber_doc = None
+        pypdf_reader = None
+        num_pages = 0
+
         try:
-            reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
-            for page in reader.pages:
-                page_text = (page.extract_text() or "").strip()
-                if len(page_text) >= 10:
-                    text_pages.append(page_text)
-                elif len(page.images) > 0:
-                    is_scanned = True
-        except Exception as e:
-            logger.warning(f"pypdf failed reading PDF '{filename}': {e}")
-
-        # Fallback to PyMuPDF (fitz) native text extraction when pypdf yields no text
-        if not text_pages and HAS_FITZ:
-            try:
-                with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
-                    for page in doc:
-                        page_text = (page.get_text("text") or "").strip()
-                        if len(page_text) >= 10:
-                            text_pages.append(page_text)
-                        elif len(page.get_images()) > 0:
-                            is_scanned = True
-            except Exception as fitz_err:
-                logger.warning(f"PyMuPDF text extraction failed for '{filename}': {fitz_err}")
-
-        # Pass 2: OCR fallback for scanned PDFs when Tesseract is available
-        if not text_pages and HAS_TESSERACT:
             if HAS_FITZ:
                 try:
-                    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
-                        for page in doc[:12]:
-                            pix = page.get_pixmap(dpi=220)
-                            pil_img = Image.open(io.BytesIO(pix.tobytes("png")))
-                            ocr_text = pytesseract.image_to_string(pil_img, lang="fra+ara").strip()
-                            if ocr_text:
-                                text_pages.append(ocr_text)
-                                is_scanned = True
-                                ocr_applied = True
-                except Exception as ocr_err:
-                    logger.warning(f"PyMuPDF+Tesseract OCR failed for '{filename}': {ocr_err}")
+                    fitz_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+                    num_pages = max(num_pages, len(fitz_doc))
+                except Exception as err:
+                    logger.warning(f"PyMuPDF open failed for '{filename}': {err}")
 
-            if not text_pages and HAS_PDFTOPPM:
-                import tempfile
-                from pathlib import Path
-
+            if HAS_PDFPLUMBER:
                 try:
-                    with tempfile.TemporaryDirectory() as tmpdir:
-                        pdf_tmp = Path(tmpdir) / "scan.pdf"
-                        pdf_tmp.write_bytes(pdf_bytes)
-                        subprocess.run(
-                            ["pdftoppm", "-png", "-r", "200", "-l", "12", str(pdf_tmp), str(Path(tmpdir) / "page")],
-                            check=True,
-                            capture_output=True,
-                            timeout=30,
+                    plumber_doc = pdfplumber.open(io.BytesIO(pdf_bytes))
+                    num_pages = max(num_pages, len(plumber_doc.pages))
+                except Exception as err:
+                    logger.warning(f"pdfplumber open failed for '{filename}': {err}")
+
+            try:
+                pypdf_reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+                num_pages = max(num_pages, len(pypdf_reader.pages))
+            except Exception as err:
+                logger.warning(f"pypdf open failed for '{filename}': {err}")
+
+            max_native_pages = min(num_pages, 40)
+            ocr_pages_done = 0
+            max_ocr_pages = 15
+
+            with tempfile.TemporaryDirectory() as tmpdir_str:
+                ppm_dir = Path(tmpdir_str)
+                for page_idx in range(max_native_pages):
+                    native_text = ""
+
+                    # Tier 1a: Extract structured tables & layout text via pdfplumber when available
+                    if plumber_doc is not None and page_idx < len(plumber_doc.pages):
+                        try:
+                            pl_page = plumber_doc.pages[page_idx]
+                            page_tables = pl_page.extract_tables() or []
+                            for tbl in page_tables:
+                                clean_rows = [
+                                    [(cell or "").strip() for cell in row]
+                                    for row in tbl
+                                    if row and any((cell or "").strip() for cell in row)
+                                ]
+                                if clean_rows:
+                                    extracted_tables.append(clean_rows)
+                            native_text = (pl_page.extract_text(layout=True) or "").strip()
+                        except Exception:
+                            native_text = ""
+
+                    # Tier 1b: PyMuPDF native text check
+                    if not _is_usable_native_text(native_text) and fitz_doc is not None and page_idx < len(fitz_doc):
+                        try:
+                            native_text = (fitz_doc[page_idx].get_text("text") or "").strip()
+                        except Exception:
+                            native_text = ""
+
+                    # Tier 1c: pypdf native text check
+                    if not _is_usable_native_text(native_text) and pypdf_reader is not None and page_idx < len(pypdf_reader.pages):
+                        try:
+                            native_text = (pypdf_reader.pages[page_idx].extract_text() or "").strip()
+                        except Exception:
+                            native_text = ""
+
+                    if _is_usable_native_text(native_text):
+                        text_pages.append(native_text)
+                        continue
+
+                    # Tier 2: Page lacks usable native text -> mark scanned & run OSD-corrected OCR
+                    is_scanned = True
+                    if HAS_TESSERACT and ocr_pages_done < max_ocr_pages:
+                        ocr_pages_done += 1
+                        page_images = self._render_pdf_page_image(
+                            pdf_bytes, page_idx, fitz_doc, pypdf_reader, ppm_dir
                         )
-                        for png_path in sorted(Path(tmpdir).glob("page-*.png")):
-                            pil_img = Image.open(png_path)
-                            ocr_text = pytesseract.image_to_string(pil_img, lang="fra+ara").strip()
-                            if ocr_text:
-                                text_pages.append(ocr_text)
-                                is_scanned = True
-                                ocr_applied = True
-                except Exception as ppm_err:
-                    logger.warning(f"pdftoppm+Tesseract OCR failed for '{filename}': {ppm_err}")
-
-            if not text_pages:
+                        page_ocr_chunks: List[str] = []
+                        for pil_img in page_images:
+                            try:
+                                ocr_text, rot_deg = _correct_orientation_and_ocr(pil_img)
+                                if rot_deg:
+                                    logger.info(
+                                        f"Applied {rot_deg}° orientation correction on '{filename}' page {page_idx + 1}"
+                                    )
+                                if ocr_text:
+                                    page_ocr_chunks.append(ocr_text)
+                                    ocr_applied = True
+                            except Exception as ocr_err:
+                                logger.warning(f"OCR failed on '{filename}' page {page_idx + 1}: {ocr_err}")
+                        if page_ocr_chunks:
+                            text_pages.append("\n".join(page_ocr_chunks))
+        finally:
+            if fitz_doc is not None:
                 try:
-                    reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
-                    for page in reader.pages:
-                        if len(page.images) > 0:
-                            is_scanned = True
-                            for img in page.images:
-                                try:
-                                    pil_img = Image.open(io.BytesIO(img.data))
-                                    ocr_text = pytesseract.image_to_string(pil_img, lang="fra+ara").strip()
-                                    if ocr_text:
-                                        text_pages.append(ocr_text)
-                                        ocr_applied = True
-                                except Exception as ocr_err:
-                                    logger.warning(f"OCR failed on image in {filename}: {ocr_err}")
-                except Exception as e:
-                    logger.warning(f"pypdf OCR image fallback failed for '{filename}': {e}")
+                    fitz_doc.close()
+                except Exception:
+                    pass
+            if plumber_doc is not None:
+                try:
+                    plumber_doc.close()
+                except Exception:
+                    pass
 
         return ExtractedFile(
             filename=filename,
             extension="pdf",
             text="\n".join(text_pages),
+            tables=extracted_tables,
             is_scanned=is_scanned,
-            ocr_applied=ocr_applied
+            ocr_applied=ocr_applied,
         )
 
     def _extract_docx(self, docx_bytes: bytes, filename: str) -> ExtractedFile:

@@ -152,3 +152,91 @@ def test_api_attachment_endpoints():
             test_zip_path.unlink()
 
 
+def test_native_text_quality_validator():
+    from src.scraper.attachment_worker import _is_usable_native_text
+
+    assert _is_usable_native_text(
+        "Achat et mise à jour des logiciels WordPress et cPanel - 6 vcores - 16 GB RAM - Date limite 05/12/2026"
+    )
+    assert not _is_usable_native_text("123")
+    assert not _is_usable_native_text("(cid:12)(cid:19)(cid:44)(cid:9) (cid:55)(cid:88)")
+    assert not _is_usable_native_text("\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd x y")
+
+
+def test_digital_pdf_skips_ocr_even_when_tesseract_enabled(monkeypatch):
+    import fitz
+    import src.scraper.attachment_worker as aw
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Avis d'Achat 64/2026 ENAA\nWordPress et cPanel - 6 vcores - 16 GB RAM - 05/12/2026 11h00")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    monkeypatch.setattr(aw, "HAS_TESSERACT", True)
+
+    def _fail_if_ocr_called(*args, **kwargs):
+        raise AssertionError("OCR should not run on clean digital PDFs")
+
+    monkeypatch.setattr(aw, "_correct_orientation_and_ocr", _fail_if_ocr_called)
+
+    worker = AttachmentWorker()
+    ef = worker._extract_pdf(pdf_bytes, "digital_avis.pdf")
+    assert "WordPress et cPanel" in ef.text
+    assert ef.is_scanned is False
+    assert ef.ocr_applied is False
+
+
+def test_upside_down_scanned_pdf_triggers_osd_rotation_and_ocr(monkeypatch):
+    import io
+    import fitz
+    from PIL import Image, ImageDraw
+    import src.scraper.attachment_worker as aw
+
+    # Build an image-only PDF with a marker at top-left before rotating 180°
+    img = Image.new("RGB", (400, 200), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([10, 10, 60, 40], fill="black")  # top-left marker
+    rotated_180 = img.rotate(180)
+    buf = io.BytesIO()
+    rotated_180.save(buf, format="PNG")
+
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=200)
+    page.insert_image(page.rect, stream=buf.getvalue())
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    observed_rotations = []
+
+    class _FakePytesseract:
+        class Output:
+            DICT = "dict"
+
+        @staticmethod
+        def image_to_osd(pil_img, output_type=None):
+            return {"rotate": 180, "orientation_conf": 6.5}
+
+        @staticmethod
+        def image_to_string(pil_img, lang="fra+ara", config="--psm 3"):
+            # Verify the marker is back in the top-left corner (upright after 180° rotation)
+            px = pil_img.resize((400, 200)).getpixel((25, 25))
+            observed_rotations.append(px)
+            return "AVIS ACHAT 64/2026 ENAA - WordPress et cPanel - 6 vcores - 16 GB RAM"
+
+    monkeypatch.setattr(aw, "HAS_TESSERACT", True)
+    monkeypatch.setattr(aw, "pytesseract", _FakePytesseract, raising=False)
+    monkeypatch.setattr(aw, "Image", Image, raising=False)
+    from PIL import ImageOps
+    monkeypatch.setattr(aw, "ImageOps", ImageOps, raising=False)
+
+    worker = AttachmentWorker()
+    ef = worker._extract_pdf(pdf_bytes, "upside_down_scan.pdf")
+    assert ef.is_scanned is True
+    assert ef.ocr_applied is True
+    assert "64/2026" in ef.text
+    assert "WordPress et cPanel" in ef.text
+    # Marker pixel at (25, 25) should be dark (< 50), proving the 180° rotation corrected orientation
+    assert observed_rotations and observed_rotations[0] < 50
+
+
