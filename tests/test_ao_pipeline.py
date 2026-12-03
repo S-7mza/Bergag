@@ -218,6 +218,12 @@ def test_extract_ao_award_result_from_text_real_ocr_samples():
     assert res_43["winner_name"] == "ECS INFORMATIQUE"
     assert res_43["awarded_amount_mad"] == 3295200.0
 
+    # Regression for glued year prefix & boilerplate cells
+    sample_glued = "à 16/06/2026 à  | cs pus la commission  | 2026 463 897,92 DH TTC"
+    res_glued = extract_ao_award_result_from_text(sample_glued)
+    assert res_glued.get("awarded_amount_mad") == 463897.92
+    assert not res_glued.get("winner_name")
+
     html = """
     <a href="index.php?page=entreprise.EntrepriseDownloadAvisJAL&refConsultation=1048233&orgAcronyme=w9x&idAvis=536870">Fichier joint</a>
     <a href="index.php?page=entreprise.EntrepriseDownloadAvisJAL&refConsultation=1048233&orgAcronyme=w9x&idAvis=">Vide</a>

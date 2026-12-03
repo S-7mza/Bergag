@@ -471,9 +471,9 @@ class AwardSimilarityEngine:
             tender_source_type=tender_source_type,
         )
 
-        # For AOs without priced AO award records yet, compute an estimation corridor from
-        # comparable formal AOs that carry an official administrative estimation_mad.
-        if tender_source_type == "ao" and analysis["price_estimation"]["sample_size"] == 0:
+        # For AOs with sparse (< 3) priced AO award records, include comparable formal AOs
+        # carrying official administrative estimation_mad for broader budget benchmarking.
+        if tender_source_type == "ao" and analysis["price_estimation"]["sample_size"] < 3:
             try:
                 from sqlalchemy.orm import selectinload as _selectinload
                 from src.models.tender import AoDetail
@@ -523,23 +523,24 @@ class AwardSimilarityEngine:
                         })
                 est_scored.sort(key=lambda x: x["similarity_pct"], reverse=True)
                 if est_scored:
-                    est_vals = sorted(x["estimation_mad"] for x in est_scored)
-                    w_sum = sum(x["similarity_pct"] for x in est_scored) or 1.0
-                    w_avg = sum(x["estimation_mad"] * x["similarity_pct"] for x in est_scored) / w_sum
-                    analysis["price_estimation"] = {
-                        "sample_size": len(est_scored),
-                        "confidence": "Estimation AO",
-                        "is_estimation_benchmark": True,
-                        "min_mad": round(est_vals[0], 2),
-                        "p25_mad": round(_percentile(est_vals, 25), 2),
-                        "median_mad": round(_percentile(est_vals, 50), 2),
-                        "weighted_avg_mad": round(w_avg, 2),
-                        "p75_mad": round(_percentile(est_vals, 75), 2),
-                        "max_mad": round(est_vals[-1], 2),
-                        "avg_devis_count": None,
-                        "competition_level": "Estimations AO",
-                    }
                     analysis["estimation_comparables"] = est_scored[:6]
+                    if analysis["price_estimation"]["sample_size"] == 0:
+                        est_vals = sorted(x["estimation_mad"] for x in est_scored)
+                        w_sum = sum(x["similarity_pct"] for x in est_scored) or 1.0
+                        w_avg = sum(x["estimation_mad"] * x["similarity_pct"] for x in est_scored) / w_sum
+                        analysis["price_estimation"] = {
+                            "sample_size": len(est_scored),
+                            "confidence": "Estimation AO",
+                            "is_estimation_benchmark": True,
+                            "min_mad": round(est_vals[0], 2),
+                            "p25_mad": round(_percentile(est_vals, 25), 2),
+                            "median_mad": round(_percentile(est_vals, 50), 2),
+                            "weighted_avg_mad": round(w_avg, 2),
+                            "p75_mad": round(_percentile(est_vals, 75), 2),
+                            "max_mad": round(est_vals[-1], 2),
+                            "avg_devis_count": None,
+                            "competition_level": "Estimations AO",
+                        }
             except Exception:
                 pass
 

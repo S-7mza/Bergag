@@ -58,7 +58,8 @@ def _parse_mad_amount(text: str) -> Optional[float]:
 _RESULT_BOILERPLATE_RE = re.compile(
     r"^(?:concurrent\s+retenu|entreprise\s+(?:attributaire|retenue)|soci[ée]t[ée]\s+retenue|"
     r"titulaire(?:\s+du\s+march[ée])?|attributaire|montant\s+de\s+l['’]offre\s+retenue|"
-    r"date\s+(?:d['’]ouverture|d['’]ach[èe]vement)|objet|r[ée]f[ée]rence|observations?)$",
+    r"date\s+(?:d['’]ouverture|d['’]ach[èe]vement)|objet|r[ée]f[ée]rence|observations?|"
+    r"dhs?\s*(?:ttc|ht)?|mad|ttc|ht|cs\s+pus\s+la\s+commission|.*?\bla\s+commission\b)$",
     re.IGNORECASE,
 )
 
@@ -69,18 +70,21 @@ def _clean_award_winner_text(raw: str) -> str:
     s = clean_text(raw.replace("|", " "))
     # Strip trailing boilerplate / dates / labels captured from adjacent table columns
     s = re.sub(r"\bacheteur\s+public\b.*$", "", s, flags=re.IGNORECASE).strip()
+    s = re.sub(r"\b(?:dh|dhs|mad)\s*(?:ttc|ht)?$", "", s, flags=re.IGNORECASE).strip()
     s = re.sub(
         r"^(?:la\s+)?(?:soci[ée]t[ée]|entreprise|attributaire|concurrent\s+retenu|titulaire)\s*(?:[:\-]\s*)?",
         "",
         s,
         flags=re.IGNORECASE,
     ).strip()
-    # Remove embedded lot/date headers at the start
-    s = re.sub(r"^.*?(?:\d{2}/\d{2}/\d{4}|\d{4}\s+à\s+\d{1,2}h\d{2}|Dix\s+Heures)\s*", "", s, flags=re.IGNORECASE).strip()
-    s = re.sub(r"^(?:et|du|pour\s+le\s+compte\s+de|lot\s+unique\)|unique\))\s+", "", s, flags=re.IGNORECASE).strip(" |-:;.")
+    # Remove embedded dates / times / commission boilerplate
+    s = re.sub(r"^.*?(?:\d{2}/\d{2}/\d{4}|\d{4}\s+à\s+\d{1,2}h\d{2}|Dix\s+Heures)(?:\s+à\b)?\s*", "", s, flags=re.IGNORECASE).strip()
+    s = re.sub(r"^(?:et|du|au|à|pour\s+le\s+compte\s+de|lot\s+unique\)|unique\))\s+", "", s, flags=re.IGNORECASE).strip(" |-:;.")
     if not s or len(s) < 2 or _RESULT_BOILERPLATE_RE.match(s):
         return ""
-    if re.fullmatch(r"[\d\s.,/:-]+", s):
+    if re.fullmatch(r"[\d\s.,/:-]+", s) or re.fullmatch(r"[àa\s\d/:-]+", s, re.IGNORECASE):
+        return ""
+    if any(bad in s.lower() for bad in ("travaux de la commission", "ouverture des plis", "d'achèvement", "achevement des travaux")):
         return ""
     return s[:180]
 
@@ -105,9 +109,13 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
     winners: List[str] = []
 
     for m in amt_pattern.finditer(norm):
-        raw_num = m.group(1) or m.group(2)
+        raw_num = (m.group(1) or m.group(2) or "").strip()
+        # Handle OCR gluing adjacent 4-digit year (e.g. "2026 463 897,92")
+        m_glued_year = re.match(r"^(202\d)\s+(\d[\d\s]{2,}[.,]\d{2})$", raw_num)
+        if m_glued_year:
+            raw_num = m_glued_year.group(2)
         val = _parse_mad_amount(raw_num)
-        if not val or val < 1000.0:
+        if not val or val < 1000.0 or val > 500_000_000.0:
             continue
         ctx_before = norm[max(0, m.start() - 60) : m.start()].lower()
         # Do not confuse administrative pre-bid "Estimation" with awarded price
@@ -115,19 +123,17 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
             continue
         amounts.append(val)
 
-        # Look immediately before the amount on the same line/row for the winner cell
+        # Look immediately before the amount on the same line/row/column for the winner cell
         line_chunk = norm[max(0, m.start() - 180) : m.start()]
-        # Take the last line or pipe-delimited cell containing letters
-        parts = [p.strip() for p in re.split(r"[\n|]+", line_chunk) if p.strip()]
+        parts = [p.strip() for p in re.split(r"[\n|]+|\s{2,}", line_chunk) if p.strip()]
         cand_raw = ""
         for p in reversed(parts):
-            if re.search(r"[A-Za-zÀ-ÿ]{2,}", p) and not re.fullmatch(r"(?:ttc|ht|dh|dhs|mad|maroc|lot\s*n°?\s*\d+)", p.strip(), re.IGNORECASE):
-                cand_raw = p
+            cleaned_p = _clean_award_winner_text(p)
+            if cleaned_p and re.search(r"[A-Za-zÀ-ÿ]{2,}", cleaned_p):
+                cand_raw = cleaned_p
                 break
-        if cand_raw:
-            cleaned_w = _clean_award_winner_text(cand_raw)
-            if cleaned_w and cleaned_w.lower() not in {w.lower() for w in winners}:
-                winners.append(cleaned_w)
+        if cand_raw and cand_raw.lower() not in {w.lower() for w in winners}:
+            winners.append(cand_raw)
 
     # Explicit fallback if PDF has named winner without currency/TTC suffix
     if not winners:
