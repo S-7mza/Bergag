@@ -1,5 +1,5 @@
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.api.main import _run_scheduled_check_once
@@ -22,11 +22,15 @@ def _mock_empty_db_factory():
 async def test_scheduler_triggers_daily_full_sync_when_stale():
     mock_factory = _mock_empty_db_factory()
     with patch("src.database.session.async_session_factory", mock_factory), \
-         patch("src.engine.batch_manager.batch_manager") as mock_bm:
+         patch("src.engine.batch_manager.batch_manager") as mock_bm, \
+         patch("src.ingestion.ao.pipeline.ao_ingestion_manager") as mock_ao:
         mock_bm.active_batch = None
         mock_bm.batches = []
         mock_bm.execute_active_sync_batch = AsyncMock()
         mock_bm.execute_batch = AsyncMock()
+        mock_ao.is_running = False
+        mock_ao.history = [{"status": "completed", "finished_at": datetime.now(timezone.utc).isoformat()}]
+        mock_ao.run = AsyncMock()
 
         outcome = await _run_scheduled_check_once()
         assert outcome == "daily_full_sync"
@@ -47,11 +51,15 @@ async def test_scheduler_triggers_hourly_batch_when_daily_done_but_hour_elapsed(
     )
 
     with patch("src.database.session.async_session_factory", mock_factory), \
-         patch("src.engine.batch_manager.batch_manager") as mock_bm:
+         patch("src.engine.batch_manager.batch_manager") as mock_bm, \
+         patch("src.ingestion.ao.pipeline.ao_ingestion_manager") as mock_ao:
         mock_bm.active_batch = None
         mock_bm.batches = [old_full_sync]
         mock_bm.execute_active_sync_batch = AsyncMock()
         mock_bm.execute_batch = AsyncMock()
+        mock_ao.is_running = False
+        mock_ao.history = [{"status": "completed", "finished_at": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()}]
+        mock_ao.run = AsyncMock(return_value={"status": "completed", "ingested": 0})
 
         outcome = await _run_scheduled_check_once()
         assert outcome == "hourly_batch"
@@ -59,6 +67,43 @@ async def test_scheduler_triggers_hourly_batch_when_daily_done_but_hour_elapsed(
             pages=5, trigger_type="scheduled", user_name="Système (Auto)"
         )
         mock_bm.execute_active_sync_batch.assert_not_awaited()
+        mock_ao.run.assert_awaited_once_with(
+            max_pages=5, include_awards=False, triggered_by="Système (Auto AO)"
+        )
+
+
+@pytest.mark.asyncio
+async def test_scheduler_triggers_hourly_ao_when_bdc_up_to_date_and_ao_stale():
+    mock_factory = _mock_empty_db_factory()
+    now = datetime.now()
+    recent_full = IngestionBatchRecord(
+        batch_id="B-FULL-RECENT",
+        trigger_type="active_sync_100_pct",
+        status="completed",
+        started_at=now - timedelta(minutes=20),
+        completed_at=now - timedelta(minutes=15),
+    )
+
+    with patch("src.database.session.async_session_factory", mock_factory), \
+         patch("src.engine.batch_manager.batch_manager") as mock_bm, \
+         patch("src.ingestion.ao.pipeline.ao_ingestion_manager") as mock_ao:
+        mock_bm.active_batch = None
+        mock_bm.batches = [recent_full]
+        mock_bm.execute_active_sync_batch = AsyncMock()
+        mock_bm.execute_batch = AsyncMock()
+        mock_ao.is_running = False
+        mock_ao.history = [
+            {"status": "completed", "finished_at": (datetime.now(timezone.utc) - timedelta(minutes=65)).isoformat()}
+        ]
+        mock_ao.run = AsyncMock(return_value={"status": "completed", "ingested": 3})
+
+        outcome = await _run_scheduled_check_once()
+        assert outcome == "hourly_ao_batch"
+        mock_bm.execute_active_sync_batch.assert_not_awaited()
+        mock_bm.execute_batch.assert_not_awaited()
+        mock_ao.run.assert_awaited_once_with(
+            max_pages=5, include_awards=False, triggered_by="Système (Auto AO)"
+        )
 
 
 @pytest.mark.asyncio
@@ -74,13 +119,20 @@ async def test_scheduler_skips_when_up_to_date():
     )
 
     with patch("src.database.session.async_session_factory", mock_factory), \
-         patch("src.engine.batch_manager.batch_manager") as mock_bm:
+         patch("src.engine.batch_manager.batch_manager") as mock_bm, \
+         patch("src.ingestion.ao.pipeline.ao_ingestion_manager") as mock_ao:
         mock_bm.active_batch = None
         mock_bm.batches = [recent_full]
         mock_bm.execute_active_sync_batch = AsyncMock()
         mock_bm.execute_batch = AsyncMock()
+        mock_ao.is_running = False
+        mock_ao.history = [
+            {"status": "completed", "finished_at": (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()}
+        ]
+        mock_ao.run = AsyncMock()
 
         outcome = await _run_scheduled_check_once()
         assert outcome == "up_to_date"
         mock_bm.execute_active_sync_batch.assert_not_awaited()
         mock_bm.execute_batch.assert_not_awaited()
+        mock_ao.run.assert_not_awaited()

@@ -190,11 +190,48 @@ async def _startup_seed_users():
         logger.debug(f"Startup user seed skipped: {e}")
 
 
+async def _maybe_run_hourly_ao_sync() -> bool:
+    """Trigger an hourly incremental AO crawl (5 pages) if >= 55 minutes elapsed since the last AO run."""
+    from datetime import datetime, timedelta, timezone
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+
+    if ao_ingestion_manager.is_running:
+        return False
+
+    now_utc = datetime.now(timezone.utc)
+    last_ao_at: datetime | None = None
+    for entry in ao_ingestion_manager.history or []:
+        if entry.get("status") != "completed":
+            continue
+        raw_ts = entry.get("finished_at") or entry.get("started_at")
+        if not raw_ts:
+            continue
+        try:
+            parsed = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            if last_ao_at is None or parsed > last_ao_at:
+                last_ao_at = parsed
+        except Exception:
+            continue
+
+    if last_ao_at is None or (now_utc - last_ao_at) >= timedelta(minutes=55):
+        logger.info("[AutoScheduler] Triggering hourly scheduled Appels d'Offres (AO) incremental sync (5 pages)...")
+        await ao_ingestion_manager.run(
+            max_pages=5,
+            include_awards=False,
+            triggered_by="Système (Auto AO)",
+        )
+        return True
+    return False
+
+
 async def _run_scheduled_check_once():
     """
     Single evaluation pass of the autonomous ingestion scheduler:
-    - Guarantees at least 1 full 100% active market sync every 24h.
-    - Guarantees an hourly incremental ingestion batch (pages=5) if no worker ran recently.
+    - Guarantees at least 1 full 100% active BDC market sync every 24h.
+    - Guarantees an hourly incremental BDC ingestion batch (pages=5) if no worker ran recently.
+    - Guarantees an hourly incremental AO ingestion run (max_pages=5) if no AO run completed recently.
     """
     from datetime import datetime, timedelta
     from sqlalchemy import desc, select
@@ -247,16 +284,21 @@ async def _run_scheduled_check_once():
     if last_any_batch and last_any_batch.tzinfo is not None:
         last_any_batch = last_any_batch.replace(tzinfo=None)
 
+    bdc_outcome = "up_to_date"
     if last_full_sync is None or (now - last_full_sync) >= timedelta(hours=24):
         logger.info("[AutoScheduler] Triggering daily 100% active market sync for all missing avis...")
         await batch_manager.execute_active_sync_batch(user_name="Système (Sync Quotidien 100%)")
-        return "daily_full_sync"
-
-    if last_any_batch is None or (now - last_any_batch) >= timedelta(minutes=55):
+        bdc_outcome = "daily_full_sync"
+    elif last_any_batch is None or (now - last_any_batch) >= timedelta(minutes=55):
         logger.info("[AutoScheduler] Triggering hourly scheduled incremental batch (5 pages)...")
         await batch_manager.execute_batch(pages=5, trigger_type="scheduled", user_name="Système (Auto)")
-        return "hourly_batch"
+        bdc_outcome = "hourly_batch"
 
+    ao_ran = await _maybe_run_hourly_ao_sync()
+    if bdc_outcome != "up_to_date":
+        return bdc_outcome
+    if ao_ran:
+        return "hourly_ao_batch"
     return "up_to_date"
 
 

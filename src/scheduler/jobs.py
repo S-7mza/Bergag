@@ -762,10 +762,18 @@ async def run_daily_digest_job(
         return {"sent": bool(sent_ok), "count": len(digest_items), "digest_date": today_str}
 
 
-async def run_ao_crawl_cycle(max_pages: int = 130, include_awards: bool = True) -> dict:
+async def run_ao_crawl_cycle(
+    max_pages: int = 130,
+    include_awards: bool = True,
+    triggered_by: str = "System",
+) -> dict:
     """Executes an isolated Appels d'Offres (AO) ingestion & scoring cycle."""
     from src.ingestion.ao.pipeline import ao_ingestion_manager
-    return await ao_ingestion_manager.run(max_pages=max_pages, include_awards=include_awards)
+    return await ao_ingestion_manager.run(
+        max_pages=max_pages,
+        include_awards=include_awards,
+        triggered_by=triggered_by,
+    )
 
 
 async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_emails: bool = False):
@@ -817,6 +825,7 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
 
     sleep_step = min(300, interval_seconds)  # Wake every 5 min to hit 08:10 / 08:40 / 09:00 accurately
     last_incremental_at: Optional[datetime] = None
+    last_ao_incremental_at: Optional[datetime] = None
 
     while True:
         now_local = datetime.now(tz)
@@ -867,9 +876,14 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
             if ao_slot and last_ao_sync_slot != ao_slot and ao_retry_ok:
                 logger.info(f"[Daemon] Running Appels d'Offres (AO) sync ({ao_slot}, max_pages={ao_pages})...")
                 last_ao_attempt_at = now_utc
-                ao_res = await run_ao_crawl_cycle(max_pages=ao_pages, include_awards=True)
+                ao_res = await run_ao_crawl_cycle(
+                    max_pages=ao_pages,
+                    include_awards=True,
+                    triggered_by=f"Daemon Worker (AO {ao_slot})",
+                )
                 if ao_res.get("status") == "completed" and (ao_res.get("ingested", 0) > 0 or ao_res.get("awards_ingested", 0) > 0):
                     last_ao_sync_slot = ao_slot
+                    last_ao_incremental_at = datetime.now(timezone.utc)
                     try:
                         async with async_session_factory() as session:
                             await IngestionCoordinator.set_watermark(
@@ -916,6 +930,22 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                     send_emails=send_emails,
                 )
                 last_incremental_at = datetime.now(timezone.utc)
+
+            # 5. Hourly incremental AO crawl (skip overnight portal maintenance 00:00–07:59)
+            from src.ingestion.ao.pipeline import ao_ingestion_manager
+            if (
+                now_local.hour >= 8
+                and not ao_ingestion_manager.is_running
+                and (last_ao_incremental_at is None or (now_utc - last_ao_incremental_at).total_seconds() >= interval_seconds)
+            ):
+                logger.info(f"[Daemon] Running hourly incremental Appels d'Offres (AO) crawl (max_pages={pages})...")
+                ao_inc_res = await run_ao_crawl_cycle(
+                    max_pages=pages,
+                    include_awards=False,
+                    triggered_by="Daemon Worker (AO Horaire)",
+                )
+                if ao_inc_res.get("status") in ("completed", "already_running"):
+                    last_ao_incremental_at = datetime.now(timezone.utc)
         except Exception as e:
             logger.error(f"Error during daemon loop: {e}", exc_info=True)
 

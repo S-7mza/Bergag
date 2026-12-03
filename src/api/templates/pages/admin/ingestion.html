@@ -168,7 +168,8 @@
                     </div>
                     <div class="flex items-baseline justify-between gap-2 sm:block">
                         <div class="text-lg sm:text-xl font-black text-white font-mono tabular-nums" x-text="(awardsStats?.total_awards || 0).toLocaleString('fr-FR')"></div>
-                        <div class="text-[11px] font-mono text-slate-400 truncate" x-text="awardsSyncState?.is_running ? '⏳ Sync en cours...' : (awardsStats?.is_fallback_active ? 'Benchmark vide' : 'Base active')"></div>
+                        <div class="text-[11px] font-mono text-slate-400 truncate"
+                             x-text="awardsSyncState?.is_running ? '⏳ Sync en cours...' : (awardsStats?.is_fallback_active ? 'Benchmark vide' : ('Avis ' + (awardsStats?.total_bdc_awards || 0).toLocaleString('fr-FR') + ' · AO ' + (awardsStats?.total_ao_awards || 0).toLocaleString('fr-FR')))"></div>
                     </div>
                 </div>
                 <div class="flex items-center gap-1.5 pt-0.5">
@@ -549,9 +550,17 @@
             </div>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
-                <span class="text-slate-500 uppercase text-[10px] block">Total Attributions</span>
-                <span class="text-lg font-bold text-white font-mono" x-text="(awardsStats?.total_awards || 0).toLocaleString('fr-FR')"></span>
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-1.5">
+                <span class="text-slate-500 uppercase text-[10px] block">Total Attributions (Avis + AO)</span>
+                <span class="text-lg font-bold text-white font-mono block" x-text="(awardsStats?.total_awards || 0).toLocaleString('fr-FR')"></span>
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                    <span class="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                        Avis (BDC): <strong x-text="(awardsStats?.total_bdc_awards || 0).toLocaleString('fr-FR')"></strong>
+                    </span>
+                    <span class="px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
+                        AO: <strong x-text="(awardsStats?.total_ao_awards || 0).toLocaleString('fr-FR')"></strong>
+                    </span>
+                </div>
             </div>
             <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
                 <span class="text-slate-500 uppercase text-[10px] block">Mode</span>

@@ -679,7 +679,7 @@
                             <span x-show="$store.pwa && $store.pwa.notifEnabled" x-cloak class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                         </button>
                         <div x-show="plusOpen" x-cloak
-                             class="absolute right-0 mt-2 w-80 rounded-2xl bg-[#11141b] border border-white/10 shadow-2xl p-3 space-y-2 z-50">
+                             class="absolute right-0 mt-2 w-80 rounded-2xl bg-[#11141b] border border-white/10 shadow-2xl p-3 space-y-2 z-[70]">
                             <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Application locale &amp; Alertes</div>
                             <button type="button" @click="$store.pwa && $store.pwa.promptInstall(); plusOpen = false"
                                     class="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#0a0c10] hover:bg-white/[0.04] border border-white/[0.07] text-left transition-colors">

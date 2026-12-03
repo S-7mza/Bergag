@@ -18,7 +18,7 @@
             <template x-if="awardsStats">
                 <span class="px-3 py-1.5 rounded-xl text-xs font-mono font-semibold border"
                       :class="awardsStats.is_fallback_active ? 'bg-amber-500/10 text-amber-300 border-amber-500/30' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'"
-                      x-text="awardsStats.is_fallback_active ? 'Mode Benchmark' : ((awardsStats.total_awards || 0).toLocaleString('fr-FR') + ' attributions')"></span>
+                      x-text="awardsStats.is_fallback_active ? 'Mode Benchmark' : ((awardsStats.total_awards || 0).toLocaleString('fr-FR') + ' attributions (Avis: ' + (awardsStats.total_bdc_awards || 0).toLocaleString('fr-FR') + ' · AO: ' + (awardsStats.total_ao_awards || 0).toLocaleString('fr-FR') + ')')"></span>
             </template>
             <button type="button" @click="fetchMarketRadar()" :disabled="loadingRadar"
                     class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-xl border border-slate-700">

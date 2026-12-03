@@ -66,8 +66,8 @@
 
 <!-- Desktop Sub-Nav Modules Bar -->
 <div class="hidden md:block bg-[#0e1117] border-b border-white/[0.06] px-4 sm:px-6 lg:px-8">
-    <div class="max-w-7xl mx-auto flex items-center justify-between overflow-x-auto py-1.5 gap-4">
-        <nav class="flex items-center gap-1 text-xs font-medium">
+    <div class="max-w-7xl mx-auto flex items-center justify-between py-1.5 gap-4">
+        <nav class="flex items-center gap-1 text-xs font-medium overflow-x-auto min-w-0">
             <a href="/"
                class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-white/[0.08] text-white' if active_nav == 'feed' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
                 <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
@@ -131,7 +131,7 @@
                     <span x-show="$store.pwa && $store.pwa.notifEnabled" x-cloak class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                 </button>
                 <div x-show="desktopMoreOpen" x-cloak
-                     class="absolute right-0 mt-2 w-80 rounded-2xl bg-[#11141b] border border-white/10 shadow-2xl p-3 space-y-2 z-50">
+                     class="absolute right-0 mt-2 w-80 rounded-2xl bg-[#11141b] border border-white/10 shadow-2xl p-3 space-y-2 z-[70]">
                     <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Application locale &amp; Alertes</div>
                     <button type="button" @click="$store.pwa && $store.pwa.promptInstall(); desktopMoreOpen = false"
                             class="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#0a0c10] hover:bg-white/[0.04] border border-white/[0.07] text-left transition-colors">

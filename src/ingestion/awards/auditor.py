@@ -54,6 +54,8 @@ class AwardsAuditor:
         if total_count == 0:
             return {
                 "total_awards": 0,
+                "total_bdc_awards": 0,
+                "total_ao_awards": 0,
                 "total_awarded": 0,
                 "total_infructueux": 0,
                 "total_awarded_mad": 0.0,
@@ -113,6 +115,13 @@ class AwardsAuditor:
         stmt_buyers = select(func.count(func.distinct(Award.buyer_name_raw)))
         buyers_count = (await self.session.execute(stmt_buyers)).scalar() or 0
 
+        # Source-type split: AO vs BDC (Avis)
+        stmt_ao = select(func.count(Award.id)).where(
+            (Award.compound_ref_key.like("AO:%")) | (Award.tender_id >= 10_000_000_000)
+        )
+        total_ao_awards = int((await self.session.execute(stmt_ao)).scalar() or 0)
+        total_bdc_awards = max(0, int(total_count) - total_ao_awards)
+
         # Latest publication date
         stmt_latest = select(func.max(Award.published_at))
         latest_date = (await self.session.execute(stmt_latest)).scalar()
@@ -120,6 +129,8 @@ class AwardsAuditor:
 
         return {
             "total_awards": total_count,
+            "total_bdc_awards": total_bdc_awards,
+            "total_ao_awards": total_ao_awards,
             "total_awarded": total_awarded,
             "total_infructueux": total_infructueux,
             "total_awarded_mad": round(total_awarded_mad, 2),
