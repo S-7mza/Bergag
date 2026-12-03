@@ -55,6 +55,121 @@ def _parse_mad_amount(text: str) -> Optional[float]:
         return None
 
 
+_RESULT_BOILERPLATE_RE = re.compile(
+    r"^(?:concurrent\s+retenu|entreprise\s+(?:attributaire|retenue)|soci[ée]t[ée]\s+retenue|"
+    r"titulaire(?:\s+du\s+march[ée])?|attributaire|montant\s+de\s+l['’]offre\s+retenue|"
+    r"date\s+(?:d['’]ouverture|d['’]ach[èe]vement)|objet|r[ée]f[ée]rence|observations?)$",
+    re.IGNORECASE,
+)
+
+
+def _clean_award_winner_text(raw: str) -> str:
+    if not raw:
+        return ""
+    s = clean_text(raw.replace("|", " "))
+    # Strip trailing boilerplate / dates / labels captured from adjacent table columns
+    s = re.sub(r"\bacheteur\s+public\b.*$", "", s, flags=re.IGNORECASE).strip()
+    s = re.sub(
+        r"^(?:la\s+)?(?:soci[ée]t[ée]|entreprise|attributaire|concurrent\s+retenu|titulaire)\s*(?:[:\-]\s*)?",
+        "",
+        s,
+        flags=re.IGNORECASE,
+    ).strip()
+    # Remove embedded lot/date headers at the start
+    s = re.sub(r"^.*?(?:\d{2}/\d{2}/\d{4}|\d{4}\s+à\s+\d{1,2}h\d{2}|Dix\s+Heures)\s*", "", s, flags=re.IGNORECASE).strip()
+    s = re.sub(r"^(?:et|du|pour\s+le\s+compte\s+de|lot\s+unique\)|unique\))\s+", "", s, flags=re.IGNORECASE).strip(" |-:;.")
+    if not s or len(s) < 2 or _RESULT_BOILERPLATE_RE.match(s):
+        return ""
+    if re.fullmatch(r"[\d\s.,/:-]+", s):
+        return ""
+    return s[:180]
+
+
+def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
+    """
+    Extracts winning company (`winner_name`) and awarded amount (`awarded_amount_mad`)
+    from an Atexo AO 'Résultat définitif' PDF (native or Tesseract-OCR text).
+    """
+    if not text:
+        return {}
+
+    norm = text.replace("\xa0", " ")
+    # Match MAD/TTC monetary amounts like "4 677 334,36 2115 TTC", "3 295 200,00 DH TTC", "4 758 952,62 DHS TTC"
+    amt_pattern = re.compile(
+        r"(\d[\d\s]{1,14}[.,]\d{2})\s*(?:dh|dhs|mad|dirhams?|\d{3,4})?\s*(?:ttc|ht)\b"
+        r"|(\d[\d\s]{1,14}[.,]\d{2})\s*(?:dh|dhs|mad|dirhams?)\b",
+        re.IGNORECASE,
+    )
+
+    amounts: List[float] = []
+    winners: List[str] = []
+
+    for m in amt_pattern.finditer(norm):
+        raw_num = m.group(1) or m.group(2)
+        val = _parse_mad_amount(raw_num)
+        if not val or val < 1000.0:
+            continue
+        ctx_before = norm[max(0, m.start() - 60) : m.start()].lower()
+        # Do not confuse administrative pre-bid "Estimation" with awarded price
+        if "estimation" in ctx_before and "montant" not in ctx_before and "offre retenue" not in ctx_before:
+            continue
+        amounts.append(val)
+
+        # Look immediately before the amount on the same line/row for the winner cell
+        line_chunk = norm[max(0, m.start() - 180) : m.start()]
+        # Take the last line or pipe-delimited cell containing letters
+        parts = [p.strip() for p in re.split(r"[\n|]+", line_chunk) if p.strip()]
+        cand_raw = ""
+        for p in reversed(parts):
+            if re.search(r"[A-Za-zÀ-ÿ]{2,}", p) and not re.fullmatch(r"(?:ttc|ht|dh|dhs|mad|maroc|lot\s*n°?\s*\d+)", p.strip(), re.IGNORECASE):
+                cand_raw = p
+                break
+        if cand_raw:
+            cleaned_w = _clean_award_winner_text(cand_raw)
+            if cleaned_w and cleaned_w.lower() not in {w.lower() for w in winners}:
+                winners.append(cleaned_w)
+
+    # Explicit fallback if PDF has named winner without currency/TTC suffix
+    if not winners:
+        m_win = re.search(
+            r"(?:concurrent\s+retenu|entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|attributaire|titulaire\s+du\s+march[ée])\s*[:|\-]\s*([^\n|]{3,140})",
+            norm,
+            re.IGNORECASE,
+        )
+        if m_win:
+            w = _clean_award_winner_text(m_win.group(1))
+            if w:
+                winners.append(w)
+
+    out: Dict[str, Any] = {}
+    if winners:
+        out["winner_name"] = " / ".join(winners)[:255]
+    if amounts:
+        # Multi-lot definitive results list one awarded price per lot: sum distinct lot amounts
+        total_amt = round(sum(amounts), 2) if len(amounts) > 1 else round(amounts[0], 2)
+        if total_amt > 0:
+            out["awarded_amount_mad"] = total_amt
+    return out
+
+
+def extract_jal_pdf_links(html: str, base_url: str = "https://www.marchespublics.gov.ma") -> List[str]:
+    """Extracts valid EntrepriseDownloadAvisJAL PDF links (with numeric idAvis) from an AO detail page."""
+    if not html:
+        return []
+    soup = BeautifulSoup(html, "html.parser")
+    urls: List[str] = []
+    seen = set()
+    for a in soup.select("a[href*='EntrepriseDownloadAvisJAL']"):
+        href = (a.get("href") or "").strip()
+        if not re.search(r"idAvis=\d+", href):
+            continue
+        full = href if href.startswith("http") else f"{base_url.rstrip('/')}/{href.lstrip('./')}"
+        if full not in seen:
+            seen.add(full)
+            urls.append(full)
+    return urls
+
+
 class AoIngestionSpider:
     """
     Parses and fetches formal Appels d'Offres (AOO / AOR) from the Atexo portal
@@ -667,17 +782,12 @@ class AoIngestionSpider:
             if card.get("winner_name") and card.get("awarded_amount_mad"):
                 return card
             async with sem:
-                try:
-                    detail_html = await self.client.get(card["portal_detail_url"])
-                    res = self.parse_ao_detail(
-                        detail_html,
-                        ref_consultation=card["ref_consultation"],
-                        org_acronyme=card.get("org_acronyme", ""),
-                        base_card=card,
-                    )
-                except Exception as e:
-                    logger.debug(f"AO award detail fetch failed for #{card.get('ref_consultation')}: {e}")
-                    res = card
+                res = await self.enrich_award_from_url(
+                    portal_detail_url=card["portal_detail_url"],
+                    ref_consultation=card["ref_consultation"],
+                    org_acronyme=card.get("org_acronyme", ""),
+                    base_card=card,
+                )
                 enriched_count += 1
                 if progress_cb:
                     try:
@@ -693,3 +803,56 @@ class AoIngestionSpider:
 
         enriched = list(await asyncio.gather(*[_enrich_award(c) for c in filtered]))
         return enriched
+
+    async def enrich_award_from_url(
+        self,
+        portal_detail_url: str,
+        ref_consultation: int,
+        org_acronyme: str = "",
+        base_card: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Fetches AO detail HTML and, if winner/amount are in JAL PDFs, downloads and OCR-parses them."""
+        res = dict(base_card or {})
+        detail_html = ""
+        try:
+            detail_html = await self.client.get(portal_detail_url)
+            res = self.parse_ao_detail(
+                detail_html,
+                ref_consultation=ref_consultation,
+                org_acronyme=org_acronyme,
+                base_card=res,
+            )
+        except Exception as e:
+            logger.debug(f"AO award detail fetch failed for #{ref_consultation}: {e}")
+            return res
+
+        if res.get("winner_name") and res.get("awarded_amount_mad"):
+            return res
+
+        jal_links = extract_jal_pdf_links(detail_html, base_url=self.client.base_url)
+        if not jal_links:
+            return res
+
+        try:
+            from src.scraper.attachment_worker import AttachmentWorker
+
+            hc = await self.client._get_client()
+            worker = AttachmentWorker()
+            for jal_url in jal_links[:2]:
+                try:
+                    rj = await hc.get(jal_url, timeout=30.0)
+                    if rj.status_code == 200 and rj.content[:4] == b"%PDF":
+                        ef = await asyncio.to_thread(worker._extract_pdf, rj.content, f"ao_rd_{ref_consultation}.pdf")
+                        parsed_pdf = extract_ao_award_result_from_text(ef.text or "")
+                        if parsed_pdf.get("winner_name") and not res.get("winner_name"):
+                            res["winner_name"] = parsed_pdf["winner_name"]
+                        if parsed_pdf.get("awarded_amount_mad") and not res.get("awarded_amount_mad"):
+                            res["awarded_amount_mad"] = parsed_pdf["awarded_amount_mad"]
+                        if res.get("winner_name") and res.get("awarded_amount_mad"):
+                            break
+                except Exception as pdf_err:
+                    logger.debug(f"AO JAL PDF extraction failed for #{ref_consultation}: {pdf_err}")
+        except Exception as e_outer:
+            logger.debug(f"AO JAL pipeline skipped for #{ref_consultation}: {e_outer}")
+
+        return res

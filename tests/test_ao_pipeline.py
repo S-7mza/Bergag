@@ -194,3 +194,35 @@ def test_ao_dce_url_normalization_and_zip_folder_discovery(tmp_path):
     assert pdf_item["action_type"] == "browser"
     xlsx_item = next(f for f in payload["files"] if f["filename"] == "BPDE.xlsx")
     assert xlsx_item["action_type"] == "excel"
+
+
+def test_extract_ao_award_result_from_text_real_ocr_samples():
+    from src.ingestion.ao.spider import extract_ao_award_result_from_text, extract_jal_pdf_links
+
+    sample_rd_58 = """
+    Résultats définitifs de l'appel d'offres ouvert international n°58/DGPC/2026
+    Lot n°1 l'acquisition des licences logicielles | KING SYSTEMS | 4677 334,36 2115 TTC
+    Lot n°2 : l'acquisition des licences logicielles | KING SYSTEMS | 4758 952,62 DHS TTC
+    04 Septembre 2026 | 08 Octobre 2026
+    """
+    res_58 = extract_ao_award_result_from_text(sample_rd_58)
+    assert res_58["winner_name"] == "KING SYSTEMS"
+    assert abs(res_58["awarded_amount_mad"] - (4677334.36 + 4758952.62)) < 0.05
+
+    sample_ao_43 = """
+    RESULTATS DEFINITIFS DE L'APPEL D'OFFRES N° 43/2026
+    Concurrent retenu | Montant de l'offre retenue
+    Renouvellement de la licence antivirale | 15/09/2026 | Le 08/10/2026 | La société ECS INFORMATIQUE | 3 295 200,00 DH TTC
+    """
+    res_43 = extract_ao_award_result_from_text(sample_ao_43)
+    assert res_43["winner_name"] == "ECS INFORMATIQUE"
+    assert res_43["awarded_amount_mad"] == 3295200.0
+
+    html = """
+    <a href="index.php?page=entreprise.EntrepriseDownloadAvisJAL&refConsultation=1048233&orgAcronyme=w9x&idAvis=536870">Fichier joint</a>
+    <a href="index.php?page=entreprise.EntrepriseDownloadAvisJAL&refConsultation=1048233&orgAcronyme=w9x&idAvis=">Vide</a>
+    """
+    links = extract_jal_pdf_links(html)
+    assert links == [
+        "https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDownloadAvisJAL&refConsultation=1048233&orgAcronyme=w9x&idAvis=536870"
+    ]

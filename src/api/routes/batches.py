@@ -1058,6 +1058,17 @@ async def abort_ao_sync(
     return {"success": True, "status": "aborting", "message": "Arrêt de la synchronisation AO demandé."}
 
 
+@ao_router.post("/backfill-awards")
+async def backfill_ao_awards_endpoint(
+    limit: int = Query(50, ge=1, le=500, description="Max AO award rows to enrich via JAL Résultat Définitif PDF"),
+    keyword: Optional[str] = Query(None, description="Optional title/buyer filter (e.g. erp, progiciel, licence)"),
+    user: User = Depends(require_role(["admin"])),
+):
+    """Enriches AO award winners & amounts from official EntrepriseDownloadAvisJAL PDFs (Admin only)."""
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+    return await ao_ingestion_manager.backfill_ao_awards(limit=limit, keyword=keyword)
+
+
 _AO_AUDIT_CACHE: dict = {"ts": 0.0, "portal_total_active": None}
 
 

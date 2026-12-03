@@ -271,5 +271,121 @@ class AoIngestionPipeline:
         logger.info(f"[AoIngestionPipeline] Completed: ingested={ingested}, awards={awards_ingested}, errors={errors}")
         return run_summary
 
+    async def backfill_ao_awards(
+        self,
+        limit: int = 50,
+        keyword: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Enriches archived AO award rows ('Attribué (Voir Avis AO)' or amount_ttc <= 0)
+        by downloading their official Résultat Définitif PDFs (EntrepriseDownloadAvisJAL)
+        and extracting real winner names & awarded amounts.
+        """
+        import asyncio
+        from decimal import Decimal
+        import re
+        from sqlalchemy import desc, or_, select
+        from src.models.tender import AoDetail, Award
+
+        client = PortalHttpClient()
+        spider = AoIngestionSpider(client)
+        scanned = 0
+        updated_winners = 0
+        updated_amounts = 0
+        errors = 0
+        sample_updates: List[Dict[str, Any]] = []
+
+        try:
+            async with async_session_factory() as s:
+                stmt = (
+                    select(Award, AoDetail)
+                    .join(AoDetail, AoDetail.tender_id == Award.tender_id)
+                    .where(Award.compound_ref_key.ilike("AO:%"))
+                    .where(or_(Award.winner_name == "Attribué (Voir Avis AO)", Award.amount_ttc <= 0))
+                )
+                if keyword and keyword.strip():
+                    kw = keyword.strip()
+                    stmt = stmt.where(or_(Award.title_raw.ilike(f"%{kw}%"), Award.buyer_name_raw.ilike(f"%{kw}%")))
+                stmt = stmt.order_by(desc(Award.published_at)).limit(max(1, min(limit, 500)))
+                rows = (await s.execute(stmt)).all()
+
+            sem = asyncio.Semaphore(2)
+
+            async def _fetch_one(aw_id: Any, tid: int, ref_c: int, org_a: str, url: str) -> Dict[str, Any]:
+                async with sem:
+                    enriched = await spider.enrich_award_from_url(
+                        portal_detail_url=url,
+                        ref_consultation=ref_c,
+                        org_acronyme=org_a,
+                    )
+                    return {
+                        "award_id": aw_id,
+                        "tender_id": tid,
+                        "winner_name": enriched.get("winner_name"),
+                        "awarded_amount_mad": enriched.get("awarded_amount_mad"),
+                    }
+
+            tasks = []
+            for aw, det in rows:
+                scanned += 1
+                pid = int(aw.tender_id or det.tender_id)
+                ref_c = int(det.ref_consultation or (pid - 10_000_000_000 if pid > 10_000_000_000 else pid))
+                org_a = det.org_acronyme or ""
+                url = det.portal_detail_url or (
+                    f"https://www.marchespublics.gov.ma/?page=entreprise.EntrepriseDetailsConsultation"
+                    f"&refConsultation={ref_c}&orgAcronyme={org_a}"
+                )
+                tasks.append(_fetch_one(aw.id, pid, ref_c, org_a, url))
+
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            async with async_session_factory() as s_upd:
+                for item in results:
+                    if isinstance(item, Exception) or not isinstance(item, dict):
+                        errors += 1
+                        continue
+                    aw_row = (await s_upd.execute(select(Award).where(Award.id == item["award_id"]))).scalar_one_or_none()
+                    if not aw_row:
+                        continue
+                    changed = False
+                    cur_w = (aw_row.winner_name or "").strip()
+                    if cur_w.lower().endswith("acheteur public"):
+                        aw_row.winner_name = re.sub(r"\s+acheteur\s+public$", "", cur_w, flags=re.IGNORECASE).strip() or cur_w
+                        changed = True
+                    new_w = (item.get("winner_name") or "").strip()
+                    if new_w and (aw_row.winner_name or "").strip() in ("", "—", "Attribué (Voir Avis AO)"):
+                        aw_row.winner_name = new_w
+                        updated_winners += 1
+                        changed = True
+                    new_amt = item.get("awarded_amount_mad")
+                    if new_amt and float(new_amt) > 0 and float(aw_row.amount_ttc or 0) <= 0:
+                        aw_row.amount_ttc = Decimal(str(round(float(new_amt), 2)))
+                        updated_amounts += 1
+                        changed = True
+                    if changed and len(sample_updates) < 10:
+                        sample_updates.append({
+                            "tender_id": item["tender_id"],
+                            "winner_name": aw_row.winner_name,
+                            "amount_ttc": float(aw_row.amount_ttc or 0),
+                        })
+                await s_upd.commit()
+        finally:
+            await client.close()
+
+        try:
+            from src.api.routes.feed import _SIMILAR_AWARDS_CACHE
+            _SIMILAR_AWARDS_CACHE.clear()
+        except Exception:
+            pass
+
+        return {
+            "success": True,
+            "scanned": scanned,
+            "updated_winners": updated_winners,
+            "updated_amounts": updated_amounts,
+            "errors": errors,
+            "samples": sample_updates,
+        }
+
 
 ao_ingestion_manager = AoIngestionPipeline()

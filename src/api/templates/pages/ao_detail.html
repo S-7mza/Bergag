@@ -283,7 +283,7 @@
                             <button type="button" @click="accConcurrence = !accConcurrence" class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60">
                                 <span class="font-bold text-slate-100 text-xs"><span class="text-slate-400 mr-1.5" x-text="accConcurrence ? '▾' : '▸'"></span>Annexe B · Benchmark Marchés &amp; Attributaires</span>
                                 <span class="text-[11px] font-mono text-amber-300 font-semibold"
-                                      x-text="(similarAwards?.price_estimation?.median_mad ?? similarAwards?.price_estimation?.median_amount_mad) ? ('Médiane: ' + Math.round(similarAwards.price_estimation.median_mad ?? similarAwards.price_estimation.median_amount_mad).toLocaleString('fr-FR') + ' DH') : 'Analyse marché'"></span>
+                                      x-text="(similarAwards?.price_estimation?.median_mad ?? similarAwards?.price_estimation?.median_amount_mad) ? ((similarAwards?.price_estimation?.is_estimation_benchmark ? 'Est. méd. AO: ' : 'Médiane: ') + Math.round(similarAwards.price_estimation.median_mad ?? similarAwards.price_estimation.median_amount_mad).toLocaleString('fr-FR') + ' DH') : 'Analyse marché'"></span>
                             </button>
                             <div x-show="accConcurrence" x-cloak class="p-4 border-t border-slate-800/70 space-y-3">
                                 <div x-show="buyerArt91Hint?.found" @click="openBuyerDossier(tender.buyer_name)"
@@ -295,21 +295,39 @@
                                     <span class="text-[10px] font-mono text-indigo-300 font-bold">Dossier →</span>
                                 </div>
 
-                                <div x-show="similarAwards?.top_competitors?.some(c => c.wins_count > 1 || c.same_buyer_wins > 0)" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <!-- Estimation / Award Price Corridor Summary -->
+                                <div x-show="similarAwards?.price_estimation?.sample_size > 0" class="grid grid-cols-3 gap-2 text-[11px] bg-slate-900/60 border border-slate-800 rounded-xl p-2.5">
+                                    <div>
+                                        <span class="block text-[9px] uppercase tracking-wider text-slate-400">P25</span>
+                                        <span class="font-mono font-bold text-slate-200" x-text="Math.round(similarAwards?.price_estimation?.p25_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                    </div>
+                                    <div>
+                                        <span class="block text-[9px] uppercase tracking-wider text-amber-300" x-text="similarAwards?.price_estimation?.is_estimation_benchmark ? 'Médiane Est. AO' : 'Médiane Attribuée'"></span>
+                                        <span class="font-mono font-bold text-amber-300" x-text="Math.round(similarAwards?.price_estimation?.median_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                    </div>
+                                    <div>
+                                        <span class="block text-[9px] uppercase tracking-wider text-slate-400">P75</span>
+                                        <span class="font-mono font-bold text-slate-200" x-text="Math.round(similarAwards?.price_estimation?.p75_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                    </div>
+                                </div>
+
+                                <div x-show="(similarAwards?.top_competitors || []).length > 0" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                     <template x-for="comp in (similarAwards?.top_competitors || []).slice(0, 6)" :key="comp.winner_name">
                                         <button type="button" @click="openCompetitorDossier(comp.winner_name)"
                                                 class="text-left bg-slate-900/80 hover:bg-slate-900 border border-slate-800 hover:border-indigo-500/40 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
                                             <div class="min-w-0">
                                                 <div class="text-xs font-semibold text-slate-100 truncate" x-text="comp.winner_name"></div>
-                                                <div class="text-[10px] text-slate-400" x-text="comp.wins_count + ' marché(s)'"></div>
+                                                <div class="text-[10px] text-slate-400" x-text="comp.wins_count + ' marché(s)' + (comp.same_buyer_wins ? ' · dont ' + comp.same_buyer_wins + ' chez cet acheteur' : '')"></div>
                                             </div>
-                                            <span class="text-xs font-mono font-bold text-emerald-300 shrink-0" x-text="Math.round(comp.avg_amount_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                            <span class="text-xs font-mono font-bold shrink-0"
+                                                  :class="(comp.avg_amount_mad || 0) > 0 ? 'text-emerald-300' : 'text-slate-400'"
+                                                  x-text="(comp.avg_amount_mad || 0) > 0 ? (Math.round(comp.avg_amount_mad).toLocaleString('fr-FR') + ' DH') : 'Montant n.c.'"></span>
                                         </button>
                                     </template>
                                 </div>
 
                                 <div x-show="similarAwards?.similar_awards?.length" class="divide-y divide-slate-800/70 bg-slate-900/50 border border-slate-800 rounded-xl overflow-hidden">
-                                    <template x-for="aw in (similarAwards?.similar_awards || []).slice(0, 5)" :key="aw.award_id">
+                                    <template x-for="aw in (similarAwards?.similar_awards || []).slice(0, 6)" :key="aw.award_id">
                                         <div class="px-3 py-2 flex items-center justify-between gap-3 text-xs">
                                             <div class="min-w-0">
                                                 <div class="flex items-center gap-1.5">
@@ -318,15 +336,47 @@
                                                     <span class="text-slate-200 line-clamp-2 break-words whitespace-normal leading-snug" :data-full-title="aw.title" :data-title-meta="(aw.winner_name || '') + (aw.buyer_name ? ' · ' + aw.buyer_name : '')" x-text="aw.title"></span>
                                                 </div>
                                                 <div class="text-[10px] text-slate-400 truncate mt-0.5">
-                                                    <button type="button" @click="openCompetitorDossier(aw.winner_name)"
-                                                            class="text-slate-300 hover:text-emerald-400 hover:underline font-medium"
-                                                            x-text="aw.winner_name"></button>
+                                                    <template x-if="aw.winner_name && !/attribu[ée] \(voir avis ao\)/i.test(aw.winner_name)">
+                                                        <button type="button" @click="openCompetitorDossier(aw.winner_name)"
+                                                                class="text-slate-300 hover:text-emerald-400 hover:underline font-medium"
+                                                                x-text="aw.winner_name"></button>
+                                                    </template>
+                                                    <template x-if="!aw.winner_name || /attribu[ée] \(voir avis ao\)/i.test(aw.winner_name)">
+                                                        <span class="text-slate-500 italic" x-text="aw.winner_name || 'Attributaire en cours d\'extraction'"></span>
+                                                    </template>
                                                     <span x-text="' · ' + aw.buyer_name"></span>
                                                 </div>
                                             </div>
-                                            <span class="font-mono font-bold text-slate-100 shrink-0" x-text="Math.round(aw.amount_ttc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                            <span class="font-mono font-bold shrink-0"
+                                                  :class="(aw.amount_ttc || 0) > 0 ? 'text-slate-100' : 'text-slate-500 text-[10px]'"
+                                                  x-text="(aw.amount_ttc || 0) > 0 ? (Math.round(aw.amount_ttc).toLocaleString('fr-FR') + ' DH') : 'Montant n.c.'"></span>
                                         </div>
                                     </template>
+                                </div>
+
+                                <!-- Comparable AO Administrative Estimations (when AO award amounts are missing) -->
+                                <div x-show="(similarAwards?.estimation_comparables || []).length > 0" class="space-y-1.5">
+                                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Estimations AO comparables (Atexo)</div>
+                                    <div class="divide-y divide-slate-800/70 bg-slate-900/40 border border-slate-800 rounded-xl overflow-hidden">
+                                        <template x-for="est in (similarAwards?.estimation_comparables || []).slice(0, 5)" :key="est.portal_id">
+                                            <a :href="'/ao/' + est.portal_id"
+                                               class="px-3 py-2 flex items-center justify-between gap-3 text-xs hover:bg-slate-800/40">
+                                                <div class="min-w-0">
+                                                    <div class="flex items-center gap-1.5">
+                                                        <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30" x-text="est.similarity_pct + '%'"></span>
+                                                        <span class="text-slate-200 line-clamp-2 break-words whitespace-normal leading-snug" x-text="est.title"></span>
+                                                    </div>
+                                                    <div class="text-[10px] text-slate-400 truncate mt-0.5" x-text="(est.reference || 'AO') + ' · ' + (est.buyer_name || '')"></div>
+                                                </div>
+                                                <span class="font-mono font-bold text-amber-300 shrink-0" x-text="'Est. ' + Math.round(est.estimation_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                            </a>
+                                        </template>
+                                    </div>
+                                </div>
+
+                                <div x-show="similarAwards && !(similarAwards.top_competitors?.length) && !(similarAwards.similar_awards?.length) && !(similarAwards.estimation_comparables?.length)"
+                                     class="text-[11px] text-slate-400 italic py-1">
+                                    Aucun attributaire ou benchmark similaire trouvé dans l'historique récent pour ces mots-clés.
                                 </div>
                             </div>
                         </div>

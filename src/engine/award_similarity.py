@@ -26,6 +26,8 @@ _FRENCH_PROCUREMENT_STOPWORDS: Set[str] = {
     "equipements", "materiel", "materiels", "compte",
     "pose", "installation", "entretien", "reparation", "renovation",
     "amenagement", "dotation", "livraison", "confection", "edition",
+    "location", "locations", "evolution", "evolutions", "integree", "integre",
+    "integrees", "integres", "groupe", "groupes",
     # Institutional / geographic words that belong to buyer identity, not prestation subject
     "faculte", "universite", "institut", "ecole", "superieure", "nationale",
     "hopital", "hospitalier", "chu", "office", "agence", "conseil",
@@ -47,6 +49,15 @@ _GENERIC_SINGLE_MATCH_WORDS: Set[str] = {
     "activite", "activites", "appareil", "appareils", "unite", "unites", "base",
     "donnees", "poste", "postes", "zone", "zones", "bloc", "blocs", "phase",
     "accompagnement", "suivi", "mise", "jour", "renforcement", "modernisation",
+}
+
+_HIGH_SIGNAL_SHORT_TOKENS: Set[str] = {
+    "erp", "sig", "ged", "crm", "gmao", "vpn", "nvr", "iam", "soc", "siem",
+    "bim", "rpa", "cloud", "saas", "wifi", "lan", "wan", "voip", "pacs", "ris",
+}
+
+_PLACEHOLDER_WINNER_NAMES: Set[str] = {
+    "", "—", "-", "n/a", "attribue (voir avis ao)", "attribué (voir avis ao)",
 }
 
 
@@ -325,10 +336,15 @@ class AwardSimilarityEngine:
             }
 
         # Competitor aggregation across similar awarded notices (deduplicated by canonical key)
+        # Include real AO winners even when amount_ttc == 0, while excluding placeholder winners.
         comp_map: Dict[str, Dict[str, Any]] = {}
-        for s in priced:
+        for s in scored:
+            if s["status"] != "Attribué":
+                continue
             winner = (s["winner_name"] or "").strip()
-            if not winner or winner in {"—", "-", "N/A"}:
+            if winner.lower() in _PLACEHOLDER_WINNER_NAMES:
+                continue
+            if s["amount_ttc"] <= 0 and not s["is_ao_award"]:
                 continue
             canon_key = normalize_company_key(winner) or winner.lower()
             entry = comp_map.get(canon_key)
@@ -348,7 +364,8 @@ class AwardSimilarityEngine:
             entry["wins_count"] += 1
             if s["same_buyer"]:
                 entry["same_buyer_wins"] += 1
-            entry["amounts"].append(s["amount_ttc"])
+            if s["amount_ttc"] > 0:
+                entry["amounts"].append(s["amount_ttc"])
             if s["similarity_pct"] > entry["max_similarity_pct"]:
                 entry["max_similarity_pct"] = s["similarity_pct"]
             if s["devis_received_count"]:
@@ -362,9 +379,9 @@ class AwardSimilarityEngine:
                 "winner_name": entry["winner_name"],
                 "wins_count": entry["wins_count"],
                 "same_buyer_wins": entry["same_buyer_wins"],
-                "avg_amount_mad": round(sum(amts) / len(amts), 2),
-                "min_amount_mad": round(min(amts), 2),
-                "max_amount_mad": round(max(amts), 2),
+                "avg_amount_mad": round(sum(amts) / len(amts), 2) if amts else 0.0,
+                "min_amount_mad": round(min(amts), 2) if amts else 0.0,
+                "max_amount_mad": round(max(amts), 2) if amts else 0.0,
                 "max_similarity_pct": entry["max_similarity_pct"],
                 "avg_devis_count": round(sum(d_cnts) / len(d_cnts), 1) if d_cnts else None,
             })
@@ -396,8 +413,12 @@ class AwardSimilarityEngine:
         buyer_name = tender.buyer.official_name if tender.buyer else ""
         tokens = extract_meaningful_tokens(tender.title or "", extra_texts=line_titles[:6])
 
-        # Prioritize longer / more specific keywords for DB candidate retrieval
-        search_keywords = sorted(tokens, key=len, reverse=True)[:5]
+        # Prioritize high-signal technical acronyms (e.g. erp, sig, ged) alongside longer specific terms
+        search_keywords = sorted(
+            tokens,
+            key=lambda tok: (1 if tok in _HIGH_SIGNAL_SHORT_TOKENS else 0, len(tok)),
+            reverse=True,
+        )[:6]
         if not search_keywords:
             return {
                 "portal_id": tender.portal_id,
@@ -409,6 +430,7 @@ class AwardSimilarityEngine:
                     candidates=[],
                     min_similarity=min_similarity,
                     limit=limit,
+                    tender_source_type=getattr(tender, "source_type", "bdc") or "bdc",
                 ),
             }
 
@@ -419,7 +441,7 @@ class AwardSimilarityEngine:
         stmt = (
             select(Award)
             .where(Award.status == "Attribué")
-            .where(Award.amount_ttc > 0)
+            .where(or_(Award.amount_ttc > 0, Award.compound_ref_key.ilike("AO:%")))
             .where(Award.published_at >= recent_cutoff)
             .where(or_(*filters))
         )
@@ -448,6 +470,79 @@ class AwardSimilarityEngine:
             limit=limit,
             tender_source_type=tender_source_type,
         )
+
+        # For AOs without priced AO award records yet, compute an estimation corridor from
+        # comparable formal AOs that carry an official administrative estimation_mad.
+        if tender_source_type == "ao" and analysis["price_estimation"]["sample_size"] == 0:
+            try:
+                from sqlalchemy.orm import selectinload as _selectinload
+                from src.models.tender import AoDetail
+
+                est_filters = [Tender.title.ilike(f"%{kw}%") for kw in search_keywords]
+                est_stmt = (
+                    select(Tender, AoDetail)
+                    .join(AoDetail, AoDetail.tender_id == Tender.portal_id)
+                    .options(_selectinload(Tender.buyer))
+                    .where(Tender.portal_id != tender.portal_id)
+                    .where(AoDetail.estimation_mad > 0)
+                    .where(or_(*est_filters))
+                    .order_by(desc(Tender.published_at))
+                    .limit(120)
+                )
+                est_rows = (await session.execute(est_stmt)).all()
+                tender_bigrams = extract_bigrams(extract_meaningful_tokens(tender.title or ""))
+                buyer_norm = normalize_text(buyer_name)
+                tender_nature = classify_award_nature(tender.title or "")
+                now_utc = datetime.now(timezone.utc)
+                est_scored: List[Dict[str, Any]] = []
+                for ref_t, ref_ao in est_rows:
+                    est_val = float(ref_ao.estimation_mad or 0.0)
+                    if est_val <= 0:
+                        continue
+                    sim_pct, same_b, m_terms = cls.score_award_similarity(
+                        tender_tokens=tokens,
+                        tender_bigrams=tender_bigrams,
+                        tender_buyer_norm=buyer_norm,
+                        award_title=ref_t.title or "",
+                        award_buyer=ref_t.buyer.official_name if ref_t.buyer else "",
+                        published_at=ref_t.published_at,
+                        now=now_utc,
+                        tender_nature=tender_nature,
+                    )
+                    if sim_pct >= max(min_similarity, 30.0):
+                        est_scored.append({
+                            "portal_id": ref_t.portal_id,
+                            "reference": ref_t.reference,
+                            "title": ref_t.title,
+                            "buyer_name": ref_t.buyer.official_name if ref_t.buyer else "Organisme Public",
+                            "estimation_mad": round(est_val, 2),
+                            "similarity_pct": sim_pct,
+                            "same_buyer": same_b,
+                            "matched_terms": m_terms,
+                            "published_at": ref_t.published_at.strftime("%d/%m/%Y") if ref_t.published_at else "—",
+                        })
+                est_scored.sort(key=lambda x: x["similarity_pct"], reverse=True)
+                if est_scored:
+                    est_vals = sorted(x["estimation_mad"] for x in est_scored)
+                    w_sum = sum(x["similarity_pct"] for x in est_scored) or 1.0
+                    w_avg = sum(x["estimation_mad"] * x["similarity_pct"] for x in est_scored) / w_sum
+                    analysis["price_estimation"] = {
+                        "sample_size": len(est_scored),
+                        "confidence": "Estimation AO",
+                        "is_estimation_benchmark": True,
+                        "min_mad": round(est_vals[0], 2),
+                        "p25_mad": round(_percentile(est_vals, 25), 2),
+                        "median_mad": round(_percentile(est_vals, 50), 2),
+                        "weighted_avg_mad": round(w_avg, 2),
+                        "p75_mad": round(_percentile(est_vals, 75), 2),
+                        "max_mad": round(est_vals[-1], 2),
+                        "avg_devis_count": None,
+                        "competition_level": "Estimations AO",
+                    }
+                    analysis["estimation_comparables"] = est_scored[:6]
+            except Exception:
+                pass
+
         return {
             "portal_id": tender.portal_id,
             "tender_title": tender.title,

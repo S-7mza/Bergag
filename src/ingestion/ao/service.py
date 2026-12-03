@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict
@@ -161,6 +162,9 @@ class AoIngestionService:
             ))
             save_ao_extra_cache(portal_id, ao_data)
         else:
+            existing_w = (existing_aw.winner_name or "").strip()
+            if existing_w.lower().endswith("acheteur public"):
+                existing_aw.winner_name = re.sub(r"\s+acheteur\s+public$", "", existing_w, flags=re.IGNORECASE).strip() or existing_w
             if real_winner and existing_aw.winner_name in ("", "—", "Attribué (Voir Avis AO)"):
                 existing_aw.winner_name = real_winner
             if amt > 0 and (existing_aw.amount_ttc or Decimal("0.00")) <= 0:

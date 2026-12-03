@@ -255,3 +255,39 @@ def test_competitor_name_deduplication():
     assert len(res["top_competitors"]) == 1
     assert res["top_competitors"][0]["winner_name"] == "Tera.Ma"
     assert res["top_competitors"][0]["wins_count"] == 2
+
+
+def test_ao_similarity_excludes_placeholder_winner_and_retains_real_ao_winner():
+    cands = [
+        _make_award(
+            reference="10/2026",
+            title="Etude, conception et mise en service d'un progiciel de gestion intégrée (ERP)",
+            buyer="AGENCE NATIONALE",
+            winner="Attribué (Voir Avis AO)",
+            amount_ttc=0.0,
+        ),
+        _make_award(
+            reference="11/2026",
+            title="Location de licences et évolution du progiciel ERP",
+            buyer="OFFICE PUBLIC",
+            winner="KING SYSTEMS",
+            amount_ttc=0.0,
+        ),
+    ]
+    cands[0].compound_ref_key = "AO:1047731"
+    cands[1].compound_ref_key = "AO:1048233"
+
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title="LOCATION DE LICENCES ET EVOLUTION DU PROGICIEL DE GESTION INTEGREE (ERP) DU GROUPE AL OMRANE",
+        buyer_name="HOLDING AL OMRANE",
+        line_item_titles=[],
+        candidates=cands,
+        min_similarity=20.0,
+        tender_source_type="ao",
+    )
+    assert res["total_matched"] >= 1
+    winner_names = [c["winner_name"] for c in res["top_competitors"]]
+    assert "Attribué (Voir Avis AO)" not in winner_names
+    assert "KING SYSTEMS" in winner_names
+    assert "location" not in res["keywords_used"]
+    assert "erp" in res["keywords_used"]
