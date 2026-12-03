@@ -505,7 +505,7 @@ window.BergagDossierMixin = function () {
             if (!this.tender?.portal_id) return false;
             this.attachmentFetchingServer = true;
             try {
-                const res = await window.BergagAPI.post(`/api/tenders/${this.tender.portal_id}/attachment/fetch`, {});
+                const res = await window.BergagAPI.post(`/api/tenders/${this.tender.portal_id}/attachment/fetch-server`, {});
                 if (res.ok) {
                     if (!silent) Alpine.store('app').showToast('📦 Pièces récupérées depuis le serveur !', 'success');
                     const filesRes = await window.BergagAPI.get(`/api/tenders/${this.tender.portal_id}/attachment/files`);
