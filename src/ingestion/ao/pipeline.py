@@ -183,46 +183,65 @@ class AoIngestionPipeline:
                     max_pages=max_pages,
                     progress_cb=_on_spider_progress,
                     skip_detail_ids=existing_ids,
+                    abort_check=lambda: self.abort_requested,
                 )
-                total_ao_cards = len(ao_cards)
+                new_ao_cards = [
+                    c for c in ao_cards if int(c.get("portal_id", 0)) not in existing_ids
+                ]
+                skipped_existing = len(ao_cards) - len(new_ao_cards)
+                if skipped_existing > 0:
+                    logger.info(
+                        f"[AoIngestionPipeline] Fast-skipped {skipped_existing} existing AO(s); "
+                        f"upserting {len(new_ao_cards)} new AO(s)."
+                    )
+                total_ao_cards = len(new_ao_cards)
                 upsert_end_pct = 80.0 if include_awards else 95.0
-                async with async_session_factory() as session:
-                    svc = AoIngestionService(session)
-                    for idx, card in enumerate(ao_cards, start=1):
-                        if self.abort_requested:
-                            break
-                        next_card = ao_cards[idx] if idx < total_ao_cards else None
-                        if self.current_run:
-                            self.current_run["current_item"] = f"#{card.get('portal_id')} • {str(card.get('title', ''))[:70]}"
-                            self.current_run["remaining_count"] = max(0, total_ao_cards - idx)
-                            self.current_run["next_waiting_summary"] = (
-                                f"#{next_card.get('portal_id')} (Prochain) • {next_card.get('buyer_name', '')}"
-                                if next_card
-                                else (f"Collecte Awards {year}..." if include_awards else "Finalisation...")
-                            )
-                        try:
-                            await svc.upsert_ao(card)
-                            await session.commit()
-                            ingested += 1
+                if new_ao_cards:
+                    async with async_session_factory() as session:
+                        svc = AoIngestionService(session)
+                        for idx, card in enumerate(new_ao_cards, start=1):
+                            if self.abort_requested:
+                                break
+                            next_card = new_ao_cards[idx] if idx < total_ao_cards else None
                             if self.current_run:
-                                lots_n = len(card.get("lots") or []) or 1
-                                self.current_run["last_loaded_summary"] = (
-                                    f"#{card.get('portal_id')} • {lots_n} lot(s) • {card.get('buyer_name', '')}"
+                                self.current_run["current_item"] = f"#{card.get('portal_id')} • {str(card.get('title', ''))[:70]}"
+                                self.current_run["remaining_count"] = max(0, total_ao_cards - idx)
+                                self.current_run["next_waiting_summary"] = (
+                                    f"#{next_card.get('portal_id')} (Prochain) • {next_card.get('buyer_name', '')}"
+                                    if next_card
+                                    else (f"Collecte Awards {year}..." if include_awards else "Finalisation...")
                                 )
-                        except Exception as e:
-                            await session.rollback()
-                            errors += 1
-                            logger.warning(f"AO upsert failed for #{card.get('portal_id')}: {e}")
-                        if self.current_run:
-                            self.current_run.update({
-                                "phase": "upsert_ao",
-                                "phase_label": f"Phase 3 : Enregistrement AO {idx}/{max(1, total_ao_cards)}",
-                                "processed": idx,
-                                "total": total_ao_cards,
-                                "ingested": ingested,
-                                "errors": errors,
-                                "progress_pct": round(60.0 + (idx / max(1, total_ao_cards)) * (upsert_end_pct - 60.0), 1),
-                            })
+                            try:
+                                await svc.upsert_ao(card)
+                                await session.commit()
+                                ingested += 1
+                                if self.current_run:
+                                    lots_n = len(card.get("lots") or []) or 1
+                                    self.current_run["last_loaded_summary"] = (
+                                        f"#{card.get('portal_id')} • {lots_n} lot(s) • {card.get('buyer_name', '')}"
+                                    )
+                            except Exception as e:
+                                await session.rollback()
+                                errors += 1
+                                logger.warning(f"AO upsert failed for #{card.get('portal_id')}: {e}")
+                            if self.current_run:
+                                self.current_run.update({
+                                    "phase": "upsert_ao",
+                                    "phase_label": f"Phase 3 : Enregistrement AO {idx}/{max(1, total_ao_cards)} ({skipped_existing} ignorés)",
+                                    "processed": idx,
+                                    "total": total_ao_cards,
+                                    "ingested": ingested,
+                                    "errors": errors,
+                                    "progress_pct": round(60.0 + (idx / max(1, total_ao_cards)) * (upsert_end_pct - 60.0), 1),
+                                })
+                elif self.current_run:
+                    self.current_run.update({
+                        "phase": "upsert_ao",
+                        "phase_label": f"Phase 3 : 0 nouvel AO ({skipped_existing} déjà en base)",
+                        "processed": 0,
+                        "total": 0,
+                        "progress_pct": upsert_end_pct,
+                    })
 
             if include_awards and not self.abort_requested:
                 aw_cards = await spider.fetch_ao_awards(

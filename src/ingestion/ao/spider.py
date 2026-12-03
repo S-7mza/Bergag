@@ -710,6 +710,7 @@ class AoIngestionSpider:
         max_pages: int = 5,
         progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
         skip_detail_ids: Optional[set[int]] = None,
+        abort_check: Optional[Callable[[], bool]] = None,
     ) -> List[Dict[str, Any]]:
         """Fetches active AO cards (50/page via PRADO) and enriches new/missing cards with detail page metadata."""
         all_cards = await self._fetch_prado_pages(
@@ -721,6 +722,7 @@ class AoIngestionSpider:
                 if progress_cb
                 else None
             ),
+            abort_check=abort_check,
         )
         if not all_cards:
             return []
@@ -736,7 +738,11 @@ class AoIngestionSpider:
 
         async def _enrich(card: Dict[str, Any]) -> Dict[str, Any]:
             nonlocal enriched_count
+            if abort_check and abort_check():
+                return card
             async with sem:
+                if abort_check and abort_check():
+                    return card
                 try:
                     detail_html = await self.client.get(card["portal_detail_url"])
                     res = self.parse_ao_detail(
