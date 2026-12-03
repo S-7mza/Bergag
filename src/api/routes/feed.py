@@ -1795,41 +1795,56 @@ async def get_high_score_alerts(
         allowed = [p for p in (user.allowed_profiles or []) if p and p != "*"]
         chosen_profile = allowed[0] if allowed else (user.default_profile or "it_hardware")
 
-    all_open = await get_tender_feed(
-        response=response,
-        profile_name=chosen_profile,
-        min_score=0.0,
-        search=None,
-        region="all",
-        category="all",
-        urgency="all",
-        published_within="all",
-        status_filter="open",
-        alignment_filter="all",
-        studio_filter="all",
-        exclude_closed=False,
-        sort_by="id_desc",
-        source_type="all",
-        role=user.role,
-        limit=2500,
-        offset=0,
-        session=session,
-        user=user,
-    )
+    # Query 'bdc' and 'ao' separately so we reuse the prewarmed per-source_type caches
+    # instead of cold-recomputing an uncached ('profile', 'all') pool across 5,000+ tenders.
+    all_open: List[TenderFeedItem] = []
+    for src_kind in ("bdc", "ao"):
+        part = await get_tender_feed(
+            response=response,
+            profile_name=chosen_profile,
+            min_score=0.0,
+            search=None,
+            region="all",
+            category="all",
+            urgency="all",
+            published_within="all",
+            status_filter="open",
+            alignment_filter="all",
+            studio_filter="all",
+            exclude_closed=False,
+            sort_by="score_desc",
+            source_type=src_kind,
+            role=user.role,
+            limit=5000,
+            offset=0,
+            session=session,
+            user=user,
+        )
+        all_open.extend(part or [])
 
     def _best_score(it: TenderFeedItem) -> float:
         s_rule = float(it.match_score or 0.0)
         s_ai = float(it.ai_matching.matching_rate or 0.0) if it.ai_matching and hasattr(it.ai_matching, "matching_rate") else (
             float(it.ai_matching.get("matching_rate", 0.0) or 0.0) if isinstance(it.ai_matching, dict) else 0.0
         )
-        s_xyz = float((it.xyz_evaluation or {}).get("opportunity_score", 0.0) or 0.0)
+        xyz = it.xyz_evaluation
+        s_xyz = (
+            float(xyz.get("opportunity_score", 0.0) or 0.0)
+            if isinstance(xyz, dict)
+            else float(getattr(xyz, "opportunity_score", 0.0) or 0.0)
+        )
         return max(s_rule, s_ai, s_xyz)
 
+    seen_keys = set()
     matched: List[Dict[str, Any]] = []
     for it in all_open:
+        src = (it.source_type or "bdc").lower()
+        key = (src, it.portal_id)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
         best = _best_score(it)
         if best >= min_score:
-            src = (it.source_type or "bdc").lower()
             matched.append({
                 "portal_id": it.portal_id,
                 "source_type": src,
