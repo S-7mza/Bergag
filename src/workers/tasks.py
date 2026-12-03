@@ -262,6 +262,7 @@ async def task_run_ao_sync(
     include_awards: bool = True,
     year: int = 2026,
     triggered_by: str = "Admin (ARQ)",
+    include_active: bool = True,
 ) -> Dict[str, Any]:
     """ARQ crawl-queue task for Appels d'Offres (AO) sync."""
     from src.ingestion.ao.pipeline import ao_ingestion_manager
@@ -280,10 +281,44 @@ async def task_run_ao_sync(
             include_awards=include_awards,
             year=year,
             triggered_by=triggered_by,
+            include_active=include_active,
         )
         await _post_ingestion_sync_and_cache(None)
         if job_id:
             await update_job_state(job_id, status="complete", progress=100, message="Synchronisation AO terminée", result=res)
+        return res
+    finally:
+        stop_evt.set()
+        mirror_task.cancel()
+        await publish_live_ingestion_state("ao", None)
+        await release_ingestion_lock("ao")
+
+
+async def task_backfill_ao_awards(
+    ctx: Dict[str, Any],
+    limit: int = 100,
+    keyword: Optional[str] = None,
+    triggered_by: str = "Admin (ARQ)",
+) -> Dict[str, Any]:
+    """ARQ crawl-queue task for JAL PDF OCR enrichment of AO awards."""
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+
+    job_id = str(ctx.get("job_id") or "")
+    if not await acquire_ingestion_lock("ao", f"arq-ao-backfill:{job_id}", ttl_seconds=3600):
+        return {"status": "locked", "message": "Une tâche AO est déjà en cours."}
+
+    stop_evt = asyncio.Event()
+    mirror_task = asyncio.create_task(_mirror_ao_progress(stop_evt, ao_ingestion_manager))
+    try:
+        if job_id:
+            await update_job_state(job_id, status="in_progress", progress=10, message=f"OCR JAL AO Awards ({limit})...")
+        res = await ao_ingestion_manager.backfill_ao_awards(
+            limit=limit,
+            keyword=keyword,
+            triggered_by=triggered_by,
+        )
+        if job_id:
+            await update_job_state(job_id, status="complete", progress=100, message="Enrichissement JAL AO terminé", result=res)
         return res
     finally:
         stop_evt.set()

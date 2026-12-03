@@ -22,6 +22,9 @@ function adminIngestionPage() {
         auditingAo: false,
         syncingAllActive: false,
         aoSyncing: false,
+        aoBackfilling: false,
+        aoBackfillLimit: 150,
+        aoBackfillKeyword: '',
         scanningDceInbox: false,
         drainingRetry: false,
         runningWatchdog: false,
@@ -330,13 +333,13 @@ function adminIngestionPage() {
             }
         },
 
-        async triggerAoSync(pagesOverride = null) {
+        async triggerAoSync(pagesOverride = null, includeActive = true) {
             this.aoSyncing = true;
             const pages = parseInt(pagesOverride || this.aoPages || 5, 10);
-            const incAw = !!this.aoIncludeAwards;
+            const incAw = includeActive ? !!this.aoIncludeAwards : true;
             try {
                 const res = await window.BergagAPI.post(
-                    `/api/admin/ao/sync?max_pages=${pages}&include_awards=${incAw}`
+                    `/api/admin/ao/sync?max_pages=${pages}&include_awards=${incAw}&include_active=${!!includeActive}`
                 );
                 const data = await res.json();
                 if (res.ok) {
@@ -349,6 +352,32 @@ function adminIngestionPage() {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
             } finally {
                 this.aoSyncing = false;
+            }
+        },
+
+        async triggerAoAwardsCatchup(pages = 300) {
+            return this.triggerAoSync(pages, false);
+        },
+
+        async triggerAoBackfill() {
+            this.aoBackfilling = true;
+            const lim = parseInt(this.aoBackfillLimit || 150, 10);
+            const kw = (this.aoBackfillKeyword || '').trim();
+            const qs = new URLSearchParams({ limit: String(lim) });
+            if (kw) qs.set('keyword', kw);
+            try {
+                const res = await window.BergagAPI.post(`/api/admin/ao/backfill-awards?${qs.toString()}`);
+                const data = await res.json();
+                if (res.ok) {
+                    Alpine.store('app').showToast(data.message || 'Enrichissement JAL lancé.', 'success');
+                    await this.fetchAoStatus();
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur enrichissement JAL.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.aoBackfilling = false;
             }
         },
 

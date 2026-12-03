@@ -4,6 +4,7 @@ from src.config.settings import settings
 from src.core.redis_bus import QUEUE_CRAWL, QUEUE_FAST
 from src.workers.tasks import (
     task_attachment_fetch_and_extract,
+    task_backfill_ao_awards,
     task_drain_retry_queue,
     task_recalculate_scores,
     task_run_ao_sync,
@@ -37,6 +38,7 @@ class CrawlWorkerSettings:
         task_run_bdc_active_sync,
         task_run_bdc_historical,
         task_run_ao_sync,
+        task_backfill_ao_awards,
         task_drain_retry_queue,
         task_attachment_fetch_and_extract,
     ]

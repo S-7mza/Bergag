@@ -3,7 +3,7 @@
 {% block title %}Ingestion &amp; Couverture Zéro-Perte &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_ingestion.js?v=20261203g"></script>
+<script src="/static/js/pages/admin_ingestion.js?v=20261203h"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -587,6 +587,8 @@
                     <option value="10">10 pages (500 AO)</option>
                     <option value="25">25 pages (1 250 AO)</option>
                     <option value="50">50 pages (2 500 AO)</option>
+                    <option value="200">200 pages (10 000 AO)</option>
+                    <option value="300">300 pages (15 000 AO)</option>
                 </select>
                 <label class="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none px-2">
                     <input type="checkbox" x-model="aoIncludeAwards" class="rounded border-slate-700 bg-slate-900 text-cyan-500">
@@ -608,6 +610,11 @@
                     <span>🚀</span>
                     <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Sync AO...' : ('Lot rapide (' + aoPages + 'p)')"></span>
                 </button>
+                <button type="button" @click="triggerAoAwardsCatchup(300)" :disabled="aoSyncing || aoBackfilling || aoStatus?.is_running"
+                        class="px-3.5 py-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 disabled:opacity-50 text-indigo-200 border border-indigo-500/40 text-xs font-bold inline-flex items-center gap-1.5">
+                    <span>📥</span>
+                    <span>Rattraper Awards 2026 (300p)</span>
+                </button>
                 <button type="button" @click="scanAoDceInbox()" :disabled="scanningDceInbox"
                         class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-emerald-300 font-semibold inline-flex items-center gap-1.5">
                     <span x-text="scanningDceInbox ? 'Scan DCE...' : '📂 Scanner Boîte DCE'"></span>
@@ -615,6 +622,24 @@
                 <button x-show="aoStatus?.is_running" x-cloak type="button" @click="abortAoSync()"
                         class="px-3 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 text-xs font-bold">
                     ⏹️ Arrêter
+                </button>
+            </div>
+
+            <!-- JAL PDF Winner & Amount OCR Enrichment Bar -->
+            <div class="pt-3 border-t border-slate-800/70 flex flex-wrap items-center gap-2">
+                <span class="text-[11px] font-semibold text-slate-300 mr-1">Attributaires PDF (JAL) :</span>
+                <select x-model="aoBackfillLimit" class="bg-slate-950 border border-slate-800 text-xs rounded-xl px-2.5 py-1.5 text-slate-200">
+                    <option value="50">50 AO</option>
+                    <option value="150">150 AO</option>
+                    <option value="300">300 AO</option>
+                    <option value="500">500 AO</option>
+                </select>
+                <input type="text" x-model="aoBackfillKeyword" placeholder="Mot-clé optionnel (ex: progiciel, erp, securite)"
+                       class="flex-1 min-w-[200px] bg-slate-950 border border-slate-800 text-xs rounded-xl px-3 py-1.5 text-slate-200 placeholder-slate-500">
+                <button type="button" @click="triggerAoBackfill()" :disabled="aoBackfilling || aoSyncing || aoStatus?.is_running"
+                        class="px-3.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-50 text-amber-200 border border-amber-500/40 text-xs font-bold inline-flex items-center gap-1.5">
+                    <span>🏆</span>
+                    <span x-text="aoBackfilling ? 'En file...' : ('Enrichir Attributaires JAL (' + aoBackfillLimit + ')')"></span>
                 </button>
             </div>
         </div>
@@ -635,6 +660,7 @@
             <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden border border-slate-800">
                 <div class="bg-cyan-500 h-full transition-all duration-300" :style="'width: ' + Math.min(100, aoStatus?.current_run?.progress_pct || 5) + '%'"></div>
             </div>
+            <div x-show="aoStatus?.current_run?.current_item" class="text-[11px] font-mono text-slate-300 truncate" x-text="aoStatus?.current_run?.current_item"></div>
         </div>
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">

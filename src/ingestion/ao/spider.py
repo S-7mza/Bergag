@@ -629,6 +629,7 @@ class AoIngestionSpider:
         max_pages: int = 5,
         page_size: int = 50,
         progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        abort_check: Optional[Callable[[], bool]] = None,
     ) -> List[Dict[str, Any]]:
         all_cards: List[Dict[str, Any]] = []
         seen_ids = set()
@@ -656,6 +657,8 @@ class AoIngestionSpider:
                 logger.debug(f"PRADO pageSize={page_size} switch skipped: {e}")
 
         for page in range(1, max_pages + 1):
+            if abort_check and abort_check():
+                break
             cards = self.parse_ao_listing(html)
             if not cards:
                 break
@@ -767,6 +770,8 @@ class AoIngestionSpider:
         max_pages: int = 5,
         year: int = 2026,
         progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        skip_award_ids: Optional[set[int]] = None,
+        abort_check: Optional[Callable[[], bool]] = None,
     ) -> List[Dict[str, Any]]:
         """Fetches AO definitive awards (AvisAttribution, 50/page via PRADO) filtered to `year`."""
         awards_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&AvisAttribution"
@@ -779,15 +784,18 @@ class AoIngestionSpider:
                 if progress_cb
                 else None
             ),
+            abort_check=abort_check,
         )
         year_str = str(year)
         filtered = []
+        skip_set = skip_award_ids or set()
         for c in cards:
             ref = c.get("reference") or ""
             dl = c.get("deadline_at")
             if year_str in ref or (dl and dl.year >= year):
                 c["status"] = "awarded"
-                filtered.append(c)
+                if int(c.get("portal_id", 0)) not in skip_set:
+                    filtered.append(c)
 
         if not filtered:
             return []
@@ -798,9 +806,11 @@ class AoIngestionSpider:
 
         async def _enrich_award(card: Dict[str, Any]) -> Dict[str, Any]:
             nonlocal enriched_count
-            if card.get("winner_name") and card.get("awarded_amount_mad"):
+            if (abort_check and abort_check()) or (card.get("winner_name") and card.get("awarded_amount_mad")):
                 return card
             async with sem:
+                if abort_check and abort_check():
+                    return card
                 res = await self.enrich_award_from_url(
                     portal_detail_url=card["portal_detail_url"],
                     ref_consultation=card["ref_consultation"],

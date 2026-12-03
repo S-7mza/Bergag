@@ -59,6 +59,7 @@ class AoIngestionPipeline:
         include_awards: bool = True,
         year: int = 2026,
         triggered_by: str = "System",
+        include_active: bool = True,
     ) -> Dict[str, Any]:
         if self.is_running:
             return {"status": "already_running", "ingested": 0, "awards_ingested": 0, "errors": 0}
@@ -72,10 +73,15 @@ class AoIngestionPipeline:
             "started_at": started_at,
             "max_pages": max_pages,
             "include_awards": include_awards,
+            "include_active": include_active,
             "triggered_by": triggered_by,
             "status": "in_progress",
-            "phase": "listing_ao",
-            "phase_label": "Phase 1 : Scan des pages AO ouvertes (Atexo)",
+            "phase": "listing_ao" if include_active else "listing_awards",
+            "phase_label": (
+                "Phase 1 : Scan des pages AO ouvertes (Atexo)"
+                if include_active
+                else f"Collecte Awards AO {year} ({max_pages}p)..."
+            ),
             "progress_pct": 1.0,
             "current_page": 0,
             "total_pages": max_pages,
@@ -121,15 +127,30 @@ class AoIngestionPipeline:
             elif stage == "listing_awards":
                 pg = max(1, int(info.get("page") or 1))
                 tot_pg = max(1, int(info.get("total_pages") or max_pages))
+                pct_base = 80.0 if include_active else 2.0
+                pct_span = 10.0 if include_active else 55.0
                 self.current_run.update({
                     "phase": "listing_awards",
-                    "phase_label": f"Collecte Awards 2026 ({pg}/{tot_pg})",
+                    "phase_label": f"Collecte Awards {year} ({pg}/{tot_pg})",
                     "current_page": pg,
                     "total_pages": tot_pg,
                     "processed": int(info.get("cards_found") or 0),
                     "total": tot_pg * 50,
                     "current_item": info.get("current_item") or "",
-                    "progress_pct": round(80.0 + (pg / tot_pg) * 10.0, 1),
+                    "progress_pct": round(pct_base + (pg / tot_pg) * pct_span, 1),
+                })
+            elif stage == "enrich_ao_awards":
+                proc = int(info.get("processed") or 0)
+                tot = max(1, int(info.get("total") or 1))
+                pct_base = 85.0 if include_active else 58.0
+                pct_span = 5.0 if include_active else 27.0
+                self.current_run.update({
+                    "phase": "enrich_ao_awards",
+                    "phase_label": f"OCR JAL & Détails Awards ({proc}/{tot})",
+                    "processed": proc,
+                    "total": tot,
+                    "current_item": info.get("current_item") or "",
+                    "progress_pct": round(pct_base + (proc / tot) * pct_span, 1),
                 })
 
         client = PortalHttpClient()
@@ -139,68 +160,84 @@ class AoIngestionPipeline:
         err_msg = None
         try:
             from sqlalchemy import select
-            from src.models.tender import AoDetail
+            from src.models.tender import AoDetail, Award
 
             existing_ids: set[int] = set()
+            existing_award_ids: set[int] = set()
             try:
                 async with async_session_factory() as pre_session:
-                    res_ids = await pre_session.execute(select(AoDetail.tender_id))
-                    existing_ids = {int(r) for r in res_ids.scalars().all()}
+                    if include_active:
+                        res_ids = await pre_session.execute(select(AoDetail.tender_id))
+                        existing_ids = {int(r) for r in res_ids.scalars().all()}
+                    if include_awards:
+                        res_aw_ids = await pre_session.execute(
+                            select(Award.tender_id).where(Award.compound_ref_key.ilike("AO:%")).where(Award.tender_id.isnot(None))
+                        )
+                        existing_award_ids = {int(r) for r in res_aw_ids.scalars().all()}
             except Exception as e:
                 logger.debug(f"Could not preload existing AO ids: {e}")
 
             spider = AoIngestionSpider(client)
-            ao_cards = await spider.fetch_active_ao(
-                max_pages=max_pages,
-                progress_cb=_on_spider_progress,
-                skip_detail_ids=existing_ids,
-            )
-            total_ao_cards = len(ao_cards)
-            upsert_end_pct = 80.0 if include_awards else 95.0
-            async with async_session_factory() as session:
-                svc = AoIngestionService(session)
-                for idx, card in enumerate(ao_cards, start=1):
-                    if self.abort_requested:
-                        break
-                    next_card = ao_cards[idx] if idx < total_ao_cards else None
-                    if self.current_run:
-                        self.current_run["current_item"] = f"#{card.get('portal_id')} • {str(card.get('title', ''))[:70]}"
-                        self.current_run["remaining_count"] = max(0, total_ao_cards - idx)
-                        self.current_run["next_waiting_summary"] = (
-                            f"#{next_card.get('portal_id')} (Prochain) • {next_card.get('buyer_name', '')}"
-                            if next_card
-                            else ("Collecte Awards 2026..." if include_awards else "Finalisation...")
-                        )
-                    try:
-                        await svc.upsert_ao(card)
-                        await session.commit()
-                        ingested += 1
+            if include_active:
+                ao_cards = await spider.fetch_active_ao(
+                    max_pages=max_pages,
+                    progress_cb=_on_spider_progress,
+                    skip_detail_ids=existing_ids,
+                )
+                total_ao_cards = len(ao_cards)
+                upsert_end_pct = 80.0 if include_awards else 95.0
+                async with async_session_factory() as session:
+                    svc = AoIngestionService(session)
+                    for idx, card in enumerate(ao_cards, start=1):
+                        if self.abort_requested:
+                            break
+                        next_card = ao_cards[idx] if idx < total_ao_cards else None
                         if self.current_run:
-                            lots_n = len(card.get("lots") or []) or 1
-                            self.current_run["last_loaded_summary"] = (
-                                f"#{card.get('portal_id')} • {lots_n} lot(s) • {card.get('buyer_name', '')}"
+                            self.current_run["current_item"] = f"#{card.get('portal_id')} • {str(card.get('title', ''))[:70]}"
+                            self.current_run["remaining_count"] = max(0, total_ao_cards - idx)
+                            self.current_run["next_waiting_summary"] = (
+                                f"#{next_card.get('portal_id')} (Prochain) • {next_card.get('buyer_name', '')}"
+                                if next_card
+                                else (f"Collecte Awards {year}..." if include_awards else "Finalisation...")
                             )
-                    except Exception as e:
-                        await session.rollback()
-                        errors += 1
-                        logger.warning(f"AO upsert failed for #{card.get('portal_id')}: {e}")
-                    if self.current_run:
-                        self.current_run.update({
-                            "phase": "upsert_ao",
-                            "phase_label": f"Phase 3 : Enregistrement AO {idx}/{max(1, total_ao_cards)}",
-                            "processed": idx,
-                            "total": total_ao_cards,
-                            "ingested": ingested,
-                            "errors": errors,
-                            "progress_pct": round(60.0 + (idx / max(1, total_ao_cards)) * (upsert_end_pct - 60.0), 1),
-                        })
+                        try:
+                            await svc.upsert_ao(card)
+                            await session.commit()
+                            ingested += 1
+                            if self.current_run:
+                                lots_n = len(card.get("lots") or []) or 1
+                                self.current_run["last_loaded_summary"] = (
+                                    f"#{card.get('portal_id')} • {lots_n} lot(s) • {card.get('buyer_name', '')}"
+                                )
+                        except Exception as e:
+                            await session.rollback()
+                            errors += 1
+                            logger.warning(f"AO upsert failed for #{card.get('portal_id')}: {e}")
+                        if self.current_run:
+                            self.current_run.update({
+                                "phase": "upsert_ao",
+                                "phase_label": f"Phase 3 : Enregistrement AO {idx}/{max(1, total_ao_cards)}",
+                                "processed": idx,
+                                "total": total_ao_cards,
+                                "ingested": ingested,
+                                "errors": errors,
+                                "progress_pct": round(60.0 + (idx / max(1, total_ao_cards)) * (upsert_end_pct - 60.0), 1),
+                            })
 
-            if include_awards:
-                aw_cards = await spider.fetch_ao_awards(max_pages=max_pages, year=year, progress_cb=_on_spider_progress)
+            if include_awards and not self.abort_requested:
+                aw_cards = await spider.fetch_ao_awards(
+                    max_pages=max_pages,
+                    year=year,
+                    progress_cb=_on_spider_progress,
+                    skip_award_ids=existing_award_ids,
+                    abort_check=lambda: self.abort_requested,
+                )
                 total_aw_cards = len(aw_cards)
                 async with async_session_factory() as aw_session:
                     aw_svc = AoIngestionService(aw_session)
                     for idx_aw, aw_card in enumerate(aw_cards, start=1):
+                        if self.abort_requested:
+                            break
                         try:
                             await aw_svc.upsert_ao_award(aw_card)
                             await aw_session.commit()
@@ -210,15 +247,17 @@ class AoIngestionPipeline:
                             errors += 1
                             logger.warning(f"AO award upsert failed for #{aw_card.get('portal_id')}: {e_aw}")
                         if self.current_run:
+                            pct_base = 90.0 if include_active else 85.0
+                            pct_span = 5.0 if include_active else 12.0
                             self.current_run.update({
                                 "phase": "upsert_awards",
-                                "phase_label": f"Enregistrement Awards 2026 ({idx_aw}/{max(1, total_aw_cards)})",
+                                "phase_label": f"Enregistrement Awards {year} ({idx_aw}/{max(1, total_aw_cards)})",
                                 "processed": idx_aw,
                                 "total": total_aw_cards,
                                 "current_item": f"{aw_card.get('reference', '')} — {str(aw_card.get('title', ''))[:70]}",
                                 "awards_ingested": awards_ingested,
                                 "errors": errors,
-                                "progress_pct": round(90.0 + (idx_aw / max(1, total_aw_cards)) * 5.0, 1),
+                                "progress_pct": round(pct_base + (idx_aw / max(1, total_aw_cards)) * pct_span, 1),
                             })
 
             if ingested > 0:
@@ -275,6 +314,7 @@ class AoIngestionPipeline:
         self,
         limit: int = 50,
         keyword: Optional[str] = None,
+        triggered_by: str = "Admin",
     ) -> Dict[str, Any]:
         """
         Enriches archived AO award rows ('Attribué (Voir Avis AO)' or amount_ttc <= 0)
@@ -286,6 +326,27 @@ class AoIngestionPipeline:
         import re
         from sqlalchemy import desc, or_, select
         from src.models.tender import AoDetail, Award
+
+        if self.is_running:
+            return {"success": False, "status": "already_running", "scanned": 0, "updated_winners": 0, "updated_amounts": 0, "errors": 0}
+
+        self.is_running = True
+        self.abort_requested = False
+        started_at = datetime.now(timezone.utc).isoformat()
+        self.current_run = {
+            "batch_id": f"AO-JAL-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}",
+            "started_at": started_at,
+            "triggered_by": triggered_by,
+            "status": "in_progress",
+            "phase": "backfill_ao_awards",
+            "phase_label": "OCR JAL PDFs : Sélection des AO à enrichir...",
+            "progress_pct": 2.0,
+            "processed": 0,
+            "total": max(1, min(limit, 500)),
+            "current_item": keyword or "Tous AO sans attributaire/montant",
+            "awards_ingested": 0,
+            "errors": 0,
+        }
 
         client = PortalHttpClient()
         spider = AoIngestionSpider(client)
@@ -309,15 +370,35 @@ class AoIngestionPipeline:
                 stmt = stmt.order_by(desc(Award.published_at)).limit(max(1, min(limit, 500)))
                 rows = (await s.execute(stmt)).all()
 
-            sem = asyncio.Semaphore(2)
+            total_rows = len(rows)
+            if self.current_run:
+                self.current_run["total"] = max(1, total_rows)
+                self.current_run["phase_label"] = f"OCR JAL PDFs (0/{total_rows})"
 
-            async def _fetch_one(aw_id: Any, tid: int, ref_c: int, org_a: str, url: str) -> Dict[str, Any]:
+            sem = asyncio.Semaphore(2)
+            done_cnt = 0
+
+            async def _fetch_one(aw_id: Any, tid: int, ref_c: int, org_a: str, url: str, ref_label: str) -> Dict[str, Any]:
+                nonlocal done_cnt
+                if self.abort_requested:
+                    return {"aborted": True}
                 async with sem:
+                    if self.abort_requested:
+                        return {"aborted": True}
                     enriched = await spider.enrich_award_from_url(
                         portal_detail_url=url,
                         ref_consultation=ref_c,
                         org_acronyme=org_a,
                     )
+                    done_cnt += 1
+                    if self.current_run:
+                        self.current_run.update({
+                            "phase_label": f"OCR JAL PDFs ({done_cnt}/{max(1, total_rows)})",
+                            "processed": done_cnt,
+                            "total": max(1, total_rows),
+                            "current_item": f"{ref_label} → {enriched.get('winner_name') or 'Sans PDF JAL'}",
+                            "progress_pct": round(5.0 + (done_cnt / max(1, total_rows)) * 85.0, 1),
+                        })
                     return {
                         "award_id": aw_id,
                         "tender_id": tid,
@@ -335,12 +416,14 @@ class AoIngestionPipeline:
                     f"https://www.marchespublics.gov.ma/?page=entreprise.EntrepriseDetailsConsultation"
                     f"&refConsultation={ref_c}&orgAcronyme={org_a}"
                 )
-                tasks.append(_fetch_one(aw.id, pid, ref_c, org_a, url))
+                tasks.append(_fetch_one(aw.id, pid, ref_c, org_a, url, aw.reference or f"#{pid}"))
 
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
             async with async_session_factory() as s_upd:
                 for item in results:
+                    if isinstance(item, dict) and item.get("aborted"):
+                        continue
                     if isinstance(item, Exception) or not isinstance(item, dict):
                         errors += 1
                         continue
@@ -371,12 +454,26 @@ class AoIngestionPipeline:
                 await s_upd.commit()
         finally:
             await client.close()
+            self.is_running = False
+            self.current_run = None
 
         try:
             from src.api.routes.feed import _SIMILAR_AWARDS_CACHE
             _SIMILAR_AWARDS_CACHE.clear()
         except Exception:
             pass
+
+        summary = {
+            "started_at": started_at,
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "triggered_by": triggered_by,
+            "status": "completed",
+            "ingested": updated_winners,
+            "awards_ingested": updated_amounts,
+            "errors": errors,
+        }
+        self.history.insert(0, summary)
+        self._persist_history()
 
         return {
             "success": True,

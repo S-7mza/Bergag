@@ -1007,8 +1007,9 @@ async def _compute_ao_status():
 
 @ao_router.post("/sync", status_code=202)
 async def trigger_ao_sync(
-    max_pages: int = Query(5, ge=1, le=200),
+    max_pages: int = Query(5, ge=1, le=400),
     include_awards: bool = Query(True),
+    include_active: bool = Query(True),
     user: User = Depends(require_role(["admin"])),
 ):
     """Enqueues an Appels d'Offres (AO) + AO Awards ingestion cycle onto ARQ crawl worker."""
@@ -1026,6 +1027,7 @@ async def trigger_ao_sync(
             include_awards=include_awards,
             year=2026,
             triggered_by=user.full_name,
+            include_active=include_active,
         )
 
     meta = await enqueue_job(
@@ -1034,15 +1036,17 @@ async def trigger_ao_sync(
         include_awards=include_awards,
         year=2026,
         triggered_by=user.full_name,
+        include_active=include_active,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
+    mode_lbl = f"{max_pages}p × 50/p" + (" (Awards 2026 uniquement)" if not include_active else (", Awards 2026 inclus" if include_awards else ""))
     return {
         "success": True,
         "status": "started",
         "job_id": meta["job_id"],
         "queue": QUEUE_CRAWL,
-        "message": f"Synchronisation AO mise en file ({max_pages} pages × 50/page" + (", Awards 2026 inclus" if include_awards else "") + ").",
+        "message": f"Synchronisation AO mise en file ({mode_lbl}).",
     }
 
 
@@ -1058,15 +1062,45 @@ async def abort_ao_sync(
     return {"success": True, "status": "aborting", "message": "Arrêt de la synchronisation AO demandé."}
 
 
-@ao_router.post("/backfill-awards")
+@ao_router.post("/backfill-awards", status_code=202)
 async def backfill_ao_awards_endpoint(
-    limit: int = Query(50, ge=1, le=500, description="Max AO award rows to enrich via JAL Résultat Définitif PDF"),
+    limit: int = Query(100, ge=1, le=500, description="Max AO award rows to enrich via JAL Résultat Définitif PDF"),
     keyword: Optional[str] = Query(None, description="Optional title/buyer filter (e.g. erp, progiciel, licence)"),
     user: User = Depends(require_role(["admin"])),
 ):
-    """Enriches AO award winners & amounts from official EntrepriseDownloadAvisJAL PDFs (Admin only)."""
+    """Queues background JAL PDF OCR enrichment of AO award winners & amounts (Admin only)."""
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
     from src.ingestion.ao.pipeline import ao_ingestion_manager
-    return await ao_ingestion_manager.backfill_ao_awards(limit=limit, keyword=keyword)
+
+    if ao_ingestion_manager.is_running or await get_ingestion_lock("ao"):
+        return {"success": True, "status": "already_running", "message": "Une tâche AO est déjà en cours."}
+
+    clean_kw = keyword.strip() if keyword and keyword.strip() else None
+
+    async def _local(job_id: str):
+        from src.workers.tasks import task_backfill_ao_awards
+        return await task_backfill_ao_awards(
+            {"job_id": job_id},
+            limit=limit,
+            keyword=clean_kw,
+            triggered_by=user.full_name,
+        )
+
+    meta = await enqueue_job(
+        "task_backfill_ao_awards",
+        limit=limit,
+        keyword=clean_kw,
+        triggered_by=user.full_name,
+        queue_name=QUEUE_CRAWL,
+        local_coro_factory=_local,
+    )
+    return {
+        "success": True,
+        "status": "started",
+        "job_id": meta["job_id"],
+        "queue": QUEUE_CRAWL,
+        "message": f"Enrichissement JAL PDF mis en file ({limit} AO" + (f" · '{clean_kw}'" if clean_kw else "") + ").",
+    }
 
 
 _AO_AUDIT_CACHE: dict = {"ts": 0.0, "portal_total_active": None}

@@ -557,3 +557,57 @@ def test_ao_tender_detail_endpoint_normalizes_dce_url_without_name_error():
         assert body["ao_detail"]["dce_url"].startswith("https://www.marchespublics.gov.ma/")
     finally:
         app.dependency_overrides.clear()
+
+
+def test_admin_ao_awards_catchup_and_jal_backfill_ui_and_routes(monkeypatch):
+    from unittest.mock import AsyncMock
+    import src.core.redis_bus as redis_bus
+    from src.api.auth import User, get_current_user
+
+    page = client.get("/admin/ingestion")
+    assert page.status_code == 200
+    assert "Rattraper Awards 2026 (300p)" in page.text
+    assert "Enrichir Attributaires JAL" in page.text
+    assert "admin_ingestion.js?v=20261203h" in page.text
+
+    admin_js = client.get("/static/js/pages/admin_ingestion.js").text
+    assert "triggerAoAwardsCatchup" in admin_js
+    assert "triggerAoBackfill" in admin_js
+
+    captured_calls = []
+
+    async def fake_enqueue(task_name, *args, **kwargs):
+        captured_calls.append((task_name, kwargs))
+        return {"job_id": "test-job-1", "queue_name": "crawl"}
+
+    monkeypatch.setattr(redis_bus, "get_ingestion_lock", AsyncMock(return_value=False))
+    monkeypatch.setattr(redis_bus, "enqueue_job", fake_enqueue)
+
+    admin_user = User(
+        id="u1",
+        email="admin@bergag.ma",
+        full_name="Admin",
+        title="Admin",
+        role="admin",
+        avatar_color="emerald",
+        permissions=["*"],
+        allowed_profiles=["*"],
+    )
+    app.dependency_overrides[get_current_user] = lambda: admin_user
+    try:
+        r_sync = client.post("/api/admin/ao/sync?max_pages=300&include_active=false&include_awards=true")
+        assert r_sync.status_code == 202
+        assert r_sync.json()["status"] == "started"
+
+        r_bf = client.post("/api/admin/ao/backfill-awards?limit=150&keyword=progiciel")
+        assert r_bf.status_code == 202
+        assert r_bf.json()["status"] == "started"
+
+        assert captured_calls[0][0] == "task_run_ao_sync"
+        assert captured_calls[0][1]["max_pages"] == 300
+        assert captured_calls[0][1]["include_active"] is False
+        assert captured_calls[1][0] == "task_backfill_ao_awards"
+        assert captured_calls[1][1]["limit"] == 150
+        assert captured_calls[1][1]["keyword"] == "progiciel"
+    finally:
+        app.dependency_overrides.clear()
