@@ -989,12 +989,23 @@ async def _compute_ao_status():
 
     ao_state = ao_ingestion_manager.get_state()
     if not ao_state.get("is_running"):
-        from src.core.redis_bus import get_live_ingestion_state
+        from src.core.redis_bus import get_ingestion_lock, get_live_ingestion_state
         live_ao = await get_live_ingestion_state("ao")
         if live_ao:
             ao_state = dict(ao_state)
             ao_state["is_running"] = True
             ao_state["current_run"] = live_ao
+        else:
+            lock_ao = await get_ingestion_lock("ao")
+            if lock_ao:
+                ao_state = dict(ao_state)
+                ao_state["is_running"] = True
+                ao_state["current_run"] = {
+                    "phase": "running",
+                    "phase_label": f"Synchronisation AO active ({lock_ao.get('owner', 'worker')})",
+                    "progress_pct": 5,
+                    "current_item": f"Verrou actif depuis {str(lock_ao.get('acquired_at', ''))[:19].replace('T', ' ')}",
+                }
     last_run = ao_state.get("last_run") or {}
     raw_last_sync = last_run.get("finished_at") or last_run.get("started_at")
     last_sync_at = None
@@ -1056,6 +1067,24 @@ async def trigger_ao_sync(
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
+    if meta.get("backend") == "arq":
+        from src.core.redis_bus import publish_live_ingestion_state
+        await publish_live_ingestion_state(
+            "ao",
+            {
+                "phase": "queued",
+                "phase_label": (
+                    f"En file ARQ ({max_pages}p)..."
+                    if include_active
+                    else f"En file ARQ : Awards 2026 ({max_pages}p)..."
+                ),
+                "progress_pct": 2,
+                "current_page": 0,
+                "total_pages": max_pages,
+                "current_item": "Démarrage sur worker-crawl...",
+            },
+            ttl_seconds=60,
+        )
     mode_lbl = f"{max_pages}p × 50/p" + (" (Awards 2026 uniquement)" if not include_active else (", Awards 2026 inclus" if include_awards else ""))
     return {
         "success": True,
@@ -1070,11 +1099,36 @@ async def trigger_ao_sync(
 async def abort_ao_sync(
     user: User = Depends(require_role(["admin"])),
 ):
-    """Requests graceful stop of the active Appels d'Offres (AO) sync."""
+    """Requests graceful stop of the active Appels d'Offres (AO) sync (local or ARQ worker)."""
+    from src.core.redis_bus import (
+        get_ingestion_lock,
+        get_live_ingestion_state,
+        publish_live_ingestion_state,
+        release_ingestion_lock,
+        set_cached_json,
+    )
     from src.ingestion.ao.pipeline import ao_ingestion_manager
-    if not ao_ingestion_manager.is_running:
+
+    global _AO_STATUS_CACHE
+    _AO_STATUS_CACHE = None
+
+    has_local = bool(ao_ingestion_manager.is_running)
+    has_live = bool(await get_live_ingestion_state("ao"))
+    has_lock = bool(await get_ingestion_lock("ao"))
+
+    if not (has_local or has_live or has_lock):
         return {"success": True, "status": "idle", "message": "Aucune synchronisation AO en cours."}
-    ao_ingestion_manager.request_abort()
+
+    if has_local:
+        ao_ingestion_manager.request_abort()
+
+    await set_cached_json("bergag:abort:ao", {"requested": True}, ttl_seconds=300)
+    if not has_local and has_lock and not has_live:
+        # Stale Redis lock with no live worker telemetry: clear lock so user isn't stuck
+        await release_ingestion_lock("ao")
+        await publish_live_ingestion_state("ao", None)
+        return {"success": True, "status": "unlocked", "message": "Verrou AO libéré."}
+
     return {"success": True, "status": "aborting", "message": "Arrêt de la synchronisation AO demandé."}
 
 

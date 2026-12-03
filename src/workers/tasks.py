@@ -125,7 +125,12 @@ async def _mirror_bdc_progress(stop_event: asyncio.Event, batch_manager: Any) ->
 
 
 async def _mirror_ao_progress(stop_event: asyncio.Event, ao_manager: Any) -> None:
+    from src.core.redis_bus import get_cached_json, set_cached_json
     while not stop_event.is_set():
+        abort_req = await get_cached_json("bergag:abort:ao")
+        if abort_req and abort_req.get("requested"):
+            ao_manager.request_abort()
+            await set_cached_json("bergag:abort:ao", None, ttl_seconds=1)
         if getattr(ao_manager, "is_running", False) and getattr(ao_manager, "current_run", None):
             await publish_live_ingestion_state("ao", dict(ao_manager.current_run), ttl_seconds=120)
         await asyncio.sleep(1.5)
