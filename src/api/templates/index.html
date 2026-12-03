@@ -9,6 +9,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Bergag">
     <link rel="manifest" href="/static/manifest.json">
+    <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
     <link rel="stylesheet" href="/static/css/app.css">
     <title>Bergag &bull; Veille Marchés Publics Maroc</title>
     <!-- OG_META_PLACEHOLDER -->
@@ -32,6 +33,9 @@
             }
         }
     </script>
+
+    <!-- Core PWA & Title Preview -->
+    <script src="/static/js/core/pwa.js?v=20261203e"></script>
 
     <!-- Alpine.js CDN -->
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
@@ -593,14 +597,6 @@
                         <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
                         <span>Swipe &amp; Tune</span>
                     </button>
-
-                    <button x-show="hasPermission('tender:pricing_calculator')"
-                            @click="activeModule = 'pricing'"
-                            :class="activeModule === 'pricing' ? 'bg-white/[0.08] text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap">
-                        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>
-                        <span>Chiffrage</span>
-                    </button>
                 </nav>
 
                 <!-- Right Controls: Live Market Pulse (BDC, AO, Urgency, Awards, Freshness) + Admin -->
@@ -661,6 +657,64 @@
                                 <span x-text="'Sync ' + (marketPulse?.last_sync_display || ingestionData?.freshness?.last_sync_formatted)"></span>
                             </span>
                         </template>
+                    </div>
+
+                    <!-- Desktop "••• Plus" PWA Install & >=70% Alerts Menu -->
+                    <div class="hidden md:block relative" x-data="{ plusOpen: false }" @click.outside="plusOpen = false">
+                        <button type="button" @click="plusOpen = !plusOpen"
+                                :class="plusOpen ? 'bg-white/[0.10] text-white border-white/20' : 'bg-white/[0.03] text-slate-300 border-white/[0.08] hover:bg-white/[0.07] hover:text-white'"
+                                class="px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                                title="Installer l'application (PWA) &amp; Alertes ≥ 70%">
+                            <span class="font-bold tracking-widest leading-none">&bull;&bull;&bull;</span>
+                            <span>Plus</span>
+                            <span x-show="$store.pwa && $store.pwa.notifEnabled" x-cloak class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                        </button>
+                        <div x-show="plusOpen" x-cloak
+                             class="absolute right-0 mt-2 w-80 rounded-2xl bg-[#11141b] border border-white/10 shadow-2xl p-3 space-y-2 z-50">
+                            <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Application locale &amp; Alertes</div>
+                            <button type="button" @click="$store.pwa && $store.pwa.promptInstall(); plusOpen = false"
+                                    class="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#0a0c10] hover:bg-white/[0.04] border border-white/[0.07] text-left transition-colors">
+                                <div class="flex items-center gap-2.5 min-w-0">
+                                    <span class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-sm shrink-0">📲</span>
+                                    <div class="min-w-0">
+                                        <div class="text-xs font-bold text-white truncate">Télécharger l'App (PWA)</div>
+                                        <div class="text-[10px] text-slate-400 truncate"
+                                             x-text="$store.pwa?.isInstalled ? 'Installée sur cet appareil' : ($store.pwa?.canNativeInstall ? 'Installation locale directe' : 'Raccourci local navigateur')"></div>
+                                    </div>
+                                </div>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
+                                      :class="$store.pwa?.isInstalled ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'"
+                                      x-text="$store.pwa ? $store.pwa.installStatusLabel() : 'Installer'"></span>
+                            </button>
+
+                            <div class="p-2.5 rounded-xl bg-[#0a0c10] border border-white/[0.07] space-y-2">
+                                <div class="flex items-center justify-between gap-2">
+                                    <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                                            class="flex items-center gap-2.5 min-w-0 text-left flex-1">
+                                        <span class="w-8 h-8 rounded-xl flex items-center justify-center text-sm shrink-0"
+                                              :class="$store.pwa?.notifEnabled ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-white/[0.05] text-slate-300 border border-white/[0.08]'">🔔</span>
+                                        <div class="min-w-0">
+                                            <div class="text-xs font-bold text-white truncate">Alertes BDC &amp; AO &ge; 70%</div>
+                                            <div class="text-[10px] text-slate-400 truncate"
+                                                 x-text="$store.pwa?.notifEnabled ? 'Notifications actives (BDC &amp; AO)' : 'Activer les alertes bureau / mobile'"></div>
+                                        </div>
+                                    </button>
+                                    <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                                            class="px-2.5 py-1 rounded-full text-[10px] font-bold transition-colors shrink-0"
+                                            :class="$store.pwa?.notifEnabled ? 'bg-emerald-500 text-slate-950' : 'bg-white/[0.07] text-slate-300 hover:bg-white/[0.12]'"
+                                            x-text="$store.pwa?.notifEnabled ? 'ON' : 'OFF'"></button>
+                                </div>
+                                <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06] text-[10px]">
+                                    <span class="text-slate-500 truncate"
+                                          x-text="$store.pwa?.lastCheckText ? ('Dernier scan : ' + $store.pwa.lastCheckText + ($store.pwa?.lastMatchCount !== null ? ' · ' + $store.pwa.lastMatchCount + ' offre(s)' : '')) : 'Seuil automatique : ≥ 70%'"></span>
+                                    <button type="button" @click="$store.pwa && $store.pwa.checkHighScoreOffers({ forceTest: true })"
+                                            :disabled="$store.pwa?.checkingAlerts"
+                                            class="text-emerald-400 hover:text-emerald-300 font-semibold shrink-0 disabled:opacity-50">
+                                        <span x-text="$store.pwa?.checkingAlerts ? 'Scan...' : 'Vérifier / Tester'"></span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
                     <button x-show="currentUser.role === 'admin'"
@@ -1862,7 +1916,7 @@
 
                         <!-- Sorting Dropdown -->
                         <div class="flex items-center gap-1.5 shrink-0">
-                            <select x-model="sortBy" @change="sortLocalItems(); fetchFeed()" class="bg-[#0a0c10] border border-white/[0.08] text-slate-200 text-xs rounded-lg px-2.5 py-2 outline-none focus:border-emerald-500/60 whitespace-nowrap">
+                            <select x-model="sortBy" @change="sortLocalItems(); fetchFeed()" class="w-full sm:w-auto max-w-full min-w-0 truncate bg-[#0a0c10] border border-white/[0.08] text-slate-200 text-xs rounded-lg px-2.5 py-2 outline-none focus:border-emerald-500/60">
                                 <option value="score_desc">Tri : Score Profil (Décr.)</option>
                                 <option value="ai_score_desc">Tri : Score IA (Top IA)</option>
                                 <option value="deadline_asc">Tri : Échéance urgente</option>
@@ -1963,7 +2017,7 @@
 
                         <select x-model="studioFilter" @change="fetchFeed()"
                                 :class="studioFilter !== 'all' ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 font-semibold' : 'border-white/[0.08] bg-[#0a0c10] text-slate-300'"
-                                class="px-2.5 py-1.5 rounded-lg border text-xs outline-none transition-colors">
+                                class="w-full sm:w-auto max-w-full min-w-0 truncate px-2.5 py-1.5 rounded-lg border text-xs outline-none transition-colors">
                             <option value="all">🧠 Studio : Tous</option>
                             <option value="studied" x-text="'✅ Étudiés Studio (' + (feedStats.studioStudied || 0) + ')'"></option>
                             <option value="pending">⏳ À étudier (Studio)</option>
@@ -2934,21 +2988,16 @@
 
 
                             <!-- Actions Row -->
-
-                            <div class="flex items-center justify-between gap-2 pt-2">
-
+                            <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
                                 <button @click="openModal(item.portal_id)" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5">
-
                                     <span>🔍</span> Fiche 60s
-
                                 </button>
-
-                                <a :href="'/api/tenders/' + item.portal_id + '/export-bordereau'" download class="px-3 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5">
-
-                                    <span>📥</span> Bordereau Excel
-
+                                <a :href="'/dossier/' + item.portal_id + '/preparer'" class="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold rounded-xl transition-all flex items-center gap-1.5">
+                                    <span>🛠️</span> Préparer
                                 </a>
-
+                                <a :href="'/api/tenders/' + item.portal_id + '/export-bordereau'" download class="px-3 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5">
+                                    <span>📥</span> Bordereau CSV
+                                </a>
                             </div>
 
                         </div>
@@ -8437,10 +8486,11 @@
         </button>
 
         <button type="button" @click="mobileMoreSheetOpen = true"
-                :class="['pricing', 'admin'].includes(activeModule) ? 'text-emerald-400' : 'text-slate-400'"
-                class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale">
-            <span class="px-3 py-1 rounded-full" :class="['pricing', 'admin'].includes(activeModule) ? 'bg-emerald-500/15' : ''">
+                :class="activeModule === 'admin' ? 'text-emerald-400' : 'text-slate-400'"
+                class="relative flex flex-col items-center justify-center py-1 rounded-xl tap-scale">
+            <span class="px-3 py-1 rounded-full relative" :class="activeModule === 'admin' ? 'bg-emerald-500/15' : ''">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></svg>
+                <span x-show="$store.pwa && $store.pwa.notifEnabled" x-cloak class="absolute top-0.5 right-2 w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
             </span>
             <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Plus</span>
         </button>
@@ -8561,18 +8611,58 @@
             </button>
         </div>
 
+        <!-- PWA Install & >=70% Notifications -->
+        <div class="space-y-1.5 pb-1">
+            <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Application &amp; Alertes PWA</div>
+            <button type="button" @click="$store.pwa && $store.pwa.promptInstall(); mobileMoreSheetOpen = false"
+                    class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-gradient-to-r from-emerald-500/10 to-indigo-500/10 border border-emerald-500/25 text-sm font-semibold text-white tap-scale">
+                <span class="flex items-center gap-3 min-w-0">
+                    <span class="text-base shrink-0">📲</span>
+                    <span class="text-left min-w-0">
+                        <span class="block text-sm font-bold text-white truncate">Télécharger l'App (PWA)</span>
+                        <span class="block text-[11px] font-normal text-slate-400 truncate"
+                              x-text="$store.pwa?.isInstalled ? 'Déjà installée sur cet appareil' : ($store.pwa?.canNativeInstall ? 'Installation locale directe en 1 clic' : 'Installer localement sans store')"></span>
+                    </span>
+                </span>
+                <span class="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0"
+                      :class="$store.pwa?.isInstalled ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-emerald-500 text-slate-950'"
+                      x-text="$store.pwa ? $store.pwa.installStatusLabel() : 'Installer'"></span>
+            </button>
+
+            <div class="p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] space-y-2">
+                <div class="flex items-center justify-between gap-3">
+                    <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                            class="flex items-center gap-3 min-w-0 text-left flex-1 tap-scale">
+                        <span class="text-base shrink-0">🔔</span>
+                        <span class="min-w-0">
+                            <span class="block text-sm font-semibold text-white truncate">Notifications BDC &amp; AO &ge; 70%</span>
+                            <span class="block text-[11px] text-slate-400 truncate"
+                                  x-text="$store.pwa?.notifEnabled ? 'Actives pour chaque offre ≥ 70%' : 'Alerte immédiate BDC / AO ≥ 70%'"></span>
+                        </span>
+                    </button>
+                    <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                            class="px-3 py-1 rounded-full text-[11px] font-bold transition-colors shrink-0 tap-scale"
+                            :class="$store.pwa?.notifEnabled ? 'bg-emerald-500 text-slate-950' : 'bg-white/[0.08] text-slate-300'"
+                            x-text="$store.pwa?.notifEnabled ? 'Actif' : 'Activer'"></button>
+                </div>
+                <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06] text-[11px]">
+                    <span class="text-slate-500 truncate"
+                          x-text="$store.pwa?.lastCheckText ? ('Scan ' + $store.pwa.lastCheckText + ($store.pwa?.lastMatchCount !== null ? ' · ' + $store.pwa.lastMatchCount + ' ≥70%' : '')) : 'Inclut BDC et Appels d\'Offres ≥ 70%'"></span>
+                    <button type="button" @click="$store.pwa && $store.pwa.checkHighScoreOffers({ forceTest: true })"
+                            :disabled="$store.pwa?.checkingAlerts"
+                            class="text-emerald-400 hover:text-emerald-300 font-semibold shrink-0 disabled:opacity-50">
+                        <span x-text="$store.pwa?.checkingAlerts ? 'Scan...' : 'Vérifier / Tester'"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
         <div class="space-y-2">
             <a href="/profil"
                class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-sm font-semibold text-white tap-scale">
                 <span class="flex items-center gap-3"><span>👤</span> Mon Profil &amp; Préférences</span>
                 <span class="text-slate-500">&rsaquo;</span>
             </a>
-            <button type="button" x-show="hasPermission('tender:pricing_calculator')"
-                    @click="activeModule = 'pricing'; mobileMoreSheetOpen = false"
-                    class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-sm font-semibold text-white tap-scale">
-                <span class="flex items-center gap-3"><span>💰</span> Chiffrage &amp; Simulateur Art. 91</span>
-                <span class="text-slate-500">&rsaquo;</span>
-            </button>
             <button type="button" x-show="currentUser.role !== 'viewer'"
                     @click="recalculateScores(); mobileMoreSheetOpen = false"
                     :disabled="recalculatingScores"
@@ -8631,6 +8721,12 @@
                     </div>
 
                     <div class="flex items-center gap-1.5 flex-shrink-0">
+                        <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
+                           :href="'/dossier/' + activeTender?.portal_id + '/preparer'"
+                           title="Ouvrir l'Assistant de Préparation (Checklist, Sourcing, CVs, Devis)"
+                           class="px-2.5 py-1.5 sm:py-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg text-xs font-extrabold transition-colors inline-flex items-center gap-1 tap-scale">
+                            <span>🛠️</span> <span class="hidden sm:inline">Préparer</span>
+                        </a>
                         <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
                            :href="(activeTender?.source_type === 'ao' ? '/ao/' : '/avis/') + activeTender?.portal_id"
                            title="Ouvrir la page dédiée légère"
@@ -12168,6 +12264,9 @@
 
 
                 async fetchFeed() {
+                    if (window.BergagPWA && this.selectedProfile) {
+                        window.BergagPWA.setActiveProfile(this.selectedProfile);
+                    }
                     if (this._feedAbortController) {
                         try { this._feedAbortController.abort(); } catch (e) {}
                     }

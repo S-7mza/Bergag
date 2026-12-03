@@ -283,3 +283,14 @@ html.light .bergag-title-popover-meta {
     border-top-color: #e2e8f0;
     color: #475569;
 }
+
+/* Mobile-safe horizontal containment & combobox width guards */
+html, body {
+    max-width: 100%;
+    overflow-x: clip;
+}
+select {
+    max-width: 100%;
+    min-width: 0;
+    text-overflow: ellipsis;
+}

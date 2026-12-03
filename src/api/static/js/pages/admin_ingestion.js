@@ -38,6 +38,8 @@ function adminIngestionPage() {
         recentProfileId: 'special_ai_hybrid',
         recentProfileData: null,
         loadingRecentProfile: false,
+        recentProfileProgress: 0,
+        recentProfileProgressMsg: '',
         availableProfiles: [],
 
         // Daily BDC & AO ingestion volume (Dashboard)
@@ -370,13 +372,40 @@ function adminIngestionPage() {
 
         async fetchRecentIngestedProfile() {
             this.loadingRecentProfile = true;
+            this.recentProfileProgress = 5;
+            this.recentProfileProgressMsg = 'Initialisation de l’analyse BDC & AO...';
             try {
                 const prof = encodeURIComponent(this.recentProfileId || 'special_ai_hybrid');
+                const startRes = await window.BergagAPI.post(
+                    `/api/admin/ingestion/recent-profile/start?days=${this.recentProfileDays}&profile_name=${prof}&source_type=${this.recentProfileSource}`
+                );
+                if (startRes.ok) {
+                    const startData = await startRes.json();
+                    const jobId = startData.job_id;
+                    for (let i = 0; i < 120; i++) {
+                        await new Promise((r) => setTimeout(r, 450));
+                        const jr = await window.BergagAPI.get(`/api/jobs/${jobId}`);
+                        if (!jr.ok) break;
+                        const job = await jr.json();
+                        this.recentProfileProgress = Math.max(this.recentProfileProgress, Number(job.progress || 0));
+                        this.recentProfileProgressMsg = job.message || 'Analyse en cours...';
+                        if (job.status === 'complete' && job.result) {
+                            this.recentProfileData = job.result;
+                            this.recentProfileProgress = 100;
+                            return;
+                        }
+                        if (job.status === 'failed') {
+                            Alpine.store('app').showToast(job.error || 'Erreur analyse Nouveautés.', 'error');
+                            return;
+                        }
+                    }
+                }
                 const res = await window.BergagAPI.get(
                     `/api/admin/ingestion/recent-profile?days=${this.recentProfileDays}&profile_name=${prof}&source_type=${this.recentProfileSource}`
                 );
                 if (res.ok) {
                     this.recentProfileData = await res.json();
+                    this.recentProfileProgress = 100;
                 }
             } catch (e) {
                 console.error('Error fetching recent ingested profile:', e);

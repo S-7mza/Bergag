@@ -1,20 +1,58 @@
 {
-  "name": "Bergag • Veille Marchés Publics",
+  "id": "/",
+  "name": "Bergag • Veille Marchés Publics Maroc",
   "short_name": "Bergag",
-  "description": "Intelligence & Opportunités des Marchés Publics Marocains (BDC & AO)",
-  "start_url": "/",
+  "description": "Intelligence d'affaires et détection d'opportunités sur marchespublics.gov.ma (BDC & AO)",
+  "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "portrait-primary",
   "background_color": "#0a0c10",
   "theme_color": "#0a0c10",
   "lang": "fr",
+  "categories": ["business", "productivity", "finance"],
   "icons": [
     {
-      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='112' fill='%2310b981'/><text x='256' y='348' font-family='Inter,system-ui,sans-serif' font-weight='800' font-size='300' fill='%2309090b' text-anchor='middle'>B</text></svg>",
+      "src": "/static/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Opportunités ≥ 70%",
+      "short_name": "Top ≥70%",
+      "description": "Voir les BDC et AO scorés à 70% et plus",
+      "url": "/?min_score=70",
+      "icons": [{ "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Mes Dossiers",
+      "short_name": "Dossiers",
+      "description": "Accéder au pipeline commercial",
+      "url": "/pipeline",
+      "icons": [{ "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Radar Marché",
+      "short_name": "Radar",
+      "description": "Surveillance acheteurs et concurrents",
+      "url": "/radar",
+      "icons": [{ "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

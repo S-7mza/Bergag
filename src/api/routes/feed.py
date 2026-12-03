@@ -836,9 +836,14 @@ async def get_tender_feed(
                     published_within=published_within,
                 )
 
+    pw_req = (published_within or "all").strip().lower()
+    fast_scoped_recency = (not has_search) and (pw_req in ("24h", "48h", "7d", "1w"))
+
     if scored_items is None:
         import asyncio
-        lock = _FEED_COMPUTE_LOCKS.setdefault(cache_key, asyncio.Lock()) if use_cache else None
+        # When user requests <24h/<48h/<7d and the 24h pool isn't cached yet, don't block on a full-DB prewarm lock;
+        # instead run a fast SQL-scoped query on recent tenders and warm the full pool in the background.
+        lock = _FEED_COMPUTE_LOCKS.setdefault(cache_key, asyncio.Lock()) if (use_cache and not fast_scoped_recency) else None
         if lock is not None:
             await lock.acquire()
         try:
@@ -866,6 +871,11 @@ async def get_tender_feed(
                 )
                 if source_type != "all":
                     stmt = stmt.where(Tender.source_type == source_type)
+
+                if fast_scoped_recency:
+                    now_utc = datetime.now(timezone.utc)
+                    pw_delta = timedelta(hours=24) if pw_req == "24h" else (timedelta(hours=48) if pw_req == "48h" else timedelta(days=7))
+                    stmt = stmt.where(Tender.published_at >= (now_utc - pw_delta))
 
                 if search and search.strip():
                     search_raw = search.strip()
@@ -1200,9 +1210,22 @@ async def get_tender_feed(
                 if new_ai_computed:
                     ai_matching_agent._persist_ledger()
 
-                if use_cache and not has_search:
+                if use_cache and not has_search and not fast_scoped_recency:
                     _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), list(scored_items))
                     _save_disk_feed_cache(profile_name, source_type, scored_items)
+                    scored_items = _filter_scored_pool(
+                        scored_items,
+                        region=region,
+                        category=category,
+                        urgency=urgency,
+                        status_filter=status_filter,
+                        exclude_closed=exclude_closed,
+                        published_within=published_within,
+                    )
+                elif fast_scoped_recency:
+                    if use_cache:
+                        response.headers["X-Score-Cache"] = f"FAST-{pw_req.upper()}"
+                        schedule_feed_prewarm(profile_name)
                     scored_items = _filter_scored_pool(
                         scored_items,
                         region=region,

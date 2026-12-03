@@ -21,7 +21,7 @@ def test_serve_dashboard_html(client):
     assert "copyFicheLink" in response.text
     assert "Portail TGR" in response.text
     assert "Mes Dossiers" in response.text
-    assert "Chiffrage & Devis" in response.text
+    assert "Chiffrage &amp; Simulateur Art. 91" not in response.text
     assert "Radar & Concurrence" in response.text
     assert "pipelineItems" in response.text
 

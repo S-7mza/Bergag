@@ -297,3 +297,64 @@ def test_bdc_ai_prompt_and_devis_brief(tmp_path, monkeypatch):
         assert "48 000" in get_res.json()["summary"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_bdc_prompt_surfaces_scanned_pdf_competitor_winner_name_and_full_specs():
+    long_specs = (
+        "Le nom de domaine du site : enaagadir.ac.ma - CPU: 6 vcores (2.2 Ghz minimum, cache 16M) - "
+        "RAM: 16 GB - Stockage: 100 GB SSD - Bande passante: minimum 400 Mbps - "
+        "Traffic mensuel: illimité - Sauvegardes quotidiennes automatiques + SSL Wildcard."
+    )
+    tender = SimpleNamespace(
+        portal_id=419715,
+        reference="64/2026/ENAAGADIR",
+        title="Achat et mise à jour des logiciels de gestion du site web de l'ENAA",
+        main_category="Fournitures",
+        prestation_type="Logiciels",
+        execution_location="AGADIR IDA OU TANANE",
+        deadline_at=datetime(2026, 12, 5, 11, 0, tzinfo=timezone.utc),
+        line_items=[
+            SimpleNamespace(
+                item_order=1,
+                designation="Achat et mise à jour des logiciels",
+                technical_specs=long_specs,
+                unit="Forfait",
+                quantity=Decimal("1"),
+                tva_rate=Decimal("20"),
+                warranty_required="1 an",
+                extracted_brand=None,
+            )
+        ],
+    )
+    similarity_data = {
+        "price_estimation": {
+            "sample_size": 10,
+            "confidence": "Moyenne",
+            "p25_mad": 10000.0,
+            "median_mad": 36000.0,
+            "weighted_avg_mad": 50000.0,
+            "p75_mad": 65000.0,
+        },
+        "top_competitors": [
+            {"winner_name": "OMNIDATA MAROC", "wins_count": 5, "avg_amount_mad": 69465.0},
+        ],
+        "similar_awards": [],
+    }
+    dce_bundle = {
+        "has_zip": True,
+        "files_included": [],
+        "files_skipped": ["AVIS ACHAT 64-2026 ENAA.pdf (aucun texte extractible / scan)"],
+        "sections": [],
+    }
+    prompt = ab.build_bdc_ai_prompt(
+        tender=tender,
+        buyer_name="ENAA AGADIR",
+        radar_awards=[],
+        similarity_data=similarity_data,
+        dce_bundle=dce_bundle,
+    )
+    assert "OMNIDATA MAROC (5 gain(s)" in prompt
+    assert "None (5 gain(s)" not in prompt
+    assert "Traffic mensuel: illimité - Sauvegardes quotidiennes automatiques + SSL Wildcard." in prompt
+    assert "AVIS ACHAT 64-2026 ENAA.pdf" in prompt
+    assert "(Aucune pièce jointe .zip extraite" not in prompt

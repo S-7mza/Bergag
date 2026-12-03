@@ -95,6 +95,60 @@
                 </div>
             </div>
 
+            <div class="pt-3 border-t border-slate-800 space-y-3">
+                <div>
+                    <div class="text-xs font-bold text-emerald-300">Pièces Légales Marchés Publics (Pré-remplissage Devis, Déclaration &amp; Acte d'Engagement)</div>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Utilisé automatiquement lors de la génération de vos documents officiels dans l'espace de préparation.</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">N° Registre Commerce (RC)</label>
+                        <input type="text" x-model="profile.rc" placeholder="123456"
+                               class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono outline-none focus:border-emerald-500" />
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Tribunal / Ville RC</label>
+                        <input type="text" x-model="profile.rc_ville" placeholder="Casablanca"
+                               class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white outline-none focus:border-emerald-500" />
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">N° Affiliation CNSS</label>
+                        <input type="text" x-model="profile.cnss" placeholder="8899001"
+                               class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono outline-none focus:border-emerald-500" />
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Taxe Prof. (Patente)</label>
+                        <input type="text" x-model="profile.patente" placeholder="34500112"
+                               class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono outline-none focus:border-emerald-500" />
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Identifiant Fiscal (IF)</label>
+                        <input type="text" x-model="profile.identifiant_fiscal" placeholder="15240099"
+                               class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono outline-none focus:border-emerald-500" />
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Capital Social (DH)</label>
+                        <input type="text" x-model="profile.capital_mad" placeholder="100 000 DH"
+                               class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono outline-none focus:border-emerald-500" />
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Qualité Signataire</label>
+                        <input type="text" x-model="profile.representant_qualite" placeholder="Gérant / Directeur Général"
+                               class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white outline-none focus:border-emerald-500" />
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">CIN du Signataire</label>
+                        <input type="text" x-model="profile.representant_cin" placeholder="BE123456"
+                               class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono outline-none focus:border-emerald-500" />
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">RIB Bancaire (24 chiffres)</label>
+                        <input type="text" x-model="profile.rib" placeholder="007 780 000..."
+                               class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono outline-none focus:border-emerald-500" />
+                    </div>
+                </div>
+            </div>
+
             <div class="pt-3 border-t border-slate-800">
                 <label class="block text-[10px] font-semibold uppercase text-cyan-400 mb-1">Dossier surveillé automatiquement (Téléchargements / Inbox DCE)</label>
                 <input type="text" x-model="profile.dce_inbox_dir" placeholder="C:\Users\VotreNom\Downloads"

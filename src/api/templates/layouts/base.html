@@ -9,6 +9,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Bergag">
     <link rel="manifest" href="/static/manifest.json">
+    <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
     <title>{% block title %}Bergag &bull; Veille Marchés Publics Maroc{% endblock %}</title>
     {% block og_meta %}{% endblock %}
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -50,13 +51,14 @@
     <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
     <script src="/static/js/core/api.js?v=20261202c"></script>
     <script src="/static/js/core/store.js?v=20261202c"></script>
+    <script src="/static/js/core/pwa.js?v=20261203e"></script>
     <script src="/static/js/core/title_preview.js?v=20261202d" defer></script>
     {% block head_scripts %}{% endblock %}
 
     <!-- Alpine.js CDN -->
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
 
-    <link rel="stylesheet" href="/static/css/app.css?v=20261202b">
+    <link rel="stylesheet" href="/static/css/app.css?v=20261203d">
     {% block head_extra %}{% endblock %}
 </head>
 <body class="min-h-full font-sans antialiased bg-[#0a0c10] text-slate-200" x-data>

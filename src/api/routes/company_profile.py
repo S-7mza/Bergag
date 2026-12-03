@@ -28,6 +28,15 @@ class CompanyProfilePayload(BaseModel):
     tel: str = Field(default="", max_length=40)
     fax: str = Field(default="", max_length=40)
     dce_inbox_dir: str = Field(default="", max_length=400)
+    rc: str = Field(default="", max_length=64)
+    rc_ville: str = Field(default="", max_length=120)
+    cnss: str = Field(default="", max_length=64)
+    patente: str = Field(default="", max_length=64)
+    identifiant_fiscal: str = Field(default="", max_length=64)
+    representant_qualite: str = Field(default="Gérant", max_length=120)
+    representant_cin: str = Field(default="", max_length=40)
+    capital_mad: str = Field(default="", max_length=64)
+    rib: str = Field(default="", max_length=80)
 
 
 def load_company_profile() -> Dict[str, Any]:

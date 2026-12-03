@@ -81,8 +81,13 @@ def test_competitor_radar_nature_filter_builds_query():
 def test_all_static_assets_served():
     assets = [
         "/static/css/app.css",
+        "/static/manifest.json",
         "/static/js/core/api.js",
         "/static/js/core/store.js",
+        "/static/js/core/pwa.js",
+        "/static/icons/icon-192.png",
+        "/static/icons/icon-512.png",
+        "/static/icons/icon-180.png",
         "/static/js/pages/profile.js",
         "/static/js/pages/avis_detail.js",
         "/static/js/pages/ao_detail.js",
@@ -100,7 +105,28 @@ def test_all_static_assets_served():
     for path in assets:
         res = client.get(path)
         assert res.status_code == 200, f"Expected 200 for {path}, got {res.status_code}"
-        assert len(res.text) > 0
+        assert len(res.content) > 0
+
+
+def test_pwa_service_worker_and_plus_controls():
+    sw_res = client.get("/sw.js")
+    assert sw_res.status_code == 200
+    assert "javascript" in sw_res.headers.get("content-type", "")
+    assert sw_res.headers.get("service-worker-allowed") == "/"
+    assert "BERGAG_SHOW_NOTIFICATION" in sw_res.text
+
+    manifest_res = client.get("/static/manifest.json")
+    assert manifest_res.status_code == 200
+    manifest_data = manifest_res.json()
+    assert manifest_data["display"] == "standalone"
+    assert len(manifest_data["icons"]) >= 3
+
+    for route in ("/", "/radar"):
+        page = client.get(route)
+        assert page.status_code == 200
+        assert "/static/js/core/pwa.js" in page.text
+        assert "Télécharger l'App (PWA)" in page.text
+        assert "Alertes BDC &amp; AO &ge; 70%" in page.text or "Notifications BDC &amp; AO &ge; 70%" in page.text
 
 
 def test_recent_ingested_profile_summarizer():

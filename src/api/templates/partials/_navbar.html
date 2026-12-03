@@ -1,5 +1,5 @@
 <!-- Top App Bar + Native Mobile Shell -->
-<div x-data="{ mobileMoreOpen: false }">
+<div x-data="{ mobileMoreOpen: false, desktopMoreOpen: false }">
 <header class="bg-[#0e1117]/90 backdrop-blur-xl border-b border-white/[0.07] sticky top-0 z-40 pt-safe">
     <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-2.5 flex justify-between items-center gap-3">
         <!-- Brand -->
@@ -93,13 +93,6 @@
                 <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
                 <span>Swipe &amp; Tune</span>
             </a>
-
-            <a x-show="$store.app.hasPermission('tender:pricing_calculator')" x-cloak
-               href="/chiffrage"
-               class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-white/[0.08] text-white' if active_nav == 'pricing' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
-                <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>
-                <span>Chiffrage &amp; Devis</span>
-            </a>
         </nav>
 
         <div class="flex items-center gap-2 flex-shrink-0">
@@ -125,6 +118,64 @@
                         <span x-text="'Sync ' + $store.app.marketPulse.last_sync_display"></span>
                     </span>
                 </template>
+            </div>
+
+            <!-- Desktop "Plus" App & Alerts Menu -->
+            <div class="relative" @click.outside="desktopMoreOpen = false">
+                <button type="button" @click="desktopMoreOpen = !desktopMoreOpen"
+                        :class="desktopMoreOpen ? 'bg-white/[0.10] text-white border-white/20' : 'bg-white/[0.03] text-slate-300 border-white/[0.08] hover:bg-white/[0.07] hover:text-white'"
+                        class="px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                        title="Application locale (PWA) &amp; Alertes ≥ 70%">
+                    <span class="font-bold tracking-widest leading-none">&bull;&bull;&bull;</span>
+                    <span>Plus</span>
+                    <span x-show="$store.pwa && $store.pwa.notifEnabled" x-cloak class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                </button>
+                <div x-show="desktopMoreOpen" x-cloak
+                     class="absolute right-0 mt-2 w-80 rounded-2xl bg-[#11141b] border border-white/10 shadow-2xl p-3 space-y-2 z-50">
+                    <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Application locale &amp; Alertes</div>
+                    <button type="button" @click="$store.pwa && $store.pwa.promptInstall(); desktopMoreOpen = false"
+                            class="w-full flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#0a0c10] hover:bg-white/[0.04] border border-white/[0.07] text-left transition-colors">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <span class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-sm shrink-0">📲</span>
+                            <div class="min-w-0">
+                                <div class="text-xs font-bold text-white truncate">Télécharger l'App (PWA)</div>
+                                <div class="text-[10px] text-slate-400 truncate"
+                                     x-text="$store.pwa?.isInstalled ? 'Installée sur cet appareil' : ($store.pwa?.canNativeInstall ? 'Installation locale directe' : 'Raccourci local navigateur')"></div>
+                            </div>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
+                              :class="$store.pwa?.isInstalled ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'"
+                              x-text="$store.pwa ? $store.pwa.installStatusLabel() : 'Installer'"></span>
+                    </button>
+
+                    <div class="p-2.5 rounded-xl bg-[#0a0c10] border border-white/[0.07] space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                                    class="flex items-center gap-2.5 min-w-0 text-left flex-1">
+                                <span class="w-8 h-8 rounded-xl flex items-center justify-center text-sm shrink-0"
+                                      :class="$store.pwa?.notifEnabled ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-white/[0.05] text-slate-300 border border-white/[0.08]'">🔔</span>
+                                <div class="min-w-0">
+                                    <div class="text-xs font-bold text-white truncate">Alertes BDC &amp; AO &ge; 70%</div>
+                                    <div class="text-[10px] text-slate-400 truncate"
+                                         x-text="$store.pwa?.notifEnabled ? 'Notifications actives (BDC &amp; AO)' : 'Activer les alertes bureau / mobile'"></div>
+                                </div>
+                            </button>
+                            <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                                    class="px-2.5 py-1 rounded-full text-[10px] font-bold transition-colors shrink-0"
+                                    :class="$store.pwa?.notifEnabled ? 'bg-emerald-500 text-slate-950' : 'bg-white/[0.07] text-slate-300 hover:bg-white/[0.12]'"
+                                    x-text="$store.pwa?.notifEnabled ? 'ON' : 'OFF'"></button>
+                        </div>
+                        <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06] text-[10px]">
+                            <span class="text-slate-500 truncate"
+                                  x-text="$store.pwa?.lastCheckText ? ('Dernier scan : ' + $store.pwa.lastCheckText + ($store.pwa?.lastMatchCount !== null ? ' · ' + $store.pwa.lastMatchCount + ' offre(s)' : '')) : 'Seuil automatique : ≥ 70%'"></span>
+                            <button type="button" @click="$store.pwa && $store.pwa.checkHighScoreOffers({ forceTest: true })"
+                                    :disabled="$store.pwa?.checkingAlerts"
+                                    class="text-emerald-400 hover:text-emerald-300 font-semibold shrink-0 disabled:opacity-50">
+                                <span x-text="$store.pwa?.checkingAlerts ? 'Scan...' : 'Vérifier / Tester'"></span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <a x-show="$store.app.currentUser.role === 'admin'" x-cloak
@@ -171,8 +222,8 @@
         </a>
 
         <button type="button" @click="mobileMoreOpen = true"
-                class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale {{ 'text-emerald-400' if active_nav in ['pricing', 'admin'] else 'text-slate-400 hover:text-slate-200' }}">
-            <span class="px-3 py-1 rounded-full {{ 'bg-emerald-500/15' if active_nav in ['pricing', 'admin'] else '' }}">
+                class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale {{ 'text-emerald-400' if active_nav == 'admin' else 'text-slate-400 hover:text-slate-200' }}">
+            <span class="px-3 py-1 rounded-full {{ 'bg-emerald-500/15' if active_nav == 'admin' else '' }}">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></svg>
             </span>
             <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Plus</span>
@@ -231,14 +282,54 @@
             </div>
         </div>
 
+        <!-- PWA App Install & >=70% Notifications -->
+        <div class="space-y-1.5 pb-1">
+            <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Application &amp; Alertes PWA</div>
+            <button type="button" @click="$store.pwa && $store.pwa.promptInstall(); mobileMoreOpen = false"
+                    class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-gradient-to-r from-emerald-500/10 to-indigo-500/10 border border-emerald-500/25 text-sm font-semibold text-white tap-scale">
+                <span class="flex items-center gap-3 min-w-0">
+                    <span class="text-base shrink-0">📲</span>
+                    <span class="text-left min-w-0">
+                        <span class="block text-sm font-bold text-white truncate">Télécharger l'App (PWA)</span>
+                        <span class="block text-[11px] font-normal text-slate-400 truncate"
+                              x-text="$store.pwa?.isInstalled ? 'Déjà installée sur cet appareil' : ($store.pwa?.canNativeInstall ? 'Installation locale directe en 1 clic' : 'Installer localement sans store')"></span>
+                    </span>
+                </span>
+                <span class="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0"
+                      :class="$store.pwa?.isInstalled ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-emerald-500 text-slate-950'"
+                      x-text="$store.pwa ? $store.pwa.installStatusLabel() : 'Installer'"></span>
+            </button>
+
+            <div class="p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] space-y-2">
+                <div class="flex items-center justify-between gap-3">
+                    <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                            class="flex items-center gap-3 min-w-0 text-left flex-1 tap-scale">
+                        <span class="text-base shrink-0">🔔</span>
+                        <span class="min-w-0">
+                            <span class="block text-sm font-semibold text-white truncate">Notifications BDC &amp; AO &ge; 70%</span>
+                            <span class="block text-[11px] text-slate-400 truncate"
+                                  x-text="$store.pwa?.notifEnabled ? 'Actives pour chaque offre ≥ 70%' : 'Alerte immédiate BDC / AO ≥ 70%'"></span>
+                        </span>
+                    </button>
+                    <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                            class="px-3 py-1 rounded-full text-[11px] font-bold transition-colors shrink-0 tap-scale"
+                            :class="$store.pwa?.notifEnabled ? 'bg-emerald-500 text-slate-950' : 'bg-white/[0.08] text-slate-300'"
+                            x-text="$store.pwa?.notifEnabled ? 'Actif' : 'Activer'"></button>
+                </div>
+                <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06] text-[11px]">
+                    <span class="text-slate-500 truncate"
+                          x-text="$store.pwa?.lastCheckText ? ('Scan ' + $store.pwa.lastCheckText + ($store.pwa?.lastMatchCount !== null ? ' · ' + $store.pwa.lastMatchCount + ' ≥70%' : '')) : 'Inclut BDC et Appels d\'Offres ≥ 70%'"></span>
+                    <button type="button" @click="$store.pwa && $store.pwa.checkHighScoreOffers({ forceTest: true })"
+                            :disabled="$store.pwa?.checkingAlerts"
+                            class="text-emerald-400 hover:text-emerald-300 font-semibold shrink-0 disabled:opacity-50">
+                        <span x-text="$store.pwa?.checkingAlerts ? 'Scan...' : 'Vérifier / Tester'"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
         <!-- Tools & Admin Links -->
         <div class="space-y-1.5">
-            <a x-show="$store.app.hasPermission('tender:pricing_calculator')" href="/chiffrage"
-               class="flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-sm font-semibold text-white tap-scale">
-                <span class="flex items-center gap-3"><span>💰</span> Chiffrage &amp; Simulateur Art. 91</span>
-                <span class="text-slate-500">&rsaquo;</span>
-            </a>
-
             <template x-if="$store.app.currentUser.role === 'admin'">
                 <div class="pt-2 space-y-1.5">
                     <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Administration</div>

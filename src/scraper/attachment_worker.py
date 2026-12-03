@@ -27,6 +27,12 @@ try:
 except ImportError:
     HAS_PYTHON_DOCX = False
 
+try:
+    import fitz  # PyMuPDF
+    HAS_FITZ = True
+except ImportError:
+    HAS_FITZ = False
+
 @dataclass
 class ExtractedFile:
     filename: str
@@ -75,6 +81,13 @@ class AttachmentWorker:
                         ef = self._extract_docx(data, member_name)
                     elif lower_name.endswith(".doc"):
                         ef = self._extract_doc(data, member_name)
+                    elif lower_name.endswith((".txt", ".csv", ".json")):
+                        ext = lower_name.rsplit(".", 1)[-1]
+                        ef = ExtractedFile(
+                            filename=member_name,
+                            extension=ext,
+                            text=data.decode("utf-8", errors="ignore").strip(),
+                        )
                     else:
                         logger.debug(f"Skipping unsupported file extension: {member_name}")
                         continue
@@ -97,36 +110,68 @@ class AttachmentWorker:
         )
 
     def _extract_pdf(self, pdf_bytes: bytes, filename: str) -> ExtractedFile:
-        """Dual-pass PDF extraction: native digital text first, scanned OCR fallback"""
+        """Dual-pass PDF extraction: native digital text (pypdf + PyMuPDF) first, scanned OCR fallback."""
         text_pages: List[str] = []
         is_scanned = False
         ocr_applied = False
 
         try:
             reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
-            for i, page in enumerate(reader.pages):
-                page_text = page.extract_text() or ""
-                # If native text is present (> 50 chars per page), use it
-                if len(page_text.strip()) > 50:
-                    text_pages.append(page_text.strip())
-                else:
-                    # Page appears to be a scanned bitmap
-                    if len(page.images) > 0:
-                        is_scanned = True
-                        if HAS_TESSERACT:
-                            # Apply OCR to embedded images
+            for page in reader.pages:
+                page_text = (page.extract_text() or "").strip()
+                if len(page_text) >= 10:
+                    text_pages.append(page_text)
+                elif len(page.images) > 0:
+                    is_scanned = True
+        except Exception as e:
+            logger.warning(f"pypdf failed reading PDF '{filename}': {e}")
+
+        # Fallback to PyMuPDF (fitz) native text extraction when pypdf yields no text
+        if not text_pages and HAS_FITZ:
+            try:
+                with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+                    for page in doc:
+                        page_text = (page.get_text("text") or "").strip()
+                        if len(page_text) >= 10:
+                            text_pages.append(page_text)
+                        elif len(page.get_images()) > 0:
+                            is_scanned = True
+            except Exception as fitz_err:
+                logger.warning(f"PyMuPDF text extraction failed for '{filename}': {fitz_err}")
+
+        # Pass 2: OCR fallback for scanned PDFs when Tesseract is available
+        if not text_pages and HAS_TESSERACT:
+            if HAS_FITZ:
+                try:
+                    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+                        for page in doc[:12]:
+                            pix = page.get_pixmap(dpi=220)
+                            pil_img = Image.open(io.BytesIO(pix.tobytes("png")))
+                            ocr_text = pytesseract.image_to_string(pil_img, lang="fra+ara").strip()
+                            if ocr_text:
+                                text_pages.append(ocr_text)
+                                is_scanned = True
+                                ocr_applied = True
+                except Exception as ocr_err:
+                    logger.warning(f"PyMuPDF+Tesseract OCR failed for '{filename}': {ocr_err}")
+
+            if not text_pages:
+                try:
+                    reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
+                    for page in reader.pages:
+                        if len(page.images) > 0:
+                            is_scanned = True
                             for img in page.images:
                                 try:
                                     pil_img = Image.open(io.BytesIO(img.data))
-                                    ocr_text = pytesseract.image_to_string(pil_img, lang="fra+ara")
-                                    if ocr_text.strip():
-                                        text_pages.append(ocr_text.strip())
+                                    ocr_text = pytesseract.image_to_string(pil_img, lang="fra+ara").strip()
+                                    if ocr_text:
+                                        text_pages.append(ocr_text)
                                         ocr_applied = True
                                 except Exception as ocr_err:
                                     logger.warning(f"OCR failed on image in {filename}: {ocr_err}")
-
-        except Exception as e:
-            logger.error(f"Error reading PDF '{filename}': {e}")
+                except Exception as e:
+                    logger.warning(f"pypdf OCR image fallback failed for '{filename}': {e}")
 
         return ExtractedFile(
             filename=filename,

@@ -1,0 +1,525 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Préparation Dossier #{{ portal_id }} &bull; Bergag{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/pages/dossier_prep.js?v=20261203a"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="dossierPrepPage({{ portal_id }})" class="max-w-6xl mx-auto pb-24 space-y-4">
+    <!-- Loading / Error -->
+    <div x-show="loading" class="bg-slate-900 rounded-2xl border border-slate-800 p-12 text-center text-xs text-slate-400">
+        Préparation de l'espace soumission #{{ portal_id }}...
+    </div>
+    <div x-show="!loading && error" x-cloak class="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-6 text-xs text-rose-300 space-y-3">
+        <p x-text="error"></p>
+        <a href="/pipeline" class="inline-flex items-center gap-1.5 text-slate-200 underline">&larr; Retour à Mes Dossiers</a>
+    </div>
+
+    <template x-if="!loading && tender">
+        <div class="space-y-4">
+            <!-- Top Confidence & Action Command Header -->
+            <div class="bg-[#11141b] rounded-3xl border border-white/[0.08] p-4 sm:p-5 shadow-2xl space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div class="min-w-0 space-y-1">
+                        <div class="flex flex-wrap items-center gap-2 text-xs">
+                            <a :href="(tender.source_type === 'ao' ? '/ao/' : '/avis/') + tender.portal_id"
+                               class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-semibold">&larr; Fiche</a>
+                            <span class="px-2 py-0.5 rounded-md font-mono font-bold text-[11px]"
+                                  :class="tender.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'"
+                                  x-text="(tender.source_type === 'ao' ? 'AO #' : 'BDC #') + tender.portal_id"></span>
+                            <span class="font-mono text-[11px] text-slate-400" x-text="'Réf: ' + (tender.reference || 'N/A')"></span>
+                            <span x-show="tender.deadline_at" class="font-mono text-[11px] text-amber-300"
+                                  x-text="'⏰ Clôture: ' + new Date(tender.deadline_at).toLocaleString('fr-FR')"></span>
+                        </div>
+                        <h1 class="text-sm sm:text-base font-extrabold text-white leading-snug" x-text="tender.title"></h1>
+                        <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+                            <span x-text="tender.buyer_name"></span>
+                            <span>&bull;</span>
+                            <span x-text="tender.execution_location || 'Maroc'"></span>
+                            <span x-show="tender.visite_obligatoire" class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold">
+                                Visite obligatoire <span x-text="tender.visite_date ? '(' + tender.visite_date + ')' : ''"></span>
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                        <button type="button" @click="runAiAnalyze(aiConfigured ? 'auto' : 'prompt')" :disabled="analyzing"
+                                class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5">
+                            <span x-text="analyzing ? '⏳' : '🤖'"></span>
+                            <span x-text="analyzing ? 'Extraction...' : (aiConfigured ? 'Analyser Exigences IA' : 'Extraire via Prompt IA')"></span>
+                        </button>
+                        <button type="button" @click="savePreparation()" :disabled="saving"
+                                class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold">
+                            <span x-text="saving ? '⏳...' : '💾 Enregistrer'"></span>
+                        </button>
+                        <button type="button" @click="downloadDoc('pack_zip', `Dossier_Complet_${portalId}.zip`)" :disabled="!!downloading"
+                                class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5">
+                            <span>📦</span> Pack Complet (.ZIP)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Confidence Progress Meter & Live Blockers -->
+                <div class="bg-slate-950/90 border rounded-2xl p-3.5 space-y-2.5"
+                     :class="readiness.is_ready_to_submit ? 'border-emerald-500/40' : 'border-amber-500/30'">
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div class="flex items-center gap-2">
+                            <span class="text-base" x-text="readiness.is_ready_to_submit ? '✅' : '🧭'"></span>
+                            <span class="font-bold text-white">Indice de Confiance Avant Dépôt</span>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                                  :class="readiness.is_ready_to_submit ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'"
+                                  x-text="readiness.is_ready_to_submit ? '100% PRÊT À DÉPOSER' : (readiness.blocking_count + ' point(s) bloquant(s) restant(s)')"></span>
+                        </div>
+                        <div class="flex items-center gap-3 font-mono text-[11px] tabular-nums">
+                            <span class="text-slate-400">Devis TTC: <strong class="text-emerald-400" x-text="Math.round(readiness.financials?.total_sell_ttc || 0).toLocaleString('fr-FR') + ' DH'"></strong></span>
+                            <span class="text-lg font-black" :class="readiness.confidence_pct >= 90 ? 'text-emerald-400' : (readiness.confidence_pct >= 50 ? 'text-amber-300' : 'text-rose-400')"
+                                  x-text="readiness.confidence_pct + '%'"></span>
+                        </div>
+                    </div>
+
+                    <div class="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+                        <div class="h-full transition-all duration-300 rounded-full"
+                             :class="readiness.confidence_pct >= 90 ? 'bg-emerald-500' : (readiness.confidence_pct >= 50 ? 'bg-amber-400' : 'bg-rose-500')"
+                             :style="'width:' + readiness.confidence_pct + '%'"></div>
+                    </div>
+
+                    <div x-show="(readiness.blockers || []).length > 0" class="flex flex-wrap gap-1.5 pt-0.5">
+                        <template x-for="(blk, bi) in (readiness.blockers || []).slice(0, 5)" :key="bi">
+                            <span class="px-2 py-0.5 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[10px] text-amber-200" x-text="'⚠️ ' + blk"></span>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- 5 Studio Tabs -->
+                <div class="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+                    <button type="button" @click="activeTab = 'checklist'"
+                            :class="activeTab === 'checklist' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
+                            class="px-3 py-1.5 rounded-xl whitespace-nowrap flex items-center gap-1.5">
+                        <span>✅ Checklist</span>
+                        <span class="text-[10px] font-mono opacity-80" x-text="(readiness.checklist_done || 0) + '/' + (readiness.checklist_total || 0)"></span>
+                    </button>
+                    <button type="button" @click="activeTab = 'sourcing'"
+                            :class="activeTab === 'sourcing' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
+                            class="px-3 py-1.5 rounded-xl whitespace-nowrap flex items-center gap-1.5">
+                        <span>🛒 Produits &amp; Sourcing</span>
+                        <span class="text-[10px] font-mono opacity-80" x-text="(readiness.financials?.sourcing_ready_count || 0) + '/' + (readiness.financials?.sourcing_total_count || 0)"></span>
+                    </button>
+                    <button type="button" @click="activeTab = 'cvs'"
+                            :class="activeTab === 'cvs' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
+                            class="px-3 py-1.5 rounded-xl whitespace-nowrap flex items-center gap-1.5">
+                        <span>👤 Profils &amp; CVs LinkedIn</span>
+                        <span class="text-[10px] font-mono opacity-80" x-text="(readiness.cv_done || 0) + '/' + (readiness.cv_total || 0)"></span>
+                    </button>
+                    <button type="button" @click="activeTab = 'equipment'"
+                            :class="activeTab === 'equipment' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
+                            class="px-3 py-1.5 rounded-xl whitespace-nowrap flex items-center gap-1.5">
+                        <span>🛠️ Matériel</span>
+                        <span class="text-[10px] font-mono opacity-80" x-text="(readiness.eq_done || 0) + '/' + (readiness.eq_total || 0)"></span>
+                    </button>
+                    <button type="button" @click="activeTab = 'docs'"
+                            :class="activeTab === 'docs' ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-slate-950 text-cyan-300 hover:text-white border border-cyan-500/30'"
+                            class="px-3 py-1.5 rounded-xl whitespace-nowrap flex items-center gap-1.5">
+                        <span>📄 Générer Documents (Devis, Honneur, AE)</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- TAB 1: CHECKLIST -->
+            <div x-show="activeTab === 'checklist'" class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-4 sm:p-5 space-y-4 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap gap-1.5">
+                        <template x-for="f in [{id:'all',lbl:'Tous'},{id:'blockers',lbl:'Bloquants ouverts'},{id:'admin',lbl:'Admin'},{id:'technique',lbl:'Technique'},{id:'financier',lbl:'Financier'},{id:'terrain',lbl:'Terrain'}]" :key="f.id">
+                            <button type="button" @click="checklistFilter = f.id"
+                                    :class="checklistFilter === f.id ? 'bg-white/15 text-white font-bold' : 'bg-slate-950 text-slate-400 border border-slate-800'"
+                                    class="px-2.5 py-1 rounded-lg text-[11px]" x-text="f.lbl"></button>
+                        </template>
+                    </div>
+                    <button type="button" @click="resetPreparation()" class="text-[11px] text-slate-400 hover:text-amber-300 underline">↺ Réinitialiser modèle</button>
+                </div>
+
+                <div class="space-y-2">
+                    <template x-for="(chk, idx) in filteredChecklist" :key="chk.id">
+                        <div class="bg-slate-950/80 border rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                             :class="chk.status === 'done' ? 'border-emerald-500/30 opacity-80' : (chk.blocking ? 'border-amber-500/30' : 'border-slate-800')">
+                            <div class="flex items-start gap-3 min-w-0 flex-1">
+                                <button type="button" @click="toggleCheckItem(chk)"
+                                        class="mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors"
+                                        :class="chk.status === 'done' ? 'bg-emerald-500 border-emerald-400 text-slate-950 font-black' : 'bg-slate-900 border-slate-600 text-transparent hover:border-emerald-400'">
+                                    ✓
+                                </button>
+                                <div class="min-w-0 space-y-1 flex-1">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-slate-800 text-slate-300" x-text="chk.category"></span>
+                                        <span x-show="chk.blocking" class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-rose-500/15 text-rose-300 border border-rose-500/30">Bloquant</span>
+                                        <span class="font-bold text-slate-100" :class="chk.status === 'done' ? 'line-through text-slate-400' : ''" x-text="chk.title"></span>
+                                    </div>
+                                    <p x-show="chk.description" class="text-[11px] text-slate-400" x-text="chk.description"></p>
+                                    <input type="text" x-model="chk.notes" @blur="savePreparation(true)" placeholder="Note / justificatif (ex: Attestation CNSS valide jusqu'au ...)"
+                                           class="w-full bg-slate-900/70 border border-slate-800 rounded-lg px-2.5 py-1 text-[11px] text-slate-200 outline-none focus:border-emerald-500" />
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0 pl-8 sm:pl-0">
+                                <select x-model="chk.status" @change="savePreparation(true)"
+                                        class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200 outline-none">
+                                    <option value="todo">À faire</option>
+                                    <option value="in_progress">En cours</option>
+                                    <option value="done">Fait ✓</option>
+                                    <option value="na">Non applicable</option>
+                                </select>
+                                <button type="button" @click="removeCheckItem(prep.checklist.indexOf(chk))" class="p-1 text-slate-500 hover:text-rose-400" title="Supprimer">✕</button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Add Custom Step -->
+                <div class="pt-3 border-t border-slate-800 flex flex-col sm:flex-row gap-2">
+                    <input type="text" x-model="newCheckTitle" @keydown.enter.prevent="addCheckItem()" placeholder="+ Ajouter une tâche / exigence spécifique du RC ou CPS..."
+                           class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-emerald-500" />
+                    <select x-model="newCheckCat" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-slate-200 outline-none">
+                        <option value="technique">Technique</option>
+                        <option value="admin">Admin</option>
+                        <option value="financier">Financier</option>
+                        <option value="terrain">Terrain</option>
+                    </select>
+                    <label class="inline-flex items-center gap-1.5 px-2.5 text-slate-300">
+                        <input type="checkbox" x-model="newCheckBlocking" class="accent-rose-500"> Bloquant
+                    </label>
+                    <button type="button" @click="addCheckItem()" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold">Ajouter</button>
+                </div>
+            </div>
+
+            <!-- TAB 2: PRODUCTS & SOURCING BOM -->
+            <div x-show="activeTab === 'sourcing'" class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-4 sm:p-5 space-y-4 text-xs">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-950 p-3.5 rounded-2xl border border-slate-800 font-mono">
+                    <div>
+                        <span class="text-[10px] text-slate-500 uppercase block">Coût Achat HT</span>
+                        <span class="text-sm font-bold text-slate-200" x-text="Math.round(readiness.financials?.total_cost_ht || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                    </div>
+                    <div>
+                        <span class="text-[10px] text-slate-500 uppercase block">Offre Vente HT</span>
+                        <span class="text-sm font-bold text-indigo-300" x-text="Math.round(readiness.financials?.total_sell_ht || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                    </div>
+                    <div>
+                        <span class="text-[10px] text-emerald-400 uppercase font-bold block">Total Devis TTC</span>
+                        <span class="text-sm font-black" :class="readiness.exceeds_art91 ? 'text-rose-400' : 'text-emerald-400'"
+                              x-text="Math.round(readiness.financials?.total_sell_ttc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                    </div>
+                    <div>
+                        <span class="text-[10px] text-slate-500 uppercase block">Marge Brute</span>
+                        <span class="text-sm font-bold text-amber-300" x-text="Math.round(readiness.financials?.margin_mad || 0).toLocaleString('fr-FR') + ' DH (' + (readiness.financials?.margin_pct || 0) + '%)'"></span>
+                    </div>
+                </div>
+
+                <div x-show="readiness.exceeds_art91" class="p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-200 text-[11px] font-semibold">
+                    🚨 Dépassement plafond BDC Article 91 (500 000 DH TTC) : vérifiez vos prix unitaires ou marges avant soumission.
+                </div>
+
+                <div class="space-y-3">
+                    <template x-for="(it, idx) in prep.sourcing_items" :key="it.id">
+                        <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-4 space-y-3">
+                            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                                <div class="space-y-1 min-w-0 flex-1">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[10px]" x-text="'#' + (it.item_order || (idx+1))"></span>
+                                        <span class="font-bold text-white text-xs" x-text="it.designation"></span>
+                                        <span class="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[10px]" x-text="(it.quantity || 1) + ' ' + (it.unit || 'U')"></span>
+                                    </div>
+                                    <p x-show="it.specs" class="text-[11px] text-slate-400" x-text="it.specs"></p>
+                                </div>
+
+                                <!-- Quick Supplier Sourcing Buttons -->
+                                <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                                    <a :href="it.search_links?.google_morocco" target="_blank" rel="noopener noreferrer"
+                                       class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-cyan-300 font-semibold">
+                                        🔍 Grossiste Maroc ↗
+                                    </a>
+                                    <a :href="it.search_links?.google_datasheet" target="_blank" rel="noopener noreferrer"
+                                       class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300">
+                                        📄 Fiche Tech ↗
+                                    </a>
+                                    <button type="button" @click="downloadDoc('rfq_docx', `RFQ_Article_${idx+1}_${portalId}.docx`, it.id)"
+                                            class="px-2.5 py-1 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/45 border border-indigo-500/40 text-[11px] text-indigo-200 font-bold">
+                                        📨 RFQ (.docx)
+                                    </button>
+                                    <button type="button" @click="removeSourcingItem(idx)" class="p-1 text-slate-500 hover:text-rose-400" title="Supprimer">✕</button>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
+                                <div>
+                                    <label class="text-[10px] text-slate-500 block mb-0.5">Statut Sourcing</label>
+                                    <select x-model="it.source_mode" @change="recomputeLocalFinancials()"
+                                            class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] text-white outline-none">
+                                        <option value="to_source">⏳ À sourcer</option>
+                                        <option value="quoted">💬 Devis fournisseur reçu</option>
+                                        <option value="stock">📦 En stock</option>
+                                        <option value="ordered">✅ Prêt / Validé</option>
+                                    </select>
+                                </div>
+                                <div class="sm:col-span-2">
+                                    <label class="text-[10px] text-slate-500 block mb-0.5">Fournisseur / Grossiste identifié</label>
+                                    <input type="text" x-model="it.supplier_name" placeholder="Ex: Disway, CBI, Grossiste Derb Ghallef..."
+                                           class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-emerald-500" />
+                                </div>
+                                <div>
+                                    <label class="text-[10px] text-slate-500 block mb-0.5">Achat Unit. HT (DH)</label>
+                                    <input type="number" step="0.01" x-model.number="it.buy_price_ht" @input="recomputeLocalFinancials()"
+                                           class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white outline-none focus:border-emerald-500" />
+                                </div>
+                                <div>
+                                    <label class="text-[10px] text-slate-500 block mb-0.5">Marge %</label>
+                                    <input type="number" step="1" x-model.number="it.margin_pct" @input="recomputeLocalFinancials()"
+                                           class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-amber-300 outline-none focus:border-emerald-500" />
+                                </div>
+                                <div>
+                                    <label class="text-[10px] text-emerald-400 font-bold block mb-0.5">Vente Unit. HT</label>
+                                    <input type="number" step="0.01" x-model.number="it.sell_price_ht" @input="recomputeLocalFinancials()"
+                                           class="w-full bg-slate-900 border border-emerald-500/40 rounded-lg px-2.5 py-1.5 text-[11px] font-mono font-bold text-emerald-300 outline-none" />
+                                </div>
+                            </div>
+
+                            <input type="text" x-model="it.notes" placeholder="Lien offre fournisseur / référence modèle exact / délai livraison fournisseur..."
+                                   class="w-full bg-slate-900/60 border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-300 outline-none focus:border-cyan-500" />
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Add Product -->
+                <div class="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-6 gap-2">
+                    <input type="text" x-model="newItemDes" placeholder="+ Produit / prestation à sourcer" class="sm:col-span-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white outline-none">
+                    <input type="text" x-model="newItemSpecs" placeholder="Spécifications / Modèle" class="sm:col-span-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white outline-none">
+                    <div class="flex gap-1.5">
+                        <input type="number" x-model.number="newItemQty" placeholder="Qté" class="w-16 bg-slate-950 border border-slate-800 rounded-xl px-2 py-2 text-white font-mono outline-none">
+                        <input type="text" x-model="newItemUnit" placeholder="U" class="w-14 bg-slate-950 border border-slate-800 rounded-xl px-2 py-2 text-white outline-none">
+                    </div>
+                    <button type="button" @click="addSourcingItem()" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold">Ajouter</button>
+                </div>
+            </div>
+
+            <!-- TAB 3: PROFILES & FREELANCER CVs (LINKEDIN SOURCING) -->
+            <div x-show="activeTab === 'cvs'" class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-4 sm:p-5 space-y-4 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <p class="text-slate-400 text-[11px]">
+                        Identifiez les profils exigés par le CPS/RC (équipe interne ou <strong class="text-slate-200">freelance / sous-traitant</strong> à sourcer en 1 clic sur LinkedIn).
+                    </p>
+                </div>
+
+                <div x-show="(prep.profiles_needed || []).length === 0" class="bg-slate-950 border border-slate-800 rounded-2xl p-6 text-center text-slate-400">
+                    Aucun profil spécifique détecté automatiquement. Ajoutez un profil ci-dessous ou lancez <strong>Analyser Exigences IA</strong>.
+                </div>
+
+                <div class="space-y-3">
+                    <template x-for="(cv, idx) in prep.profiles_needed" :key="cv.id">
+                        <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-4 space-y-3">
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="font-bold text-white text-sm" x-text="cv.role"></span>
+                                        <span x-show="cv.diploma" class="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px]" x-text="cv.diploma"></span>
+                                        <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[10px]" x-text="(cv.min_years || 0) + '+ ans'"></span>
+                                    </div>
+                                    <p x-show="cv.requirement" class="text-[11px] text-slate-400 mt-0.5" x-text="cv.requirement"></p>
+                                </div>
+                                <div class="flex items-center gap-2 shrink-0">
+                                    <a :href="cv.linkedin_query || linkedinUrl(cv.role, cv.diploma)" target="_blank" rel="noopener noreferrer"
+                                       class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-[11px] inline-flex items-center gap-1.5">
+                                        <span>🔎</span> Chercher sur LinkedIn ↗
+                                    </a>
+                                    <button type="button" @click="removeProfileCv(idx)" class="p-1 text-slate-500 hover:text-rose-400">✕</button>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+                                <div>
+                                    <label class="text-[10px] text-slate-500 block mb-0.5">Origine Profil</label>
+                                    <select x-model="cv.source_mode" @change="savePreparation(true)"
+                                            class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] text-white outline-none">
+                                        <option value="freelance_to_find">🔎 Freelance à sourcer</option>
+                                        <option value="internal">🏢 Équipe interne</option>
+                                        <option value="sourced">✅ Freelance sourcé</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="text-[10px] text-slate-500 block mb-0.5">Nom Intervenant / Freelance</label>
+                                    <input type="text" x-model="cv.candidate_name" placeholder="Nom complet du profil"
+                                           class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-white outline-none">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] text-slate-500 block mb-0.5">Coût / TJM (DH)</label>
+                                    <input type="number" x-model.number="cv.candidate_rate_mad"
+                                           class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white outline-none">
+                                </div>
+                                <label class="flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 cursor-pointer">
+                                    <input type="checkbox" x-model="cv.cv_ready" @change="savePreparation(true)" class="accent-emerald-500">
+                                    <span class="text-[11px] font-semibold" :class="cv.cv_ready ? 'text-emerald-400' : 'text-slate-300'">CV &amp; Diplôme prêts ✓</span>
+                                </label>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Add CV Profile -->
+                <div class="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-5 gap-2">
+                    <input type="text" x-model="newCvRole" placeholder="+ Rôle (ex: Ingénieur Sécurité Réseau)" class="sm:col-span-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white outline-none">
+                    <input type="text" x-model="newCvDiploma" placeholder="Diplôme / Certif (ex: Bac+5 CCNP)" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white outline-none">
+                    <input type="number" x-model.number="newCvYears" placeholder="Ans exp." class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono outline-none">
+                    <button type="button" @click="addProfileCv()" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold">+ Ajouter Profil</button>
+                </div>
+            </div>
+
+            <!-- TAB 4: EQUIPMENT & MACHINES -->
+            <div x-show="activeTab === 'equipment'" class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-4 sm:p-5 space-y-4 text-xs">
+                <div x-show="(prep.equipment_needed || []).length === 0" class="bg-slate-950 border border-slate-800 rounded-2xl p-6 text-center text-slate-400">
+                    Aucun matériel ou engin lourd exigé pour l'instant. Ajoutez-en ci-dessous si le CPS en demande.
+                </div>
+
+                <div class="space-y-3">
+                    <template x-for="(eq, idx) in prep.equipment_needed" :key="eq.id">
+                        <div class="bg-slate-950/90 border border-slate-800 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-5 gap-3 items-center">
+                            <div class="sm:col-span-2">
+                                <div class="font-bold text-white" x-text="eq.name"></div>
+                                <div class="text-[11px] text-slate-400" x-text="eq.specs"></div>
+                            </div>
+                            <select x-model="eq.source_mode" @change="savePreparation(true)"
+                                    class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] text-white outline-none">
+                                <option value="rent_or_buy">🛠️ À louer / acheter</option>
+                                <option value="owned">🏢 Parc propre</option>
+                                <option value="sourced">✅ Réservé / Loueur trouvé</option>
+                            </select>
+                            <input type="text" x-model="eq.supplier_name" placeholder="Loueur / N° série / immat."
+                                   class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-white outline-none">
+                            <div class="flex items-center justify-end gap-2">
+                                <input type="number" x-model.number="eq.unit_cost_ht" placeholder="Coût HT"
+                                       class="w-24 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] font-mono text-white outline-none">
+                                <button type="button" @click="removeEquipment(idx)" class="p-1 text-slate-500 hover:text-rose-400">✕</button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-5 gap-2">
+                    <input type="text" x-model="newEqName" placeholder="+ Matériel / Machine (ex: Valise Fluke)" class="sm:col-span-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white outline-none">
+                    <input type="text" x-model="newEqSpecs" placeholder="Exigence / Calibrage" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white outline-none">
+                    <input type="number" x-model.number="newEqQty" placeholder="Qté" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono outline-none">
+                    <button type="button" @click="addEquipment()" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold">+ Ajouter</button>
+                </div>
+            </div>
+
+            <!-- TAB 5: DOCUMENT GENERATION CENTER -->
+            <div x-show="activeTab === 'docs'" class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-4 sm:p-5 space-y-4 text-xs">
+                <div x-show="(readiness.missing_company_fields || []).length > 0"
+                     class="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <strong>⚠️ Informations légales incomplètes</strong> (<span x-text="readiness.missing_company_fields.join(', ')"></span>).
+                        Complétez-les une fois pour auto-remplir vos documents officiels sans <code>[À COMPLÉTER]</code>.
+                    </div>
+                    <a href="/admin/profil-entreprise" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold">Compléter Profil Entreprise →</a>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div class="bg-slate-950 border border-emerald-500/30 rounded-2xl p-4 flex flex-col justify-between gap-3">
+                        <div>
+                            <div class="text-sm font-bold text-white">📊 Devis / Bordereau Chiffré (.XLSX)</div>
+                            <p class="text-[11px] text-slate-400 mt-1">Tableur Excel avec formules automatiques (achat, marge %, P.U HT, TVA, TTC).</p>
+                        </div>
+                        <button type="button" @click="downloadDoc('devis_xlsx', `Devis_Bordereau_${portalId}.xlsx`)"
+                                class="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold">Télécharger .XLSX</button>
+                    </div>
+
+                    <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between gap-3">
+                        <div>
+                            <div class="text-sm font-bold text-white">📝 Devis Officiel Prêt à Signer (.DOCX)</div>
+                            <p class="text-[11px] text-slate-400 mt-1">Document Word avec en-tête société, montant total TTC en chiffres et en lettres.</p>
+                        </div>
+                        <button type="button" @click="downloadDoc('devis_docx', `Devis_Officiel_${portalId}.docx`)"
+                                class="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold">Télécharger .DOCX</button>
+                    </div>
+
+                    <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between gap-3">
+                        <div>
+                            <div class="text-sm font-bold text-white">🛡️ Déclaration sur l'Honneur (.DOCX)</div>
+                            <p class="text-[11px] text-slate-400 mt-1">Conforme Décret n° 2-22-431, pré-remplie avec RC, ICE, CNSS, Patente &amp; signataire.</p>
+                        </div>
+                        <button type="button" @click="downloadDoc('declaration_docx', `Declaration_Honneur_${portalId}.docx`)"
+                                class="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold">Télécharger .DOCX</button>
+                    </div>
+
+                    <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between gap-3">
+                        <div>
+                            <div class="text-sm font-bold text-white">✍️ Acte d'Engagement (.DOCX)</div>
+                            <p class="text-[11px] text-slate-400 mt-1">Montant TTC concordant avec votre Devis, RIB bancaire et mention légale.</p>
+                        </div>
+                        <button type="button" @click="downloadDoc('acte_docx', `Acte_Engagement_${portalId}.docx`)"
+                                class="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold">Télécharger .DOCX</button>
+                    </div>
+
+                    <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between gap-3">
+                        <div>
+                            <div class="text-sm font-bold text-white">📘 Dossier Technique &amp; CVs (.DOCX)</div>
+                            <p class="text-[11px] text-slate-400 mt-1">Tableau d'alignement des profils/CVs, moyens matériels et conformité des articles.</p>
+                        </div>
+                        <button type="button" @click="downloadDoc('technique_docx', `Dossier_Technique_CVs_${portalId}.docx`)"
+                                class="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold">Télécharger .DOCX</button>
+                    </div>
+
+                    <div class="bg-slate-950 border border-indigo-500/30 rounded-2xl p-4 flex flex-col justify-between gap-3">
+                        <div>
+                            <div class="text-sm font-bold text-white">📨 Demande Prix Fournisseurs (.DOCX)</div>
+                            <p class="text-[11px] text-slate-400 mt-1">RFQ complète listant tous les produits à envoyer immédiatement aux grossistes.</p>
+                        </div>
+                        <button type="button" @click="downloadDoc('rfq_docx', `Demande_Prix_Fournisseur_${portalId}.docx`)"
+                                class="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold">Télécharger RFQ .DOCX</button>
+                    </div>
+                </div>
+
+                <div class="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <button type="button" @click="markBiddedInPipeline()"
+                            class="px-4 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 font-bold">
+                        📌 Synchroniser Montant &amp; Statut vers Mes Dossiers
+                    </button>
+                    <button type="button" @click="downloadDoc('pack_zip', `Dossier_Complet_${portalId}.zip`)"
+                            class="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold">
+                        📦 Tout Télécharger en 1 ZIP (6 Documents + Checklist)
+                    </button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- External AI Prompt & JSON Paste Modal (Works even without server LLM keys) -->
+    <div x-show="showPromptModal" x-cloak @click="showPromptModal = false"
+         class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div @click.stop class="w-full max-w-2xl bg-[#11141b] border border-white/10 rounded-3xl p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto text-xs">
+            <div class="flex items-center justify-between">
+                <h2 class="text-sm font-bold text-white">🤖 Extraction IA Hybride (Checklist, Produits &amp; CVs)</h2>
+                <button type="button" @click="showPromptModal = false" class="text-slate-400 hover:text-white text-lg">&times;</button>
+            </div>
+            <p class="text-slate-400 text-[11px]">
+                1) Copiez ce prompt structuré et envoyez-le à votre IA (ChatGPT / Claude / Gemini). 2) Collez le JSON retourné ci-dessous pour remplir automatiquement la checklist, les produits et les recherches LinkedIn.
+            </p>
+            <div class="space-y-1.5">
+                <div class="flex justify-between items-center">
+                    <span class="font-bold text-indigo-300">Prompt d'extraction prêt à copier</span>
+                    <button type="button" @click="copyExtractionPrompt()" class="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold">📋 Copier Prompt</button>
+                </div>
+                <textarea readonly rows="6" x-model="extractionPrompt" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 font-mono text-[10px] text-slate-300"></textarea>
+            </div>
+            <div class="space-y-1.5">
+                <label class="font-bold text-emerald-300 block">Coller la réponse JSON ici</label>
+                <textarea rows="6" x-model="pastedJson" placeholder='{"checklist": [...], "sourcing_items": [...], "profiles_needed": [...], "equipment_needed": [...]}'
+                          class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 font-mono text-[11px] text-white outline-none focus:border-emerald-500"></textarea>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button type="button" @click="showPromptModal = false" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300">Fermer</button>
+                <button type="button" @click="importPastedJson()" :disabled="importingJson"
+                        class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold">
+                    <span x-text="importingJson ? 'Import...' : '✨ Importer & Remplir l\'Espace'"></span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

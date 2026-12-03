@@ -104,10 +104,16 @@
                         <option value="rejected">❌ Ignoré</option>
                     </select>
 
-                    <a :href="(item.source_type === 'ao' ? '/ao/' : '/avis/') + item.portal_id"
-                       class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition-colors">
-                        Ouvrir Dossier &rarr;
-                    </a>
+                    <div class="flex items-center gap-2">
+                        <a :href="'/dossier/' + item.portal_id + '/preparer'"
+                           class="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold rounded-xl transition-colors inline-flex items-center gap-1">
+                            <span>🛠️</span> Préparer
+                        </a>
+                        <a :href="(item.source_type === 'ao' ? '/ao/' : '/avis/') + item.portal_id"
+                           class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition-colors">
+                            Fiche &rarr;
+                        </a>
+                    </div>
                 </div>
             </div>
         </template>

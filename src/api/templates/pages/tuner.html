@@ -7,12 +7,12 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="tunerPage()" @keydown.window="handleKeydown($event)" class="space-y-6">
+<div x-data="tunerPage()" @keydown.window="handleKeydown($event)" class="space-y-6 min-w-0 max-w-full overflow-x-hidden">
     <!-- Top HUD Telemetry & Controls -->
-    <div class="bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 rounded-2xl border border-indigo-500/30 p-5 shadow-xl">
-        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div>
-                <div class="flex items-center gap-2.5">
+    <div class="bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 rounded-2xl border border-indigo-500/30 p-4 sm:p-5 shadow-xl min-w-0 overflow-hidden">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 min-w-0">
+            <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2.5">
                     <span class="text-2xl">🧠</span>
                     <h1 class="text-lg font-extrabold text-white tracking-tight">Studio d'Entraînement IA (Swipe &amp; Tune)</h1>
                     <span class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-[10px] font-bold uppercase tracking-wider">Active Learning</span>
@@ -22,9 +22,9 @@
                 </p>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2.5">
+            <div class="flex flex-wrap items-center gap-2.5 min-w-0 w-full lg:w-auto">
                 <select x-model="tunerProfileId" @change="loadTunerCards()"
-                        class="bg-slate-950 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-3 py-2 focus:border-indigo-500 outline-none">
+                        class="w-full sm:w-auto max-w-full min-w-0 truncate bg-slate-950 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-3 py-2 focus:border-indigo-500 outline-none">
                     <template x-for="p in availableProfiles.filter(x => x.id !== 'all')" :key="p.id">
                         <option :value="p.id" x-text="(p.icon || '🏷️') + ' ' + p.profile_name"></option>
                     </template>

@@ -1,0 +1,431 @@
+"""API endpoints for Tender Preparation Studio (/dossier/{portal_id}/preparer)."""
+
+import logging
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from src.api.auth import User, get_current_user, require_role
+from src.api.routes.ao_brief import ATTACHMENTS_CACHE_DIR, extract_dce_texts_for_prompt
+from src.api.routes.company_profile import load_company_profile
+from src.config.settings import settings
+from src.database.session import get_db_session
+from src.engine.bid_prep import (
+    build_initial_preparation,
+    build_linkedin_search_url,
+    build_preparation_extraction_prompt,
+    build_supplier_search_links,
+    compute_readiness,
+    extract_preparation_with_ai,
+    load_prep_fallback,
+    merge_extracted_requirements,
+    normalize_financials,
+    parse_json_payload,
+    save_prep_fallback,
+)
+from src.engine.doc_generator import (
+    generate_acte_engagement_docx,
+    generate_complete_bid_pack_zip,
+    generate_declaration_honneur_docx,
+    generate_devis_docx,
+    generate_devis_xlsx,
+    generate_dossier_technique_docx,
+    generate_rfq_fournisseur_docx,
+)
+from src.models.preparation import TenderPreparation
+from src.models.tender import AoDetail, Tender
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/dossier", tags=["Tender Preparation Studio"])
+
+
+class PreparationSavePayload(BaseModel):
+    checklist: List[Dict[str, Any]] = Field(default_factory=list)
+    sourcing_items: List[Dict[str, Any]] = Field(default_factory=list)
+    profiles_needed: List[Dict[str, Any]] = Field(default_factory=list)
+    equipment_needed: List[Dict[str, Any]] = Field(default_factory=list)
+    analysis_meta: Dict[str, Any] = Field(default_factory=dict)
+    notes: str = Field(default="")
+
+
+class PreparationImportJsonPayload(BaseModel):
+    raw_json: str
+
+
+def _extract_cached_dce_text(portal_id: int, source_type: str) -> str:
+    zip_path = ATTACHMENTS_CACHE_DIR / f"{portal_id}.zip"
+    if not zip_path.exists():
+        return ""
+    bundle = extract_dce_texts_for_prompt(zip_path, max_chars=32000, source_type=source_type)
+    sections = bundle.get("sections") or []
+    return "\n\n".join(f"[{s.get('filename')}]\n{s.get('text', '')}" for s in sections)
+
+
+async def _load_tender_and_ao(portal_id: int, session: AsyncSession) -> tuple[Tender, Optional[AoDetail]]:
+    stmt = (
+        select(Tender)
+        .options(
+            selectinload(Tender.buyer),
+            selectinload(Tender.line_items),
+        )
+        .where(Tender.portal_id == portal_id)
+    )
+    res = await session.execute(stmt)
+    tender = res.scalar_one_or_none()
+    if not tender:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+
+    ao_detail: Optional[AoDetail] = getattr(tender, "ao_detail", None)
+    if ao_detail is None and (tender.source_type or "").lower() == "ao":
+        try:
+            ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))
+            ao_detail = ao_res.scalar_one_or_none()
+        except Exception:
+            ao_detail = None
+    return tender, ao_detail
+
+
+async def _persist_preparation(
+    portal_id: int,
+    state: Dict[str, Any],
+    session: AsyncSession,
+    updated_by: str,
+) -> Dict[str, Any]:
+    """Dual-writes preparation state to PostgreSQL + JSON fallback ledger."""
+    # Ensure computed links & financials stay consistent
+    for it in state.get("sourcing_items") or []:
+        if not it.get("search_links"):
+            it["search_links"] = build_supplier_search_links(it.get("designation", ""), it.get("specs", ""))
+    normalize_financials(state.get("sourcing_items") or [])
+
+    for cv in state.get("profiles_needed") or []:
+        if not cv.get("linkedin_query"):
+            cv["linkedin_query"] = build_linkedin_search_url(
+                cv.get("role", ""), cv.get("diploma", ""), "Maroc"
+            )
+
+    save_prep_fallback(portal_id, {**state, "updated_by": updated_by})
+
+    try:
+        res = await session.execute(
+            select(TenderPreparation).where(TenderPreparation.portal_id == portal_id)
+        )
+        rec = res.scalar_one_or_none()
+        if rec is None:
+            rec = TenderPreparation(
+                portal_id=portal_id,
+                source_type=state.get("source_type") or "bdc",
+                checklist=state.get("checklist") or [],
+                sourcing_items=state.get("sourcing_items") or [],
+                profiles_needed=state.get("profiles_needed") or [],
+                equipment_needed=state.get("equipment_needed") or [],
+                analysis_meta=state.get("analysis_meta") or {},
+                notes=state.get("notes") or "",
+                updated_by=updated_by,
+            )
+            session.add(rec)
+        else:
+            rec.source_type = state.get("source_type") or rec.source_type
+            rec.checklist = state.get("checklist") or []
+            rec.sourcing_items = state.get("sourcing_items") or []
+            rec.profiles_needed = state.get("profiles_needed") or []
+            rec.equipment_needed = state.get("equipment_needed") or []
+            rec.analysis_meta = state.get("analysis_meta") or {}
+            rec.notes = state.get("notes") or ""
+            rec.updated_by = updated_by
+        await session.commit()
+    except Exception as exc:
+        logger.warning(f"DB persistence warning for prep #{portal_id} (JSON fallback active): {exc}")
+        try:
+            await session.rollback()
+        except Exception:
+            pass
+
+    return state
+
+
+async def _load_or_init_preparation(
+    tender: Tender,
+    ao_detail: Optional[AoDetail],
+    session: AsyncSession,
+    updated_by: str = "system",
+) -> Dict[str, Any]:
+    pid = tender.portal_id
+    state: Optional[Dict[str, Any]] = None
+
+    try:
+        res = await session.execute(
+            select(TenderPreparation).where(TenderPreparation.portal_id == pid)
+        )
+        rec = res.scalar_one_or_none()
+        if rec is not None:
+            state = {
+                "portal_id": pid,
+                "source_type": rec.source_type,
+                "checklist": list(rec.checklist or []),
+                "sourcing_items": list(rec.sourcing_items or []),
+                "profiles_needed": list(rec.profiles_needed or []),
+                "equipment_needed": list(rec.equipment_needed or []),
+                "analysis_meta": dict(rec.analysis_meta or {}),
+                "notes": rec.notes or "",
+            }
+    except Exception as exc:
+        logger.debug(f"DB read fallback for prep #{pid}: {exc}")
+
+    if state is None:
+        state = load_prep_fallback(pid)
+
+    if state is None:
+        src_type = (getattr(tender, "source_type", "bdc") or "bdc").lower()
+        dce_blob = _extract_cached_dce_text(pid, src_type)
+        state = build_initial_preparation(tender, ao_detail, dce_blob)
+        await _persist_preparation(pid, state, session, updated_by)
+
+    return state
+
+
+def _serialize_tender_summary(tender: Tender, ao: Optional[AoDetail] = None) -> Dict[str, Any]:
+    buyer_name = (
+        getattr(tender.buyer, "official_name", None) or getattr(tender.buyer, "name_raw", None)
+        if tender.buyer else "Organisme Public"
+    )
+    return {
+        "portal_id": tender.portal_id,
+        "source_type": (tender.source_type or "bdc").lower(),
+        "reference": tender.reference,
+        "title": tender.title,
+        "buyer_name": buyer_name,
+        "execution_location": tender.execution_location or "Maroc",
+        "deadline_at": tender.deadline_at.isoformat() if tender.deadline_at else None,
+        "portal_url": tender.portal_url,
+        "has_cached_zip": (ATTACHMENTS_CACHE_DIR / f"{tender.portal_id}.zip").exists(),
+        "estimation_mad": float(ao.estimation_mad) if ao and ao.estimation_mad else None,
+        "caution_provisoire_mad": float(ao.caution_provisoire_mad) if ao and ao.caution_provisoire_mad else None,
+        "visite_obligatoire": bool(ao.visite_obligatoire) if ao else False,
+        "visite_date": ao.visite_date if ao else None,
+        "lots_count": len(ao.lots or []) if ao and ao.lots else 1,
+    }
+
+
+@router.get("/{portal_id}/preparer")
+async def get_tender_preparation(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Loads or auto-initializes the preparation workspace for an Avis (BDC) or AO."""
+    tender, ao = await _load_tender_and_ao(portal_id, session)
+    state = await _load_or_init_preparation(tender, ao, session, updated_by=current_user.email)
+    company = load_company_profile()
+    readiness = compute_readiness(state, company)
+    return {
+        "success": True,
+        "tender": _serialize_tender_summary(tender, ao),
+        "company_profile": company,
+        "preparation": state,
+        "readiness": readiness,
+        "ai_configured": bool(settings.gemini_api_key or settings.openai_api_key),
+    }
+
+
+@router.put("/{portal_id}/preparer")
+async def save_tender_preparation(
+    portal_id: int,
+    payload: PreparationSavePayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Persists updated checklist, sourcing BOM, CV alignment & material readiness."""
+    tender, _ = await _load_tender_and_ao(portal_id, session)
+    state = {
+        "portal_id": portal_id,
+        "source_type": (tender.source_type or "bdc").lower(),
+        "checklist": payload.checklist,
+        "sourcing_items": payload.sourcing_items,
+        "profiles_needed": payload.profiles_needed,
+        "equipment_needed": payload.equipment_needed,
+        "analysis_meta": payload.analysis_meta,
+        "notes": payload.notes,
+    }
+    saved = await _persist_preparation(portal_id, state, session, updated_by=current_user.email)
+    company = load_company_profile()
+    readiness = compute_readiness(saved, company)
+    return {
+        "success": True,
+        "preparation": saved,
+        "readiness": readiness,
+        "message": f"Préparation sauvegardée ({readiness['confidence_pct']}% prête).",
+    }
+
+
+@router.post("/{portal_id}/preparer/analyze")
+async def analyze_tender_preparation(
+    portal_id: int,
+    mode: str = Query("auto", pattern="^(auto|prompt)$"),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Runs in-app AI DCE/CPS extraction (if API key set) or returns structured JSON prompt."""
+    tender, ao = await _load_tender_and_ao(portal_id, session)
+    src_type = (tender.source_type or "bdc").lower()
+    dce_blob = _extract_cached_dce_text(portal_id, src_type)
+
+    if mode == "prompt":
+        prompt = build_preparation_extraction_prompt(tender, ao, dce_blob)
+        return {"success": True, "mode": "prompt", "prompt": prompt, "has_dce_text": bool(dce_blob)}
+
+    extracted, provider = await extract_preparation_with_ai(tender, ao, dce_blob)
+    if extracted is None:
+        prompt = build_preparation_extraction_prompt(tender, ao, dce_blob)
+        return {
+            "success": True,
+            "mode": "prompt_fallback",
+            "provider": provider,
+            "prompt": prompt,
+            "has_dce_text": bool(dce_blob),
+            "message": "Aucune clé API IA configurée sur le serveur — copiez ce prompt vers ChatGPT/Claude/Gemini puis collez le JSON résultat.",
+        }
+
+    current_state = await _load_or_init_preparation(tender, ao, session, updated_by=current_user.email)
+    merged = merge_extracted_requirements(
+        current_state,
+        extracted,
+        location=tender.execution_location or "Maroc",
+        mode=provider,
+    )
+    saved = await _persist_preparation(portal_id, merged, session, updated_by=current_user.email)
+    company = load_company_profile()
+    readiness = compute_readiness(saved, company)
+    return {
+        "success": True,
+        "mode": "ai_applied",
+        "provider": provider,
+        "preparation": saved,
+        "readiness": readiness,
+        "message": f"Exigences, produits & CVs extraits automatiquement via {provider.upper()}.",
+    }
+
+
+@router.post("/{portal_id}/preparer/import-json")
+async def import_preparation_json(
+    portal_id: int,
+    payload: PreparationImportJsonPayload,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Merges pasted structured JSON (from external AI) into the active preparation workspace."""
+    tender, ao = await _load_tender_and_ao(portal_id, session)
+    try:
+        parsed = parse_json_payload(payload.raw_json)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"JSON invalide : {exc}")
+
+    current_state = await _load_or_init_preparation(tender, ao, session, updated_by=current_user.email)
+    merged = merge_extracted_requirements(
+        current_state,
+        parsed,
+        location=tender.execution_location or "Maroc",
+        mode="imported_json",
+    )
+    saved = await _persist_preparation(portal_id, merged, session, updated_by=current_user.email)
+    company = load_company_profile()
+    readiness = compute_readiness(saved, company)
+    return {
+        "success": True,
+        "preparation": saved,
+        "readiness": readiness,
+        "message": "Checklist, produits et CVs importés avec succès.",
+    }
+
+
+@router.post("/{portal_id}/preparer/reset")
+async def reset_tender_preparation(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Rebuilds deterministic Decree 2-22-431 baseline checklist & sourcing BOM."""
+    tender, ao = await _load_tender_and_ao(portal_id, session)
+    src_type = (tender.source_type or "bdc").lower()
+    dce_blob = _extract_cached_dce_text(portal_id, src_type)
+    fresh = build_initial_preparation(tender, ao, dce_blob)
+    saved = await _persist_preparation(portal_id, fresh, session, updated_by=current_user.email)
+    company = load_company_profile()
+    readiness = compute_readiness(saved, company)
+    return {"success": True, "preparation": saved, "readiness": readiness}
+
+
+@router.get("/{portal_id}/preparer/download/{doc_type}")
+async def download_preparation_document(
+    portal_id: int,
+    doc_type: str,
+    item_id: Optional[str] = Query(None),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin", "analyst"])),
+) -> Response:
+    """Generates and downloads ready-to-submit XLSX, DOCX, or ZIP Bid Pack documents."""
+    tender, ao = await _load_tender_and_ao(portal_id, session)
+    state = await _load_or_init_preparation(tender, ao, session, updated_by=current_user.email)
+    company = load_company_profile()
+
+    docx_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    if doc_type == "devis_xlsx":
+        content = generate_devis_xlsx(tender, state, company)
+        return Response(
+            content=content,
+            media_type=xlsx_mime,
+            headers={"Content-Disposition": f'attachment; filename="Devis_Bordereau_{portal_id}.xlsx"'},
+        )
+    if doc_type == "devis_docx":
+        content = generate_devis_docx(tender, state, company)
+        return Response(
+            content=content,
+            media_type=docx_mime,
+            headers={"Content-Disposition": f'attachment; filename="Devis_Officiel_{portal_id}.docx"'},
+        )
+    if doc_type == "declaration_docx":
+        content = generate_declaration_honneur_docx(tender, state, company)
+        return Response(
+            content=content,
+            media_type=docx_mime,
+            headers={"Content-Disposition": f'attachment; filename="Declaration_Honneur_{portal_id}.docx"'},
+        )
+    if doc_type == "acte_docx":
+        content = generate_acte_engagement_docx(tender, state, company)
+        return Response(
+            content=content,
+            media_type=docx_mime,
+            headers={"Content-Disposition": f'attachment; filename="Acte_Engagement_{portal_id}.docx"'},
+        )
+    if doc_type == "technique_docx":
+        content = generate_dossier_technique_docx(tender, state, company)
+        return Response(
+            content=content,
+            media_type=docx_mime,
+            headers={"Content-Disposition": f'attachment; filename="Dossier_Technique_CVs_{portal_id}.docx"'},
+        )
+    if doc_type == "rfq_docx":
+        content = generate_rfq_fournisseur_docx(tender, state, company, item_id=item_id)
+        return Response(
+            content=content,
+            media_type=docx_mime,
+            headers={"Content-Disposition": f'attachment; filename="Demande_Prix_Fournisseur_{portal_id}.docx"'},
+        )
+    if doc_type == "pack_zip":
+        content = generate_complete_bid_pack_zip(tender, state, company)
+        return Response(
+            content=content,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="Dossier_Complet_Soumission_{portal_id}.zip"'},
+        )
+
+    raise HTTPException(status_code=400, detail=f"Type de document inconnu : {doc_type}")

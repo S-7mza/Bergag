@@ -51,6 +51,20 @@ async def ao_detail_page(
     )
 
 
+@router.get("/dossier/{portal_id}/preparer", response_class=HTMLResponse)
+async def dossier_preparation_page(
+    portal_id: int,
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
+    """Dedicated Interactive Bid Preparation Studio (Checklist, Sourcing, CVs, Docs)."""
+    return templates.TemplateResponse(
+        request,
+        "pages/dossier_prep.html",
+        _page_ctx(ssr_user, active_nav="pipeline", portal_id=portal_id),
+    )
+
+
 @router.get("/pipeline", response_class=HTMLResponse)
 async def pipeline_page(
     request: Request,

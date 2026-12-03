@@ -33,6 +33,7 @@ from src.api.routes.company_profile import router as company_profile_router
 from src.api.routes.dce_ingest import router as dce_ingest_router
 from src.api.routes.ao_brief import router as ao_brief_router
 from src.api.routes.jobs import router as jobs_router
+from src.api.routes.preparation import router as preparation_router
 from src.api.routes.subscriptions import router as subscriptions_router
 
 logger = logging.getLogger(__name__)
@@ -164,6 +165,7 @@ app.include_router(company_profile_router)
 app.include_router(dce_ingest_router)
 app.include_router(ao_brief_router)
 app.include_router(jobs_router)
+app.include_router(preparation_router)
 app.include_router(subscriptions_router)
 
 # Mount static files directory if present
@@ -376,6 +378,20 @@ def _inject_og_meta(html_content: str, og_tags: str) -> str:
     if placeholder in html_content:
         return html_content.replace(placeholder, og_tags, 1)
     return html_content.replace("</head>", f"    {og_tags}\n</head>", 1)
+
+
+@app.get("/sw.js", include_in_schema=False)
+async def get_service_worker():
+    """Serves the root-scoped Service Worker for PWA installability and >=70% OS notifications."""
+    sw_path = STATIC_DIR / "sw.js"
+    return Response(
+        content=sw_path.read_text(encoding="utf-8"),
+        media_type="application/javascript",
+        headers={
+            "Service-Worker-Allowed": "/",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+        },
+    )
 
 
 @app.get("/og-image.png", include_in_schema=False)

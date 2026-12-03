@@ -93,3 +93,112 @@ def test_admin_ingestion_5_tabs_and_retry_endpoints():
         assert wd.json()["status"] == "ok"
     finally:
         app.dependency_overrides.pop(get_db_session, None)
+
+
+@pytest.mark.asyncio
+async def test_recent_profile_includes_ao_alongside_bdc_and_reports_progress(monkeypatch):
+    from datetime import datetime, timezone
+    from src.api.routes import batches as batches_mod
+    from src.core import redis_bus
+    import src.database.session as db_sess
+
+    fake_bdc = SimpleNamespace(
+        portal_id=880001,
+        source_type="bdc",
+        reference="10/2026/BDC",
+        title="Développement application web IA",
+        buyer=SimpleNamespace(name_raw="Ministère A"),
+        main_category="Services",
+        execution_location="Rabat",
+        created_at=datetime.now(timezone.utc),
+        deadline_at=datetime.now(timezone.utc),
+        line_items=[SimpleNamespace(designation="Portail web", technical_specs="", quantity=1, unit="F")],
+    )
+    fake_ao = SimpleNamespace(
+        portal_id=880002,
+        source_type="ao",
+        reference="22/2026/AO",
+        title="Plateforme data et intelligence artificielle",
+        buyer=SimpleNamespace(name_raw="Ministère B"),
+        main_category="Services",
+        execution_location="Casablanca",
+        created_at=datetime.now(timezone.utc),
+        deadline_at=datetime.now(timezone.utc),
+        line_items=[SimpleNamespace(designation="Système data IA", technical_specs="", quantity=1, unit="F")],
+    )
+
+    res_bdc = MagicMock()
+    res_bdc.scalars.return_value = MagicMock(all=MagicMock(return_value=[fake_bdc]))
+    res_ao = MagicMock()
+    res_ao.scalars.return_value = MagicMock(all=MagicMock(return_value=[fake_ao]))
+
+    mock_session = AsyncMock()
+    mock_session.execute = AsyncMock(side_effect=[res_bdc, res_ao])
+    mock_cm = MagicMock()
+    mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_cm.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(db_sess, "async_session_factory", lambda: mock_cm)
+
+    job_id = "test_recent_profile_progress"
+    await redis_bus.update_job_state(job_id, status="queued", progress=0, message="init")
+
+    out = await batches_mod._compute_recent_ingested_profile(
+        days=2,
+        profile_name="special_ai_hybrid",
+        source_type="all",
+        job_id=job_id,
+    )
+    assert out["success"] is True
+    assert out["summary"]["bdc_count"] >= 1
+    assert out["summary"]["ao_count"] >= 1
+    assert out["summary"]["total_ingested"] == 2
+    assert {item["source_type"] for item in out["important_items"]} == {"bdc", "ao"}
+
+    state = await redis_bus.get_job_status(job_id)
+    assert state is not None
+    assert state.get("progress") == 100
+    assert state.get("status") == "complete"
+
+
+def test_recent_profile_start_job_endpoint_and_status(monkeypatch):
+    from src.api.routes import batches as batches_mod
+
+    async def fake_compute(days=2, profile_name="special_ai_hybrid", source_type="all", job_id=None):
+        from src.core.redis_bus import update_job_state
+
+        payload = {
+            "success": True,
+            "summary": {"total_ingested": 2, "bdc_count": 1, "ao_count": 1},
+            "important_items": [],
+        }
+        if job_id:
+            await update_job_state(
+                job_id,
+                status="complete",
+                progress=100,
+                message="done",
+                result=payload,
+            )
+        return payload
+
+    monkeypatch.setattr(batches_mod, "_compute_recent_ingested_profile", fake_compute)
+
+    client = TestClient(app)
+    token = create_session_token("admin@bergag.ma", "admin")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    start_res = client.post(
+        "/api/admin/ingestion/recent-profile/start?days=2&profile_name=special_ai_hybrid&source_type=all",
+        headers=headers,
+    )
+    assert start_res.status_code == 202
+    body = start_res.json()
+    assert body["status"] == "queued"
+    job_id = body["job_id"]
+
+    job_res = client.get(f"/api/jobs/{job_id}", headers=headers)
+    assert job_res.status_code == 200
+    job_data = job_res.json()
+    assert "progress" in job_data
+    assert job_data["status"] in {"queued", "running", "complete"}
+

@@ -598,20 +598,17 @@ def _summarize_recent_tenders(
     }
 
 
-@router.get("/recent-profile")
-async def get_recent_ingested_profile(
-    days: int = Query(2, ge=1, le=30, description="Lookback window in days (1=today/24h, 2=48h, 7=7d)"),
-    profile_name: str = Query("special_ai_hybrid", description="Sector profile to score against"),
-    source_type: str = Query("all", pattern="^(all|bdc|ao)$", description="Filter by bdc, ao, or all"),
-    user: User = Depends(require_role(["admin", "analyst"])),
-):
-    """
-    Returns an analytical profile of newly ingested BDC & AO tenders over the last N days,
-    including score distribution, category & AI domain breakdown, and top important items.
-    """
+async def _compute_recent_ingested_profile(
+    days: int = 2,
+    profile_name: str = "special_ai_hybrid",
+    source_type: str = "all",
+    job_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    import asyncio
     from datetime import timedelta, timezone
     from sqlalchemy import desc, or_, select
     from sqlalchemy.orm import selectinload
+    from src.core.redis_bus import update_job_state
     from src.database.session import async_session_factory
     from src.models.tender import Tender
     from src.api.routes.feed import _FEED_SCORED_CACHE, _load_disk_feed_cache
@@ -620,6 +617,8 @@ async def get_recent_ingested_profile(
     from src.profiles.loader import load_profile
 
     since = datetime.now(timezone.utc) - timedelta(days=days)
+    if job_id:
+        await update_job_state(job_id, status="in_progress", progress=5, message="Lecture des consultations récentes (BDC & AO)...")
 
     # Build O(1) lookup from existing 24h scored pools
     cached_by_id: Dict[int, Any] = {}
@@ -637,34 +636,39 @@ async def get_recent_ingested_profile(
                 cached_by_id[int(item.portal_id)] = item
 
     tenders = []
+    seen_pids = set()
     is_fallback = False
     try:
         async with async_session_factory() as session:
-            stmt = (
-                select(Tender)
-                .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
-                .where(or_(Tender.created_at >= since, Tender.published_at >= since))
-                .order_by(desc(Tender.created_at))
-                .limit(200)
-            )
-            if source_type != "all":
-                stmt = stmt.where(Tender.source_type == source_type)
-            res = await session.execute(stmt)
-            tenders = res.scalars().all()
-
-            # Smart fallback: if nothing arrived in the exact window, show the latest 100 ingested items
-            if not tenders:
-                is_fallback = True
-                fb_stmt = (
+            # Query BDC and AO independently when source_type == 'all' so high-volume hourly BDCs never crowd out AOs
+            src_slices = [("bdc", 120), ("ao", 100)] if source_type == "all" else [(source_type, 200)]
+            for src_val, lim in src_slices:
+                stmt = (
                     select(Tender)
                     .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                    .where(
+                        Tender.source_type == src_val,
+                        or_(Tender.created_at >= since, Tender.published_at >= since),
+                    )
                     .order_by(desc(Tender.created_at))
-                    .limit(100)
+                    .limit(lim)
                 )
-                if source_type != "all":
-                    fb_stmt = fb_stmt.where(Tender.source_type == source_type)
-                fb_res = await session.execute(fb_stmt)
-                tenders = fb_res.scalars().all()
+                chunk = (await session.execute(stmt)).scalars().all()
+                if not chunk:
+                    is_fallback = True
+                    fb_stmt = (
+                        select(Tender)
+                        .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                        .where(Tender.source_type == src_val)
+                        .order_by(desc(Tender.created_at))
+                        .limit(min(60, lim))
+                    )
+                    chunk = (await session.execute(fb_stmt)).scalars().all()
+                for t in chunk:
+                    pid = int(getattr(t, "portal_id", 0) or 0)
+                    if pid and pid not in seen_pids:
+                        seen_pids.add(pid)
+                        tenders.append(t)
     except Exception as e:
         logger.warning(f"[RecentProfile] DB query failed: {e}")
         return _summarize_recent_tenders([], days=days, profile_name=profile_name)
@@ -672,8 +676,12 @@ async def get_recent_ingested_profile(
     engine = None
     profile_cfg = None
     rows: List[Dict[str, Any]] = []
+    total_cnt = max(1, len(tenders))
 
-    for t in tenders:
+    if job_id:
+        await update_job_state(job_id, progress=15, message=f"Scoring {len(tenders)} consultations (0/{len(tenders)})...")
+
+    for idx, t in enumerate(tenders, start=1):
         cached = cached_by_id.get(int(t.portal_id))
         ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id, profile_id=profile_name)
 
@@ -739,7 +747,54 @@ async def get_recent_ingested_profile(
             "line_item_count": len(t.line_items) if t.line_items else 0,
         })
 
-    return _summarize_recent_tenders(rows, days=days, profile_name=profile_name, is_fallback=is_fallback)
+        if idx % 12 == 0 or idx == len(tenders):
+            await asyncio.sleep(0)
+            if job_id:
+                pct = 15 + int((idx / total_cnt) * 80)
+                await update_job_state(job_id, progress=pct, message=f"Analyse {idx}/{len(tenders)} avis (BDC & AO)...")
+
+    summary = _summarize_recent_tenders(rows, days=days, profile_name=profile_name, is_fallback=is_fallback)
+    if job_id:
+        await update_job_state(job_id, status="complete", progress=100, message=f"Analyse terminée ({len(rows)} éléments)", result=summary)
+    return summary
+
+
+@router.get("/recent-profile")
+async def get_recent_ingested_profile(
+    days: int = Query(2, ge=1, le=30, description="Lookback window in days (1=today/24h, 2=48h, 7=7d)"),
+    profile_name: str = Query("special_ai_hybrid", description="Sector profile to score against"),
+    source_type: str = Query("all", pattern="^(all|bdc|ao)$", description="Filter by bdc, ao, or all"),
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """Returns analytical profile of newly ingested BDC & AO tenders over the last N days."""
+    return await _compute_recent_ingested_profile(days=days, profile_name=profile_name, source_type=source_type)
+
+
+@router.post("/recent-profile/start", status_code=202)
+async def start_recent_ingested_profile_job(
+    days: int = Query(2, ge=1, le=30),
+    profile_name: str = Query("special_ai_hybrid"),
+    source_type: str = Query("all", pattern="^(all|bdc|ao)$"),
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """Starts async Nouveautés analysis returning a job_id for real-time % progress polling."""
+    import asyncio
+    import uuid
+    from src.core.redis_bus import update_job_state
+
+    job_id = uuid.uuid4().hex
+    await update_job_state(job_id, status="queued", progress=2, message="Démarrage de l'analyse BDC & AO...")
+
+    async def _run():
+        try:
+            await _compute_recent_ingested_profile(
+                days=days, profile_name=profile_name, source_type=source_type, job_id=job_id
+            )
+        except Exception as exc:
+            await update_job_state(job_id, status="failed", progress=100, error=str(exc))
+
+    asyncio.create_task(_run())
+    return {"status": "queued", "job_id": job_id}
 
 
 email_router = APIRouter(prefix="/api/admin/emails", tags=["Admin Email History"])

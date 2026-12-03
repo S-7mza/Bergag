@@ -1,0 +1,416 @@
+/**
+ * Page controller for /dossier/{portal_id}/preparer (Interactive Bid Preparation Studio).
+ */
+function dossierPrepPage(portalId) {
+    return {
+        portalId,
+        loading: true,
+        saving: false,
+        analyzing: false,
+        downloading: '',
+        error: '',
+        activeTab: 'checklist',
+        checklistFilter: 'all',
+
+        tender: null,
+        companyProfile: {},
+        aiConfigured: false,
+        prep: {
+            checklist: [],
+            sourcing_items: [],
+            profiles_needed: [],
+            equipment_needed: [],
+            analysis_meta: {},
+            notes: '',
+        },
+        readiness: {
+            confidence_pct: 0,
+            is_ready_to_submit: false,
+            blocking_count: 0,
+            blockers: [],
+            checklist_done: 0,
+            checklist_total: 0,
+            cv_done: 0,
+            cv_total: 0,
+            eq_done: 0,
+            eq_total: 0,
+            exceeds_art91: false,
+            missing_company_fields: [],
+            financials: {
+                total_cost_ht: 0,
+                total_sell_ht: 0,
+                total_sell_ttc: 0,
+                margin_mad: 0,
+                margin_pct: 0,
+                sourcing_ready_count: 0,
+                sourcing_total_count: 0,
+            },
+        },
+
+        // Modals / helpers
+        showPromptModal: false,
+        extractionPrompt: '',
+        pastedJson: '',
+        importingJson: false,
+
+        newCheckTitle: '',
+        newCheckCat: 'technique',
+        newCheckBlocking: true,
+
+        newItemDes: '',
+        newItemSpecs: '',
+        newItemQty: 1,
+        newItemUnit: 'U',
+
+        newCvRole: '',
+        newCvDiploma: '',
+        newCvYears: 3,
+
+        newEqName: '',
+        newEqSpecs: '',
+        newEqQty: 1,
+
+        async init() {
+            const ok = await Alpine.store('app').initAuth({ requireAuth: true });
+            if (ok) {
+                await this.fetchPreparation();
+            }
+        },
+
+        async fetchPreparation() {
+            this.loading = true;
+            this.error = '';
+            try {
+                const res = await window.BergagAPI.get(`/api/dossier/${this.portalId}/preparer`);
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    this.error = err.detail || `Consultation #${this.portalId} introuvable.`;
+                    return;
+                }
+                const data = await res.json();
+                this.tender = data.tender;
+                this.companyProfile = data.company_profile || {};
+                this.aiConfigured = !!data.ai_configured;
+                this.prep = data.preparation || this.prep;
+                this.readiness = data.readiness || this.readiness;
+            } catch (e) {
+                this.error = 'Erreur réseau lors du chargement de la préparation.';
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        recomputeLocalFinancials() {
+            let costHt = 0;
+            let sellHt = 0;
+            let sellTtc = 0;
+            let readyCount = 0;
+
+            for (const it of (this.prep.sourcing_items || [])) {
+                const qty = Number(it.quantity) || 0;
+                const buy = Number(it.buy_price_ht) || 0;
+                const margin = it.margin_pct !== undefined && it.margin_pct !== null ? Number(it.margin_pct) : 25;
+                const tva = it.tva_rate !== undefined && it.tva_rate !== null ? Number(it.tva_rate) : 20;
+
+                if (buy > 0) {
+                    it.sell_price_ht = Math.round(buy * (1 + margin / 100) * 100) / 100;
+                }
+                const unitSell = Number(it.sell_price_ht) || 0;
+                const lineHt = qty * unitSell;
+                costHt += qty * buy;
+                sellHt += lineHt;
+                sellTtc += lineHt * (1 + tva / 100);
+                if (['stock', 'quoted', 'ordered'].includes(it.source_mode) || unitSell > 0) {
+                    readyCount += 1;
+                }
+            }
+            const marginMad = sellHt - costHt;
+            this.readiness.financials = {
+                total_cost_ht: Math.round(costHt * 100) / 100,
+                total_sell_ht: Math.round(sellHt * 100) / 100,
+                total_sell_ttc: Math.round(sellTtc * 100) / 100,
+                margin_mad: Math.round(marginMad * 100) / 100,
+                margin_pct: costHt > 0 ? Math.round((marginMad / costHt) * 1000) / 10 : 0,
+                sourcing_ready_count: readyCount,
+                sourcing_total_count: (this.prep.sourcing_items || []).length,
+            };
+            this.readiness.exceeds_art91 = (this.tender?.source_type === 'bdc') && (sellTtc > 500000);
+        },
+
+        async savePreparation(silent = false) {
+            this.saving = true;
+            this.recomputeLocalFinancials();
+            try {
+                const res = await window.BergagAPI.put(`/api/dossier/${this.portalId}/preparer`, this.prep);
+                const data = await res.json();
+                if (res.ok) {
+                    this.prep = data.preparation;
+                    this.readiness = data.readiness;
+                    if (!silent) {
+                        Alpine.store('app').showToast(data.message || 'Préparation enregistrée.', 'success');
+                    }
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau sauvegarde.', 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        async toggleCheckItem(item, newStatus = null) {
+            const next = newStatus || (item.status === 'done' ? 'todo' : 'done');
+            item.status = next;
+            await this.savePreparation(true);
+        },
+
+        async addCheckItem() {
+            const title = (this.newCheckTitle || '').trim();
+            if (!title) return;
+            this.prep.checklist.push({
+                id: 'chk_' + Math.random().toString(36).slice(2, 10),
+                category: this.newCheckCat,
+                title,
+                description: '',
+                blocking: !!this.newCheckBlocking,
+                status: 'todo',
+                owner: '',
+                notes: '',
+            });
+            this.newCheckTitle = '';
+            await this.savePreparation(true);
+        },
+
+        async removeCheckItem(idx) {
+            this.prep.checklist.splice(idx, 1);
+            await this.savePreparation(true);
+        },
+
+        get filteredChecklist() {
+            const list = this.prep.checklist || [];
+            if (this.checklistFilter === 'all') return list;
+            if (this.checklistFilter === 'blockers') return list.filter(c => c.blocking && c.status !== 'done' && c.status !== 'na');
+            return list.filter(c => c.category === this.checklistFilter);
+        },
+
+        async addSourcingItem() {
+            const des = (this.newItemDes || '').trim();
+            if (!des) return;
+            const q = encodeURIComponent(`${des} fournisseur grossiste Maroc`);
+            const qt = encodeURIComponent(`${des} ${this.newItemSpecs || ''} fiche technique prix`);
+            this.prep.sourcing_items.push({
+                id: 'src_' + Math.random().toString(36).slice(2, 10),
+                item_order: (this.prep.sourcing_items || []).length + 1,
+                designation: des,
+                specs: (this.newItemSpecs || '').trim(),
+                unit: (this.newItemUnit || 'U').trim(),
+                quantity: Number(this.newItemQty) || 1,
+                tva_rate: 20,
+                source_mode: 'to_source',
+                supplier_name: '',
+                supplier_url: '',
+                buy_price_ht: 0,
+                margin_pct: 25,
+                sell_price_ht: 0,
+                search_links: {
+                    google_morocco: `https://www.google.com/search?q=${q}`,
+                    google_datasheet: `https://www.google.com/search?q=${qt}`,
+                    alibaba: `https://www.alibaba.com/trade/search?SearchText=${encodeURIComponent(des)}`,
+                },
+                notes: '',
+            });
+            this.newItemDes = '';
+            this.newItemSpecs = '';
+            this.newItemQty = 1;
+            await this.savePreparation(true);
+        },
+
+        async removeSourcingItem(idx) {
+            this.prep.sourcing_items.splice(idx, 1);
+            await this.savePreparation(true);
+        },
+
+        linkedinUrl(role, diploma) {
+            const loc = this.tender?.execution_location || 'Maroc';
+            const q = [role || '', diploma || '', loc].filter(Boolean).join(' ');
+            return `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(q)}`;
+        },
+
+        async addProfileCv() {
+            const role = (this.newCvRole || '').trim();
+            if (!role) return;
+            const diploma = (this.newCvDiploma || '').trim();
+            this.prep.profiles_needed.push({
+                id: 'cv_' + Math.random().toString(36).slice(2, 10),
+                role,
+                requirement: 'Ajouté pour alignement dossier technique',
+                min_years: Number(this.newCvYears) || 3,
+                diploma,
+                source_mode: 'freelance_to_find',
+                candidate_name: '',
+                candidate_rate_mad: 0,
+                linkedin_query: this.linkedinUrl(role, diploma),
+                cv_ready: false,
+                notes: '',
+            });
+            this.newCvRole = '';
+            this.newCvDiploma = '';
+            await this.savePreparation(true);
+        },
+
+        async removeProfileCv(idx) {
+            this.prep.profiles_needed.splice(idx, 1);
+            await this.savePreparation(true);
+        },
+
+        async addEquipment() {
+            const name = (this.newEqName || '').trim();
+            if (!name) return;
+            this.prep.equipment_needed.push({
+                id: 'eq_' + Math.random().toString(36).slice(2, 10),
+                name,
+                specs: (this.newEqSpecs || '').trim() || 'Conforme CPS',
+                quantity: Number(this.newEqQty) || 1,
+                source_mode: 'rent_or_buy',
+                supplier_name: '',
+                unit_cost_ht: 0,
+                notes: '',
+            });
+            this.newEqName = '';
+            this.newEqSpecs = '';
+            this.newEqQty = 1;
+            await this.savePreparation(true);
+        },
+
+        async removeEquipment(idx) {
+            this.prep.equipment_needed.splice(idx, 1);
+            await this.savePreparation(true);
+        },
+
+        async runAiAnalyze(mode = 'auto') {
+            this.analyzing = true;
+            try {
+                const res = await window.BergagAPI.post(`/api/dossier/${this.portalId}/preparer/analyze?mode=${mode}`);
+                const data = await res.json();
+                if (!res.ok) {
+                    Alpine.store('app').showToast(data.detail || 'Erreur analyse.', 'error');
+                    return;
+                }
+                if (data.mode === 'ai_applied') {
+                    this.prep = data.preparation;
+                    this.readiness = data.readiness;
+                    Alpine.store('app').showToast(data.message || 'Analyse IA appliquée.', 'success');
+                } else {
+                    this.extractionPrompt = data.prompt || '';
+                    this.showPromptModal = true;
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau analyse.', 'error');
+            } finally {
+                this.analyzing = false;
+            }
+        },
+
+        async copyExtractionPrompt() {
+            if (!this.extractionPrompt) return;
+            try {
+                await navigator.clipboard.writeText(this.extractionPrompt);
+                Alpine.store('app').showToast('Prompt IA copié — collez-le dans ChatGPT/Claude/Gemini.', 'success');
+            } catch (e) {
+                Alpine.store('app').showToast('Copie manuelle requise.', 'warning');
+            }
+        },
+
+        async importPastedJson() {
+            if (!(this.pastedJson || '').trim()) return;
+            this.importingJson = true;
+            try {
+                const res = await window.BergagAPI.post(`/api/dossier/${this.portalId}/preparer/import-json`, {
+                    raw_json: this.pastedJson,
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    this.prep = data.preparation;
+                    this.readiness = data.readiness;
+                    this.pastedJson = '';
+                    this.showPromptModal = false;
+                    Alpine.store('app').showToast(data.message || 'Exigences importées !', 'success');
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'JSON invalide.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur import JSON.', 'error');
+            } finally {
+                this.importingJson = false;
+            }
+        },
+
+        async resetPreparation() {
+            if (!confirm('Réinitialiser la checklist et le sourcing selon les données brutes de la consultation ?')) return;
+            try {
+                const res = await window.BergagAPI.post(`/api/dossier/${this.portalId}/preparer/reset`);
+                const data = await res.json();
+                if (res.ok) {
+                    this.prep = data.preparation;
+                    this.readiness = data.readiness;
+                    Alpine.store('app').showToast('Préparation réinitialisée.', 'info');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réinitialisation.', 'error');
+            }
+        },
+
+        async downloadDoc(docType, defaultName, itemId = null) {
+            this.downloading = docType + (itemId || '');
+            try {
+                await this.savePreparation(true);
+                const qs = itemId ? `?item_id=${encodeURIComponent(itemId)}` : '';
+                const res = await window.BergagAPI.get(`/api/dossier/${this.portalId}/preparer/download/${docType}${qs}`);
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || 'Erreur génération document.', 'error');
+                    return;
+                }
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = defaultName;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+                Alpine.store('app').showToast(`Document téléchargé : ${defaultName}`, 'success');
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau génération document.', 'error');
+            } finally {
+                this.downloading = '';
+            }
+        },
+
+        async markBiddedInPipeline() {
+            try {
+                await this.savePreparation(true);
+                const res = await window.BergagAPI.post('/api/actions', {
+                    profile_id: '00000000-0000-0000-0000-000000000000',
+                    tender_id: this.portalId,
+                    action: 'in_preparation',
+                    bid_amount_mad: Number(this.readiness?.financials?.total_sell_ttc || 0),
+                    user_notes: `Confiance ${this.readiness.confidence_pct}% (${this.readiness.checklist_done}/${this.readiness.checklist_total} checklist)`,
+                    tender_metadata: {
+                        reference: this.tender?.reference || '',
+                        title: this.tender?.title || '',
+                        buyer_name: this.tender?.buyer_name || '',
+                        source_type: this.tender?.source_type || 'bdc',
+                    },
+                });
+                if (res.ok) {
+                    Alpine.store('app').showToast('Montant & statut synchronisés dans Mes Dossiers !', 'success');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur sync Mes Dossiers.', 'error');
+            }
+        },
+    };
+}

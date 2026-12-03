@@ -36,6 +36,11 @@
                     </span>
                 </div>
                 <div class="flex items-center justify-end gap-1.5 w-full sm:w-auto pt-1.5 sm:pt-0 border-t border-slate-800/70 sm:border-t-0 shrink-0">
+                    <a href="/dossier/{{ portal_id }}/preparer"
+                       class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap"
+                       title="Ouvrir l'assistant de préparation, sourcing, CVs &amp; documents AO">
+                        <span>🛠️</span> <span>Préparer</span>
+                    </a>
                     <button type="button" @click="accExperts = true; generateAoPrompt()"
                             class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1 shadow-sm whitespace-nowrap"
                             title="Générer le Prompt IA complet pour cet Appel d'Offres">

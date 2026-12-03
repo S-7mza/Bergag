@@ -304,8 +304,8 @@ def build_bdc_ai_prompt(
         for it in line_items:
             qty_str = f"{float(it.quantity):g}" if getattr(it, "quantity", None) is not None else "1"
             tva_str = f"{float(it.tva_rate):g}%" if getattr(it, "tva_rate", None) is not None else "20%"
-            des = (getattr(it, "designation", None) or "").replace("\n", " ").replace("|", "/")[:160]
-            specs = (getattr(it, "technical_specs", None) or "—").replace("\n", " ").replace("|", "/")[:180]
+            des = (getattr(it, "designation", None) or "").replace("\n", " ").replace("|", "/")[:300]
+            specs = (getattr(it, "technical_specs", None) or "—").replace("\n", " ").replace("|", "/")[:1200]
             unit = (getattr(it, "unit", None) or "U").replace("|", "/")
             warr = (getattr(it, "warranty_required", None) or "—").replace("|", "/")[:60]
             brand = (getattr(it, "extracted_brand", None) or "—").replace("|", "/")[:60]
@@ -330,7 +330,7 @@ def build_bdc_ai_prompt(
     top_comps = (similarity_data or {}).get("top_competitors") or []
     if top_comps:
         comp_strs = [
-            f"{c.get('name')} ({c.get('wins_count', 1)} gain(s), moy. {float(c.get('avg_amount_mad', 0)):,.0f} MAD)"
+            f"{c.get('winner_name') or c.get('name') or 'Concurrent'} ({c.get('wins_count', 1)} gain(s), moy. {float(c.get('avg_amount_mad', 0)):,.0f} MAD)"
             for c in top_comps[:5]
         ]
         corridor_lines.append("- Concurrents récurrents sur ce segment : " + " | ".join(comp_strs))
@@ -356,9 +356,21 @@ def build_bdc_ai_prompt(
         buyer_hist_lines.append("- Aucune attribution antérieure trouvée pour cet acheteur.")
 
     dce_text_block = "\n\n".join(dce_bundle.get("sections") or [])
+    skipped_files = dce_bundle.get("files_skipped") or []
     if not dce_text_block:
-        warn_suffix = f" ({fetch_warning})" if fetch_warning else ""
-        dce_text_block = f"(Aucune pièce jointe .zip extraite{warn_suffix} — chiffrer sur la base du bordereau et des spécifications ci-dessus.)"
+        if dce_bundle.get("has_zip") and skipped_files:
+            listed = "\n".join(f"- {s}" for s in skipped_files)
+            dce_text_block = (
+                "⚠️ Pièce(s) jointe(s) présente(s) dans le dossier .zip mais sans couche texte extractible "
+                "(PDF scanné / image — OCR indisponible sur ce nœud) :\n"
+                f"{listed}\n"
+                "→ Téléchargez ce PDF depuis Bergag et joignez-le directement à votre IA pour lecture visuelle complète."
+            )
+        else:
+            warn_suffix = f" ({fetch_warning})" if fetch_warning else ""
+            dce_text_block = f"(Aucune pièce jointe .zip extraite{warn_suffix} — chiffrer sur la base du bordereau et des spécifications ci-dessus.)"
+    elif skipped_files:
+        dce_text_block += "\n\n[Pièces non extraites / scannées : " + ", ".join(skipped_files) + "]"
 
     profile_block = "- Profil générique Marchés Publics Maroc (aucun filtre sectoriel spécifique)."
     if profile is not None:

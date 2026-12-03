@@ -131,13 +131,13 @@
                 </div>
 
                 <!-- Sector & Scope Row -->
-                <div class="bg-[#0a0c10] rounded-2xl border border-white/[0.06] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div class="text-[11px] text-slate-400 min-w-0">
+                <div class="bg-[#0a0c10] rounded-2xl border border-white/[0.06] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0 overflow-hidden">
+                    <div class="text-[11px] text-slate-400 min-w-0 flex-1">
                         <span class="font-semibold text-slate-300">Secteur par défaut :</span>
-                        <span class="font-mono text-[10px] text-slate-500 block truncate" x-text="'Accès: ' + ((u.allowed_profiles || ['*']).join(', '))"></span>
+                        <span class="font-mono text-[10px] text-slate-500 block break-words" x-text="'Accès: ' + ((u.allowed_profiles || ['*']).join(', '))"></span>
                     </div>
                     <select x-model="u.default_profile" @change="updateUserAccess(u)"
-                            class="bg-[#11141b] border border-white/10 text-slate-200 text-xs rounded-xl px-2.5 py-1.5 focus:border-emerald-500 outline-none max-w-full min-w-0">
+                            class="w-full sm:w-auto max-w-full min-w-0 truncate bg-[#11141b] border border-white/10 text-slate-200 text-xs rounded-xl px-2.5 py-1.5 focus:border-emerald-500 outline-none">
                         <template x-for="prof in availableProfiles.filter(x => x.id !== 'all')" :key="prof.id">
                             <option :value="prof.id" x-text="(prof.icon || '🏷️') + ' ' + prof.id"></option>
                         </template>
@@ -294,7 +294,7 @@
                         <div>
                             <label class="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Profil affiché par défaut à la connexion</label>
                             <select x-model="newUserForm.default_profile"
-                                    class="w-full px-3 py-2.5 bg-[#11141b] border border-white/10 rounded-xl text-white outline-none focus:border-indigo-500">
+                                    class="w-full max-w-full min-w-0 truncate px-3 py-2.5 bg-[#11141b] border border-white/10 rounded-xl text-white outline-none focus:border-indigo-500">
                                 <template x-for="prof in availableProfiles.filter(x => x.id !== 'all')" :key="prof.id">
                                     <option :value="prof.id" x-text="(prof.icon || '🏷️') + ' ' + prof.profile_name + ' (' + prof.id + ')'"></option>
                                 </template>
