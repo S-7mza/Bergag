@@ -52,7 +52,10 @@ router = APIRouter(prefix="/api", tags=["Procurement Feed"])
 from src.api.routes.profiles import ALL_SECTORS_PROFILE  # noqa: F401
 from src.api.routes.attachments import (  # noqa: F401
     _archive_pdfs_already_cached,
+    _build_attachment_files_payload,
+    _normalize_ao_dce_url,
     await_background_attachment_extraction,
+    download_tender_attachment,
     schedule_background_attachment_extraction,
 )
 
@@ -238,7 +241,7 @@ def _all_prewarm_targets(profile_name: Optional[str] = None) -> List[Tuple[str, 
     if profile_name:
         return [(profile_name, "bdc"), (profile_name, "ao")]
     try:
-        profiles = [p["id"] for p in ProfileManager().list_profiles() if p.get("id")]
+        profiles = [p.profile_id for p in load_all_profiles() if getattr(p, "profile_id", None)]
     except Exception:
         profiles = ["special_ai_hybrid", "it_hardware"]
     if "all" not in profiles:

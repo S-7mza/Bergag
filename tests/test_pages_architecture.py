@@ -498,3 +498,62 @@ def test_high_score_alerts_calls_real_get_tender_feed_without_query_descriptor_e
         assert isinstance(body["items"], list)
     finally:
         app.dependency_overrides.clear()
+
+
+def test_ao_tender_detail_endpoint_normalizes_dce_url_without_name_error():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from src.database.session import get_db_session
+
+    now = datetime.now(timezone.utc)
+    fake_tender = SimpleNamespace(
+        portal_id=10001058786,
+        source_type="ao",
+        reference="AO-99/2026",
+        title="Audit sécurité SI",
+        buyer=SimpleNamespace(official_name="Ministère Test"),
+        execution_location="Rabat",
+        main_category="Services",
+        prestation_type="Prestations",
+        published_at=now - timedelta(days=2),
+        deadline_at=now + timedelta(days=10),
+        status="active",
+        attachment_url="index.php?page=entreprise.EntrepriseDemandeTelechargementDce&refConsultation=58786&orgAcronyme=m8s",
+        attachment_available=False,
+        line_items=[],
+    )
+    fake_ao = SimpleNamespace(
+        tender_id=10001058786,
+        ref_consultation=58786,
+        org_acronyme="m8s",
+        procedure_type="AOO",
+        attribution_mode="Moins-disant",
+        estimation_mad=500000.0,
+        caution_provisoire_mad=10000.0,
+        lots=[],
+        visite_obligatoire=False,
+        visite_date=None,
+        references_requises=[],
+        dce_url="index.php?page=entreprise.EntrepriseDemandeTelechargementDce&refConsultation=58786&orgAcronyme=m8s",
+        portal_detail_url="https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDetailsConsultation&refConsultation=58786&orgAcronyme=m8s",
+        updated_at=now,
+    )
+
+    res_tender = MagicMock()
+    res_tender.scalar_one_or_none.return_value = fake_tender
+    res_ao = MagicMock()
+    res_ao.scalar_one_or_none.return_value = fake_ao
+
+    mock_session = AsyncMock()
+    mock_session.execute.side_effect = [res_tender, res_ao]
+
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+    try:
+        res = client.get("/api/tenders/10001058786?profile_name=special_ai_hybrid")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["portal_id"] == 10001058786
+        assert body["ao_detail"]["dce_url"].startswith("https://www.marchespublics.gov.ma/")
+    finally:
+        app.dependency_overrides.clear()

@@ -1,8 +1,11 @@
 import logging
-from typing import Any, Dict
+import re
+from datetime import datetime
+from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, HTTPException
 
 from src.api.auth import User, get_current_user, require_role, user_can_access_profile
+from src.engine.scoring_cascade import ScoringCascadeEngine
 from src.profiles.loader import DEFAULT_SECTOR_ICONS, delete_profile, load_all_profiles, load_profile, save_profile
 from src.profiles.schema import CatalogItem, CompanyProfileSchema, MacroFilters, NegativeConstraints, ScoringWeights
 
@@ -118,6 +121,7 @@ async def update_profile_configuration(
 
         saved = save_profile(payload, profile_id)
         # Invalidate evaluation caches & 24h scored feed cache for this profile
+        from src.api.routes.feed import invalidate_feed_cache
         _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
         if isinstance(_STAGE23_CACHE, dict):
             _STAGE23_CACHE.clear()
