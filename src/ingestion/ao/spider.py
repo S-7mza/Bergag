@@ -84,8 +84,21 @@ def _clean_award_winner_text(raw: str) -> str:
         return ""
     if re.fullmatch(r"[\d\s.,/:-]+", s) or re.fullmatch(r"[àa\s\d/:-]+", s, re.IGNORECASE):
         return ""
-    if any(bad in s.lower() for bad in ("travaux de la commission", "ouverture des plis", "d'achèvement", "achevement des travaux")):
+    if any(bad in s.lower() for bad in (
+        "travaux de la commission", "ouverture des plis", "d'achèvement",
+        "achevement des travaux", "travaux de retenu", "offre retenue",
+        "montant de l'offre", "date d'ouverture",
+    )):
         return ""
+    # If OCR concatenated title words before a legal suffix (e.g. "PLACE D'UN PROGICIEL ... AGIRH SARL"),
+    # keep the concise trailing company phrase around the legal suffix.
+    m_suffix = re.search(
+        r"(?:.*\b(?:ET|DU|DE|DES|D['’]UN|D['’]UNE|AU|PAIE|SIRH|ERP|PROGICIEL|PLACE|MISE|GESTION|LOGICIELS?|LICENCES?)\b\s+)?"
+        r"((?:[A-Z0-9&.'’\-]{2,}\s+){0,2}[A-Z0-9&.'’\-]{2,}\s+(?:SARL(?:\s+AU)?|SUARL|EURL|SNC|S\.?A\.?))\s*$",
+        s,
+    )
+    if m_suffix and len(s) > len(m_suffix.group(1)) + 8:
+        s = m_suffix.group(1).strip()
     return s[:180]
 
 
