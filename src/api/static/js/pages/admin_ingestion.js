@@ -344,7 +344,17 @@ function adminIngestionPage() {
                 const data = await res.json();
                 if (res.ok) {
                     Alpine.store('app').showToast(data.message || 'Sync AO lancée.', 'success');
+                    if (!this.aoStatus) this.aoStatus = {};
+                    this.aoStatus.is_running = true;
+                    if (!this.aoStatus.current_run) {
+                        this.aoStatus.current_run = {
+                            phase_label: includeActive ? 'Démarrage Sync AO...' : 'Démarrage Collecte Awards 2026...',
+                            progress_pct: 2,
+                            current_item: 'Connexion au portail Atexo PRADO...',
+                        };
+                    }
                     await this.fetchAoStatus();
+                    setTimeout(() => this.fetchAoStatus(), 1500);
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur sync AO.', 'error');
                 }

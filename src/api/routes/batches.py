@@ -282,6 +282,9 @@ async def drain_retry_queue_endpoint(
         from src.workers.tasks import task_drain_retry_queue
         return await task_drain_retry_queue({"job_id": job_id}, source_type=source_type, limit=limit, user_name=user.full_name)
 
+    global _AO_STATUS_CACHE
+    _AO_STATUS_CACHE = None
+
     meta = await enqueue_job(
         "task_drain_retry_queue",
         source_type=source_type,
@@ -328,6 +331,9 @@ async def sync_all_active_tenders_endpoint(
     async def _local(job_id: str):
         from src.workers.tasks import task_run_bdc_active_sync
         return await task_run_bdc_active_sync({"job_id": job_id}, user_name=user.full_name, target_portal_ids=p_ids)
+
+    global _AO_STATUS_CACHE
+    _AO_STATUS_CACHE = None
 
     meta = await enqueue_job(
         "task_run_bdc_active_sync",
@@ -410,6 +416,9 @@ async def trigger_custom_batch(
         from src.workers.tasks import task_run_ingestion_batch
         return await task_run_ingestion_batch({"job_id": job_id}, pages=req.pages, trigger_type="manual", user_name=user.full_name)
 
+    global _AO_STATUS_CACHE
+    _AO_STATUS_CACHE = None
+
     meta = await enqueue_job(
         "task_run_ingestion_batch",
         pages=req.pages,
@@ -455,6 +464,9 @@ async def trigger_historical_batch_endpoint(
             user_name=user.full_name,
             send_emails=req.send_emails,
         )
+
+    global _AO_STATUS_CACHE
+    _AO_STATUS_CACHE = None
 
     meta = await enqueue_job(
         "task_run_bdc_historical",
@@ -849,14 +861,15 @@ async def get_ao_status(
     """Returns count, recent ingested AOs with decision scores, and isolated ingestion status."""
     import asyncio
     import time as _time
+    from src.core.redis_bus import get_live_ingestion_state
     from src.ingestion.ao.pipeline import ao_ingestion_manager
 
     global _AO_STATUS_CACHE, _AO_STATUS_LOCK
     if _AO_STATUS_LOCK is None:
         _AO_STATUS_LOCK = asyncio.Lock()
 
-    is_running = bool(getattr(ao_ingestion_manager, "state", None) and ao_ingestion_manager.state.get("is_running"))
-    ttl = 3.0 if is_running else 30.0
+    is_running = bool(ao_ingestion_manager.is_running or await get_live_ingestion_state("ao"))
+    ttl = 2.0 if is_running else 10.0
     if _AO_STATUS_CACHE and (_time.monotonic() - _AO_STATUS_CACHE[0]) < ttl:
         return _AO_STATUS_CACHE[1]
 
@@ -1030,6 +1043,9 @@ async def trigger_ao_sync(
             include_active=include_active,
         )
 
+    global _AO_STATUS_CACHE
+    _AO_STATUS_CACHE = None
+
     meta = await enqueue_job(
         "task_run_ao_sync",
         max_pages=max_pages,
@@ -1085,6 +1101,9 @@ async def backfill_ao_awards_endpoint(
             keyword=clean_kw,
             triggered_by=user.full_name,
         )
+
+    global _AO_STATUS_CACHE
+    _AO_STATUS_CACHE = None
 
     meta = await enqueue_job(
         "task_backfill_ao_awards",

@@ -664,7 +664,12 @@
         <div x-show="aoStatus?.is_running && aoStatus?.current_run" x-cloak class="bg-cyan-950/30 border border-cyan-500/40 rounded-xl p-3.5 space-y-2 text-xs">
             <div class="flex items-center justify-between gap-2">
                 <span class="font-mono font-bold text-cyan-300 break-words" x-text="aoStatus?.current_run?.phase_label || 'Synchronisation AO...'"></span>
-                <span class="font-mono font-bold text-white shrink-0" x-text="((aoStatus?.current_run?.progress_pct || 0).toFixed(0)) + '%'"></span>
+                <div class="flex items-center gap-2 shrink-0">
+                    <span x-show="(aoStatus?.current_run?.total_pages || 0) > 0 && (aoStatus?.current_run?.current_page || 0) > 0"
+                          class="font-mono text-[11px] px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-500/30"
+                          x-text="'Page ' + (aoStatus?.current_run?.current_page || 0) + '/' + (aoStatus?.current_run?.total_pages || 0)"></span>
+                    <span class="font-mono font-bold text-white" x-text="((aoStatus?.current_run?.progress_pct || 0).toFixed(0)) + '%'"></span>
+                </div>
             </div>
             <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden border border-slate-800">
                 <div class="bg-cyan-500 h-full transition-all duration-300" :style="'width: ' + Math.min(100, aoStatus?.current_run?.progress_pct || 5) + '%'"></div>
