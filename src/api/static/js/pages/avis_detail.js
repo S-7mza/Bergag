@@ -86,6 +86,7 @@ function avisDetailPage(portalId) {
                             const f = await r.json();
                             if (f && f.available) this.attachmentFiles = f;
                         }
+                        if (this.pollOcrStatus) this.pollOcrStatus(this.portalId);
                     })
                     .catch(() => {});
 

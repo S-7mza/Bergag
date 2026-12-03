@@ -571,14 +571,18 @@ async def generate_ao_ai_prompt(
     auto_fetched_zip = False
     fetch_warning: Optional[str] = None
 
+    from src.api.routes.feed import await_background_attachment_extraction
+
     if source_type == "ao":
         ao_detail = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        await await_background_attachment_extraction(portal_id)
         dce_bundle = await asyncio.to_thread(
             extract_dce_texts_for_prompt, zip_path, max_chars=max_chars, source_type="ao"
         )
         prompt = build_ao_ai_prompt(t, ao_detail, buyer_name, radar_awards, dce_bundle)
     else:
         auto_fetched_zip, fetch_warning = await _ensure_bdc_zip_cached(t, zip_path, session)
+        await await_background_attachment_extraction(portal_id)
         similarity_data: Dict[str, Any] = {}
         if include_radar:
             try:

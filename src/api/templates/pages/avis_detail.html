@@ -5,8 +5,8 @@
 {% block og_meta %}{{ og_tags | safe }}{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261202b"></script>
-<script src="/static/js/pages/avis_detail.js?v=20261202b"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261203f"></script>
+<script src="/static/js/pages/avis_detail.js?v=20261203f"></script>
 {% endblock %}
 
 {% block content %}
@@ -38,8 +38,14 @@
                     </span>
                 </div>
                 <div class="flex items-center justify-end gap-1.5 w-full sm:w-auto pt-1.5 sm:pt-0 border-t border-slate-800/70 sm:border-t-0 shrink-0">
+                    <button type="button" @click="runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
+                            class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap disabled:opacity-60"
+                            title="Exécuter l'analyse complète (Pièces + OCR + Marché + Prompt IA)">
+                        <span x-text="fullAnalysisRunning ? '⏳' : '⚡'"></span>
+                        <span x-text="fullAnalysisRunning ? 'Analyse...' : 'Analyser'"></span>
+                    </button>
                     <a href="/dossier/{{ portal_id }}/preparer"
-                       class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap"
+                       class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-bold inline-flex items-center gap-1 shadow-sm whitespace-nowrap"
                        title="Ouvrir l'assistant de préparation, sourcing &amp; devis">
                         <span>🛠️</span> <span>Préparer</span>
                     </a>
@@ -64,6 +70,8 @@
                         <span x-text="tender.prestation_type || tender.main_category || 'BDC'"></span>
                     </div>
                 </div>
+
+                {% include "partials/offer_analysis_bar.html" %}
 
                 <!-- 2. VERDICT & POINTS CLÉS -->
                 <div class="rounded-2xl border p-3.5 space-y-1.5"
@@ -353,7 +361,7 @@
                 <span class="text-xs font-bold text-white" x-text="docPreviewData?.filename || 'Aperçu texte'"></span>
                 <button type="button" @click="docPreviewOpen = false" class="text-slate-400 hover:text-white text-lg">&times;</button>
             </div>
-            <div class="p-4 overflow-y-auto text-xs text-slate-200 font-mono whitespace-pre-wrap" x-text="docPreviewLoading ? 'Extraction OCR...' : cleanLines(docPreviewData?.text || '')"></div>
+            <div class="p-4 overflow-y-auto text-xs text-slate-200 font-mono whitespace-pre-wrap" x-text="docPreviewLoading ? 'Extraction OCR...' : (cleanLines(docPreviewData?.text || '') || '(Aucun texte extractible — PDF scanné sans OCR disponible)')"></div>
         </div>
     </div>
 

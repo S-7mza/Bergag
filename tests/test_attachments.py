@@ -240,3 +240,25 @@ def test_upside_down_scanned_pdf_triggers_osd_rotation_and_ocr(monkeypatch):
     assert observed_rotations and observed_rotations[0] < 50
 
 
+def test_pdf_text_disk_cache_avoids_duplicate_ocr(tmp_path, monkeypatch):
+    import fitz
+    import src.scraper.attachment_worker as aw
+
+    monkeypatch.setattr(aw, "PDF_TEXT_CACHE_DIR", tmp_path / "text_cache")
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Cahier des Prescriptions Spéciales - Cache OCR test")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    worker = AttachmentWorker()
+    first = worker._extract_pdf(pdf_bytes, "cps.pdf", use_cache=True)
+    assert "Cahier des Prescriptions" in first.text
+
+    # Mutate native extraction to fail on second call; disk cache should still serve it
+    monkeypatch.setattr(aw, "_is_usable_native_text", lambda _t: False)
+    second = worker._extract_pdf(pdf_bytes, "cps.pdf", use_cache=True)
+    assert second.text == first.text
+
+

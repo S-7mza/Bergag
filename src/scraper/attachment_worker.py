@@ -1,4 +1,6 @@
+import hashlib
 import io
+import json
 import re
 import shutil
 import zipfile
@@ -12,6 +14,7 @@ import pypdf
 from src.scraper.client import PortalHttpClient
 
 logger = logging.getLogger(__name__)
+PDF_TEXT_CACHE_DIR = Path("data/attachments/text_cache")
 
 # Check if external binaries are available in system environment
 HAS_TESSERACT = shutil.which("tesseract") is not None
@@ -277,8 +280,59 @@ class AttachmentWorker:
 
         return []
 
-    def _extract_pdf(self, pdf_bytes: bytes, filename: str) -> ExtractedFile:
-        """2-tier per-page PDF extraction: validated native text (+ tables) first, OSD-rotated OCR fallback."""
+    def _read_pdf_cache(self, pdf_bytes: bytes, filename: str) -> Optional[ExtractedFile]:
+        """Reads cached extracted text/tables for a PDF by SHA-256 content hash."""
+        try:
+            digest = hashlib.sha256(pdf_bytes).hexdigest()[:24]
+            cache_file = PDF_TEXT_CACHE_DIR / f"{digest}.json"
+            if not cache_file.exists():
+                return None
+            payload = json.loads(cache_file.read_text(encoding="utf-8"))
+            if not (payload.get("text") or "").strip():
+                return None
+            return ExtractedFile(
+                filename=filename,
+                extension="pdf",
+                text=payload.get("text", ""),
+                tables=payload.get("tables") or [],
+                is_scanned=bool(payload.get("is_scanned", False)),
+                ocr_applied=bool(payload.get("ocr_applied", False)),
+            )
+        except Exception:
+            return None
+
+    def _write_pdf_cache(self, pdf_bytes: bytes, ef: ExtractedFile) -> None:
+        """Caches non-empty extracted PDF text/tables by SHA-256 content hash."""
+        if not (ef.text or "").strip():
+            return
+        try:
+            PDF_TEXT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            digest = hashlib.sha256(pdf_bytes).hexdigest()[:24]
+            cache_file = PDF_TEXT_CACHE_DIR / f"{digest}.json"
+            tmp_file = cache_file.with_suffix(".tmp")
+            tmp_file.write_text(
+                json.dumps(
+                    {
+                        "text": ef.text,
+                        "tables": ef.tables,
+                        "is_scanned": ef.is_scanned,
+                        "ocr_applied": ef.ocr_applied,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            tmp_file.replace(cache_file)
+        except Exception as err:
+            logger.debug(f"Could not write PDF text cache for '{ef.filename}': {err}")
+
+    def _extract_pdf(self, pdf_bytes: bytes, filename: str, use_cache: bool = True) -> ExtractedFile:
+        """2-tier per-page PDF extraction: cached/validated native text (+ tables) first, OSD-rotated OCR fallback."""
+        if use_cache:
+            cached = self._read_pdf_cache(pdf_bytes, filename)
+            if cached is not None:
+                return cached
+
         text_pages: List[str] = []
         extracted_tables: List[List[List[str]]] = []
         is_scanned = False
@@ -388,7 +442,7 @@ class AttachmentWorker:
                 except Exception:
                     pass
 
-        return ExtractedFile(
+        ef = ExtractedFile(
             filename=filename,
             extension="pdf",
             text="\n".join(text_pages),
@@ -396,6 +450,9 @@ class AttachmentWorker:
             is_scanned=is_scanned,
             ocr_applied=ocr_applied,
         )
+        if use_cache:
+            self._write_pdf_cache(pdf_bytes, ef)
+        return ef
 
     def _extract_docx(self, docx_bytes: bytes, filename: str) -> ExtractedFile:
         """Extracts narrative paragraphs and structured tables from modern .docx files"""

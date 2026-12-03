@@ -2053,6 +2053,129 @@ async def download_tender_attachment(
     )
 
 
+_OCR_PREWARM_TASKS: Dict[int, Any] = {}
+
+
+def schedule_background_attachment_extraction(portal_id: int, cache_file: Path) -> None:
+    """Kicks off single-flight background PDF/OCR extraction when a consultation archive is opened."""
+    import asyncio
+
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    if not cache_file.exists() or cache_file.stat().st_size == 0:
+        return
+
+    existing = _OCR_PREWARM_TASKS.get(portal_id)
+    if existing is not None and not existing.done():
+        return
+
+    async def _run_prewarm():
+        try:
+            def _extract_sync():
+                worker = AttachmentWorker()
+                worker.extract_from_zip_bytes(cache_file.read_bytes(), archive_name=cache_file.name)
+
+            await asyncio.to_thread(_extract_sync)
+        except Exception as err:
+            logger.debug(f"Background OCR pre-warm skipped for #{portal_id}: {err}")
+        finally:
+            if _OCR_PREWARM_TASKS.get(portal_id) is task:
+                _OCR_PREWARM_TASKS.pop(portal_id, None)
+
+    try:
+        loop = asyncio.get_running_loop()
+        task = loop.create_task(_run_prewarm())
+        _OCR_PREWARM_TASKS[portal_id] = task
+    except RuntimeError:
+        pass
+
+
+async def await_background_attachment_extraction(portal_id: int, timeout: float = 45.0) -> None:
+    """Waits for any active background OCR pre-warm task on portal_id before reading/generating prompts."""
+    import asyncio
+
+    in_flight = _OCR_PREWARM_TASKS.get(portal_id)
+    if in_flight is not None and not in_flight.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(in_flight), timeout=timeout)
+        except Exception as err:
+            logger.debug(f"Waiting for background OCR on #{portal_id} ended early: {err}")
+
+
+@router.get("/tenders/{portal_id}/attachment/ocr-status")
+async def get_tender_ocr_status(portal_id: int) -> Dict[str, Any]:
+    """Reports live background OCR/text-extraction readiness for a tender's cached .zip archive."""
+    from src.scraper.attachment_worker import HAS_TESSERACT, AttachmentWorker
+
+    cache_file = Path("data/attachments") / f"tender_{portal_id}.zip"
+    if not cache_file.exists() or cache_file.stat().st_size == 0:
+        return {
+            "portal_id": portal_id,
+            "status": "no_archive",
+            "has_zip": False,
+            "files_total": 0,
+            "files_ready": 0,
+            "chars_extracted": 0,
+            "ocr_applied": False,
+            "ocr_available": HAS_TESSERACT,
+        }
+
+    in_flight = _OCR_PREWARM_TASKS.get(portal_id)
+    running = in_flight is not None and not in_flight.done()
+
+    files_total = 0
+    files_ready = 0
+    chars_extracted = 0
+    ocr_applied = False
+    is_scanned = False
+
+    worker = AttachmentWorker()
+    try:
+        with zipfile.ZipFile(cache_file, "r") as zf:
+            for member in zf.namelist():
+                if member.startswith("__MACOSX") or member.endswith(".DS_Store") or member.endswith("/"):
+                    continue
+                lower = member.lower()
+                if not lower.endswith((".pdf", ".docx", ".doc", ".txt", ".csv", ".json")):
+                    continue
+                files_total += 1
+                if lower.endswith(".pdf"):
+                    cached = worker._read_pdf_cache(zf.read(member), member)
+                    if cached is not None and (cached.text or "").strip():
+                        files_ready += 1
+                        chars_extracted += len(cached.text.strip())
+                        ocr_applied = ocr_applied or cached.ocr_applied
+                        is_scanned = is_scanned or cached.is_scanned
+                else:
+                    files_ready += 1
+    except Exception as err:
+        logger.debug(f"OCR status inspection error for #{portal_id}: {err}")
+
+    if running:
+        status = "running"
+    elif files_total == 0:
+        status = "empty"
+    elif files_ready >= files_total:
+        status = "ready"
+    elif not HAS_TESSERACT:
+        status = "needs_ocr_unavailable"
+    else:
+        schedule_background_attachment_extraction(portal_id, cache_file)
+        status = "running"
+
+    return {
+        "portal_id": portal_id,
+        "status": status,
+        "has_zip": True,
+        "files_total": files_total,
+        "files_ready": files_ready,
+        "chars_extracted": chars_extracted,
+        "ocr_applied": ocr_applied,
+        "is_scanned": is_scanned,
+        "ocr_available": HAS_TESSERACT,
+    }
+
+
 @router.post("/tenders/{portal_id}/attachment/upload")
 async def upload_tender_attachment_archive(
     portal_id: int,
@@ -2088,6 +2211,7 @@ async def upload_tender_attachment_archive(
     elif t.attachment_url:
         portal_direct_url = f"https://www.marchespublics.gov.ma{t.attachment_url}"
 
+    schedule_background_attachment_extraction(portal_id, cache_file)
     return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
 
 
@@ -2225,6 +2349,7 @@ async def fetch_single_tender_attachment_on_server(
                 await client.close()
         portal_direct_url = f"https://www.marchespublics.gov.ma{t.attachment_url}" if t.attachment_url else None
 
+    schedule_background_attachment_extraction(portal_id, cache_file)
     return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
 
 
@@ -2322,6 +2447,7 @@ async def get_tender_attachment_files(
             "files": []
         }
 
+    schedule_background_attachment_extraction(portal_id, cache_file)
     return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
 
 @router.get("/tenders/{portal_id}/attachment/file")
@@ -2427,18 +2553,30 @@ async def get_attachment_document_text_preview(
     filename = path.split('/')[-1]
     ext = filename.split('.')[-1].lower() if '.' in filename else ""
 
-    worker = AttachmentWorker()
-    if ext == "pdf":
-        ef = worker._extract_pdf(file_bytes, filename)
-    elif ext == "docx":
-        ef = worker._extract_docx(file_bytes, filename)
-    elif ext == "doc":
-        ef = worker._extract_doc(file_bytes, filename)
-    elif ext in ("txt", "json", "csv"):
-        text = file_bytes.decode('utf-8', errors='ignore')
-        from src.scraper.attachment_worker import ExtractedFile
-        ef = ExtractedFile(filename=filename, extension=ext, text=text)
-    else:
+    import asyncio
+    in_flight = _OCR_PREWARM_TASKS.get(portal_id)
+    if in_flight is not None and not in_flight.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(in_flight), timeout=45.0)
+        except Exception:
+            pass
+
+    def _extract_single():
+        worker = AttachmentWorker()
+        if ext == "pdf":
+            return worker._extract_pdf(file_bytes, filename)
+        if ext == "docx":
+            return worker._extract_docx(file_bytes, filename)
+        if ext == "doc":
+            return worker._extract_doc(file_bytes, filename)
+        if ext in ("txt", "json", "csv"):
+            text = file_bytes.decode('utf-8', errors='ignore')
+            from src.scraper.attachment_worker import ExtractedFile
+            return ExtractedFile(filename=filename, extension=ext, text=text)
+        return None
+
+    ef = await asyncio.to_thread(_extract_single)
+    if ef is None:
         raise HTTPException(status_code=400, detail=f"Format .{ext} non prévisualisable en mode texte.")
 
     return {

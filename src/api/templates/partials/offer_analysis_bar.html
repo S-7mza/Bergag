@@ -1,0 +1,88 @@
+<!-- Shared Live Offer Readiness & Confirmation Strip (BDC & AO) -->
+<div class="rounded-2xl bg-slate-950/85 border border-slate-800/90 p-2.5 sm:p-3 space-y-2">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full"
+                  :class="fullAnalysisRunning || ocrStatus?.status === 'running' ? 'bg-amber-400 animate-pulse' : (aoPromptText ? 'bg-emerald-400' : 'bg-sky-400')"></span>
+            <span x-text="fullAnalysisRunning
+                ? (fullAnalysisStep === 'files' ? 'Analyse en cours : vérification pièces jointes...'
+                    : (fullAnalysisStep === 'ocr' ? 'Analyse en cours : extraction texte & OCR...'
+                    : (fullAnalysisStep === 'market' ? 'Analyse en cours : corridor marché & Art. 91...'
+                    : 'Génération du Prompt IA complet...')))
+                : 'Statut & Alignement du Dossier'"></span>
+        </div>
+        <button type="button" @click="runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
+                class="px-2.5 py-1 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1 shadow-sm disabled:opacity-60">
+            <span x-text="fullAnalysisRunning ? '⏳' : '⚡'"></span>
+            <span x-text="fullAnalysisRunning ? 'Analyse...' : (aoPromptText ? 'Ré-analyser l’offre' : 'Analyser cette offre')"></span>
+        </button>
+    </div>
+
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
+        <!-- 1. Profil & Alignement -->
+        <button type="button" @click="accExperts = true"
+                class="text-left px-2.5 py-1.5 rounded-xl border transition-colors flex items-center gap-1.5 min-w-0"
+                :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'aligned'
+                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                    : ((alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned'
+                        ? 'bg-rose-500/10 border-rose-500/35 text-rose-300'
+                        : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:border-slate-700')">
+            <span class="shrink-0" x-text="(alignmentFeedbackState || tender?.alignment_feedback) === 'aligned' ? '👍' : ((alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned' ? '👎' : '🎯')"></span>
+            <span class="truncate font-semibold"
+                  x-text="(alignmentFeedbackState || tender?.alignment_feedback) === 'aligned'
+                      ? 'Confirmé aligné'
+                      : ((alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned'
+                          ? 'Hors profil'
+                          : ('Score ' + Math.round(tender?.match_score || 0) + '%'))"></span>
+        </button>
+
+        <!-- 2. Pièces & OCR -->
+        <button type="button" @click="accExperts = true"
+                class="text-left px-2.5 py-1.5 rounded-xl border transition-colors flex items-center gap-1.5 min-w-0"
+                :class="ocrStatus?.status === 'ready'
+                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                    : (ocrStatus?.status === 'running'
+                        ? 'bg-amber-500/10 border-amber-500/35 text-amber-300'
+                        : (ocrStatus?.status === 'needs_ocr_unavailable'
+                            ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                            : 'bg-slate-900/90 border-slate-800 text-slate-400 hover:border-slate-700'))">
+            <span class="shrink-0" x-text="ocrStatus?.status === 'ready' ? '✓' : (ocrStatus?.status === 'running' ? '⏳' : (ocrStatus?.status === 'needs_ocr_unavailable' ? '⚠️' : '📎'))"></span>
+            <span class="truncate font-semibold"
+                  x-text="ocrStatus?.status === 'ready'
+                      ? ('OCR/Texte ' + (ocrStatus.chars_extracted >= 1000 ? (Math.round(ocrStatus.chars_extracted / 100) / 10 + 'k') : ocrStatus.chars_extracted) + ' car.')
+                      : (ocrStatus?.status === 'running'
+                          ? 'Extraction OCR...'
+                          : (ocrStatus?.status === 'needs_ocr_unavailable'
+                              ? 'PDF scanné (sans OCR)'
+                              : (attachmentFiles?.available ? (attachmentFiles.file_count + ' pièce(s)') : 'Aucune PJ')))"></span>
+        </button>
+
+        <!-- 3. Marché & Concurrence -->
+        <button type="button" @click="accConcurrence = true"
+                class="text-left px-2.5 py-1.5 rounded-xl border transition-colors flex items-center gap-1.5 min-w-0"
+                :class="similarAwards?.price_estimation?.sample_size > 0 || buyerArt91Hint?.found
+                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                    : 'bg-slate-900/90 border-slate-800 text-slate-400 hover:border-slate-700'">
+            <span class="shrink-0" x-text="(similarAwards?.price_estimation?.sample_size > 0 || buyerArt91Hint?.found) ? '✓' : '📊'"></span>
+            <span class="truncate font-semibold"
+                  x-text="(similarAwards?.price_estimation?.median_mad ?? similarAwards?.price_estimation?.median_amount_mad)
+                      ? ('Méd. ' + Math.round(similarAwards.price_estimation.median_mad ?? similarAwards.price_estimation.median_amount_mad).toLocaleString('fr-FR') + ' DH')
+                      : (buyerArt91Hint?.found ? ('Art.91 · ' + (buyerArt91Hint.total_bdc_count || 0) + ' BDC') : 'Marché en attente')"></span>
+        </button>
+
+        <!-- 4. Prompt IA Complet -->
+        <button type="button" @click="accExperts = true; if (!aoPromptText) generateAoPrompt()"
+                class="text-left px-2.5 py-1.5 rounded-xl border transition-colors flex items-center gap-1.5 min-w-0"
+                :class="aoPromptText
+                    ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-200'
+                    : 'bg-slate-900/90 border-slate-800 text-slate-400 hover:border-indigo-500/30'">
+            <span class="shrink-0" x-text="aoPromptLoading ? '⏳' : (aoPromptText ? '✨' : '🪄')"></span>
+            <span class="truncate font-semibold"
+                  x-text="aoPromptLoading
+                      ? 'Génération...'
+                      : (aoPromptText
+                          ? (aoPromptMeta?.has_zip ? 'Prompt + PJ prêt' : 'Prompt prêt')
+                          : 'Prompt à générer')"></span>
+        </button>
+    </div>
+</div>

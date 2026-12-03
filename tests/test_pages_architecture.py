@@ -33,6 +33,8 @@ def test_avis_detail_page_renders_with_og_tags():
     assert "Dossier #409807" in res.text
     assert 'property="og:title"' in res.text
     assert "/static/js/pages/avis_detail.js" in res.text
+    assert "runFullOfferAnalysis()" in res.text
+    assert "Statut & Alignement du Dossier" in res.text
 
 
 def test_ao_detail_page_renders():
@@ -40,6 +42,12 @@ def test_ao_detail_page_renders():
     assert res.status_code == 200
     assert "Appel d'Offres #10001065517" in res.text
     assert "/static/js/pages/ao_detail.js" in res.text
+    assert "runFullOfferAnalysis()" in res.text
+    assert "Statut & Alignement du Dossier" in res.text
+
+    ocr_res = client.get("/api/tenders/999999/attachment/ocr-status")
+    assert ocr_res.status_code == 200
+    assert ocr_res.json()["status"] == "no_archive"
 
 
 def test_market_pulse_endpoint_returns_expected_keys():

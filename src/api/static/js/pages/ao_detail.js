@@ -61,6 +61,7 @@ function aoDetailPage(portalId) {
                             const filesData = await r.json();
                             if (filesData && filesData.available) this.attachmentFiles = filesData;
                         }
+                        if (this.pollOcrStatus) this.pollOcrStatus(this.portalId);
                     })
                     .catch(() => {});
 

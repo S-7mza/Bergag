@@ -22,6 +22,12 @@ window.BergagDossierMixin = function () {
         awardDetailLoading: false,
         awardDetailData: null,
 
+        // Live OCR & unified "Analyser cette offre" workflow state
+        ocrStatus: null,
+        fullAnalysisRunning: false,
+        fullAnalysisStep: '',
+        _ocrPollTimer: null,
+
         // Modal navigation history stack (Back / Forward across Buyer <-> Competitor <-> Closed Avis popups)
         dossierHistory: [],
         dossierHistoryIndex: -1,
@@ -441,22 +447,124 @@ window.BergagDossierMixin = function () {
             }
         },
 
-        async fetchSingleTenderOnServer() {
-            if (!this.tender?.portal_id) return;
+        async fetchSingleTenderOnServer({ silent = false } = {}) {
+            if (!this.tender?.portal_id) return false;
             this.attachmentFetchingServer = true;
             try {
                 const res = await window.BergagAPI.post(`/api/tenders/${this.tender.portal_id}/attachment/fetch`, {});
                 if (res.ok) {
-                    Alpine.store('app').showToast('📦 Pièces récupérées depuis le serveur !', 'success');
-                    if (this.loadDossier) await this.loadDossier();
+                    if (!silent) Alpine.store('app').showToast('📦 Pièces récupérées depuis le serveur !', 'success');
+                    const filesRes = await window.BergagAPI.get(`/api/tenders/${this.tender.portal_id}/attachment/files`);
+                    if (filesRes.ok) {
+                        const f = await filesRes.json();
+                        if (f && f.available) this.attachmentFiles = f;
+                    }
+                    this.pollOcrStatus(this.tender.portal_id);
+                    return true;
                 } else {
-                    const err = await res.json().catch(() => ({}));
-                    Alpine.store('app').showToast(err.detail || 'Récupération serveur indisponible.', 'warning');
+                    if (!silent) {
+                        const err = await res.json().catch(() => ({}));
+                        Alpine.store('app').showToast(err.detail || 'Récupération serveur indisponible.', 'warning');
+                    }
+                    return false;
                 }
             } catch (e) {
-                Alpine.store('app').showToast('Erreur réseau.', 'error');
+                if (!silent) Alpine.store('app').showToast('Erreur réseau.', 'error');
+                return false;
             } finally {
                 this.attachmentFetchingServer = false;
+            }
+        },
+
+        async fetchOcrStatus(portalId) {
+            const pid = portalId || this.tender?.portal_id;
+            if (!pid) return null;
+            try {
+                const res = await window.BergagAPI.get(`/api/tenders/${pid}/attachment/ocr-status`);
+                if (res.ok) {
+                    const data = await res.json();
+                    this.ocrStatus = data;
+                    return data;
+                }
+            } catch (e) {}
+            return null;
+        },
+
+        async pollOcrStatus(portalId, maxAttempts = 20) {
+            const pid = portalId || this.tender?.portal_id;
+            if (!pid) return null;
+            if (this._ocrPollTimer) {
+                clearTimeout(this._ocrPollTimer);
+                this._ocrPollTimer = null;
+            }
+            const status = await this.fetchOcrStatus(pid);
+            if (status && status.status === 'running' && maxAttempts > 1) {
+                this._ocrPollTimer = setTimeout(() => {
+                    this.pollOcrStatus(pid, maxAttempts - 1);
+                }, 1500);
+            }
+            return status;
+        },
+
+        async runFullOfferAnalysis() {
+            const portalId = this.tender?.portal_id;
+            if (!portalId || this.fullAnalysisRunning) return;
+            this.fullAnalysisRunning = true;
+            this.fullAnalysisStep = 'files';
+
+            try {
+                // 1. Ensure attachments exist (for BDC if not cached yet)
+                if (!this.attachmentFiles?.available) {
+                    const filesRes = await window.BergagAPI.get(`/api/tenders/${portalId}/attachment/files`);
+                    if (filesRes.ok) {
+                        const f = await filesRes.json();
+                        if (f && f.available) this.attachmentFiles = f;
+                    }
+                    if (!this.attachmentFiles?.available && (this.tender?.source_type || 'bdc') !== 'ao') {
+                        await this.fetchSingleTenderOnServer({ silent: true });
+                    }
+                }
+
+                // 2. Wait for background OCR to finish so 100% of extracted text goes into the prompt
+                this.fullAnalysisStep = 'ocr';
+                let st = await this.fetchOcrStatus(portalId);
+                let tries = 0;
+                while (st && st.status === 'running' && tries < 20) {
+                    tries += 1;
+                    await new Promise((r) => setTimeout(r, 1500));
+                    st = await this.fetchOcrStatus(portalId);
+                }
+
+                // 3. Ensure Market Corridor & Art. 91 buyer intelligence are loaded
+                this.fullAnalysisStep = 'market';
+                const marketTasks = [];
+                if (!this.similarAwards) {
+                    marketTasks.push(
+                        window.BergagAPI.get(`/api/tenders/${portalId}/similar-awards`)
+                            .then(async (r) => { if (r.ok) this.similarAwards = await r.json(); })
+                            .catch(() => {})
+                    );
+                }
+                if (!this.buyerArt91Hint && this.tender?.buyer_name && this.fetchBuyerArt91Hint) {
+                    marketTasks.push(this.fetchBuyerArt91Hint(this.tender.buyer_name));
+                }
+                if (marketTasks.length) {
+                    await Promise.allSettled(marketTasks);
+                }
+
+                // 4. Generate complete AI prompt (guaranteed to include OCR) + copy to clipboard
+                this.fullAnalysisStep = 'prompt';
+                this.accExperts = true;
+                await this.generateAoPrompt();
+                if (this.aoPromptText && navigator.clipboard) {
+                    try {
+                        await navigator.clipboard.writeText(this.aoPromptText);
+                        Alpine.store('app').showToast('⚡ Analyse terminée — Prompt complet (+ OCR) copié !', 'success');
+                    } catch (e) {}
+                }
+                this.fullAnalysisStep = 'done';
+            } finally {
+                this.fullAnalysisRunning = false;
             }
         },
     };
