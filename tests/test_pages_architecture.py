@@ -158,6 +158,22 @@ def test_stale_in_progress_batches_are_reconciled_and_abortable():
     assert mgr.batches[1].status == "aborted"
 
 
+def test_index_separates_admin_layer_to_dedicated_routes():
+    res = client.get("/")
+    assert res.status_code == 200
+    assert "/static/js/pages/feed.js" in res.text
+    for href in ('href="/admin/ingestion"', 'href="/pipeline"', 'href="/radar"', 'href="/tuner"', 'href="/chiffrage"'):
+        assert href in res.text, f"Missing separated route link {href} in index.html"
+    for legacy_marker in (
+        "MODULE 5: ADMIN CONTROL CENTER",
+        "MODULE 2: PIPELINE - MES DOSSIERS",
+        "MODULE 2B: ACTIVE LEARNING SWIPE & TUNE",
+        "MODULE 3: PRICING & DEVIS STUDIO",
+        "MODULE 4: MARKET RADAR & COMPETITORS",
+    ):
+        assert legacy_marker not in res.text, f"Legacy embedded block {legacy_marker} should not be in index.html"
+
+
 def test_market_pulse_endpoint_returns_expected_keys():
     res = client.get("/api/analytics/market-pulse")
     assert res.status_code == 200
@@ -201,6 +217,7 @@ def test_all_static_assets_served():
         "/static/js/core/api.js",
         "/static/js/core/store.js",
         "/static/js/core/pwa.js",
+        "/static/js/pages/feed.js",
         "/static/icons/icon-192.png",
         "/static/icons/icon-512.png",
         "/static/icons/icon-180.png",

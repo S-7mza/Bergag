@@ -61,15 +61,17 @@ function adminIngestionPage() {
                     this.fetchDailyVolume(this.dailyDays),
                     this.fetchIngestionDashboard(),
                     this.fetchAoStatus(),
+                    this.auditAoCoverage(false),
                     this.fetchAwardsData(),
                     this.fetchProfiles(),
                 ]);
 
                 // Gentle live polling when a crawl batch is active
                 this.pollTimer = setInterval(() => {
-                    if (this.ingestionData?.active_batch || this.aoStatus?.is_running) {
+                    if (this.ingestionData?.active_batch || this.aoStatus?.is_running || this.awardsSyncState?.is_running) {
                         this.fetchIngestionDashboard();
                         this.fetchAoStatus();
+                        this.fetchAwardsData();
                     }
                 }, 4000);
             }
@@ -173,9 +175,10 @@ function adminIngestionPage() {
             }
         },
 
-        async abortActiveBatch() {
+        async abortActiveBatch(batchId = null) {
             try {
-                const res = await window.BergagAPI.post('/api/admin/ingestion/batches/abort');
+                const qs = batchId ? `?batch_id=${encodeURIComponent(batchId)}` : '';
+                const res = await window.BergagAPI.post(`/api/admin/ingestion/batches/abort${qs}`);
                 if (res.ok) {
                     Alpine.store('app').showToast('Arrêt du lot demandé.', 'warning');
                     await this.fetchIngestionDashboard();
@@ -283,6 +286,18 @@ function adminIngestionPage() {
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
+            }
+        },
+
+        async abortAwardsSync() {
+            try {
+                const res = await window.BergagAPI.post('/api/admin/ingestion/awards/abort');
+                if (res.ok) {
+                    Alpine.store('app').showToast('Arrêt sync attributions demandé.', 'warning');
+                    await this.fetchAwardsData();
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur lors de l’arrêt.', 'error');
             }
         },
 

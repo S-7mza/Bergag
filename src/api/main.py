@@ -20,6 +20,9 @@ from src.database.session import get_db_session
 from src.models.tender import Tender
 
 from src.api.routes.feed import router as feed_router
+from src.api.routes.profiles import router as profiles_router
+from src.api.routes.attachments import router as attachments_router
+from src.api.routes.pipeline import router as pipeline_router
 from src.api.routes.analytics import router as analytics_router
 from src.api.routes.auth import router as auth_router
 from src.api.routes.crawler import router as crawler_router
@@ -152,6 +155,9 @@ async def health_ready():
 app.include_router(auth_router)
 app.include_router(crawler_router)
 app.include_router(feed_router)
+app.include_router(profiles_router)
+app.include_router(attachments_router)
+app.include_router(pipeline_router)
 app.include_router(analytics_router)
 app.include_router(batches_router)
 app.include_router(email_history_router)

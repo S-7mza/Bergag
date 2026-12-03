@@ -3,7 +3,7 @@
 {% block title %}Ingestion &amp; Couverture Zéro-Perte &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_ingestion.js?v=20261203e"></script>
+<script src="/static/js/pages/admin_ingestion.js?v=20261203g"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -100,36 +100,78 @@
             </div>
         </div>
 
-        <!-- Zero-Loss Domain Coverage Cards (BDC | AO | Awards | Retry Queue) -->
+        <!-- Zero-Loss Domain Coverage Cards (BDC | AO | Awards | Retry Queue) with 2 Priority CTAs each -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <button type="button" @click="ingestionDomain = 'bdc'" class="text-left bg-slate-900 hover:border-emerald-500/40 rounded-2xl border border-slate-800 p-4 space-y-1.5 transition-colors tap-scale">
-                <div class="flex items-center justify-between">
-                    <span class="text-[10px] font-mono uppercase text-slate-400">Couverture BDC</span>
-                    <span class="text-xs text-emerald-400 font-bold">📑 BDC →</span>
+            <!-- 1. Avis (BDC) -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
+                <div class="space-y-1">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[10px] font-mono uppercase text-slate-400">Couverture Avis (BDC)</span>
+                        <button type="button" @click="ingestionDomain = 'bdc'" class="text-xs text-emerald-400 hover:text-emerald-300 font-bold">📑 Gérer →</button>
+                    </div>
+                    <div class="text-xl font-black text-white font-mono tabular-nums" x-text="(ingestionData?.freshness?.total_db_tenders || 0).toLocaleString('fr-FR') + ' avis'"></div>
+                    <div class="text-[11px] font-mono"
+                         :class="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? 'text-amber-300 font-bold' : 'text-emerald-400'"
+                         x-text="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ((activeAudit.total_unimported_count || activeAudit.missing_count) + ' actif(s) manquant(s)') : '✓ Marché actif couvert'"></div>
                 </div>
-                <div class="text-xl font-black text-white font-mono tabular-nums" x-text="(ingestionData?.freshness?.total_db_tenders || 0).toLocaleString('fr-FR') + ' avis'"></div>
-                <div class="text-[11px] font-mono"
-                     :class="(activeAudit?.missing_count || 0) > 0 ? 'text-amber-300 font-bold' : 'text-emerald-400'"
-                     x-text="(activeAudit?.missing_count || 0) > 0 ? (activeAudit.missing_count + ' actif(s) manquant(s)') : '✓ Marché actif couvert'"></div>
-            </button>
+                <div class="grid grid-cols-2 gap-1.5 pt-1">
+                    <button type="button" @click="syncAllActiveMarket()" :disabled="syncingAllActive"
+                            class="col-span-2 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
+                        <span x-text="syncingAllActive ? '⏳ Sync en cours...' : ('🛡️ Synchroniser à 100%' + ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ' (' + (activeAudit.total_unimported_count || activeAudit.missing_count) + ' restants)' : ''))"></span>
+                    </button>
+                    <button type="button" @click="auditActiveMarket()" :disabled="auditingActive"
+                            class="col-span-2 px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-[11px] text-center tap-scale">
+                        <span x-text="auditingActive ? 'Audit portail...' : '🔍 Auditer Actifs'"></span>
+                    </button>
+                </div>
+            </div>
 
-            <button type="button" @click="ingestionDomain = 'ao'; fetchAoStatus(); auditAoCoverage(false)" class="text-left bg-slate-900 hover:border-cyan-500/40 rounded-2xl border border-slate-800 p-4 space-y-1.5 transition-colors tap-scale">
-                <div class="flex items-center justify-between">
-                    <span class="text-[10px] font-mono uppercase text-slate-400">Couverture AO</span>
-                    <span class="text-xs text-cyan-400 font-bold">🏛️ AO →</span>
+            <!-- 2. Appels d'Offres (AO) -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
+                <div class="space-y-1">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[10px] font-mono uppercase text-slate-400">Couverture AO</span>
+                        <button type="button" @click="ingestionDomain = 'ao'; fetchAoStatus(); auditAoCoverage(false)" class="text-xs text-cyan-400 hover:text-cyan-300 font-bold">🏛️ Gérer →</button>
+                    </div>
+                    <div class="text-xl font-black text-white font-mono tabular-nums" x-text="(aoStatus?.active_ao || 0).toLocaleString('fr-FR') + ' actifs'"></div>
+                    <div class="text-[11px] font-mono"
+                         :class="(aoAudit?.missing_ao_count || 0) > 0 ? 'text-amber-300 font-bold' : 'text-slate-400'"
+                         x-text="(aoAudit?.missing_ao_count || 0) > 0 ? (aoAudit.missing_ao_count + ' AO manquant(s)') : ('Indexé : ' + (aoStatus?.total_ao || 0) + ' · ' + (aoStatus?.last_sync_at || '—'))"></div>
                 </div>
-                <div class="text-xl font-black text-white font-mono tabular-nums" x-text="(aoStatus?.active_ao || 0).toLocaleString('fr-FR') + ' actifs'"></div>
-                <div class="text-[11px] font-mono text-slate-400" x-text="'Total indexé : ' + (aoStatus?.total_ao || 0) + ' · Dernière : ' + (aoStatus?.last_sync_at || '—')"></div>
-            </button>
+                <div class="grid grid-cols-2 gap-1.5 pt-1">
+                    <button type="button" @click="triggerAoSync(aoAudit?.pages_needed || 50)" :disabled="aoSyncing || aoStatus?.is_running"
+                            class="col-span-2 px-3 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
+                        <span x-text="(aoSyncing || aoStatus?.is_running) ? '⏳ Sync AO en cours...' : ('🛡️ Synchroniser à 100%' + ((aoAudit?.missing_ao_count || 0) > 0 ? ' (' + aoAudit.missing_ao_count + ' restants)' : ''))"></span>
+                    </button>
+                    <button type="button" @click="auditAoCoverage(true)" :disabled="auditingAo"
+                            class="col-span-2 px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-[11px] text-center tap-scale">
+                        <span x-text="auditingAo ? 'Audit Atexo...' : '🔍 Auditer Atexo'"></span>
+                    </button>
+                </div>
+            </div>
 
-            <button type="button" @click="ingestionDomain = 'awards'; fetchAwardsData()" class="text-left bg-slate-900 hover:border-purple-500/40 rounded-2xl border border-slate-800 p-4 space-y-1.5 transition-colors tap-scale">
-                <div class="flex items-center justify-between">
-                    <span class="text-[10px] font-mono uppercase text-slate-400">Attributions Radar</span>
-                    <span class="text-xs text-purple-300 font-bold">🏆 Awards →</span>
+            <!-- 3. Attributions (Awards) -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
+                <div class="space-y-1">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[10px] font-mono uppercase text-slate-400">Attributions Radar</span>
+                        <button type="button" @click="ingestionDomain = 'awards'; fetchAwardsData()" class="text-xs text-purple-300 hover:text-purple-200 font-bold">🏆 Gérer →</button>
+                    </div>
+                    <div class="text-xl font-black text-white font-mono tabular-nums" x-text="(awardsStats?.total_awards || 0).toLocaleString('fr-FR')"></div>
+                    <div class="text-[11px] font-mono text-slate-400" x-text="awardsSyncState?.is_running ? '⏳ Sync attributions en cours...' : (awardsStats?.is_fallback_active ? 'Benchmark vide' : 'Base historique active')"></div>
                 </div>
-                <div class="text-xl font-black text-white font-mono tabular-nums" x-text="(awardsStats?.total_awards || 0).toLocaleString('fr-FR')"></div>
-                <div class="text-[11px] font-mono text-slate-400" x-text="awardsStats?.is_fallback_active ? 'Benchmark vide' : 'Base historique active'"></div>
-            </button>
+                <div class="grid grid-cols-2 gap-1.5 pt-1">
+                    <button type="button" @click="triggerAwardsSync(50)" :disabled="awardsSyncState?.is_running"
+                            class="col-span-2 px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
+                        <span x-text="awardsSyncState?.is_running ? '⏳ Sync en cours...' : '🛡️ Synchroniser à 100% (50p)'"></span>
+                    </button>
+                    <button type="button" @click="awardsSyncState?.is_running ? abortAwardsSync() : triggerAwardsSync(5)"
+                            class="col-span-2 px-2.5 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[11px] font-semibold text-center tap-scale"
+                            :class="awardsSyncState?.is_running ? 'text-rose-300 border-rose-500/35' : 'text-slate-300'">
+                        <span x-text="awardsSyncState?.is_running ? '⏹️ Arrêter Sync' : '⚡ Sync Rapide (5p)'"></span>
+                    </button>
+                </div>
+            </div>
 
             <div class="bg-slate-900 rounded-2xl border p-4 space-y-1.5"
                  :class="(ingestionData?.retry_queue?.pending_count || 0) > 0 || (ingestionData?.retry_queue?.dead_letter_count || 0) > 0 ? 'border-amber-500/40' : 'border-slate-800'">
@@ -313,6 +355,14 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <button type="button" @click="syncAllActiveMarket()" :disabled="syncingAllActive"
+                        class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm">
+                    <span x-text="syncingAllActive ? '⏳ Mise en file...' : ('🛡️ Synchroniser à 100%' + ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ' (' + (activeAudit.total_unimported_count || activeAudit.missing_count) + ' restants)' : ''))"></span>
+                </button>
+                <button type="button" @click="auditActiveMarket()" :disabled="auditingActive"
+                        class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 font-semibold text-xs border border-slate-700">
+                    <span x-text="auditingActive ? 'Audit portail...' : '🔍 Auditer Actifs'"></span>
+                </button>
                 <select x-model="batchPages" class="w-full sm:w-auto max-w-full min-w-0 truncate bg-slate-950 border border-slate-800 text-xs rounded-xl px-3 py-2 text-slate-200">
                     <option value="2">2 pages (~100 BDC)</option>
                     <option value="5">5 pages (~250 BDC)</option>
@@ -322,14 +372,6 @@
                 <button type="button" @click="triggerIncrementalBatch()"
                         class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5">
                     <span>⚡</span> <span>Lancer Lot BDC</span>
-                </button>
-                <button type="button" @click="auditActiveMarket()" :disabled="auditingActive"
-                        class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 font-semibold text-xs border border-slate-700">
-                    <span x-text="auditingActive ? 'Audit portail...' : '🔍 Auditer Actifs'"></span>
-                </button>
-                <button type="button" @click="syncAllActiveMarket()" :disabled="syncingAllActive"
-                        class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-xs">
-                    <span x-text="syncingAllActive ? 'Mise en file...' : '🛡️ Sync 100% Actifs'"></span>
                 </button>
                 <button type="button" @click="showHistoricalBox = !showHistoricalBox"
                         class="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-semibold">
@@ -480,10 +522,20 @@
                 <h2 class="text-base font-bold text-white">Archive des Attributions (Awards)</h2>
                 <p class="text-xs text-slate-400">Données historiques des attributaires pour le Radar &amp; Concurrence.</p>
             </div>
-            <button type="button" @click="triggerAwardsSync(5)" :disabled="awardsSyncState?.is_running"
-                    class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold">
-                <span x-text="awardsSyncState?.is_running ? 'Synchronisation en cours...' : 'Synchroniser (5 pages)'"></span>
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" @click="triggerAwardsSync(50)" :disabled="awardsSyncState?.is_running"
+                        class="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-xs font-bold">
+                    <span x-text="awardsSyncState?.is_running ? '⏳ Sync en cours...' : '🛡️ Synchroniser à 100% (50 pages)'"></span>
+                </button>
+                <button type="button" @click="triggerAwardsSync(5)" :disabled="awardsSyncState?.is_running"
+                        class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 text-xs font-semibold">
+                    ⚡ Sync Rapide (5p)
+                </button>
+                <button x-show="awardsSyncState?.is_running" x-cloak type="button" @click="abortAwardsSync()"
+                        class="px-3 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 text-xs font-bold">
+                    ⏹️ Arrêter
+                </button>
+            </div>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
@@ -531,19 +583,19 @@
                 </label>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-                <button type="button" @click="triggerAoSync()" :disabled="aoSyncing || aoStatus?.is_running"
-                        class="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5">
-                    <span>🚀</span>
-                    <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Sync AO en cours...' : ('Synchroniser (' + aoPages + ' pages)')"></span>
+                <button type="button" @click="triggerAoSync(aoAudit?.pages_needed || 50)" :disabled="aoSyncing || aoStatus?.is_running"
+                        class="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm">
+                    <span>🛡️</span>
+                    <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Sync AO en cours...' : (aoAudit?.missing_ao_count > 0 ? ('Synchroniser à 100% (' + aoAudit.missing_ao_count + ' restants)') : 'Synchroniser à 100% AO (50p)')"></span>
                 </button>
                 <button type="button" @click="auditAoCoverage(true)" :disabled="auditingAo"
                         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">
                     <span x-text="auditingAo ? 'Audit Atexo...' : '🔍 Auditer Actifs AO'"></span>
                 </button>
-                <button type="button" @click="triggerAoSync(aoAudit?.pages_needed || 50)" :disabled="aoSyncing || aoStatus?.is_running"
-                        class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5">
-                    <span>🛡️</span>
-                    <span x-text="aoAudit?.missing_ao_count > 0 ? ('Rattraper ' + aoAudit.missing_ao_count + ' manquants (' + (aoAudit.pages_needed || 50) + 'p)') : 'Sync 100% AO (50p)'"></span>
+                <button type="button" @click="triggerAoSync()" :disabled="aoSyncing || aoStatus?.is_running"
+                        class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-cyan-300 border border-cyan-500/35 text-xs font-bold inline-flex items-center gap-1.5">
+                    <span>🚀</span>
+                    <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Sync AO...' : ('Lot rapide (' + aoPages + 'p)')"></span>
                 </button>
                 <button type="button" @click="scanAoDceInbox()" :disabled="scanningDceInbox"
                         class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-emerald-300 font-semibold inline-flex items-center gap-1.5">

@@ -115,12 +115,14 @@ def test_recalculate_scores_endpoint_constructs_user_and_prewarms(monkeypatch):
     from unittest.mock import AsyncMock
     from src.api.auth import User
 
-    called_targets = []
+    enqueued_jobs = []
 
-    async def fake_prewarm(targets=None):
-        called_targets.extend(targets or [])
+    async def fake_enqueue_job(fn_name, **kwargs):
+        enqueued_jobs.append({"fn_name": fn_name, **kwargs})
+        return {"job_id": "job-test-123", "queue_name": kwargs.get("queue_name", "fast"), "backend": "test"}
 
-    monkeypatch.setattr(feed_mod, "prewarm_feed_caches", fake_prewarm)
+    import src.core.redis_bus as redis_bus
+    monkeypatch.setattr(redis_bus, "enqueue_job", fake_enqueue_job)
     monkeypatch.setattr(feed_mod, "invalidate_feed_cache", lambda *a, **kw: None)
     monkeypatch.setattr(feed_mod.ai_matching_agent, "invalidate_diagnosis", lambda *a, **kw: None)
     monkeypatch.setattr(feed_mod.ai_matching_agent, "_persist_ledger", lambda: None)
@@ -142,6 +144,7 @@ def test_recalculate_scores_endpoint_constructs_user_and_prewarms(monkeypatch):
             user=admin_user,
         )
     )
-    assert out["status"] == "ok"
-    assert ("special_ai_hybrid", "bdc") in called_targets
-    assert ("special_ai_hybrid", "ao") in called_targets
+    assert out["status"] == "queued"
+    assert out["job_id"] == "job-test-123"
+    assert enqueued_jobs and enqueued_jobs[0]["fn_name"] == "task_recalculate_scores"
+    assert enqueued_jobs[0]["profile_name"] == "special_ai_hybrid"
