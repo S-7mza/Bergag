@@ -197,6 +197,9 @@ html.light .text-amber-400 { color: #b45309 !important; }
 html.light .text-rose-200,
 html.light .text-rose-300,
 html.light .text-rose-400 { color: #be123c !important; }
+html.light .text-purple-200,
+html.light .text-purple-300,
+html.light .text-purple-400 { color: #6d28d9 !important; }
 html.light [class*="bg-emerald-500\/"],
 html.light [class*="bg-emerald-950"] { background-color: #ecfdf5 !important; }
 html.light [class*="bg-indigo-500\/"],
@@ -207,9 +210,12 @@ html.light [class*="bg-cyan-500\/"],
 html.light [class*="bg-cyan-950"] { background-color: #ecfeff !important; }
 html.light [class*="bg-rose-500\/"],
 html.light [class*="bg-rose-950"] { background-color: #fff1f2 !important; }
+html.light [class*="bg-purple-500\/"],
+html.light [class*="bg-purple-950"] { background-color: #f5f3ff !important; }
 html.light .bg-emerald-500,
 html.light .bg-emerald-600,
 html.light .bg-indigo-600,
+html.light .bg-purple-600,
 html.light .bg-cyan-500,
 html.light .bg-cyan-600,
 html.light .bg-rose-600,
