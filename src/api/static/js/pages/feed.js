@@ -2471,7 +2471,12 @@
                             this.aoPromptText = data.prompt || '';
                             this.aoPromptMeta = data;
                             this.aoPromptShowPreview = true;
-                            this.showToast(`✨ Prompt généré (${(data.char_count || 0).toLocaleString()} car.)`, 'success');
+                            const copied = await this._copyPromptText(this.aoPromptText);
+                            if (copied) {
+                                this.showToast(`📋 Prompt généré et copié (${(data.char_count || 0).toLocaleString()} car.) — prêt à coller dans votre IA !`, 'success');
+                            } else {
+                                this.showToast(`✨ Prompt généré (${(data.char_count || 0).toLocaleString()} car.) — cliquez sur Copier.`, 'success');
+                            }
                         } else {
                             this.showToast(data.detail || 'Erreur génération du prompt.', 'error');
                         }
@@ -2482,12 +2487,36 @@
                     }
                 },
 
+                async _copyPromptText(text) {
+                    if (!text) return false;
+                    try {
+                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                            await navigator.clipboard.writeText(text);
+                            return true;
+                        }
+                    } catch (e) {}
+                    try {
+                        const ta = document.createElement('textarea');
+                        ta.value = text;
+                        ta.setAttribute('readonly', '');
+                        ta.style.position = 'fixed';
+                        ta.style.opacity = '0';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        const ok = document.execCommand('copy');
+                        ta.remove();
+                        return !!ok;
+                    } catch (e) {
+                        return false;
+                    }
+                },
+
                 async copyAoPrompt() {
                     if (!this.aoPromptText) return;
-                    try {
-                        await navigator.clipboard.writeText(this.aoPromptText);
+                    const copied = await this._copyPromptText(this.aoPromptText);
+                    if (copied) {
                         this.showToast('📋 Prompt copié ! Collez-le dans votre IA locale ou cloud (Ollama, LM Studio, ChatGPT, Claude...).', 'success');
-                    } catch (e) {
+                    } else {
                         this.showToast('Impossible de copier automatiquement — utilisez l’aperçu.', 'warning');
                     }
                 },
@@ -2853,11 +2882,11 @@
                         activePrompt,
                         `Avis #${t.portal_id} | Réf: ${t.reference} | Acheteur: ${t.buyer_name} | Lieu: ${t.execution_location} | Clôture: ${t.deadline_at}`,
                         `<tender_cps_data>\nIntitulé: ${t.title}\nPrestation: ${t.prestation_type || 'N/A'}\nBordereau:\n${itemsText || '(Aucun article HTML)'}\n${cps.cps_excerpt ? 'Extrait CPS:\n' + cps.cps_excerpt : ''}\n</tender_cps_data>`,
-                        `Format JSON attendu pour POST /api/agent/antigravity/study/${t.portal_id}: {"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3|ARCHIVE","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"..."}`
+                        `Format JSON attendu pour POST /api/agent/expert/study/${t.portal_id}: {"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3|ARCHIVE","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"..."}`
                     ].filter(Boolean).join('\n\n');
 
                     navigator.clipboard.writeText(promptPack).then(() => {
-                        this.showToast(`Dossier #${t.portal_id} + prompt copié pour Antigravity !`, 'success');
+                        this.showToast(`Dossier #${t.portal_id} + prompt Studio Expert copié !`, 'success');
                     }).catch(() => {
                         this.showToast('Impossible de copier dans le presse-papier.', 'error');
                     });
@@ -2866,7 +2895,7 @@
                 async exportAntigravityBatch(limit = 10) {
                     this.agBatchLoading = true;
                     try {
-                        const res = await fetch(`/api/agent/antigravity/pending?limit=${limit}`);
+                        const res = await fetch(`/api/agent/expert/pending?limit=${limit}`);
                         const data = await res.json();
                         if (!res.ok) {
                             this.showToast(data.detail || 'Erreur lors de l\'export.', 'error');
@@ -2878,7 +2907,7 @@
                             `<tender_cps_data>\n${JSON.stringify(data.queue, null, 2)}\n</tender_cps_data>`
                         ].join('\n\n');
                         await navigator.clipboard.writeText(payloadText);
-                        this.showToast(`Lot de ${data.count} avis copié dans le presse-papier pour Antigravity !`, 'success');
+                        this.showToast(`Lot de ${data.count} avis copié dans le presse-papier (Studio Expert) !`, 'success');
                     } catch (e) {
                         this.showToast('Erreur export lot : ' + (e.message || e), 'error');
                     } finally {
@@ -2890,7 +2919,7 @@
                     try {
                         const parsed = JSON.parse(this.agBatchJsonInput);
                         const studies = Array.isArray(parsed) ? parsed : (parsed.studies || []);
-                        const res = await fetch('/api/agent/antigravity/batch-update', {
+                        const res = await fetch('/api/agent/expert/batch-update', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ studies })
@@ -2902,7 +2931,7 @@
                         }
                         this.agBatchModalOpen = false;
                         this.agBatchJsonInput = '';
-                        this.showToast(`${data.updated_count} études Antigravity enregistrées !`, 'success');
+                        this.showToast(`${data.updated_count} études expertes enregistrées !`, 'success');
                         await this.fetchFeed();
                     } catch (e) {
                         this.showToast('JSON invalide : ' + (e.message || e), 'error');
@@ -2913,18 +2942,18 @@
                     if (!this.activeTender) return;
                     try {
                         const parsed = JSON.parse(this.agStudyJsonInput);
-                        const res = await fetch(`/api/agent/antigravity/study/${this.activeTender.portal_id}`, {
+                        const res = await fetch(`/api/agent/expert/study/${this.activeTender.portal_id}`, {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify(parsed)
                         });
                         const data = await res.json();
                         if (!res.ok) {
-                            this.showToast(data.detail || 'Erreur lors de la sauvegarde Antigravity.', 'error');
+                            this.showToast(data.detail || 'Erreur lors de la sauvegarde Studio Expert.', 'error');
                             return;
                         }
                         this.agStudyEditorOpen = false;
-                        this.showToast(`Étude Antigravity enregistrée pour #${this.activeTender.portal_id} !`, 'success');
+                        this.showToast(`Étude Experte enregistrée pour #${this.activeTender.portal_id} !`, 'success');
                         await this.openModal(this.activeTender.portal_id, false);
                         await this.fetchFeed();
                     } catch (e) {

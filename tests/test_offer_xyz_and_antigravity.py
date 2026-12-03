@@ -123,7 +123,7 @@ async def test_scoring_cascade_empty_line_items_fallback_and_antigravity_overrid
         res_ag = await engine.evaluate_tender(tender_data, profile)
         assert res_ag.overall_score == 94.0
         assert res_ag.decision_recommendation == "GO"
-        assert res_ag.xyz_evaluation["source"] == "antigravity"
+        assert res_ag.xyz_evaluation["source"] == "expert_study"
         assert res_ag.antigravity_study is not None
     finally:
         antigravity_study_manager._studies = orig_studies
@@ -139,15 +139,15 @@ def test_antigravity_api_endpoints(client):
         antigravity_study_manager.ledger_path = Path("data/test_ag_ledger_tmp.json")
         # Viewer cannot save study
         denied = client.post(
-            "/api/agent/antigravity/study/999444",
+            "/api/agent/expert/study/999444",
             json={"verdict": "GO", "priority_tier": "P1", "opportunity_score": 88.0},
             headers=viewer_headers,
         )
         assert denied.status_code == 403
 
-        # Admin saves study
+        # Admin saves study via /api/agent/expert/study/{id}
         ok = client.post(
-            "/api/agent/antigravity/study/999444",
+            "/api/agent/expert/study/999444",
             json={
                 "verdict": "GO",
                 "priority_tier": "P1",
@@ -162,22 +162,29 @@ def test_antigravity_api_endpoints(client):
         )
         assert ok.status_code == 200
         assert ok.json()["study"]["portal_id"] == 999444
+        assert ok.json()["study"]["studied_by"].startswith("expert_study")
 
         # Unauthenticated read of study is rejected (401)
-        unauth = client.get("/api/agent/antigravity/study/999444")
+        unauth = client.get("/api/agent/expert/study/999444")
         assert unauth.status_code == 401
 
-        # Authenticated read of saved study succeeds
-        got = client.get("/api/agent/antigravity/study/999444", headers=admin_headers)
+        # Authenticated read of saved study succeeds (both new & legacy alias routes)
+        got = client.get("/api/agent/expert/study/999444", headers=admin_headers)
         assert got.status_code == 200
         assert got.json()["verdict"] == "GO"
+        got_legacy = client.get("/api/agent/antigravity/study/999444", headers=admin_headers)
+        assert got_legacy.status_code == 200
 
-        # UI contains Batch Studio & injection-safe delimiter
+        # UI contains Studio Expert & no visible Antigravity branding
         page = client.get("/")
         assert page.status_code == 200
-        assert "exportAntigravityBatch" in page.text
-        assert "applyAntigravityBatchJson" in page.text
-        assert "<tender_cps_data>" in page.text
+        assert "Studio Expert" in page.text
+        assert "Copier Dossier Expert" in page.text
+        assert "Studio Antigravity" not in page.text
+        feed_js = client.get("/static/js/pages/feed.js")
+        assert feed_js.status_code == 200
+        assert "<tender_cps_data>" in feed_js.text
+        assert "/api/agent/expert/study/" in feed_js.text
         assert "studioFilter" in page.text
     finally:
         antigravity_study_manager._studies = orig_studies

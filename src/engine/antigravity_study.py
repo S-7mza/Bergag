@@ -8,12 +8,13 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
-ANTIGRAVITY_LEDGER_PATH = Path("data/antigravity_studies_ledger.json")
+ANTIGRAVITY_LEDGER_PATH = Path("data/expert_studies_ledger.json")
+LEGACY_ANTIGRAVITY_LEDGER_PATH = Path("data/antigravity_studies_ledger.json")
 
 
 class AntigravityStudyRecord(BaseModel):
     """
-    Manual/Local AI Study & Decision record produced via Antigravity
+    Manual/Local AI Study & Decision record produced via Studio Expert
     for a specific procurement avis, at zero external LLM API cost.
     """
     portal_id: int
@@ -27,14 +28,14 @@ class AntigravityStudyRecord(BaseModel):
     cps_findings: Dict[str, Any] = Field(default_factory=dict)
     bid_strategy: str = Field(default="")
     custom_prompt_used: Optional[str] = None
-    studied_by: str = Field(default="antigravity")
+    studied_by: str = Field(default="expert_study")
     studied_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
 class AntigravityStudyManager:
     """
-    Manages zero-cost local AI studies executed via Antigravity.
-    Persists atomically to data/antigravity_studies_ledger.json.
+    Manages zero-cost local AI studies executed via Studio Expert.
+    Persists atomically to data/expert_studies_ledger.json (with legacy ledger fallback).
     """
 
     def __init__(self, ledger_path: Optional[Path] = None):
@@ -43,15 +44,23 @@ class AntigravityStudyManager:
         self._load()
 
     def _load(self):
-        if self.ledger_path.exists():
+        path_to_read = self.ledger_path
+        if (
+            not path_to_read.exists()
+            and self.ledger_path == ANTIGRAVITY_LEDGER_PATH
+            and LEGACY_ANTIGRAVITY_LEDGER_PATH.exists()
+        ):
+            path_to_read = LEGACY_ANTIGRAVITY_LEDGER_PATH
+
+        if path_to_read.exists():
             try:
-                raw = json.loads(self.ledger_path.read_text(encoding="utf-8"))
+                raw = json.loads(path_to_read.read_text(encoding="utf-8"))
                 self._studies = {
                     int(k): AntigravityStudyRecord(**v)
                     for k, v in raw.items()
                 }
             except Exception as e:
-                logger.warning(f"Could not load Antigravity studies ledger: {e}")
+                logger.warning(f"Could not load expert studies ledger: {e}")
                 self._studies = {}
 
     def _persist(self):

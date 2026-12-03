@@ -146,7 +146,8 @@ class AntigravityBatchInput(BaseModel):
     studies: List[AntigravityStudyRecord]
 
 
-@router.get("/antigravity/pending")
+@router.get("/expert/pending")
+@router.get("/antigravity/pending", include_in_schema=False)
 async def get_pending_antigravity_studies(
     limit: int = Query(25, ge=1, le=200),
     include_studied: bool = Query(False, description="Include already studied avis"),
@@ -270,25 +271,27 @@ async def get_pending_antigravity_studies(
     }
 
 
-@router.get("/antigravity/study/{portal_id}")
+@router.get("/expert/study/{portal_id}")
+@router.get("/antigravity/study/{portal_id}", include_in_schema=False)
 async def get_antigravity_study(
     portal_id: int,
     user: User = Depends(get_current_user),
 ):
-    """Returns the saved Antigravity manual AI study for an avis, if any (authenticated)."""
+    """Returns the saved Studio Expert manual study for an avis, if any (authenticated)."""
     study = antigravity_study_manager.get_study(portal_id)
     if not study:
-        raise HTTPException(status_code=404, detail=f"Aucune étude Antigravity enregistrée pour #{portal_id}.")
+        raise HTTPException(status_code=404, detail=f"Aucune étude experte enregistrée pour #{portal_id}.")
     return study.model_dump()
 
 
-@router.post("/antigravity/study/{portal_id}")
+@router.post("/expert/study/{portal_id}")
+@router.post("/antigravity/study/{portal_id}", include_in_schema=False)
 async def save_antigravity_study(
     portal_id: int,
     payload: AntigravityStudyInput,
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
-    """Saves or updates a local Antigravity AI diagnosis for a specific avis."""
+    """Saves or updates a Studio Expert diagnosis for a specific avis."""
     record = AntigravityStudyRecord(
         portal_id=portal_id,
         verdict=payload.verdict,
@@ -301,7 +304,7 @@ async def save_antigravity_study(
         cps_findings=payload.cps_findings,
         bid_strategy=payload.bid_strategy,
         custom_prompt_used=payload.custom_prompt_used,
-        studied_by=f"antigravity ({user.username or user.email})",
+        studied_by=f"expert_study ({user.username or user.email})",
     )
     saved = antigravity_study_manager.save_study(record)
     invalidate_tender_cache(portal_id)
@@ -310,12 +313,13 @@ async def save_antigravity_study(
     return {"success": True, "study": saved.model_dump()}
 
 
-@router.post("/antigravity/batch-update")
+@router.post("/expert/batch-update")
+@router.post("/antigravity/batch-update", include_in_schema=False)
 async def batch_update_antigravity_studies(
     payload: AntigravityBatchInput,
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
-    """Bulk-saves multiple local Antigravity AI studies and invalidates feed cache."""
+    """Bulk-saves multiple Studio Expert diagnoses and invalidates feed cache."""
     count = antigravity_study_manager.save_batch(payload.studies)
     for rec in payload.studies:
         invalidate_tender_cache(rec.portal_id)

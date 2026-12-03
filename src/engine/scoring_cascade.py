@@ -346,7 +346,7 @@ class ScoringCascadeEngine:
             overall_score = round(ag_study.opportunity_score, 1)
             verdict = ag_study.verdict
             if ag_study.why_reasons:
-                reasoning = f"🧠 Étude Antigravity ({ag_study.priority_tier}) : " + " • ".join(ag_study.why_reasons[:3])
+                reasoning = f"🧠 Étude Experte ({ag_study.priority_tier}) : " + " • ".join(ag_study.why_reasons[:3])
             xyz_res = OpportunityXYZResult(
                 opportunity_score=ag_study.opportunity_score,
                 technical_fit_x=ag_study.technical_fit_x or overall_score,
@@ -354,11 +354,11 @@ class ScoringCascadeEngine:
                 win_probability_z=ag_study.win_probability_z or xyz_res.win_probability_z,
                 priority_tier=ag_study.priority_tier,
                 attention_drivers=[
-                    AttentionDriver(axis="X", impact="ANTIGRAVITY", label="Analyse Experte", detail=r)
+                    AttentionDriver(axis="X", impact="EXPERT", label="Analyse Experte", detail=r)
                     for r in ag_study.why_reasons[:5]
                 ] or xyz_res.attention_drivers,
                 cps_findings=cps_findings,
-                source="antigravity",
+                source="expert_study",
             )
 
         return CascadeEvaluationResult(

@@ -352,7 +352,12 @@ window.BergagDossierMixin = function () {
                     this.aoPromptMeta = data;
                     this.aoPromptShowPreview = true;
                     const cpsBadge = data.cps_included ? ' · CPS inclus' : (data.has_zip ? ' · PJ incluses' : ' · Sans PJ');
-                    Alpine.store('app').showToast(`✨ Prompt généré (${(data.char_count || 0).toLocaleString()} car.${cpsBadge})`, 'success');
+                    const copied = await this._copyPromptText(this.aoPromptText);
+                    if (copied) {
+                        Alpine.store('app').showToast(`📋 Prompt généré et copié (${(data.char_count || 0).toLocaleString()} car.${cpsBadge}) — prêt à coller dans votre IA !`, 'success');
+                    } else {
+                        Alpine.store('app').showToast(`✨ Prompt généré (${(data.char_count || 0).toLocaleString()} car.${cpsBadge}) — cliquez sur Copier.`, 'success');
+                    }
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur génération du prompt.', 'error');
                 }
@@ -363,12 +368,36 @@ window.BergagDossierMixin = function () {
             }
         },
 
+        async _copyPromptText(text) {
+            if (!text) return false;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(text);
+                    return true;
+                }
+            } catch (e) {}
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                const ok = document.execCommand('copy');
+                ta.remove();
+                return !!ok;
+            } catch (e) {
+                return false;
+            }
+        },
+
         async copyAoPrompt() {
             if (!this.aoPromptText) return;
-            try {
-                await navigator.clipboard.writeText(this.aoPromptText);
+            const copied = await this._copyPromptText(this.aoPromptText);
+            if (copied) {
                 Alpine.store('app').showToast('📋 Prompt copié ! Collez-le dans votre IA.', 'success');
-            } catch (e) {
+            } else {
                 Alpine.store('app').showToast('Utilisez l’aperçu pour copier.', 'warning');
             }
         },
@@ -428,11 +457,11 @@ window.BergagDossierMixin = function () {
                 activePrompt,
                 `Avis #${t.portal_id} | Réf: ${t.reference} | Acheteur: ${t.buyer_name} | Lieu: ${t.execution_location} | Clôture: ${t.deadline_at}`,
                 `<tender_cps_data>\nIntitulé: ${t.title}\nPrestation: ${t.prestation_type || 'N/A'}\nBordereau:\n${itemsText || '(Aucun article HTML)'}\n${cps.cps_excerpt ? 'Extrait CPS:\n' + cps.cps_excerpt : ''}\n</tender_cps_data>`,
-                `Format JSON attendu pour POST /api/agent/antigravity/study/${t.portal_id}: {"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3|ARCHIVE","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"..."}`,
+                `Format JSON attendu pour POST /api/agent/expert/study/${t.portal_id}: {"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3|ARCHIVE","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"..."}`,
             ].filter(Boolean).join('\n\n');
 
             navigator.clipboard.writeText(promptPack).then(() => {
-                Alpine.store('app').showToast(`Dossier #${t.portal_id} + prompt copié pour Antigravity !`, 'success');
+                Alpine.store('app').showToast(`Dossier #${t.portal_id} + prompt Studio Expert copié !`, 'success');
             }).catch(() => {
                 Alpine.store('app').showToast('Impossible de copier.', 'error');
             });
@@ -442,14 +471,14 @@ window.BergagDossierMixin = function () {
             if (!this.tender) return;
             try {
                 const parsed = JSON.parse(this.agStudyJsonInput);
-                const res = await window.BergagAPI.post(`/api/agent/antigravity/study/${this.tender.portal_id}`, parsed);
+                const res = await window.BergagAPI.post(`/api/agent/expert/study/${this.tender.portal_id}`, parsed);
                 const data = await res.json();
                 if (!res.ok) {
-                    Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde Antigravity.', 'error');
+                    Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde Studio Expert.', 'error');
                     return;
                 }
                 this.agStudyEditorOpen = false;
-                Alpine.store('app').showToast(`Étude Antigravity enregistrée pour #${this.tender.portal_id} !`, 'success');
+                Alpine.store('app').showToast(`Étude Experte enregistrée pour #${this.tender.portal_id} !`, 'success');
                 if (this.loadDossier) await this.loadDossier();
             } catch (e) {
                 Alpine.store('app').showToast('JSON invalide : ' + (e.message || e), 'error');
@@ -561,16 +590,10 @@ window.BergagDossierMixin = function () {
                     await Promise.allSettled(marketTasks);
                 }
 
-                // 4. Generate complete AI prompt (guaranteed to include OCR) + copy to clipboard
+                // 4. Generate complete AI prompt (auto-copies & notifies inside generateAoPrompt)
                 this.fullAnalysisStep = 'prompt';
                 this.accExperts = true;
                 await this.generateAoPrompt();
-                if (this.aoPromptText && navigator.clipboard) {
-                    try {
-                        await navigator.clipboard.writeText(this.aoPromptText);
-                        Alpine.store('app').showToast('⚡ Analyse terminée — Prompt complet (+ OCR) copié !', 'success');
-                    } catch (e) {}
-                }
                 this.fullAnalysisStep = 'done';
             } finally {
                 this.fullAnalysisRunning = false;

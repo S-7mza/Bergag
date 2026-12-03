@@ -923,11 +923,11 @@ async def get_tender_feed(
                                 win_probability_z=ag_rec.win_probability_z or 70.0,
                                 priority_tier=ag_rec.priority_tier,
                                 attention_drivers=[
-                                    AttentionDriver(axis="X", impact="ANTIGRAVITY", label="Analyse Experte", detail=r)
+                                    AttentionDriver(axis="X", impact="EXPERT", label="Analyse Experte", detail=r)
                                     for r in ag_rec.why_reasons[:5]
                                 ],
                                 cps_findings=CPSDeterministicExtractor.extract(tender_dict),
-                                source="antigravity",
+                                source="expert_study",
                             ).model_dump()
                         else:
                             xyz_eval = OpportunityXYZEngine.evaluate(

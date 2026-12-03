@@ -5,7 +5,7 @@
 {% block og_meta %}{{ og_tags | safe }}{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261203h"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261203j"></script>
 <script src="/static/js/pages/avis_detail.js?v=20261203f"></script>
 {% endblock %}
 
@@ -289,11 +289,11 @@
                         </div>
                     </div>
 
-                    <!-- Accordéon 4: Outils Experts, Prompt IA & Antigravity -->
+                    <!-- Accordéon 4: Outils Experts, Prompt IA & Studio Expert -->
                     <div class="bg-slate-950/70 border border-slate-800 rounded-2xl overflow-hidden">
                         <button type="button" @click="accExperts = !accExperts" class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60">
-                            <span class="font-bold text-slate-100 text-xs"><span class="text-slate-400 mr-1.5" x-text="accExperts ? '▾' : '▸'"></span>🛠️ Outils Experts, Prompt IA &amp; Antigravity</span>
-                            <span class="text-[10px] font-mono text-indigo-300" x-text="'Prompt IA · Antigravity · ' + (attachmentFiles?.file_count || 0) + ' fic.'"></span>
+                            <span class="font-bold text-slate-100 text-xs"><span class="text-slate-400 mr-1.5" x-text="accExperts ? '▾' : '▸'"></span>🛠️ Outils Experts, Prompt IA &amp; Studio Expert</span>
+                            <span class="text-[10px] font-mono text-indigo-300" x-text="'Prompt IA · Studio Expert · ' + (attachmentFiles?.file_count || 0) + ' fic.'"></span>
                         </button>
                         <div x-show="accExperts" x-cloak class="p-4 border-t border-slate-800/70">
                             {% include "partials/expert_prompt_tools.html" %}

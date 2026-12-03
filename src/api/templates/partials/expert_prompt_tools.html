@@ -1,4 +1,4 @@
-<!-- Shared Zone 4: Outils Experts, Prompt IA, Antigravity Studio & Explorateur CPS/DCE -->
+<!-- Shared Zone 4: Outils Experts, Prompt IA, Studio Expert & Explorateur CPS/DCE -->
 <div class="space-y-4">
     <!-- 1. Vote rapide Alignement Profil -->
     <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-900/70 border border-slate-800">
@@ -16,28 +16,28 @@
         </div>
     </div>
 
-    <!-- 2. Studio Antigravity (Prompt + JSON Study) -->
+    <!-- 2. Studio Expert (Prompt + JSON Study) -->
     <div class="p-3.5 rounded-xl bg-slate-900/60 border border-indigo-500/25 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-                <span class="text-xs font-bold text-white block">🧭 Studio Antigravity (Prompt &amp; Étude JSON)</span>
+                <span class="text-xs font-bold text-white block">🧭 Studio Expert (Prompt &amp; Étude JSON)</span>
                 <span class="text-[10px] text-slate-400">Copiez le dossier complet avec prompt ou importez le JSON d'étude.</span>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
                 <button type="button" @click="copyAntigravityPrompt()"
                         class="px-2.5 py-1.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-200 border border-indigo-500/40 font-semibold text-[11px]">
-                    📋 Copier pour Antigravity
+                    📋 Copier Dossier Expert
                 </button>
                 <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="openAgStudyEditor()"
                         class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-[11px]">
-                    ✏️ Mettre à jour (Antigravity)
+                    ✏️ Importer Décision (JSON)
                 </button>
             </div>
         </div>
 
         <div x-show="agStudyEditorOpen" x-cloak class="p-3 rounded-xl bg-slate-950 border border-indigo-500/40 space-y-2">
             <div class="flex justify-between items-center">
-                <span class="font-bold text-indigo-300 text-[11px]">Coller le JSON d'étude généré par Antigravity :</span>
+                <span class="font-bold text-indigo-300 text-[11px]">Coller le JSON d'étude experte :</span>
                 <button type="button" @click="agStudyEditorOpen = false" class="text-slate-400 hover:text-white">&times;</button>
             </div>
             <textarea x-model="agStudyJsonInput" rows="5"
