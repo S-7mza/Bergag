@@ -207,7 +207,7 @@ _OCR_PREWARM_TASKS: Dict[int, Any] = {}
 
 
 def _archive_pdfs_already_cached(cache_file: Path) -> bool:
-    """Returns True if every PDF inside cache_file already has a disk text/OCR cache entry."""
+    """Returns True if every PDF inside cache_file has usable native text (cached immediately) or cached OCR."""
     from src.scraper.attachment_worker import AttachmentWorker
 
     worker = AttachmentWorker()
@@ -219,8 +219,12 @@ def _archive_pdfs_already_cached(cache_file: Path) -> bool:
                     continue
                 if member.lower().endswith(".pdf"):
                     has_pdf = True
-                    if worker._read_pdf_cache(zf.read(member), member) is None:
-                        return False
+                    pdf_bytes = zf.read(member)
+                    if worker._read_pdf_cache(pdf_bytes, member) is None:
+                        # Try fast native-text-only extraction (zero OCR); digital PDFs cache immediately
+                        ef = worker._extract_pdf(pdf_bytes, member, use_cache=True, allow_ocr=False)
+                        if ef.is_scanned or not (ef.text or "").strip():
+                            return False
         return has_pdf
     except Exception:
         return False
@@ -312,7 +316,15 @@ async def get_tender_ocr_status(portal_id: int) -> Dict[str, Any]:
                     continue
                 files_total += 1
                 if lower.endswith(".pdf"):
-                    cached = worker._read_pdf_cache(zf.read(member), member)
+                    pdf_bytes = zf.read(member)
+                    cached = worker._read_pdf_cache(pdf_bytes, member)
+                    if cached is None:
+                        # Fast native-text pass: digital PDFs resolve directly without triggering OCR
+                        native_ef = worker._extract_pdf(pdf_bytes, member, use_cache=True, allow_ocr=False)
+                        if not native_ef.is_scanned and (native_ef.text or "").strip():
+                            cached = native_ef
+                        else:
+                            is_scanned = True
                     if cached is not None and (cached.text or "").strip():
                         files_ready += 1
                         chars_extracted += len(cached.text.strip())

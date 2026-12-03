@@ -49,7 +49,7 @@
             <span class="shrink-0" x-text="ocrStatus?.status === 'ready' ? '✓' : (ocrStatus?.status === 'running' ? '⏳' : (ocrStatus?.status === 'needs_ocr_unavailable' ? '⚠️' : '📎'))"></span>
             <span class="truncate font-semibold"
                   x-text="ocrStatus?.status === 'ready'
-                      ? ('OCR/Texte ' + (ocrStatus.chars_extracted >= 1000 ? (Math.round(ocrStatus.chars_extracted / 100) / 10 + 'k') : ocrStatus.chars_extracted) + ' car.')
+                      ? ((ocrStatus.ocr_applied ? 'OCR ' : 'Texte PDF ') + (ocrStatus.chars_extracted >= 1000 ? (Math.round(ocrStatus.chars_extracted / 100) / 10 + 'k') : ocrStatus.chars_extracted) + ' car.')
                       : (ocrStatus?.status === 'running'
                           ? 'Extraction OCR...'
                           : (ocrStatus?.status === 'needs_ocr_unavailable'

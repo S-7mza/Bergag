@@ -326,7 +326,13 @@ class AttachmentWorker:
         except Exception as err:
             logger.debug(f"Could not write PDF text cache for '{ef.filename}': {err}")
 
-    def _extract_pdf(self, pdf_bytes: bytes, filename: str, use_cache: bool = True) -> ExtractedFile:
+    def _extract_pdf(
+        self,
+        pdf_bytes: bytes,
+        filename: str,
+        use_cache: bool = True,
+        allow_ocr: bool = True,
+    ) -> ExtractedFile:
         """2-tier per-page PDF extraction: cached/validated native text (+ tables) first, OSD-rotated OCR fallback."""
         if use_cache:
             cached = self._read_pdf_cache(pdf_bytes, filename)
@@ -410,7 +416,7 @@ class AttachmentWorker:
 
                     # Tier 2: Page lacks usable native text -> mark scanned & run OSD-corrected OCR
                     is_scanned = True
-                    if HAS_TESSERACT and ocr_pages_done < max_ocr_pages:
+                    if allow_ocr and HAS_TESSERACT and ocr_pages_done < max_ocr_pages:
                         ocr_pages_done += 1
                         page_images = self._render_pdf_page_image(
                             pdf_bytes, page_idx, fitz_doc, pypdf_reader, ppm_dir
@@ -450,7 +456,7 @@ class AttachmentWorker:
             is_scanned=is_scanned,
             ocr_applied=ocr_applied,
         )
-        if use_cache:
+        if use_cache and (allow_ocr or not is_scanned):
             self._write_pdf_cache(pdf_bytes, ef)
         return ef
 
