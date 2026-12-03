@@ -1753,3 +1753,69 @@ async def get_feedback_learning_stats(
 ):
     """Returns RLHF alignment statistics and learned vocabulary for the profile"""
     return feedback_manager.get_profile_stats(profile_name)
+
+
+@router.get("/feed/high-score-alerts")
+async def get_high_score_alerts(
+    response: Response,
+    profile_name: Optional[str] = Query(None, description="Preferred sector profile"),
+    min_score: float = Query(70.0, ge=0.0, le=100.0),
+    limit: int = Query(15, ge=1, le=50),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+):
+    """
+    Fast >= 70% alert endpoint for BDC & AO notifications (desktop/mobile PWA & Plus menu).
+    Checks max(match_score, ai_matching_rate, xyz_score) >= min_score and safely resolves allowed profile.
+    """
+    chosen_profile = (profile_name or "").strip() or (user.default_profile or "it_hardware")
+    if not user_can_access_profile(user, chosen_profile):
+        allowed = [p for p in (user.allowed_profiles or []) if p and p != "*"]
+        chosen_profile = allowed[0] if allowed else (user.default_profile or "it_hardware")
+
+    all_open = await get_tender_feed(
+        response=response,
+        profile_name=chosen_profile,
+        min_score=0.0,
+        source_type="all",
+        status_filter="open",
+        sort_by="id_desc",
+        limit=2500,
+        offset=0,
+        session=session,
+        user=user,
+    )
+
+    def _best_score(it: TenderFeedItem) -> float:
+        s_rule = float(it.match_score or 0.0)
+        s_ai = float(it.ai_matching.matching_rate or 0.0) if it.ai_matching and hasattr(it.ai_matching, "matching_rate") else (
+            float(it.ai_matching.get("matching_rate", 0.0) or 0.0) if isinstance(it.ai_matching, dict) else 0.0
+        )
+        s_xyz = float((it.xyz_evaluation or {}).get("opportunity_score", 0.0) or 0.0)
+        return max(s_rule, s_ai, s_xyz)
+
+    matched: List[Dict[str, Any]] = []
+    for it in all_open:
+        best = _best_score(it)
+        if best >= min_score:
+            src = (it.source_type or "bdc").lower()
+            matched.append({
+                "portal_id": it.portal_id,
+                "source_type": src,
+                "reference": it.reference,
+                "title": it.title,
+                "buyer_name": it.buyer_name,
+                "deadline_at": it.deadline_at,
+                "score": round(best, 1),
+                "match_score": round(float(it.match_score or 0.0), 1),
+                "url": f"/ao/{it.portal_id}" if src == "ao" else f"/avis/{it.portal_id}",
+            })
+
+    matched.sort(key=lambda x: (x["score"], x["portal_id"]), reverse=True)
+    return {
+        "success": True,
+        "profile_used": chosen_profile,
+        "min_score": min_score,
+        "total_count": len(matched),
+        "items": matched[:limit],
+    }

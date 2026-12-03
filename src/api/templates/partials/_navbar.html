@@ -174,6 +174,16 @@
                                 <span x-text="$store.pwa?.checkingAlerts ? 'Scan...' : 'Vérifier / Tester'"></span>
                             </button>
                         </div>
+                        <div x-show="$store.pwa?.diagNote" x-cloak class="text-[10px] text-amber-300/90 leading-tight" x-text="$store.pwa?.diagNote"></div>
+                        <div x-show="($store.pwa?.recentAlerts || []).length > 0" x-cloak class="space-y-1 pt-1 border-t border-white/[0.06]">
+                            <template x-for="al in ($store.pwa?.recentAlerts || []).slice(0, 3)" :key="al.portal_id">
+                                <a :href="al.url" @click="desktopMoreOpen = false"
+                                   class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] text-[10px] text-slate-200">
+                                    <span class="truncate" x-text="al.source_type.toUpperCase() + ' #' + al.portal_id + ' · ' + (al.title || '')"></span>
+                                    <span class="font-mono font-bold text-emerald-400 shrink-0" x-text="Math.round(al.score) + '%'"></span>
+                                </a>
+                            </template>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -324,6 +334,16 @@
                             class="text-emerald-400 hover:text-emerald-300 font-semibold shrink-0 disabled:opacity-50">
                         <span x-text="$store.pwa?.checkingAlerts ? 'Scan...' : 'Vérifier / Tester'"></span>
                     </button>
+                </div>
+                <div x-show="$store.pwa?.diagNote" x-cloak class="text-[10px] text-amber-300/90 leading-tight" x-text="$store.pwa?.diagNote"></div>
+                <div x-show="($store.pwa?.recentAlerts || []).length > 0" x-cloak class="space-y-1 pt-1.5 border-t border-white/[0.06]">
+                    <template x-for="al in ($store.pwa?.recentAlerts || []).slice(0, 3)" :key="al.portal_id">
+                        <a :href="al.url" @click="mobileMoreOpen = false"
+                           class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] text-[11px] text-slate-200">
+                            <span class="truncate" x-text="al.source_type.toUpperCase() + ' #' + al.portal_id + ' · ' + (al.title || '')"></span>
+                            <span class="font-mono font-bold text-emerald-400 shrink-0" x-text="Math.round(al.score) + '%'"></span>
+                        </a>
+                    </template>
                 </div>
             </div>
         </div>

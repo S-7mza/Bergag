@@ -365,3 +365,87 @@ def test_recent_ingested_profile_endpoint_scores_uncached_tender(monkeypatch):
     assert out["success"] is True
     assert out["summary"]["total_ingested"] == 1
     assert out["important_items"][0]["portal_id"] == 999991
+
+
+def test_high_score_alerts_endpoint_and_pwa_fallback(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from src.api.auth import User, get_current_user
+    from src.api.main import app
+    from src.api.routes import feed as feed_mod
+    from src.database.session import get_db_session
+
+    async def fake_feed(*args, **kwargs):
+        return [
+            SimpleNamespace(
+                portal_id=700001,
+                source_type="bdc",
+                reference="01/2026",
+                title="Plateforme IA",
+                buyer_name="Ministère A",
+                deadline_at="31/12/2026 12:00",
+                match_score=48.0,
+                ai_matching=SimpleNamespace(matching_rate=82.0),
+                xyz_evaluation={"opportunity_score": 60.0},
+            ),
+            SimpleNamespace(
+                portal_id=700002,
+                source_type="ao",
+                reference="02/2026/AO",
+                title="Système Vidéo",
+                buyer_name="Ministère B",
+                deadline_at="31/12/2026 12:00",
+                match_score=76.0,
+                ai_matching=None,
+                xyz_evaluation={"opportunity_score": 76.0},
+            ),
+            SimpleNamespace(
+                portal_id=700003,
+                source_type="bdc",
+                reference="03/2026",
+                title="Hors sujet",
+                buyer_name="Ministère C",
+                deadline_at="31/12/2026 12:00",
+                match_score=20.0,
+                ai_matching=SimpleNamespace(matching_rate=15.0),
+                xyz_evaluation={"opportunity_score": 18.0},
+            ),
+        ]
+
+    monkeypatch.setattr(feed_mod, "get_tender_feed", fake_feed)
+
+    restricted_user = User(
+        id="u2",
+        email="analyst@bergag.ma",
+        full_name="Analyst",
+        title="Analyst",
+        role="analyst",
+        avatar_color="cyan",
+        permissions=["feed:view"],
+        default_profile="special_ai_hybrid",
+        allowed_profiles=["special_ai_hybrid"],
+    )
+
+    app.dependency_overrides[get_current_user] = lambda: restricted_user
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+    try:
+        # Passing disallowed 'it_hardware' should gracefully fall back to user's allowed profile instead of 403
+        res = client.get("/api/feed/high-score-alerts?profile_name=it_hardware&min_score=70")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["success"] is True
+        assert body["profile_used"] == "special_ai_hybrid"
+        assert body["total_count"] == 2
+        pids = {item["portal_id"] for item in body["items"]}
+        assert pids == {700001, 700002}
+        assert next(i for i in body["items"] if i["portal_id"] == 700002)["url"] == "/ao/700002"
+
+        pwa_js = client.get("/static/js/core/pwa.js").text
+        assert "/api/feed/high-score-alerts" in pwa_js
+        assert "reg.active" in pwa_js
+        assert "showInAppAlertBanner" in pwa_js
+
+        feed_js = client.get("/static/js/pages/feed.js").text
+        assert "window.__BERGAG_SHOW_TOAST__" in feed_js
+    finally:
+        app.dependency_overrides.clear()

@@ -8,7 +8,7 @@
     const ALERTS_ENABLED_KEY = 'bergag_pwa_alerts_70_v1';
     const NOTIFIED_LEDGER_KEY = 'bergag_pwa_notified_70_v1';
     const PROFILE_STORAGE_KEY = 'bergag_active_profile';
-    const POLL_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes while open/backgrounded
+    const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes while open/backgrounded
     const MIN_SCORE_THRESHOLD = 70;
 
     let deferredInstallPrompt = window.__BERGAG_PWA_PROMPT__ || null;
@@ -27,6 +27,10 @@
     function detectStandalone() {
         return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
             window.navigator.standalone === true;
+    }
+
+    function isSecureContextForPush() {
+        return Boolean(window.isSecureContext || ['localhost', '127.0.0.1'].includes(window.location.hostname));
     }
 
     function readNotifiedLedger() {
@@ -85,19 +89,82 @@
                 return;
             }
         } catch (e) {}
-        // Standalone DOM fallback toast so feedback is never silent
         try {
             const existing = document.getElementById('bergag-pwa-fallback-toast');
             if (existing) existing.remove();
             const el = document.createElement('div');
             el.id = 'bergag-pwa-fallback-toast';
             const bg = type === 'warning' ? '#b45309' : (type === 'success' ? '#047857' : '#1e293b');
-            el.style.cssText = `position:fixed;top:20px;right:20px;z-index:99999;background:${bg};color:#fff;padding:12px 16px;border-radius:12px;font:600 12px/1.4 Inter,sans-serif;box-shadow:0 10px 25px rgba(0,0,0,0.35);max-width:360px;`;
+            el.style.cssText = `position:fixed;top:20px;right:20px;z-index:99999;background:${bg};color:#fff;padding:12px 16px;border-radius:12px;font:600 12px/1.4 Inter,sans-serif;box-shadow:0 10px 25px rgba(0,0,0,0.45);max-width:360px;`;
             el.textContent = msg;
             document.body.appendChild(el);
-            setTimeout(() => { if (el.parentNode) el.remove(); }, 4500);
+            setTimeout(() => { if (el.parentNode) el.remove(); }, 5000);
         } catch (e2) {}
-        console.info('[Bergag PWA]', msg);
+    }
+
+    function showInAppAlertBanner({ title, body, url }) {
+        try {
+            const existing = document.getElementById('bergag-pwa-alert-banner');
+            if (existing) existing.remove();
+
+            const card = document.createElement('div');
+            card.id = 'bergag-pwa-alert-banner';
+            card.className = 'fixed top-16 right-4 z-[99998] w-[calc(100vw-2rem)] max-w-sm bg-[#11141b] border border-emerald-500/45 rounded-2xl p-3.5 shadow-2xl text-xs text-slate-100 space-y-2';
+
+            const row = document.createElement('div');
+            row.className = 'flex items-start justify-between gap-2';
+
+            const info = document.createElement('div');
+            info.className = 'min-w-0 space-y-0.5';
+            const tEl = document.createElement('div');
+            tEl.className = 'font-bold text-emerald-300 leading-snug';
+            tEl.textContent = title || 'Alerte Bergag ≥ 70%';
+            const bEl = document.createElement('div');
+            bEl.className = 'text-[11px] text-slate-300 line-clamp-2';
+            bEl.textContent = body || '';
+            info.appendChild(tEl);
+            if (body) info.appendChild(bEl);
+
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'text-slate-400 hover:text-white text-base leading-none px-1 shrink-0';
+            closeBtn.textContent = '×';
+            closeBtn.onclick = () => card.remove();
+
+            row.appendChild(info);
+            row.appendChild(closeBtn);
+            card.appendChild(row);
+
+            if (url) {
+                const act = document.createElement('a');
+                act.href = url;
+                act.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px]';
+                act.textContent = 'Ouvrir l’offre →';
+                card.appendChild(act);
+            }
+
+            document.body.appendChild(card);
+            setTimeout(() => { if (card.parentNode) card.remove(); }, 9000);
+        } catch (e) {}
+    }
+
+    async function getActiveSwRegistration() {
+        if (!('serviceWorker' in navigator)) return null;
+        try {
+            if (!swRegistration) {
+                swRegistration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+            }
+            if (swRegistration.active) return swRegistration;
+            const ready = await Promise.race([
+                navigator.serviceWorker.ready,
+                new Promise((resolve) => setTimeout(() => resolve(swRegistration), 1800)),
+            ]);
+            if (ready) swRegistration = ready;
+            return swRegistration;
+        } catch (err) {
+            console.warn('[Bergag PWA] ServiceWorker registration failed:', err);
+            return null;
+        }
     }
 
     const pwaState = {
@@ -109,20 +176,49 @@
         notifSupported: typeof window !== 'undefined' && 'Notification' in window,
         notifPermission: (typeof Notification !== 'undefined' && Notification.permission) ? Notification.permission : 'default',
         notifEnabled: false,
+        osNotifGranted: false,
         checkingAlerts: false,
         lastCheckText: '',
         lastMatchCount: null,
+        recentAlerts: [],
+        diagNote: '',
         minScore: MIN_SCORE_THRESHOLD,
 
         syncState() {
             this.isInstalled = detectStandalone();
             this.canNativeInstall = Boolean(deferredInstallPrompt) && !this.isInstalled;
+            this.notifSupported = typeof window !== 'undefined' && 'Notification' in window;
             this.notifPermission = (typeof Notification !== 'undefined' && Notification.permission) ? Notification.permission : 'default';
+            this.osNotifGranted = this.notifSupported && this.notifPermission === 'granted';
+
             let storedEnabled = false;
             try {
                 storedEnabled = localStorage.getItem(ALERTS_ENABLED_KEY) === '1';
             } catch (e) {}
-            this.notifEnabled = this.notifSupported && this.notifPermission === 'granted' && storedEnabled;
+
+            // Alert scanning runs if user enabled alerts (using OS popups if granted, or in-app banner fallback)
+            this.notifEnabled = storedEnabled;
+            this.diagNote = this._computeDiagNote();
+        },
+
+        _computeDiagNote() {
+            if (!this.notifEnabled) return '';
+            if (!isSecureContextForPush()) {
+                return 'Mode in-app actif (HTTPS requis pour popups OS)';
+            }
+            if (!this.notifSupported) {
+                if (this.isIos && !this.isInstalled) {
+                    return 'Mode in-app actif (iOS : installez PWA pour push)';
+                }
+                return 'Mode in-app actif (navigateur sans API Notification)';
+            }
+            if (this.notifPermission === 'denied') {
+                return 'Mode in-app actif (notifs bloquées dans ce navigateur)';
+            }
+            if (this.notifPermission === 'granted') {
+                return 'Popups navigateur + alertes in-app actifs';
+            }
+            return 'Mode in-app actif';
         },
 
         setActiveProfile(profileId) {
@@ -139,16 +235,11 @@
         },
 
         async registerServiceWorker() {
-            if (!('serviceWorker' in navigator)) return null;
-            if (swRegistration) return swRegistration;
-            try {
-                swRegistration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+            const reg = await getActiveSwRegistration();
+            if (reg && reg.active) {
                 this.swReady = true;
-                return swRegistration;
-            } catch (err) {
-                console.warn('[Bergag PWA] ServiceWorker registration failed:', err);
-                return null;
             }
+            return reg;
         },
 
         async promptInstall() {
@@ -193,14 +284,11 @@
         },
 
         async toggleScoreAlerts() {
-            if (!this.notifSupported) {
-                showToastMessage('Les notifications navigateur ne sont pas supportées sur cet appareil.', 'warning');
-                return false;
-            }
             this.syncState();
             if (this.notifEnabled) {
                 try { localStorage.setItem(ALERTS_ENABLED_KEY, '0'); } catch (e) {}
                 this.notifEnabled = false;
+                this.diagNote = '';
                 if (pollTimer) {
                     clearInterval(pollTimer);
                     pollTimer = null;
@@ -209,71 +297,146 @@
                 return false;
             }
 
-            let perm = Notification.permission;
-            if (perm !== 'granted') {
+            // Enable alerts first so permission issues still support reliable in-app live alerts
+            try { localStorage.setItem(ALERTS_ENABLED_KEY, '1'); } catch (e) {}
+            this.notifEnabled = true;
+
+            if (this.notifSupported && Notification.permission === 'default') {
                 try {
-                    perm = await Notification.requestPermission();
+                    this.notifPermission = await Notification.requestPermission();
                 } catch (e) {
-                    perm = Notification.permission || 'denied';
+                    this.notifPermission = Notification.permission || 'denied';
                 }
-            }
-            this.notifPermission = perm;
-            if (perm !== 'granted') {
-                showToastMessage(
-                    perm === 'denied'
-                        ? 'Notifications bloquées par le navigateur : autorisez-les dans les paramètres du site.'
-                        : 'Autorisation requise pour recevoir les alertes ≥ 70%.',
-                    'warning'
-                );
-                return false;
+            } else if (this.notifSupported) {
+                this.notifPermission = Notification.permission;
             }
 
-            try { localStorage.setItem(ALERTS_ENABLED_KEY, '1'); } catch (e) {}
+            this.osNotifGranted = this.notifSupported && this.notifPermission === 'granted';
+            this.diagNote = this._computeDiagNote();
+
             await this.registerServiceWorker();
-            this.notifEnabled = true;
             startPollingLoop();
             await this.checkHighScoreOffers({ notifyOnEnable: true });
             return true;
         },
 
-        async deliverNotification({ title, body, url, tag, renotify = false }) {
-            if (!this.notifSupported || Notification.permission !== 'granted') return false;
-            const reg = await this.registerServiceWorker();
-            const opts = {
-                body: body || '',
-                icon: '/static/icons/icon-192.png',
-                badge: '/static/icons/icon-192.png',
-                tag: tag || 'bergag-offer-alert',
-                renotify: Boolean(renotify),
-                data: { url: url || '/' },
-            };
-            try {
-                if (reg && typeof reg.showNotification === 'function') {
-                    await reg.showNotification(title, opts);
-                    return true;
-                }
-                if (reg && reg.active) {
-                    reg.active.postMessage({ type: 'BERGAG_SHOW_NOTIFICATION', title, ...opts, url });
-                    return true;
-                }
-                const notif = new Notification(title, opts);
-                notif.onclick = () => {
-                    window.focus();
-                    window.location.href = url || '/';
+        async deliverNotification({ title, body, url, tag, renotify = false, forceBanner = false }) {
+            let osDelivered = false;
+
+            if (this.notifSupported && Notification.permission === 'granted') {
+                const opts = {
+                    body: body || '',
+                    icon: '/static/icons/icon-192.png',
+                    badge: '/static/icons/icon-192.png',
+                    tag: tag || 'bergag-offer-alert',
+                    renotify: Boolean(renotify),
+                    data: { url: url || '/' },
                 };
-                return true;
-            } catch (err) {
-                console.warn('[Bergag PWA] showNotification failed:', err);
-                return false;
+
+                const reg = await this.registerServiceWorker();
+                if (reg && reg.active && typeof reg.showNotification === 'function') {
+                    try {
+                        await reg.showNotification(title, opts);
+                        osDelivered = true;
+                    } catch (err) {
+                        console.warn('[Bergag PWA] SW showNotification failed, falling back to window.Notification:', err);
+                    }
+                }
+
+                if (!osDelivered) {
+                    try {
+                        const notif = new Notification(title, opts);
+                        notif.onclick = () => {
+                            window.focus();
+                            window.location.href = url || '/';
+                        };
+                        osDelivered = true;
+                    } catch (err2) {
+                        console.warn('[Bergag PWA] window.Notification failed:', err2);
+                    }
+                }
             }
+
+            if (forceBanner || !osDelivered) {
+                showInAppAlertBanner({ title, body, url });
+            }
+            return osDelivered;
+        },
+
+        async _fetchAlertsPayload(profile) {
+            const headers = { 'Accept': 'application/json' };
+            try {
+                const token = localStorage.getItem('bergag_token');
+                if (token) headers['Authorization'] = `Bearer ${token}`;
+            } catch (e) {}
+
+            // Primary: dedicated endpoint checking rule, AI, and XYZ scores across user's profile
+            const qs = new URLSearchParams({
+                profile_name: profile,
+                min_score: String(MIN_SCORE_THRESHOLD),
+                limit: '15',
+            });
+            const res = await fetch(`/api/feed/high-score-alerts?${qs.toString()}`, {
+                method: 'GET',
+                credentials: 'same-origin',
+                headers,
+            });
+            if (res.ok) {
+                const payload = await res.json();
+                return { status: 200, items: Array.isArray(payload.items) ? payload.items : [] };
+            }
+            if (res.status === 401) {
+                return { status: 401, items: [] };
+            }
+
+            // Fallback to /api/feed without hard min_score filter so AI>=70% items are still caught
+            const fallbackQs = new URLSearchParams({
+                profile_name: profile,
+                min_score: '0',
+                source_type: 'all',
+                status_filter: 'open',
+                sort_by: 'score_desc',
+                limit: '100',
+            });
+            const fb = await fetch(`/api/feed?${fallbackQs.toString()}`, {
+                method: 'GET',
+                credentials: 'same-origin',
+                headers,
+            });
+            if (!fb.ok) {
+                return { status: fb.status, items: [] };
+            }
+            const raw = await fb.json();
+            const parsed = (Array.isArray(raw) ? raw : [])
+                .map((it) => {
+                    const best = Math.max(
+                        Number(it.match_score ?? 0),
+                        Number(it.ai_matching?.matching_rate ?? 0),
+                        Number(it.xyz_evaluation?.opportunity_score ?? 0)
+                    );
+                    const src = String(it.source_type || 'bdc').toLowerCase();
+                    return {
+                        portal_id: it.portal_id,
+                        source_type: src,
+                        reference: it.reference,
+                        title: it.title,
+                        buyer_name: it.buyer_name,
+                        score: Math.round(best * 10) / 10,
+                        url: src === 'ao' ? `/ao/${it.portal_id}` : `/avis/${it.portal_id}`,
+                    };
+                })
+                .filter((x) => x.score >= MIN_SCORE_THRESHOLD);
+            return { status: 200, items: parsed };
         },
 
         async checkHighScoreOffers({ forceTest = false, notifyOnEnable = false } = {}) {
-            if (!this.notifSupported || Notification.permission !== 'granted') {
-                if (forceTest) {
-                    return await this.toggleScoreAlerts();
-                }
+            this.syncState();
+            if (!this.notifEnabled && !forceTest) {
                 return 0;
+            }
+            if (forceTest && !this.notifEnabled) {
+                await this.toggleScoreAlerts();
+                return this.lastMatchCount || 0;
             }
             if (checkInFlight) return 0;
             checkInFlight = true;
@@ -281,87 +444,59 @@
 
             try {
                 const profile = resolveActiveProfile();
-                const params = new URLSearchParams({
-                    profile_name: profile,
-                    min_score: String(MIN_SCORE_THRESHOLD),
-                    source_type: 'all',
-                    status_filter: 'open',
-                    sort_by: 'id_desc',
-                    limit: '25',
-                });
-                const headers = { 'Accept': 'application/json' };
-                try {
-                    const token = localStorage.getItem('bergag_token');
-                    if (token) headers['Authorization'] = `Bearer ${token}`;
-                } catch (e) {}
+                const { status, items: matches } = await this._fetchAlertsPayload(profile);
 
-                const res = await fetch(`/api/feed?${params.toString()}`, {
-                    method: 'GET',
-                    credentials: 'same-origin',
-                    headers,
-                });
-
-                if (!res.ok) {
-                    if (forceTest) {
-                        showToastMessage(
-                            res.status === 401
-                                ? 'Connectez-vous pour scanner vos opportunités ≥ 70%.'
-                                : `Vérification indisponible (${res.status}).`,
-                            'warning'
-                        );
+                if (status === 401) {
+                    if (forceTest || notifyOnEnable) {
+                        showToastMessage('Connectez-vous pour recevoir les alertes ≥ 70%.', 'warning');
+                    }
+                    return 0;
+                }
+                if (status >= 400) {
+                    if (forceTest || notifyOnEnable) {
+                        showToastMessage(`Erreur lors du scan alertes (HTTP ${status}).`, 'warning');
                     }
                     return 0;
                 }
 
-                const items = await res.json();
-                const getBestScore = (item) => Math.max(
-                    Number(item.match_score ?? 0),
-                    Number(item.ai_matching?.matching_rate ?? 0),
-                    Number(item.score ?? item.matching_rate ?? 0)
-                );
-                const matches = Array.isArray(items)
-                    ? items.filter((item) => getBestScore(item) >= MIN_SCORE_THRESHOLD)
-                    : [];
-
                 this.lastMatchCount = matches.length;
+                this.recentAlerts = matches.slice(0, 5);
                 lastCheckedTs = Date.now();
                 this.lastCheckText = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 
                 const ledger = readNotifiedLedger();
-                const unseen = matches.filter((item) => {
-                    const key = `${item.source_type || 'bdc'}:${item.portal_id}`;
-                    return !ledger[key];
-                });
+                const unseen = matches.filter((item) => !ledger[`${item.source_type || 'bdc'}:${item.portal_id}`]);
 
                 if (forceTest || notifyOnEnable) {
                     if (matches.length > 0) {
                         const top = matches[0];
                         const src = String(top.source_type || 'bdc').toUpperCase();
-                        const score = Math.round(getBestScore(top));
-                        const url = src === 'AO' ? `/ao/${top.portal_id}` : `/avis/${top.portal_id}`;
-                        await this.deliverNotification({
+                        const score = Math.round(Number(top.score || 70));
+                        const osSent = await this.deliverNotification({
                             title: `🎯 ${matches.length} offre(s) ≥ 70% • Top ${src} ${score}%`,
                             body: `${top.buyer_name || 'Acheteur public'} — ${(top.title || '').slice(0, 105)}`,
-                            url,
+                            url: top.url,
                             tag: `bergag-top-${src}-${top.portal_id}`,
                             renotify: true,
+                            forceBanner: true,
                         });
-                        // Mark current matches as seen so periodic polling doesn't re-spam them immediately
                         const now = Date.now();
                         matches.forEach((m) => {
                             ledger[`${m.source_type || 'bdc'}:${m.portal_id}`] = now;
                         });
                         writeNotifiedLedger(ledger);
-                        showToastMessage(`Alertes ≥ 70% actives : ${matches.length} BDC/AO trouvés.`, 'success');
+                        const suffix = osSent ? 'Notification envoyée !' : 'Alerte affichée dans l’app (notifs OS bloquées/HTTP).';
+                        showToastMessage(`${matches.length} offre(s) ≥ 70% sur "${profile}". ${suffix}`, 'success');
                     } else {
                         await this.deliverNotification({
-                            title: '🔔 Alertes Bergag ≥ 70% activées (BDC & AO)',
-                            body: `Surveillance active sur le profil "${profile}". Aucune nouvelle offre ouverte ≥ 70% pour l'instant.`,
+                            title: '🔔 Alertes Bergag ≥ 70% actives',
+                            body: `Surveillance active sur "${profile}". Aucune offre ouverte ≥ 70% détectée à cet instant.`,
                             url: '/?min_score=70',
                             tag: 'bergag-alerts-enabled',
                             renotify: true,
+                            forceBanner: true,
                         });
-                        showToastMessage('Alertes ≥ 70% activées (aucune nouvelle offre ouverte ≥ 70% pour le moment).', 'success');
+                        showToastMessage(`Alertes ≥ 70% actives (0 offre ouverte ≥ 70% sur "${profile}").`, 'info');
                     }
                     return matches.length;
                 }
@@ -371,12 +506,11 @@
                     const toSend = unseen.slice(0, 2);
                     for (const item of toSend) {
                         const src = String(item.source_type || 'bdc').toUpperCase();
-                        const score = Math.round(getBestScore(item));
-                        const url = src === 'AO' ? `/ao/${item.portal_id}` : `/avis/${item.portal_id}`;
+                        const score = Math.round(Number(item.score || 70));
                         await this.deliverNotification({
                             title: `${src === 'AO' ? '🚀' : '🎯'} ${src} #${item.portal_id} • Score ${score}%`,
                             body: `${item.buyer_name || 'Acheteur public'} — ${(item.title || '').slice(0, 105)}`,
-                            url,
+                            url: item.url,
                             tag: `bergag-${src}-${item.portal_id}`,
                             renotify: true,
                         });
@@ -384,7 +518,7 @@
                     if (unseen.length > 2) {
                         await this.deliverNotification({
                             title: `🔥 +${unseen.length - 2} autres offres ≥ 70% (BDC & AO)`,
-                            body: 'Cliquez pour ouvrir le flux filtré sur les scores ≥ 70%.',
+                            body: 'Cliquez pour ouvrir les opportunités ≥ 70%.',
                             url: '/?min_score=70',
                             tag: 'bergag-batch-70',
                             renotify: true,
@@ -399,6 +533,9 @@
                 return unseen.length;
             } catch (err) {
                 console.warn('[Bergag PWA] checkHighScoreOffers error:', err);
+                if (forceTest) {
+                    showToastMessage('Erreur réseau lors du test d’alertes.', 'warning');
+                }
                 return 0;
             } finally {
                 checkInFlight = false;
@@ -464,7 +601,6 @@
         document.body.appendChild(wrapper);
     }
 
-    // Capture browser install prompt as early as possible
     window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
         deferredInstallPrompt = e;
@@ -487,7 +623,7 @@
 
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible' && window.BergagPWA && window.BergagPWA.notifEnabled) {
-            if (Date.now() - lastCheckedTs > 5 * 60 * 1000) {
+            if (Date.now() - lastCheckedTs > 3 * 60 * 1000) {
                 window.BergagPWA.checkHighScoreOffers();
             }
         }

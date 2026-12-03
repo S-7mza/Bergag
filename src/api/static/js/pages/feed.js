@@ -713,6 +713,7 @@
 
 
                 init() {
+                    window.__BERGAG_SHOW_TOAST__ = (msg, type) => this.showToast(msg, type);
 
                     // Restore persisted session from localStorage & handle global 401 -> login
                     if (!window.__bergagFetchWrapped) {
@@ -747,6 +748,7 @@
                             this.authModalOpen = false;
                             if (this.currentUser?.default_profile) {
                                 this.selectedProfile = this.currentUser.default_profile;
+                                if (window.BergagPWA) window.BergagPWA.setActiveProfile(this.selectedProfile);
                             }
                             this.verifyStoredSession();
                         } catch(e) {
