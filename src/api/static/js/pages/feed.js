@@ -661,6 +661,14 @@
 
 
 
+                sectorDropdownOpen: false,
+                plusOpen: false,
+                scrollNavVisible: true,
+                isScrolledDown: false,
+                showScrollTopBtn: false,
+                _lastScrollY: 0,
+                _scrollTicking: false,
+
                 agStudyEditorOpen: false,
                 agStudyJsonInput: '',
                 agBatchModalOpen: false,
@@ -711,6 +719,15 @@
                 },
 
 
+
+                revealNavMenu() {
+                    this.scrollNavVisible = true;
+                },
+
+                scrollToTopSmooth() {
+                    this.scrollNavVisible = true;
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                },
 
                 init() {
                     window.__BERGAG_SHOW_TOAST__ = (msg, type) => this.showToast(msg, type);
@@ -795,18 +812,49 @@
 
 
 
-                    // Passive window scroll listener fallback for infinite scrolling
-
+                    // Smart Headroom Navigation (hide on scroll down, reveal on scroll up) + Infinite Scroll
+                    this._lastScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
                     window.addEventListener('scroll', () => {
+                        if (!this._scrollTicking) {
+                            this._scrollTicking = true;
+                            window.requestAnimationFrame(() => {
+                                this._scrollTicking = false;
+                                const y = Math.max(0, window.scrollY || window.pageYOffset || 0);
+                                const delta = y - this._lastScrollY;
+                                const overlayOpen = Boolean(
+                                    this.authModalOpen ||
+                                    this.mobileMoreSheetOpen ||
+                                    this.mobileSectorSheetOpen ||
+                                    this.mobileFilterSheetOpen ||
+                                    this.agBatchModalOpen ||
+                                    this.modalOpen ||
+                                    this.sectorModalOpen ||
+                                    this.sectorDropdownOpen ||
+                                    this.plusOpen
+                                );
 
-                        if (this.activeModule !== 'feed' || this.displayLimit >= (this.feedStats.total || this.items.length) || this.loadingMore) return;
+                                if (y <= 56 || overlayOpen) {
+                                    this.scrollNavVisible = true;
+                                    this.isScrolledDown = y > 56;
+                                    this.showScrollTopBtn = false;
+                                } else {
+                                    this.isScrolledDown = true;
+                                    this.showScrollTopBtn = y > 420;
+                                    if (delta > 10 && y > 110) {
+                                        this.scrollNavVisible = false;
+                                    } else if (delta < -6) {
+                                        this.scrollNavVisible = true;
+                                    }
+                                }
+                                this._lastScrollY = y;
 
-                        if ((window.innerHeight + window.scrollY) >= (document.documentElement.scrollHeight - 450)) {
-
-                            this.loadMoreItems();
-
+                                if (this.activeModule === 'feed' && this.displayLimit < (this.feedStats.total || this.items.length) && !this.loadingMore) {
+                                    if ((window.innerHeight + y) >= (document.documentElement.scrollHeight - 450)) {
+                                        this.loadMoreItems();
+                                    }
+                                }
+                            });
                         }
-
                     }, { passive: true });
 
 

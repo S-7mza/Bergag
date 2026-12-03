@@ -449,3 +449,17 @@ def test_high_score_alerts_endpoint_and_pwa_fallback(monkeypatch):
         assert "window.__BERGAG_SHOW_TOAST__" in feed_js
     finally:
         app.dependency_overrides.clear()
+
+
+def test_home_smart_headroom_navigation():
+    page = client.get("/")
+    assert page.status_code == 200
+    assert 'id="smart-top-nav"' in page.text
+    assert "overflow-x: clip" in page.text
+    assert "scrollNavVisible" in page.text
+    assert "revealNavMenu()" in page.text
+
+    feed_js = client.get("/static/js/pages/feed.js").text
+    assert "scrollNavVisible: true" in feed_js
+    assert "window.requestAnimationFrame" in feed_js
+    assert "revealNavMenu()" in feed_js

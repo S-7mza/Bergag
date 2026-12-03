@@ -51,7 +51,7 @@
         body {
             font-feature-settings: "cv02", "cv03", "cv04", "cv11";
             background-color: #0a0c10;
-            overflow-x: hidden;
+            overflow-x: clip;
         }
         .tabular-nums {
             font-variant-numeric: tabular-nums;
@@ -389,8 +389,13 @@
         <!-- Authenticated Application Shell (Hidden when not connected) -->
         <div x-show="isAuthenticated" x-cloak class="flex-1 flex flex-col">
 
+        <!-- Smart Headroom Navigation Shell (Auto-hides on scroll down, reveals immediately on scroll up) -->
+        <div id="smart-top-nav"
+             class="sticky top-0 z-40 transition-transform duration-200 ease-out will-change-transform"
+             :class="scrollNavVisible ? ('translate-y-0 ' + (isScrolledDown ? 'shadow-2xl shadow-black/50' : '')) : '-translate-y-full pointer-events-none'">
+
         <!-- Top App Bar -->
-        <header class="bg-[#0e1117]/90 backdrop-blur-xl border-b border-white/[0.07] sticky top-0 z-40 pt-safe">
+        <header class="bg-[#0e1117]/95 backdrop-blur-xl border-b border-white/[0.07] pt-safe">
             <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-2.5 flex justify-between items-center gap-2.5">
 
                 <!-- Brand -->
@@ -417,7 +422,7 @@
 
                 <div class="flex items-center gap-3">
 
-                    <div class="hidden sm:flex items-center gap-1.5" x-data="{ sectorDropdownOpen: false }">
+                    <div class="hidden sm:flex items-center gap-1.5">
                         <div class="relative">
                             <button type="button" @click="sectorDropdownOpen = !sectorDropdownOpen"
                                     class="flex items-center bg-slate-950 hover:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-800 hover:border-slate-700 text-xs shadow-sm transition-all text-white gap-2 max-w-[270px]">
@@ -664,7 +669,7 @@
                     </div>
 
                     <!-- Desktop "••• Plus" PWA Install & >=70% Alerts Menu -->
-                    <div class="hidden md:block relative" x-data="{ plusOpen: false }" @click.outside="plusOpen = false">
+                    <div class="hidden md:block relative" @click.outside="plusOpen = false">
                         <button type="button" @click="plusOpen = !plusOpen"
                                 :class="plusOpen ? 'bg-white/[0.10] text-white border-white/20' : 'bg-white/[0.03] text-slate-300 border-white/[0.08] hover:bg-white/[0.07] hover:text-white'"
                                 class="px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap"
@@ -741,6 +746,34 @@
                 </div>
             </div>
         </div>
+
+        <!-- Mobile Compact Quick-Switch Strip (Visible only on scroll-up when deep in feed) -->
+        <div x-show="isScrolledDown && activeModule === 'feed'" x-cloak
+             class="md:hidden bg-[#0e1117]/95 backdrop-blur-xl border-b border-white/[0.06] px-3.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+            <div class="flex items-center gap-1 bg-[#0a0c10] p-0.5 rounded-lg border border-white/[0.07]">
+                <button type="button" @click="sourceType = 'all'; fetchFeed()"
+                        :class="sourceType === 'all' ? 'bg-white/[0.12] text-white font-bold' : 'text-slate-400'"
+                        class="px-2 py-0.5 rounded-md transition-colors">Tous</button>
+                <button type="button" @click="sourceType = 'bdc'; fetchFeed()"
+                        :class="sourceType === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 font-bold' : 'text-slate-400'"
+                        class="px-2 py-0.5 rounded-md transition-colors">BDC</button>
+                <button type="button" @click="sourceType = 'ao'; fetchFeed()"
+                        :class="sourceType === 'ao' ? 'bg-cyan-500/20 text-cyan-300 font-bold' : 'text-slate-400'"
+                        class="px-2 py-0.5 rounded-md transition-colors">AO</button>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" @click="mobileFilterSheetOpen = true"
+                        class="px-2.5 py-1 rounded-lg bg-[#0a0c10] border border-white/[0.08] text-slate-200 font-semibold flex items-center gap-1">
+                    <span>Filtres</span>
+                    <span x-show="activeFilterChips.length > 0" class="px-1 rounded bg-emerald-500 text-slate-950 text-[9px] font-black" x-text="activeFilterChips.length"></span>
+                </button>
+                <button type="button" @click="scrollToTopSmooth()"
+                        class="px-2 py-1 rounded-lg bg-white/[0.05] border border-white/[0.08] text-slate-300 font-mono"
+                        title="Revenir en haut">↑</button>
+            </div>
+        </div>
+
+        </div> <!-- End #smart-top-nav -->
 
 
 
@@ -2780,8 +2813,28 @@
 
         </main>
 
-<!-- Native Mobile Bottom Tab Bar (SPA Modules) -->
-<nav class="md:hidden fixed bottom-0 inset-x-0 z-40 mobile-bottom-nav px-2 pt-1.5" aria-label="Navigation mobile">
+<!-- Floating Quick Reveal Pill (Visible only while scrolling down far in the list) -->
+<div x-show="showScrollTopBtn && !scrollNavVisible" x-cloak
+     x-transition:enter="transition ease-out duration-150"
+     x-transition:enter-start="opacity-0 translate-y-2"
+     x-transition:enter-end="opacity-100 translate-y-0"
+     class="fixed bottom-4 right-4 z-40 flex items-center gap-1.5 p-1 rounded-full bg-[#11141b]/95 backdrop-blur-xl border border-white/15 shadow-2xl shadow-black/60">
+    <button type="button" @click="revealNavMenu()"
+            class="px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors tap-scale"
+            title="Afficher le menu sans quitter votre position">
+        <span>☰</span>
+        <span>Menu</span>
+    </button>
+    <button type="button" @click="scrollToTopSmooth()"
+            class="w-7 h-7 rounded-full bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-xs font-bold flex items-center justify-center transition-colors tap-scale"
+            title="Remonter en haut de la liste"
+            aria-label="Remonter en haut">↑</button>
+</div>
+
+<!-- Native Mobile Bottom Tab Bar (Smart Auto-Hide on Scroll Down, Reveal on Scroll Up) -->
+<nav class="md:hidden fixed bottom-0 inset-x-0 z-40 mobile-bottom-nav px-2 pt-1.5 transition-transform duration-200 ease-out will-change-transform"
+     :class="scrollNavVisible ? 'translate-y-0' : 'translate-y-full pointer-events-none'"
+     aria-label="Navigation mobile">
     <div class="grid grid-cols-5 items-center gap-1 max-w-lg mx-auto">
         <button type="button" @click="activeModule = 'feed'; window.scrollTo({top: 0, behavior: 'smooth'})"
                 :class="activeModule === 'feed' ? 'text-emerald-400' : 'text-slate-400'"
@@ -4880,7 +4933,7 @@
 
 
 
-    <script src="/static/js/pages/feed.js?v=20261203k"></script>
+    <script src="/static/js/pages/feed.js?v=20261203l"></script>
 
 </body>
 
