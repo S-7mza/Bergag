@@ -9354,7 +9354,7 @@
                                 <span>🏆 Concurrence</span>
                             </span>
                             <span class="text-[11px] font-mono text-amber-300 font-semibold"
-                                  x-text="similarAwardsData?.price_estimation?.median_amount_mad ? ('Médiane: ' + Math.round(similarAwardsData.price_estimation.median_amount_mad).toLocaleString('fr-FR') + ' DH') : (similarAwardsData?.price_estimation?.sample_size ? (similarAwardsData.price_estimation.sample_size + ' avis') : 'Analyse marché')"></span>
+                                  x-text="(similarAwardsData?.price_estimation?.median_mad ?? similarAwardsData?.price_estimation?.median_amount_mad) ? ('Médiane: ' + Math.round(similarAwardsData.price_estimation.median_mad ?? similarAwardsData.price_estimation.median_amount_mad).toLocaleString('fr-FR') + ' DH') : (similarAwardsData?.price_estimation?.sample_size ? (similarAwardsData.price_estimation.sample_size + ' avis') : 'Analyse marché')"></span>
                         </button>
                         <div x-show="modalAccConcurrence" x-cloak class="px-3.5 pb-3.5 pt-2 space-y-3 border-t border-slate-800/70">
 

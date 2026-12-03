@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 # Check if external binaries are available in system environment
 HAS_TESSERACT = shutil.which("tesseract") is not None
 HAS_ANTIWORD = shutil.which("antiword") is not None
+HAS_PDFTOPPM = shutil.which("pdftoppm") is not None
 
 if HAS_TESSERACT:
     try:
@@ -154,6 +155,30 @@ class AttachmentWorker:
                                 ocr_applied = True
                 except Exception as ocr_err:
                     logger.warning(f"PyMuPDF+Tesseract OCR failed for '{filename}': {ocr_err}")
+
+            if not text_pages and HAS_PDFTOPPM:
+                import tempfile
+                from pathlib import Path
+
+                try:
+                    with tempfile.TemporaryDirectory() as tmpdir:
+                        pdf_tmp = Path(tmpdir) / "scan.pdf"
+                        pdf_tmp.write_bytes(pdf_bytes)
+                        subprocess.run(
+                            ["pdftoppm", "-png", "-r", "200", "-l", "12", str(pdf_tmp), str(Path(tmpdir) / "page")],
+                            check=True,
+                            capture_output=True,
+                            timeout=30,
+                        )
+                        for png_path in sorted(Path(tmpdir).glob("page-*.png")):
+                            pil_img = Image.open(png_path)
+                            ocr_text = pytesseract.image_to_string(pil_img, lang="fra+ara").strip()
+                            if ocr_text:
+                                text_pages.append(ocr_text)
+                                is_scanned = True
+                                ocr_applied = True
+                except Exception as ppm_err:
+                    logger.warning(f"pdftoppm+Tesseract OCR failed for '{filename}': {ppm_err}")
 
             if not text_pages:
                 try:

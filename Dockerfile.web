@@ -1,6 +1,6 @@
 # ==========================================
 # Slim Multi-stage Dockerfile for Web API / SSR
-# Base: Python 3.12 Slim (Zero Playwright/OCR bloat)
+# Base: Python 3.12 Slim (with lightweight offline Tesseract OCR for scanned PDFs)
 # ==========================================
 FROM python:3.12-slim AS builder
 
@@ -38,6 +38,10 @@ FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
     curl \
+    tesseract-ocr \
+    tesseract-ocr-fra \
+    tesseract-ocr-ara \
+    poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
