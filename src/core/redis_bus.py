@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 # In-memory fallback registry used ONLY when Redis/ARQ is unavailable (e.g., offline pytest or dev without Redis)
 _LOCAL_JOBS: Dict[str, Dict[str, Any]] = {}
 _LOCAL_FEED_EPOCHS: Dict[str, str] = {}
+_LOCAL_LOCKS: Dict[str, Dict[str, Any]] = {}
+_LOCAL_LIVE_STATES: Dict[str, Dict[str, Any]] = {}
 
 QUEUE_FAST = "arq:queue:fast"
 QUEUE_CRAWL = "arq:queue:crawl"
@@ -216,3 +218,80 @@ async def enqueue_job(
         except RuntimeError:
             pass
     return meta
+
+
+async def acquire_ingestion_lock(domain: str, owner: str, ttl_seconds: int = 1800) -> bool:
+    """Single-flight distributed lock across Gunicorn web workers and ARQ/daemon workers."""
+    key = f"bergag:lock:ingestion:{domain}"
+    payload = json.dumps({"owner": owner, "acquired_at": _now_iso()}, ensure_ascii=False)
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            acquired = await r.set(key, payload, nx=True, ex=ttl_seconds)
+            return bool(acquired)
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+    if key in _LOCAL_LOCKS and (_time_now := time.monotonic()) < _LOCAL_LOCKS[key]["exp"]:
+        return False
+    _LOCAL_LOCKS[key] = {"owner": owner, "acquired_at": _now_iso(), "exp": time.monotonic() + ttl_seconds}
+    return True
+
+
+async def release_ingestion_lock(domain: str) -> None:
+    key = f"bergag:lock:ingestion:{domain}"
+    _LOCAL_LOCKS.pop(key, None)
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            await r.delete(key)
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+
+
+async def get_ingestion_lock(domain: str) -> Optional[Dict[str, Any]]:
+    key = f"bergag:lock:ingestion:{domain}"
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            raw = await r.get(key)
+            if raw:
+                return json.loads(raw)
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+    entry = _LOCAL_LOCKS.get(key)
+    if entry and time.monotonic() < entry["exp"]:
+        return {"owner": entry["owner"], "acquired_at": entry["acquired_at"]}
+    return None
+
+
+async def publish_live_ingestion_state(domain: str, state: Optional[Dict[str, Any]], ttl_seconds: int = 600) -> None:
+    """Publishes live crawl X/Y/Z progress so all 4 Gunicorn workers show identical real-time status."""
+    key = f"bergag:live:ingestion:{domain}"
+    if state is None:
+        _LOCAL_LIVE_STATES.pop(key, None)
+        r = await get_redis_client()
+        if r is not None:
+            try:
+                await r.delete(key)
+            except Exception:
+                pass
+            finally:
+                await r.aclose()
+        return
+
+    _LOCAL_LIVE_STATES[key] = dict(state)
+    await set_cached_json(key, state, ttl_seconds=ttl_seconds)
+
+
+async def get_live_ingestion_state(domain: str) -> Optional[Dict[str, Any]]:
+    key = f"bergag:live:ingestion:{domain}"
+    cached = await get_cached_json(key)
+    if cached is not None:
+        return cached
+    return _LOCAL_LIVE_STATES.get(key)

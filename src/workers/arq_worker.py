@@ -4,7 +4,11 @@ from src.config.settings import settings
 from src.core.redis_bus import QUEUE_CRAWL, QUEUE_FAST
 from src.workers.tasks import (
     task_attachment_fetch_and_extract,
+    task_drain_retry_queue,
     task_recalculate_scores,
+    task_run_ao_sync,
+    task_run_bdc_active_sync,
+    task_run_bdc_historical,
     task_run_ingestion_batch,
     task_send_daily_digest,
     task_sync_all_profiles,
@@ -26,13 +30,17 @@ class FastWorkerSettings:
 
 
 class CrawlWorkerSettings:
-    """Heavy worker (Playwright + Tesseract OCR) for WAF scraping and attachment extraction."""
+    """Heavy worker (Playwright + Tesseract OCR) for WAF scraping, zero-loss retry, and DCE extraction."""
 
     functions = [
         task_run_ingestion_batch,
+        task_run_bdc_active_sync,
+        task_run_bdc_historical,
+        task_run_ao_sync,
+        task_drain_retry_queue,
         task_attachment_fetch_and_extract,
     ]
     queue_name = QUEUE_CRAWL
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     max_jobs = 2
-    job_timeout = 1800
+    job_timeout = 3600

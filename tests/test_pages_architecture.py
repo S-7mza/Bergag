@@ -13,7 +13,7 @@ def test_all_feature_pages_render():
         ("/radar", "Radar &amp; Concurrence"),
         ("/tuner", "Swipe &amp; Tune"),
         ("/chiffrage", "Simulateur de Prix"),
-        ("/admin/ingestion", "Consultations Actives (BDC)"),
+        ("/admin/ingestion", "Couverture Zéro-Perte"),
         ("/admin/profils", "Profils Métier Déclaratifs"),
         ("/admin/equipe", "Gestion d'Équipe"),
         ("/admin/crawler", "Centre d'Opérations Scraping"),

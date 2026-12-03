@@ -43,17 +43,32 @@ class TriggerHistoricalBatchRequest(BaseModel):
     send_emails: bool = Field(default=False, description="Expédier les alertes pour les avis historiques")
 
 @router.get("/dashboard")
-async def get_ingestion_dashboard(user: User = Depends(require_role(["admin", "analyst"]))):
+async def get_ingestion_dashboard(
+    user: User = Depends(require_role(["admin", "analyst"])),
+    session: AsyncSession = Depends(get_db_session),
+):
     """
-    Returns complete Ingestion Control Center state:
-    1. Freshness SLA & 'Is Data Up To Date?' answer
-    2. Data Quality Score per Category (Fournitures, Travaux, Services)
-    3. Batches Ledger (Completed, In Progress, Missed, Pending)
-    4. Diagnostic Gap Analysis with recommended one-click action
-    5. Real-time Gap Probe between DB and live portal
-    6. Date Exhaustiveness Audit for mathematical reconciliation
+    Returns complete Ingestion Control Center state, enriched with cross-worker Redis live
+    progress and the PostgreSQL Zero-Loss retry queue summary.
     """
-    return await batch_manager.get_dashboard_state()
+    from src.core.redis_bus import get_ingestion_lock, get_live_ingestion_state
+    from src.ingestion.coordinator import IngestionCoordinator
+
+    state = await batch_manager.get_dashboard_state()
+    if not state.get("active_batch"):
+        live_bdc = await get_live_ingestion_state("bdc")
+        if live_bdc:
+            state = dict(state)
+            state["active_batch"] = live_bdc
+    try:
+        retry_summary = await IngestionCoordinator.get_retry_queue_summary(session, limit=40)
+    except Exception:
+        retry_summary = {"pending_count": 0, "dead_letter_count": 0, "resolved_count": 0, "due_now_count": 0, "items": []}
+    lock_info = await get_ingestion_lock("bdc")
+    state = dict(state)
+    state["retry_queue"] = retry_summary
+    state["distributed_lock"] = lock_info
+    return state
 
 
 @router.get("/daily-volume")
@@ -239,32 +254,94 @@ async def reconcile_missing_active_items(
         sync_all=sync_all
     )
 
-@router.post("/audit-active/sync-all")
+@router.get("/retry-queue")
+async def list_retry_queue(
+    limit: int = Query(50, ge=1, le=200),
+    user: User = Depends(require_role(["admin", "analyst"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Returns PostgreSQL Zero-Loss missing/failed portal IDs awaiting retry or in dead-letter."""
+    from src.ingestion.coordinator import IngestionCoordinator
+
+    return await IngestionCoordinator.get_retry_queue_summary(session, limit=limit)
+
+
+@router.post("/retry-queue/drain", status_code=202)
+async def drain_retry_queue_endpoint(
+    source_type: str = Query("bdc", pattern="^(bdc|ao)$"),
+    limit: int = Query(40, ge=1, le=100),
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Enqueues draining of due PostgreSQL retry-queue IDs onto ARQ crawl worker."""
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
+
+    if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
+        raise HTTPException(status_code=409, detail="Un lot d'ingestion BDC est déjà en cours d'exécution.")
+
+    async def _local(job_id: str):
+        from src.workers.tasks import task_drain_retry_queue
+        return await task_drain_retry_queue({"job_id": job_id}, source_type=source_type, limit=limit, user_name=user.full_name)
+
+    meta = await enqueue_job(
+        "task_drain_retry_queue",
+        source_type=source_type,
+        limit=limit,
+        user_name=user.full_name,
+        queue_name=QUEUE_CRAWL,
+        local_coro_factory=_local,
+    )
+    return {"status": "queued", "job_id": meta["job_id"], "message": f"⚡ File Zero-Perte mise en file ARQ ({meta['job_id'][:8]})."}
+
+
+@router.post("/watchdog/recover")
+async def run_watchdog_recovery(
+    stale_minutes: int = Query(30, ge=5, le=240),
+    user: User = Depends(require_role(["admin"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Recovers stuck in_progress batches, resets orphaned retry locks, and releases distributed Redis locks."""
+    from src.ingestion.coordinator import IngestionCoordinator
+
+    rep = await IngestionCoordinator.recover_stale_batches(session, stale_minutes=stale_minutes)
+    await session.commit()
+    return {"status": "ok", **rep}
+
+
+@router.post("/audit-active/sync-all", status_code=202)
 async def sync_all_active_tenders_endpoint(
-    bg_tasks: BackgroundTasks,
     req: Optional[SyncAllActiveRequest] = None,
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_role(["admin"])),
 ):
     """
-    Triggers an autonomous 100% active market synchronization batch with real-time stepper.
-    Sweeps all open consultations on the portal, discovers every missing tender, and ingests them.
+    Enqueues 100% active BDC market synchronization onto ARQ crawl worker (non-blocking).
     """
-    if batch_manager.active_batch is not None:
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
+
+    if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
         raise HTTPException(
             status_code=409,
             detail="Un lot d'ingestion ou de synchronisation est déjà en cours d'exécution. Veuillez patienter."
         )
 
     p_ids = req.portal_ids if req else None
-    bg_tasks.add_task(
-        batch_manager.execute_active_sync_batch,
+
+    async def _local(job_id: str):
+        from src.workers.tasks import task_run_bdc_active_sync
+        return await task_run_bdc_active_sync({"job_id": job_id}, user_name=user.full_name, target_portal_ids=p_ids)
+
+    meta = await enqueue_job(
+        "task_run_bdc_active_sync",
         user_name=user.full_name,
-        target_portal_ids=p_ids
+        target_portal_ids=p_ids,
+        queue_name=QUEUE_CRAWL,
+        local_coro_factory=_local,
     )
 
     return {
         "status": "sync_started",
-        "message": f"🛡️ Synchronisation 100% Marché Actif lancée avec succès par {user.full_name}."
+        "job_id": meta["job_id"],
+        "queue": QUEUE_CRAWL,
+        "message": f"🛡️ Synchronisation 100% Marché Actif mise en file ({meta['job_id'][:8]}) par {user.full_name}."
     }
 
 @router.post("/probe-portal-gap")
@@ -313,64 +390,89 @@ async def trigger_diagnostic_remediation(
         "estimated_duration_seconds": req.pages * 6
     }
 
-@router.post("/batches/trigger")
+@router.post("/batches/trigger", status_code=202)
 async def trigger_custom_batch(
     req: TriggerBatchRequest,
-    bg_tasks: BackgroundTasks,
     user: User = Depends(require_role(["admin"]))
 ):
     """
-    Triggers an on-demand ingestion batch with custom page depth (Admin only).
+    Enqueues an on-demand incremental BDC ingestion batch onto ARQ crawl worker (Admin only).
     """
-    if batch_manager.active_batch is not None:
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
+
+    if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
         raise HTTPException(
             status_code=409,
             detail="Un lot d'ingestion est déjà en cours d'exécution."
         )
 
-    bg_tasks.add_task(
-        batch_manager.execute_batch,
+    async def _local(job_id: str):
+        from src.workers.tasks import task_run_ingestion_batch
+        return await task_run_ingestion_batch({"job_id": job_id}, pages=req.pages, trigger_type="manual", user_name=user.full_name)
+
+    meta = await enqueue_job(
+        "task_run_ingestion_batch",
         pages=req.pages,
         trigger_type="manual",
-        user_name=user.full_name
+        user_name=user.full_name,
+        queue_name=QUEUE_CRAWL,
+        local_coro_factory=_local,
     )
 
     return {
         "status": "batch_started",
-        "message": f"Lot d'ingestion manuel initié pour {req.pages} pages par {user.full_name}."
+        "job_id": meta["job_id"],
+        "queue": QUEUE_CRAWL,
+        "message": f"Lot d'ingestion manuel ({req.pages} pages) mis en file par {user.full_name}."
     }
 
-@router.post("/batches/trigger-historical")
+@router.post("/batches/trigger-historical", status_code=202)
 async def trigger_historical_batch_endpoint(
     req: TriggerHistoricalBatchRequest,
-    bg_tasks: BackgroundTasks,
     user: User = Depends(require_role(["admin"]))
 ):
     """
-    Triggers an autonomous historical ingestion batch for previous publication dates (Admin only).
-    Scans past dates/periods, fast-skips existing entries, and completes missing tenders.
+    Enqueues a historical/date-range BDC ingestion batch onto ARQ crawl worker (Admin only).
     """
-    if batch_manager.active_batch is not None:
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
+
+    if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
         raise HTTPException(
             status_code=409,
             detail="Un lot d'ingestion est déjà en cours d'exécution. Veuillez patienter ou interrompre le lot actuel."
         )
 
     end_d = req.end_date or req.start_date
-    bg_tasks.add_task(
-        batch_manager.execute_historical_batch,
+
+    async def _local(job_id: str):
+        from src.workers.tasks import task_run_bdc_historical
+        return await task_run_bdc_historical(
+            {"job_id": job_id},
+            start_date=req.start_date,
+            end_date=end_d,
+            max_pages=req.pages,
+            period_mode=req.period_mode,
+            user_name=user.full_name,
+            send_emails=req.send_emails,
+        )
+
+    meta = await enqueue_job(
+        "task_run_bdc_historical",
         start_date=req.start_date,
         end_date=end_d,
         max_pages=req.pages,
         period_mode=req.period_mode,
-        trigger_type="historical",
         user_name=user.full_name,
-        send_emails=req.send_emails
+        send_emails=req.send_emails,
+        queue_name=QUEUE_CRAWL,
+        local_coro_factory=_local,
     )
 
     return {
         "status": "historical_batch_started",
-        "message": f"⚡ Lot historique initié pour la période {req.start_date} → {end_d} (max {req.pages} pages / ~{req.pages * 50} BDC) par {user.full_name}."
+        "job_id": meta["job_id"],
+        "queue": QUEUE_CRAWL,
+        "message": f"⚡ Lot historique ({req.start_date} → {end_d}, max {req.pages} pages) mis en file par {user.full_name}."
     }
 
 @router.post("/batches/{batch_id}/retry")
@@ -543,7 +645,7 @@ async def get_recent_ingested_profile(
                 .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
                 .where(or_(Tender.created_at >= since, Tender.published_at >= since))
                 .order_by(desc(Tender.created_at))
-                .limit(500)
+                .limit(200)
             )
             if source_type != "all":
                 stmt = stmt.where(Tender.source_type == source_type)
@@ -590,7 +692,7 @@ async def get_recent_ingested_profile(
                 "source_type": t.source_type or "bdc",
                 "reference": t.reference,
                 "title": t.title,
-                "buyer_name": t.buyer.name_raw if t.buyer else "Acheteur Public",
+                "buyer_name": (getattr(t.buyer, "official_name", None) or getattr(t.buyer, "name_raw", None) or "Acheteur Public") if t.buyer else "Acheteur Public",
                 "main_category": t.main_category or "Fournitures",
                 "execution_location": t.execution_location or "Maroc",
                 "deadline_at": t.deadline_at,
@@ -625,7 +727,7 @@ async def get_recent_ingested_profile(
             "source_type": t.source_type or "bdc",
             "reference": t.reference,
             "title": t.title,
-            "buyer_name": t.buyer.name_raw if t.buyer else "Acheteur Public",
+            "buyer_name": (getattr(t.buyer, "official_name", None) or getattr(t.buyer, "name_raw", None) or "Acheteur Public") if t.buyer else "Acheteur Public",
             "main_category": t.main_category or "Fournitures",
             "execution_location": t.execution_location or "Maroc",
             "match_score": round(score, 1),
@@ -726,11 +828,13 @@ async def _compute_ao_status():
     total_ao = 0
     active_ao = 0
     awarded_ao = 0
+    latest_ao_created_at = None
     try:
         async with async_session_factory() as session:
             total_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao"))).scalar() or 0
             active_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "active", Tender.deadline_at > now))).scalar() or 0
             awarded_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "awarded"))).scalar() or 0
+            latest_ao_created_at = (await session.execute(select(func.max(Tender.created_at)).where(Tender.source_type == "ao"))).scalar()
 
             ao_rows = (
                 await session.execute(
@@ -814,32 +918,75 @@ async def _compute_ao_status():
     except Exception as e:
         logger.warning(f"[AO Status] Failed to compute AO status: {e}")
 
+    ao_state = ao_ingestion_manager.get_state()
+    if not ao_state.get("is_running"):
+        from src.core.redis_bus import get_live_ingestion_state
+        live_ao = await get_live_ingestion_state("ao")
+        if live_ao:
+            ao_state = dict(ao_state)
+            ao_state["is_running"] = True
+            ao_state["current_run"] = live_ao
+    last_run = ao_state.get("last_run") or {}
+    raw_last_sync = last_run.get("finished_at") or last_run.get("started_at")
+    last_sync_at = None
+    if raw_last_sync:
+        try:
+            dt = datetime.fromisoformat(str(raw_last_sync).replace("Z", "+00:00"))
+            last_sync_at = dt.strftime("%d/%m/%Y %H:%M")
+        except Exception:
+            last_sync_at = str(raw_last_sync)[:16].replace("T", " ")
+    elif latest_ao_created_at is not None:
+        last_sync_at = latest_ao_created_at.strftime("%d/%m/%Y %H:%M")
+
     return {
         "success": True,
         "total_ao": total_ao,
         "active_ao": active_ao,
         "awarded_ao": awarded_ao,
+        "last_sync_at": last_sync_at,
         "recent_ao": recent_ao,
-        **ao_ingestion_manager.get_state(),
+        **ao_state,
     }
 
 
-@ao_router.post("/sync")
+@ao_router.post("/sync", status_code=202)
 async def trigger_ao_sync(
-    bg_tasks: BackgroundTasks,
     max_pages: int = Query(5, ge=1, le=200),
     include_awards: bool = Query(True),
     user: User = Depends(require_role(["admin"])),
 ):
-    """Triggers an isolated Appels d'Offres (AO) + AO Awards ingestion cycle in the background."""
+    """Enqueues an Appels d'Offres (AO) + AO Awards ingestion cycle onto ARQ crawl worker."""
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
     from src.ingestion.ao.pipeline import ao_ingestion_manager
-    if ao_ingestion_manager.is_running:
+
+    if ao_ingestion_manager.is_running or await get_ingestion_lock("ao"):
         return {"success": True, "status": "already_running", "message": "Une synchronisation AO est déjà en cours."}
-    bg_tasks.add_task(ao_ingestion_manager.run, max_pages=max_pages, include_awards=include_awards, year=2026, triggered_by=user.full_name)
+
+    async def _local(job_id: str):
+        from src.workers.tasks import task_run_ao_sync
+        return await task_run_ao_sync(
+            {"job_id": job_id},
+            max_pages=max_pages,
+            include_awards=include_awards,
+            year=2026,
+            triggered_by=user.full_name,
+        )
+
+    meta = await enqueue_job(
+        "task_run_ao_sync",
+        max_pages=max_pages,
+        include_awards=include_awards,
+        year=2026,
+        triggered_by=user.full_name,
+        queue_name=QUEUE_CRAWL,
+        local_coro_factory=_local,
+    )
     return {
         "success": True,
         "status": "started",
-        "message": f"Synchronisation AO lancée ({max_pages} pages × 50/page" + (", Awards 2026 inclus" if include_awards else "") + ").",
+        "job_id": meta["job_id"],
+        "queue": QUEUE_CRAWL,
+        "message": f"Synchronisation AO mise en file ({max_pages} pages × 50/page" + (", Awards 2026 inclus" if include_awards else "") + ").",
     }
 
 

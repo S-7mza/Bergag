@@ -1,23 +1,37 @@
 /**
- * Page controller for /admin/ingestion (BDC Coverage, Batches, Awards & AO Sync).
+ * Page controller for /admin/ingestion:
+ * 5 dedicated tabs: Dashboard | BDC | AO | Attributions | Nouveautés
+ * Connected to ARQ worker-crawl queues, Redis distributed live state, and PostgreSQL Zero-Loss retry queue.
  */
 function adminIngestionPage() {
     return {
-        ingestionDomain: 'bdc',
+        ingestionDomain: 'dashboard',
         ingestionData: {
             active_batch: null,
             batches: [],
             freshness: { last_sync_formatted: '—' },
             gap_analysis: { missing_rows: 0 },
+            retry_queue: { pending_count: 0, dead_letter_count: 0, resolved_count: 0, due_now_count: 0, items: [] },
         },
         activeAudit: null,
         awardsStats: null,
         awardsSyncState: null,
         aoStatus: null,
+        aoAudit: null,
         auditingActive: false,
+        auditingAo: false,
         syncingAllActive: false,
         aoSyncing: false,
+        scanningDceInbox: false,
+        drainingRetry: false,
+        runningWatchdog: false,
+        aoPages: 5,
+        aoIncludeAwards: true,
         batchPages: 5,
+        histStartDate: '',
+        histEndDate: '',
+        histPages: 20,
+        showHistoricalBox: false,
         batchFilter: 'all',
         recentProfileDays: 2,
         recentProfileSource: 'all',
@@ -26,21 +40,36 @@ function adminIngestionPage() {
         loadingRecentProfile: false,
         availableProfiles: [],
 
-        // Daily BDC & AO ingestion volume (Main Info)
+        // Daily BDC & AO ingestion volume (Dashboard)
         dailyVolume: null,
         dailyDays: 14,
         loadingDaily: false,
         selectedDay: null,
-        showSyncTools: false,
+        pollTimer: null,
 
         async init() {
             const ok = await Alpine.store('app').initAuth({ requireAdmin: true });
             if (ok) {
+                const today = new Date();
+                const dStr = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
+                this.histStartDate = dStr;
+                this.histEndDate = dStr;
+
                 await Promise.all([
                     this.fetchDailyVolume(this.dailyDays),
                     this.fetchIngestionDashboard(),
+                    this.fetchAoStatus(),
+                    this.fetchAwardsData(),
                     this.fetchProfiles(),
                 ]);
+
+                // Gentle live polling when a crawl batch is active
+                this.pollTimer = setInterval(() => {
+                    if (this.ingestionData?.active_batch || this.aoStatus?.is_running) {
+                        this.fetchIngestionDashboard();
+                        this.fetchAoStatus();
+                    }
+                }, 4000);
             }
         },
 
@@ -79,6 +108,9 @@ function adminIngestionPage() {
             if (this.batchFilter === 'historical') {
                 return batches.filter((b) => b.trigger_type === 'historical');
             }
+            if (this.batchFilter === 'errors') {
+                return batches.filter((b) => (b.errors_count || 0) > 0 || b.status === 'failed' || b.status === 'interrupted');
+            }
             return batches.filter((b) => b.status === this.batchFilter);
         },
 
@@ -98,12 +130,12 @@ function adminIngestionPage() {
 
         async triggerIncrementalBatch() {
             try {
-                const res = await window.BergagAPI.post('/api/admin/ingestion/batch', {
+                const res = await window.BergagAPI.post('/api/admin/ingestion/batches/trigger', {
                     pages: parseInt(this.batchPages, 10),
                 });
                 const data = await res.json();
                 if (res.ok) {
-                    Alpine.store('app').showToast(data.message || 'Lot d’ingestion lancé.', 'success');
+                    Alpine.store('app').showToast(data.message || 'Lot d’ingestion BDC mis en file.', 'success');
                     await this.fetchIngestionDashboard();
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur lancement lot.', 'error');
@@ -113,9 +145,35 @@ function adminIngestionPage() {
             }
         },
 
+        async triggerHistoricalBatch() {
+            if (!this.histStartDate) {
+                Alpine.store('app').showToast('Veuillez saisir une date (JJ/MM/AAAA).', 'warning');
+                return;
+            }
+            try {
+                const res = await window.BergagAPI.post('/api/admin/ingestion/batches/trigger-historical', {
+                    start_date: this.histStartDate,
+                    end_date: this.histEndDate || this.histStartDate,
+                    period_mode: 'range',
+                    pages: parseInt(this.histPages || 20, 10),
+                    send_emails: false,
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    Alpine.store('app').showToast(data.message || 'Rattrapage historique lancé.', 'success');
+                    this.showHistoricalBox = false;
+                    await this.fetchIngestionDashboard();
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur lancement historique.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            }
+        },
+
         async abortActiveBatch() {
             try {
-                const res = await window.BergagAPI.post('/api/admin/ingestion/batch/abort');
+                const res = await window.BergagAPI.post('/api/admin/ingestion/batches/abort');
                 if (res.ok) {
                     Alpine.store('app').showToast('Arrêt du lot demandé.', 'warning');
                     await this.fetchIngestionDashboard();
@@ -128,10 +186,13 @@ function adminIngestionPage() {
         async auditActiveMarket() {
             this.auditingActive = true;
             try {
-                const res = await window.BergagAPI.get('/api/admin/ingestion/audit-active');
+                const res = await window.BergagAPI.get('/api/admin/ingestion/audit-active?force=true');
                 if (res.ok) {
                     this.activeAudit = await res.json();
-                    Alpine.store('app').showToast('Audit du marché actif terminé.', 'success');
+                    Alpine.store('app').showToast(
+                        `Audit BDC terminé : ${this.activeAudit.missing_count || 0} avis actif(s) manquant(s).`,
+                        'success'
+                    );
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur audit actif.', 'error');
@@ -146,7 +207,7 @@ function adminIngestionPage() {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/audit-active/sync-all', {});
                 const data = await res.json();
                 if (res.ok) {
-                    Alpine.store('app').showToast(data.message || 'Synchronisation 100% lancée.', 'success');
+                    Alpine.store('app').showToast(data.message || 'Synchronisation 100% BDC lancée.', 'success');
                     await this.fetchIngestionDashboard();
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur sync 100%.', 'error');
@@ -158,11 +219,48 @@ function adminIngestionPage() {
             }
         },
 
+        async drainRetryQueue() {
+            this.drainingRetry = true;
+            try {
+                const res = await window.BergagAPI.post('/api/admin/ingestion/retry-queue/drain?source_type=bdc&limit=40');
+                const data = await res.json();
+                if (res.ok) {
+                    Alpine.store('app').showToast(data.message || 'Rattrapage File Zero-Perte lancé.', 'success');
+                    await this.fetchIngestionDashboard();
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur rattrapage file.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.drainingRetry = false;
+            }
+        },
+
+        async runWatchdogRecovery() {
+            this.runningWatchdog = true;
+            try {
+                const res = await window.BergagAPI.post('/api/admin/ingestion/watchdog/recover?stale_minutes=30');
+                const data = await res.json();
+                if (res.ok) {
+                    Alpine.store('app').showToast(
+                        `Watchdog : ${data.batches_recovered || 0} lot(s) débloqué(s), ${data.retries_reset || 0} retry réinitialisé(s).`,
+                        'info'
+                    );
+                    await this.fetchIngestionDashboard();
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur Watchdog.', 'error');
+            } finally {
+                this.runningWatchdog = false;
+            }
+        },
+
         async fetchAwardsData() {
             try {
                 const [statsRes, stateRes] = await Promise.all([
-                    window.BergagAPI.get('/api/admin/awards/stats'),
-                    window.BergagAPI.get('/api/admin/awards/sync/state'),
+                    window.BergagAPI.get('/api/admin/ingestion/awards/stats'),
+                    window.BergagAPI.get('/api/admin/ingestion/awards/state'),
                 ]);
                 if (statsRes.ok) this.awardsStats = await statsRes.json();
                 if (stateRes.ok) this.awardsSyncState = await stateRes.json();
@@ -173,7 +271,7 @@ function adminIngestionPage() {
 
         async triggerAwardsSync(pages = 5) {
             try {
-                const res = await window.BergagAPI.post('/api/admin/awards/sync', { pages });
+                const res = await window.BergagAPI.post('/api/admin/ingestion/awards/sync', { pages });
                 const data = await res.json();
                 if (res.ok) {
                     Alpine.store('app').showToast(data.message || 'Sync attributions lancée.', 'success');
@@ -195,10 +293,34 @@ function adminIngestionPage() {
             }
         },
 
-        async triggerAoSync(pages = 2) {
-            this.aoSyncing = true;
+        async auditAoCoverage(force = true) {
+            this.auditingAo = true;
             try {
-                const res = await window.BergagAPI.post('/api/admin/ao/sync', { pages });
+                const res = await window.BergagAPI.get(`/api/admin/ao/audit?force=${force ? 'true' : 'false'}`);
+                if (res.ok) {
+                    this.aoAudit = await res.json();
+                    if (force) {
+                        Alpine.store('app').showToast(
+                            `Audit AO terminé : ${this.aoAudit.coverage_pct || 0}% couverts (${this.aoAudit.missing_ao_count || 0} manquants).`,
+                            'success'
+                        );
+                    }
+                }
+            } catch (e) {
+                if (force) Alpine.store('app').showToast('Erreur lors de l’audit AO.', 'error');
+            } finally {
+                this.auditingAo = false;
+            }
+        },
+
+        async triggerAoSync(pagesOverride = null) {
+            this.aoSyncing = true;
+            const pages = parseInt(pagesOverride || this.aoPages || 5, 10);
+            const incAw = !!this.aoIncludeAwards;
+            try {
+                const res = await window.BergagAPI.post(
+                    `/api/admin/ao/sync?max_pages=${pages}&include_awards=${incAw}`
+                );
                 const data = await res.json();
                 if (res.ok) {
                     Alpine.store('app').showToast(data.message || 'Sync AO lancée.', 'success');
@@ -210,6 +332,39 @@ function adminIngestionPage() {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
             } finally {
                 this.aoSyncing = false;
+            }
+        },
+
+        async abortAoSync() {
+            try {
+                const res = await window.BergagAPI.post('/api/admin/ao/abort');
+                const data = await res.json();
+                if (res.ok) {
+                    Alpine.store('app').showToast(data.message || 'Arrêt AO demandé.', 'warning');
+                    await this.fetchAoStatus();
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur arrêt AO.', 'error');
+            }
+        },
+
+        async scanAoDceInbox() {
+            this.scanningDceInbox = true;
+            try {
+                const res = await window.BergagAPI.post('/api/admin/ao/scan-inbox');
+                const data = await res.json();
+                if (res.ok) {
+                    Alpine.store('app').showToast(
+                        `Boîte DCE scannée : ${data.matched_count || 0} dossier(s) rattaché(s).`,
+                        'success'
+                    );
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur scan boîte DCE.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau scan DCE.', 'error');
+            } finally {
+                this.scanningDceInbox = false;
             }
         },
 

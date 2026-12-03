@@ -1,7 +1,16 @@
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
-from src.core.redis_bus import bump_feed_cache_epoch, update_job_state
+from src.core.redis_bus import (
+    QUEUE_FAST,
+    acquire_ingestion_lock,
+    bump_feed_cache_epoch,
+    enqueue_job,
+    publish_live_ingestion_state,
+    release_ingestion_lock,
+    update_job_state,
+)
 
 logger = logging.getLogger("BergagWorkers")
 
@@ -14,7 +23,6 @@ async def task_sync_all_profiles(
 ) -> Dict[str, Any]:
     """
     Syncs DB ProfileMatch + AI diagnosis across ALL active sector profiles (or one target profile).
-    Eliminates the legacy single-'software_data' hardcode so Bascule Mondial, BTP, etc. stay fresh.
     """
     from src.database.session import async_session_factory
     from src.engine.ai_matching_agent import ai_matching_agent
@@ -59,12 +67,7 @@ async def task_recalculate_scores(
     profile_name: Optional[str] = None,
     source_type: str = "all",
 ) -> Dict[str, Any]:
-    """
-    ARQ task for /api/recalculate-scores:
-    1. Clears cached scores & AI diagnoses.
-    2. Prewarms scored feed pools off the web event loop.
-    3. Bumps Redis epoch so all Gunicorn workers reload fresh scores.
-    """
+    """ARQ task for /api/recalculate-scores."""
     from src.api.routes.feed import _all_prewarm_targets, invalidate_feed_cache, prewarm_feed_caches
     from src.engine.ai_matching_agent import ai_matching_agent
     from src.engine.scoring_cascade import ScoringCascadeEngine
@@ -113,25 +116,245 @@ async def task_attachment_fetch_and_extract(ctx: Dict[str, Any], portal_id: int)
     return result
 
 
+async def _mirror_bdc_progress(stop_event: asyncio.Event, batch_manager: Any) -> None:
+    while not stop_event.is_set():
+        active = getattr(batch_manager, "active_batch", None)
+        if active is not None:
+            await publish_live_ingestion_state("bdc", active.to_dict(), ttl_seconds=120)
+        await asyncio.sleep(1.5)
+
+
+async def _mirror_ao_progress(stop_event: asyncio.Event, ao_manager: Any) -> None:
+    while not stop_event.is_set():
+        if getattr(ao_manager, "is_running", False) and getattr(ao_manager, "current_run", None):
+            await publish_live_ingestion_state("ao", dict(ao_manager.current_run), ttl_seconds=120)
+        await asyncio.sleep(1.5)
+
+
+async def _post_ingestion_sync_and_cache(profile_name: Optional[str] = None) -> None:
+    await bump_feed_cache_epoch(profile_name)
+    await enqueue_job(
+        "task_sync_all_profiles",
+        profile_name=profile_name,
+        limit=1500,
+        force_refresh=False,
+        queue_name=QUEUE_FAST,
+    )
+
+
 async def task_run_ingestion_batch(
     ctx: Dict[str, Any],
     pages: int = 5,
     trigger_type: str = "scheduled",
     user_name: str = "Système (ARQ)",
 ) -> Dict[str, Any]:
-    """ARQ crawl-queue task to execute a full BDC/AO ingestion batch and trigger multi-profile sync."""
+    """ARQ crawl-queue task executing a BDC ingestion batch with distributed lock & Redis telemetry."""
     from src.engine.batch_manager import batch_manager
 
     job_id = str(ctx.get("job_id") or "")
-    if job_id:
-        await update_job_state(job_id, status="in_progress", progress=15, message=f"Ingestion ({pages} pages)...")
+    if not await acquire_ingestion_lock("bdc", f"arq:{job_id or trigger_type}", ttl_seconds=1800):
+        return {"status": "locked", "message": "Un lot BDC est déjà en cours."}
 
-    batch = await batch_manager.execute_batch(pages=pages, trigger_type=trigger_type, user_name=user_name)
-    await bump_feed_cache_epoch(None)
-    res = {"batch_id": str(getattr(batch, "id", "")), "status": getattr(batch, "status", "completed")}
-    if job_id:
-        await update_job_state(job_id, status="complete", progress=100, message="Lot d'ingestion terminé", result=res)
-    return res
+    stop_evt = asyncio.Event()
+    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager))
+    try:
+        if job_id:
+            await update_job_state(job_id, status="in_progress", progress=10, message=f"Ingestion BDC ({pages} pages)...")
+        batch = await batch_manager.execute_batch(pages=pages, trigger_type=trigger_type, user_name=user_name)
+        await _post_ingestion_sync_and_cache(None)
+        res = {
+            "batch_id": str(getattr(batch, "batch_id", "")),
+            "status": getattr(batch, "status", "completed"),
+            "tenders_ingested": getattr(batch, "tenders_ingested", 0),
+        }
+        if job_id:
+            await update_job_state(job_id, status="complete", progress=100, message="Lot BDC terminé", result=res)
+        return res
+    finally:
+        stop_evt.set()
+        mirror_task.cancel()
+        await publish_live_ingestion_state("bdc", None)
+        await release_ingestion_lock("bdc")
+
+
+async def task_run_bdc_active_sync(
+    ctx: Dict[str, Any],
+    user_name: str = "Admin (ARQ)",
+    target_portal_ids: Optional[List[int]] = None,
+) -> Dict[str, Any]:
+    """ARQ crawl-queue task for 100% active BDC market synchronization."""
+    from src.engine.batch_manager import batch_manager
+
+    job_id = str(ctx.get("job_id") or "")
+    if not await acquire_ingestion_lock("bdc", f"arq-sync:{job_id}", ttl_seconds=3600):
+        return {"status": "locked", "message": "Un lot BDC est déjà en cours."}
+
+    stop_evt = asyncio.Event()
+    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager))
+    try:
+        if job_id:
+            await update_job_state(job_id, status="in_progress", progress=10, message="Sync 100% Marché Actif BDC...")
+        batch = await batch_manager.execute_active_sync_batch(
+            user_name=user_name,
+            target_portal_ids=target_portal_ids,
+        )
+        await _post_ingestion_sync_and_cache(None)
+        res = {
+            "batch_id": str(getattr(batch, "batch_id", "")),
+            "status": getattr(batch, "status", "completed"),
+            "tenders_ingested": getattr(batch, "tenders_ingested", 0),
+        }
+        if job_id:
+            await update_job_state(job_id, status="complete", progress=100, message="Sync 100% BDC terminée", result=res)
+        return res
+    finally:
+        stop_evt.set()
+        mirror_task.cancel()
+        await publish_live_ingestion_state("bdc", None)
+        await release_ingestion_lock("bdc")
+
+
+async def task_run_bdc_historical(
+    ctx: Dict[str, Any],
+    start_date: str,
+    end_date: str,
+    max_pages: int = 20,
+    period_mode: str = "range",
+    user_name: str = "Admin (ARQ)",
+    send_emails: bool = False,
+) -> Dict[str, Any]:
+    """ARQ crawl-queue task for date-range/historical BDC ingestion."""
+    from src.engine.batch_manager import batch_manager
+
+    job_id = str(ctx.get("job_id") or "")
+    if not await acquire_ingestion_lock("bdc", f"arq-hist:{job_id}", ttl_seconds=3600):
+        return {"status": "locked", "message": "Un lot BDC est déjà en cours."}
+
+    stop_evt = asyncio.Event()
+    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager))
+    try:
+        if job_id:
+            await update_job_state(job_id, status="in_progress", progress=10, message=f"Rattrapage historique {start_date}...")
+        batch = await batch_manager.execute_historical_batch(
+            start_date=start_date,
+            end_date=end_date,
+            max_pages=max_pages,
+            period_mode=period_mode,
+            trigger_type="historical",
+            user_name=user_name,
+            send_emails=send_emails,
+        )
+        await _post_ingestion_sync_and_cache(None)
+        res = {"batch_id": str(getattr(batch, "batch_id", "")), "status": getattr(batch, "status", "completed")}
+        if job_id:
+            await update_job_state(job_id, status="complete", progress=100, message="Lot historique terminé", result=res)
+        return res
+    finally:
+        stop_evt.set()
+        mirror_task.cancel()
+        await publish_live_ingestion_state("bdc", None)
+        await release_ingestion_lock("bdc")
+
+
+async def task_run_ao_sync(
+    ctx: Dict[str, Any],
+    max_pages: int = 5,
+    include_awards: bool = True,
+    year: int = 2026,
+    triggered_by: str = "Admin (ARQ)",
+) -> Dict[str, Any]:
+    """ARQ crawl-queue task for Appels d'Offres (AO) sync."""
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+
+    job_id = str(ctx.get("job_id") or "")
+    if not await acquire_ingestion_lock("ao", f"arq-ao:{job_id}", ttl_seconds=3600):
+        return {"status": "locked", "message": "Une synchronisation AO est déjà en cours."}
+
+    stop_evt = asyncio.Event()
+    mirror_task = asyncio.create_task(_mirror_ao_progress(stop_evt, ao_ingestion_manager))
+    try:
+        if job_id:
+            await update_job_state(job_id, status="in_progress", progress=10, message=f"Sync AO ({max_pages} pages)...")
+        res = await ao_ingestion_manager.run(
+            max_pages=max_pages,
+            include_awards=include_awards,
+            year=year,
+            triggered_by=triggered_by,
+        )
+        await _post_ingestion_sync_and_cache(None)
+        if job_id:
+            await update_job_state(job_id, status="complete", progress=100, message="Synchronisation AO terminée", result=res)
+        return res
+    finally:
+        stop_evt.set()
+        mirror_task.cancel()
+        await publish_live_ingestion_state("ao", None)
+        await release_ingestion_lock("ao")
+
+
+async def task_drain_retry_queue(
+    ctx: Dict[str, Any],
+    source_type: str = "bdc",
+    limit: int = 40,
+    user_name: str = "Zero-Loss Retry (ARQ)",
+) -> Dict[str, Any]:
+    """Drains due items from PostgreSQL `ingestion_retry_queue` using target_portal_ids reconciliation."""
+    from src.database.session import async_session_factory
+    from src.engine.batch_manager import batch_manager
+    from src.ingestion.coordinator import IngestionCoordinator
+
+    job_id = str(ctx.get("job_id") or "")
+    async with async_session_factory() as session:
+        due_ids = await IngestionCoordinator.get_due_retry_ids(session, source_type=source_type, limit=limit)
+
+    if not due_ids:
+        res = {"drained": 0, "resolved": 0, "failed": 0, "message": "File Zero-Perte vide."}
+        if job_id:
+            await update_job_state(job_id, status="complete", progress=100, message=res["message"], result=res)
+        return res
+
+    if not await acquire_ingestion_lock("bdc", f"arq-retry:{job_id}", ttl_seconds=1800):
+        return {"status": "locked", "message": "Un lot BDC est déjà en cours."}
+
+    try:
+        if job_id:
+            await update_job_state(job_id, status="in_progress", progress=25, message=f"Rattrapage de {len(due_ids)} avis...")
+        batch = await batch_manager.execute_active_sync_batch(
+            user_name=user_name,
+            target_portal_ids=due_ids,
+        )
+        # Mark resolved for any IDs now present in DB
+        from sqlalchemy import select
+        from src.models.tender import Tender
+        resolved_cnt = 0
+        failed_cnt = 0
+        async with async_session_factory() as session:
+            existing = {
+                int(pid)
+                for pid in (await session.execute(select(Tender.portal_id).where(Tender.portal_id.in_(due_ids)))).scalars().all()
+            }
+            for pid in due_ids:
+                ok = pid in existing
+                await IngestionCoordinator.mark_retry_result(
+                    session,
+                    source_type=source_type,
+                    portal_id=pid,
+                    success=ok,
+                    error=None if ok else "Non trouvé ou erreur portail lors du rattrapage",
+                )
+                if ok:
+                    resolved_cnt += 1
+                else:
+                    failed_cnt += 1
+            await session.commit()
+
+        await _post_ingestion_sync_and_cache(None)
+        res = {"drained": len(due_ids), "resolved": resolved_cnt, "failed": failed_cnt, "batch_status": getattr(batch, "status", "completed")}
+        if job_id:
+            await update_job_state(job_id, status="complete", progress=100, message=f"Rattrapage terminé ({resolved_cnt}/{len(due_ids)} résolus)", result=res)
+        return res
+    finally:
+        await release_ingestion_lock("bdc")
 
 
 async def task_send_daily_digest(ctx: Dict[str, Any]) -> Dict[str, Any]:

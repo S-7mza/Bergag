@@ -786,6 +786,8 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
     )
     await wait_for_database_ready()
 
+    from src.ingestion.coordinator import IngestionCoordinator
+
     tz = ZoneInfo(settings.digest_timezone)
     cycle_count = 0
     last_full_sync_date: Optional[str] = None
@@ -793,6 +795,26 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
     last_digest_date: Optional[str] = None
     last_ao_sync_slot: Optional[str] = None
     last_ao_attempt_at: Optional[datetime] = None
+
+    # Recover stale batches & restore persistent DB watermarks on daemon startup
+    try:
+        async with async_session_factory() as session:
+            rec = await IngestionCoordinator.recover_stale_batches(session, stale_minutes=30)
+            if rec.get("batches_recovered"):
+                logger.info(f"[Daemon Watchdog] Recovered {rec['batches_recovered']} interrupted batch(es).")
+            wm_bdc = await IngestionCoordinator.get_watermark(session, "bdc_daily_sync")
+            if wm_bdc and wm_bdc.last_status == "completed":
+                last_full_sync_date = wm_bdc.last_run_date
+            wm_ao = await IngestionCoordinator.get_watermark(session, "ao_daily_sync")
+            if wm_ao and wm_ao.last_status == "completed":
+                last_ao_sync_slot = wm_ao.last_run_date
+            wm_dig = await IngestionCoordinator.get_watermark(session, "daily_digest")
+            if wm_dig and wm_dig.last_status == "completed":
+                last_digest_date = wm_dig.last_run_date
+            await session.commit()
+    except Exception as e:
+        logger.debug(f"[Daemon] Watchdog/watermark init deferred: {e}")
+
     sleep_step = min(300, interval_seconds)  # Wake every 5 min to hit 08:10 / 08:40 / 09:00 accurately
     last_incremental_at: Optional[datetime] = None
 
@@ -818,6 +840,16 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                 if getattr(batch_res, "status", None) != "failed":
                     last_full_sync_date = today_str
                     last_incremental_at = datetime.now(timezone.utc)
+                    try:
+                        async with async_session_factory() as session:
+                            await IngestionCoordinator.set_watermark(
+                                session, "bdc_daily_sync",
+                                last_run_date=today_str, last_status="completed",
+                                last_batch_id=getattr(batch_res, "batch_id", None),
+                            )
+                            await session.commit()
+                    except Exception:
+                        pass
                 else:
                     logger.warning("[Daemon] Daily 100% BDC sync failed (portal 5xx?); will retry in 15 min.")
 
@@ -838,6 +870,16 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                 ao_res = await run_ao_crawl_cycle(max_pages=ao_pages, include_awards=True)
                 if ao_res.get("status") == "completed" and (ao_res.get("ingested", 0) > 0 or ao_res.get("awards_ingested", 0) > 0):
                     last_ao_sync_slot = ao_slot
+                    try:
+                        async with async_session_factory() as session:
+                            await IngestionCoordinator.set_watermark(
+                                session, "ao_daily_sync",
+                                last_run_date=ao_slot, last_status="completed",
+                                last_batch_id=ao_res.get("batch_id"),
+                            )
+                            await session.commit()
+                    except Exception:
+                        pass
                 else:
                     logger.warning(f"[Daemon] AO sync ({ao_slot}) returned {ao_res.get('ingested', 0)} ingested; will retry in 15 min.")
 
@@ -850,6 +892,14 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                 logger.info(f"[Daemon] Running daily digest job (min_score={settings.alert_min_score}%)...")
                 await run_daily_digest_job(min_score=settings.alert_min_score, digest_date=today_str)
                 last_digest_date = today_str
+                try:
+                    async with async_session_factory() as session:
+                        await IngestionCoordinator.set_watermark(
+                            session, "daily_digest", last_run_date=today_str, last_status="completed",
+                        )
+                        await session.commit()
+                except Exception:
+                    pass
 
             # 4. Hourly incremental BDC crawl (skip overnight portal maintenance 00:00–07:59)
             if (
