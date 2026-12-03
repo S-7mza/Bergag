@@ -2,6 +2,7 @@
 
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -78,7 +79,7 @@ def _extract_cached_dce_text(portal_id: int, source_type: str) -> str:
     )
 
 
-async def _load_tender_and_ao(portal_id: int, session: AsyncSession) -> tuple[Tender, Optional[AoDetail]]:
+async def _load_tender_and_ao(portal_id: int, session: AsyncSession) -> tuple[Any, Optional[Any]]:
     stmt = (
         select(Tender)
         .options(
@@ -99,7 +100,56 @@ async def _load_tender_and_ao(portal_id: int, session: AsyncSession) -> tuple[Te
             ao_detail = ao_res.scalar_one_or_none()
         except Exception:
             ao_detail = None
-    return tender, ao_detail
+
+    # Detach into plain SimpleNamespace snapshots so subsequent session.commit()/rollback()
+    # in _load_or_init_preparation/_persist_preparation can never trigger MissingGreenlet.
+    buyer_obj = getattr(tender, "buyer", None)
+    buyer_snap = (
+        SimpleNamespace(
+            official_name=getattr(buyer_obj, "official_name", None),
+            name_raw=getattr(buyer_obj, "name_raw", None),
+        )
+        if buyer_obj is not None
+        else None
+    )
+    items_snap = [
+        SimpleNamespace(
+            item_order=getattr(it, "item_order", idx + 1),
+            designation=getattr(it, "designation", None),
+            technical_specs=getattr(it, "technical_specs", None),
+            unit=getattr(it, "unit", None),
+            quantity=getattr(it, "quantity", None),
+            tva_rate=getattr(it, "tva_rate", None),
+        )
+        for idx, it in enumerate(getattr(tender, "line_items", None) or [])
+    ]
+    tender_snap = SimpleNamespace(
+        portal_id=tender.portal_id,
+        source_type=getattr(tender, "source_type", "bdc"),
+        reference=getattr(tender, "reference", None),
+        title=getattr(tender, "title", None),
+        main_category=getattr(tender, "main_category", None),
+        prestation_type=getattr(tender, "prestation_type", None),
+        execution_location=getattr(tender, "execution_location", None),
+        deadline_at=getattr(tender, "deadline_at", None),
+        portal_url=getattr(tender, "portal_url", None),
+        buyer=buyer_snap,
+        line_items=items_snap,
+    )
+    ao_snap = (
+        SimpleNamespace(
+            estimation_mad=getattr(ao_detail, "estimation_mad", None),
+            caution_provisoire_mad=getattr(ao_detail, "caution_provisoire_mad", None),
+            visite_obligatoire=getattr(ao_detail, "visite_obligatoire", False),
+            visite_date=getattr(ao_detail, "visite_date", None),
+            lots=list(getattr(ao_detail, "lots", None) or []),
+            procedure_type=getattr(ao_detail, "procedure_type", None),
+            attribution_mode=getattr(ao_detail, "attribution_mode", None),
+        )
+        if ao_detail is not None
+        else None
+    )
+    return tender_snap, ao_snap
 
 
 async def _persist_preparation(
