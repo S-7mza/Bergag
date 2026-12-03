@@ -35,25 +35,25 @@
                         <span x-text="(tender.decision_verdict || 'ANALYSE') + (tender.match_score ? ' ' + Math.round(tender.match_score) + '%' : '')"></span>
                     </span>
                 </div>
-                <div class="flex items-center justify-end gap-1.5 w-full sm:w-auto pt-1.5 sm:pt-0 border-t border-slate-800/70 sm:border-t-0 shrink-0">
+                <div class="flex items-center justify-end gap-1.5 w-full sm:w-auto pt-1.5 sm:pt-0 border-t border-slate-800/70 sm:border-t-0 shrink-0 overflow-x-auto no-scrollbar max-w-full">
                     <button type="button" @click="runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
-                            class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap disabled:opacity-60"
+                            class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0 disabled:opacity-60"
                             title="Exécuter l'analyse complète (Pièces + OCR + Marché + Prompt IA)">
                         <span x-text="fullAnalysisRunning ? '⏳' : '⚡'"></span>
                         <span x-text="fullAnalysisRunning ? 'Analyse...' : 'Analyser'"></span>
                     </button>
                     <a href="/dossier/{{ portal_id }}/preparer"
-                       class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-bold inline-flex items-center gap-1 shadow-sm whitespace-nowrap"
+                       class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-bold inline-flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0"
                        title="Ouvrir l'assistant de préparation, sourcing, CVs &amp; documents AO">
                         <span>🛠️</span> <span>Préparer</span>
                     </a>
                     <button type="button" @click="accExperts = true; generateAoPrompt()"
-                            class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1 shadow-sm whitespace-nowrap"
+                            class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0"
                             title="Générer le Prompt IA complet pour cet Appel d'Offres">
                         <span>✨</span> <span class="sm:hidden">IA</span><span class="hidden sm:inline">Prompt IA</span>
                     </button>
-                    <button type="button" @click="copyDirectLink()" class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-300 inline-flex items-center gap-1 whitespace-nowrap"><span>🔗</span> <span>Lien</span></button>
-                    <a href="/pipeline" class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-cyan-400 font-semibold whitespace-nowrap">Mes Dossiers →</a>
+                    <button type="button" @click="copyDirectLink()" class="px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-300 inline-flex items-center gap-1 whitespace-nowrap shrink-0" title="Copier le lien"><span>🔗</span> <span class="hidden sm:inline">Lien</span></button>
+                    <a href="/pipeline" class="px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-cyan-400 font-semibold whitespace-nowrap shrink-0"><span class="sm:hidden">Dossiers →</span><span class="hidden sm:inline">Mes Dossiers →</span></a>
                 </div>
             </div>
 
