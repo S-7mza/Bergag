@@ -84,7 +84,11 @@ function dossierPrepPage(portalId) {
                 const res = await window.BergagAPI.get(`/api/dossier/${this.portalId}/preparer`);
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    this.error = err.detail || `Consultation #${this.portalId} introuvable.`;
+                    this.error = err.detail || (
+                        res.status === 404
+                            ? `Consultation #${this.portalId} introuvable.`
+                            : `Erreur serveur (${res.status}) lors du chargement de la préparation.`
+                    );
                     return;
                 }
                 const data = await res.json();

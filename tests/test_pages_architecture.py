@@ -50,6 +50,78 @@ def test_ao_detail_page_renders():
     assert ocr_res.json()["status"] == "no_archive"
 
 
+def test_dossier_preparer_endpoint_loads_bdc_with_cached_zip(tmp_path, monkeypatch):
+    import zipfile
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from src.api.auth import User, get_current_user
+    from src.database.session import get_db_session
+    import src.api.routes.preparation as prep_mod
+
+    att_dir = tmp_path / "attachments"
+    att_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(att_dir / "tender_419715.zip", "w") as zf:
+        zf.writestr("AVIS_64_2026.txt", "WordPress et cPanel 6 vcores 16 GB RAM")
+
+    monkeypatch.setattr(prep_mod, "ATTACHMENTS_CACHE_DIR", att_dir)
+    monkeypatch.setattr(prep_mod, "load_prep_fallback", lambda _pid: None)
+    monkeypatch.setattr(prep_mod, "save_prep_fallback", lambda _pid, _st: None)
+
+    fake_tender = SimpleNamespace(
+        portal_id=419715,
+        source_type="bdc",
+        reference="64/2026/ENAAGADIR",
+        title="Achat WordPress et cPanel",
+        buyer=SimpleNamespace(official_name="ENAA AGADIR"),
+        execution_location="Agadir",
+        deadline_at=datetime(2026, 12, 5, 11, 0, tzinfo=timezone.utc),
+        portal_url="https://marchespublics.gov.ma",
+        line_items=[
+            SimpleNamespace(
+                item_order=1,
+                designation="Logiciel WordPress & cPanel",
+                technical_specs="6 vcores 16 GB RAM",
+                unit="Forfait",
+                quantity=Decimal("1"),
+            )
+        ],
+    )
+    r1 = MagicMock()
+    r1.scalar_one_or_none.return_value = fake_tender
+    r2 = MagicMock()
+    r2.scalar_one_or_none.return_value = None
+    fake_session = AsyncMock()
+    fake_session.execute.side_effect = [r1, r2, r2]
+
+    async def _override_user():
+        return User(
+            id="1",
+            email="admin@bergag.local",
+            full_name="Admin",
+            role="admin",
+            title="Admin",
+            avatar_color="#10b981",
+            permissions=["*"],
+        )
+
+    async def _override_db():
+        yield fake_session
+
+    app.dependency_overrides[get_current_user] = _override_user
+    app.dependency_overrides[get_db_session] = _override_db
+    try:
+        res = client.get("/api/dossier/419715/preparer")
+        assert res.status_code == 200
+        data = res.json()
+        assert data["success"] is True
+        assert data["tender"]["portal_id"] == 419715
+        assert data["tender"]["has_cached_zip"] is True
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_market_pulse_endpoint_returns_expected_keys():
     res = client.get("/api/analytics/market-pulse")
     assert res.status_code == 200

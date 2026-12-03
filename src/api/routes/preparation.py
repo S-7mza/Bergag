@@ -59,13 +59,23 @@ class PreparationImportJsonPayload(BaseModel):
     raw_json: str
 
 
+def _resolve_cached_zip(portal_id: int) -> Path:
+    preferred = ATTACHMENTS_CACHE_DIR / f"tender_{portal_id}.zip"
+    if preferred.exists():
+        return preferred
+    return ATTACHMENTS_CACHE_DIR / f"{portal_id}.zip"
+
+
 def _extract_cached_dce_text(portal_id: int, source_type: str) -> str:
-    zip_path = ATTACHMENTS_CACHE_DIR / f"{portal_id}.zip"
+    zip_path = _resolve_cached_zip(portal_id)
     if not zip_path.exists():
         return ""
     bundle = extract_dce_texts_for_prompt(zip_path, max_chars=32000, source_type=source_type)
     sections = bundle.get("sections") or []
-    return "\n\n".join(f"[{s.get('filename')}]\n{s.get('text', '')}" for s in sections)
+    return "\n\n".join(
+        s if isinstance(s, str) else f"[{s.get('filename', 'DCE')}]\n{s.get('text', '')}"
+        for s in sections
+    )
 
 
 async def _load_tender_and_ao(portal_id: int, session: AsyncSession) -> tuple[Tender, Optional[AoDetail]]:
@@ -178,6 +188,10 @@ async def _load_or_init_preparation(
             }
     except Exception as exc:
         logger.debug(f"DB read fallback for prep #{pid}: {exc}")
+        try:
+            await session.rollback()
+        except Exception:
+            pass
 
     if state is None:
         state = load_prep_fallback(pid)
@@ -205,7 +219,7 @@ def _serialize_tender_summary(tender: Tender, ao: Optional[AoDetail] = None) -> 
         "execution_location": tender.execution_location or "Maroc",
         "deadline_at": tender.deadline_at.isoformat() if tender.deadline_at else None,
         "portal_url": tender.portal_url,
-        "has_cached_zip": (ATTACHMENTS_CACHE_DIR / f"{tender.portal_id}.zip").exists(),
+        "has_cached_zip": _resolve_cached_zip(tender.portal_id).exists(),
         "estimation_mad": float(ao.estimation_mad) if ao and ao.estimation_mad else None,
         "caution_provisoire_mad": float(ao.caution_provisoire_mad) if ao and ao.caution_provisoire_mad else None,
         "visite_obligatoire": bool(ao.visite_obligatoire) if ao else False,
