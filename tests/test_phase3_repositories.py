@@ -9,7 +9,7 @@ from src.models.profile import ProfileAlertSubscription, ProfileMatch
 
 def test_phase3_models_and_alembic_007_revision_chain():
     mig_src = Path("alembic/versions/007_single_source_search_and_subscriptions.py").read_text(encoding="utf-8")
-    assert 'revision: str = "007_single_source_search_and_subscriptions"' in mig_src
+    assert 'revision: str = "007_single_source_search"' in mig_src
     assert 'down_revision: Union[str, None] = "006_add_ao_details"' in mig_src
 
     assert hasattr(ProfileMatch, "ai_matching_rate")

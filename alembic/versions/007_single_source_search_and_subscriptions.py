@@ -10,7 +10,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-revision: str = "007_single_source_search_and_subscriptions"
+revision: str = "007_single_source_search"
 down_revision: Union[str, None] = "006_add_ao_details"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
