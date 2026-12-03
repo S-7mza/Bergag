@@ -592,7 +592,36 @@ async def get_tender_feed(
     )
 
     scored_items: Optional[List[TenderFeedItem]] = None
-    if use_cache:
+    if use_cache and not has_search and source_type == "all":
+        # Reuse the prewarmed/disk-cached ('profile', 'bdc') and ('profile', 'ao') pools
+        # instead of computing a separate cold ('profile', 'all') full-DB query.
+        merged_pool: List[TenderFeedItem] = []
+        for sub_src in ("bdc", "ao"):
+            sub_items = await get_tender_feed(
+                response=response,
+                profile_name=profile_name,
+                min_score=0.0,
+                search=None,
+                region=region,
+                category=category,
+                urgency=urgency,
+                published_within=published_within,
+                status_filter=status_filter,
+                alignment_filter=alignment_filter,
+                studio_filter=studio_filter,
+                exclude_closed=exclude_closed,
+                sort_by="score_desc",
+                source_type=sub_src,
+                role=effective_role,
+                limit=5000,
+                offset=0,
+                session=session,
+                user=user,
+            )
+            merged_pool.extend(sub_items or [])
+        scored_items = merged_pool
+
+    if use_cache and scored_items is None:
         if has_search:
             if cache_key in _FEED_SCORED_CACHE:
                 ts, cached_list = _FEED_SCORED_CACHE[cache_key]
@@ -718,10 +747,11 @@ async def get_tender_feed(
                         title_conditions = [Tender.title.ilike(f"%{kw}%") for kw in candidate_kws[:40]]
                         prestation_conditions = [Tender.prestation_type.ilike(f"%{kw}%") for kw in candidate_kws[:25]]
                         line_item_conditions = [LineItem.designation.ilike(f"%{kw}%") for kw in candidate_kws[:20]]
+                        line_item_subq = select(LineItem.tender_id).where(or_(*line_item_conditions))
                         match_conditions = [
                             *title_conditions,
                             *prestation_conditions,
-                            Tender.line_items.any(or_(*line_item_conditions)),
+                            Tender.portal_id.in_(line_item_subq),
                         ]
                         if aligned_ids:
                             match_conditions.append(Tender.portal_id.in_(aligned_ids))

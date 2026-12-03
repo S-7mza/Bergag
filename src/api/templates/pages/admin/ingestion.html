@@ -35,7 +35,7 @@
                 <span>🏛️</span> <span>AO</span>
                 <span x-show="(aoAudit?.missing_ao_count || 0) > 0"
                       class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 font-mono font-bold"
-                      x-text="'-' + aoAudit.missing_ao_count"></span>
+                      x-text="'-' + (aoAudit?.missing_ao_count || 0)"></span>
             </button>
 
             <button type="button" @click="ingestionDomain = 'awards'; fetchAwardsData()"
@@ -118,13 +118,13 @@
                         <div class="text-lg sm:text-xl font-black text-white font-mono tabular-nums" x-text="(ingestionData?.freshness?.total_db_tenders || 0).toLocaleString('fr-FR') + ' avis'"></div>
                         <div class="text-[11px] font-mono truncate"
                              :class="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? 'text-amber-300 font-bold' : 'text-emerald-400'"
-                             x-text="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ((activeAudit.total_unimported_count || activeAudit.missing_count) + ' manquant(s)') : '✓ Couvert'"></div>
+                             x-text="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) + ' manquant(s)') : '✓ Couvert'"></div>
                     </div>
                 </div>
                 <div class="flex items-center gap-1.5 pt-0.5">
                     <button type="button" @click="syncAllActiveMarket()" :disabled="syncingAllActive"
                             class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
-                        <span x-text="syncingAllActive ? '⏳ Sync...' : ('🛡️ Sync 100%' + ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ' (' + (activeAudit.total_unimported_count || activeAudit.missing_count) + ')' : ''))"></span>
+                        <span x-text="syncingAllActive ? '⏳ Sync...' : ('🛡️ Sync 100%' + ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ' (' + (activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) + ')' : ''))"></span>
                     </button>
                     <button type="button" @click="auditActiveMarket()" :disabled="auditingActive"
                             class="px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-[11px] shrink-0 tap-scale">
@@ -144,13 +144,13 @@
                         <div class="text-lg sm:text-xl font-black text-white font-mono tabular-nums" x-text="(aoStatus?.active_ao || 0).toLocaleString('fr-FR') + ' actifs'"></div>
                         <div class="text-[11px] font-mono truncate"
                              :class="(aoAudit?.missing_ao_count || 0) > 0 ? 'text-amber-300 font-bold' : 'text-slate-400'"
-                             x-text="(aoAudit?.missing_ao_count || 0) > 0 ? (aoAudit.missing_ao_count + ' manquant(s)') : ('Indexé : ' + (aoStatus?.total_ao || 0))"></div>
+                             x-text="(aoAudit?.missing_ao_count || 0) > 0 ? ((aoAudit?.missing_ao_count || 0) + ' manquant(s)') : ('Indexé : ' + (aoStatus?.total_ao || 0))"></div>
                     </div>
                 </div>
                 <div class="flex items-center gap-1.5 pt-0.5">
                     <button type="button" @click="triggerAoSync(aoAudit?.pages_needed || 50)" :disabled="aoSyncing || aoStatus?.is_running"
                             class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
-                        <span x-text="(aoSyncing || aoStatus?.is_running) ? '⏳ Sync AO...' : ('🛡️ Sync 100%' + ((aoAudit?.missing_ao_count || 0) > 0 ? ' (' + aoAudit.missing_ao_count + ')' : ''))"></span>
+                        <span x-text="(aoSyncing || aoStatus?.is_running) ? '⏳ Sync AO...' : ('🛡️ Sync 100%' + ((aoAudit?.missing_ao_count || 0) > 0 ? ' (' + (aoAudit?.missing_ao_count || 0) + ')' : ''))"></span>
                     </button>
                     <button type="button" @click="auditAoCoverage(true)" :disabled="auditingAo"
                             class="px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-[11px] shrink-0 tap-scale">
@@ -362,8 +362,8 @@
                     <h2 class="text-base font-bold text-white break-words">📑 Collecte &amp; Réconciliation BDC (TGR)</h2>
                     <p class="text-xs text-slate-400 break-words">Exécution isolée sur ARQ <span class="font-mono text-slate-300">worker-crawl</span> avec verrouillage distribué.</p>
                 </div>
-                <span x-show="activeAudit?.missing_count > 0" x-cloak class="self-start px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/35 text-xs font-mono font-bold shrink-0"
-                      x-text="activeAudit.missing_count + ' avis actif(s) manquant(s)'"></span>
+                <span x-show="(activeAudit?.missing_count || 0) > 0" x-cloak class="self-start px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/35 text-xs font-mono font-bold shrink-0"
+                      x-text="(activeAudit?.missing_count || 0) + ' avis actif(s) manquant(s)'"></span>
             </div>
 
             <div class="flex flex-wrap items-center gap-2 min-w-0">
@@ -608,7 +608,7 @@
                 <button type="button" @click="triggerAoSync(aoAudit?.pages_needed || 50)" :disabled="aoSyncing || aoStatus?.is_running"
                         class="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm">
                     <span>🛡️</span>
-                    <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Sync AO en cours...' : (aoAudit?.missing_ao_count > 0 ? ('Synchroniser à 100% (' + aoAudit.missing_ao_count + ' restants)') : 'Synchroniser à 100% AO (50p)')"></span>
+                    <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Sync AO en cours...' : ((aoAudit?.missing_ao_count || 0) > 0 ? ('Synchroniser à 100% (' + (aoAudit?.missing_ao_count || 0) + ' restants)') : 'Synchroniser à 100% AO (50p)')"></span>
                 </button>
                 <button type="button" @click="auditAoCoverage(true)" :disabled="auditingAo"
                         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">
@@ -657,7 +657,7 @@
              :class="aoAudit?.is_fully_covered ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-200' : 'bg-amber-950/20 border-amber-500/30 text-amber-200'">
             <div class="space-y-0.5 min-w-0">
                 <div class="font-bold" x-text="'Couverture Atexo : ' + (aoAudit?.coverage_pct ?? 0) + '% (' + (aoAudit?.db_active_ao || 0) + ' en base / ' + (aoAudit?.portal_total_active_ao ?? '—') + ' actifs portail)'"></div>
-                <div class="text-[11px] opacity-85" x-text="aoAudit?.missing_ao_count > 0 ? (aoAudit.missing_ao_count + ' AO actif(s) manquant(s) · ~' + (aoAudit.pages_needed || 1) + ' page(s) à rattraper') : 'Tous les Appels d\'Offres actifs sont couverts.'"></div>
+                <div class="text-[11px] opacity-85" x-text="(aoAudit?.missing_ao_count || 0) > 0 ? ((aoAudit?.missing_ao_count || 0) + ' AO actif(s) manquant(s) · ~' + (aoAudit?.pages_needed || 1) + ' page(s) à rattraper') : 'Tous les Appels d\'Offres actifs sont couverts.'"></div>
             </div>
         </div>
 
