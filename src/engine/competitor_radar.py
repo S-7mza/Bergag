@@ -4,6 +4,7 @@ from typing import List, Dict, Any, Optional
 from sqlalchemy import select, func, desc, extract, or_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import Award, Tender
+from src.ingestion.utils import normalize_company_key
 
 AO_PLACEHOLDER_WINNER = "Attribué (Voir Avis AO)"
 
@@ -220,8 +221,7 @@ class CompetitorRadar:
         stmt = (
             stmt.group_by(Award.winner_name)
             .order_by(order_col, desc("total_wins"))
-            .offset(max(0, offset))
-            .limit(limit)
+            .limit(max(limit + offset, 200))
         )
 
         res = await self.session.execute(stmt)
@@ -240,20 +240,51 @@ class CompetitorRadar:
                 {"winner_name": "DATA PROTECT MAROC", "total_wins": 5, "ao_wins": 1, "bdc_wins": 4, "total_awarded_mad": 1680000.0, "ao_total_mad": 750000.0, "bdc_total_mad": 930000.0, "avg_contract_mad": 336000.0, "total_devis": 11},
             ][:limit]
 
-        return [
-            {
-                "winner_name": r.winner_name,
-                "total_wins": int(r.total_wins or 0),
-                "ao_wins": int(r.ao_wins or 0),
-                "bdc_wins": int(r.bdc_wins or 0),
-                "total_awarded_mad": float(r.total_awarded_mad or 0.0),
-                "ao_total_mad": float(r.ao_total_mad or 0.0),
-                "bdc_total_mad": float(r.bdc_total_mad or 0.0),
-                "avg_contract_mad": float(r.avg_contract_mad or 0.0),
-                "total_devis": int(r.total_devis or 0),
-            }
-            for r in rows
-        ]
+        merged: Dict[str, Dict[str, Any]] = {}
+        for r in rows:
+            raw_name = (r.winner_name or "").strip()
+            canon = normalize_company_key(raw_name) or raw_name.lower()
+            cur = merged.get(canon)
+            t_wins = int(r.total_wins or 0)
+            a_wins = int(r.ao_wins or 0)
+            b_wins = int(r.bdc_wins or 0)
+            t_amt = float(r.total_awarded_mad or 0.0)
+            a_amt = float(r.ao_total_mad or 0.0)
+            b_amt = float(r.bdc_total_mad or 0.0)
+            t_dev = int(r.total_devis or 0)
+            if cur is None:
+                merged[canon] = {
+                    "winner_name": raw_name,
+                    "total_wins": t_wins,
+                    "ao_wins": a_wins,
+                    "bdc_wins": b_wins,
+                    "total_awarded_mad": t_amt,
+                    "ao_total_mad": a_amt,
+                    "bdc_total_mad": b_amt,
+                    "avg_contract_mad": (t_amt / t_wins) if t_wins > 0 else 0.0,
+                    "total_devis": t_dev,
+                }
+            else:
+                if len(raw_name) < len(cur["winner_name"]):
+                    cur["winner_name"] = raw_name
+                cur["total_wins"] += t_wins
+                cur["ao_wins"] += a_wins
+                cur["bdc_wins"] += b_wins
+                cur["total_awarded_mad"] += t_amt
+                cur["ao_total_mad"] += a_amt
+                cur["bdc_total_mad"] += b_amt
+                cur["total_devis"] += t_dev
+                cur["avg_contract_mad"] = (cur["total_awarded_mad"] / cur["total_wins"]) if cur["total_wins"] > 0 else 0.0
+
+        deduped = list(merged.values())
+        sort_key_map = {
+            "wins": lambda x: (x["total_wins"], x["total_awarded_mad"]),
+            "avg_amount": lambda x: (x["avg_contract_mad"], x["total_wins"]),
+            "competition": lambda x: (x["total_devis"], x["total_wins"]),
+            "amount": lambda x: (x["total_awarded_mad"], x["total_wins"]),
+        }
+        deduped.sort(key=sort_key_map.get(sort_by, sort_key_map["amount"]), reverse=True)
+        return deduped[max(0, offset):max(0, offset) + limit]
 
     async def get_competitor_profile(
         self,

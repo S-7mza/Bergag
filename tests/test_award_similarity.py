@@ -220,3 +220,38 @@ def test_ao_similarity_excludes_airport_desks_scales_and_small_bdc():
     assert "BDC-SI/2026" not in matched_refs
     assert "GIS-AO/2026" in matched_refs
     assert result["similar_awards"][0]["is_ao_award"] is True
+
+
+def test_competitor_name_deduplication():
+    from src.ingestion.utils import normalize_company_key
+
+    assert normalize_company_key("STE TERA.MA SARL") == "tera ma"
+    assert normalize_company_key("Tera.Ma") == "tera ma"
+    assert normalize_company_key("AFOULKI INTERNATIONAL SARL AU") == "afoulki international"
+
+    candidates = [
+        _make_award(
+            reference="01/2026",
+            title="Hébergement et migration des systèmes d'information du site web",
+            buyer="Commune A",
+            winner="STE TERA.MA SARL",
+            amount_ttc=29832.0,
+        ),
+        _make_award(
+            reference="02/2026",
+            title="Hébergement et migration du site web communal",
+            buyer="Commune B",
+            winner="Tera.Ma",
+            amount_ttc=24000.0,
+        ),
+    ]
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title="Hébergement et migration du site web",
+        buyer_name="Commune C",
+        line_item_titles=[],
+        candidates=candidates,
+        min_similarity=20.0,
+    )
+    assert len(res["top_competitors"]) == 1
+    assert res["top_competitors"][0]["winner_name"] == "Tera.Ma"
+    assert res["top_competitors"][0]["wins_count"] == 2

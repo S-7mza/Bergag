@@ -2015,7 +2015,7 @@
                                 @click="agBatchModalOpen = true"
                                 class="px-2.5 py-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap">
                             <span>🧠</span>
-                            <span>Studio Antigravity</span>
+                            <span>Studio Expert</span>
                         </button>
 
                         <select x-model="studioFilter" @change="fetchFeed()"
@@ -2292,7 +2292,7 @@
 
                                                     <template x-if="item.antigravity_study">
                                                         <span class="px-1.5 py-0.5 rounded font-mono font-bold border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 text-[10px]"
-                                                              :title="'Étude Antigravity (' + item.antigravity_study.priority_tier + ')'"
+                                                              :title="'Étude Experte (' + item.antigravity_study.priority_tier + ')'"
                                                               x-text="'🧠 ' + item.antigravity_study.priority_tier"></span>
                                                     </template>
 
@@ -2902,7 +2902,7 @@
                 </select>
             </div>
             <div>
-                <label class="text-xs font-semibold text-slate-400 block mb-1.5">Studio Antigravity</label>
+                <label class="text-xs font-semibold text-slate-400 block mb-1.5">Studio Expert</label>
                 <select x-model="studioFilter" @change="fetchFeed()" class="w-full bg-[#0a0c10] border border-white/10 text-white rounded-2xl px-3.5 py-3 outline-none">
                     <option value="all">Tous</option>
                     <option value="studied">✅ Étudiés Studio</option>
@@ -3480,7 +3480,7 @@
                         <p class="text-[11px] leading-relaxed text-slate-300 bg-slate-950/50 p-2.5 rounded-xl border border-slate-800/80" x-text="activeTender?.ai_matching?.diagnostic_summary"></p>
                     </div>
 
-                    <!-- X / Y / Z Opportunity Decision Card & Local Antigravity AI Study -->
+                    <!-- X / Y / Z Opportunity Decision Card & Studio Expert Study -->
                     <div x-show="activeTender?.xyz_evaluation || activeTender?.antigravity_study" class="p-4 rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/20 via-slate-900/70 to-slate-950 text-xs space-y-3">
                         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/20 pb-2.5">
                             <div class="flex items-center gap-2">
@@ -3488,7 +3488,7 @@
                                 <div>
                                     <span class="font-bold text-white text-xs block">Pourquoi cette offre mérite votre attention (Décision X / Y / Z)</span>
                                     <span class="text-[10px] text-emerald-300 font-mono"
-                                          x-text="(activeTender?.antigravity_study ? 'Source : Étude Locale Antigravity • ' : 'Source : Moteur X/Y/Z • ') + 'Priorité : ' + (activeTender?.xyz_evaluation?.priority_tier || activeTender?.antigravity_study?.priority_tier || 'P2')"></span>
+                                          x-text="(activeTender?.antigravity_study ? 'Source : Étude Experte • ' : 'Source : Moteur X/Y/Z • ') + 'Priorité : ' + (activeTender?.xyz_evaluation?.priority_tier || activeTender?.antigravity_study?.priority_tier || 'P2')"></span>
                                 </div>
                             </div>
                             <div class="flex items-center gap-2">
@@ -3497,13 +3497,13 @@
                                 <button type="button"
                                         @click="copyAntigravityPrompt()"
                                         class="px-2.5 py-1 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-200 border border-indigo-500/40 font-semibold text-[11px] transition-colors">
-                                    📋 Copier pour Antigravity
+                                    📋 Copier Dossier Expert
                                 </button>
                                 <button type="button"
                                         x-show="currentUser.role !== 'viewer'"
                                         @click="openAgStudyEditor()"
                                         class="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-[11px] transition-colors">
-                                    ✏️ Mettre à jour (Antigravity)
+                                    ✏️ Importer Décision (JSON)
                                 </button>
                             </div>
                         </div>
@@ -3559,16 +3559,16 @@
                             </template>
                         </div>
 
-                        <!-- Antigravity Saved Strategy Note -->
+                        <!-- Saved Expert Strategy Note -->
                         <div x-show="activeTender?.antigravity_study?.bid_strategy" class="p-2.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 text-[11px] text-indigo-100">
-                            <span class="font-bold text-white">🧠 Stratégie Antigravity : </span>
+                            <span class="font-bold text-white">🧠 Stratégie Experte : </span>
                             <span x-text="activeTender?.antigravity_study?.bid_strategy"></span>
                         </div>
 
-                        <!-- Inline Antigravity Study Update Editor -->
+                        <!-- Inline Expert Study Update Editor -->
                         <div x-show="agStudyEditorOpen" x-cloak class="p-3 rounded-xl bg-slate-950 border border-indigo-500/40 space-y-2.5">
                             <div class="flex justify-between items-center">
-                                <span class="font-bold text-indigo-300 text-[11px]">Coller le JSON d'étude généré par Antigravity :</span>
+                                <span class="font-bold text-indigo-300 text-[11px]">Coller le JSON d'étude experte :</span>
                                 <button type="button" @click="agStudyEditorOpen = false" class="text-slate-400 hover:text-white">&times;</button>
                             </div>
                             <textarea x-model="agStudyJsonInput" rows="5"
@@ -3763,10 +3763,10 @@
                                     </div>
                                 </div>
 
-                                <!-- Top Competitors on Similar Avis -->
-                                <div x-show="similarAwardsData.top_competitors && similarAwardsData.top_competitors.length > 0" class="space-y-1.5">
+                                <!-- Recurring Competitors Summary (shown only when >= 1 competitor has multiple wins or same-buyer wins to avoid duplicating 1-win rows below) -->
+                                <div x-show="similarAwardsData.top_competitors && similarAwardsData.top_competitors.some(c => c.wins_count > 1 || c.same_buyer_wins > 0)" class="space-y-1.5">
                                     <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400"
-                                         x-text="activeTender?.source_type === 'ao' ? 'Attributaires identifiés sur marchés similaires' : 'Concurrents identifiés sur avis similaires'"></div>
+                                         x-text="activeTender?.source_type === 'ao' ? 'Attributaires récurrents sur marchés similaires' : 'Concurrents récurrents sur avis similaires'"></div>
                                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                         <template x-for="comp in similarAwardsData.top_competitors.slice(0, 6)" :key="comp.winner_name">
                                             <button type="button" @click="openCompetitorDossier(comp.winner_name)"
@@ -3806,7 +3806,11 @@
                                                         <span class="font-medium text-slate-200 truncate" :title="aw.title" x-text="aw.title"></span>
                                                     </div>
                                                     <div class="text-[10px] text-slate-400 truncate mt-0.5">
-                                                        <span class="text-slate-300" x-text="aw.winner_name"></span>
+                                                        <button type="button"
+                                                                @click.stop="openCompetitorDossier(aw.winner_name)"
+                                                                title="Ouvrir le dossier concurrent"
+                                                                class="text-slate-300 hover:text-emerald-400 hover:underline font-medium transition-colors"
+                                                                x-text="aw.winner_name"></button>
                                                         <span> · </span>
                                                         <span x-text="aw.buyer_name"></span>
                                                         <span> · </span>
@@ -4484,13 +4488,13 @@
 
 
 
-        <!-- Antigravity Local AI Study Studio Modal (Zero LLM API Cost) -->
+        <!-- Studio Expert Local Study Modal (Zero LLM API Cost) -->
         <div x-show="agBatchModalOpen" x-cloak class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
             <div @click.away="agBatchModalOpen = false" class="bg-slate-900 rounded-3xl shadow-2xl border border-indigo-500/30 max-w-2xl w-full p-6 space-y-4">
                 <div class="flex justify-between items-center border-b border-slate-800 pb-3">
                     <div>
-                        <h3 class="font-bold text-white text-base">🧠 Studio d'Étude Locale Antigravity (0 coût API)</h3>
-                        <p class="text-[11px] text-slate-400">Exportez les avis en attente avec votre prompt personnalisé, laissez Antigravity les diagnostiquer, puis collez le résultat JSON.</p>
+                        <h3 class="font-bold text-white text-base">🧠 Studio Expert (Analyse par Lot — 0 coût API)</h3>
+                        <p class="text-[11px] text-slate-400">Exportez les avis en attente avec votre prompt personnalisé, lancez l'analyse externe, puis collez le résultat JSON.</p>
                     </div>
                     <button @click="agBatchModalOpen = false" class="text-slate-400 hover:text-white text-lg px-1">&times;</button>
                 </div>
@@ -4510,7 +4514,7 @@
                 </div>
 
                 <div class="space-y-1.5">
-                    <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Coller le JSON Lot généré par Antigravity (tableau d'études)</label>
+                    <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Coller le JSON Lot généré (tableau d'études)</label>
                     <textarea x-model="agBatchJsonInput" rows="6"
                               placeholder='[{"portal_id": 410348, "verdict": "GO", "priority_tier": "P1", "opportunity_score": 90, "technical_fit_x": 95, "commercial_value_y": 85, "win_probability_z": 88, "why_reasons": ["X: ...", "Y: ...", "Z: ..."], "bid_strategy": "..."}]'
                               class="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200 focus:border-emerald-500 focus:outline-none"></textarea>
@@ -4856,7 +4860,7 @@
 
 
 
-    <script src="/static/js/pages/feed.js?v=20261203f"></script>
+    <script src="/static/js/pages/feed.js?v=20261203j"></script>
 
 </body>
 

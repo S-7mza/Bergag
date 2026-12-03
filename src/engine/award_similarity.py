@@ -8,6 +8,7 @@ from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.tender import Award, Tender
+from src.ingestion.utils import normalize_company_key
 from src.engine.competitor_radar import classify_award_nature
 
 _FRENCH_PROCUREMENT_STOPWORDS: Set[str] = {
@@ -323,20 +324,27 @@ class AwardSimilarityEngine:
                 "competition_level": "Inconnue",
             }
 
-        # Competitor aggregation across similar awarded notices
+        # Competitor aggregation across similar awarded notices (deduplicated by canonical key)
         comp_map: Dict[str, Dict[str, Any]] = {}
         for s in priced:
             winner = (s["winner_name"] or "").strip()
             if not winner or winner in {"—", "-", "N/A"}:
                 continue
-            entry = comp_map.setdefault(winner, {
-                "winner_name": winner,
-                "wins_count": 0,
-                "same_buyer_wins": 0,
-                "amounts": [],
-                "max_similarity_pct": 0.0,
-                "devis_counts": [],
-            })
+            canon_key = normalize_company_key(winner) or winner.lower()
+            entry = comp_map.get(canon_key)
+            if entry is None:
+                entry = {
+                    "winner_name": winner,
+                    "wins_count": 0,
+                    "same_buyer_wins": 0,
+                    "amounts": [],
+                    "max_similarity_pct": 0.0,
+                    "devis_counts": [],
+                }
+                comp_map[canon_key] = entry
+            elif len(winner) < len(entry["winner_name"]):
+                # Prefer cleaner/concise display name (e.g. 'Tera.Ma' over 'STE TERA.MA SARL')
+                entry["winner_name"] = winner
             entry["wins_count"] += 1
             if s["same_buyer"]:
                 entry["same_buyer_wins"] += 1
