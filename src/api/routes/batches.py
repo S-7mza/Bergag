@@ -505,12 +505,13 @@ async def retry_missed_or_failed_batch(
 
 @router.post("/batches/abort")
 async def abort_active_batch(
+    batch_id: Optional[str] = Query(None, description="Optional specific batch_id to abort"),
     user: User = Depends(require_role(["admin"]))
 ):
     """
-    Aborts the currently running ingestion batch immediately (Admin only).
+    Aborts the currently running ingestion batch (or a stalled in_progress batch) across DB and workers.
     """
-    return batch_manager.abort_active_batch(user_name=user.full_name)
+    return await batch_manager.abort_batch_async(user_name=user.full_name, batch_id=batch_id)
 
 
 def _summarize_recent_tenders(

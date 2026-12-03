@@ -390,6 +390,25 @@ class IngestionBatchManager:
                         if b.status == "in_progress" or (self.active_batch and b.batch_id == self.active_batch.batch_id):
                             db_batch_map[b.batch_id] = b
                     self.batches = sorted(list(db_batch_map.values()), key=lambda x: x.started_at)
+
+                    # Reconcile stale/orphaned in_progress batches from crashed/restarted workers (>25 min old)
+                    stale_updated = self._reconcile_stale_batches(max_age_minutes=25)
+                    if stale_updated:
+                        from sqlalchemy import update as sql_update
+                        now_utc = datetime.now(timezone.utc)
+                        for sb in stale_updated:
+                            await session.execute(
+                                sql_update(IngestionBatch)
+                                .where(IngestionBatch.batch_id == sb.batch_id)
+                                .values(
+                                    status=sb.status,
+                                    completed_at=now_utc,
+                                    progress_pct=sb.progress_pct,
+                                    current_phase=sb.current_phase,
+                                    current_step=sb.current_step,
+                                )
+                            )
+                        await session.commit()
                     self._save_to_storage()
                 elif self.batches:
                     for b in self.batches:
@@ -2744,22 +2763,97 @@ class IngestionBatchManager:
 
         return record
 
-    def abort_active_batch(self, user_name: str = "Admin") -> Dict[str, Any]:
-        """Requests immediate abortion of the active ingestion batch."""
-        if not self.active_batch or self.active_batch.status != "in_progress":
+    def _reconcile_stale_batches(self, max_age_minutes: int = 25) -> List[IngestionBatchRecord]:
+        """Marks orphaned in_progress batches older than max_age_minutes (not active in this worker) as aborted."""
+        now_utc = datetime.now(timezone.utc)
+        cutoff = now_utc - timedelta(minutes=max_age_minutes)
+        updated: List[IngestionBatchRecord] = []
+        active_id = self.active_batch.batch_id if self.active_batch else None
+        for b in self.batches:
+            if b.status != "in_progress" or (active_id and b.batch_id == active_id):
+                continue
+            st = b.started_at
+            if st is None:
+                continue
+            st_utc = st if st.tzinfo else st.replace(tzinfo=timezone.utc)
+            if st_utc < cutoff:
+                b.status = "aborted"
+                b.completed_at = now_utc
+                b.progress_pct = 100
+                b.current_phase = "interrupted"
+                b.current_step = "Lot interrompu (expiration / redémarrage worker)"
+                updated.append(b)
+        return updated
+
+    def abort_active_batch(self, user_name: str = "Admin", batch_id: Optional[str] = None) -> Dict[str, Any]:
+        """Requests immediate abortion of the active ingestion batch or a specific stalled batch."""
+        now_utc = datetime.now(timezone.utc)
+        aborted_ids: List[str] = []
+
+        if self.active_batch and self.active_batch.status == "in_progress":
+            if not batch_id or self.active_batch.batch_id == batch_id:
+                self._abort_requested = True
+                self.active_batch.status = "aborted"
+                self.active_batch.completed_at = now_utc
+                self.active_batch.progress_pct = 100
+                self.active_batch.current_phase = "aborted"
+                self.active_batch.current_step = f"Lot interrompu manuellement par {user_name}."
+                aborted_ids.append(self.active_batch.batch_id)
+
+        for b in self.batches:
+            if b.status != "in_progress":
+                continue
+            if batch_id and b.batch_id != batch_id:
+                continue
+            if not batch_id and aborted_ids and b.batch_id not in aborted_ids:
+                continue
+            b.status = "aborted"
+            b.completed_at = now_utc
+            b.progress_pct = 100
+            b.current_phase = "aborted"
+            b.current_step = f"Lot interrompu manuellement par {user_name}."
+            if b.batch_id not in aborted_ids:
+                aborted_ids.append(b.batch_id)
+
+        if not aborted_ids:
             return {"status": "noop", "message": "Aucun lot en cours d'exécution à interrompre."}
 
-        self._abort_requested = True
-        self.active_batch.status = "aborted"
-        self.active_batch.completed_at = datetime.now()
-        self.active_batch.current_step = f"Lot interrompu manuellement par {user_name}."
-        b_id = self.active_batch.batch_id
         self._save_to_storage()
         return {
             "status": "aborted",
-            "batch_id": b_id,
-            "message": f"⚡ Lot {b_id} interrompu avec succès par {user_name}."
+            "batch_id": aborted_ids[0],
+            "aborted_ids": aborted_ids,
+            "message": f"⚡ Lot {aborted_ids[0]} interrompu avec succès par {user_name}.",
         }
+
+    async def abort_batch_async(self, user_name: str = "Admin", batch_id: Optional[str] = None) -> Dict[str, Any]:
+        """Aborts in-memory and PostgreSQL in_progress batch records across multi-worker deployments."""
+        res = self.abort_active_batch(user_name=user_name, batch_id=batch_id)
+        now_utc = datetime.now(timezone.utc)
+        try:
+            from sqlalchemy import update as sql_update
+            async with async_session_factory() as session:
+                stmt = sql_update(IngestionBatch).where(IngestionBatch.status == "in_progress")
+                if batch_id:
+                    stmt = stmt.where(IngestionBatch.batch_id == batch_id)
+                stmt = stmt.values(
+                    status="aborted",
+                    completed_at=now_utc,
+                    progress_pct=100,
+                    current_phase="aborted",
+                    current_step=f"Lot interrompu manuellement par {user_name}.",
+                )
+                db_res = await session.execute(stmt)
+                await session.commit()
+                if res.get("status") == "noop" and (db_res.rowcount or 0) > 0:
+                    res = {
+                        "status": "aborted",
+                        "batch_id": batch_id or "all_in_progress",
+                        "message": f"⚡ {db_res.rowcount} lot(s) bloqué(s) interrompu(s) par {user_name}.",
+                    }
+        except Exception as e:
+            logger.debug(f"[BatchManager] DB abort sync skipped: {e}")
+        return res
 
 # Global Singleton Instance
 batch_manager = IngestionBatchManager()

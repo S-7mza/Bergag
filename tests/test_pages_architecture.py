@@ -122,6 +122,42 @@ def test_dossier_preparer_endpoint_loads_bdc_with_cached_zip(tmp_path, monkeypat
         app.dependency_overrides.clear()
 
 
+def test_stale_in_progress_batches_are_reconciled_and_abortable():
+    from datetime import datetime, timedelta, timezone
+    from src.engine.batch_manager import IngestionBatchManager, IngestionBatchRecord
+
+    mgr = IngestionBatchManager.__new__(IngestionBatchManager)
+    mgr.active_batch = None
+    mgr._abort_requested = False
+    mgr.batches = [
+        IngestionBatchRecord(
+            batch_id="BATCH-ZOMBIE-1",
+            trigger_type="active_sync_100_pct",
+            status="in_progress",
+            started_at=datetime.now(timezone.utc) - timedelta(hours=2),
+            progress_pct=5,
+        ),
+        IngestionBatchRecord(
+            batch_id="BATCH-FRESH-1",
+            trigger_type="scheduled",
+            status="in_progress",
+            started_at=datetime.now(timezone.utc) - timedelta(minutes=2),
+            progress_pct=15,
+        ),
+    ]
+    mgr._save_to_storage = lambda: None
+
+    reconciled = mgr._reconcile_stale_batches(max_age_minutes=25)
+    assert [b.batch_id for b in reconciled] == ["BATCH-ZOMBIE-1"]
+    assert mgr.batches[0].status == "aborted"
+    assert mgr.batches[0].progress_pct == 100
+    assert mgr.batches[1].status == "in_progress"
+
+    res = mgr.abort_active_batch(user_name="Admin", batch_id="BATCH-FRESH-1")
+    assert res["status"] == "aborted"
+    assert mgr.batches[1].status == "aborted"
+
+
 def test_market_pulse_endpoint_returns_expected_keys():
     res = client.get("/api/analytics/market-pulse")
     assert res.status_code == 200

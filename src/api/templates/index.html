@@ -6919,7 +6919,7 @@
 
                                                 <button x-show="b.status === 'in_progress'"
 
-                                                        @click="abortActiveBatch()"
+                                                        @click="abortActiveBatch(b.batch_id)"
 
                                                         class="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 rounded-lg text-xs font-bold transition-colors">
 
@@ -15112,17 +15112,20 @@
 
 
 
-                async abortActiveBatch() {
+                async abortActiveBatch(batchId = null) {
 
-                    if (!confirm("Voulez-vous vraiment interrompre le lot d’ingestion en cours ?")) return;
+                    if (!confirm("Voulez-vous vraiment interrompre ce lot d’ingestion ?")) return;
 
                     this.showToast("Demande d’interruption du lot en cours...", 'warning');
 
                     try {
 
-                        const res = await fetch('/api/admin/ingestion/batches/abort', {
+                        const qs = batchId ? `?batch_id=${encodeURIComponent(batchId)}` : '';
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch(`/api/admin/ingestion/batches/abort${qs}`, {
 
-                            method: 'POST'
+                            method: 'POST',
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
 
                         });
 
