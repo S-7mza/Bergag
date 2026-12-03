@@ -3,7 +3,7 @@
 {% block title %}Appel d'Offres #{{ portal_id }} &bull; Dossier Officiel &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261203j"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261203k"></script>
 <script src="/static/js/pages/ao_detail.js?v=20261203f"></script>
 {% endblock %}
 
@@ -21,7 +21,7 @@
     <template x-if="!loading && tender">
         <div class="space-y-3">
             <!-- Floating Command Toolbar (No-print) -->
-            <div class="no-print sticky top-2 z-30 bg-slate-950/90 backdrop-blur-md border border-slate-800 rounded-2xl px-3 py-2 shadow-xl flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+            <div class="no-print doc-toolbar sticky top-2 z-30 bg-slate-950/90 backdrop-blur-md border border-slate-800 rounded-xl px-3 py-2 shadow-lg flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
                     <a href="/" class="w-8 h-8 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white flex items-center justify-center shrink-0 transition-colors" title="Retour">&larr;</a>
                     <div class="min-w-0 flex items-center gap-1.5">
@@ -116,55 +116,51 @@
                             <span class="text-cyan-400">§ I.</span>
                             <span>Identification, Estimation &amp; Garanties Financières</span>
                         </div>
-                        <div class="doc-registry rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-slate-800/70">
-                            <div class="divide-y divide-slate-800/70">
-                                <div class="doc-registry-cell p-3.5 space-y-1">
-                                    <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Maître d'Ouvrage</span>
+                        <div class="doc-registry rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 gap-px">
+                            <div class="doc-registry-cell p-3.5 space-y-1">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Maître d'Ouvrage</span>
+                                <button type="button" @click="openBuyerDossier(tender.buyer_name)"
+                                        class="text-left font-bold text-slate-100 hover:text-indigo-300 underline decoration-slate-600 leading-snug"
+                                        x-text="tender.buyer_name || 'Maître d\'Ouvrage'"></button>
+                                <div x-show="buyerArt91Hint?.found" class="pt-1">
                                     <button type="button" @click="openBuyerDossier(tender.buyer_name)"
-                                            class="text-left font-bold text-slate-100 hover:text-indigo-300 underline decoration-slate-600 leading-snug"
-                                            x-text="tender.buyer_name || 'Maître d\'Ouvrage'"></button>
-                                    <div x-show="buyerArt91Hint?.found" class="pt-1">
-                                        <button type="button" @click="openBuyerDossier(tender.buyer_name)"
-                                                class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border bg-indigo-500/10 text-indigo-300 border-indigo-500/25">
-                                            <span x-text="'Historique acheteur : ' + (buyerArt91Hint?.total_bdc_count || 0) + ' BDC · ' + (buyerArt91Hint?.total_ao_count || 0) + ' AO →'"></span>
-                                        </button>
-                                    </div>
-                                </div>
-                                <div class="doc-registry-cell p-3.5 space-y-1">
-                                    <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Lieu d'Exécution</span>
-                                    <span class="font-semibold text-slate-200 block" x-text="tender.execution_location || 'Maroc (National)'"></span>
-                                </div>
-                                <div class="doc-registry-cell p-3.5 space-y-1">
-                                    <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Ouverture des Plis &amp; Visite</span>
-                                    <div class="text-slate-200 font-medium" x-text="tender.ao_detail?.lieu_ouverture_plis || 'Voir Règlement de Consultation (RC)'"></div>
-                                    <div x-show="tender.ao_detail?.visite_obligatoire" class="text-[11px] font-bold text-amber-300">
-                                        ⚠️ Visite des lieux obligatoire <span x-text="tender.ao_detail?.visite_date ? '(' + tender.ao_detail.visite_date + ')' : ''"></span>
-                                    </div>
+                                            class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border bg-indigo-500/10 text-indigo-300 border-indigo-500/25">
+                                        <span x-text="'Historique acheteur : ' + (buyerArt91Hint?.total_bdc_count || 0) + ' BDC · ' + (buyerArt91Hint?.total_ao_count || 0) + ' AO →'"></span>
+                                    </button>
                                 </div>
                             </div>
-                            <div class="divide-y divide-slate-800/70">
-                                <div class="doc-registry-cell p-3.5 space-y-1">
-                                    <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Date &amp; Heure Limite de Dépôt</span>
-                                    <div class="flex flex-wrap items-center gap-2">
-                                        <span class="font-bold font-mono text-slate-100" x-text="tender.deadline_at || 'N/C'"></span>
-                                        <span class="px-2 py-0.5 rounded font-mono font-bold text-[10px] bg-slate-900 border border-slate-700"
-                                              :class="countdownClass(tender.deadline_at)"
-                                              x-text="formatCountdown(tender.deadline_at)"></span>
-                                    </div>
+                            <div class="doc-registry-cell p-3.5 space-y-1">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Date &amp; Heure Limite de Dépôt</span>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="font-bold font-mono text-slate-100" x-text="tender.deadline_at || 'N/C'"></span>
+                                    <span class="px-2 py-0.5 rounded font-mono font-bold text-[10px] bg-slate-900 border border-slate-700"
+                                          :class="countdownClass(tender.deadline_at)"
+                                          x-text="formatCountdown(tender.deadline_at)"></span>
                                 </div>
-                                <div class="doc-registry-cell p-3.5 space-y-1">
-                                    <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Estimation du Maître d'Ouvrage (TTC)</span>
-                                    <span class="text-base font-black font-mono text-emerald-400 block tabular-nums"
-                                          x-text="tender.ao_detail?.estimation_mad ? (Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH TTC') : 'Non publiée'"></span>
+                            </div>
+                            <div class="doc-registry-cell p-3.5 space-y-1">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Estimation du Maître d'Ouvrage (TTC)</span>
+                                <span class="text-base font-black font-mono text-emerald-400 block tabular-nums"
+                                      x-text="tender.ao_detail?.estimation_mad ? (Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH TTC') : 'Non publiée'"></span>
+                            </div>
+                            <div class="doc-registry-cell p-3.5 space-y-1">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Caution Provisoire &amp; Allotissement</span>
+                                <div class="flex flex-wrap items-center gap-2 font-mono font-bold">
+                                    <span class="text-amber-300"
+                                          x-text="tender.ao_detail?.caution_provisoire_mad ? (Math.round(tender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH') : 'Non précisée'"></span>
+                                    <span class="text-slate-500">&bull;</span>
+                                    <span class="text-slate-200" x-text="(tender.ao_detail?.lots?.length || 1) + ' lot(s)'"></span>
                                 </div>
-                                <div class="doc-registry-cell p-3.5 space-y-1">
-                                    <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Caution Provisoire &amp; Allotissement</span>
-                                    <div class="flex flex-wrap items-center gap-2 font-mono font-bold">
-                                        <span class="text-amber-300"
-                                              x-text="tender.ao_detail?.caution_provisoire_mad ? (Math.round(tender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH') : 'Non précisée'"></span>
-                                        <span class="text-slate-500">&bull;</span>
-                                        <span class="text-slate-200" x-text="(tender.ao_detail?.lots?.length || 1) + ' lot(s)'"></span>
-                                    </div>
+                            </div>
+                            <div class="doc-registry-cell p-3.5 space-y-1">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Lieu d'Exécution</span>
+                                <span class="font-semibold text-slate-200 block" x-text="tender.execution_location || 'Maroc (National)'"></span>
+                            </div>
+                            <div class="doc-registry-cell p-3.5 space-y-1">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Ouverture des Plis &amp; Visite</span>
+                                <div class="text-slate-200 font-medium" x-text="tender.ao_detail?.lieu_ouverture_plis || 'Voir Règlement de Consultation (RC)'"></div>
+                                <div x-show="tender.ao_detail?.visite_obligatoire" class="text-[11px] font-bold text-amber-300">
+                                    ⚠️ Visite des lieux obligatoire <span x-text="tender.ao_detail?.visite_date ? '(' + tender.ao_detail.visite_date + ')' : ''"></span>
                                 </div>
                             </div>
                         </div>

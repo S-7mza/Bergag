@@ -125,9 +125,25 @@ window.BergagDossierMixin = function () {
             return s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
         },
 
+        _parseDeadlineMs(raw) {
+            if (!raw) return NaN;
+            const str = String(raw).trim();
+            // Handle Moroccan DD/MM/YYYY [HH:MM] format explicitly so 04/12/2026 is Dec 4, not Apr 12
+            const m = str.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{1,2})[:h](\d{2}))?/);
+            if (m) {
+                const day = parseInt(m[1], 10);
+                const month = parseInt(m[2], 10) - 1;
+                const year = parseInt(m[3], 10);
+                const hour = m[4] ? parseInt(m[4], 10) : 10;
+                const min = m[5] ? parseInt(m[5], 10) : 0;
+                return new Date(year, month, day, hour, min).getTime();
+            }
+            return new Date(str).getTime();
+        },
+
         formatCountdown(deadlineIso) {
             if (!deadlineIso) return 'En cours';
-            const diff = new Date(deadlineIso).getTime() - Date.now();
+            const diff = this._parseDeadlineMs(deadlineIso) - Date.now();
             if (isNaN(diff)) return String(deadlineIso);
             if (diff <= 0) return 'Clôturé';
             const hrs = Math.floor(diff / 3600000);
@@ -141,16 +157,16 @@ window.BergagDossierMixin = function () {
 
         countdownClass(deadlineIso) {
             if (!deadlineIso) return 'text-slate-300';
-            const diff = new Date(deadlineIso).getTime() - Date.now();
-            if (diff <= 0) return 'text-slate-500';
+            const diff = this._parseDeadlineMs(deadlineIso) - Date.now();
+            if (isNaN(diff) || diff <= 0) return 'text-slate-500';
             if (diff < 48 * 3600000) return 'text-amber-300';
             return 'text-emerald-300';
         },
 
         isUrgent48h(deadlineIso) {
             if (!deadlineIso) return false;
-            const diff = new Date(deadlineIso).getTime() - Date.now();
-            return diff > 0 && diff < 48 * 3600000;
+            const diff = this._parseDeadlineMs(deadlineIso) - Date.now();
+            return !isNaN(diff) && diff > 0 && diff < 48 * 3600000;
         },
 
         copyDirectLink() {

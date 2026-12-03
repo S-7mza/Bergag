@@ -1,11 +1,11 @@
 {% extends "layouts/base.html" %}
 
-{% block title %}Bon de Commande #{{ portal_id }} &bull; Dossier Officiel &bull; Bergag{% endblock %}
+{% block title %}Dossier #{{ portal_id }} &bull; Bon de Commande Officiel &bull; Bergag{% endblock %}
 
 {% block og_meta %}{{ og_tags | safe }}{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261203j"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261203k"></script>
 <script src="/static/js/pages/avis_detail.js?v=20261203f"></script>
 {% endblock %}
 
@@ -23,7 +23,7 @@
     <template x-if="!loading && tender">
         <div class="space-y-3">
             <!-- Floating Command Toolbar (No-print) -->
-            <div class="no-print sticky top-2 z-30 bg-slate-950/90 backdrop-blur-md border border-slate-800 rounded-2xl px-3 py-2 shadow-xl flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+            <div class="no-print doc-toolbar sticky top-2 z-30 bg-slate-950/90 backdrop-blur-md border border-slate-800 rounded-xl px-3 py-2 shadow-lg flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
                     <a href="/" class="w-8 h-8 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white flex items-center justify-center shrink-0 transition-colors" title="Retour">&larr;</a>
                     <div class="min-w-0">
@@ -119,40 +119,36 @@
                             <span class="text-emerald-400">§ I.</span>
                             <span>Identification &amp; Clauses Réglementaires</span>
                         </div>
-                        <div class="doc-registry rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-slate-800/70">
-                            <div class="divide-y divide-slate-800/70">
-                                <div class="doc-registry-cell p-3.5 space-y-1">
-                                    <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Maître d'Ouvrage (Acheteur Public)</span>
+                        <div class="doc-registry rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 gap-px">
+                            <div class="doc-registry-cell p-3.5 space-y-1">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Maître d'Ouvrage (Acheteur Public)</span>
+                                <button type="button" @click="openBuyerDossier(tender.buyer_name)"
+                                        class="text-left font-bold text-slate-100 hover:text-indigo-300 underline decoration-slate-600 leading-snug"
+                                        x-text="tender.buyer_name || 'Organisme Public'"></button>
+                                <div x-show="buyerArt91Hint?.found" class="pt-1">
                                     <button type="button" @click="openBuyerDossier(tender.buyer_name)"
-                                            class="text-left font-bold text-slate-100 hover:text-indigo-300 underline decoration-slate-600 leading-snug"
-                                            x-text="tender.buyer_name || 'Organisme Public'"></button>
-                                    <div x-show="buyerArt91Hint?.found" class="pt-1">
-                                        <button type="button" @click="openBuyerDossier(tender.buyer_name)"
-                                                class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border bg-indigo-500/10 text-indigo-300 border-indigo-500/25">
-                                            <span x-text="'Plafond Art. 91 : ' + (buyerArt91Hint?.lignes_budgetaires?.[0]?.exhaustion_pct || 0) + '% consommé · ' + (buyerArt91Hint?.lignes_count || 0) + ' ligne(s) →'"></span>
-                                        </button>
-                                    </div>
-                                </div>
-                                <div class="doc-registry-cell p-3.5 space-y-1">
-                                    <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Lieu d'Exécution / Livraison</span>
-                                    <span class="font-semibold text-slate-200 block" x-text="tender.execution_location || 'Maroc (National)'"></span>
+                                            class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border bg-indigo-500/10 text-indigo-300 border-indigo-500/25">
+                                        <span x-text="'Plafond Art. 91 : ' + (buyerArt91Hint?.lignes_budgetaires?.[0]?.exhaustion_pct || 0) + '% consommé · ' + (buyerArt91Hint?.lignes_count || 0) + ' ligne(s) →'"></span>
+                                    </button>
                                 </div>
                             </div>
-                            <div class="divide-y divide-slate-800/70">
-                                <div class="doc-registry-cell p-3.5 space-y-1">
-                                    <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Date &amp; Heure Limite de Remise des Plis</span>
-                                    <div class="flex flex-wrap items-center gap-2">
-                                        <span class="font-bold font-mono text-slate-100" x-text="tender.deadline_at || 'N/C'"></span>
-                                        <span class="px-2 py-0.5 rounded font-mono font-bold text-[10px] bg-slate-900 border border-slate-700"
-                                              :class="countdownClass(tender.deadline_at)"
-                                              x-text="formatCountdown(tender.deadline_at)"></span>
-                                    </div>
+                            <div class="doc-registry-cell p-3.5 space-y-1">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Date &amp; Heure Limite de Remise des Plis</span>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="font-bold font-mono text-slate-100" x-text="tender.deadline_at || 'N/C'"></span>
+                                    <span class="px-2 py-0.5 rounded font-mono font-bold text-[10px] bg-slate-900 border border-slate-700"
+                                          :class="countdownClass(tender.deadline_at)"
+                                          x-text="formatCountdown(tender.deadline_at)"></span>
                                 </div>
-                                <div class="doc-registry-cell p-3.5 space-y-1">
-                                    <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Cadre Légal &amp; Consistance</span>
-                                    <span class="font-semibold text-slate-200 block"
-                                          x-text="'BDC Art. 91 (≤ 500 000 DH TTC/an) · ' + (tender.line_items?.length || 0) + ' prix au bordereau'"></span>
-                                </div>
+                            </div>
+                            <div class="doc-registry-cell p-3.5 space-y-1">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Lieu d'Exécution / Livraison</span>
+                                <span class="font-semibold text-slate-200 block" x-text="tender.execution_location || 'Maroc (National)'"></span>
+                            </div>
+                            <div class="doc-registry-cell p-3.5 space-y-1">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Cadre Légal &amp; Consistance</span>
+                                <span class="font-semibold text-slate-200 block"
+                                      x-text="'BDC Art. 91 (≤ 500 000 DH TTC/an) · ' + (tender.line_items?.length || 0) + ' prix au bordereau'"></span>
                             </div>
                         </div>
                     </section>

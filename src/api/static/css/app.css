@@ -336,10 +336,14 @@ select {
 }
 .doc-registry {
     border: 1px solid rgba(51, 65, 85, 0.75);
-    background: rgba(10, 14, 22, 0.7);
+    background: rgba(51, 65, 85, 0.6);
 }
 .doc-registry-cell {
-    border-color: rgba(51, 65, 85, 0.65);
+    background: rgba(10, 14, 22, 0.92);
+}
+.doc-inset {
+    background: rgba(10, 14, 22, 0.75);
+    border: 1px solid rgba(51, 65, 85, 0.7);
 }
 .doc-bordereau thead th {
     background: rgba(15, 23, 42, 0.9);
@@ -371,12 +375,20 @@ html.light .doc-letterhead {
     border-bottom: 2px solid #cbd5e1 !important;
 }
 html.light .doc-registry {
-    background: #f8fafc !important;
+    background: #e2e8f0 !important;
     border-color: #cbd5e1 !important;
 }
 html.light .doc-registry-cell {
     background: #ffffff !important;
+}
+html.light .doc-inset {
+    background: #f8fafc !important;
     border-color: #e2e8f0 !important;
+}
+html.light .doc-toolbar {
+    background: rgba(255, 255, 255, 0.96) !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: 0 4px 16px -4px rgba(15, 23, 42, 0.08) !important;
 }
 html.light .doc-bordereau thead th {
     background: #f1f5f9 !important;
