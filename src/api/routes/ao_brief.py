@@ -79,7 +79,7 @@ def save_ao_brief(portal_id: int, decision: str, summary: str, updated_by: str) 
 def classify_dce_file_priority(filename: str, source_type: str = "ao") -> Tuple[int, str]:
     """Ranks attachment files; for BDCs, CPS / Cahier des Charges / Fiche Technique get top priority."""
     name = (filename or "").lower()
-    is_cps = bool(re.search(r"(?:^|[^a-z0-9])(cps|cctp|cahier|charge|prescription|technique|descriptif|specification|spécification|fiche)(?:$|[^a-z0-9])", name))
+    is_cps = bool(re.search(r"(?:^|[^a-z0-9])(cps|cctp|tdr|termes|cahier|charge|prescription|technique|descriptif|specification|spécification|fiche)(?:$|[^a-z0-9])", name))
     is_bpde = bool(re.search(r"(?:^|[^a-z0-9])(bpde|bpu|dqe|bordereau|detail[\s_-]*estimatif|détail[\s_-]*estimatif|prix)(?:$|[^a-z0-9])", name))
     is_rc = bool(re.search(r"(?:^|[^a-z0-9])(rc|reglement|règlement|avis)(?:$|[^a-z0-9])", name))
 
@@ -139,7 +139,8 @@ def extract_dce_texts_for_prompt(
 
     for idx, ef in enumerate(ranked):
         prio, role_label = classify_dce_file_priority(ef.filename, source_type=source_type)
-        text = (ef.text or "").strip()
+        raw_lines = [re.sub(r"[ \t]{3,}", "  ", ln).rstrip() for ln in (ef.text or "").splitlines()]
+        text = re.sub(r"\n{3,}", "\n\n", "\n".join(raw_lines)).strip()
         if not text:
             files_skipped.append(f"{ef.filename} (aucun texte extractible / scan)")
             continue
