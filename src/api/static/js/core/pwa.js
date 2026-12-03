@@ -76,11 +76,27 @@
 
     function showToastMessage(msg, type) {
         try {
+            if (typeof window.__BERGAG_SHOW_TOAST__ === 'function') {
+                window.__BERGAG_SHOW_TOAST__(msg, type || 'info');
+                return;
+            }
             if (window.Alpine && window.Alpine.store('app') && typeof window.Alpine.store('app').showToast === 'function') {
                 window.Alpine.store('app').showToast(msg, type || 'info');
                 return;
             }
         } catch (e) {}
+        // Standalone DOM fallback toast so feedback is never silent
+        try {
+            const existing = document.getElementById('bergag-pwa-fallback-toast');
+            if (existing) existing.remove();
+            const el = document.createElement('div');
+            el.id = 'bergag-pwa-fallback-toast';
+            const bg = type === 'warning' ? '#b45309' : (type === 'success' ? '#047857' : '#1e293b');
+            el.style.cssText = `position:fixed;top:20px;right:20px;z-index:99999;background:${bg};color:#fff;padding:12px 16px;border-radius:12px;font:600 12px/1.4 Inter,sans-serif;box-shadow:0 10px 25px rgba(0,0,0,0.35);max-width:360px;`;
+            el.textContent = msg;
+            document.body.appendChild(el);
+            setTimeout(() => { if (el.parentNode) el.remove(); }, 4500);
+        } catch (e2) {}
         console.info('[Bergag PWA]', msg);
     }
 
@@ -298,8 +314,13 @@
                 }
 
                 const items = await res.json();
+                const getBestScore = (item) => Math.max(
+                    Number(item.match_score ?? 0),
+                    Number(item.ai_matching?.matching_rate ?? 0),
+                    Number(item.score ?? item.matching_rate ?? 0)
+                );
                 const matches = Array.isArray(items)
-                    ? items.filter((item) => Number(item.score ?? item.matching_rate ?? 0) >= MIN_SCORE_THRESHOLD)
+                    ? items.filter((item) => getBestScore(item) >= MIN_SCORE_THRESHOLD)
                     : [];
 
                 this.lastMatchCount = matches.length;
@@ -316,7 +337,7 @@
                     if (matches.length > 0) {
                         const top = matches[0];
                         const src = String(top.source_type || 'bdc').toUpperCase();
-                        const score = Math.round(Number(top.score ?? top.matching_rate ?? 0));
+                        const score = Math.round(getBestScore(top));
                         const url = src === 'AO' ? `/ao/${top.portal_id}` : `/avis/${top.portal_id}`;
                         await this.deliverNotification({
                             title: `🎯 ${matches.length} offre(s) ≥ 70% • Top ${src} ${score}%`,
@@ -350,7 +371,7 @@
                     const toSend = unseen.slice(0, 2);
                     for (const item of toSend) {
                         const src = String(item.source_type || 'bdc').toUpperCase();
-                        const score = Math.round(Number(item.score ?? item.matching_rate ?? 0));
+                        const score = Math.round(getBestScore(item));
                         const url = src === 'AO' ? `/ao/${item.portal_id}` : `/avis/${item.portal_id}`;
                         await this.deliverNotification({
                             title: `${src === 'AO' ? '🚀' : '🎯'} ${src} #${item.portal_id} • Score ${score}%`,
@@ -473,12 +494,13 @@
     });
 
     function initPwa() {
-        pwaState.syncState();
-        pwaState.registerServiceWorker();
-        if (pwaState.notifEnabled) {
+        const store = window.BergagPWA || pwaState;
+        store.syncState();
+        store.registerServiceWorker();
+        if (store.notifEnabled) {
             startPollingLoop();
             setTimeout(() => {
-                if (pwaState.notifEnabled) pwaState.checkHighScoreOffers();
+                if (store.notifEnabled) store.checkHighScoreOffers();
             }, 3500);
         }
     }
