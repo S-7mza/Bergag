@@ -261,4 +261,13 @@ def test_pdf_text_disk_cache_avoids_duplicate_ocr(tmp_path, monkeypatch):
     second = worker._extract_pdf(pdf_bytes, "cps.pdf", use_cache=True)
     assert second.text == first.text
 
+    # Verify _archive_pdfs_already_cached returns True so revisiting the doc skips background OCR
+    import zipfile
+    from src.api.routes.feed import _archive_pdfs_already_cached
+
+    zip_file = tmp_path / "tender_cached.zip"
+    with zipfile.ZipFile(zip_file, "w") as zf:
+        zf.writestr("cps.pdf", pdf_bytes)
+    assert _archive_pdfs_already_cached(zip_file) is True
+
 

@@ -2056,8 +2056,28 @@ async def download_tender_attachment(
 _OCR_PREWARM_TASKS: Dict[int, Any] = {}
 
 
+def _archive_pdfs_already_cached(cache_file: Path) -> bool:
+    """Returns True if every PDF inside cache_file already has a disk text/OCR cache entry."""
+    from src.scraper.attachment_worker import AttachmentWorker
+
+    worker = AttachmentWorker()
+    try:
+        has_pdf = False
+        with zipfile.ZipFile(cache_file, "r") as zf:
+            for member in zf.namelist():
+                if member.startswith("__MACOSX") or member.endswith(".DS_Store") or member.endswith("/"):
+                    continue
+                if member.lower().endswith(".pdf"):
+                    has_pdf = True
+                    if worker._read_pdf_cache(zf.read(member), member) is None:
+                        return False
+        return has_pdf
+    except Exception:
+        return False
+
+
 def schedule_background_attachment_extraction(portal_id: int, cache_file: Path) -> None:
-    """Kicks off single-flight background PDF/OCR extraction when a consultation archive is opened."""
+    """Kicks off single-flight background PDF/OCR extraction only if any PDF is not yet cached."""
     import asyncio
 
     if os.environ.get("PYTEST_CURRENT_TEST"):
@@ -2067,6 +2087,8 @@ def schedule_background_attachment_extraction(portal_id: int, cache_file: Path) 
 
     existing = _OCR_PREWARM_TASKS.get(portal_id)
     if existing is not None and not existing.done():
+        return
+    if _archive_pdfs_already_cached(cache_file):
         return
 
     async def _run_prewarm():
