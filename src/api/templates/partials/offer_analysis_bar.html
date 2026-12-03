@@ -19,22 +19,28 @@
     </div>
 
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
-        <!-- 1. Profil & Alignement -->
-        <button type="button" @click="accExperts = true"
-                class="text-left px-2.5 py-1.5 rounded-xl border transition-colors flex items-center gap-1.5 min-w-0"
-                :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'aligned'
-                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
-                    : ((alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned'
-                        ? 'bg-rose-500/10 border-rose-500/35 text-rose-300'
-                        : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:border-slate-700')">
-            <span class="shrink-0" x-text="(alignmentFeedbackState || tender?.alignment_feedback) === 'aligned' ? '👍' : ((alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned' ? '👎' : '🎯')"></span>
-            <span class="truncate font-semibold"
+        <!-- 1. Pertinence Profil (Oui / Non direct 1-clic) -->
+        <div class="px-2 py-1 rounded-xl border flex items-center justify-between gap-1 min-w-0"
+             :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'aligned'
+                 ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                 : ((alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned'
+                     ? 'bg-rose-500/10 border-rose-500/35 text-rose-300'
+                     : 'bg-slate-900/90 border-slate-800 text-slate-300')">
+            <span class="truncate font-semibold text-[10px]"
                   x-text="(alignmentFeedbackState || tender?.alignment_feedback) === 'aligned'
-                      ? 'Confirmé aligné'
+                      ? 'Pertinent : Oui'
                       : ((alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned'
-                          ? 'Hors profil'
-                          : ('Score ' + Math.round(tender?.match_score || 0) + '%'))"></span>
-        </button>
+                          ? 'Pertinent : Non'
+                          : 'Pertinent ?')"></span>
+            <div class="flex items-center gap-1 shrink-0">
+                <button type="button" @click="submitAlignmentVote(tender?.portal_id, true)"
+                        :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'aligned' ? 'bg-emerald-500 text-slate-950 font-extrabold' : 'bg-slate-950 text-slate-300 border border-slate-700 hover:border-emerald-500/50'"
+                        class="px-1.5 py-0.5 rounded-md text-[10px] leading-tight transition-colors" title="Pertinent pour votre profil (Oui)">👍 Oui</button>
+                <button type="button" @click="submitAlignmentVote(tender?.portal_id, false)"
+                        :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned' ? 'bg-rose-500 text-white font-extrabold' : 'bg-slate-950 text-slate-300 border border-slate-700 hover:border-rose-500/50'"
+                        class="px-1.5 py-0.5 rounded-md text-[10px] leading-tight transition-colors" title="Hors profil (Non)">👎 Non</button>
+            </div>
+        </div>
 
         <!-- 2. Pièces & OCR -->
         <button type="button" @click="accExperts = true"

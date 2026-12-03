@@ -161,21 +161,30 @@ window.BergagDossierMixin = function () {
 
         async submitAlignmentVote(tenderId, isAligned) {
             if (!tenderId) return;
-            const profile = localStorage.getItem('bergag_selected_profile') || 'special_ai_hybrid';
+            const profile = localStorage.getItem('bergag_selected_profile')
+                || Alpine.store('app')?.currentUser?.default_profile
+                || 'special_ai_hybrid';
             try {
-                const res = await window.BergagAPI.post(`/api/tenders/${tenderId}/alignment-feedback`, {
+                const res = await window.BergagAPI.post('/api/feed/feedback', {
+                    portal_id: Number(tenderId),
                     profile_name: profile,
                     is_aligned: !!isAligned,
                 });
                 if (res.ok) {
+                    const data = await res.json().catch(() => ({}));
                     this.alignmentFeedbackState = isAligned ? 'aligned' : 'misaligned';
-                    if (this.tender) this.tender.alignment_feedback = this.alignmentFeedbackState;
+                    if (this.tender) {
+                        this.tender.alignment_feedback = this.alignmentFeedbackState;
+                        if (typeof data.new_score === 'number') this.tender.match_score = data.new_score;
+                        if (data.new_verdict) this.tender.decision_verdict = data.new_verdict;
+                    }
                     Alpine.store('app').showToast(
-                        isAligned ? '✅ Confirmé pertinent (+15% IA)' : '👎 Signalé hors profil',
+                        isAligned ? '✅ Pertinent confirmé (+15% IA)' : '👎 Signalé hors profil',
                         isAligned ? 'success' : 'info'
                     );
                 } else {
-                    Alpine.store('app').showToast('Connexion requise pour voter.', 'warning');
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || 'Connexion requise pour voter.', 'warning');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
