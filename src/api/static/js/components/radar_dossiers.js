@@ -322,19 +322,22 @@ window.BergagDossierMixin = function () {
             if (!portalId) return;
             this.aoPromptLoading = true;
             try {
+                const activeProfile = Alpine.store('app')?.currentUser?.default_profile || '';
                 const params = new URLSearchParams({
                     max_chars: String(this.aoPromptMaxChars || 12000),
                     include_radar: String(!!this.aoPromptIncludeRadar),
                     target_margin_pct: String(this.targetMarginPct ?? 25),
                     tjm_mad: '1500',
                 });
+                if (activeProfile) params.set('profile_name', activeProfile);
                 const res = await window.BergagAPI.get(`/api/tenders/${portalId}/ai-prompt?${params.toString()}`);
                 const data = await res.json();
                 if (res.ok) {
                     this.aoPromptText = data.prompt || '';
                     this.aoPromptMeta = data;
                     this.aoPromptShowPreview = true;
-                    Alpine.store('app').showToast(`✨ Prompt généré (${(data.char_count || 0).toLocaleString()} car.)`, 'success');
+                    const cpsBadge = data.cps_included ? ' · CPS inclus' : (data.has_zip ? ' · PJ incluses' : ' · Sans PJ');
+                    Alpine.store('app').showToast(`✨ Prompt généré (${(data.char_count || 0).toLocaleString()} car.${cpsBadge})`, 'success');
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur génération du prompt.', 'error');
                 }

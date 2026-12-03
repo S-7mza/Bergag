@@ -1,6 +1,9 @@
+import asyncio
+import io
 import json
 import logging
 import re
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -11,10 +14,11 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.auth import User, get_current_user, require_role
+from src.api.auth import User, get_current_user, require_role, user_can_access_profile
 from src.database.session import get_db_session
 from src.engine.award_similarity import AwardSimilarityEngine
 from src.models.tender import AoDetail, Award, Buyer, Tender
+from src.profiles.loader import load_profile
 from src.scraper.attachment_worker import AttachmentWorker
 
 logger = logging.getLogger(__name__)
@@ -72,20 +76,37 @@ def save_ao_brief(portal_id: int, decision: str, summary: str, updated_by: str) 
     return payload
 
 
-def classify_dce_file_priority(filename: str) -> Tuple[int, str]:
-    """Ranks DCE files so RC/Avis, BPDE, and CPS get priority in the prompt budget."""
+def classify_dce_file_priority(filename: str, source_type: str = "ao") -> Tuple[int, str]:
+    """Ranks attachment files; for BDCs, CPS / Cahier des Charges / Fiche Technique get top priority."""
     name = (filename or "").lower()
-    if re.search(r"(?:^|[^a-z0-9])(rc|reglement|règlement|avis)(?:$|[^a-z0-9])", name):
+    is_cps = bool(re.search(r"(?:^|[^a-z0-9])(cps|cctp|cahier|charge|prescription|technique|descriptif|specification|spécification|fiche)(?:$|[^a-z0-9])", name))
+    is_bpde = bool(re.search(r"(?:^|[^a-z0-9])(bpde|bpu|dqe|bordereau|detail[\s_-]*estimatif|détail[\s_-]*estimatif|prix)(?:$|[^a-z0-9])", name))
+    is_rc = bool(re.search(r"(?:^|[^a-z0-9])(rc|reglement|règlement|avis)(?:$|[^a-z0-9])", name))
+
+    if source_type == "bdc":
+        if is_cps:
+            return (1, "CPS / Technique")
+        if is_bpde:
+            return (2, "BPDE / Prix")
+        if is_rc:
+            return (3, "RC / Avis")
+        return (4, "Annexe")
+
+    if is_rc:
         return (1, "RC / Avis")
-    if re.search(r"(?:^|[^a-z0-9])(bpde|bpu|dqe|bordereau|detail[\s_-]*estimatif|détail[\s_-]*estimatif|prix)(?:$|[^a-z0-9])", name):
+    if is_bpde:
         return (2, "BPDE / Prix")
-    if re.search(r"(?:^|[^a-z0-9])(cps|cctp|cahier|prescription|technique)(?:$|[^a-z0-9])", name):
+    if is_cps:
         return (3, "CPS / Technique")
     return (4, "Annexe")
 
 
-def extract_dce_texts_for_prompt(zip_path: Path, max_chars: int = 45000) -> Dict[str, Any]:
-    """Extracts and prioritizes text from a cached DCE .zip within a character budget."""
+def extract_dce_texts_for_prompt(
+    zip_path: Path,
+    max_chars: int = 45000,
+    source_type: str = "ao",
+) -> Dict[str, Any]:
+    """Extracts and prioritizes text from a cached DCE/BDC .zip within a character budget."""
     if not zip_path.exists() or zip_path.stat().st_size == 0:
         return {
             "has_zip": False,
@@ -108,7 +129,7 @@ def extract_dce_texts_for_prompt(zip_path: Path, max_chars: int = 45000) -> Dict
 
     ranked = sorted(
         result.files,
-        key=lambda f: (classify_dce_file_priority(f.filename)[0], f.filename.lower()),
+        key=lambda f: (classify_dce_file_priority(f.filename, source_type=source_type)[0], f.filename.lower()),
     )
 
     files_included: List[Dict[str, Any]] = []
@@ -117,7 +138,7 @@ def extract_dce_texts_for_prompt(zip_path: Path, max_chars: int = 45000) -> Dict
     remaining = max(4000, int(max_chars))
 
     for idx, ef in enumerate(ranked):
-        _, role_label = classify_dce_file_priority(ef.filename)
+        prio, role_label = classify_dce_file_priority(ef.filename, source_type=source_type)
         text = (ef.text or "").strip()
         if not text:
             files_skipped.append(f"{ef.filename} (aucun texte extractible / scan)")
@@ -127,9 +148,10 @@ def extract_dce_texts_for_prompt(zip_path: Path, max_chars: int = 45000) -> Dict
             continue
 
         files_left = max(1, len(ranked) - idx)
-        # Allow high-priority files (RC/BPDE/CPS) to take a generous slice without starving the rest
         fair_share = max(2500, remaining // files_left)
-        slice_limit = min(remaining, max(fair_share, int(max_chars * 0.45)))
+        # For BDCs, allow CPS / priority-1 document to consume up to 60% of the DCE budget
+        top_share_ratio = 0.60 if (source_type == "bdc" and prio == 1) else 0.45
+        slice_limit = min(remaining, max(fair_share, int(max_chars * top_share_ratio)))
 
         truncated = False
         if len(text) > slice_limit:
@@ -269,6 +291,8 @@ def build_bdc_ai_prompt(
     dce_bundle: Dict[str, Any],
     target_margin_pct: float = 25.0,
     tjm_mad: float = 1500.0,
+    profile: Optional[Any] = None,
+    fetch_warning: Optional[str] = None,
 ) -> str:
     """Builds a local-AI-friendly Go/No-Go + Detailed Devis & Effort Costing prompt for a BDC."""
     deadline_str = tender.deadline_at.strftime("%Y-%m-%d %H:%M") if getattr(tender, "deadline_at", None) else "Non précisée"
@@ -333,10 +357,29 @@ def build_bdc_ai_prompt(
 
     dce_text_block = "\n\n".join(dce_bundle.get("sections") or [])
     if not dce_text_block:
-        dce_text_block = "(Aucune pièce jointe .zip extraite — chiffrer sur la base du bordereau et des spécifications ci-dessus.)"
+        warn_suffix = f" ({fetch_warning})" if fetch_warning else ""
+        dce_text_block = f"(Aucune pièce jointe .zip extraite{warn_suffix} — chiffrer sur la base du bordereau et des spécifications ci-dessus.)"
+
+    profile_block = "- Profil générique Marchés Publics Maroc (aucun filtre sectoriel spécifique)."
+    if profile is not None:
+        p_name = getattr(profile, "profile_name", "") or getattr(profile, "profile_id", "")
+        p_desc = (getattr(profile, "description", "") or "").strip()
+        catalog_items = [getattr(c, "category", "") or getattr(c, "name", "") for c in (getattr(profile, "catalog", None) or [])][:8]
+        neg_kws = list(getattr(getattr(profile, "negative_constraints", None), "keywords", None) or [])[:12]
+        profile_block = "\n".join([
+            f"- Entreprise / Profil actif : {p_name}",
+            f"- Positionnement : {p_desc or 'Spécialiste métier'}",
+            f"- Domaines catalogue : {', '.join(k for k in catalog_items if k) or 'Voir description'}",
+            f"- Exclusions / Hors périmètre : {', '.join(neg_kws) or 'Aucune'}",
+        ])
 
     return f"""Tu es un ingénieur avant-vente & expert achats publics marocains (Décret n° 2-22-431, Article 91 — Bons de Commande ≤ 500 000 MAD TTC).
 Analyse ce Bon de Commande (BDC) de bout en bout pour aider à décider **GO / NO-GO** et produire une **proposition complète de Devis chiffré** (coût matériel, effort jours-homme, marge et positionnement marché).
+
+================================================================
+0. PROFIL ENTREPRISE & CAPACITÉS
+================================================================
+{profile_block}
 
 ================================================================
 1. FICHE BDC & CADRE LÉGAL (ART. 91)
@@ -373,10 +416,11 @@ Historique récent de cet acheteur :
 ================================================================
 Réponds directement de façon concise, chiffrée et réaliste pour le marché marocain selon exactement ces 5 sections :
 
-## 1. Verdict Go / No-Go BDC & Risques
-- **Décision recommandée** : `GO` / `GO SOUS RÉSERVE` / `NO-GO` (justification en 2–3 lignes)
+## 1. Verdict Go / No-Go BDC & Audit CPS
+- **Décision recommandée** : `GO` / `GO SOUS RÉSERVE` / `NO-GO` (alignement avec le profil entreprise ci-dessus, justification en 2–3 lignes)
+- **Audit CPS & Exigences Cachées** : délais d'exécution, garantie exigée, certifications/agréments, livraison/installation, pénalités et écarts bloquants détectés dans le CPS
 - **Faisabilité délai & livraison** : charge vs date limite, disponibilité stock/import, lieu d'exécution
-- **Pièges techniques & marques** : contraintes de marques, garanties exigées, pénalités ou risque plafond 500 000 MAD TTC
+- **Pièges techniques & marques** : contraintes de marques, conformité technique poste par poste ou risque plafond 500 000 MAD TTC
 - **Intensité concurrentielle** : niveau de guerre des prix attendu selon le nombre de devis historiques
 
 ## 2. Estimation Effort & Coûts Internes
@@ -412,6 +456,49 @@ class AoBriefSaveRequest(BaseModel):
     summary: str = ""
 
 
+async def _ensure_bdc_zip_cached(
+    tender: Tender,
+    zip_path: Path,
+    session: AsyncSession,
+) -> Tuple[bool, Optional[str]]:
+    """Auto-fetches and caches a BDC attachment .zip from TGR if missing locally."""
+    if zip_path.exists() and zip_path.stat().st_size > 0:
+        return False, None
+
+    from src.scraper.client import PortalHttpClient
+    from src.scraper.detail_spider import DetailSpider
+
+    ATTACHMENTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    client = PortalHttpClient()
+    try:
+        attachment_url = getattr(tender, "attachment_url", None)
+        if not attachment_url:
+            _, detail_data = await asyncio.wait_for(
+                DetailSpider(client).fetch_detail(tender.portal_id),
+                timeout=10.0,
+            )
+            attachment_url = detail_data.get("attachment_url")
+            if attachment_url:
+                tender.attachment_url = attachment_url
+
+        if not attachment_url:
+            return False, "aucune pièce jointe publiée sur TGR"
+
+        zip_bytes = await asyncio.wait_for(client.download_binary(attachment_url), timeout=12.0)
+        if not zip_bytes or not zipfile.is_zipfile(io.BytesIO(zip_bytes)):
+            return False, "fichier TGR non-ZIP ou inaccessible"
+
+        zip_path.write_bytes(zip_bytes)
+        tender.attachment_available = True
+        await session.commit()
+        return True, None
+    except Exception as e:
+        logger.debug(f"Auto-fetch BDC ZIP skipped for #{tender.portal_id}: {e}")
+        return False, f"téléchargement TGR différé ({type(e).__name__})"
+    finally:
+        await client.close()
+
+
 @router.get("/api/tenders/{portal_id}/ai-prompt")
 @router.get("/api/ao/{portal_id}/ai-prompt")
 async def generate_ao_ai_prompt(
@@ -420,6 +507,7 @@ async def generate_ao_ai_prompt(
     include_radar: bool = Query(True),
     target_margin_pct: float = Query(25.0, ge=0.0, le=100.0),
     tjm_mad: float = Query(1500.0, ge=0.0, le=50000.0),
+    profile_name: Optional[str] = Query(None, description="Optional sector profile ID"),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
@@ -432,6 +520,16 @@ async def generate_ao_ai_prompt(
     t = (await session.execute(stmt)).scalar_one_or_none()
     if not t:
         raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+
+    resolved_profile_id = profile_name or getattr(user, "default_profile", None)
+    if resolved_profile_id and not user_can_access_profile(user, resolved_profile_id):
+        resolved_profile_id = getattr(user, "default_profile", None)
+    active_profile = None
+    if resolved_profile_id and resolved_profile_id not in ("all", "*"):
+        try:
+            active_profile = load_profile(resolved_profile_id)
+        except FileNotFoundError:
+            active_profile = None
 
     source_type = (getattr(t, "source_type", None) or "bdc").lower()
     buyer_name = "Administration publique"
@@ -458,12 +556,17 @@ async def generate_ao_ai_prompt(
             logger.debug(f"Radar lookup skipped for #{portal_id}: {e}")
 
     zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{portal_id}.zip"
+    auto_fetched_zip = False
+    fetch_warning: Optional[str] = None
 
     if source_type == "ao":
         ao_detail = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
-        dce_bundle = extract_dce_texts_for_prompt(zip_path, max_chars=max_chars)
+        dce_bundle = await asyncio.to_thread(
+            extract_dce_texts_for_prompt, zip_path, max_chars=max_chars, source_type="ao"
+        )
         prompt = build_ao_ai_prompt(t, ao_detail, buyer_name, radar_awards, dce_bundle)
     else:
+        auto_fetched_zip, fetch_warning = await _ensure_bdc_zip_cached(t, zip_path, session)
         similarity_data: Dict[str, Any] = {}
         if include_radar:
             try:
@@ -478,7 +581,9 @@ async def generate_ao_ai_prompt(
 
         # Reserve budget for BDC line-item table + corridor so compact 12k local AI prompts stay lean
         dce_budget = max(2500, max_chars - 3500)
-        dce_bundle = extract_dce_texts_for_prompt(zip_path, max_chars=dce_budget)
+        dce_bundle = await asyncio.to_thread(
+            extract_dce_texts_for_prompt, zip_path, max_chars=dce_budget, source_type="bdc"
+        )
         prompt = build_bdc_ai_prompt(
             tender=t,
             buyer_name=buyer_name,
@@ -487,16 +592,27 @@ async def generate_ao_ai_prompt(
             dce_bundle=dce_bundle,
             target_margin_pct=target_margin_pct,
             tjm_mad=tjm_mad,
+            profile=active_profile,
+            fetch_warning=fetch_warning,
         )
+
+    cps_included = any(
+        "cps" in (f.get("role") or "").lower() or "cps" in (f.get("filename") or "").lower()
+        for f in (dce_bundle.get("files_included") or [])
+    )
 
     return {
         "portal_id": portal_id,
         "source_type": source_type,
         "reference": t.reference,
+        "profile_id": resolved_profile_id,
         "prompt": prompt,
         "char_count": len(prompt),
         "approx_tokens": max(1, len(prompt) // 4),
         "has_zip": dce_bundle["has_zip"],
+        "cps_included": cps_included,
+        "auto_fetched_zip": auto_fetched_zip,
+        "fetch_warning": fetch_warning,
         "files_included": dce_bundle["files_included"],
         "files_skipped": dce_bundle["files_skipped"],
         "radar_awards_count": len(radar_awards),
