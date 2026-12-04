@@ -2,7 +2,7 @@
  * Bergag Progressive Web App Service Worker (root scope "/")
  * Handles installability, lightweight static asset caching, and >=70% BDC/AO OS notifications.
  */
-const SW_CACHE_VERSION = 'bergag-pwa-v2';
+const SW_CACHE_VERSION = 'bergag-pwa-v3';
 const PRECACHE_ASSETS = [
     '/static/manifest.json',
     '/static/css/app.css',
@@ -47,8 +47,25 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Stale-while-revalidate for static assets (/static/*)
+    // Network-first for JS/CSS/manifest so deployed updates always take effect when online
     if (url.pathname.startsWith('/static/')) {
+        const isCodeAsset = /\.(js|css|json)$/i.test(url.pathname);
+        if (isCodeAsset) {
+            event.respondWith(
+                fetch(req, { cache: 'no-cache' })
+                    .then((res) => {
+                        if (res && res.ok) {
+                            const copy = res.clone();
+                            caches.open(SW_CACHE_VERSION).then((cache) => cache.put(req, copy)).catch(() => null);
+                        }
+                        return res;
+                    })
+                    .catch(() => caches.match(req))
+            );
+            return;
+        }
+
+        // Cache-first for static icons/images
         event.respondWith(
             caches.match(req).then((cached) => {
                 const networkFetch = fetch(req)
@@ -68,6 +85,12 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('message', (event) => {
     const data = event.data || {};
+    if (data.type === 'BERGAG_CLEAR_CACHE') {
+        event.waitUntil(
+            caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        );
+        return;
+    }
     if (data.type === 'BERGAG_SHOW_NOTIFICATION' && data.title) {
         event.waitUntil(
             self.registration.showNotification(data.title, {

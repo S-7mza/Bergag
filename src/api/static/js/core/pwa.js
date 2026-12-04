@@ -152,8 +152,9 @@
         if (!('serviceWorker' in navigator)) return null;
         try {
             if (!swRegistration) {
-                swRegistration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+                swRegistration = await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
             }
+            swRegistration.update().catch(() => null);
             if (swRegistration.active) return swRegistration;
             const ready = await Promise.race([
                 navigator.serviceWorker.ready,
@@ -173,6 +174,7 @@
         isInstalled: detectStandalone(),
         isIos: detectIos(),
         installGuideOpen: false,
+        clearingCache: false,
         notifSupported: typeof window !== 'undefined' && 'Notification' in window,
         notifPermission: (typeof Notification !== 'undefined' && Notification.permission) ? Notification.permission : 'default',
         notifEnabled: false,
@@ -240,6 +242,41 @@
                 this.swReady = true;
             }
             return reg;
+        },
+
+        async forceRefreshApp() {
+            if (this.clearingCache) return;
+            this.clearingCache = true;
+            showToastMessage('🔄 Mise à jour de l’application et purge du cache...', 'info');
+            try {
+                if ('caches' in window) {
+                    const keys = await caches.keys();
+                    await Promise.all(keys.map((k) => caches.delete(k)));
+                }
+                if ('serviceWorker' in navigator) {
+                    const regs = await navigator.serviceWorker.getRegistrations();
+                    for (const reg of regs) {
+                        try {
+                            if (reg.active) reg.active.postMessage({ type: 'BERGAG_CLEAR_CACHE' });
+                            await reg.update();
+                        } catch (e) {}
+                    }
+                }
+                try {
+                    Object.keys(localStorage).forEach((k) => {
+                        if (k.startsWith('bergag_feed_swr_')) localStorage.removeItem(k);
+                    });
+                } catch (e) {}
+            } catch (err) {
+                console.warn('[Bergag PWA] Force refresh error:', err);
+            }
+            try {
+                const u = new URL(window.location.href);
+                u.searchParams.set('_cb', String(Date.now()));
+                window.location.replace(u.toString());
+            } catch (e) {
+                window.location.reload();
+            }
         },
 
         async promptInstall() {
@@ -629,10 +666,149 @@
         }
     });
 
+    function initMobilePullToRefresh() {
+        const isTouch = 'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0;
+        if (!isTouch || window.__bergagPtrInitialized) return;
+        window.__bergagPtrInitialized = true;
+
+        const THRESHOLD = 68;
+        let tracking = false;
+        let refreshing = false;
+        let startY = 0;
+        let startX = 0;
+        let currentPull = 0;
+        let pill = null;
+
+        function ensurePill() {
+            if (pill && document.body.contains(pill)) return pill;
+            pill = document.createElement('div');
+            pill.id = 'bergag-ptr-pill';
+            pill.className = 'fixed top-3 left-1/2 -translate-x-1/2 z-[95] pointer-events-none px-3.5 py-1.5 rounded-full bg-[#11141b]/95 border border-white/15 shadow-2xl text-xs font-semibold text-slate-200 flex items-center gap-2 transition-all duration-150 opacity-0';
+            pill.style.transform = 'translate(-50%, -48px)';
+            document.body.appendChild(pill);
+            return pill;
+        }
+
+        function setPill(visible, label, ready = false, spinning = false) {
+            const el = ensurePill();
+            if (!visible) {
+                el.style.opacity = '0';
+                el.style.transform = 'translate(-50%, -48px)';
+                return;
+            }
+            el.style.opacity = '1';
+            const offset = spinning ? 10 : Math.min(28, Math.max(4, Math.round(currentPull * 0.35)));
+            el.style.transform = `translate(-50%, ${offset}px)`;
+            el.className = `fixed top-3 left-1/2 z-[95] pointer-events-none px-3.5 py-1.5 rounded-full border shadow-2xl text-xs font-semibold flex items-center gap-2 transition-opacity duration-150 ${
+                ready || spinning
+                    ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-300'
+                    : 'bg-[#11141b]/95 border-white/15 text-slate-200'
+            }`;
+            const icon = spinning
+                ? '<span class="inline-block animate-spin">&#8635;</span>'
+                : (ready ? '<span>&#8635;</span>' : '<span>&#8595;</span>');
+            el.innerHTML = `${icon}<span>${label}</span>`;
+        }
+
+        function hasOpenBlockingOverlay(target) {
+            if (!target || !target.closest) return false;
+            if (target.closest('input, textarea, select, [contenteditable="true"]')) return true;
+            if (target.closest('[role="dialog"], .fixed.inset-0')) return true;
+            let el = target;
+            while (el && el !== document.body && el !== document.documentElement) {
+                if (el.scrollTop > 2) return true;
+                el = el.parentElement;
+            }
+            return false;
+        }
+
+        document.addEventListener('touchstart', (e) => {
+            if (refreshing || e.touches.length !== 1) return;
+            if ((window.scrollY || document.documentElement.scrollTop || 0) > 2) return;
+            if (hasOpenBlockingOverlay(e.target)) return;
+            tracking = true;
+            startY = e.touches[0].clientY;
+            startX = e.touches[0].clientX;
+            currentPull = 0;
+        }, { passive: true });
+
+        document.addEventListener('touchmove', (e) => {
+            if (!tracking || refreshing || e.touches.length !== 1) return;
+            if ((window.scrollY || document.documentElement.scrollTop || 0) > 2) {
+                tracking = false;
+                setPill(false, '');
+                return;
+            }
+            const dy = e.touches[0].clientY - startY;
+            const dx = Math.abs(e.touches[0].clientX - startX);
+            if (dy <= 8) {
+                if (dy < -6) {
+                    tracking = false;
+                    setPill(false, '');
+                }
+                return;
+            }
+            if (dx > dy * 1.1) {
+                tracking = false;
+                setPill(false, '');
+                return;
+            }
+            currentPull = dy;
+            if (dy >= THRESHOLD) {
+                setPill(true, 'Relâcher pour actualiser', true, false);
+            } else if (dy >= 20) {
+                setPill(true, 'Tirer pour actualiser', false, false);
+            }
+        }, { passive: true });
+
+        async function runRefresh() {
+            refreshing = true;
+            setPill(true, 'Actualisation...', true, true);
+            try {
+                const handler = window.__bergagPullRefreshHandler;
+                if (typeof handler === 'function') {
+                    await Promise.race([
+                        Promise.resolve(handler()),
+                        new Promise((resolve) => setTimeout(resolve, 6500)),
+                    ]);
+                    showToastMessage('Données actualisées.', 'success');
+                } else {
+                    window.location.reload();
+                    return;
+                }
+            } catch (err) {
+                console.warn('[Bergag PTR] Refresh error:', err);
+                showToastMessage('Erreur lors de l’actualisation.', 'warning');
+            } finally {
+                refreshing = false;
+                currentPull = 0;
+                setPill(false, '');
+            }
+        }
+
+        document.addEventListener('touchend', () => {
+            if (!tracking) return;
+            tracking = false;
+            if (currentPull >= THRESHOLD && !refreshing) {
+                runRefresh();
+            } else {
+                currentPull = 0;
+                setPill(false, '');
+            }
+        }, { passive: true });
+
+        document.addEventListener('touchcancel', () => {
+            tracking = false;
+            currentPull = 0;
+            if (!refreshing) setPill(false, '');
+        }, { passive: true });
+    }
+
     function initPwa() {
         const store = window.BergagPWA || pwaState;
         store.syncState();
         store.registerServiceWorker();
+        initMobilePullToRefresh();
         if (store.notifEnabled) {
             startPollingLoop();
             setTimeout(() => {

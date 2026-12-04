@@ -34,8 +34,9 @@
         }
     </script>
 
-    <!-- Core PWA & Title Preview -->
-    <script src="/static/js/core/pwa.js?v=20261203k"></script>
+    <!-- Core PWA, Jobs Center & Title Preview -->
+    <script src="/static/js/core/pwa.js?v=20261204a"></script>
+    <script src="/static/js/core/jobs_center.js?v=20261204a"></script>
 
     <!-- Alpine.js CDN -->
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
@@ -2172,49 +2173,6 @@
 
 
 
-                <!-- LIVE TASK-BY-TASK RECALCULATE SCORES PROGRESS CARD -->
-                <div x-show="recalcJob" x-cloak x-transition
-                     class="rounded-xl border p-3.5 sm:p-4 space-y-2.5 text-xs shadow-sm"
-                     :class="recalcJob?.status === 'failed' ? 'bg-rose-950/30 border-rose-500/40' : (recalcJob?.status === 'complete' ? 'bg-emerald-950/25 border-emerald-500/40' : 'bg-[#111622] border-emerald-500/35')">
-                    <div class="flex items-center justify-between gap-2">
-                        <div class="flex items-center gap-2 min-w-0">
-                            <svg x-show="recalcJob && !['complete', 'failed'].includes(recalcJob.status)" class="w-4 h-4 text-emerald-400 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
-                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
-                                <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path>
-                            </svg>
-                            <span x-show="recalcJob?.status === 'complete'" class="shrink-0">✅</span>
-                            <span x-show="recalcJob?.status === 'failed'" class="shrink-0">❌</span>
-                            <span class="font-bold text-slate-100 truncate" x-text="recalcJob?.message || 'Recalcul des scores (BDC & AO)'"></span>
-                        </div>
-                        <div class="flex items-center gap-2 shrink-0">
-                            <span class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 font-mono text-[11px] font-bold text-emerald-300 tabular-nums"
-                                  x-text="(recalcJob?.progress ?? 0) + '%'"></span>
-                            <button type="button" @click="dismissRecalcJob()" class="text-slate-400 hover:text-white px-1 text-sm leading-none" title="Fermer">&times;</button>
-                        </div>
-                    </div>
-                    <div class="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
-                        <div class="h-full transition-all duration-300"
-                             :class="recalcJob?.status === 'failed' ? 'bg-rose-500' : 'bg-emerald-500'"
-                             :style="'width: ' + Math.min(100, Math.max(4, recalcJob?.progress ?? 0)) + '%'"></div>
-                    </div>
-                    <div x-show="(recalcJob?.steps || []).length > 0" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-                        <template x-for="st in (recalcJob?.steps || [])" :key="st.id">
-                            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800/80 text-[11px]">
-                                <div class="flex items-center gap-1.5 min-w-0">
-                                    <span x-show="st.status === 'done'" class="text-emerald-400 shrink-0">✓</span>
-                                    <span x-show="st.status === 'in_progress'" class="text-amber-300 animate-pulse shrink-0">⏳</span>
-                                    <span x-show="st.status === 'pending'" class="text-slate-500 shrink-0">○</span>
-                                    <span x-show="st.status === 'failed'" class="text-rose-400 shrink-0">✕</span>
-                                    <span class="truncate"
-                                          :class="st.status === 'done' ? 'text-slate-200' : (st.status === 'in_progress' ? 'text-amber-200 font-semibold' : 'text-slate-400')"
-                                          x-text="st.label"></span>
-                                </div>
-                                <span x-show="st.detail" class="font-mono text-[10px] text-slate-400 shrink-0" x-text="st.detail"></span>
-                            </div>
-                        </template>
-                    </div>
-                </div>
-
                 <!-- NON-BLOCKING BACKGROUND REFRESH INDICATOR -->
                 <div x-show="refreshing && !loading" x-cloak class="flex items-center justify-between px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-300">
                     <span class="inline-flex items-center gap-2 font-medium">
@@ -3166,6 +3124,13 @@
                 <span class="flex items-center gap-3"><span>⚙️</span> Administration &amp; Ingestion</span>
                 <span class="text-slate-500">&rsaquo;</span>
             </a>
+            <button type="button"
+                    @click="$store.pwa.forceRefreshApp(); mobileMoreSheetOpen = false"
+                    :disabled="$store.pwa.clearingCache"
+                    class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-[#0a0c10] border border-cyan-500/25 text-sm font-semibold text-cyan-300 tap-scale disabled:opacity-50">
+                <span class="flex items-center gap-3"><span>📲</span> <span x-text="$store.pwa.clearingCache ? 'Mise à jour...' : 'Mettre à jour l’app (vider le cache)'"></span></span>
+                <span class="text-slate-500">&rsaquo;</span>
+            </button>
         </div>
     </div>
 </div>
@@ -5008,11 +4973,90 @@
 
         </div> <!-- End Authenticated Application Shell -->
 
+        <!-- Unified Action & Progress Center -->
+        <div x-data
+             x-show="$store.jobs && $store.jobs.hasJobs"
+             x-cloak
+             class="no-print fixed bottom-20 md:bottom-5 right-3 sm:right-5 z-[55] w-[calc(100vw-1.5rem)] max-w-sm pointer-events-none">
+            <div x-show="$store.jobs.minimized" class="flex justify-end pointer-events-auto">
+                <button type="button" @click="$store.jobs.minimized = false"
+                        class="px-3.5 py-2 rounded-full bg-[#111622]/95 backdrop-blur-md border border-emerald-500/40 shadow-2xl flex items-center gap-2 text-xs font-semibold text-slate-100 hover:border-emerald-400 transition-colors">
+                    <svg x-show="$store.jobs.activeCount > 0" class="w-3.5 h-3.5 text-emerald-400 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
+                        <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path>
+                    </svg>
+                    <span x-show="$store.jobs.activeCount === 0">✅</span>
+                    <span x-text="$store.jobs.activeCount > 0 ? ($store.jobs.activeCount + ' action(s) en cours') : ($store.jobs.jobs.length + ' tâche(s) terminée(s)')"></span>
+                    <span class="text-slate-400 text-[10px]">&uarr;</span>
+                </button>
+            </div>
+            <div x-show="!$store.jobs.minimized" x-transition
+                 class="pointer-events-auto rounded-2xl bg-[#0d111a]/95 backdrop-blur-xl border border-slate-700/80 shadow-2xl overflow-hidden">
+                <div class="px-3.5 py-2.5 border-b border-white/[0.06] bg-white/[0.02] flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="text-xs font-bold text-white truncate">Centre d'Actions</span>
+                        <span x-show="$store.jobs.activeCount > 0"
+                              class="px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-bold"
+                              x-text="$store.jobs.activeCount + ' actif'"></span>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button type="button" x-show="$store.jobs.jobs.some(j => j.status === 'complete' || j.status === 'failed')"
+                                @click="$store.jobs.clearFinished()" class="text-[10px] text-slate-400 hover:text-slate-200 font-medium">Effacer</button>
+                        <button type="button" @click="$store.jobs.minimized = true"
+                                class="w-6 h-6 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-xs" title="Réduire">&minus;</button>
+                    </div>
+                </div>
+                <div class="max-h-80 overflow-y-auto divide-y divide-white/[0.06]">
+                    <template x-for="job in $store.jobs.jobs" :key="job.id">
+                        <div class="p-3 space-y-2 text-xs">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="flex items-center gap-2 min-w-0">
+                                    <svg x-show="!['complete', 'failed'].includes(job.status)" class="w-3.5 h-3.5 text-emerald-400 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
+                                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
+                                        <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path>
+                                    </svg>
+                                    <span x-show="job.status === 'complete'" class="shrink-0">✅</span>
+                                    <span x-show="job.status === 'failed'" class="shrink-0">❌</span>
+                                    <div class="min-w-0">
+                                        <div class="font-bold text-slate-100 truncate" x-text="job.icon + ' ' + job.title"></div>
+                                        <div class="text-[11px] text-slate-400 truncate" x-text="job.message"></div>
+                                    </div>
+                                </div>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <span class="font-mono font-bold text-[11px] tabular-nums"
+                                          :class="job.status === 'failed' ? 'text-rose-400' : (job.status === 'complete' ? 'text-emerald-400' : 'text-cyan-300')"
+                                          x-text="Math.round(job.progress || 0) + '%'"></span>
+                                    <button type="button" @click="$store.jobs.dismiss(job.id)" class="text-slate-500 hover:text-slate-200 text-sm leading-none px-1" title="Fermer">&times;</button>
+                                </div>
+                            </div>
+                            <div class="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden border border-white/[0.05]">
+                                <div class="h-full transition-all duration-300 rounded-full"
+                                     :class="job.status === 'failed' ? 'bg-rose-500' : (job.status === 'complete' ? 'bg-emerald-500' : 'bg-gradient-to-r from-emerald-500 to-cyan-400')"
+                                     :style="'width: ' + Math.min(100, Math.max(4, job.progress || 0)) + '%'"></div>
+                            </div>
+                            <div x-show="(job.steps || []).length > 0" class="grid grid-cols-1 gap-1 pt-0.5">
+                                <template x-for="st in (job.steps || [])" :key="st.id">
+                                    <div class="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white/[0.02] border border-white/[0.04] text-[10px]">
+                                        <span class="flex items-center gap-1.5 min-w-0 truncate"
+                                              :class="st.status === 'done' ? 'text-emerald-300' : (st.status === 'in_progress' ? 'text-white font-semibold' : (st.status === 'failed' ? 'text-rose-300' : 'text-slate-500'))">
+                                            <span x-text="st.status === 'done' ? '✓' : (st.status === 'in_progress' ? '⏳' : (st.status === 'failed' ? '✕' : '•'))"></span>
+                                            <span class="truncate" x-text="st.label"></span>
+                                        </span>
+                                        <span class="font-mono text-slate-400 shrink-0" x-text="st.detail || ''"></span>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </div>
+
     </div>
 
 
 
-    <script src="/static/js/pages/feed.js?v=20261204c"></script>
+    <script src="/static/js/pages/feed.js?v=20261204d"></script>
 
 </body>
 
