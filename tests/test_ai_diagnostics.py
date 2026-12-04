@@ -297,13 +297,13 @@ def test_agent_diagnose_endpoints_with_mock_db(client):
         assert "ai_matching" in detail_data
         assert detail_data["ai_matching"]["matching_rate"] >= 70.0
 
-        # 6. Test direct database sync endpoint (POST /api/agent/sync-db)
+        # 6. Test direct database sync endpoint (POST /api/agent/sync-db -> 202 async job)
         sync_res = client.post("/api/agent/sync-db?limit=5&force_refresh=true", headers=admin_headers)
-        assert sync_res.status_code == 200
+        assert sync_res.status_code == 202
         sync_data = sync_res.json()
         assert sync_data["success"] is True
-        assert "Synchronisation terminée" in sync_data["message"]
-        assert sync_data["data"]["total_scanned"] == 1
+        assert sync_data["status"] == "queued"
+        assert sync_data["job_id"]
     finally:
         app.dependency_overrides.pop(get_db_session, None)
 

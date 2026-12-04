@@ -595,6 +595,7 @@ async def get_tender_feed(
     if use_cache and not has_search and source_type == "all":
         # Reuse the prewarmed/disk-cached ('profile', 'bdc') and ('profile', 'ao') pools
         # instead of computing a separate cold ('profile', 'all') full-DB query.
+        sub_limit = max(offset + limit, 300) if (urgency or published_within != "all" or region or category) else max(offset + limit, 500)
         merged_pool: List[TenderFeedItem] = []
         for sub_src in ("bdc", "ao"):
             sub_items = await get_tender_feed(
@@ -613,7 +614,7 @@ async def get_tender_feed(
                 sort_by="score_desc",
                 source_type=sub_src,
                 role=effective_role,
-                limit=5000,
+                limit=sub_limit,
                 offset=0,
                 session=session,
                 user=user,
@@ -666,6 +667,21 @@ async def get_tender_feed(
 
     pw_req = (published_within or "all").strip().lower()
     fast_scoped_recency = (not has_search) and (pw_req in ("24h", "48h", "7d", "1w"))
+    fast_pw_key = (profile_name, source_type, "pw", pw_req)
+
+    if use_cache and scored_items is None and fast_scoped_recency and fast_pw_key in _FEED_SCORED_CACHE:
+        ts_pw, cached_pw_pool = _FEED_SCORED_CACHE[fast_pw_key]
+        if (_time.monotonic() - ts_pw) < 120.0:
+            response.headers["X-Score-Cache"] = f"HIT-{pw_req.upper()}"
+            scored_items = _filter_scored_pool(
+                cached_pw_pool,
+                region=region,
+                category=category,
+                urgency=urgency,
+                status_filter=status_filter,
+                exclude_closed=exclude_closed,
+                published_within=published_within,
+            )
 
     if scored_items is None:
         import asyncio
@@ -1053,6 +1069,7 @@ async def get_tender_feed(
                     )
                 elif fast_scoped_recency:
                     if use_cache:
+                        _FEED_SCORED_CACHE[fast_pw_key] = (_time.monotonic(), list(scored_items))
                         response.headers["X-Score-Cache"] = f"FAST-{pw_req.upper()}"
                         schedule_feed_prewarm(profile_name)
                     scored_items = _filter_scored_pool(
@@ -1633,11 +1650,12 @@ async def get_tender_similar_awards(
 @router.get("/tenders/{portal_id}/export-bordereau")
 async def export_bordereau_csv(
     portal_id: int,
-    session: AsyncSession = Depends(get_db_session)
+    format: str = Query("xlsx", pattern="^(xlsx|csv)$", description="Export format: xlsx (default) or csv"),
+    session: AsyncSession = Depends(get_db_session),
 ):
     """
-    Exports official Moroccan public procurement Bordereau des Prix (BOM)
-    as an Excel-compatible CSV file (utf-8-sig).
+    Exports official Moroccan public procurement Bordereau des Prix - Détail Estimatif (BPDE)
+    as a formatted Excel (.xlsx) workbook with live HT/TVA/TTC formulas and Moroccan attestation block.
     """
     stmt = (
         select(Tender)
@@ -1649,55 +1667,264 @@ async def export_bordereau_csv(
     if not t:
         raise HTTPException(status_code=404, detail=f"Tender #{portal_id} not found")
 
-    output = io.StringIO()
-    writer = csv.writer(output, delimiter=';', quoting=csv.QUOTE_MINIMAL)
-
-    # Header metadata matching Moroccan TGR administrative standards
     t_source = getattr(t, "source_type", "bdc") or "bdc"
     doc_prefix = "APPEL D'OFFRES N°" if t_source == "ao" else "CONSULTATION BDC N°"
     buyer_name = t.buyer.official_name if t.buyer else "Organisme Public"
-    writer.writerow(["ROYAUME DU MAROC"])
-    writer.writerow([f"ACHETEUR PUBLIC : {buyer_name}"])
-    writer.writerow([f"{doc_prefix} : {t.reference} (ID Portail : #{t.portal_id})"])
-    writer.writerow([f"OBJET : {t.title}"])
-    writer.writerow([f"DATE LIMITE DE DÉPÔT : {t.deadline_at.strftime('%d/%m/%Y %H:%M')}"])
-    writer.writerow([])
-    writer.writerow(["BORDEREAU DES PRIX - DÉTAIL ESTIMATIF"])
-    writer.writerow([
-        "N° Article", 
-        "Désignation des Prestations", 
-        "Spécifications Techniques", 
-        "Unité", 
-        "Quantité", 
-        "Prix Unitaire HT (DH)", 
-        "Taux TVA (%)", 
-        "Total HT (DH)", 
-        "Total TTC (DH)"
-    ])
-
-    for item in t.line_items:
-        qty = float(item.quantity)
-        tva = float(item.tva_rate or 20.0)
-        writer.writerow([
-            f"#{item.item_order}",
-            item.designation,
-            item.technical_specs or "Conforme aux prescriptions techniques",
-            item.unit,
-            f"{qty:.2f}".replace('.', ','),
-            "", # To be filled by estimator
-            f"{tva:.0f}%",
-            "",
-            ""
-        ])
-
-    csv_content = "\ufeff" + output.getvalue() # Add UTF-8 BOM for Microsoft Excel
+    deadline_str = t.deadline_at.strftime("%d/%m/%Y %H:%M") if t.deadline_at else "—"
+    location_str = t.execution_location or "Maroc"
     file_tag = "AO" if t_source == "ao" else "BDC"
-    filename = f"Bordereau_{file_tag}_{t.portal_id}_{t.reference.replace('/', '-')}.csv"
+    safe_ref = (t.reference or str(t.portal_id)).replace("/", "-").replace("\\", "-")
+
+    if format == "csv":
+        output = io.StringIO()
+        writer = csv.writer(output, delimiter=";", quoting=csv.QUOTE_MINIMAL)
+        writer.writerow(["ROYAUME DU MAROC"])
+        writer.writerow([f"ACHETEUR PUBLIC : {buyer_name}"])
+        writer.writerow([f"{doc_prefix} : {t.reference} (ID Portail : #{t.portal_id})"])
+        writer.writerow([f"OBJET : {t.title}"])
+        writer.writerow([f"DATE LIMITE DE DÉPÔT : {deadline_str}"])
+        writer.writerow([])
+        writer.writerow(["BORDEREAU DES PRIX - DÉTAIL ESTIMATIF"])
+        writer.writerow([
+            "N° Prix",
+            "Désignation des Prestations",
+            "Spécifications Techniques",
+            "Unité",
+            "Quantité",
+            "Prix Unitaire HT (DH)",
+            "Taux TVA (%)",
+            "Total HT (DH)",
+            "Total TTC (DH)",
+        ])
+        for item in t.line_items:
+            qty = float(item.quantity or 1.0)
+            tva = float(item.tva_rate or 20.0)
+            writer.writerow([
+                f"{item.item_order}",
+                item.designation,
+                item.technical_specs or "Conforme aux prescriptions techniques",
+                item.unit or "U",
+                f"{qty:.2f}".replace(".", ","),
+                "",
+                f"{tva:.0f}%",
+                "",
+                "",
+            ])
+        csv_content = "sep=;\r\n" + output.getvalue()
+        filename = f"Bordereau_{file_tag}_{t.portal_id}_{safe_ref}.csv"
+        return Response(
+            content=csv_content.encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "BPDE"
+    ws.views.sheetView[0].showGridLines = True
+
+    thin_side = Side(border_style="thin", color="CBD5E1")
+    med_side = Side(border_style="medium", color="0F172A")
+    cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+    total_border = Border(left=thin_side, right=thin_side, top=med_side, bottom=med_side)
+
+    header_fill = PatternFill("solid", fgColor="0F172A")
+    banner_fill = PatternFill("solid", fgColor="065F46")
+    meta_fill = PatternFill("solid", fgColor="F8FAFC")
+    input_fill = PatternFill("solid", fgColor="FEF9C3")
+    zebra_fill = PatternFill("solid", fgColor="F1F5F9")
+    total_fill = PatternFill("solid", fgColor="ECFDF5")
+
+    font_kingdom = Font(name="Calibri", size=13, bold=True, color="0F172A")
+    font_meta_lbl = Font(name="Calibri", size=10, bold=True, color="334155")
+    font_meta_val = Font(name="Calibri", size=10, bold=False, color="0F172A")
+    font_banner = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    font_th = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_td = Font(name="Calibri", size=10, color="0F172A")
+    font_td_bold = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    font_total = Font(name="Calibri", size=11, bold=True, color="065F46")
+
+    # Administrative Header (Moroccan Decree 2-22-431 BPDE)
+    ws.merge_cells("A1:I1")
+    ws["A1"] = "ROYAUME DU MAROC — MARCHÉS PUBLICS (DÉCRET N° 2-22-431)"
+    ws["A1"].font = font_kingdom
+    ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 24
+
+    meta_rows = [
+        ("MAÎTRE D'OUVRAGE :", buyer_name),
+        (f"{doc_prefix} :", f"{t.reference}   (ID Portail : #{t.portal_id})"),
+        ("OBJET DU MARCHÉ :", t.title or ""),
+        ("DATE LIMITE / LIEU :", f"{deadline_str}   •   Lieu d'exécution : {location_str}"),
+    ]
+    for idx_m, (lbl, val) in enumerate(meta_rows, start=2):
+        ws.merge_cells(start_row=idx_m, start_column=1, end_row=idx_m, end_column=2)
+        ws.merge_cells(start_row=idx_m, start_column=3, end_row=idx_m, end_column=9)
+        c_lbl = ws.cell(row=idx_m, column=1, value=lbl)
+        c_val = ws.cell(row=idx_m, column=3, value=val)
+        c_lbl.font = font_meta_lbl
+        c_val.font = font_meta_val
+        c_lbl.fill = meta_fill
+        c_val.fill = meta_fill
+        c_lbl.alignment = Alignment(horizontal="left", vertical="center")
+        c_val.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        ws.row_dimensions[idx_m].height = 28 if idx_m == 4 else 20
+
+    ws.row_dimensions[6].height = 8
+
+    ws.merge_cells("A7:I7")
+    ws["A7"] = "BORDEREAU DES PRIX - DÉTAIL ESTIMATIF (BPDE)"
+    ws["A7"].font = font_banner
+    ws["A7"].fill = banner_fill
+    ws["A7"].alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[7].height = 24
+
+    headers = [
+        "N° Prix",
+        "Désignation des Prestations",
+        "Spécifications Techniques",
+        "Unité",
+        "Quantité",
+        "Prix Unitaire HT (DH)",
+        "Taux TVA (%)",
+        "Total HT (DH)",
+        "Total TTC (DH)",
+    ]
+    ws.row_dimensions[8].height = 28
+    for col_idx, h_text in enumerate(headers, start=1):
+        cell = ws.cell(row=8, column=col_idx, value=h_text)
+        cell.font = font_th
+        cell.fill = header_fill
+        cell.border = cell_border
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    sorted_items = sorted(t.line_items or [], key=lambda x: x.item_order or 0)
+    first_data_row = 9
+    cur_row = first_data_row
+    for idx_i, item in enumerate(sorted_items):
+        qty = float(item.quantity or 1.0)
+        tva_dec = float(item.tva_rate or 20.0) / 100.0
+        specs = item.technical_specs or "Conforme aux prescriptions techniques"
+        row_fill = zebra_fill if idx_i % 2 == 1 else PatternFill(fill_type=None)
+
+        vals = [
+            int(item.item_order or (idx_i + 1)),
+            item.designation or "",
+            specs,
+            item.unit or "U",
+            qty,
+            None,  # Editable PU HT
+            tva_dec,
+            f'=IF(F{cur_row}="","",E{cur_row}*F{cur_row})',
+            f'=IF(H{cur_row}="","",H{cur_row}*(1+G{cur_row}))',
+        ]
+        for col_idx, val in enumerate(vals, start=1):
+            c = ws.cell(row=cur_row, column=col_idx, value=val)
+            c.font = font_td_bold if col_idx == 1 else font_td
+            c.border = cell_border
+            if col_idx == 6:
+                c.fill = input_fill
+            elif row_fill.fill_type:
+                c.fill = row_fill
+
+            if col_idx in (1, 4):
+                c.alignment = Alignment(horizontal="center", vertical="top")
+            elif col_idx in (2, 3):
+                c.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+            else:
+                c.alignment = Alignment(horizontal="right", vertical="top")
+
+            if col_idx in (5, 6, 8, 9):
+                c.number_format = "#,##0.00"
+            elif col_idx == 7:
+                c.number_format = "0%"
+
+        max_lines = max(len(str(item.designation or "")) // 38, len(str(specs)) // 34, 1)
+        ws.row_dimensions[cur_row].height = min(140, max(22, (max_lines + 1) * 15))
+        cur_row += 1
+
+    last_data_row = max(first_data_row, cur_row - 1)
+    if not sorted_items:
+        ws.cell(row=first_data_row, column=1, value=1).border = cell_border
+        ws.cell(row=first_data_row, column=2, value="Prestation globale (voir CPS / Avis)").border = cell_border
+        ws.cell(row=first_data_row, column=4, value="Forfait").border = cell_border
+        ws.cell(row=first_data_row, column=5, value=1).border = cell_border
+        ws.cell(row=first_data_row, column=6, value=None).fill = input_fill
+        ws.cell(row=first_data_row, column=7, value=0.20).number_format = "0%"
+        ws.cell(row=first_data_row, column=8, value=f'=IF(F{first_data_row}="","",E{first_data_row}*F{first_data_row})').number_format = "#,##0.00"
+        ws.cell(row=first_data_row, column=9, value=f'=IF(H{first_data_row}="","",H{first_data_row}*(1+G{first_data_row}))').number_format = "#,##0.00"
+        cur_row = first_data_row + 1
+        last_data_row = first_data_row
+
+    # Moroccan Financial Summary (HT / TVA / TTC)
+    summary_rows = [
+        ("TOTAL HORS TAXES (HT)", f"=SUM(H{first_data_row}:H{last_data_row})", font_td_bold, meta_fill, cell_border),
+        ("MONTANT TVA", f"=SUM(I{first_data_row}:I{last_data_row})-SUM(H{first_data_row}:H{last_data_row})", font_td_bold, meta_fill, cell_border),
+        ("TOTAL TOUTES TAXES COMPRISES (TTC)", f"=SUM(I{first_data_row}:I{last_data_row})", font_total, total_fill, total_border),
+    ]
+    for s_lbl, s_formula, s_font, s_fill, s_border in summary_rows:
+        ws.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=7)
+        c_lbl = ws.cell(row=cur_row, column=1, value=s_lbl)
+        c_lbl.font = s_font
+        c_lbl.fill = s_fill
+        c_lbl.alignment = Alignment(horizontal="right", vertical="center")
+        for col_b in range(1, 8):
+            ws.cell(row=cur_row, column=col_b).border = s_border
+            ws.cell(row=cur_row, column=col_b).fill = s_fill
+        ws.merge_cells(start_row=cur_row, start_column=8, end_row=cur_row, end_column=9)
+        c_val = ws.cell(row=cur_row, column=8, value=s_formula)
+        c_val.font = s_font
+        c_val.fill = s_fill
+        c_val.number_format = '#,##0.00 "DH"'
+        c_val.alignment = Alignment(horizontal="right", vertical="center")
+        ws.cell(row=cur_row, column=8).border = s_border
+        ws.cell(row=cur_row, column=9).border = s_border
+        ws.cell(row=cur_row, column=9).fill = s_fill
+        ws.row_dimensions[cur_row].height = 22
+        cur_row += 1
+
+    # Moroccan Legal Attestation & Signature Block
+    cur_row += 1
+    ws.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=9)
+    c_arr = ws.cell(
+        row=cur_row,
+        column=1,
+        value="Arrêté le présent Bordereau des Prix - Détail Estimatif à la somme TTC de (en lettres) : ........................................................................................................ Dirhams.",
+    )
+    c_arr.font = font_meta_lbl
+    c_arr.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+    ws.row_dimensions[cur_row].height = 24
+
+    cur_row += 2
+    ws.merge_cells(start_row=cur_row, start_column=6, end_row=cur_row, end_column=9)
+    c_sig = ws.cell(row=cur_row, column=6, value="Fait à .............................., le ....../....../2026\nCachet et signature du soumissionnaire :")
+    c_sig.font = font_meta_lbl
+    c_sig.alignment = Alignment(horizontal="center", vertical="top", wrap_text=True)
+    ws.row_dimensions[cur_row].height = 36
+
+    col_widths = {"A": 9, "B": 42, "C": 38, "D": 11, "E": 12, "F": 19, "G": 12, "H": 18, "I": 18}
+    for col_letter, width in col_widths.items():
+        ws.column_dimensions[col_letter].width = width
+
+    ws.freeze_panes = "A9"
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+
+    bio = io.BytesIO()
+    wb.save(bio)
+    bio.seek(0)
+    filename = f"Bordereau_{file_tag}_{t.portal_id}_{safe_ref}.xlsx"
 
     return Response(
-        content=csv_content.encode("utf-8"),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+        content=bio.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 @router.post("/feed/feedback", response_model=AlignmentFeedbackResponse)

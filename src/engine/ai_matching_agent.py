@@ -244,7 +244,8 @@ class AIAvisMatchingAgent:
         session: AsyncSession,
         profile_name: str = "software_data",
         limit: int = 5000,
-        force_refresh: bool = False
+        force_refresh: bool = False,
+        progress_callback: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Loops on the avis in the database notice after notice ('avis après avis'),
@@ -322,7 +323,8 @@ class AIAvisMatchingAgent:
         now_utc = datetime.now(timezone.utc)
 
         # 4. Loop on the avis notice after notice
-        for t in tenders:
+        import asyncio as _asyncio
+        for idx, t in enumerate(tenders, start=1):
             portal_id = t.portal_id
             tender_dict = self._serialize_tender(t)
             diag = AIAvisDiagnostician.diagnose_tender(tender_dict, profile=profile_obj)
@@ -397,6 +399,11 @@ class AIAvisMatchingAgent:
                 "primary_domain": diag.primary_domain,
                 "detected_technologies": diag.detected_technologies
             })
+
+            if idx % 50 == 0 or idx == total_scanned:
+                await _asyncio.sleep(0)
+                if progress_callback is not None:
+                    await progress_callback(idx, total_scanned, matches_created, matches_updated)
 
         await session.commit()
         self._persist_ledger()

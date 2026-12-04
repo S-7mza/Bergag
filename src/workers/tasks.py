@@ -451,3 +451,113 @@ async def task_send_daily_digest(ctx: Dict[str, Any]) -> Dict[str, Any]:
     if job_id:
         await update_job_state(job_id, status="complete", progress=100, message="Digest envoyé", result=res)
     return res
+
+
+async def task_sync_ai_db(
+    ctx: Dict[str, Any],
+    profile_name: Optional[str] = None,
+    limit: int = 2500,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """ARQ fast-queue task for Diagnostic IA Base de Données with live per-avis progress."""
+    import time as _time
+    from src.api.routes.feed import invalidate_feed_cache
+    from src.database.session import async_session_factory
+    from src.engine.ai_matching_agent import ai_matching_agent
+    from src.profiles.loader import load_all_profiles
+
+    job_id = str(ctx.get("job_id") or "")
+    req = (profile_name or "").strip()
+    if not req or req.lower() in ("all", "tous", "all_sectors", "*"):
+        profiles = [p.profile_id for p in load_all_profiles()]
+    else:
+        profiles = [req]
+    if not profiles:
+        profiles = ["software_data"]
+
+    steps: List[Dict[str, Any]] = [
+        {"id": "init", "label": "Préparation du diagnostic IA", "status": "done", "detail": f"{len(profiles)} profil(s)"},
+        *[
+            {"id": f"sync:{p}", "label": f"Diagnostic IA · {p}", "status": "pending", "detail": ""}
+            for p in profiles
+        ],
+        {"id": "cache", "label": "Synchronisation des caches temps réel", "status": "pending", "detail": ""},
+    ]
+
+    async def _emit(status: str, progress: int, message: str, extra: Optional[Dict[str, Any]] = None, error: Optional[str] = None) -> None:
+        if job_id:
+            await update_job_state(
+                job_id,
+                status=status,
+                progress=progress,
+                message=message,
+                result={"profiles": profiles, "steps": steps, **(extra or {})},
+                error=error,
+            )
+
+    try:
+        total_p = max(1, len(profiles))
+        agg_scanned = 0
+        agg_created = 0
+        agg_updated = 0
+
+        await _emit("in_progress", 5, f"Démarrage Diagnostic IA ({total_p} profil(s))...")
+
+        async with async_session_factory() as session:
+            for idx, prof_id in enumerate(profiles, start=1):
+                step = steps[idx]
+                step["status"] = "in_progress"
+                t_start = _time.monotonic()
+                base_pct = 8 + int(((idx - 1) / total_p) * 82)
+                span_pct = max(5, int(82 / total_p))
+
+                async def _on_progress(done_cnt: int, total_cnt: int, created_cnt: int, updated_cnt: int, _step=step, _prof=prof_id, _bp=base_pct, _sp=span_pct) -> None:
+                    frac = (done_cnt / max(1, total_cnt)) if total_cnt > 0 else 1.0
+                    pct = min(92, _bp + int(frac * _sp))
+                    _step["detail"] = f"{done_cnt}/{total_cnt} avis"
+                    await _emit(
+                        "in_progress",
+                        pct,
+                        f"Diagnostic IA ({_prof}) : {done_cnt}/{total_cnt} avis...",
+                    )
+
+                await _emit("in_progress", base_pct, f"Analyse IA · {prof_id} [{idx}/{total_p}]...")
+                res = await ai_matching_agent.sync_avis_diagnoses_to_db(
+                    session=session,
+                    profile_name=prof_id,
+                    limit=limit,
+                    force_refresh=force_refresh,
+                    progress_callback=_on_progress,
+                )
+                agg_scanned = max(agg_scanned, int(res.get("total_scanned", 0)))
+                agg_created += int(res.get("matches_created", 0))
+                agg_updated += int(res.get("matches_updated", 0))
+                step["status"] = "done"
+                step["detail"] = f"{res.get('total_scanned', 0)} avis · {_time.monotonic() - t_start:.1f}s"
+
+        steps[-1]["status"] = "in_progress"
+        await _emit("in_progress", 95, "Invalidation & synchronisation des caches...")
+        invalidate_feed_cache(None if len(profiles) > 1 else profiles[0], prewarm=False)
+        await bump_feed_cache_epoch(None if len(profiles) > 1 else profiles[0])
+        steps[-1]["status"] = "done"
+        steps[-1]["detail"] = "OK"
+
+        summary = {
+            "total_scanned": agg_scanned,
+            "matches_created": agg_created,
+            "matches_updated": agg_updated,
+        }
+        await _emit(
+            "complete",
+            100,
+            f"Diagnostic IA terminé : {agg_scanned} avis · {agg_created} créés, {agg_updated} mis à jour",
+            extra=summary,
+        )
+        return summary
+    except Exception as exc:
+        for st in steps:
+            if st["status"] == "in_progress":
+                st["status"] = "failed"
+                st["detail"] = str(exc)[:120]
+        await _emit("failed", 100, f"Échec Diagnostic IA : {exc}", error=str(exc))
+        raise

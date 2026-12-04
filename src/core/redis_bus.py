@@ -5,7 +5,7 @@ import os
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from src.config.settings import settings
 
@@ -157,6 +157,41 @@ async def get_job_status(job_id: str) -> Optional[Dict[str, Any]]:
     return _LOCAL_JOBS.get(job_id)
 
 
+async def list_active_jobs() -> List[Dict[str, Any]]:
+    """Lists all currently queued or in-progress jobs across Redis and local fallback."""
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for jid, rec in _LOCAL_JOBS.items():
+        if isinstance(rec, dict) and rec.get("status") in ("queued", "in_progress"):
+            by_id[jid] = dict(rec)
+
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            cursor = 0
+            while True:
+                cursor, keys = await r.scan(cursor=cursor, match="bergag:job:*", count=100)
+                if keys:
+                    values = await r.mget(keys)
+                    for raw in values:
+                        if not raw:
+                            continue
+                        try:
+                            rec = json.loads(raw)
+                            jid = str(rec.get("job_id") or "")
+                            if jid and rec.get("status") in ("queued", "in_progress"):
+                                by_id[jid] = rec
+                        except Exception:
+                            continue
+                if cursor == 0:
+                    break
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+
+    return sorted(by_id.values(), key=lambda x: str(x.get("updated_at") or ""), reverse=True)
+
+
 async def enqueue_job(
     task_name: str,
     *args: Any,
@@ -174,6 +209,7 @@ async def enqueue_job(
         status="queued",
         progress=0,
         message=f"Tâche '{task_name}' mise en file ({queue_name})",
+        result={"task_name": task_name},
     )
     meta["task_name"] = task_name
     meta["queue_name"] = queue_name

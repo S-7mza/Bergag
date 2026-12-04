@@ -606,6 +606,27 @@ window.BergagDossierMixin = function () {
             this.fullAnalysisRunning = true;
             this.fullAnalysisStep = 'files';
 
+            const jobsStore = window.Alpine && Alpine.store('jobs');
+            const jobKey = `local_analysis_${portalId}`;
+            const targetUrl = `${(this.tender?.source_type || 'bdc') === 'ao' ? '/ao/' : '/avis/'}${portalId}`;
+            const steps = [
+                { id: 'files', label: 'Pièces & Dossier CPS/DCE', status: 'in_progress', detail: '' },
+                { id: 'ocr', label: 'Extraction OCR des PDF', status: 'pending', detail: '' },
+                { id: 'market', label: 'Corridor Prix & Art. 91', status: 'pending', detail: '' },
+                { id: 'prompt', label: 'Génération Prompt IA', status: 'pending', detail: '' },
+            ];
+            if (jobsStore) {
+                jobsStore.trackLocalAction({
+                    id: jobKey,
+                    title: `Analyse Offre #${portalId}`,
+                    icon: '⚡',
+                    actionUrl: targetUrl,
+                    message: 'Vérification des pièces...',
+                    progress: 15,
+                    steps: [...steps],
+                });
+            }
+
             try {
                 // 1. Ensure attachments exist (for BDC if not cached yet)
                 if (!this.attachmentFiles?.available) {
@@ -618,6 +639,9 @@ window.BergagDossierMixin = function () {
                         await this.fetchSingleTenderOnServer({ silent: true });
                     }
                 }
+                steps[0].status = 'done';
+                steps[1].status = 'in_progress';
+                if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 40, message: 'Extraction OCR des PDF...', steps: [...steps] });
 
                 // 2. Wait for background OCR to finish so 100% of extracted text goes into the prompt
                 this.fullAnalysisStep = 'ocr';
@@ -628,6 +652,9 @@ window.BergagDossierMixin = function () {
                     await new Promise((r) => setTimeout(r, 1500));
                     st = await this.fetchOcrStatus(portalId);
                 }
+                steps[1].status = 'done';
+                steps[2].status = 'in_progress';
+                if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 68, message: 'Analyse marché & Art. 91...', steps: [...steps] });
 
                 // 3. Ensure Market Corridor & Art. 91 buyer intelligence are loaded
                 this.fullAnalysisStep = 'market';
@@ -645,12 +672,19 @@ window.BergagDossierMixin = function () {
                 if (marketTasks.length) {
                     await Promise.allSettled(marketTasks);
                 }
+                steps[2].status = 'done';
+                steps[3].status = 'in_progress';
+                if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 88, message: 'Génération du Prompt IA...', steps: [...steps] });
 
                 // 4. Generate complete AI prompt (auto-copies & notifies inside generateAoPrompt)
                 this.fullAnalysisStep = 'prompt';
                 this.accExperts = true;
                 await this.generateAoPrompt();
                 this.fullAnalysisStep = 'done';
+                steps[3].status = 'done';
+                if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'complete', progress: 100, message: `Analyse #${portalId} prête`, steps: [...steps] });
+            } catch (e) {
+                if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'failed', progress: 100, message: 'Erreur analyse #' + portalId });
             } finally {
                 this.fullAnalysisRunning = false;
             }

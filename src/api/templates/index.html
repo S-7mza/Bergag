@@ -5018,7 +5018,10 @@
                                     <span x-show="job.status === 'complete'" class="shrink-0">✅</span>
                                     <span x-show="job.status === 'failed'" class="shrink-0">❌</span>
                                     <div class="min-w-0">
-                                        <div class="font-bold text-slate-100 truncate" x-text="job.icon + ' ' + job.title"></div>
+                                        <a x-show="job.actionUrl" :href="job.actionUrl"
+                                           class="font-bold text-slate-100 hover:text-emerald-300 truncate block"
+                                           x-text="job.icon + ' ' + job.title + ' ↗'"></a>
+                                        <div x-show="!job.actionUrl" class="font-bold text-slate-100 truncate" x-text="job.icon + ' ' + job.title"></div>
                                         <div class="text-[11px] text-slate-400 truncate" x-text="job.message"></div>
                                     </div>
                                 </div>

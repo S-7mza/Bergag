@@ -877,6 +877,11 @@
                     // Support direct deep-linking to Fiche 60s (e.g. #tender=410170 from alerts)
                     this.checkUrlHash();
 
+                    window.addEventListener('bergag:job-complete', () => {
+                        this._invalidateClientFeedCaches();
+                        this.fetchFeed();
+                    });
+
                     // 0. Load available sector profiles dynamically
                     this.fetchProfiles();
 
@@ -1208,21 +1213,66 @@
 
                 },
 
+                _invalidateClientFeedCaches() {
+                    try {
+                        this._feedUrlCache?.clear();
+                        this._basePoolByKey?.clear();
+                        Object.keys(localStorage).forEach((k) => {
+                            if (k.startsWith('bergag_feed_swr_')) localStorage.removeItem(k);
+                        });
+                    } catch (e) {}
+                },
+
                 async triggerAiDbSync() {
+                    if (this.aiSyncing) return;
                     this.aiSyncing = true;
                     try {
-                        const res = await fetch('/api/agent/sync-db', { method: 'POST' });
-                        const data = await res.json();
-                        if (data.success) {
+                        const prof = encodeURIComponent(this.selectedProfile || 'all');
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const headers = window.BergagAPI
+                            ? window.BergagAPI.authHeaders()
+                            : (tok ? { 'Authorization': `Bearer ${tok}` } : {});
+                        const res = await fetch(`/api/agent/sync-db?profile_name=${prof}`, {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers,
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (res.ok && data.job_id) {
+                            const jobsStore = window.Alpine && Alpine.store('jobs');
+                            if (jobsStore) {
+                                jobsStore.trackServerJob({
+                                    jobId: data.job_id,
+                                    title: 'Diagnostic IA Base de Données',
+                                    icon: '🤖',
+                                    initialMessage: data.message || 'Analyse IA des avis en cours...',
+                                    steps: [
+                                        { id: 'init', label: 'Préparation du diagnostic IA', status: 'done', detail: '' },
+                                        { id: 'sync', label: `Diagnostic IA · ${this.selectedProfile || 'all'}`, status: 'in_progress', detail: '' },
+                                        { id: 'cache', label: 'Synchronisation des caches', status: 'pending', detail: '' },
+                                    ],
+                                    onComplete: async (job) => {
+                                        this.aiSyncing = false;
+                                        this._invalidateClientFeedCaches();
+                                        this.showToast(job.message || 'Diagnostic IA terminé !', 'success');
+                                        await this.fetchFeed();
+                                    },
+                                });
+                            } else {
+                                this.showToast(data.message || 'Diagnostic IA lancé !', 'info');
+                            }
+                        } else if (res.ok && data.success) {
+                            this._invalidateClientFeedCaches();
                             this.showToast(data.message || 'Diagnostic IA synchronisé avec succès en base de données !', 'success');
                             await this.fetchFeed();
+                            this.aiSyncing = false;
                         } else {
+                            this.aiSyncing = false;
                             this.showToast('Erreur: ' + (data.detail || 'Erreur synchronisation'), 'error');
                         }
                     } catch (e) {
-                        this.showToast('Erreur lors du diagnostic IA : ' + e, 'error');
-                    } finally {
                         this.aiSyncing = false;
+                        this.showToast('Erreur lors du diagnostic IA : ' + e, 'error');
                     }
                 },
 
@@ -1297,25 +1347,38 @@
                                 }),
                                 { id: 'epoch', label: "Publication de l'index temps réel", status: 'pending', detail: '' },
                             ];
-                            this.recalcJob = {
-                                job_id: data.job_id || '',
-                                status: data.status === 'ok' ? 'complete' : 'queued',
-                                progress: data.status === 'ok' ? 100 : 5,
-                                message: data.status === 'ok' ? 'Recalcul terminé' : 'Recalcul BDC & AO en cours...',
-                                error: '',
-                                steps: initSteps,
-                            };
-                            this.showToast('🔄 Recalcul BDC & AO lancé en arrière-plan...', 'info');
-                            if (data.job_id && data.status !== 'ok') {
-                                await this.pollRecalculateJob(data.job_id);
+                            const jobsStore = window.Alpine && Alpine.store('jobs');
+                            if (jobsStore && data.job_id && data.status !== 'ok') {
+                                jobsStore.trackServerJob({
+                                    jobId: data.job_id,
+                                    title: 'Recalcul des scores (BDC & AO)',
+                                    icon: '🔄',
+                                    initialMessage: 'Recalcul BDC & AO en cours...',
+                                    steps: initSteps,
+                                    onComplete: async (job) => {
+                                        this.recalculatingScores = false;
+                                        this._invalidateClientFeedCaches();
+                                        this.showToast(job.message || 'Recalcul terminé !', 'success');
+                                        await this.fetchFeed();
+                                    },
+                                });
                             } else {
-                                try {
-                                    Object.keys(localStorage).forEach(k => {
-                                        if (k.startsWith('bergag_feed_swr_')) localStorage.removeItem(k);
-                                    });
-                                } catch (e) {}
-                                this.recalculatingScores = false;
-                                await this.fetchFeed();
+                                this.recalcJob = {
+                                    job_id: data.job_id || '',
+                                    status: data.status === 'ok' ? 'complete' : 'queued',
+                                    progress: data.status === 'ok' ? 100 : 5,
+                                    message: data.status === 'ok' ? 'Recalcul terminé' : 'Recalcul BDC & AO en cours...',
+                                    error: '',
+                                    steps: initSteps,
+                                };
+                                this.showToast('🔄 Recalcul BDC & AO lancé en arrière-plan...', 'info');
+                                if (data.job_id && data.status !== 'ok') {
+                                    await this.pollRecalculateJob(data.job_id);
+                                } else {
+                                    this._invalidateClientFeedCaches();
+                                    this.recalculatingScores = false;
+                                    await this.fetchFeed();
+                                }
                             }
                         } else {
                             this.recalculatingScores = false;
@@ -2660,6 +2723,13 @@
                         });
                         if (res.ok) {
                             this.aoDownloadProgress = await res.json();
+                            const jobsStore = window.Alpine && Alpine.store('jobs');
+                            if (jobsStore && this.aoDownloadProgress) {
+                                jobsStore.updateLocalAction(`local_dce_${portalId}`, {
+                                    progress: Number(this.aoDownloadProgress.percent || 15),
+                                    message: this.aoDownloadProgress.current_step_label || 'Téléchargement DCE...',
+                                });
+                            }
                         }
                     } catch (e) {}
                 },
@@ -2679,6 +2749,17 @@
                         steps: [],
                         error_message: null,
                     };
+                    const jobsStore = window.Alpine && Alpine.store('jobs');
+                    if (jobsStore) {
+                        jobsStore.trackLocalAction({
+                            id: `local_dce_${pid}`,
+                            title: `Téléchargement DCE #${pid}`,
+                            icon: '📦',
+                            actionUrl: `/ao/${pid}`,
+                            message: '1. Vérification du cache local (.ZIP)',
+                            progress: 8,
+                        });
+                    }
                     this.stopAoProgressPolling();
                     this._aoProgressTimer = setInterval(() => this.fetchAoDownloadProgress(pid), 600);
 
@@ -2695,12 +2776,22 @@
                             this.attachmentFilesData = data;
                             this.activeTender.cached_zip_available = true;
                             this.activeTender.attachment_available = true;
+                            if (jobsStore) {
+                                jobsStore.updateLocalAction(`local_dce_${pid}`, {
+                                    status: 'complete',
+                                    progress: 100,
+                                    message: `DCE prêt (${data.file_count || 0} document(s))`,
+                                });
+                            }
                             this.showToast(`✅ DCE téléchargé (${data.file_count || 0} document(s) prêt(s))`, 'success');
                         } else if (data.download_status === 'missing_profile') {
+                            if (jobsStore) jobsStore.updateLocalAction(`local_dce_${pid}`, { status: 'failed', progress: 100, message: 'Profil entreprise incomplet' });
                             this.showToast(data.message || 'Complétez votre Profil Entreprise dans Administration.', 'warning');
                         } else if (data.download_status === 'blocked' || data.download_status === 'captcha') {
+                            if (jobsStore) jobsStore.updateLocalAction(`local_dce_${pid}`, { status: 'failed', progress: 100, message: 'Vérification manuelle requise' });
                             this.showToast(data.message || 'Vérification requise — cliquez sur Compléter manuellement.', 'warning');
                         } else {
+                            if (jobsStore) jobsStore.updateLocalAction(`local_dce_${pid}`, { status: 'failed', progress: 100, message: data.message || 'Téléchargement impossible' });
                             this.showToast(data.message || 'Téléchargement DCE impossible.', 'error');
                         }
                     } catch (e) {
@@ -5140,113 +5231,114 @@
                     if (this.currentUser?.role === 'admin') this.fetchAoStatus();
 
                     this.auditingActive = true;
-
-                    if (force) {
-
-                        this.showToast('Vérification en direct des avis actifs sur le portail TGR...', 'info');
-
+                    const jobsStore = force && window.Alpine ? Alpine.store('jobs') : null;
+                    const auditJobId = 'local_active_audit';
+                    if (jobsStore) {
+                        jobsStore.trackLocalAction({
+                            id: auditJobId,
+                            title: 'Vérification Portail TGR',
+                            icon: '🛡️',
+                            message: 'Comparaison des avis actifs avec la base...',
+                            progress: 35,
+                            steps: [
+                                { id: 'tgr', label: 'Interrogation portail marchespublics.gov.ma', status: 'in_progress', detail: '' },
+                                { id: 'diff', label: 'Comparaison base locale', status: 'pending', detail: '' },
+                            ],
+                        });
                     }
 
                     try {
-
                         const url = `/api/admin/ingestion/audit-active${force ? '?force=true&deep=true' : ''}`;
-
                         const res = await fetch(url);
-
                         if (res.ok) {
-
                             this.activeAudit = await res.json();
-
                             if (force) {
-
-                                if (this.activeAudit?.is_fully_covered) {
-
-                                    this.showToast(`🛡️ Marché Actif 100% : Les ${this.activeAudit?.portal_total_active || 0} avis ouverts au dépôt sont en base !`, 'success');
-
-                                } else {
-
-                                    this.showToast(`⚠️ Écart Marché : ${this.activeAudit?.missing_count || 0} avis actifs manquent en base`, 'warning');
-
+                                const msg = this.activeAudit?.is_fully_covered
+                                    ? `Marché Actif 100% : ${this.activeAudit?.portal_total_active || 0} avis en base`
+                                    : `Écart détecté : ${this.activeAudit?.missing_count || 0} avis manquants`;
+                                if (jobsStore) {
+                                    jobsStore.updateLocalAction(auditJobId, {
+                                        status: 'complete',
+                                        progress: 100,
+                                        message: msg,
+                                        steps: [
+                                            { id: 'tgr', label: 'Interrogation portail marchespublics.gov.ma', status: 'done', detail: `${this.activeAudit?.portal_total_active || 0} avis` },
+                                            { id: 'diff', label: 'Comparaison base locale', status: 'done', detail: `${this.activeAudit?.missing_count || 0} écart(s)` },
+                                        ],
+                                    });
                                 }
-
+                                this.showToast(msg, this.activeAudit?.is_fully_covered ? 'success' : 'warning');
                             }
-
                         } else {
-
+                            if (jobsStore) jobsStore.updateLocalAction(auditJobId, { status: 'failed', progress: 100, message: 'Erreur vérification TGR' });
                             if (force) this.showToast("Erreur lors de la vérification des avis actifs", 'error');
-
                         }
-
                     } catch (e) {
-
                         console.error('Active audit error:', e);
-
+                        if (jobsStore) jobsStore.updateLocalAction(auditJobId, { status: 'failed', progress: 100, message: 'Erreur réseau TGR' });
                         if (force) this.showToast('Erreur de connexion : ' + e, 'error');
-
                     } finally {
-
                         this.auditingActive = false;
-
                     }
-
                 },
 
-
-
                 async reconcileActiveTenders() {
-
                     if (this.reconcilingActive) return;
-
                     this.reconcilingActive = true;
-
                     const missingCount = this.activeAudit?.missing_count || this.activeAudit?.total_unimported_count || 1;
-
-                    this.showToast(`Importation et indexation de ${missingCount} avis actif(s)...`, 'info');
+                    const jobsStore = window.Alpine ? Alpine.store('jobs') : null;
+                    const recJobId = 'local_reconcile_active';
+                    if (jobsStore) {
+                        jobsStore.trackLocalAction({
+                            id: recJobId,
+                            title: 'Réconciliation Avis Actifs',
+                            icon: '📥',
+                            message: `Importation de ${missingCount} avis actif(s)...`,
+                            progress: 30,
+                            steps: [
+                                { id: 'fetch', label: `Scraping ${missingCount} avis manquants`, status: 'in_progress', detail: '' },
+                                { id: 'index', label: 'Indexation & recalcul des scores', status: 'pending', detail: '' },
+                            ],
+                        });
+                    } else {
+                        this.showToast(`Importation et indexation de ${missingCount} avis actif(s)...`, 'info');
+                    }
 
                     try {
-
                         const res = await fetch('/api/admin/ingestion/audit-active/reconcile', {
-
                             method: 'POST',
-
                             headers: {'Content-Type': 'application/json'},
-
                             body: JSON.stringify({
-
                                 portal_ids: this.activeAudit?.missing_portal_ids || [],
-
                                 sync_all: true
-
                             })
-
                         });
-
                         const data = await res.json();
-
                         if (res.ok) {
-
+                            if (jobsStore) {
+                                jobsStore.updateLocalAction(recJobId, {
+                                    status: 'complete',
+                                    progress: 100,
+                                    message: data.message || 'Avis actifs importés avec succès !',
+                                    steps: [
+                                        { id: 'fetch', label: `Scraping ${missingCount} avis manquants`, status: 'done', detail: 'OK' },
+                                        { id: 'index', label: 'Indexation & recalcul des scores', status: 'done', detail: 'OK' },
+                                    ],
+                                });
+                            }
+                            this._invalidateClientFeedCaches();
                             this.showToast(data.message || 'Avis actifs importés avec succès !', 'success');
-
                             if (data.active_audit) {
-
                                 this.activeAudit = data.active_audit;
-
                             } else {
-
-                                await this.runActiveAudit(true);
-
+                                await this.runActiveAudit(false);
                             }
-
                             if (this.currentUser.role === 'admin') {
-
                                 await this.fetchIngestionDashboard();
-
                             }
-
                             this.fetchFeed();
-
                         } else {
-
+                            if (jobsStore) jobsStore.updateLocalAction(recJobId, { status: 'failed', progress: 100, message: data.detail || 'Erreur réconciliation' });
                             this.showToast(data.detail || 'Erreur lors de la réconciliation active', 'error');
 
                         }

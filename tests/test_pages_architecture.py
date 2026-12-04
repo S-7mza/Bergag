@@ -621,8 +621,8 @@ def test_recalculate_scores_live_progress_ui_and_task_steps(monkeypatch):
 
     home = client.get("/")
     assert home.status_code == 200
-    assert "recalcJob" in home.text
-    assert "feed.js?v=20261204c" in home.text
+    assert "$store.jobs" in home.text
+    assert "feed.js?v=20261204d" in home.text
 
     feed_js = client.get("/static/js/pages/feed.js").text
     assert "pollRecalculateJob" in feed_js

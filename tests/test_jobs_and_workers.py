@@ -53,3 +53,28 @@ async def test_task_sync_all_profiles_covers_bascule_mondial_and_others():
     assert res["profiles_synced"] >= 2
     assert "bascule_mondial" in called_profiles
     assert "software_data" in called_profiles
+
+
+@pytest.mark.asyncio
+async def test_active_jobs_discovery_endpoint():
+    from src.core.redis_bus import update_job_state
+
+    client = TestClient(app)
+    token = create_session_token("admin@bergag.ma", "admin")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    await update_job_state(
+        "test-active-job-001",
+        status="in_progress",
+        progress=42,
+        message="Diagnostic IA (software_data) : 42/100 avis...",
+        result={"task_name": "task_sync_ai_db"},
+    )
+    res = client.get("/api/jobs/active", headers=headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["count"] >= 1
+    found = [j for j in data["jobs"] if j.get("job_id") == "test-active-job-001"]
+    assert len(found) == 1
+    assert found[0]["title"] == "Diagnostic IA Base de Données"
+    assert found[0]["progress"] == 42

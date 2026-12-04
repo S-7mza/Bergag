@@ -41,6 +41,7 @@ function radarPage() {
         buyerExpandedLine: 0,
 
         async init() {
+            window.__bergagPullRefreshHandler = () => this.fetchMarketRadar();
             const ok = await Alpine.store('app').initAuth({ requireAuth: true });
             if (!ok) return;
 

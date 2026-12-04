@@ -1,15 +1,125 @@
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from src.api.auth import User, get_current_user
-from src.core.redis_bus import get_job_status
+from src.core.redis_bus import get_job_status, list_active_jobs
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/jobs", tags=["Background Jobs"])
+
+_TASK_META: Dict[str, Dict[str, str]] = {
+    "task_sync_ai_db": {"title": "Diagnostic IA Base de Données", "icon": "🤖", "action_url": "/"},
+    "task_recalculate_scores": {"title": "Recalcul des scores (BDC & AO)", "icon": "🔄", "action_url": "/"},
+    "task_run_bdc_active_sync": {"title": "Ingestion BDC Actifs", "icon": "📥", "action_url": "/admin/ingestion"},
+    "task_run_bdc_historical": {"title": "Ingestion Historique BDC", "icon": "📜", "action_url": "/admin/ingestion"},
+    "task_run_ingestion_batch": {"title": "Batch d'Ingestion BDC", "icon": "⚙️", "action_url": "/admin/ingestion"},
+    "task_run_ao_sync": {"title": "Synchronisation Appels d'Offres", "icon": "🏛️", "action_url": "/admin/ingestion"},
+    "task_backfill_ao_awards": {"title": "Rattrapage Attributions AO", "icon": "🏆", "action_url": "/admin/ingestion"},
+    "task_drain_retry_queue": {"title": "Rattrapage File d'Attente", "icon": "🔁", "action_url": "/admin/ingestion"},
+    "task_attachment_fetch_and_extract": {"title": "Extraction Pièces Jointes", "icon": "📦", "action_url": "/"},
+}
+
+
+def _infer_task_meta(job: Dict[str, Any]) -> Dict[str, str]:
+    res = job.get("result") if isinstance(job.get("result"), dict) else {}
+    tname = str(job.get("task_name") or res.get("task_name") or "")
+    if tname in _TASK_META:
+        return _TASK_META[tname]
+    msg = str(job.get("message") or "").lower()
+    if "diagnostic ia" in msg:
+        return _TASK_META["task_sync_ai_db"]
+    if "recalcul" in msg or "calcul bdc" in msg or "calcul ao" in msg:
+        return _TASK_META["task_recalculate_scores"]
+    if "ao" in msg and "attribution" in msg:
+        return _TASK_META["task_backfill_ao_awards"]
+    if "appel" in msg or "ao" in msg:
+        return _TASK_META["task_run_ao_sync"]
+    if "historique" in msg or "batch" in msg or "ingestion" in msg:
+        return _TASK_META["task_run_ingestion_batch"]
+    return {"title": "Tâche en arrière-plan", "icon": "⚡", "action_url": "/"}
+
+
+@router.get("/active")
+async def read_active_jobs(
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Global active-job discovery endpoint for the unified Centre d'Actions.
+    Returns all queued/in-progress ARQ/async jobs plus any live ingestion/sync state.
+    """
+    active_jobs = await list_active_jobs()
+    items: List[Dict[str, Any]] = []
+    seen_ids = set()
+
+    for j in active_jobs:
+        jid = str(j.get("job_id") or "")
+        if not jid or jid in seen_ids:
+            continue
+        seen_ids.add(jid)
+        meta = _infer_task_meta(j)
+        res = j.get("result") if isinstance(j.get("result"), dict) else {}
+        items.append({
+            "id": f"srv_{jid}",
+            "kind": "server",
+            "job_id": jid,
+            "title": meta["title"],
+            "icon": meta["icon"],
+            "action_url": meta["action_url"],
+            "status": j.get("status", "in_progress"),
+            "progress": int(j.get("progress") or 0),
+            "message": str(j.get("message") or "Traitement en cours..."),
+            "steps": res.get("steps") or [],
+        })
+
+    # Include live singleton ingestion/sync processes if running without an active Redis job entry
+    try:
+        from src.ingestion.bdc.batches import batch_manager
+        ab = getattr(batch_manager, "active_batch", None)
+        if ab is not None and getattr(ab, "status", "") == "in_progress":
+            d = ab.to_dict()
+            done = int(d.get("processed_items") or d.get("inserted_count") or 0)
+            tot = int(d.get("total_items") or d.get("expected_count") or 0)
+            pct = min(99, int((done / tot) * 100)) if tot > 0 else 25
+            if not any("ingestion" in (it.get("action_url") or "") for it in items):
+                items.append({
+                    "id": f"live_batch_{d.get('batch_id', 'bdc')}",
+                    "kind": "server_live",
+                    "job_id": "",
+                    "title": "Ingestion BDC en cours",
+                    "icon": "📥",
+                    "action_url": "/admin/ingestion",
+                    "status": "in_progress",
+                    "progress": pct,
+                    "message": f"Lot #{d.get('batch_id', '')} : {done}/{tot or '?'} avis",
+                    "steps": [],
+                })
+    except Exception:
+        pass
+
+    try:
+        from src.api.routes.awards_ingestion import get_awards_sync_state
+        aw = await get_awards_sync_state()
+        if isinstance(aw, dict) and aw.get("is_running"):
+            items.append({
+                "id": "live_awards_sync",
+                "kind": "server_live",
+                "job_id": "",
+                "title": "Synchronisation Attributions",
+                "icon": "🏆",
+                "action_url": "/admin/ingestion",
+                "status": "in_progress",
+                "progress": int(aw.get("progress") or 40),
+                "message": str(aw.get("message") or "Synchronisation des attributions en cours..."),
+                "steps": [],
+            })
+    except Exception:
+        pass
+
+    return {"jobs": items, "count": len(items)}
 
 
 @router.get("/{job_id}")

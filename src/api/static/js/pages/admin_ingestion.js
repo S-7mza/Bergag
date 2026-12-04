@@ -135,6 +135,22 @@ function adminIngestionPage() {
             }
         },
 
+        _registerInJobsCenter(data, { title, icon = '⚙️', message = 'Tâche lancée...' }) {
+            const js = window.Alpine && Alpine.store('jobs');
+            if (!js) return;
+            if (data && data.job_id) {
+                js.trackServerJob({
+                    jobId: data.job_id,
+                    title,
+                    icon,
+                    actionUrl: '/admin/ingestion',
+                    initialMessage: data.message || message,
+                });
+            } else {
+                setTimeout(() => js.syncActiveFromServer(), 350);
+            }
+        },
+
         async triggerIncrementalBatch() {
             try {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/batches/trigger', {
@@ -142,6 +158,7 @@ function adminIngestionPage() {
                 });
                 const data = await res.json();
                 if (res.ok) {
+                    this._registerInJobsCenter(data, { title: 'Ingestion BDC Actifs', icon: '📥', message: 'Lot BDC en cours...' });
                     Alpine.store('app').showToast(data.message || 'Lot d’ingestion BDC mis en file.', 'success');
                     await this.fetchIngestionDashboard();
                 } else {
@@ -167,6 +184,7 @@ function adminIngestionPage() {
                 });
                 const data = await res.json();
                 if (res.ok) {
+                    this._registerInJobsCenter(data, { title: 'Ingestion Historique BDC', icon: '📜', message: 'Rattrapage historique...' });
                     Alpine.store('app').showToast(data.message || 'Rattrapage historique lancé.', 'success');
                     this.showHistoricalBox = false;
                     await this.fetchIngestionDashboard();
@@ -215,6 +233,7 @@ function adminIngestionPage() {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/audit-active/sync-all', {});
                 const data = await res.json();
                 if (res.ok) {
+                    this._registerInJobsCenter(data, { title: 'Synchronisation 100% BDC', icon: '📥', message: 'Sync complète BDC...' });
                     Alpine.store('app').showToast(data.message || 'Synchronisation 100% BDC lancée.', 'success');
                     await this.fetchIngestionDashboard();
                 } else {
@@ -233,6 +252,7 @@ function adminIngestionPage() {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/retry-queue/drain?source_type=bdc&limit=40');
                 const data = await res.json();
                 if (res.ok) {
+                    this._registerInJobsCenter(data, { title: 'Rattrapage File Zero-Perte', icon: '🔁', message: 'Drainage de la file...' });
                     Alpine.store('app').showToast(data.message || 'Rattrapage File Zero-Perte lancé.', 'success');
                     await this.fetchIngestionDashboard();
                 } else {
@@ -282,6 +302,7 @@ function adminIngestionPage() {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/awards/sync', { pages });
                 const data = await res.json();
                 if (res.ok) {
+                    this._registerInJobsCenter(data, { title: 'Synchronisation Attributions', icon: '🏆', message: 'Collecte des attributions...' });
                     Alpine.store('app').showToast(data.message || 'Sync attributions lancée.', 'success');
                     await this.fetchAwardsData();
                 } else {
@@ -343,6 +364,11 @@ function adminIngestionPage() {
                 );
                 const data = await res.json();
                 if (res.ok) {
+                    this._registerInJobsCenter(data, {
+                        title: includeActive ? 'Synchronisation Appels d\'Offres' : 'Collecte Awards AO 2026',
+                        icon: '🏛️',
+                        message: data.message || 'Sync AO en cours...',
+                    });
                     Alpine.store('app').showToast(data.message || 'Sync AO lancée.', 'success');
                     if (!this.aoStatus) this.aoStatus = {};
                     this.aoStatus.is_running = true;
@@ -379,6 +405,7 @@ function adminIngestionPage() {
                 const res = await window.BergagAPI.post(`/api/admin/ao/backfill-awards?${qs.toString()}`);
                 const data = await res.json();
                 if (res.ok) {
+                    this._registerInJobsCenter(data, { title: 'Enrichissement JAL AO', icon: '📰', message: 'OCR JAL des attributions AO...' });
                     Alpine.store('app').showToast(data.message || 'Enrichissement JAL lancé.', 'success');
                     await this.fetchAoStatus();
                 } else {

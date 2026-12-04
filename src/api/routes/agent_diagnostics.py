@@ -96,37 +96,46 @@ async def get_diagnostics_report(
         "report": report
     }
 
-@router.post("/sync-db")
+@router.post("/sync-db", status_code=202)
 async def sync_avis_diagnoses_to_database(
+    profile_name: Optional[str] = Query(None, description="Profile ID to diagnose, or 'all'/empty for all active profiles"),
     limit: int = Query(2500, ge=1, le=5000, description="Max tenders to diagnose and sync"),
     force_refresh: bool = Query(False, description="Whether to re-evaluate cached entries"),
-    session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin"]))
 ):
     """
-    Direct Database Sync:
-    Loops on all avis notices, deeply reads each tender's line-item specifications,
-    computes the AI Matching Rate locally without external APIs, and directly updates
-    the 'profile_matches' and 'company_profiles' tables in PostgreSQL.
+    Offloads Diagnostic IA Base de Données to the ARQ fast queue (with local async fallback)
+    and returns HTTP 202 + trackable job_id for live progress bar updates.
     """
-    try:
-        result = await ai_matching_agent.sync_avis_diagnoses_to_db(
-            session=session,
-            profile_name="software_data",
+    from src.core.redis_bus import QUEUE_FAST, enqueue_job
+
+    async def _local_fallback(job_id: str):
+        from src.workers.tasks import task_sync_ai_db
+        return await task_sync_ai_db(
+            {"job_id": job_id},
+            profile_name=profile_name,
             limit=limit,
-            force_refresh=force_refresh
+            force_refresh=force_refresh,
         )
-        return {
-            "success": True,
-            "message": (
-                f"Synchronisation terminée : {result['total_scanned']} avis diagnostiqués, "
-                f"{result['matches_created']} créés, {result['matches_updated']} mis à jour en base de données."
-            ),
-            "data": result
-        }
-    except Exception as e:
-        logger.error(f"Error syncing diagnoses to database: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Database sync error: {str(e)}")
+
+    job_meta = await enqueue_job(
+        "task_sync_ai_db",
+        profile_name=profile_name,
+        limit=limit,
+        force_refresh=force_refresh,
+        queue_name=QUEUE_FAST,
+        local_coro_factory=_local_fallback,
+    )
+
+    return {
+        "success": True,
+        "status": "queued",
+        "job_id": job_meta["job_id"],
+        "queue": job_meta.get("queue_name", QUEUE_FAST),
+        "backend": job_meta.get("backend", "arq"),
+        "profile_name": profile_name or "all",
+        "message": "Diagnostic IA Base de Données lancé en arrière-plan...",
+    }
 
 
 class AntigravityStudyInput(BaseModel):

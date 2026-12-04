@@ -8,6 +8,7 @@ function pipelinePage() {
         loadingPipeline: false,
 
         async init() {
+            window.__bergagPullRefreshHandler = () => this.fetchPipeline();
             const ok = await Alpine.store('app').initAuth({ requireAuth: true });
             if (ok) {
                 const params = new URLSearchParams(window.location.search);
