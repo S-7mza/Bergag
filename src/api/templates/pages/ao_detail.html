@@ -3,7 +3,7 @@
 {% block title %}Appel d'Offres #{{ portal_id }} &bull; Dossier Officiel &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261204b"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261204c"></script>
 <script src="/static/js/pages/ao_detail.js?v=20261203f"></script>
 {% endblock %}
 
@@ -53,13 +53,33 @@
                         </button>
                     </div>
                     <div class="flex items-center gap-1.5">
-                        <button type="button" onclick="window.print()"
-                                class="px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-300 inline-flex items-center gap-1 whitespace-nowrap shrink-0" title="Imprimer / Sauvegarder en PDF">
-                            <span>🖨️</span> <span class="hidden md:inline">PDF</span>
-                        </button>
-                        <button type="button" @click="copyDirectLink()"
-                                class="px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-300 inline-flex items-center gap-1 whitespace-nowrap shrink-0" title="Copier le lien">
-                            <span>🔗</span>
+                        <div class="relative">
+                            <button type="button" @click="pdfMenuOpen = !pdfMenuOpen"
+                                    class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0" title="Exporter en PDF">
+                                <span>📄</span> <span class="hidden md:inline">PDF</span> <span class="text-[10px] text-slate-400">▾</span>
+                            </button>
+                            <div x-show="pdfMenuOpen" x-cloak @click.away="pdfMenuOpen = false"
+                                 class="absolute right-0 mt-1.5 w-64 rounded-xl bg-[#11141b] border border-white/10 shadow-2xl p-1.5 space-y-1 z-40 text-left">
+                                <button type="button" @click="exportPdf('full')"
+                                        class="w-full text-left px-3 py-2 rounded-lg hover:bg-emerald-500/15 text-xs text-slate-100 space-y-0.5">
+                                    <div class="font-bold">📋 Dossier Complet</div>
+                                    <div class="text-[10px] text-slate-400">Tous les lots + toutes les annexes ouvertes</div>
+                                </button>
+                                <button type="button" @click="exportPdf('exec')"
+                                        class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-xs text-slate-100 space-y-0.5">
+                                    <div class="font-bold">⚡ Fiche Exécutive (1–2 p.)</div>
+                                    <div class="text-[10px] text-slate-400">Synthèse Go/No-Go, caution &amp; concurrence</div>
+                                </button>
+                                <button type="button" @click="exportPdf('rfq')"
+                                        class="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-500/15 text-xs text-slate-100 space-y-0.5">
+                                    <div class="font-bold">🏭 Demande Prix Fournisseur</div>
+                                    <div class="text-[10px] text-slate-400">Lots &amp; clauses techniques sans marge interne</div>
+                                </button>
+                            </div>
+                        </div>
+                        <button type="button" @click="openShareModal()"
+                                class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-indigo-500/40 text-xs text-indigo-300 font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0" title="Partager en lecture seule">
+                            <span>🔗</span> <span class="hidden sm:inline">Partager</span>
                         </button>
                         <a href="/pipeline"
                            class="hidden sm:inline-flex px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-cyan-400 font-semibold whitespace-nowrap shrink-0">
@@ -71,6 +91,14 @@
 
             <!-- OFFICIAL AO DOCUMENT PAPER SHEET -->
             <article class="doc-sheet rounded-2xl overflow-hidden flex flex-col">
+
+                <!-- Print-Only Executive Letterhead -->
+                <div class="print-only px-2 pb-3 mb-3 border-b-2 border-slate-800">
+                    <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-600">
+                        <span class="font-bold">BERGAG INTELLIGENCE · FICHE APPEL D'OFFRES (AO)</span>
+                        <span x-text="(printMode === 'rfq' ? 'DEMANDE DE PRIX FOURNISSEUR' : (printMode === 'exec' ? 'FICHE EXÉCUTIVE' : 'DOSSIER COMPLET')) + ' · ' + (printTimestamp || '')"></span>
+                    </div>
+                </div>
 
                 <!-- 1. FIRST-GLANCE EXECUTIVE BRIEF / CARTOUCHE APPEL D'OFFRES -->
                 <div class="doc-letterhead px-4 sm:px-8 py-4 sm:py-6 space-y-3.5">
@@ -206,10 +234,10 @@
                         </div>
                     </section>
 
-                    {% include "partials/offer_analysis_bar.html" %}
+                    <div class="print-hide-rfq">{% include "partials/offer_analysis_bar.html" %}</div>
 
                     <!-- NOTE DE DÉCISION & EXIGENCES RC -->
-                    <div class="rounded-xl border p-4 space-y-2"
+                    <div class="print-hide-rfq print-avoid-break rounded-xl border p-4 space-y-2"
                          :class="tender.decision_verdict === 'GO' ? 'bg-emerald-950/20 border-emerald-500/35' : (tender.decision_verdict === 'CONSIDER' ? 'bg-amber-950/20 border-amber-500/35' : 'bg-slate-950 border-slate-800')">
                         <div class="doc-section-title text-slate-300">
                             <span>Note de Décision &amp; Clauses Éliminatoires</span>
@@ -307,7 +335,7 @@
                     </section>
 
                     <!-- SECTION III: ANNEXES DÉCISIONNELLES -->
-                    <section class="space-y-2.5 pt-2 border-t border-slate-800/70">
+                    <section class="print-hide-rfq space-y-2.5 pt-2 border-t border-slate-800/70">
                         <div class="doc-section-title text-slate-400 mb-1">
                             <span class="text-cyan-400">§ III.</span>
                             <span>Annexes d'Aide à la Décision &amp; Règlement de Consultation</span>
@@ -581,6 +609,7 @@
         </div>
     </div>
 
+    {% include "partials/share_modal.html" %}
     {% include "partials/radar_dossier_modals.html" %}
 </div>
 {% endblock %}

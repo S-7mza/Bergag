@@ -175,6 +175,13 @@
         isIos: detectIos(),
         installGuideOpen: false,
         clearingCache: false,
+        updateProgress: {
+            active: false,
+            pct: 0,
+            step: 0,
+            total: 4,
+            label: '',
+        },
         notifSupported: typeof window !== 'undefined' && 'Notification' in window,
         notifPermission: (typeof Notification !== 'undefined' && Notification.permission) ? Notification.permission : 'default',
         notifEnabled: false,
@@ -247,26 +254,56 @@
         async forceRefreshApp() {
             if (this.clearingCache) return;
             this.clearingCache = true;
-            showToastMessage('🔄 Mise à jour de l’application et purge du cache...', 'info');
+
+            const setStep = (step, pct, label) => {
+                this.updateProgress = { active: true, pct, step, total: 4, label };
+                try {
+                    let el = document.getElementById('bergag-pwa-update-progress');
+                    if (!el) {
+                        el = document.createElement('div');
+                        el.id = 'bergag-pwa-update-progress';
+                        el.style.cssText = 'position:fixed;bottom:74px;left:12px;right:12px;max-width:420px;margin:0 auto;z-index:99999;background:rgba(13,17,26,0.96);backdrop-filter:blur(12px);border:1px solid rgba(16,185,129,0.45);border-radius:14px;padding:12px 14px;color:#e2e8f0;font:500 12px/1.4 Inter,sans-serif;box-shadow:0 20px 40px rgba(0,0,0,0.55);';
+                        el.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;"><span id="bup-title" style="font-weight:700;color:#fff;font-size:12px;"></span><span id="bup-pct" style="font-family:monospace;font-weight:700;color:#34d399;font-size:12px;"></span></div><div style="width:100%;height:6px;background:#0f172a;border-radius:999px;overflow:hidden;"><div id="bup-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#10b981,#22d3ee);transition:width .2s ease;border-radius:999px;"></div></div><div id="bup-sub" style="margin-top:6px;font-size:11px;color:#94a3b8;"></div>';
+                        document.body.appendChild(el);
+                    }
+                    document.getElementById('bup-title').textContent = `📲 Mise à jour (${step}/4)`;
+                    document.getElementById('bup-pct').textContent = `${pct}%`;
+                    document.getElementById('bup-bar').style.width = `${pct}%`;
+                    document.getElementById('bup-sub').textContent = label;
+                } catch (e) {}
+            };
+
             try {
+                setStep(1, 20, 'Purge des caches Service Worker...');
                 if ('caches' in window) {
                     const keys = await caches.keys();
                     await Promise.all(keys.map((k) => caches.delete(k)));
                 }
+
+                setStep(2, 50, 'Vérification de la dernière version du Service Worker...');
                 if ('serviceWorker' in navigator) {
                     const regs = await navigator.serviceWorker.getRegistrations();
                     for (const reg of regs) {
                         try {
                             if (reg.active) reg.active.postMessage({ type: 'BERGAG_CLEAR_CACHE' });
-                            await reg.update();
+                            await Promise.race([
+                                reg.update(),
+                                new Promise((resolve) => setTimeout(resolve, 1500)),
+                            ]);
                         } catch (e) {}
                     }
                 }
+
+                setStep(3, 80, 'Purge des données locales obsolètes...');
                 try {
                     Object.keys(localStorage).forEach((k) => {
                         if (k.startsWith('bergag_feed_swr_')) localStorage.removeItem(k);
                     });
+                    sessionStorage.setItem('bergag_post_update_sync', String(Date.now()));
                 } catch (e) {}
+
+                setStep(4, 100, 'Rechargement progressif des opportunités...');
+                await new Promise((r) => setTimeout(r, 150));
             } catch (err) {
                 console.warn('[Bergag PWA] Force refresh error:', err);
             }

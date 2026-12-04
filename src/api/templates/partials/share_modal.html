@@ -1,0 +1,140 @@
+<!-- Secure Read-Only Share Modal -->
+<div x-show="shareModalOpen" x-cloak class="no-print fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div @click.outside="shareModalOpen = false"
+         class="bg-[#0d111a] border border-slate-700/80 rounded-t-3xl sm:rounded-2xl max-w-lg w-full max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl">
+        <!-- Header -->
+        <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between bg-slate-950/90">
+            <div class="min-w-0">
+                <div class="text-xs font-bold text-white flex items-center gap-2">
+                    <span>🔗</span>
+                    <span>Partager en Lecture Seule</span>
+                </div>
+                <div class="text-[11px] text-slate-400 truncate" x-text="'#' + (tender?.portal_id || '') + ' · ' + (tender?.title || '')"></div>
+            </div>
+            <button type="button" @click="shareModalOpen = false" class="text-slate-400 hover:text-white text-xl leading-none px-1">&times;</button>
+        </div>
+
+        <div class="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs">
+            <!-- Quick Presets -->
+            <div class="space-y-1.5">
+                <div class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Modèles rapides</div>
+                <div class="grid grid-cols-3 gap-2">
+                    <button type="button" @click="applySharePreset('partner')"
+                            class="p-2 rounded-xl border text-left transition-colors"
+                            :class="sharePreset === 'partner' ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200' : 'bg-slate-900/80 border-slate-800 text-slate-300'">
+                        <div class="font-bold text-[11px]">🤝 Partenaire</div>
+                        <div class="text-[10px] opacity-75">Analyse + Docs</div>
+                    </button>
+                    <button type="button" @click="applySharePreset('supplier')"
+                            class="p-2 rounded-xl border text-left transition-colors"
+                            :class="sharePreset === 'supplier' ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-200' : 'bg-slate-900/80 border-slate-800 text-slate-300'">
+                        <div class="font-bold text-[11px]">📦 Fournisseur</div>
+                        <div class="text-[10px] opacity-75">Docs + .ZIP</div>
+                    </button>
+                    <button type="button" @click="applySharePreset('executive')"
+                            class="p-2 rounded-xl border text-left transition-colors"
+                            :class="sharePreset === 'executive' ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200' : 'bg-slate-900/80 border-slate-800 text-slate-300'">
+                        <div class="font-bold text-[11px]">✨ Décision IA</div>
+                        <div class="text-[10px] opacity-75">Analyse + Prompt</div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Granular Scope Toggles -->
+            <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3 space-y-2.5">
+                <div class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Contenu inclus (marges internes toujours masquées)</div>
+                <label class="flex items-center justify-between gap-2 cursor-pointer">
+                    <span class="text-slate-200">✨ Analyse IA, Verdict &amp; Prompt complet</span>
+                    <input type="checkbox" x-model="shareForm.include_analysis" class="accent-emerald-500 w-4 h-4 rounded">
+                </label>
+                <label class="flex items-center justify-between gap-2 cursor-pointer">
+                    <span class="text-slate-200">📄 Contenu extrait des documents (CPS / DCE OCR)</span>
+                    <input type="checkbox" x-model="shareForm.include_documents" class="accent-emerald-500 w-4 h-4 rounded">
+                </label>
+                <label class="flex items-center justify-between gap-2 cursor-pointer">
+                    <span class="text-slate-200">📦 Autoriser le téléchargement de l'archive .ZIP</span>
+                    <input type="checkbox" x-model="shareForm.include_zip_download" class="accent-emerald-500 w-4 h-4 rounded">
+                </label>
+            </div>
+
+            <!-- Security & Expiration -->
+            <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                    <label class="block text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1">Expiration</label>
+                    <select x-model.number="shareForm.expires_hours" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-emerald-500">
+                        <option value="24">24 heures</option>
+                        <option value="168">7 jours (Recommandé)</option>
+                        <option value="720">30 jours</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1">Code PIN (optionnel)</label>
+                    <input type="text" x-model="shareForm.pin" maxlength="12" placeholder="ex: 4580"
+                           class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-mono outline-none focus:border-emerald-500">
+                </div>
+            </div>
+            <div>
+                <label class="block text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1">Libellé interne (pour votre suivi)</label>
+                <input type="text" x-model="shareForm.label" maxlength="120" placeholder="ex: Partenaire Réseau / Fournisseur Dell"
+                       class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-emerald-500">
+            </div>
+
+            <button type="button" @click="createShareLink()" :disabled="shareCreating"
+                    class="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 font-extrabold text-xs shadow-md disabled:opacity-60">
+                <span x-text="shareCreating ? 'Création du lien sécurisé...' : '🔒 Générer le lien en lecture seule'"></span>
+            </button>
+
+            <!-- Newly Generated Link Result -->
+            <div x-show="lastCreatedShare" x-cloak class="p-3.5 rounded-xl bg-emerald-950/25 border border-emerald-500/40 space-y-2.5">
+                <div class="text-[11px] font-bold text-emerald-300">✅ Lien sécurisé prêt à partager</div>
+                <div class="flex items-center gap-2">
+                    <input type="text" readonly :value="lastCreatedShare?.share_url || ''"
+                           class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-slate-200">
+                    <button type="button" @click="copyShareUrl(lastCreatedShare?.share_url)"
+                            class="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-[11px] shrink-0">Copier</button>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                    <a :href="'https://wa.me/?text=' + encodeURIComponent((tender?.title || 'Dossier Marché Public') + ' — Consultez en lecture seule : ' + (lastCreatedShare?.share_url || ''))"
+                       target="_blank" rel="noopener"
+                       class="px-2.5 py-1 rounded-lg bg-emerald-600/25 border border-emerald-500/40 text-emerald-200 text-[11px] font-semibold">
+                        💬 WhatsApp
+                    </a>
+                    <a :href="'mailto:?subject=' + encodeURIComponent('Dossier Marché Public #' + (tender?.portal_id || '')) + '&body=' + encodeURIComponent((tender?.title || '') + '\n\nLien lecture seule :\n' + (lastCreatedShare?.share_url || ''))"
+                       class="px-2.5 py-1 rounded-lg bg-indigo-600/25 border border-indigo-500/40 text-indigo-200 text-[11px] font-semibold">
+                        ✉️ Email
+                    </a>
+                    <a :href="lastCreatedShare?.share_url" target="_blank" rel="noopener"
+                       class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-semibold">
+                        👁️ Aperçu ↗
+                    </a>
+                </div>
+            </div>
+
+            <!-- Active & Recent Share Links -->
+            <div x-show="(tenderShares || []).length > 0" class="space-y-2 pt-2 border-t border-slate-800">
+                <div class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Liens générés pour ce dossier</div>
+                <div class="space-y-1.5 max-h-44 overflow-y-auto">
+                    <template x-for="sh in tenderShares" :key="sh.token">
+                        <div class="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="font-semibold text-slate-100 truncate" x-text="sh.label || ('Lien #' + sh.token.slice(0, 6))"></div>
+                                <div class="text-[10px] font-mono text-slate-400 flex flex-wrap items-center gap-1.5">
+                                    <span :class="sh.is_active ? 'text-emerald-400' : 'text-rose-400'" x-text="sh.is_active ? '● Actif' : ('○ ' + sh.status)"></span>
+                                    <span>&bull;</span>
+                                    <span x-text="sh.view_count + ' vue(s)'"></span>
+                                    <span x-show="sh.has_pin">&bull; 🔒 PIN</span>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <button x-show="sh.is_active" type="button" @click="copyShareUrl(sh.share_url)"
+                                        class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-slate-200">Copier</button>
+                                <button x-show="sh.is_active" type="button" @click="revokeShareLink(sh.token)"
+                                        class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[10px] font-semibold text-rose-300">Révoquer</button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

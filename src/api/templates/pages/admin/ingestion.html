@@ -3,7 +3,7 @@
 {% block title %}Ingestion &amp; Couverture Zéro-Perte &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_ingestion.js?v=20261203h"></script>
+<script src="/static/js/pages/admin_ingestion.js?v=20261204b"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -94,13 +94,36 @@
             </div>
 
             <!-- Active Multi-Worker Crawl Banner (if BDC or AO running anywhere on cluster) -->
-            <div x-show="ingestionData?.active_batch" x-cloak class="rounded-xl bg-indigo-950/50 border border-indigo-500/40 p-3 text-xs space-y-2">
+            <div x-show="ingestionData?.active_batch" x-cloak class="rounded-xl bg-indigo-950/50 border border-indigo-500/40 p-3 text-xs space-y-2.5">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <span class="font-mono font-bold text-emerald-300 break-words" x-text="'⚡ Lot BDC Actif : ' + (ingestionData?.active_batch?.current_step || ingestionData?.active_batch?.batch_id)"></span>
-                    <span class="font-mono font-black text-white" x-text="(ingestionData?.active_batch?.progress_pct || 10) + '%'"></span>
+                    <div class="min-w-0 flex-1">
+                        <span class="font-mono font-bold text-emerald-300 break-words" x-text="'⚡ Lot BDC Actif : ' + (ingestionData?.active_batch?.current_step || ingestionData?.active_batch?.batch_id)"></span>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="font-mono font-black text-white" x-text="(ingestionData?.active_batch?.progress_pct || 2) + '%'"></span>
+                        <button type="button" @click="abortActiveBatch(ingestionData?.active_batch?.batch_id)"
+                                class="px-2 py-0.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/40 text-rose-300 text-[11px] font-bold">
+                            ⏹ Arrêter
+                        </button>
+                    </div>
                 </div>
                 <div class="w-full bg-slate-950 h-1.5 rounded-full overflow-hidden">
-                    <div class="bg-emerald-400 h-full transition-all duration-300" :style="'width: ' + (ingestionData?.active_batch?.progress_pct || 10) + '%'"></div>
+                    <div class="bg-emerald-400 h-full transition-all duration-300" :style="'width: ' + (ingestionData?.active_batch?.progress_pct || 2) + '%'"></div>
+                </div>
+                <div x-show="(ingestionData?.active_batch?.total_loaded || 0) > 0 || ingestionData?.active_batch?.current_loading_item || (ingestionData?.active_batch?.total_queued || 0) > 0"
+                     class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
+                    <div class="bg-slate-950/70 border border-emerald-500/25 rounded-lg px-2.5 py-1.5 min-w-0">
+                        <div class="font-mono font-bold text-emerald-400" x-text="'✓ ' + (ingestionData?.active_batch?.total_loaded || 0) + ' Chargé(s)'"></div>
+                        <div class="text-slate-300 truncate" x-text="ingestionData?.active_batch?.loaded_items?.[0] ? ('#' + ingestionData.active_batch.loaded_items[0].portal_id + ' · ' + (ingestionData.active_batch.loaded_items[0].title || '')) : '—'"></div>
+                    </div>
+                    <div class="bg-slate-950/70 border border-indigo-500/35 rounded-lg px-2.5 py-1.5 min-w-0">
+                        <div class="font-mono font-bold text-indigo-300">⚡ En cours</div>
+                        <div class="text-white truncate" x-text="ingestionData?.active_batch?.current_loading_item ? ('#' + ingestionData.active_batch.current_loading_item.portal_id + ' · ' + (ingestionData.active_batch.current_loading_item.title || '')) : 'Préparation...'"></div>
+                    </div>
+                    <div class="bg-slate-950/70 border border-slate-700 rounded-lg px-2.5 py-1.5 min-w-0">
+                        <div class="font-mono font-bold text-slate-400" x-text="'⏳ ' + (ingestionData?.active_batch?.total_queued || 0) + ' En attente'"></div>
+                        <div class="text-slate-400 truncate" x-text="ingestionData?.active_batch?.queued_items?.[0] ? ('#' + ingestionData.active_batch.queued_items[0].portal_id + ' · ' + (ingestionData.active_batch.queued_items[0].title || '')) : '—'"></div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -413,12 +436,33 @@
                     <div class="font-mono font-bold text-emerald-400" x-text="'⚡ ' + (ingestionData?.active_batch?.batch_id || 'Lot BDC')"></div>
                     <div class="text-slate-300 font-mono mt-0.5 break-words" x-text="ingestionData?.active_batch?.current_step || 'En cours...'"></div>
                 </div>
-                <span class="px-2.5 py-1 rounded-lg bg-indigo-500/20 text-indigo-300 font-mono font-black shrink-0"
-                      x-text="(ingestionData?.active_batch?.progress_pct || 10) + '%'"></span>
+                <div class="flex items-center gap-2 shrink-0">
+                    <span class="px-2.5 py-1 rounded-lg bg-indigo-500/20 text-indigo-300 font-mono font-black"
+                          x-text="(ingestionData?.active_batch?.progress_pct || 2) + '%'"></span>
+                    <button type="button" @click="abortActiveBatch(ingestionData?.active_batch?.batch_id)"
+                            class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/40 text-rose-300 font-bold">
+                        ⏹ Arrêter
+                    </button>
+                </div>
             </div>
             <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden border border-slate-800">
                 <div class="bg-gradient-to-r from-emerald-500 to-indigo-500 h-full transition-all duration-300"
-                     :style="'width: ' + (ingestionData?.active_batch?.progress_pct || 10) + '%'"></div>
+                     :style="'width: ' + (ingestionData?.active_batch?.progress_pct || 2) + '%'"></div>
+            </div>
+            <div x-show="(ingestionData?.active_batch?.total_loaded || 0) > 0 || ingestionData?.active_batch?.current_loading_item || (ingestionData?.active_batch?.total_queued || 0) > 0"
+                 class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
+                <div class="bg-slate-950/70 border border-emerald-500/25 rounded-xl px-3 py-2 min-w-0">
+                    <div class="font-mono font-bold text-emerald-400" x-text="'✓ ' + (ingestionData?.active_batch?.total_loaded || 0) + ' Chargé(s)'"></div>
+                    <div class="text-slate-300 truncate mt-0.5" x-text="ingestionData?.active_batch?.loaded_items?.[0] ? ('#' + ingestionData.active_batch.loaded_items[0].portal_id + ' · ' + (ingestionData.active_batch.loaded_items[0].title || '')) : '—'"></div>
+                </div>
+                <div class="bg-slate-950/70 border border-indigo-500/35 rounded-xl px-3 py-2 min-w-0">
+                    <div class="font-mono font-bold text-indigo-300">⚡ En cours</div>
+                    <div class="text-white truncate mt-0.5" x-text="ingestionData?.active_batch?.current_loading_item ? ('#' + ingestionData.active_batch.current_loading_item.portal_id + ' · ' + (ingestionData.active_batch.current_loading_item.title || '')) : 'Préparation...'"></div>
+                </div>
+                <div class="bg-slate-950/70 border border-slate-700 rounded-xl px-3 py-2 min-w-0">
+                    <div class="font-mono font-bold text-slate-400" x-text="'⏳ ' + (ingestionData?.active_batch?.total_queued || 0) + ' En attente'"></div>
+                    <div class="text-slate-400 truncate mt-0.5" x-text="ingestionData?.active_batch?.queued_items?.[0] ? ('#' + ingestionData.active_batch.queued_items[0].portal_id + ' · ' + (ingestionData.active_batch.queued_items[0].title || '')) : '—'"></div>
+                </div>
             </div>
         </div>
 

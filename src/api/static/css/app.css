@@ -279,6 +279,20 @@ html.light [class*="bg-gradient-to-"][class*="from-emerald-5"] * { color: #0f172
     opacity: 1;
     transform: translateY(0);
 }
+.bergag-title-popover.is-touch {
+    pointer-events: auto;
+    user-select: text;
+    -webkit-user-select: text;
+    border-color: rgba(52, 211, 153, 0.55);
+    box-shadow: 0 24px 50px -8px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(52, 211, 153, 0.18);
+}
+@media (hover: none), (pointer: coarse) {
+    [data-full-title]:not(.is-expanded) {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+    }
+}
 .bergag-title-popover-text {
     font-size: 0.8rem;
     line-height: 1.45;
@@ -434,21 +448,78 @@ html.light .doc-bordereau tbody tr:nth-child(even) {
     background: #f8fafc !important;
 }
 
-/* Clean Print / Save-as-PDF Layout */
+/* Clean Print / Save-as-PDF A4 Executive Layout */
+@page {
+    size: A4;
+    margin: 12mm 11mm;
+}
+
+.print-only {
+    display: none;
+}
+
 @media print {
-    header, nav, .mobile-bottom-nav, .no-print {
+    header, nav, .mobile-bottom-nav, .no-print, input[type="range"] {
+        display: none !important;
+    }
+    .print-only {
+        display: block !important;
+    }
+    body.print-mode-rfq .print-hide-rfq {
         display: none !important;
     }
     body, html {
         background: #ffffff !important;
         color: #0f172a !important;
+        font-size: 10.5pt !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
     }
     .doc-sheet {
-        border: 1px solid #cbd5e1 !important;
+        border: none !important;
         box-shadow: none !important;
         background: #ffffff !important;
+        border-radius: 0 !important;
+    }
+    .doc-letterhead,
+    .doc-registry,
+    .doc-registry-cell,
+    .doc-sheet section,
+    .doc-sheet div {
+        background-color: transparent !important;
+    }
+    .doc-registry {
+        border: 1px solid #cbd5e1 !important;
+        background: #f8fafc !important;
+    }
+    .doc-registry-cell {
+        background: #ffffff !important;
+        border-color: #e2e8f0 !important;
     }
     .doc-sheet * {
         color: #0f172a !important;
+        border-color: #cbd5e1 !important;
+    }
+    .doc-sheet .line-clamp-2,
+    .doc-sheet .line-clamp-3,
+    .doc-sheet .truncate {
+        display: block !important;
+        -webkit-line-clamp: unset !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+    }
+    .doc-sheet table {
+        width: 100% !important;
+        border-collapse: collapse !important;
+    }
+    .doc-sheet thead {
+        display: table-header-group !important;
+        background: #f1f5f9 !important;
+    }
+    .doc-sheet tr,
+    .print-avoid-break {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
     }
 }

@@ -43,6 +43,7 @@ function adminIngestionPage() {
         loadingRecentProfile: false,
         recentProfileProgress: 0,
         recentProfileProgressMsg: '',
+        forcePollUntil: 0,
         availableProfiles: [],
 
         // Daily BDC & AO ingestion volume (Dashboard)
@@ -69,14 +70,19 @@ function adminIngestionPage() {
                     this.fetchProfiles(),
                 ]);
 
-                // Gentle live polling when a crawl batch is active
+                // Live polling when a crawl batch is active or recently triggered
                 this.pollTimer = setInterval(() => {
-                    if (this.ingestionData?.active_batch || this.aoStatus?.is_running || this.awardsSyncState?.is_running) {
+                    if (
+                        this.ingestionData?.active_batch ||
+                        this.aoStatus?.is_running ||
+                        this.awardsSyncState?.is_running ||
+                        Date.now() < this.forcePollUntil
+                    ) {
                         this.fetchIngestionDashboard();
                         this.fetchAoStatus();
                         this.fetchAwardsData();
                     }
-                }, 4000);
+                }, 2000);
             }
         },
 
@@ -158,6 +164,7 @@ function adminIngestionPage() {
                 });
                 const data = await res.json();
                 if (res.ok) {
+                    this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Ingestion BDC Actifs', icon: '📥', message: 'Lot BDC en cours...' });
                     Alpine.store('app').showToast(data.message || 'Lot d’ingestion BDC mis en file.', 'success');
                     await this.fetchIngestionDashboard();
@@ -184,6 +191,7 @@ function adminIngestionPage() {
                 });
                 const data = await res.json();
                 if (res.ok) {
+                    this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Ingestion Historique BDC', icon: '📜', message: 'Rattrapage historique...' });
                     Alpine.store('app').showToast(data.message || 'Rattrapage historique lancé.', 'success');
                     this.showHistoricalBox = false;
@@ -233,6 +241,7 @@ function adminIngestionPage() {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/audit-active/sync-all', {});
                 const data = await res.json();
                 if (res.ok) {
+                    this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Synchronisation 100% BDC', icon: '📥', message: 'Sync complète BDC...' });
                     Alpine.store('app').showToast(data.message || 'Synchronisation 100% BDC lancée.', 'success');
                     await this.fetchIngestionDashboard();
@@ -252,6 +261,7 @@ function adminIngestionPage() {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/retry-queue/drain?source_type=bdc&limit=40');
                 const data = await res.json();
                 if (res.ok) {
+                    this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Rattrapage File Zero-Perte', icon: '🔁', message: 'Drainage de la file...' });
                     Alpine.store('app').showToast(data.message || 'Rattrapage File Zero-Perte lancé.', 'success');
                     await this.fetchIngestionDashboard();
@@ -302,6 +312,7 @@ function adminIngestionPage() {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/awards/sync', { pages });
                 const data = await res.json();
                 if (res.ok) {
+                    this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Synchronisation Attributions', icon: '🏆', message: 'Collecte des attributions...' });
                     Alpine.store('app').showToast(data.message || 'Sync attributions lancée.', 'success');
                     await this.fetchAwardsData();
@@ -364,6 +375,7 @@ function adminIngestionPage() {
                 );
                 const data = await res.json();
                 if (res.ok) {
+                    this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, {
                         title: includeActive ? 'Synchronisation Appels d\'Offres' : 'Collecte Awards AO 2026',
                         icon: '🏛️',

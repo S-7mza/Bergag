@@ -267,6 +267,60 @@
                 this.jobs = this.jobs.filter((j) => !['complete', 'failed'].includes(j.status));
                 saveStoredJobs(this.jobs);
             },
+
+            async triggerRecalculate(profileName = '') {
+                const prof = encodeURIComponent(profileName || localStorage.getItem('bergag_selected_profile') || 'special_ai_hybrid');
+                try {
+                    const res = await fetch(`/api/recalculate-scores?profile_name=${prof}&source_type=all`, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: authHeaders(),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (res.ok && data.job_id) {
+                        this.trackServerJob({
+                            jobId: data.job_id,
+                            title: 'Recalcul des scores (BDC & AO)',
+                            icon: '🔄',
+                            actionUrl: '/',
+                            initialMessage: 'Recalcul BDC & AO en cours...',
+                        });
+                    } else if (window.Alpine && Alpine.store('app')?.showToast) {
+                        Alpine.store('app').showToast(data.detail || 'Erreur recalcul des scores', 'error');
+                    }
+                } catch (e) {
+                    if (window.Alpine && Alpine.store('app')?.showToast) {
+                        Alpine.store('app').showToast('Erreur réseau recalcul', 'error');
+                    }
+                }
+            },
+
+            async triggerAiDbSync(profileName = '') {
+                const prof = encodeURIComponent(profileName || localStorage.getItem('bergag_selected_profile') || 'all');
+                try {
+                    const res = await fetch(`/api/agent/sync-db?profile_name=${prof}`, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: authHeaders(),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (res.ok && data.job_id) {
+                        this.trackServerJob({
+                            jobId: data.job_id,
+                            title: 'Diagnostic IA Base de Données',
+                            icon: '🤖',
+                            actionUrl: '/',
+                            initialMessage: data.message || 'Analyse IA des avis en cours...',
+                        });
+                    } else if (window.Alpine && Alpine.store('app')?.showToast) {
+                        Alpine.store('app').showToast(data.detail || 'Erreur Diagnostic IA BD', 'error');
+                    }
+                } catch (e) {
+                    if (window.Alpine && Alpine.store('app')?.showToast) {
+                        Alpine.store('app').showToast('Erreur réseau Diagnostic IA', 'error');
+                    }
+                }
+            },
         };
 
         Alpine.store('jobs', store);

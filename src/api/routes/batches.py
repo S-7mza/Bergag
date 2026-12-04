@@ -266,6 +266,40 @@ async def list_retry_queue(
     return await IngestionCoordinator.get_retry_queue_summary(session, limit=limit)
 
 
+async def _seed_queued_bdc_live_state(
+    job_id: str,
+    trigger_type: str,
+    step_label: str,
+    total_pages: int = 0,
+) -> None:
+    """Seeds immediate live progress state in Redis/local bus so UI sees progress before worker pickup."""
+    try:
+        from src.core.redis_bus import publish_live_ingestion_state
+        await publish_live_ingestion_state(
+            "bdc",
+            {
+                "batch_id": f"queued_{job_id[:8]}",
+                "status": "in_progress",
+                "trigger_type": trigger_type,
+                "started_at": datetime.now(timezone.utc).isoformat(),
+                "progress_pct": 2,
+                "current_step": step_label,
+                "total_pages": total_pages,
+                "current_page": 0,
+                "total_loaded": 0,
+                "total_queued": 0,
+                "loaded_items": [],
+                "current_loading_item": None,
+                "queued_items": [],
+                "new_tenders": 0,
+                "updated_tenders": 0,
+                "errors": 0,
+            },
+        )
+    except Exception as e:
+        logger.debug(f"Could not seed queued BDC live state: {e}")
+
+
 @router.post("/retry-queue/drain", status_code=202)
 async def drain_retry_queue_endpoint(
     source_type: str = Query("bdc", pattern="^(bdc|ao)$"),
@@ -292,6 +326,11 @@ async def drain_retry_queue_endpoint(
         user_name=user.full_name,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
+    )
+    await _seed_queued_bdc_live_state(
+        meta["job_id"],
+        trigger_type="retry_drain",
+        step_label=f"⏳ File Zero-Perte ({source_type.upper()}, max {limit}) en attente du worker...",
     )
     return {"status": "queued", "job_id": meta["job_id"], "message": f"⚡ File Zero-Perte mise en file ARQ ({meta['job_id'][:8]})."}
 
@@ -341,6 +380,11 @@ async def sync_all_active_tenders_endpoint(
         target_portal_ids=p_ids,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
+    )
+    await _seed_queued_bdc_live_state(
+        meta["job_id"],
+        trigger_type="sync_all_active",
+        step_label="⏳ Synchronisation 100% Marché Actif en attente du worker...",
     )
 
     return {
@@ -427,6 +471,12 @@ async def trigger_custom_batch(
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
+    await _seed_queued_bdc_live_state(
+        meta["job_id"],
+        trigger_type="manual",
+        step_label=f"⏳ Lot manuel ({req.pages} pages) en attente du worker...",
+        total_pages=req.pages,
+    )
 
     return {
         "status": "batch_started",
@@ -478,6 +528,12 @@ async def trigger_historical_batch_endpoint(
         send_emails=req.send_emails,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
+    )
+    await _seed_queued_bdc_live_state(
+        meta["job_id"],
+        trigger_type="historical",
+        step_label=f"⏳ Lot historique ({req.start_date} → {end_d}) en attente du worker...",
+        total_pages=req.pages,
     )
 
     return {

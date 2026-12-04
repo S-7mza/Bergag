@@ -530,6 +530,7 @@ async def get_tender_feed(
     alignment_filter: Optional[str] = Query("all", description="Filter by expert alignment: 'all', 'aligned' (confirmés alignés), 'misaligned', 'unreviewed')"),
     studio_filter: Optional[str] = Query("all", description="Filter by Antigravity Studio diagnosis: 'all', 'studied', 'pending', 'p1', 'p2', 'go', 'consider', 'nogo'"),
     integrity_filter: Optional[str] = Query("all", description="Forensic integrity filter: 'all', 'hide_arranged', 'suspects_only'"),
+    fast_preview: bool = Query(False, description="Fast cold-start preview mode returning top nearest tenders immediately without full-pool lock"),
     exclude_closed: bool = Query(False, description="Whether to eliminate closed/expired offers"),
     sort_by: Optional[str] = Query("score_desc", description="Sort criteria (score_desc, score_asc, ai_score_desc, ai_score_asc, deadline_asc, deadline_desc, items_desc, items_asc, id_desc, id_asc)"),
     source_type: str = Query("bdc", pattern="^(bdc|ao|all)$", description="Filter by tender type: 'bdc' (default), 'ao', or 'all'"),
@@ -559,6 +560,7 @@ async def get_tender_feed(
     alignment_filter = _q(alignment_filter)
     studio_filter = _q(studio_filter)
     integrity_filter = (_q(integrity_filter) or "all").lower()
+    fast_preview = bool(_q(fast_preview))
     exclude_closed = _q(exclude_closed)
     sort_by = _q(sort_by)
     source_type = _q(source_type)
@@ -695,7 +697,7 @@ async def get_tender_feed(
         import asyncio
         # When user requests <24h/<48h/<7d and the 24h pool isn't cached yet, don't block on a full-DB prewarm lock;
         # instead run a fast SQL-scoped query on recent tenders and warm the full pool in the background.
-        lock = _FEED_COMPUTE_LOCKS.setdefault(cache_key, asyncio.Lock()) if (use_cache and not fast_scoped_recency) else None
+        lock = _FEED_COMPUTE_LOCKS.setdefault(cache_key, asyncio.Lock()) if (use_cache and not fast_scoped_recency and not fast_preview) else None
         if lock is not None:
             await lock.acquire()
         try:
@@ -870,7 +872,10 @@ async def get_tender_feed(
                             if interval_conditions:
                                 stmt = stmt.where(or_(*interval_conditions))
 
-                pool_limit = 5000
+                if fast_preview and status_filter != "closed":
+                    stmt = stmt.where(Tender.deadline_at >= datetime.now(timezone.utc))
+
+                pool_limit = min(max(limit * 5, 90), 160) if fast_preview else 5000
                 stmt = stmt.order_by(Tender.deadline_at.asc()).limit(pool_limit)
 
                 res = await session.execute(stmt)
@@ -1063,9 +1068,20 @@ async def get_tender_feed(
                 if new_ai_computed:
                     ai_matching_agent._persist_ledger()
 
-                if use_cache and not has_search and not fast_scoped_recency:
+                if use_cache and not has_search and not fast_scoped_recency and not fast_preview:
                     _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), list(scored_items))
                     _save_disk_feed_cache(profile_name, source_type, scored_items)
+                    scored_items = _filter_scored_pool(
+                        scored_items,
+                        region=region,
+                        category=category,
+                        urgency=urgency,
+                        status_filter=status_filter,
+                        exclude_closed=exclude_closed,
+                        published_within=published_within,
+                    )
+                elif fast_preview:
+                    response.headers["X-Score-Cache"] = "PREVIEW-MISS"
                     scored_items = _filter_scored_pool(
                         scored_items,
                         region=region,

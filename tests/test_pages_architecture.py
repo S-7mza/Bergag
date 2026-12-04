@@ -568,7 +568,7 @@ def test_admin_ao_awards_catchup_and_jal_backfill_ui_and_routes(monkeypatch):
     assert page.status_code == 200
     assert "Rattraper Awards 2026 (300p)" in page.text
     assert "Enrichir Attributaires JAL" in page.text
-    assert "admin_ingestion.js?v=20261203h" in page.text
+    assert "admin_ingestion.js?v=20261204b" in page.text
 
     admin_js = client.get("/static/js/pages/admin_ingestion.js").text
     assert "triggerAoAwardsCatchup" in admin_js
@@ -622,7 +622,7 @@ def test_recalculate_scores_live_progress_ui_and_task_steps(monkeypatch):
     home = client.get("/")
     assert home.status_code == 200
     assert "$store.jobs" in home.text
-    assert "feed.js?v=20261204e" in home.text
+    assert "feed.js?v=20261204g" in home.text
 
     feed_js = client.get("/static/js/pages/feed.js").text
     assert "pollRecalculateJob" in feed_js

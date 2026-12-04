@@ -4,6 +4,7 @@ from src.models.tender import Buyer, Tender, LineItem, Award, DailyAlertLog, Ema
 from src.models.profile import CompanyProfile, ProfileMatch, UserTenderAction
 from src.models.batch import IngestionBatch
 from src.models.preparation import TenderPreparation
+from src.models.share import TenderShareLink
 from src.models.user import User as DBUser, ROLE_PERMISSIONS
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "UserTenderAction",
     "IngestionBatch",
     "TenderPreparation",
+    "TenderShareLink",
     "DBUser",
     "ROLE_PERMISSIONS",
 ]

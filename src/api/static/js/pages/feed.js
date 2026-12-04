@@ -120,6 +120,25 @@
 
                 loadingMore: false,
 
+                feedProgress: {
+                    active: false,
+                    pct: 0,
+                    step: 1,
+                    totalSteps: 3,
+                    stageLabel: '',
+                    etaLabel: '',
+                    elapsedSec: 0,
+                    loadedCount: 0,
+                    steps: [
+                        { id: 'preview', label: '1. Aperçu rapide', status: 'pending', detail: '' },
+                        { id: 'full', label: '2. Catalogue complet', status: 'pending', detail: '' },
+                        { id: 'finalize', label: '3. Cache & extension', status: 'pending', detail: '' },
+                    ],
+                },
+
+                _feedProgressTimer: null,
+                _feedProgressHideTimer: null,
+
                 _sentinelObserver: null,
 
                 teamUsers: [],
@@ -1956,6 +1975,80 @@
 
 
 
+                _applyFeedHeaders(res) {
+                    const totalHeader = res.headers.get('x-total-count');
+                    const ge80Header = res.headers.get('x-count-ge-80');
+                    const ge50Header = res.headers.get('x-count-ge-50');
+                    const alignedHeader = res.headers.get('x-count-aligned');
+                    const studioStudiedHeader = res.headers.get('x-count-studio-studied');
+                    const studioGoHeader = res.headers.get('x-count-studio-go');
+                    if (totalHeader !== null) {
+                        this.feedStats.total = parseInt(totalHeader, 10);
+                        this.feedStats.ge80 = parseInt(ge80Header || '0', 10);
+                        this.feedStats.ge50 = parseInt(ge50Header || '0', 10);
+                        this.feedStats.aligned = parseInt(alignedHeader || '0', 10);
+                        this.feedStats.studioStudied = parseInt(studioStudiedHeader || '0', 10);
+                        this.feedStats.studioGo = parseInt(studioGoHeader || '0', 10);
+                    } else {
+                        this.feedStats.total = this.items.length;
+                    }
+                },
+
+                _startFeedProgress() {
+                    if (this._feedProgressTimer) clearInterval(this._feedProgressTimer);
+                    if (this._feedProgressHideTimer) clearTimeout(this._feedProgressHideTimer);
+                    const startedAt = Date.now();
+                    this.feedProgress = {
+                        active: true,
+                        pct: 10,
+                        step: 1,
+                        totalSteps: 3,
+                        stageLabel: 'Étape 1/3 : Premiers résultats rapides...',
+                        etaLabel: '~1s restant',
+                        elapsedSec: 0,
+                        loadedCount: this.items.length || 0,
+                        steps: [
+                            { id: 'preview', label: '1. Aperçu rapide', status: 'in_progress', detail: '' },
+                            { id: 'full', label: '2. Catalogue complet', status: 'pending', detail: '' },
+                            { id: 'finalize', label: '3. Cache & extension', status: 'pending', detail: '' },
+                        ],
+                    };
+                    this._feedProgressTimer = setInterval(() => {
+                        if (!this.feedProgress.active) return;
+                        const elapsed = (Date.now() - startedAt) / 1000.0;
+                        this.feedProgress.elapsedSec = Math.round(elapsed * 10) / 10;
+                        const ceil = this.feedProgress.step === 1 ? 36 : (this.feedProgress.step === 2 ? 78 : 96);
+                        if (this.feedProgress.pct < ceil) {
+                            this.feedProgress.pct = Math.min(ceil, this.feedProgress.pct + 2);
+                        }
+                    }, 250);
+                },
+
+                _finishFeedProgress(finalCount) {
+                    if (this._feedProgressTimer) {
+                        clearInterval(this._feedProgressTimer);
+                        this._feedProgressTimer = null;
+                    }
+                    this.feedProgress.pct = 100;
+                    this.feedProgress.step = 3;
+                    this.feedProgress.loadedCount = finalCount;
+                    this.feedProgress.stageLabel = `Terminé (${finalCount} opportunités chargées)`;
+                    this.feedProgress.etaLabel = `${this.feedProgress.elapsedSec}s`;
+                    this.feedProgress.steps = this.feedProgress.steps.map((s) => ({ ...s, status: 'done' }));
+                    if (this._feedProgressHideTimer) clearTimeout(this._feedProgressHideTimer);
+                    this._feedProgressHideTimer = setTimeout(() => {
+                        this.feedProgress.active = false;
+                    }, 2600);
+                },
+
+                _stopFeedProgress() {
+                    if (this._feedProgressTimer) {
+                        clearInterval(this._feedProgressTimer);
+                        this._feedProgressTimer = null;
+                    }
+                    this.feedProgress.active = false;
+                },
+
                 async fetchFeed() {
                     if (window.BergagPWA && this.selectedProfile) {
                         window.BergagPWA.setActiveProfile(this.selectedProfile);
@@ -2027,55 +2120,112 @@
                     this.loading = !hydratedInstant;
                     this.refreshing = hydratedInstant;
 
+                    let postUpdateReload = false;
+                    try {
+                        postUpdateReload = Boolean(sessionStorage.getItem('bergag_post_update_sync'));
+                        if (postUpdateReload) sessionStorage.removeItem('bergag_post_update_sync');
+                    } catch (e) {}
+
+                    const useProgressiveSteps = (!hydratedInstant || postUpdateReload);
+                    if (useProgressiveSteps) {
+                        this._startFeedProgress();
+                    }
+
                     try {
                         this.serverFeedExhausted = false;
                         const tok = localStorage.getItem('bergag_token') || '';
+                        const hdrs = tok ? { 'Authorization': `Bearer ${tok}` } : {};
+
+                        // STEP 1: Fast cold preview (~18 nearest open results in <0.5s so UI renders immediately)
+                        if (useProgressiveSteps) {
+                            try {
+                                const previewUrl = `${this.buildFeedUrl(18, 0)}&fast_preview=true`;
+                                const prevRes = await fetch(previewUrl, {
+                                    signal,
+                                    credentials: 'same-origin',
+                                    headers: hdrs,
+                                });
+                                if (prevRes.ok && !signal.aborted) {
+                                    const prevItems = await prevRes.json();
+                                    if (Array.isArray(prevItems) && prevItems.length > 0) {
+                                        this.items = prevItems;
+                                        this.sortLocalItems();
+                                        this.displayLimit = Math.min(30, prevItems.length);
+                                        this.selectedIndex = 0;
+                                        this.loading = false;
+                                        this.refreshing = true;
+                                        this._applyFeedHeaders(prevRes);
+                                        this.feedProgress.loadedCount = prevItems.length;
+                                        this.feedProgress.steps[0] = {
+                                            ...this.feedProgress.steps[0],
+                                            status: 'done',
+                                            detail: `${prevItems.length} affichées`,
+                                        };
+                                    } else {
+                                        this.feedProgress.steps[0] = { ...this.feedProgress.steps[0], status: 'done', detail: '0' };
+                                    }
+                                }
+                            } catch (prevErr) {
+                                if (prevErr && prevErr.name === 'AbortError') return;
+                            }
+                            if (signal.aborted) return;
+                            this.feedProgress.step = 2;
+                            this.feedProgress.pct = Math.max(this.feedProgress.pct, 42);
+                            this.feedProgress.stageLabel = 'Étape 2/3 : Chargement complet & scoring...';
+                            this.feedProgress.etaLabel = '~2–4s restant';
+                            this.feedProgress.steps[1] = { ...this.feedProgress.steps[1], status: 'in_progress', detail: 'En cours' };
+                        }
+
+                        // STEP 2: Full page fetch & scoring stats
                         const res = await fetch(url, {
                             signal,
                             credentials: 'same-origin',
-                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
+                            headers: hdrs,
                         });
-
-                        const totalHeader = res.headers.get('x-total-count');
-
-                        const ge80Header = res.headers.get('x-count-ge-80');
-
-                        const ge50Header = res.headers.get('x-count-ge-50');
-
-                        const alignedHeader = res.headers.get('x-count-aligned');
-                        const studioStudiedHeader = res.headers.get('x-count-studio-studied');
-                        const studioGoHeader = res.headers.get('x-count-studio-go');
+                        if (signal.aborted) return;
 
                         const fetchedItems = await res.json();
                         this.items = Array.isArray(fetchedItems) ? fetchedItems : [];
                         this.sortLocalItems();
-
                         this.displayLimit = 50;
-
                         this.selectedIndex = 0;
 
                         this.$nextTick(() => {
-
                             this.setupSentinelObserver();
-
                         });
 
-                        if (totalHeader !== null) {
+                        this._applyFeedHeaders(res);
 
-                            this.feedStats.total = parseInt(totalHeader, 10);
+                        if (useProgressiveSteps) {
+                            this.feedProgress.loadedCount = this.items.length;
+                            this.feedProgress.steps[1] = {
+                                ...this.feedProgress.steps[1],
+                                status: 'done',
+                                detail: `${this.items.length} chargées`,
+                            };
+                            this.feedProgress.step = 3;
+                            this.feedProgress.pct = 86;
+                            this.feedProgress.stageLabel = 'Étape 3/3 : Extension & mise en cache local...';
+                            this.feedProgress.etaLabel = '< 1s';
+                            this.feedProgress.steps[2] = { ...this.feedProgress.steps[2], status: 'in_progress', detail: 'Sync' };
+                        }
 
-                            this.feedStats.ge80 = parseInt(ge80Header || '0', 10);
-
-                            this.feedStats.ge50 = parseInt(ge50Header || '0', 10);
-
-                            this.feedStats.aligned = parseInt(alignedHeader || '0', 10);
-                            this.feedStats.studioStudied = parseInt(studioStudiedHeader || '0', 10);
-                            this.feedStats.studioGo = parseInt(studioGoHeader || '0', 10);
-
-                        } else {
-
-                            this.feedStats.total = this.items.length;
-
+                        // STEP 3: Background extend (up to +100 items) & local SWR cache persistence
+                        if (useProgressiveSteps && !signal.aborted && this.items.length > 0 && this.items.length < (this.feedStats.total || 0)) {
+                            try {
+                                const extUrl = this.buildFeedUrl(100, this.items.length);
+                                const extRes = await fetch(extUrl, { signal, credentials: 'same-origin', headers: hdrs });
+                                if (extRes.ok && !signal.aborted) {
+                                    const more = await extRes.json();
+                                    if (Array.isArray(more) && more.length > 0) {
+                                        const seenIds = new Set(this.items.map((x) => x.portal_id));
+                                        const extra = more.filter((x) => !seenIds.has(x.portal_id));
+                                        this.items = [...this.items, ...extra];
+                                    }
+                                }
+                            } catch (extErr) {
+                                if (extErr && extErr.name === 'AbortError') return;
+                            }
                         }
 
                         if (this._feedUrlCache.size >= 40) {
@@ -2099,11 +2249,24 @@
                             } catch (e) {}
                         }
 
+                        if (useProgressiveSteps) {
+                            this.feedProgress.steps[2] = {
+                                ...this.feedProgress.steps[2],
+                                status: 'done',
+                                detail: `${this.items.length} prêtes`,
+                            };
+                            this._finishFeedProgress(this.items.length);
+                        }
+
                     } catch (e) {
 
-                        if (e && e.name === 'AbortError') return;
+                        if (e && e.name === 'AbortError') {
+                            this._stopFeedProgress();
+                            return;
+                        }
 
                         console.error('Error fetching feed:', e);
+                        this._stopFeedProgress();
 
                     } finally {
 
@@ -4426,7 +4589,9 @@
                     this._dashboardInFlight = true;
                     try {
 
-                        const res = await fetch('/api/admin/ingestion/dashboard');
+                        const res = window.BergagAPI
+                            ? await window.BergagAPI.get('/api/admin/ingestion/dashboard')
+                            : await fetch('/api/admin/ingestion/dashboard', { credentials: 'same-origin' });
 
                         if (res.ok) {
 
@@ -4482,7 +4647,9 @@
 
                         try {
 
-                            const res = await fetch('/api/admin/ingestion/dashboard');
+                            const res = window.BergagAPI
+                            ? await window.BergagAPI.get('/api/admin/ingestion/dashboard')
+                            : await fetch('/api/admin/ingestion/dashboard', { credentials: 'same-origin' });
 
                             if (res.ok) {
 

@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark h-full bg-[#0a0c10] text-slate-100">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow">
+    {{ og_tags | safe }}
+    <title>Dossier Partagé (Lecture Seule) &bull; Bergag</title>
+    <link rel="stylesheet" href="/static/css/app.css?v=20261204b">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body class="min-h-full bg-[#0a0c10] text-slate-100 font-sans antialiased">
+<div x-data="sharedTenderView('{{ token }}', '{{ share_state }}', {{ 'true' if pin_required else 'false' }})"
+     class="max-w-4xl mx-auto px-3.5 sm:px-6 py-4 pb-16 space-y-4">
+
+    <!-- Read-Only Watermark Header -->
+    <header class="no-print rounded-2xl bg-slate-950/90 border border-emerald-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-lg">
+        <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-xl bg-emerald-500 text-slate-950 font-black flex items-center justify-center shrink-0">B</div>
+            <div class="min-w-0">
+                <div class="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>🔒 Vue Partagée &middot; Lecture Seule</span>
+                </div>
+                <div class="text-[11px] text-slate-400 truncate" x-text="shareMeta?.label ? (shareMeta.label + (expiresText ? ' · Expire le ' + expiresText : '')) : (expiresText ? 'Expire le ' + expiresText : 'Accès sécurisé temporaire')"></div>
+            </div>
+        </div>
+        <div class="flex items-center gap-2">
+            <a x-show="zipUrl" :href="zipUrl" download
+               class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1">
+                <span>📦</span> <span>Télécharger .ZIP</span>
+            </a>
+            <button type="button" x-show="tender" onclick="window.print()"
+                    class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 font-semibold">
+                🖨️ PDF
+            </button>
+        </div>
+    </header>
+
+    <!-- Expired / Revoked / Not Found -->
+    <template x-if="shareState !== 'ok'">
+        <div class="doc-sheet rounded-2xl p-8 text-center space-y-3">
+            <div class="text-3xl">🔒</div>
+            <h1 class="text-lg font-bold text-white"
+                x-text="shareState === 'revoked' ? 'Ce lien de partage a été révoqué' : (shareState === 'expired' ? 'Ce lien de partage a expiré' : 'Lien de partage introuvable')"></h1>
+            <p class="text-xs text-slate-400 max-w-md mx-auto">
+                Pour des raisons de sécurité, ce dossier n'est plus accessible via ce lien. Demandez un nouveau lien à votre contact Bergag.
+            </p>
+        </div>
+    </template>
+
+    <!-- PIN Gate -->
+    <template x-if="shareState === 'ok' && pinRequired">
+        <div class="doc-sheet rounded-2xl p-6 sm:p-8 max-w-md mx-auto space-y-4">
+            <div class="text-center space-y-1">
+                <div class="text-2xl">🔐</div>
+                <h1 class="text-base font-bold text-white">Dossier protégé par code PIN</h1>
+                <p class="text-xs text-slate-400">Saisissez le code PIN communiqué avec ce lien pour consulter le dossier.</p>
+            </div>
+            <form @submit.prevent="unlockWithPin()" class="space-y-3">
+                <input type="password" x-model="pinInput" placeholder="Code PIN..." autofocus
+                       class="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-center font-mono text-sm text-white outline-none focus:border-emerald-500">
+                <div x-show="pinError" class="text-xs text-rose-400 text-center" x-text="pinError"></div>
+                <button type="submit" :disabled="unlocking"
+                        class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs">
+                    <span x-text="unlocking ? 'Vérification...' : 'Déverrouiller le dossier'"></span>
+                </button>
+            </form>
+        </div>
+    </template>
+
+    <!-- Loading -->
+    <div x-show="shareState === 'ok' && !pinRequired && loading" class="doc-sheet rounded-2xl p-10 text-center text-xs text-slate-400">
+        Chargement sécurisé du dossier partagé...
+    </div>
+
+    <!-- Main Read-Only Document -->
+    <template x-if="shareState === 'ok' && !pinRequired && !loading && tender">
+        <article class="doc-sheet rounded-2xl overflow-hidden flex flex-col">
+            <!-- Hero -->
+            <div class="doc-letterhead px-4 sm:px-8 py-5 space-y-3.5">
+                <div class="flex items-start justify-between gap-2.5">
+                    <div class="space-y-1 min-w-0">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="px-2 py-0.5 rounded font-mono font-extrabold text-[10px] uppercase border"
+                                  :class="tender.source_type === 'ao' ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300' : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'"
+                                  x-text="tender.source_type === 'ao' ? ('AO · ' + (tender.ao_detail?.procedure_type || 'AOO')) : 'BDC · Art. 91'"></span>
+                            <span class="px-2 py-0.5 rounded bg-slate-900/80 border border-slate-700/80 font-mono text-[11px] text-slate-200"
+                                  x-text="'N° ' + (tender.reference || 'N/A')"></span>
+                            <span class="px-2 py-0.5 rounded bg-slate-900/80 border border-slate-700/80 font-mono text-[10px] text-slate-400"
+                                  x-text="'#' + tender.portal_id"></span>
+                        </div>
+                    </div>
+                    <template x-if="analysis && analysis.decision_verdict">
+                        <div class="px-2.5 py-1.5 rounded-xl border text-right shrink-0"
+                             :class="{
+                                'bg-emerald-500/15 border-emerald-500/50 text-emerald-300': analysis.decision_verdict === 'GO',
+                                'bg-amber-500/15 border-amber-500/50 text-amber-300': analysis.decision_verdict === 'CONSIDER',
+                                'bg-rose-500/15 border-rose-500/50 text-rose-300': analysis.decision_verdict === 'NO-GO'
+                             }">
+                            <div class="text-[8px] font-mono uppercase tracking-wider opacity-80">Évaluation IA</div>
+                            <div class="text-xs font-black font-mono" x-text="analysis.decision_verdict + (analysis.match_score ? ' · ' + Math.round(analysis.match_score) + '%' : '')"></div>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="space-y-1">
+                    <h1 class="text-base sm:text-xl font-bold text-white leading-snug" x-text="tender.title"></h1>
+                    <div class="text-xs text-slate-400" x-text="tender.prestation_type || tender.main_category || ''"></div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                    <span class="font-bold text-indigo-300" x-text="'🏛️ ' + (tender.buyer_name || 'Organisme Public')"></span>
+                    <span class="text-slate-300 text-[11px]" x-text="'📍 ' + (tender.execution_location || 'Maroc')"></span>
+                </div>
+
+                <!-- Vital Signs -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                    <div class="doc-inset rounded-xl px-3 py-2">
+                        <div class="text-[9px] font-mono uppercase text-slate-500">Date Limite</div>
+                        <div class="text-[11px] font-bold font-mono text-slate-100" x-text="formatDate(tender.deadline_at)"></div>
+                    </div>
+                    <div class="doc-inset rounded-xl px-3 py-2" x-show="tender.source_type === 'ao'">
+                        <div class="text-[9px] font-mono uppercase text-slate-500">Estimation TTC</div>
+                        <div class="text-xs font-extrabold font-mono text-emerald-400"
+                             x-text="tender.ao_detail?.estimation_mad ? (Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH') : 'Non publiée'"></div>
+                    </div>
+                    <div class="doc-inset rounded-xl px-3 py-2" x-show="tender.source_type === 'ao'">
+                        <div class="text-[9px] font-mono uppercase text-slate-500">Caution Prov.</div>
+                        <div class="text-xs font-extrabold font-mono text-amber-300"
+                             x-text="tender.ao_detail?.caution_provisoire_mad ? (Math.round(tender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH') : 'Non précisée'"></div>
+                    </div>
+                    <div class="doc-inset rounded-xl px-3 py-2" x-show="tender.source_type !== 'ao'">
+                        <div class="text-[9px] font-mono uppercase text-slate-500">Bordereau</div>
+                        <div class="text-xs font-extrabold font-mono text-white" x-text="(tender.line_items?.length || 0) + ' prix'"></div>
+                    </div>
+                    <div class="doc-inset rounded-xl px-3 py-2">
+                        <div class="text-[9px] font-mono uppercase text-slate-500">Documents</div>
+                        <div class="text-xs font-bold font-mono text-indigo-300" x-text="(documents?.length || 0) + ' fichier(s) extrait(s)'"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Body -->
+            <div class="px-4 sm:px-8 py-6 space-y-6 text-xs">
+                <!-- Analysis & AI Prompt Section -->
+                <template x-if="analysis">
+                    <section class="space-y-3">
+                        <div class="doc-section-title text-indigo-300">
+                            <span>§ I. Analyse IA, Stratégie &amp; Prompt Expert</span>
+                        </div>
+                        <div class="rounded-xl bg-slate-950/80 border border-indigo-500/30 p-4 space-y-3">
+                            <p x-show="analysis.llm_reasoning" class="text-xs text-slate-200 leading-relaxed" x-text="analysis.llm_reasoning"></p>
+
+                            <template x-if="analysis.antigravity_study">
+                                <div class="space-y-2 pt-2 border-t border-slate-800/80">
+                                    <div class="font-bold text-emerald-300" x-text="'Synthèse Studio Expert (' + (analysis.antigravity_study.priority_tier || 'P2') + ')'"></div>
+                                    <ul class="space-y-1 text-[11px] text-slate-300">
+                                        <template x-for="r in (analysis.antigravity_study.why_reasons || [])" :key="r">
+                                            <li x-text="'• ' + r"></li>
+                                        </template>
+                                    </ul>
+                                    <div x-show="analysis.antigravity_study.bid_strategy" class="p-2.5 rounded-lg bg-indigo-950/30 border border-indigo-500/20 text-indigo-200 text-[11px]"
+                                         x-text="'💡 Stratégie : ' + analysis.antigravity_study.bid_strategy"></div>
+                                </div>
+                            </template>
+
+                            <template x-if="analysis.ao_brief && analysis.ao_brief.summary">
+                                <div class="p-2.5 rounded-lg bg-emerald-950/20 border border-emerald-500/25 text-slate-200 text-[11px]"
+                                     x-text="'📝 Note Expert : ' + analysis.ao_brief.summary"></div>
+                            </template>
+
+                            <!-- Collapsible Full AI Prompt -->
+                            <div x-show="analysis.expert_prompt" class="pt-2 border-t border-slate-800/80 space-y-2">
+                                <div class="flex items-center justify-between gap-2">
+                                    <button type="button" @click="showPrompt = !showPrompt"
+                                            class="text-[11px] font-bold text-indigo-300 hover:text-indigo-200">
+                                        <span x-text="showPrompt ? '▾ Masquer le Prompt IA complet' : '▸ Afficher le Prompt IA complet (' + (analysis.expert_prompt?.length || 0).toLocaleString('fr-FR') + ' car.)'"></span>
+                                    </button>
+                                    <button type="button" @click="copyPrompt()"
+                                            class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold">
+                                        📋 Copier Prompt
+                                    </button>
+                                </div>
+                                <pre x-show="showPrompt" x-cloak
+                                     class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300 whitespace-pre-wrap max-h-96 overflow-y-auto"
+                                     x-text="analysis.expert_prompt"></pre>
+                            </div>
+                        </div>
+                    </section>
+                </template>
+
+                <!-- Line Items / Bordereau -->
+                <section x-show="(tender.line_items || []).length > 0" class="space-y-2.5">
+                    <div class="doc-section-title text-emerald-400">
+                        <span>§ II. Bordereau des Prix (<span x-text="tender.line_items.length"></span>)</span>
+                    </div>
+                    <div class="doc-registry rounded-xl overflow-hidden overflow-x-auto">
+                        <table class="doc-bordereau w-full text-left border-collapse">
+                            <thead>
+                                <tr class="text-[10px] font-mono uppercase text-slate-400">
+                                    <th class="px-3 py-2 w-12">N°</th>
+                                    <th class="px-3 py-2">Désignation &amp; Spécifications</th>
+                                    <th class="px-3 py-2 text-center w-16">Unité</th>
+                                    <th class="px-3 py-2 text-right w-20">Qté</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-800/60">
+                                <template x-for="(li, idx) in tender.line_items" :key="idx">
+                                    <tr class="align-top text-[11px]">
+                                        <td class="px-3 py-2.5 font-mono text-slate-400" x-text="String(li.item_order || (idx + 1)).padStart(2, '0')"></td>
+                                        <td class="px-3 py-2.5 space-y-0.5">
+                                            <div class="font-semibold text-slate-100" x-text="li.designation"></div>
+                                            <div x-show="li.technical_specs" class="text-slate-400 whitespace-pre-line" x-text="li.technical_specs"></div>
+                                        </td>
+                                        <td class="px-3 py-2.5 text-center font-mono text-slate-300" x-text="li.unit || 'U'"></td>
+                                        <td class="px-3 py-2.5 text-right font-mono font-bold text-emerald-400" x-text="li.quantity"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <!-- Extracted CPS / DCE Document Content -->
+                <template x-if="(documents || []).length > 0">
+                    <section class="space-y-3">
+                        <div class="doc-section-title text-cyan-400">
+                            <span>§ III. Contenu Extrait des Documents (CPS / DCE)</span>
+                        </div>
+                        <div class="space-y-2.5">
+                            <template x-for="(doc, dIdx) in documents" :key="doc.filename || dIdx">
+                                <div class="rounded-xl bg-slate-950/80 border border-slate-800 overflow-hidden">
+                                    <button type="button" @click="openDocIdx = (openDocIdx === dIdx ? -1 : dIdx)"
+                                            class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60">
+                                        <span class="font-bold text-slate-100 truncate">
+                                            <span class="text-cyan-400 mr-1.5" x-text="openDocIdx === dIdx ? '▾' : '▸'"></span>
+                                            <span x-text="doc.filename"></span>
+                                        </span>
+                                        <span class="text-[10px] font-mono text-slate-400 shrink-0" x-text="(doc.category || 'DOC') + ' · ' + ((doc.text || '').length).toLocaleString('fr-FR') + ' car.'"></span>
+                                    </button>
+                                    <div x-show="openDocIdx === dIdx" x-cloak
+                                         class="p-4 border-t border-slate-800 text-[11px] font-mono text-slate-300 whitespace-pre-wrap max-h-[28rem] overflow-y-auto"
+                                         x-text="doc.text || '(Texte non extractible)'"></div>
+                                </div>
+                            </template>
+                        </div>
+                    </section>
+                </template>
+            </div>
+        </article>
+    </template>
+</div>
+
+<script>
+function sharedTenderView(token, initialState, initialPinRequired) {
+    return {
+        token,
+        shareState: initialState,
+        pinRequired: initialPinRequired,
+        pinInput: '',
+        pinError: '',
+        unlocking: false,
+        loading: false,
+        shareMeta: null,
+        tender: null,
+        analysis: null,
+        documents: [],
+        zipUrl: null,
+        showPrompt: false,
+        openDocIdx: 0,
+
+        get expiresText() {
+            if (!this.shareMeta?.expires_at) return '';
+            try {
+                return new Date(this.shareMeta.expires_at).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+            } catch (e) { return ''; }
+        },
+
+        async init() {
+            if (this.shareState === 'ok' && !this.pinRequired) {
+                await this.loadSharedData();
+            }
+        },
+
+        async unlockWithPin() {
+            if (!this.pinInput.trim() || this.unlocking) return;
+            this.unlocking = true;
+            this.pinError = '';
+            try {
+                const res = await fetch(`/api/share/${encodeURIComponent(this.token)}/unlock`, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ pin: this.pinInput.trim() }),
+                });
+                if (res.ok) {
+                    this.pinRequired = false;
+                    await this.loadSharedData();
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    this.pinError = err.detail || 'Code PIN incorrect.';
+                }
+            } catch (e) {
+                this.pinError = 'Erreur réseau.';
+            } finally {
+                this.unlocking = false;
+            }
+        },
+
+        async loadSharedData() {
+            this.loading = true;
+            try {
+                const res = await fetch(`/api/share/${encodeURIComponent(this.token)}/data`, { credentials: 'same-origin' });
+                if (res.status === 401) {
+                    this.pinRequired = true;
+                    return;
+                }
+                if (!res.ok) {
+                    this.shareState = 'expired';
+                    return;
+                }
+                const data = await res.json();
+                this.shareMeta = data.share;
+                this.tender = data.tender;
+                this.analysis = data.analysis;
+                this.documents = data.documents || [];
+                this.zipUrl = data.zip_download_url || null;
+            } catch (e) {
+                this.shareState = 'expired';
+            } finally {
+                this.loading = false;
+            }
+        },
+
+        formatDate(iso) {
+            if (!iso) return 'N/C';
+            try {
+                return new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+            } catch (e) { return iso; }
+        },
+
+        copyPrompt() {
+            if (!this.analysis?.expert_prompt) return;
+            navigator.clipboard?.writeText(this.analysis.expert_prompt).catch(() => {});
+        },
+    };
+}
+</script>
+</body>
+</html>

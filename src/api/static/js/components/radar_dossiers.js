@@ -28,6 +28,67 @@ window.BergagDossierMixin = function () {
         fullAnalysisStep: '',
         _ocrPollTimer: null,
 
+        // PDF / Print export state
+        pdfMenuOpen: false,
+        printMode: 'full',
+        printTimestamp: '',
+
+        exportPdf(mode = 'full') {
+            this.pdfMenuOpen = false;
+            this.printMode = mode || 'full';
+            this.printTimestamp = new Date().toLocaleString('fr-FR');
+
+            const snapshot = {
+                showAllItems: Boolean(this.showAllItems),
+                accPricing: Boolean(this.accPricing),
+                accConcurrence: Boolean(this.accConcurrence),
+                accScores: Boolean(this.accScores),
+                accAdmin: Boolean(this.accAdmin),
+            };
+
+            if (mode === 'rfq') {
+                document.body.classList.add('print-mode-rfq');
+                if ('showAllItems' in this) this.showAllItems = true;
+                if ('accPricing' in this) this.accPricing = false;
+                if ('accConcurrence' in this) this.accConcurrence = false;
+                if ('accScores' in this) this.accScores = false;
+                if ('accAdmin' in this) this.accAdmin = true;
+            } else if (mode === 'exec') {
+                document.body.classList.remove('print-mode-rfq');
+                if ('showAllItems' in this) this.showAllItems = false;
+                if ('accPricing' in this) this.accPricing = true;
+                if ('accConcurrence' in this) this.accConcurrence = true;
+                if ('accScores' in this) this.accScores = true;
+                if ('accAdmin' in this) this.accAdmin = false;
+            } else {
+                document.body.classList.remove('print-mode-rfq');
+                if ('showAllItems' in this) this.showAllItems = true;
+                if ('accPricing' in this) this.accPricing = true;
+                if ('accConcurrence' in this) this.accConcurrence = true;
+                if ('accScores' in this) this.accScores = true;
+                if ('accAdmin' in this) this.accAdmin = true;
+            }
+
+            const restore = () => {
+                document.body.classList.remove('print-mode-rfq');
+                if ('showAllItems' in this) this.showAllItems = snapshot.showAllItems;
+                if ('accPricing' in this) this.accPricing = snapshot.accPricing;
+                if ('accConcurrence' in this) this.accConcurrence = snapshot.accConcurrence;
+                if ('accScores' in this) this.accScores = snapshot.accScores;
+                if ('accAdmin' in this) this.accAdmin = snapshot.accAdmin;
+                this.printMode = 'full';
+                window.removeEventListener('afterprint', restore);
+            };
+            window.addEventListener('afterprint', restore, { once: true });
+
+            const trigger = () => setTimeout(() => window.print(), 120);
+            if (typeof this.$nextTick === 'function') {
+                this.$nextTick(trigger);
+            } else {
+                trigger();
+            }
+        },
+
         // Modal navigation history stack (Back / Forward across Buyer <-> Competitor <-> Closed Avis popups)
         dossierHistory: [],
         dossierHistoryIndex: -1,
@@ -212,6 +273,107 @@ window.BergagDossierMixin = function () {
         copyDirectLink() {
             navigator.clipboard?.writeText(window.location.href).then(() => {
                 Alpine.store('app').showToast('🔗 Lien direct copié !', 'success');
+            }).catch(() => {});
+        },
+
+        // Secure Read-Only Share Modal State & Methods
+        shareModalOpen: false,
+        shareCreating: false,
+        sharePreset: 'partner',
+        lastCreatedShare: null,
+        tenderShares: [],
+        shareForm: {
+            label: '',
+            expires_hours: 168,
+            include_analysis: true,
+            include_documents: true,
+            include_zip_download: false,
+            pin: '',
+        },
+
+        applySharePreset(preset) {
+            this.sharePreset = preset;
+            if (preset === 'partner') {
+                this.shareForm.include_analysis = true;
+                this.shareForm.include_documents = true;
+                this.shareForm.include_zip_download = false;
+            } else if (preset === 'supplier') {
+                this.shareForm.include_analysis = false;
+                this.shareForm.include_documents = true;
+                this.shareForm.include_zip_download = true;
+            } else if (preset === 'executive') {
+                this.shareForm.include_analysis = true;
+                this.shareForm.include_documents = false;
+                this.shareForm.include_zip_download = false;
+            }
+        },
+
+        async openShareModal() {
+            this.shareModalOpen = true;
+            this.lastCreatedShare = null;
+            await this.loadTenderShares();
+        },
+
+        async loadTenderShares() {
+            const pid = this.tender?.portal_id;
+            if (!pid) return;
+            try {
+                const res = await window.BergagAPI.get(`/api/tenders/${pid}/shares`);
+                if (res.ok) {
+                    const data = await res.json();
+                    this.tenderShares = Array.isArray(data?.shares) ? data.shares : [];
+                }
+            } catch (e) {}
+        },
+
+        async createShareLink() {
+            const pid = this.tender?.portal_id;
+            if (!pid || this.shareCreating) return;
+            this.shareCreating = true;
+            try {
+                const profile = localStorage.getItem('bergag_selected_profile')
+                    || Alpine.store('app')?.currentUser?.default_profile
+                    || 'special_ai_hybrid';
+                const res = await window.BergagAPI.post(`/api/tenders/${pid}/shares`, {
+                    profile_name: profile,
+                    label: this.shareForm.label || null,
+                    expires_hours: Number(this.shareForm.expires_hours || 168),
+                    include_analysis: !!this.shareForm.include_analysis,
+                    include_documents: !!this.shareForm.include_documents,
+                    include_zip_download: !!this.shareForm.include_zip_download,
+                    pin: (this.shareForm.pin || '').trim() || null,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.share_url) {
+                    this.lastCreatedShare = data;
+                    this.copyShareUrl(data.share_url);
+                    await this.loadTenderShares();
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur création lien de partage.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau partage.', 'error');
+            } finally {
+                this.shareCreating = false;
+            }
+        },
+
+        async revokeShareLink(token) {
+            if (!token) return;
+            try {
+                const res = await window.BergagAPI.delete(`/api/shares/${encodeURIComponent(token)}`);
+                if (res.ok) {
+                    Alpine.store('app').showToast('Lien révoqué.', 'info');
+                    if (this.lastCreatedShare?.token === token) this.lastCreatedShare = null;
+                    await this.loadTenderShares();
+                }
+            } catch (e) {}
+        },
+
+        copyShareUrl(url) {
+            if (!url) return;
+            navigator.clipboard?.writeText(url).then(() => {
+                Alpine.store('app').showToast('🔗 Lien de partage copié !', 'success');
             }).catch(() => {});
         },
 
