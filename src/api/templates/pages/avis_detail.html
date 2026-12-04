@@ -33,7 +33,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="flex items-center justify-end gap-1.5 w-full sm:w-auto overflow-x-auto no-scrollbar">
+                <div class="flex items-center justify-start sm:justify-end gap-1.5 w-full sm:w-auto min-w-0 max-w-full overflow-x-auto no-scrollbar touch-pan-x">
                     <button type="button" @click="runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
                             class="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0 disabled:opacity-60">
                         <span x-text="fullAnalysisRunning ? '⏳' : '⚡'"></span>
