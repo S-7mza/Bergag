@@ -243,11 +243,13 @@ def schedule_background_attachment_extraction(portal_id: int, cache_file: Path) 
     existing = _OCR_PREWARM_TASKS.get(portal_id)
     if existing is not None and not existing.done():
         return
-    if _archive_pdfs_already_cached(cache_file):
-        return
 
     async def _run_prewarm():
         try:
+            already_done = await asyncio.to_thread(_archive_pdfs_already_cached, cache_file)
+            if already_done:
+                return
+
             def _extract_sync():
                 worker = AttachmentWorker()
                 worker.extract_from_zip_bytes(cache_file.read_bytes(), archive_name=cache_file.name)
@@ -279,26 +281,8 @@ async def await_background_attachment_extraction(portal_id: int, timeout: float 
             logger.debug(f"Waiting for background OCR on #{portal_id} ended early: {err}")
 
 
-@router.get("/tenders/{portal_id}/attachment/ocr-status")
-async def get_tender_ocr_status(portal_id: int) -> Dict[str, Any]:
-    """Reports live background OCR/text-extraction readiness for a tender's cached .zip archive."""
-    from src.scraper.attachment_worker import HAS_TESSERACT, AttachmentWorker
-
-    cache_file = Path("data/attachments") / f"tender_{portal_id}.zip"
-    if not cache_file.exists() or cache_file.stat().st_size == 0:
-        return {
-            "portal_id": portal_id,
-            "status": "no_archive",
-            "has_zip": False,
-            "files_total": 0,
-            "files_ready": 0,
-            "chars_extracted": 0,
-            "ocr_applied": False,
-            "ocr_available": HAS_TESSERACT,
-        }
-
-    in_flight = _OCR_PREWARM_TASKS.get(portal_id)
-    running = in_flight is not None and not in_flight.done()
+def _inspect_ocr_status_sync(cache_file: Path) -> Dict[str, Any]:
+    from src.scraper.attachment_worker import AttachmentWorker
 
     files_total = 0
     files_ready = 0
@@ -334,7 +318,45 @@ async def get_tender_ocr_status(portal_id: int) -> Dict[str, Any]:
                 else:
                     files_ready += 1
     except Exception as err:
-        logger.debug(f"OCR status inspection error for #{portal_id}: {err}")
+        logger.debug(f"OCR status inspection error for '{cache_file.name}': {err}")
+
+    return {
+        "files_total": files_total,
+        "files_ready": files_ready,
+        "chars_extracted": chars_extracted,
+        "ocr_applied": ocr_applied,
+        "is_scanned": is_scanned,
+    }
+
+
+@router.get("/tenders/{portal_id}/attachment/ocr-status")
+async def get_tender_ocr_status(portal_id: int) -> Dict[str, Any]:
+    """Reports live background OCR/text-extraction readiness for a tender's cached .zip archive."""
+    import asyncio
+    from src.scraper.attachment_worker import HAS_TESSERACT
+
+    cache_file = Path("data/attachments") / f"tender_{portal_id}.zip"
+    if not cache_file.exists() or cache_file.stat().st_size == 0:
+        return {
+            "portal_id": portal_id,
+            "status": "no_archive",
+            "has_zip": False,
+            "files_total": 0,
+            "files_ready": 0,
+            "chars_extracted": 0,
+            "ocr_applied": False,
+            "ocr_available": HAS_TESSERACT,
+        }
+
+    in_flight = _OCR_PREWARM_TASKS.get(portal_id)
+    running = in_flight is not None and not in_flight.done()
+
+    info = await asyncio.to_thread(_inspect_ocr_status_sync, cache_file)
+    files_total = info["files_total"]
+    files_ready = info["files_ready"]
+    chars_extracted = info["chars_extracted"]
+    ocr_applied = info["ocr_applied"]
+    is_scanned = info["is_scanned"]
 
     if running:
         status = "running"
@@ -657,15 +679,19 @@ async def stream_tender_attachment_single_file(
     if not cache_file.exists():
         raise HTTPException(status_code=404, detail="Archive de consultation introuvable.")
 
-    try:
+    import asyncio
+
+    def _read_zip_member_sync() -> bytes:
         with zipfile.ZipFile(cache_file, 'r') as zf:
             matching_names = [n for n in zf.namelist() if n == path or n.endswith(path) or path.endswith(n)]
             if not matching_names:
-                raise HTTPException(status_code=404, detail=f"Fichier '{path}' introuvable dans l'archive.")
-            target_name = matching_names[0]
-            file_bytes = zf.read(target_name)
+                raise KeyError(path)
+            return zf.read(matching_names[0])
+
+    try:
+        file_bytes = await asyncio.to_thread(_read_zip_member_sync)
     except KeyError:
-        raise HTTPException(status_code=404, detail=f"Fichier '{path}' introuvable.")
+        raise HTTPException(status_code=404, detail=f"Fichier '{path}' introuvable dans l'archive.")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erreur d'extraction du document: {e}")
 

@@ -79,6 +79,11 @@ def _extract_cached_dce_text(portal_id: int, source_type: str) -> str:
     )
 
 
+async def _extract_cached_dce_text_async(portal_id: int, source_type: str) -> str:
+    import asyncio
+    return await asyncio.to_thread(_extract_cached_dce_text, portal_id, source_type)
+
+
 async def _load_tender_and_ao(portal_id: int, session: AsyncSession) -> tuple[Any, Optional[Any]]:
     stmt = (
         select(Tender)
@@ -248,7 +253,7 @@ async def _load_or_init_preparation(
 
     if state is None:
         src_type = (getattr(tender, "source_type", "bdc") or "bdc").lower()
-        dce_blob = _extract_cached_dce_text(pid, src_type)
+        dce_blob = await _extract_cached_dce_text_async(pid, src_type)
         state = build_initial_preparation(tender, ao_detail, dce_blob)
         await _persist_preparation(pid, state, session, updated_by)
 
@@ -339,7 +344,7 @@ async def analyze_tender_preparation(
     """Runs in-app AI DCE/CPS extraction (if API key set) or returns structured JSON prompt."""
     tender, ao = await _load_tender_and_ao(portal_id, session)
     src_type = (tender.source_type or "bdc").lower()
-    dce_blob = _extract_cached_dce_text(portal_id, src_type)
+    dce_blob = await _extract_cached_dce_text_async(portal_id, src_type)
 
     if mode == "prompt":
         prompt = build_preparation_extraction_prompt(tender, ao, dce_blob)
@@ -418,7 +423,7 @@ async def reset_tender_preparation(
     """Rebuilds deterministic Decree 2-22-431 baseline checklist & sourcing BOM."""
     tender, ao = await _load_tender_and_ao(portal_id, session)
     src_type = (tender.source_type or "bdc").lower()
-    dce_blob = _extract_cached_dce_text(portal_id, src_type)
+    dce_blob = await _extract_cached_dce_text_async(portal_id, src_type)
     fresh = build_initial_preparation(tender, ao, dce_blob)
     saved = await _persist_preparation(portal_id, fresh, session, updated_by=current_user.email)
     company = load_company_profile()
