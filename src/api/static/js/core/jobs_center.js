@@ -4,8 +4,10 @@
  * filters stale jobs so UI & DB pools never get saturated.
  */
 (function () {
-    const STORAGE_KEY = 'bergag_jobs_center_v1';
+    const STORAGE_KEY = 'bergag_jobs_center_v2';
     const STALE_CLIENT_MS = 20 * 60 * 1000;
+
+    try { localStorage.removeItem('bergag_jobs_center_v1'); } catch (e) {}
 
     function loadStoredJobs() {
         try {
@@ -16,7 +18,7 @@
             const now = Date.now();
             return parsed
                 .filter((j) => {
-                    if (!j || !j.id) return false;
+                    if (!j || !j.id || !j.title || j.title === 'undefined') return false;
                     const active = !['complete', 'failed'].includes(j.status);
                     if (active && j.createdAt && (now - j.createdAt) > STALE_CLIENT_MS) {
                         return false;
@@ -169,7 +171,12 @@
                     }
                     if (!r.ok) return;
                     const data = await r.json();
-                    const finalStatus = (data.status === 'complete' || data.status === 'failed') ? data.status : 'complete';
+                    if (data.status !== 'complete' && data.status !== 'failed') {
+                        // Filtered out by /api/jobs/active because it is stale/orphaned on server
+                        this.dismiss(job.id);
+                        return;
+                    }
+                    const finalStatus = data.status;
                     const nextJob = {
                         ...job,
                         status: finalStatus,
