@@ -1,17 +1,29 @@
 /**
  * Unified Action & Progress Center (Alpine.store('jobs')).
- * Persists active server jobs across page navigations and unifies progress
- * for Diagnostic IA BD, Score Recalculation, Active Sync/Reconciliation, and Ingestion.
+ * Uses a single-flight unified polling loop (never N separate timers) and
+ * filters stale jobs so UI & DB pools never get saturated.
  */
 (function () {
     const STORAGE_KEY = 'bergag_jobs_center_v1';
+    const STALE_CLIENT_MS = 20 * 60 * 1000;
 
     function loadStoredJobs() {
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
             if (!raw) return [];
             const parsed = JSON.parse(raw);
-            return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
+            if (!Array.isArray(parsed)) return [];
+            const now = Date.now();
+            return parsed
+                .filter((j) => {
+                    if (!j || !j.id) return false;
+                    const active = !['complete', 'failed'].includes(j.status);
+                    if (active && j.createdAt && (now - j.createdAt) > STALE_CLIENT_MS) {
+                        return false;
+                    }
+                    return true;
+                })
+                .slice(0, 6);
         } catch (e) {
             return [];
         }
@@ -19,7 +31,7 @@
 
     function saveStoredJobs(jobs) {
         try {
-            const serializable = (jobs || []).slice(0, 8).map((j) => ({
+            const serializable = (jobs || []).slice(0, 6).map((j) => ({
                 id: j.id,
                 kind: j.kind || 'server',
                 jobId: j.jobId || '',
@@ -50,11 +62,17 @@
         const store = {
             jobs: initial,
             minimized: false,
-            _timers: {},
             _callbacks: {},
+            _pollTimer: null,
+            _pollInFlight: false,
+            _lastDiscoveryTs: 0,
 
             get activeCount() {
                 return this.jobs.filter((j) => !['complete', 'failed'].includes(j.status)).length;
+            },
+
+            get activeServerCount() {
+                return this.jobs.filter((j) => (j.kind === 'server' || j.kind === 'server_live') && !['complete', 'failed'].includes(j.status)).length;
             },
 
             get hasJobs() {
@@ -62,15 +80,33 @@
             },
 
             init() {
-                // Resume polling any unfinished server jobs after page navigation
-                this.jobs.forEach((j) => {
-                    if (j.kind === 'server' && j.jobId && !['complete', 'failed'].includes(j.status)) {
-                        this._startPolling(j.id, j.jobId);
-                    }
-                });
-                // Discover any active server/admin/cron jobs running in other tabs or on the backend
-                setTimeout(() => this.syncActiveFromServer(), 600);
-                this._discoveryTimer = setInterval(() => this.syncActiveFromServer(), 12000);
+                setTimeout(() => this._tick(true), 600);
+                this._scheduleNextPoll();
+            },
+
+            _scheduleNextPoll() {
+                if (this._pollTimer) clearTimeout(this._pollTimer);
+                const intervalMs = this.activeServerCount > 0 ? 1500 : 15000;
+                this._pollTimer = setTimeout(async () => {
+                    await this._tick(false);
+                    this._scheduleNextPoll();
+                }, intervalMs);
+            },
+
+            async _tick(forceDiscovery = false) {
+                if (this._pollInFlight) return;
+                const now = Date.now();
+                const hasActiveServer = this.activeServerCount > 0;
+                if (!hasActiveServer && !forceDiscovery && (now - this._lastDiscoveryTs) < 14000) {
+                    return;
+                }
+                this._pollInFlight = true;
+                this._lastDiscoveryTs = now;
+                try {
+                    await this.syncActiveFromServer();
+                } finally {
+                    this._pollInFlight = false;
+                }
             },
 
             async syncActiveFromServer() {
@@ -82,59 +118,74 @@
                     if (!r.ok) return;
                     const data = await r.json();
                     const serverJobs = Array.isArray(data?.jobs) ? data.jobs : [];
-                    const activeLiveIds = new Set();
+                    const activeIds = new Set();
 
-                    serverJobs.forEach((sj) => {
-                        if (sj.kind === 'server' && sj.job_id) {
-                            const existing = this.jobs.find((j) => j.id === sj.id);
-                            if (!existing) {
-                                this._upsert({
-                                    id: sj.id,
-                                    kind: 'server',
-                                    jobId: sj.job_id,
-                                    title: sj.title || 'Tâche en cours',
-                                    icon: sj.icon || '⚡',
-                                    actionUrl: sj.action_url || '',
-                                    status: sj.status || 'in_progress',
-                                    progress: Number(sj.progress || 0),
-                                    message: sj.message || 'Traitement en cours...',
-                                    error: '',
-                                    steps: Array.isArray(sj.steps) ? sj.steps : [],
-                                    createdAt: Date.now(),
-                                });
-                                this._startPolling(sj.id, sj.job_id);
-                            }
-                        } else if (sj.kind === 'server_live') {
-                            activeLiveIds.add(sj.id);
-                            this._upsert({
-                                id: sj.id,
-                                kind: 'server_live',
-                                jobId: '',
-                                title: sj.title || 'Synchronisation',
-                                icon: sj.icon || '📥',
-                                actionUrl: sj.action_url || '/admin/ingestion',
-                                status: 'in_progress',
-                                progress: Number(sj.progress || 25),
-                                message: sj.message || 'En cours...',
-                                error: '',
-                                steps: Array.isArray(sj.steps) ? sj.steps : [],
-                                createdAt: Date.now(),
-                            });
-                        }
+                    serverJobs.slice(0, 6).forEach((sj) => {
+                        activeIds.add(sj.id);
+                        const existing = this.jobs.find((j) => j.id === sj.id);
+                        this._upsert({
+                            id: sj.id,
+                            kind: sj.kind || 'server',
+                            jobId: sj.job_id || '',
+                            title: existing?.title || sj.title || 'Tâche en cours',
+                            icon: existing?.icon || sj.icon || '⚡',
+                            actionUrl: existing?.actionUrl || sj.action_url || '',
+                            status: sj.status || 'in_progress',
+                            progress: Number(sj.progress ?? existing?.progress ?? 0),
+                            message: sj.message || existing?.message || 'Traitement en cours...',
+                            error: '',
+                            steps: (Array.isArray(sj.steps) && sj.steps.length > 0) ? sj.steps : (existing?.steps || []),
+                            createdAt: existing?.createdAt || Date.now(),
+                        });
                     });
 
-                    // Mark any previously active server_live job as complete if it finished
-                    this.jobs.forEach((j) => {
-                        if (j.kind === 'server_live' && j.status === 'in_progress' && !activeLiveIds.has(j.id)) {
-                            this._upsert({
-                                ...j,
-                                status: 'complete',
-                                progress: 100,
-                                message: 'Terminé',
-                            });
+                    // Finalize any tracked server jobs that are no longer active on the server
+                    const finishedCandidates = this.jobs.filter(
+                        (j) => (j.kind === 'server' || j.kind === 'server_live')
+                            && !['complete', 'failed'].includes(j.status)
+                            && !activeIds.has(j.id)
+                    );
+
+                    for (const j of finishedCandidates) {
+                        if (j.kind === 'server' && j.jobId) {
+                            await this._finalizeServerJob(j);
+                        } else {
+                            this._upsert({ ...j, status: 'complete', progress: 100, message: 'Terminé' });
                             window.dispatchEvent(new CustomEvent('bergag:job-complete', { detail: j }));
                         }
+                    }
+                } catch (e) {}
+            },
+
+            async _finalizeServerJob(job) {
+                try {
+                    const r = await fetch(`/api/jobs/${encodeURIComponent(job.jobId)}`, {
+                        credentials: 'same-origin',
+                        headers: authHeaders(),
                     });
+                    if (r.status === 404) {
+                        this.dismiss(job.id);
+                        return;
+                    }
+                    if (!r.ok) return;
+                    const data = await r.json();
+                    const finalStatus = (data.status === 'complete' || data.status === 'failed') ? data.status : 'complete';
+                    const nextJob = {
+                        ...job,
+                        status: finalStatus,
+                        progress: finalStatus === 'complete' ? 100 : Number(data.progress ?? job.progress ?? 100),
+                        message: data.message || (finalStatus === 'complete' ? 'Terminé' : 'Échec'),
+                        error: data.error || '',
+                        steps: data?.result?.steps || job.steps || [],
+                    };
+                    this._upsert(nextJob);
+                    if (finalStatus === 'complete') {
+                        window.dispatchEvent(new CustomEvent('bergag:job-complete', { detail: nextJob }));
+                        if (typeof this._callbacks[job.id] === 'function') {
+                            try { await this._callbacks[job.id](nextJob, data); } catch (e) {}
+                            delete this._callbacks[job.id];
+                        }
+                    }
                 } catch (e) {}
             },
 
@@ -172,7 +223,7 @@
                     steps,
                     createdAt: Date.now(),
                 });
-                this._startPolling(id, jobId);
+                this._tick(true).then(() => this._scheduleNextPoll());
             },
 
             trackLocalAction({ id, title, icon = '🔄', actionUrl = '', message = 'En cours...', progress = 25, steps = [] }) {
@@ -200,10 +251,6 @@
             },
 
             dismiss(id) {
-                if (this._timers[id]) {
-                    clearInterval(this._timers[id]);
-                    delete this._timers[id];
-                }
                 delete this._callbacks[id];
                 this.jobs = this.jobs.filter((j) => j.id !== id);
                 saveStoredJobs(this.jobs);
@@ -212,51 +259,6 @@
             clearFinished() {
                 this.jobs = this.jobs.filter((j) => !['complete', 'failed'].includes(j.status));
                 saveStoredJobs(this.jobs);
-            },
-
-            _startPolling(id, jobId) {
-                if (this._timers[id]) {
-                    clearInterval(this._timers[id]);
-                }
-                const pollOnce = async () => {
-                    try {
-                        const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
-                            credentials: 'same-origin',
-                            headers: authHeaders(),
-                        });
-                        if (r.status === 404) {
-                            this.dismiss(id);
-                            return;
-                        }
-                        if (!r.ok) return;
-                        const data = await r.json();
-                        const existing = this.jobs.find((j) => j.id === id) || {};
-                        const steps = data?.result?.steps || existing.steps || [];
-                        const nextJob = {
-                            ...existing,
-                            status: data.status || 'in_progress',
-                            progress: Number(data.progress ?? existing.progress ?? 0),
-                            message: data.message || existing.message || 'Traitement en cours...',
-                            error: data.error || '',
-                            steps,
-                        };
-                        this._upsert(nextJob);
-
-                        if (nextJob.status === 'complete' || nextJob.status === 'failed') {
-                            clearInterval(this._timers[id]);
-                            delete this._timers[id];
-                            if (nextJob.status === 'complete') {
-                                window.dispatchEvent(new CustomEvent('bergag:job-complete', { detail: nextJob }));
-                                if (typeof this._callbacks[id] === 'function') {
-                                    try { await this._callbacks[id](nextJob, data); } catch (e) {}
-                                    delete this._callbacks[id];
-                                }
-                            }
-                        }
-                    } catch (e) {}
-                };
-                pollOnce();
-                this._timers[id] = setInterval(pollOnce, 1100);
             },
         };
 

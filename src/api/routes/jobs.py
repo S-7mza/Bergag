@@ -32,8 +32,10 @@ def _infer_task_meta(job: Dict[str, Any]) -> Dict[str, str]:
     msg = str(job.get("message") or "").lower()
     if "diagnostic ia" in msg:
         return _TASK_META["task_sync_ai_db"]
-    if "recalcul" in msg or "calcul bdc" in msg or "calcul ao" in msg:
+    if "recalcul" in msg or "calcul bdc" in msg or "calcul ao" in msg or "score" in msg:
         return _TASK_META["task_recalculate_scores"]
+    if "synchronisation profil" in msg or ("profil" in msg and "sync" in msg):
+        return {"title": "Synchronisation Profils", "icon": "🎯", "action_url": "/admin/ingestion"}
     if "ao" in msg and "attribution" in msg:
         return _TASK_META["task_backfill_ao_awards"]
     if "appel" in msg or "ao" in msg:

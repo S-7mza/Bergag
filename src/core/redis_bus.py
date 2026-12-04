@@ -157,11 +157,25 @@ async def get_job_status(job_id: str) -> Optional[Dict[str, Any]]:
     return _LOCAL_JOBS.get(job_id)
 
 
-async def list_active_jobs() -> List[Dict[str, Any]]:
-    """Lists all currently queued or in-progress jobs across Redis and local fallback."""
+async def list_active_jobs(max_age_seconds: int = 1200) -> List[Dict[str, Any]]:
+    """Lists recent queued or in-progress jobs across Redis and local fallback, ignoring stale zombies."""
+    now_ts = time.time()
+
+    def _is_fresh_active(rec: Any) -> bool:
+        if not isinstance(rec, dict) or rec.get("status") not in ("queued", "in_progress"):
+            return False
+        upd = rec.get("updated_at") or rec.get("created_at")
+        if not upd:
+            return True
+        try:
+            dt = datetime.fromisoformat(str(upd).replace("Z", "+00:00"))
+            return (now_ts - dt.timestamp()) <= max_age_seconds
+        except Exception:
+            return True
+
     by_id: Dict[str, Dict[str, Any]] = {}
     for jid, rec in _LOCAL_JOBS.items():
-        if isinstance(rec, dict) and rec.get("status") in ("queued", "in_progress"):
+        if _is_fresh_active(rec):
             by_id[jid] = dict(rec)
 
     r = await get_redis_client()
@@ -178,7 +192,7 @@ async def list_active_jobs() -> List[Dict[str, Any]]:
                         try:
                             rec = json.loads(raw)
                             jid = str(rec.get("job_id") or "")
-                            if jid and rec.get("status") in ("queued", "in_progress"):
+                            if jid and _is_fresh_active(rec):
                                 by_id[jid] = rec
                         except Exception:
                             continue
@@ -189,7 +203,7 @@ async def list_active_jobs() -> List[Dict[str, Any]]:
         finally:
             await r.aclose()
 
-    return sorted(by_id.values(), key=lambda x: str(x.get("updated_at") or ""), reverse=True)
+    return sorted(by_id.values(), key=lambda x: str(x.get("updated_at") or ""), reverse=True)[:8]
 
 
 async def enqueue_job(
