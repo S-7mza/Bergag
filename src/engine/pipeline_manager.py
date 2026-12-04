@@ -85,14 +85,35 @@ class PipelineManager:
                 "execution_location": tender_metadata.get("execution_location", "Maroc (National)"),
                 "deadline_at": tender_metadata.get("deadline_at", "—"),
                 "main_category": tender_metadata.get("main_category", "Fournitures"),
+                "source_type": tender_metadata.get("source_type", "bdc"),
                 "match_score": tender_metadata.get("match_score", 85.0)
             })
         elif portal_id in self._memory_pipeline:
             # Preserve existing metadata
             existing = self._memory_pipeline[portal_id]
-            for key in ["reference", "title", "buyer_name", "execution_location", "deadline_at", "main_category", "match_score"]:
+            for key in ["reference", "title", "buyer_name", "execution_location", "deadline_at", "main_category", "source_type", "match_score"]:
                 if key in existing:
                     entry[key] = existing[key]
+
+        if session and not entry.get("title"):
+            try:
+                t_row = (
+                    await session.execute(
+                        select(Tender)
+                        .options(selectinload(Tender.buyer))
+                        .where(Tender.portal_id == portal_id)
+                    )
+                ).scalar_one_or_none()
+                if t_row:
+                    entry.setdefault("reference", t_row.reference)
+                    entry.setdefault("title", t_row.title)
+                    entry.setdefault("buyer_name", t_row.buyer.official_name if t_row.buyer else "Acheteur Public")
+                    entry.setdefault("execution_location", t_row.execution_location or "Maroc (National)")
+                    entry.setdefault("deadline_at", t_row.deadline_at.strftime("%d/%m/%Y %H:%M") if t_row.deadline_at else "—")
+                    entry.setdefault("main_category", t_row.main_category)
+                    entry.setdefault("source_type", getattr(t_row, "source_type", "bdc") or "bdc")
+            except Exception as e:
+                logger.debug(f"Pipeline metadata lookup skipped for #{portal_id}: {e}")
 
         # 1. Save to memory & JSON
         self._memory_pipeline[portal_id] = entry
@@ -160,9 +181,10 @@ class PipelineManager:
                     items.append({
                         "action_id": str(act.id),
                         "portal_id": t.portal_id,
+                        "source_type": getattr(t, "source_type", "bdc") or "bdc",
                         "reference": t.reference,
                         "title": t.title,
-                        "buyer_name": t.buyer.official_name if t.buyer else "Organisme Public",
+                        "buyer_name": t.buyer.official_name if t.buyer else "Acheteur Public",
                         "execution_location": t.execution_location or "Maroc (National)",
                         "deadline_at": t.deadline_at.strftime("%d/%m/%Y %H:%M") if t.deadline_at else "—",
                         "main_category": t.main_category,
@@ -175,16 +197,62 @@ class PipelineManager:
             except Exception as e:
                 logger.debug(f"DB pipeline query fallback to storage: {e}")
 
-        # If DB query returned nothing or session is offline, use memory/disk
-        if not items:
-            for p_id, item in sorted(
-                self._memory_pipeline.items(), 
-                key=lambda x: x[1].get("actioned_at", ""), 
-                reverse=True
-            ):
-                if action_filter and action_filter != "all" and item.get("action") != action_filter:
-                    continue
-                items.append(item)
+        # Merge memory/disk items not yet returned from DB (or when DB session is offline)
+        seen_ids = {int(it["portal_id"]) for it in items if it.get("portal_id")}
+        for p_id, item in sorted(
+            self._memory_pipeline.items(),
+            key=lambda x: x[1].get("actioned_at", ""),
+            reverse=True,
+        ):
+            if int(p_id) in seen_ids:
+                continue
+            if action_filter and action_filter != "all" and item.get("action") != action_filter:
+                continue
+            items.append(dict(item))
+
+        # Hydrate any items missing title/reference/buyer_name/source_type from Tender table
+        missing_meta_ids = [
+            int(it["portal_id"])
+            for it in items
+            if it.get("portal_id") and (not it.get("title") or not it.get("reference") or not it.get("source_type"))
+        ]
+        if session and missing_meta_ids:
+            try:
+                t_rows = (
+                    await session.execute(
+                        select(Tender)
+                        .options(selectinload(Tender.buyer))
+                        .where(Tender.portal_id.in_(missing_meta_ids))
+                    )
+                ).scalars().all()
+                t_map = {int(t.portal_id): t for t in t_rows}
+                for it in items:
+                    t_obj = t_map.get(int(it["portal_id"]))
+                    if not t_obj:
+                        continue
+                    it["reference"] = it.get("reference") or t_obj.reference
+                    it["title"] = it.get("title") or t_obj.title
+                    it["buyer_name"] = it.get("buyer_name") or (t_obj.buyer.official_name if t_obj.buyer else "Acheteur Public")
+                    it["execution_location"] = it.get("execution_location") or t_obj.execution_location or "Maroc (National)"
+                    it["deadline_at"] = it.get("deadline_at") or (t_obj.deadline_at.strftime("%d/%m/%Y %H:%M") if t_obj.deadline_at else "—")
+                    it["main_category"] = it.get("main_category") or t_obj.main_category
+                    it["source_type"] = it.get("source_type") or getattr(t_obj, "source_type", "bdc") or "bdc"
+            except Exception as e:
+                logger.debug(f"Pipeline DB hydration skipped: {e}")
+
+        # Fallback title & cached AI score if tender was not yet in DB
+        try:
+            from src.engine.ai_matching_agent import ai_matching_agent
+        except Exception:
+            ai_matching_agent = None
+        for it in items:
+            pid = it.get("portal_id")
+            if not it.get("title") and pid:
+                it["title"] = f"Consultation #{pid}"
+            if (not it.get("match_score")) and pid and ai_matching_agent is not None:
+                diag = ai_matching_agent.get_cached_diagnosis(int(pid))
+                if diag and getattr(diag, "matching_rate", None) is not None:
+                    it["match_score"] = round(float(diag.matching_rate), 1)
 
         return items
 
