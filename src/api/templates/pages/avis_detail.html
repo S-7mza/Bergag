@@ -60,7 +60,7 @@
                                 <span>📄</span> <span class="hidden md:inline">PDF</span> <span class="text-[10px] text-slate-400">▾</span>
                             </button>
                             <div x-show="pdfMenuOpen" x-cloak @click.away="pdfMenuOpen = false"
-                                 class="absolute right-0 mt-1.5 w-64 rounded-xl bg-[#11141b] border border-white/10 shadow-2xl p-1.5 space-y-1 z-40 text-left">
+                                 class="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-64 rounded-xl bg-[#11141b] border border-white/10 shadow-2xl p-1.5 space-y-1 z-40 text-left">
                                 <button type="button" @click="exportPdf('full')"
                                         class="w-full text-left px-3 py-2 rounded-lg hover:bg-emerald-500/15 text-xs text-slate-100 space-y-0.5">
                                     <div class="font-bold">📋 Dossier Complet</div>
