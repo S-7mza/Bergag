@@ -611,3 +611,43 @@ def test_admin_ao_awards_catchup_and_jal_backfill_ui_and_routes(monkeypatch):
         assert captured_calls[1][1]["keyword"] == "progiciel"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_recalculate_scores_live_progress_ui_and_task_steps(monkeypatch):
+    import asyncio
+    import src.api.routes.feed as feed_mod
+    import src.core.redis_bus as redis_bus
+    from src.workers.tasks import task_recalculate_scores
+
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "recalcJob" in home.text
+    assert "feed.js?v=20261204c" in home.text
+
+    feed_js = client.get("/static/js/pages/feed.js").text
+    assert "pollRecalculateJob" in feed_js
+    assert "data.status === 'queued'" in feed_js
+
+    recorded_states = []
+
+    async def fake_update_job_state(job_id, **kwargs):
+        recorded_states.append(kwargs)
+        return {"job_id": job_id, **kwargs}
+
+    monkeypatch.setattr("src.workers.tasks.update_job_state", fake_update_job_state)
+    monkeypatch.setattr("src.workers.tasks.bump_feed_cache_epoch", lambda *a, **kw: asyncio.sleep(0))
+    monkeypatch.setattr(feed_mod, "invalidate_feed_cache", lambda *a, **kw: None)
+
+    async def fake_prewarm(targets):
+        return None
+
+    monkeypatch.setattr(feed_mod, "prewarm_feed_caches", fake_prewarm)
+
+    res = asyncio.run(
+        task_recalculate_scores({"job_id": "job-recalc-1"}, profile_name="special_ai_hybrid", source_type="all")
+    )
+    assert res["count"] >= 2
+    assert len(res["steps"]) >= 4
+    assert all(st["status"] == "done" for st in res["steps"])
+    assert recorded_states[-1]["status"] == "complete"
+    assert recorded_states[-1]["progress"] == 100

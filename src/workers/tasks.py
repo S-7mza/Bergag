@@ -67,37 +67,78 @@ async def task_recalculate_scores(
     profile_name: Optional[str] = None,
     source_type: str = "all",
 ) -> Dict[str, Any]:
-    """ARQ task for /api/recalculate-scores."""
+    """ARQ task for /api/recalculate-scores with per-step live progress tracking."""
+    import time as _time
     from src.api.routes.feed import _all_prewarm_targets, invalidate_feed_cache, prewarm_feed_caches
     from src.engine.ai_matching_agent import ai_matching_agent
     from src.engine.scoring_cascade import ScoringCascadeEngine
 
     job_id = str(ctx.get("job_id") or "")
-    if job_id:
-        await update_job_state(job_id, status="in_progress", progress=10, message="Invalidation du cache...")
-
-    _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
-    if isinstance(_STAGE23_CACHE, dict):
-        _STAGE23_CACHE.clear()
-
-    if not profile_name or profile_name in ("all", "special_ai_hybrid", "software_data"):
-        ai_matching_agent.invalidate_diagnosis(profile_id=profile_name)
-    invalidate_feed_cache(profile_name, prewarm=False)
-
     targets = _all_prewarm_targets(profile_name)
     if source_type in ("bdc", "ao"):
         targets = [(p, s) for p, s in targets if s == source_type]
 
-    if job_id:
-        await update_job_state(job_id, progress=35, message=f"Recalcul de {len(targets)} flux...")
+    steps: List[Dict[str, Any]] = [
+        {"id": "invalidate", "label": "Invalidation des caches Score & IA", "status": "in_progress", "detail": ""},
+        *[
+            {"id": f"{p}:{s}", "label": f"Calcul {s.upper()} · {p}", "status": "pending", "detail": ""}
+            for p, s in targets
+        ],
+        {"id": "epoch", "label": "Publication de l'index temps réel", "status": "pending", "detail": ""},
+    ]
 
-    await prewarm_feed_caches(targets)
-    await bump_feed_cache_epoch(profile_name)
+    async def _emit(status: str, progress: int, message: str, error: Optional[str] = None) -> None:
+        if job_id:
+            await update_job_state(
+                job_id,
+                status=status,
+                progress=progress,
+                message=message,
+                result={"recalculated": [f"{p}:{s}" for p, s in targets], "count": len(targets), "steps": steps},
+                error=error,
+            )
 
-    res = {"recalculated": [f"{p}:{s}" for p, s in targets], "count": len(targets)}
-    if job_id:
-        await update_job_state(job_id, status="complete", progress=100, message="Recalcul terminé", result=res)
-    return res
+    try:
+        await _emit("in_progress", 10, "Invalidation des caches Score & IA...")
+        t0 = _time.monotonic()
+        _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
+        if isinstance(_STAGE23_CACHE, dict):
+            _STAGE23_CACHE.clear()
+
+        if not profile_name or profile_name in ("all", "special_ai_hybrid", "software_data"):
+            ai_matching_agent.invalidate_diagnosis(profile_id=profile_name)
+        invalidate_feed_cache(profile_name, prewarm=False)
+        steps[0]["status"] = "done"
+        steps[0]["detail"] = f"{_time.monotonic() - t0:.1f}s"
+
+        total_t = max(1, len(targets))
+        for idx, (prof_id, src_t) in enumerate(targets, start=1):
+            step = steps[idx]
+            step["status"] = "in_progress"
+            pct = 15 + int(((idx - 1) / total_t) * 75)
+            await _emit("in_progress", pct, f"Calcul {src_t.upper()} ({prof_id}) [{idx}/{total_t}]...")
+            t_step = _time.monotonic()
+            await prewarm_feed_caches([(prof_id, src_t)])
+            step["status"] = "done"
+            step["detail"] = f"{_time.monotonic() - t_step:.1f}s"
+
+        steps[-1]["status"] = "in_progress"
+        await _emit("in_progress", 95, "Synchronisation de l'index temps réel...")
+        t_ep = _time.monotonic()
+        await bump_feed_cache_epoch(profile_name)
+        steps[-1]["status"] = "done"
+        steps[-1]["detail"] = f"{_time.monotonic() - t_ep:.1f}s"
+
+        res = {"recalculated": [f"{p}:{s}" for p, s in targets], "count": len(targets), "steps": steps}
+        await _emit("complete", 100, f"Recalcul terminé ({len(targets)} flux mis à jour)")
+        return res
+    except Exception as exc:
+        for st in steps:
+            if st["status"] == "in_progress":
+                st["status"] = "failed"
+                st["detail"] = str(exc)[:120]
+        await _emit("failed", 100, f"Échec du recalcul : {exc}", error=str(exc))
+        raise
 
 
 async def task_attachment_fetch_and_extract(ctx: Dict[str, Any], portal_id: int) -> Dict[str, Any]:

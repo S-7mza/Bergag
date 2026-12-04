@@ -37,6 +37,8 @@
                 mobileFilterSheetOpen: false,
                 mobileMoreSheetOpen: false,
                 recalculatingScores: false,
+                recalcJob: null,
+                recalcPollTimer: null,
                 publishedWithin: 'all',
 
                 availableProfiles: [],
@@ -731,6 +733,14 @@
 
                 init() {
                     window.__BERGAG_SHOW_TOAST__ = (msg, type) => this.showToast(msg, type);
+                    window.__bergagPullRefreshHandler = async () => {
+                        if (!this.isAuthenticated) return;
+                        const jobs = [this.fetchFeed(), this.fetchMarketPulse()];
+                        if (window.BergagPWA && window.BergagPWA.notifEnabled) {
+                            jobs.push(window.BergagPWA.checkHighScoreOffers());
+                        }
+                        await Promise.allSettled(jobs);
+                    };
 
                     // Restore persisted session from localStorage & handle global 401 -> login
                     if (!window.__bergagFetchWrapped) {
@@ -894,6 +904,96 @@
 
 
                 serverFeedExhausted: false,
+                loadingAction: '',
+                refreshing: false,
+                _fetchMorePromise: null,
+                _feedUrlCache: new Map(),
+                _basePoolByKey: new Map(),
+
+                _parseFrDateMs(str) {
+                    if (!str) return NaN;
+                    const parts = String(str).trim().split(/[\s/:]+/);
+                    if (parts.length >= 5) {
+                        return new Date(parts[2], parts[1] - 1, parts[0], parts[3], parts[4]).getTime();
+                    }
+                    const ms = new Date(str).getTime();
+                    return isNaN(ms) ? NaN : ms;
+                },
+
+                _applyOptimisticFilter(pool) {
+                    if (!Array.isArray(pool) || pool.length === 0) return null;
+                    const nowMs = Date.now();
+                    const urgList = (this.selectedUrgency && this.selectedUrgency !== 'all')
+                        ? this.selectedUrgency.split(',').map(s => s.trim()).filter(Boolean)
+                        : [];
+                    const urgRanges = {
+                        '1d': [0, 1], '24h': [0, 1], 'urgent_24h': [0, 1], 'under_1d': [0, 1],
+                        '2d': [1, 2], '48h': [1, 2], 'urgent_48h': [1, 2], '1_2d': [1, 2],
+                        '3d': [2, 3], '72h': [2, 3], '2_3d': [2, 3],
+                        '4d': [3, 4], '3_4d': [3, 4],
+                        '1w': [0, 7], '7d': [0, 7], 'under_1w': [0, 7],
+                        '2w': [7, 14], '14d': [7, 14], '1_2w': [7, 14],
+                        '1m': [14, 30], '30d': [14, 30], '2w_1m': [14, 30],
+                    };
+                    const pw = (this.publishedWithin || 'all').toLowerCase();
+                    const pwCutoff = pw === '24h' ? nowMs - 86400000
+                        : (pw === '48h' ? nowMs - 2 * 86400000
+                        : ((pw === '7d' || pw === '1w') ? nowMs - 7 * 86400000 : null));
+                    const regTerms = (this.selectedRegion && this.selectedRegion !== 'all')
+                        ? this.selectedRegion.split(',').map(r => r.trim().toLowerCase()).filter(Boolean)
+                        : [];
+                    const cat = (this.selectedCategory || 'all').toLowerCase();
+                    const minSc = Number(this.minScore || 0);
+                    const q = (this.searchQuery || '').trim().toLowerCase();
+
+                    return pool.filter((it) => {
+                        if (!it) return false;
+                        if (minSc > 0 && (it.match_score || 0) < minSc) return false;
+                        if (q) {
+                            const hay = `${it.portal_id} ${it.reference || ''} ${it.title || ''} ${it.buyer_name || ''} ${it.execution_location || ''}`.toLowerCase();
+                            if (!hay.includes(q)) return false;
+                        }
+                        const dlMs = this._parseFrDateMs(it.deadline_at);
+                        const isClosed = it.decision_verdict === 'CLÔTURÉ' || (!isNaN(dlMs) && dlMs <= nowMs);
+                        const isCancelled = it.decision_verdict === 'ANNULÉ' || it.status === 'annule' || it.status === 'cancelled';
+                        if (this.statusFilter === 'open' && (isClosed || isCancelled)) return false;
+                        if (this.statusFilter === 'closed' && !isClosed) return false;
+                        if (this.statusFilter === 'cancelled' && !isCancelled) return false;
+                        if (regTerms.length > 0) {
+                            const loc = (it.execution_location || '').toLowerCase();
+                            if (!regTerms.some(rt => loc.includes(rt))) return false;
+                        }
+                        if (cat !== 'all') {
+                            const mc = (it.main_category || '').toLowerCase();
+                            if (cat === 'both' || cat === 'materiel_services' || cat === 'fournitures_services') {
+                                if (!mc.includes('fourniture') && !mc.includes('service')) return false;
+                            } else if (cat === 'fournitures' || cat === 'materiel') {
+                                if (!mc.includes('fourniture') && !mc.includes('materiel')) return false;
+                            } else if (!mc.includes(cat)) {
+                                return false;
+                            }
+                        }
+                        if (urgList.length > 0) {
+                            if (isNaN(dlMs)) return false;
+                            const ok = urgList.some((k) => {
+                                const r = urgRanges[k];
+                                if (!r) return true;
+                                const minB = nowMs + r[0] * 86400000;
+                                const maxB = r[1] !== null ? nowMs + r[1] * 86400000 : Infinity;
+                                return dlMs > minB && dlMs <= maxB;
+                            });
+                            if (!ok) return false;
+                        }
+                        if (pwCutoff !== null) {
+                            const pubMs = this._parseFrDateMs(it.published_at);
+                            if (isNaN(pubMs) || pubMs < pwCutoff) return false;
+                        }
+                        if (this.alignmentFilter === 'aligned' && it.alignment_feedback !== 'aligned') return false;
+                        if (this.alignmentFilter === 'misaligned' && it.alignment_feedback !== 'misaligned') return false;
+                        if (this.alignmentFilter === 'unreviewed' && it.alignment_feedback) return false;
+                        return true;
+                    });
+                },
 
                 buildFeedUrl(limitVal = 300, offsetVal = 0) {
                     let url = `/api/feed?profile_name=${this.selectedProfile}&min_score=${this.minScore}&role=${this.currentUser.role}&sort_by=${this.sortBy}&source_type=${this.sourceType || 'bdc'}&limit=${limitVal}&offset=${offsetVal}`;
@@ -909,57 +1009,91 @@
                 },
 
                 async fetchMoreFromServer(batchSize = 300) {
-                    if (this.loadingMore || this.serverFeedExhausted) return;
+                    if (this._fetchMorePromise) {
+                        await this._fetchMorePromise;
+                    }
+                    if (this.serverFeedExhausted) return;
+
+                    this.loadingMore = true;
+                    const run = (async () => {
+                        try {
+                            const tok = localStorage.getItem('bergag_token') || '';
+                            const res = await fetch(this.buildFeedUrl(batchSize, this.items.length), {
+                                credentials: 'same-origin',
+                                headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
+                            });
+                            if (!res.ok) return;
+                            const more = await res.json();
+                            if (!Array.isArray(more) || more.length === 0) {
+                                this.serverFeedExhausted = true;
+                                this.feedStats.total = this.items.length;
+                                return;
+                            }
+                            const existingIds = new Set(this.items.map(i => i.portal_id));
+                            const uniqueMore = more.filter(i => !existingIds.has(i.portal_id));
+                            this.items = [...this.items, ...uniqueMore];
+                            if (more.length < batchSize) {
+                                this.serverFeedExhausted = true;
+                                this.feedStats.total = this.items.length;
+                            }
+                        } catch (e) {
+                            // Ignore transient error
+                        } finally {
+                            this.loadingMore = false;
+                            this._fetchMorePromise = null;
+                        }
+                    })();
+                    this._fetchMorePromise = run;
+                    await run;
+                },
+
+                async showAllItems() {
+                    if (this.loadingAction === 'all') return;
+                    this.loadingAction = 'all';
                     this.loadingMore = true;
                     try {
-                        const res = await fetch(this.buildFeedUrl(batchSize, this.items.length));
-                        if (!res.ok) return;
-                        const more = await res.json();
-                        if (!Array.isArray(more) || more.length === 0) {
-                            this.serverFeedExhausted = true;
-                            return;
+                        if (this._fetchMorePromise) {
+                            await this._fetchMorePromise;
                         }
-                        const existingIds = new Set(this.items.map(i => i.portal_id));
-                        const uniqueMore = more.filter(i => !existingIds.has(i.portal_id));
-                        this.items = [...this.items, ...uniqueMore];
-                        if (more.length < batchSize) {
-                            this.serverFeedExhausted = true;
+                        if (!this.serverFeedExhausted && this.items.length < (this.feedStats.total || 0)) {
+                            await this.fetchMoreFromServer(5000);
                         }
-                    } catch (e) {
-                        // Ignore transient error
+                        await new Promise(r => setTimeout(r, 180));
+                        this.displayLimit = this.items.length;
+                        this.feedStats.total = Math.max(this.feedStats.total || 0, this.items.length);
+                        this.showToast(`✓ ${this.items.length.toLocaleString('fr-FR')} consultations affichées`, 'success');
                     } finally {
+                        this.loadingAction = '';
                         this.loadingMore = false;
                     }
                 },
 
-                async showAllItems() {
-                    if (!this.serverFeedExhausted && this.items.length < (this.feedStats.total || 0)) {
-                        await this.fetchMoreFromServer(5000);
-                    }
-                    this.displayLimit = this.items.length;
-                },
-
                 async loadMoreItems() {
+                    if (this.loadingAction || this.loadingMore) return;
+                    this.loadingAction = 'more';
+                    this.loadingMore = true;
 
-                    if (this.loadingMore) return;
-
-                    if (this.displayLimit < this.items.length) {
-                        this.loadingMore = true;
-                        requestAnimationFrame(() => {
+                    try {
+                        if (this.displayLimit < this.items.length) {
+                            await new Promise(r => setTimeout(r, 200));
                             this.displayLimit = Math.min(this.items.length, this.displayLimit + 50);
-                            this.loadingMore = false;
                             if (!this.serverFeedExhausted && (this.items.length - this.displayLimit) <= 50 && this.items.length < (this.feedStats.total || 0)) {
                                 this.fetchMoreFromServer(300);
                             }
-                        });
-                        return;
-                    }
+                            return;
+                        }
 
-                    if (!this.serverFeedExhausted && this.items.length < (this.feedStats.total || 0)) {
-                        await this.fetchMoreFromServer(300);
-                        this.displayLimit = Math.min(this.items.length, this.displayLimit + 50);
+                        if (!this.serverFeedExhausted && this.items.length < (this.feedStats.total || 0)) {
+                            await this.fetchMoreFromServer(300);
+                            this.displayLimit = Math.min(this.items.length, this.displayLimit + 50);
+                        } else {
+                            this.displayLimit = this.items.length;
+                            this.feedStats.total = this.items.length;
+                        }
+                    } finally {
+                        this.loadingAction = '';
+                        this.loadingMore = false;
                     }
-
                 },
 
 
@@ -1092,31 +1226,104 @@
                     }
                 },
 
+                dismissRecalcJob() {
+                    if (this.recalcPollTimer) {
+                        clearInterval(this.recalcPollTimer);
+                        this.recalcPollTimer = null;
+                    }
+                    this.recalcJob = null;
+                    this.recalculatingScores = false;
+                },
+
+                async pollRecalculateJob(jobId) {
+                    if (!jobId) return;
+                    if (this.recalcPollTimer) clearInterval(this.recalcPollTimer);
+                    const headers = window.BergagAPI ? window.BergagAPI.authHeaders() : {};
+                    const pollOnce = async () => {
+                        try {
+                            const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { headers });
+                            if (!r.ok) return;
+                            const job = await r.json();
+                            const steps = job?.result?.steps || this.recalcJob?.steps || [];
+                            this.recalcJob = {
+                                job_id: jobId,
+                                status: job.status || 'in_progress',
+                                progress: Number(job.progress ?? 0),
+                                message: job.message || 'Recalcul en cours...',
+                                error: job.error || '',
+                                steps,
+                            };
+                            if (job.status === 'complete') {
+                                clearInterval(this.recalcPollTimer);
+                                this.recalcPollTimer = null;
+                                this.recalculatingScores = false;
+                                try {
+                                    Object.keys(localStorage).forEach(k => {
+                                        if (k.startsWith('bergag_feed_swr_')) localStorage.removeItem(k);
+                                    });
+                                } catch (e) {}
+                                this.showToast('✅ Scores BDC & AO recalculés avec succès !', 'success');
+                                await this.fetchFeed();
+                            } else if (job.status === 'failed') {
+                                clearInterval(this.recalcPollTimer);
+                                this.recalcPollTimer = null;
+                                this.recalculatingScores = false;
+                                this.showToast('Erreur recalcul : ' + (job.error || job.message || 'Échec'), 'error');
+                            }
+                        } catch (e) {}
+                    };
+                    await pollOnce();
+                    if (this.recalcJob && !['complete', 'failed'].includes(this.recalcJob.status)) {
+                        this.recalcPollTimer = setInterval(pollOnce, 1200);
+                    }
+                },
+
                 async recalculateScores() {
+                    if (this.recalculatingScores) return;
                     this.recalculatingScores = true;
                     try {
                         const prof = encodeURIComponent(this.selectedProfile || 'special_ai_hybrid');
-                        const srcType = encodeURIComponent(this.sourceType || 'bdc');
-                        const res = await fetch(`/api/recalculate-scores?profile_name=${prof}&source_type=${srcType}`, {
+                        const res = await fetch(`/api/recalculate-scores?profile_name=${prof}&source_type=all`, {
                             method: 'POST',
                             headers: window.BergagAPI ? window.BergagAPI.authHeaders() : {},
                         });
-                        const data = await res.json();
-                        if (res.ok && data.status === 'ok') {
-                            try {
-                                Object.keys(localStorage).forEach(k => {
-                                    if (k.startsWith('bergag_feed_swr_')) localStorage.removeItem(k);
-                                });
-                            } catch (e) {}
-                            this.showToast('Scores BDC & AO recalculés avec succès !', 'success');
-                            await this.fetchFeed();
+                        const data = await res.json().catch(() => ({}));
+                        if (res.ok && (data.status === 'queued' || data.status === 'ok')) {
+                            const initSteps = [
+                                { id: 'invalidate', label: 'Invalidation des caches Score & IA', status: 'in_progress', detail: '' },
+                                ...(data.recalculated || []).map((t) => {
+                                    const [p, s] = String(t).split(':');
+                                    return { id: t, label: `Calcul ${(s || '').toUpperCase()} · ${p || ''}`, status: 'pending', detail: '' };
+                                }),
+                                { id: 'epoch', label: "Publication de l'index temps réel", status: 'pending', detail: '' },
+                            ];
+                            this.recalcJob = {
+                                job_id: data.job_id || '',
+                                status: data.status === 'ok' ? 'complete' : 'queued',
+                                progress: data.status === 'ok' ? 100 : 5,
+                                message: data.status === 'ok' ? 'Recalcul terminé' : 'Recalcul BDC & AO en cours...',
+                                error: '',
+                                steps: initSteps,
+                            };
+                            this.showToast('🔄 Recalcul BDC & AO lancé en arrière-plan...', 'info');
+                            if (data.job_id && data.status !== 'ok') {
+                                await this.pollRecalculateJob(data.job_id);
+                            } else {
+                                try {
+                                    Object.keys(localStorage).forEach(k => {
+                                        if (k.startsWith('bergag_feed_swr_')) localStorage.removeItem(k);
+                                    });
+                                } catch (e) {}
+                                this.recalculatingScores = false;
+                                await this.fetchFeed();
+                            }
                         } else {
+                            this.recalculatingScores = false;
                             this.showToast('Erreur recalcul : ' + (data.detail || 'Accès refusé'), 'error');
                         }
                     } catch (e) {
-                        this.showToast('Erreur lors du recalcul des scores : ' + e, 'error');
-                    } finally {
                         this.recalculatingScores = false;
+                        this.showToast('Erreur lors du recalcul des scores : ' + e, 'error');
                     }
                 },
 
@@ -1696,9 +1903,26 @@
                         && this.studioFilter === 'all'
                         && this.sortBy === 'score_desc';
                     const swrKey = `bergag_feed_swr_${this.selectedProfile || 'it_hardware'}_${this.sourceType || 'bdc'}_${this.statusFilter || 'all'}`;
+                    const basePoolKey = `${this.selectedProfile || 'it_hardware'}__${this.sourceType || 'bdc'}`;
+                    const initialLimit = window.innerWidth < 768 ? 30 : 60;
+                    const url = this.buildFeedUrl(initialLimit, 0);
 
-                    let hydratedFromSwr = false;
-                    if (isDefaultFeed) {
+                    // 1. Instant client-side URL cache hit (0ms filter toggling)
+                    const memCached = this._feedUrlCache.get(url);
+                    if (memCached && (Date.now() - memCached.ts) < 300000) {
+                        this.items = memCached.items;
+                        if (memCached.stats) this.feedStats = { ...this.feedStats, ...memCached.stats };
+                        this.displayLimit = window.innerWidth < 768 ? 30 : 50;
+                        this.selectedIndex = 0;
+                        this.loading = false;
+                        if ((Date.now() - memCached.ts) < 30000) {
+                            this.refreshing = false;
+                            return;
+                        }
+                    }
+
+                    let hydratedInstant = Boolean(memCached);
+                    if (!hydratedInstant && isDefaultFeed) {
                         try {
                             const raw = localStorage.getItem(swrKey);
                             if (raw) {
@@ -1707,22 +1931,35 @@
                                     this.items = cached.items;
                                     if (cached.stats) this.feedStats = { ...this.feedStats, ...cached.stats };
                                     this.displayLimit = window.innerWidth < 768 ? 30 : 50;
-                                    hydratedFromSwr = true;
+                                    hydratedInstant = true;
                                 }
                             }
                         } catch (e) {}
                     }
 
-                    this.loading = !hydratedFromSwr;
+                    // 2. Non-blocking optimistic pre-filter on existing pool when switching filters
+                    if (!hydratedInstant && this._basePoolByKey.has(basePoolKey)) {
+                        const opt = this._applyOptimisticFilter(this._basePoolByKey.get(basePoolKey));
+                        if (opt && opt.length > 0) {
+                            this.items = opt;
+                            this.sortLocalItems();
+                            this.displayLimit = window.innerWidth < 768 ? 30 : 50;
+                            this.selectedIndex = 0;
+                            hydratedInstant = true;
+                        }
+                    }
+
+                    this.loading = !hydratedInstant;
+                    this.refreshing = hydratedInstant;
 
                     try {
                         this.serverFeedExhausted = false;
-                        const initialLimit = window.innerWidth < 768 ? 30 : 60;
-                        const url = this.buildFeedUrl(initialLimit, 0);
-
-                        
-
-                        const res = await fetch(url, { signal });
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch(url, {
+                            signal,
+                            credentials: 'same-origin',
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
+                        });
 
                         const totalHeader = res.headers.get('x-total-count');
 
@@ -1734,7 +1971,8 @@
                         const studioStudiedHeader = res.headers.get('x-count-studio-studied');
                         const studioGoHeader = res.headers.get('x-count-studio-go');
 
-                        this.items = await res.json();
+                        const fetchedItems = await res.json();
+                        this.items = Array.isArray(fetchedItems) ? fetchedItems : [];
                         this.sortLocalItems();
 
                         this.displayLimit = 50;
@@ -1765,7 +2003,18 @@
 
                         }
 
+                        if (this._feedUrlCache.size >= 40) {
+                            const oldestKey = this._feedUrlCache.keys().next().value;
+                            this._feedUrlCache.delete(oldestKey);
+                        }
+                        this._feedUrlCache.set(url, {
+                            ts: Date.now(),
+                            items: this.items,
+                            stats: { ...this.feedStats },
+                        });
+
                         if (isDefaultFeed && Array.isArray(this.items) && this.items.length > 0) {
+                            this._basePoolByKey.set(basePoolKey, this.items);
                             try {
                                 localStorage.setItem(swrKey, JSON.stringify({
                                     ts: Date.now(),
@@ -1786,6 +2035,7 @@
                         if (this._feedAbortController === currentController) {
 
                             this.loading = false;
+                            this.refreshing = false;
 
                         }
 
