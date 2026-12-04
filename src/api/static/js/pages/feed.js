@@ -83,6 +83,8 @@
 
                 studioFilter: 'all',
 
+                integrityFilter: 'all',
+
 
 
                 searchQuery: '',
@@ -996,6 +998,8 @@
                         if (this.alignmentFilter === 'aligned' && it.alignment_feedback !== 'aligned') return false;
                         if (this.alignmentFilter === 'misaligned' && it.alignment_feedback !== 'misaligned') return false;
                         if (this.alignmentFilter === 'unreviewed' && it.alignment_feedback) return false;
+                        if (this.integrityFilter === 'hide_arranged' && it.dedicated_risk && (it.dedicated_risk.score || 0) >= 60) return false;
+                        if (this.integrityFilter === 'suspects_only' && !(it.dedicated_risk && (it.dedicated_risk.score || 0) >= 35)) return false;
                         return true;
                     });
                 },
@@ -1010,6 +1014,7 @@
                     if (this.statusFilter && this.statusFilter !== 'all') url += `&status_filter=${encodeURIComponent(this.statusFilter)}`;
                     if (this.alignmentFilter && this.alignmentFilter !== 'all') url += `&alignment_filter=${encodeURIComponent(this.alignmentFilter)}`;
                     if (this.studioFilter && this.studioFilter !== 'all') url += `&studio_filter=${encodeURIComponent(this.studioFilter)}`;
+                    if (this.integrityFilter && this.integrityFilter !== 'all') url += `&integrity_filter=${encodeURIComponent(this.integrityFilter)}`;
                     return url;
                 },
 
@@ -1562,6 +1567,10 @@
 
                     if (this.alignmentFilter === 'unreviewed') chips.push({ key: 'alignmentFilter', label: '⏳ Non évalués' });
 
+                    if (this.integrityFilter === 'hide_arranged') chips.push({ key: 'integrityFilter', label: '🛡️ Sans marchés orientés' });
+
+                    if (this.integrityFilter === 'suspects_only') chips.push({ key: 'integrityFilter', label: '⚠️ Suspects orientés' });
+
                     if (this.sortBy && this.sortBy !== 'score_desc') {
                         const sortLabels = {
                             'ai_score_desc': 'Tri: 🤖 Top Score IA (Décroissant)',
@@ -1597,6 +1606,8 @@
                     if (key === 'region') this.selectedRegion = 'all';
 
                     if (key === 'category') this.selectedCategory = 'all';
+
+                    if (key === 'integrityFilter') this.integrityFilter = 'all';
 
                     if (key === 'urgency') {
 
@@ -1964,6 +1975,7 @@
                         && this.minScore === 0
                         && this.alignmentFilter === 'all'
                         && this.studioFilter === 'all'
+                        && this.integrityFilter === 'all'
                         && this.sortBy === 'score_desc';
                     const swrKey = `bergag_feed_swr_${this.selectedProfile || 'it_hardware'}_${this.sourceType || 'bdc'}_${this.statusFilter || 'all'}`;
                     const basePoolKey = `${this.selectedProfile || 'it_hardware'}__${this.sourceType || 'bdc'}`;
@@ -2396,6 +2408,8 @@
                     this.alignmentFilter = 'all';
 
                     this.studioFilter = 'all';
+
+                    this.integrityFilter = 'all';
 
                     this.sortBy = 'score_desc';
 

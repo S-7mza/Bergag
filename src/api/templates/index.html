@@ -2075,6 +2075,14 @@
                             <option value="nogo">⛔ Écartés Studio (NO-GO)</option>
                         </select>
 
+                        <select x-model="integrityFilter" @change="fetchFeed()"
+                                :class="integrityFilter !== 'all' ? 'border-amber-500/45 bg-amber-500/15 text-amber-300 font-semibold' : 'border-white/[0.08] bg-[#0a0c10] text-slate-300'"
+                                class="w-full sm:w-auto max-w-full min-w-0 truncate px-2.5 py-1.5 rounded-lg border text-xs outline-none transition-colors">
+                            <option value="all">🛡️ Intégrité : Tous</option>
+                            <option value="hide_arranged">✅ Masquer orientés (≥60%)</option>
+                            <option value="suspects_only">⚠️ Suspects orientés (≥35%)</option>
+                        </select>
+
                         <button x-show="activeFilterChips.length > 0" @click="resetFilters()" class="ml-auto text-[11px] text-slate-400 hover:text-white transition-colors whitespace-nowrap">
                             Réinitialiser tout
                         </button>
@@ -2352,6 +2360,13 @@
                                                               x-text="'🧠 ' + item.antigravity_study.priority_tier"></span>
                                                     </template>
 
+                                                    <template x-if="item.dedicated_risk">
+                                                        <span class="px-1.5 py-0.5 rounded font-medium border text-[10px] inline-flex items-center gap-1"
+                                                              :class="item.dedicated_risk.level === 'high' ? 'border-amber-500/45 bg-amber-500/15 text-amber-300' : 'border-slate-700 bg-slate-800/80 text-slate-300'"
+                                                              :title="'Indice marché orienté : ' + (item.dedicated_risk.reasons || []).join(' • ')"
+                                                              x-text="(item.dedicated_risk.level === 'high' ? '⚠️ ' : '⏱️ ') + item.dedicated_risk.label"></span>
+                                                    </template>
+
                                                     <!-- Compact Alignment Feedback -->
                                                     <div @click.stop class="inline-flex items-center">
                                                         <template x-if="item.alignment_feedback === 'aligned'">
@@ -2511,6 +2526,13 @@
                                     <template x-if="item.antigravity_study">
                                         <span class="px-1.5 py-0.5 rounded-md font-mono font-bold border border-emerald-500/35 bg-emerald-500/15 text-emerald-300 text-[10px]"
                                               x-text="'🧠 ' + item.antigravity_study.priority_tier"></span>
+                                    </template>
+
+                                    <template x-if="item.dedicated_risk">
+                                        <span class="px-1.5 py-0.5 rounded-md font-medium border text-[10px]"
+                                              :class="item.dedicated_risk.level === 'high' ? 'border-amber-500/45 bg-amber-500/15 text-amber-300' : 'border-slate-700 bg-slate-800/80 text-slate-300'"
+                                              :title="(item.dedicated_risk.reasons || []).join(' • ')"
+                                              x-text="(item.dedicated_risk.level === 'high' ? '⚠️ ' : '⏱️ ') + item.dedicated_risk.label"></span>
                                     </template>
                                 </div>
 
@@ -3253,6 +3275,15 @@
                             <li x-show="activeTender?.ao_detail?.visite_obligatoire" class="flex items-start gap-1.5 text-amber-300 font-medium">
                                 <span class="shrink-0">⚠️</span>
                                 <span x-text="'Visite des lieux obligatoire' + (activeTender?.ao_detail?.visite_date ? ' (' + activeTender.ao_detail.visite_date + ')' : '')"></span>
+                            </li>
+                            <li x-show="activeTender?.dedicated_risk" class="flex flex-col gap-1 text-amber-300 font-medium pt-0.5">
+                                <div class="flex items-start gap-1.5">
+                                    <span class="shrink-0" x-text="activeTender?.dedicated_risk?.level === 'high' ? '⚠️' : '⏱️'"></span>
+                                    <span x-text="(activeTender?.dedicated_risk?.label || 'Indice marché orienté') + ' : ' + ((activeTender?.dedicated_risk?.reasons || []).join(' • '))"></span>
+                                </div>
+                                <div x-show="activeTender?.dedicated_risk?.dominant_winner"
+                                     class="ml-5 text-[10px] font-mono text-amber-200/80 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1"
+                                     x-text="'Titulaire dominant chez cet acheteur : ' + (activeTender?.dedicated_risk?.dominant_winner?.name || '') + ' (' + (activeTender?.dedicated_risk?.dominant_winner?.wins || 0) + '/' + (activeTender?.dedicated_risk?.dominant_winner?.total || 0) + ' BDC, ' + (activeTender?.dedicated_risk?.dominant_winner?.share_pct || 0) + '%)'"></div>
                             </li>
                             <template x-for="flag in (activeTender?.red_flags || []).slice(0, 2)" :key="flag">
                                 <li class="flex items-start gap-1.5 text-amber-200/90">
@@ -5115,7 +5146,7 @@
 
 
 
-    <script src="/static/js/pages/feed.js?v=20261204d"></script>
+    <script src="/static/js/pages/feed.js?v=20261204e"></script>
 
 </body>
 

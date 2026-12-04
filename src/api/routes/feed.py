@@ -29,6 +29,12 @@ from src.scraper.client import PortalHttpClient
 from src.scraper.detail_spider import DetailSpider
 from src.scraper.attachment_worker import AttachmentWorker
 from src.engine.ai_matching_agent import ai_matching_agent
+from src.engine.dedicated_risk import (
+    attach_dedicated_risk_to_items,
+    evaluate_dedicated_risk,
+    fetch_buyer_single_devis_stats,
+    fetch_same_day_burst_counts,
+)
 from src.api.schemas import AIMatchingDiagnosis
 from src.api.auth import User, get_current_user, require_role, user_can_access_profile
 from src.engine.cancellation_tracker import (
@@ -523,6 +529,7 @@ async def get_tender_feed(
     status_filter: Optional[str] = Query("all", description="Status filter: 'all', 'open' (eliminate closed), 'closed'"),
     alignment_filter: Optional[str] = Query("all", description="Filter by expert alignment: 'all', 'aligned' (confirmés alignés), 'misaligned', 'unreviewed')"),
     studio_filter: Optional[str] = Query("all", description="Filter by Antigravity Studio diagnosis: 'all', 'studied', 'pending', 'p1', 'p2', 'go', 'consider', 'nogo'"),
+    integrity_filter: Optional[str] = Query("all", description="Forensic integrity filter: 'all', 'hide_arranged', 'suspects_only'"),
     exclude_closed: bool = Query(False, description="Whether to eliminate closed/expired offers"),
     sort_by: Optional[str] = Query("score_desc", description="Sort criteria (score_desc, score_asc, ai_score_desc, ai_score_asc, deadline_asc, deadline_desc, items_desc, items_asc, id_desc, id_asc)"),
     source_type: str = Query("bdc", pattern="^(bdc|ao|all)$", description="Filter by tender type: 'bdc' (default), 'ao', or 'all'"),
@@ -551,6 +558,7 @@ async def get_tender_feed(
     status_filter = _q(status_filter)
     alignment_filter = _q(alignment_filter)
     studio_filter = _q(studio_filter)
+    integrity_filter = (_q(integrity_filter) or "all").lower()
     exclude_closed = _q(exclude_closed)
     sort_by = _q(sort_by)
     source_type = _q(source_type)
@@ -1210,7 +1218,23 @@ async def get_tender_feed(
     else:  # default "score_desc"
         feed_items.sort(key=lambda x: (x.match_score, get_ai_score(x), x.portal_id), reverse=True)
 
-    return feed_items[offset : offset + limit]
+    if integrity_filter in ("hide_arranged", "suspects_only"):
+        await attach_dedicated_risk_to_items(session, feed_items[:600])
+        if integrity_filter == "hide_arranged":
+            feed_items = [
+                it for it in feed_items
+                if not (it.dedicated_risk and it.dedicated_risk.get("score", 0) >= 60)
+            ]
+        elif integrity_filter == "suspects_only":
+            feed_items = [
+                it for it in feed_items
+                if it.dedicated_risk and it.dedicated_risk.get("score", 0) >= 35
+            ]
+        return feed_items[offset : offset + limit]
+
+    paged_items = feed_items[offset : offset + limit]
+    await attach_dedicated_risk_to_items(session, paged_items)
+    return paged_items
 
 @router.post("/reconcile-cancellations")
 async def trigger_cancellation_reconciliation(
@@ -1464,12 +1488,31 @@ async def get_tender_detail(
         },
     }
 
+    buyer_name_str = t.buyer.official_name if t.buyer else "Acheteur Inconnu"
+    buyer_stats_map = await fetch_buyer_single_devis_stats(session, [buyer_name_str])
+    burst_map = await fetch_same_day_burst_counts(session, [t.portal_id])
+    items_blob = " ".join(
+        f"{li.designation or ''} {li.technical_specs or ''}"
+        for li in (t.line_items or [])
+    )
+    dedicated_risk_out = evaluate_dedicated_risk(
+        source_type=t_source,
+        published_at=t.published_at,
+        deadline_at=t.deadline_at,
+        title=t.title,
+        items_text=items_blob,
+        line_item_count=len(t.line_items or []),
+        attachment_available=bool(t.attachment_available),
+        same_day_count=burst_map.get(t.portal_id, 0),
+        buyer_stats=buyer_stats_map.get(buyer_name_str),
+    )
+
     return TenderDetailResponse(
         portal_id=t.portal_id,
         source_type=t_source,
         reference=t.reference,
         title=t.title,
-        buyer_name=t.buyer.official_name if t.buyer else "Acheteur Inconnu",
+        buyer_name=buyer_name_str,
         execution_location=t.execution_location or "Maroc (National)",
         main_category=t.main_category,
         prestation_type=resolved_prestation,
@@ -1491,6 +1534,7 @@ async def get_tender_detail(
         antigravity_study=ag_study_out,
         ao_detail=ao_info_detail,
         profile_config=profile_cfg_payload,
+        dedicated_risk=dedicated_risk_out,
         line_items=[
             LineItemSchema(
                 item_order=i.item_order,
