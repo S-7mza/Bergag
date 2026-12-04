@@ -879,7 +879,7 @@
                                 }
                                 this._lastScrollY = y;
 
-                                if (this.activeModule === 'feed' && this.displayLimit < (this.feedStats.total || this.items.length) && !this.loadingMore) {
+                                if (this.activeModule === 'feed' && this.displayLimit < (this.feedStats.total || this.items.length) && !this.loadingMore && !this.loadingAction) {
                                     if ((window.innerHeight + y) >= (document.documentElement.scrollHeight - 450)) {
                                         this.loadMoreItems();
                                     }
@@ -1037,27 +1037,36 @@
                     return url;
                 },
 
-                async fetchMoreFromServer(batchSize = 300) {
+                async fetchMoreFromServer(batchSize = 100) {
                     if (this._fetchMorePromise) {
                         await this._fetchMorePromise;
                     }
                     if (this.serverFeedExhausted) return;
+                    if (this._fetchMoreErrorTs && (Date.now() - this._fetchMoreErrorTs) < 5000) return;
 
-                    this.loadingMore = true;
+                    const ownLoading = !this.loadingAction;
+                    if (ownLoading) this.loadingMore = true;
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => controller.abort(), 15000);
                     const run = (async () => {
                         try {
                             const tok = localStorage.getItem('bergag_token') || '';
                             const res = await fetch(this.buildFeedUrl(batchSize, this.items.length), {
+                                signal: controller.signal,
                                 credentials: 'same-origin',
                                 headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
                             });
-                            if (!res.ok) return;
+                            if (!res.ok) {
+                                this._fetchMoreErrorTs = Date.now();
+                                return;
+                            }
                             const more = await res.json();
                             if (!Array.isArray(more) || more.length === 0) {
                                 this.serverFeedExhausted = true;
                                 this.feedStats.total = this.items.length;
                                 return;
                             }
+                            this._fetchMoreErrorTs = 0;
                             const existingIds = new Set(this.items.map(i => i.portal_id));
                             const uniqueMore = more.filter(i => !existingIds.has(i.portal_id));
                             this.items = [...this.items, ...uniqueMore];
@@ -1066,9 +1075,10 @@
                                 this.feedStats.total = this.items.length;
                             }
                         } catch (e) {
-                            // Ignore transient error
+                            this._fetchMoreErrorTs = Date.now();
                         } finally {
-                            this.loadingMore = false;
+                            clearTimeout(timer);
+                            if (ownLoading) this.loadingMore = false;
                             this._fetchMorePromise = null;
                         }
                     })();
@@ -1104,16 +1114,16 @@
 
                     try {
                         if (this.displayLimit < this.items.length) {
-                            await new Promise(r => setTimeout(r, 200));
+                            await new Promise(r => setTimeout(r, 150));
                             this.displayLimit = Math.min(this.items.length, this.displayLimit + 50);
                             if (!this.serverFeedExhausted && (this.items.length - this.displayLimit) <= 50 && this.items.length < (this.feedStats.total || 0)) {
-                                this.fetchMoreFromServer(300);
+                                this.fetchMoreFromServer(100);
                             }
                             return;
                         }
 
                         if (!this.serverFeedExhausted && this.items.length < (this.feedStats.total || 0)) {
-                            await this.fetchMoreFromServer(300);
+                            await this.fetchMoreFromServer(100);
                             this.displayLimit = Math.min(this.items.length, this.displayLimit + 50);
                         } else {
                             this.displayLimit = this.items.length;
@@ -1147,7 +1157,7 @@
 
                         entries.forEach(entry => {
 
-                            if (entry.isIntersecting && this.displayLimit < (this.feedStats.total || this.items.length) && !this.loadingMore) {
+                            if (entry.isIntersecting && this.displayLimit < (this.feedStats.total || this.items.length) && !this.loadingMore && !this.loadingAction) {
 
                                 this.loadMoreItems();
 
