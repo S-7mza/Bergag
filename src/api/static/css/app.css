@@ -385,6 +385,10 @@ html.light .doc-inset {
     background: #f8fafc !important;
     border-color: #e2e8f0 !important;
 }
+html.light .doc-spec-chip {
+    background: #f8fafc !important;
+    border-color: #e2e8f0 !important;
+}
 html.light .doc-toolbar {
     background: rgba(255, 255, 255, 0.96) !important;
     border-color: #cbd5e1 !important;

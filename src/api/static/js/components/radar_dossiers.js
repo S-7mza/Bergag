@@ -169,6 +169,46 @@ window.BergagDossierMixin = function () {
             return !isNaN(diff) && diff > 0 && diff < 48 * 3600000;
         },
 
+        formatShortDate(raw, includeTime = true) {
+            if (!raw) return 'N/C';
+            const ms = this._parseDeadlineMs(raw);
+            if (isNaN(ms)) return String(raw);
+            const d = new Date(ms);
+            const datePart = d.toLocaleDateString('fr-FR', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+            });
+            if (!includeTime) return datePart;
+            const hh = String(d.getHours()).padStart(2, '0');
+            const mm = String(d.getMinutes()).padStart(2, '0');
+            return `${datePart} · ${hh}:${mm}`;
+        },
+
+        parseTechSpecs(raw) {
+            if (!raw) return [];
+            const normalized = String(raw)
+                .replace(/\r\n?/g, '\n')
+                .replace(/\s+[•●▪]\s+/g, '\n')
+                .replace(/\s+-\s+(?=[A-ZÀ-ÿ0-9])/g, '\n')
+                .replace(/;\s+(?=[A-ZÀ-ÿ0-9])/g, '\n');
+            const lines = normalized
+                .split('\n')
+                .map((s) => s.replace(/^[\s\-•●▪]+/, '').trim())
+                .filter(Boolean);
+            return lines.map((line) => {
+                const colonIdx = line.indexOf(':');
+                if (colonIdx > 1 && colonIdx <= 34) {
+                    const key = line.slice(0, colonIdx).trim();
+                    const val = line.slice(colonIdx + 1).trim();
+                    if (key && val && !/^https?$/i.test(key)) {
+                        return { key, val, raw: line };
+                    }
+                }
+                return { key: '', val: line, raw: line };
+            });
+        },
+
         copyDirectLink() {
             navigator.clipboard?.writeText(window.location.href).then(() => {
                 Alpine.store('app').showToast('🔗 Lien direct copié !', 'success');
