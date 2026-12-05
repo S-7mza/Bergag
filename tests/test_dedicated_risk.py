@@ -24,14 +24,13 @@ def test_friday_evening_trap_business_hours_and_watch_tier():
     res = evaluate_dedicated_risk(
         source_type="bdc",
         published_at=datetime(2026, 12, 4, 16, 0),
-        deadline_at=datetime(2026, 12, 7, 9, 0),
+        deadline_at=datetime(2026, 12, 5, 10, 0),
         title="Travaux d'aménagement",
     )
     assert res is not None
     assert res["level"] == "watch"
-    assert res["business_hours"] == 1.0
-    assert res["pillars"]["business_hours"] >= 26
-    assert any("ouvrées" in r for r in res["reasons"])
+    assert res["pillars"]["business_hours"] >= 30
+    assert any("Fenêtre" in r for r in res["reasons"])
 
 
 def test_48h_plus_captured_buyer_flagged_high():

@@ -297,6 +297,17 @@ class AoIngestionSpider:
                 if m_box_amt:
                     inline_award_amt = _parse_mad_amount(m_box_amt.group(1))
 
+                m_pub = re.search(
+                    r"(?:Date\s+de\s+(?:mise\s+en\s+ligne|publication)|Publi[eé]\s+le)\s*[:\-]?\s*(\d{2}/\d{2}/\d{4}(?:\s+\d{2}:\d{2})?)",
+                    box_text,
+                    re.IGNORECASE,
+                )
+                from zoneinfo import ZoneInfo
+                morocco_tz = ZoneInfo("Africa/Casablanca")
+                parsed_pub = _parse_ao_deadline(m_pub.group(1)) if m_pub else None
+                if parsed_pub and parsed_pub.tzinfo is None:
+                    parsed_pub = parsed_pub.replace(tzinfo=morocco_tz)
+
                 results.append({
                     "portal_id": portal_id,
                     "ref_consultation": ref_consultation,
@@ -313,7 +324,7 @@ class AoIngestionSpider:
                     "winner_name": inline_winner,
                     "awarded_amount_mad": inline_award_amt,
                     "deadline_at": _parse_ao_deadline(deadline_raw),
-                    "published_at": datetime.now(timezone.utc),
+                    "published_at": parsed_pub or datetime.now(morocco_tz),
                     "portal_detail_url": detail_url,
                     "status": "active",
                 })

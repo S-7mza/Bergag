@@ -106,14 +106,17 @@ class BdcIngestionService:
         # Standardized compound natural key matching AwardMatcher
         compound_key = compute_compound_ref_key(buyer.official_name, reference, year)[:255]
 
+        from zoneinfo import ZoneInfo
+        morocco_tz = ZoneInfo("Africa/Casablanca")
+
         def safe_dt(val: Optional[str]) -> datetime:
             if not val:
-                return datetime.now(timezone.utc)
+                return datetime.now(morocco_tz)
             try:
                 dt = datetime.fromisoformat(val)
-                return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+                return dt.astimezone(morocco_tz) if dt.tzinfo else dt.replace(tzinfo=morocco_tz)
             except Exception:
-                return datetime.now(timezone.utc)
+                return datetime.now(morocco_tz)
 
         published_dt = safe_dt(detail_data.get("published_at"))
         deadline_dt = safe_dt(detail_data.get("deadline_at"))

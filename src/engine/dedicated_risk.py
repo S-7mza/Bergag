@@ -194,17 +194,13 @@ def evaluate_dedicated_risk(
         biz_hours_val = compute_business_hours(pub_cmp, dl_cmp)
 
         if stype == "bdc" and window_hours > 0:
-            if biz_hours_val <= 8.5:
+            if window_hours <= 24.5:
                 p_timing += 30
-                reasons.append(f"Fenêtre utile critique ({biz_hours_val:.1f}h ouvrées)")
-                short_tag = short_tag or f"{biz_hours_val:.1f}h ouvrées"
-            elif biz_hours_val <= 16.0:
-                p_timing += 24
-                reasons.append(f"Seulement {biz_hours_val:.0f}h ouvrées utiles")
-                short_tag = short_tag or f"{biz_hours_val:.0f}h ouvrées"
+                reasons.append(f"Fenêtre critique ≤ 24h ({window_hours:.0f}h)")
+                short_tag = short_tag or "Fenêtre ≤24h"
             elif window_hours <= 48.5:
-                p_timing += 18
-                reasons.append("Fenêtre légale min. 48h")
+                p_timing += 22
+                reasons.append(f"Fenêtre légale min. 48h ({window_hours:.0f}h)")
                 short_tag = short_tag or "Fenêtre 48h"
 
             if pub_cmp.hour >= 18 or pub_cmp.hour < 7 or pub_cmp.weekday() >= 5:
