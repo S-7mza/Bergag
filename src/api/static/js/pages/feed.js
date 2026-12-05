@@ -3020,6 +3020,16 @@
                     this.aoPromptMaxChars = this.activeTender?.source_type === 'ao' ? 32000 : 12000;
                     if (!portalId) return;
                     try {
+                        const cachedRaw = localStorage.getItem(`bergag_prompt_cache_v1_${portalId}`);
+                        if (cachedRaw) {
+                            const cached = JSON.parse(cachedRaw);
+                            if (cached && cached.prompt && (Date.now() - (cached.generatedAt || 0)) < 7 * 86400 * 1000) {
+                                this.aoPromptText = cached.prompt;
+                                this.aoPromptMeta = cached.meta || { char_count: cached.prompt.length };
+                            }
+                        }
+                    } catch (e) {}
+                    try {
                         const res = await fetch(`/api/tenders/${portalId}/ai-brief`);
                         if (res.ok) {
                             const data = await res.json();
@@ -3049,6 +3059,13 @@
                             this.aoPromptText = data.prompt || '';
                             this.aoPromptMeta = data;
                             this.aoPromptShowPreview = true;
+                            try {
+                                localStorage.setItem(`bergag_prompt_cache_v1_${portalId}`, JSON.stringify({
+                                    prompt: this.aoPromptText,
+                                    meta: data,
+                                    generatedAt: Date.now(),
+                                }));
+                            } catch (e) {}
                             const copied = await this._copyPromptText(this.aoPromptText);
                             if (copied) {
                                 this.showToast(`📋 Prompt généré et copié (${(data.char_count || 0).toLocaleString()} car.) — prêt à coller dans votre IA !`, 'success');

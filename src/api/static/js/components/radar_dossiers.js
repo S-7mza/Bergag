@@ -164,18 +164,55 @@ window.BergagDossierMixin = function () {
         textStudioModalOpen: false,
         textStudioMode: 'prompt', // 'prompt' | 'synthesis'
         textStudioTab: 'read',    // 'read' | 'edit'
+        textStudioDraft: '',
 
         openTextStudio(mode = 'prompt', tab = 'read') {
             this.textStudioMode = mode;
             this.textStudioTab = tab;
+            this.textStudioDraft = (mode === 'prompt' ? this.aoPromptText : this.aoBriefSummary) || '';
             this.textStudioModalOpen = true;
         },
 
-        async copyTextStudio() {
-            const txt = this.textStudioMode === 'prompt' ? this.aoPromptText : this.aoBriefSummary;
+        switchTextStudioTab(tab) {
+            if (tab === 'edit' && this.textStudioTab !== 'edit') {
+                this.textStudioDraft = (this.textStudioMode === 'prompt' ? this.aoPromptText : this.aoBriefSummary) || '';
+            }
+            this.textStudioTab = tab;
+        },
+
+        async copyTextStudioContent() {
+            const txt = this.textStudioTab === 'edit'
+                ? this.textStudioDraft
+                : (this.textStudioMode === 'prompt' ? this.aoPromptText : this.aoBriefSummary);
             if (!txt) return;
             const ok = await this._copyPromptText(txt);
             Alpine.store('app').showToast(ok ? '📋 Texte copié !' : 'Copie manuelle requise.', ok ? 'success' : 'warning');
+        },
+
+        async copyTextStudio() {
+            return this.copyTextStudioContent();
+        },
+
+        applyTextStudioEdit() {
+            const nextVal = this.textStudioDraft || '';
+            if (this.textStudioMode === 'prompt') {
+                this.aoPromptText = nextVal;
+                const pid = this.tender?.portal_id;
+                if (pid) {
+                    try {
+                        localStorage.setItem(`bergag_prompt_cache_v1_${pid}`, JSON.stringify({
+                            prompt: nextVal,
+                            meta: { ...(this.aoPromptMeta || {}), char_count: nextVal.length },
+                            generatedAt: Date.now(),
+                        }));
+                    } catch (e) {}
+                }
+                Alpine.store('app').showToast('✓ Prompt mis à jour.', 'success');
+            } else {
+                this.aoBriefSummary = nextVal;
+                Alpine.store('app').showToast('✓ Synthèse mise à jour (pensez à Enregistrer).', 'success');
+            }
+            this.textStudioTab = 'read';
         },
 
         formatRichText(raw) {
@@ -593,6 +630,19 @@ window.BergagDossierMixin = function () {
             this.aoBriefEditMode = true;
             this.aoPromptMaxChars = this.tender?.source_type === 'ao' ? 32000 : 12000;
             if (!portalId) return;
+
+            // Restore previously generated prompt from localStorage if still fresh (< 7 days)
+            try {
+                const cachedRaw = localStorage.getItem(`bergag_prompt_cache_v1_${portalId}`);
+                if (cachedRaw) {
+                    const cached = JSON.parse(cachedRaw);
+                    if (cached && cached.prompt && (Date.now() - (cached.generatedAt || 0)) < 7 * 86400 * 1000) {
+                        this.aoPromptText = cached.prompt;
+                        this.aoPromptMeta = cached.meta || { char_count: cached.prompt.length };
+                    }
+                }
+            } catch (e) {}
+
             try {
                 const res = await window.BergagAPI.get(`/api/tenders/${portalId}/ai-brief`);
                 if (res.ok) {
@@ -624,6 +674,13 @@ window.BergagDossierMixin = function () {
                     this.aoPromptText = data.prompt || '';
                     this.aoPromptMeta = data;
                     this.aoPromptShowPreview = true;
+                    try {
+                        localStorage.setItem(`bergag_prompt_cache_v1_${portalId}`, JSON.stringify({
+                            prompt: this.aoPromptText,
+                            meta: data,
+                            generatedAt: Date.now(),
+                        }));
+                    } catch (e) {}
                     const cpsBadge = data.cps_included ? ' · CPS inclus' : (data.has_zip ? ' · PJ incluses' : ' · Sans PJ');
                     const copied = await this._copyPromptText(this.aoPromptText);
                     if (copied) {
