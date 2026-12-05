@@ -70,17 +70,25 @@
                         class="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-500/40 font-bold text-[11px]">
                     📋 Copier le Prompt
                 </button>
+                <button type="button" x-show="aoPromptText" @click="openTextStudio('prompt', 'read')"
+                        class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-bold text-[11px]"
+                        title="Ouvrir le prompt en grand format (Lecture & Édition)">
+                    ⛶ Agrandir / Éditer
+                </button>
             </div>
         </div>
 
         <div x-show="aoPromptText" x-cloak class="space-y-1.5">
             <div class="flex items-center justify-between text-[10px] text-slate-400">
                 <span x-text="(aoPromptMeta?.char_count || aoPromptText.length).toLocaleString('fr-FR') + ' caractères'"></span>
-                <button type="button" @click="aoPromptShowPreview = !aoPromptShowPreview" class="text-indigo-300 hover:underline font-semibold"
-                        x-text="aoPromptShowPreview ? '🙈 Masquer' : '👁️ Aperçu du prompt'"></button>
+                <div class="flex items-center gap-3">
+                    <button type="button" @click="openTextStudio('prompt', 'edit')" class="text-emerald-300 hover:underline font-semibold">✏️ Éditer en popup</button>
+                    <button type="button" @click="aoPromptShowPreview = !aoPromptShowPreview" class="text-indigo-300 hover:underline font-semibold"
+                            x-text="aoPromptShowPreview ? '🙈 Masquer' : '👁️ Aperçu rapide'"></button>
+                </div>
             </div>
-            <textarea x-show="aoPromptShowPreview" readonly rows="6" x-model="aoPromptText"
-                      class="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-lg text-[11px] font-mono text-slate-300 outline-none"></textarea>
+            <textarea x-show="aoPromptShowPreview" rows="6" x-model="aoPromptText"
+                      class="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-lg text-[11px] font-mono text-slate-300 outline-none focus:border-indigo-500"></textarea>
         </div>
 
         <div class="border-t border-slate-800/80 pt-3 space-y-2">
@@ -97,10 +105,17 @@
                             :class="aoBriefDecision === 'NO-GO' ? 'bg-rose-500/20 text-rose-300 border-rose-500/50' : 'bg-slate-950 text-slate-400 border-slate-800'"
                             class="px-2 py-0.5 rounded-lg font-bold border">🔴 NO-GO</button>
                 </div>
-                <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="saveAoBrief()" :disabled="aoBriefSaving"
-                        class="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-[11px]">
-                    <span x-text="aoBriefSaving ? 'Sauvegarde...' : '💾 Enregistrer Synthèse'"></span>
-                </button>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" @click="openTextStudio('synthesis', 'read')"
+                            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-bold text-[11px]"
+                            title="Ouvrir la synthèse en grand format (Lecture & Édition)">
+                        ⛶ Agrandir / Éditer
+                    </button>
+                    <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="saveAoBrief()" :disabled="aoBriefSaving"
+                            class="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-[11px]">
+                        <span x-text="aoBriefSaving ? 'Sauvegarde...' : '💾 Enregistrer Synthèse'"></span>
+                    </button>
+                </div>
             </div>
             <textarea x-model="aoBriefSummary" rows="4"
                       placeholder="Collez ici la synthèse générée par votre IA (ChatGPT, Claude, Gemini...)..."
@@ -130,5 +145,83 @@
                 <button type="button" @click="openTextPreview(f.raw_path)" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-semibold shrink-0">📖 Texte / OCR</button>
             </div>
         </template>
+    </div>
+
+    <!-- Popup Reader & Editor Modal for AI Prompt & Synthesis -->
+    <div x-show="textStudioModalOpen" x-cloak
+         class="no-print fixed inset-0 z-[85] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div @click.outside="textStudioModalOpen = false"
+             class="bg-[#0d111a] border border-slate-700/80 rounded-t-3xl sm:rounded-2xl max-w-4xl w-full h-[90dvh] sm:h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+            <div class="px-4 sm:px-5 py-3 border-b border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-base" x-text="textStudioMode === 'prompt' ? '🤖' : '📝'"></span>
+                    <div class="min-w-0">
+                        <div class="text-xs sm:text-sm font-bold text-white truncate"
+                             x-text="textStudioMode === 'prompt' ? 'Prompt IA Structuré' : 'Synthèse Stratégique IA'"></div>
+                        <div class="text-[10px] font-mono text-slate-400"
+                             x-text="((textStudioMode === 'prompt' ? aoPromptText : aoBriefSummary) || '').length.toLocaleString('fr-FR') + ' caractères'"></div>
+                    </div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <div class="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-[11px]">
+                        <button type="button" @click="textStudioTab = 'read'"
+                                :class="textStudioTab === 'read' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white'"
+                                class="px-2.5 py-1 rounded-md transition-colors">👁️ Lecture</button>
+                        <button type="button" @click="textStudioTab = 'edit'"
+                                :class="textStudioTab === 'edit' ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'"
+                                class="px-2.5 py-1 rounded-md transition-colors">✏️ Éditer</button>
+                    </div>
+                    <button type="button" @click="textStudioModalOpen = false"
+                            class="w-7 h-7 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 flex items-center justify-center text-lg">&times;</button>
+                </div>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-4 sm:p-6">
+                <div x-show="textStudioTab === 'read'"
+                     class="text-xs sm:text-[13px] space-y-1 max-w-none"
+                     x-html="formatRichText(textStudioMode === 'prompt' ? aoPromptText : aoBriefSummary)"></div>
+
+                <textarea x-show="textStudioTab === 'edit' && textStudioMode === 'prompt'"
+                          x-model="aoPromptText"
+                          class="w-full h-full min-h-[320px] p-3.5 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-slate-200 outline-none focus:border-indigo-500 resize-none"></textarea>
+
+                <textarea x-show="textStudioTab === 'edit' && textStudioMode === 'synthesis'"
+                          x-model="aoBriefSummary"
+                          placeholder="Saisissez ou modifiez la synthèse stratégique..."
+                          class="w-full h-full min-h-[320px] p-3.5 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-slate-200 outline-none focus:border-emerald-500 resize-none"></textarea>
+            </div>
+
+            <div class="px-4 sm:px-5 py-3 border-t border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2">
+                <div x-show="textStudioMode === 'synthesis'" class="flex items-center gap-1.5 text-[11px]">
+                    <button type="button" @click="aoBriefDecision = (aoBriefDecision === 'GO' ? '' : 'GO')"
+                            :class="aoBriefDecision === 'GO' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50' : 'bg-slate-900 text-slate-400 border-slate-800'"
+                            class="px-2 py-1 rounded-lg font-bold border">🟢 GO</button>
+                    <button type="button" @click="aoBriefDecision = (aoBriefDecision === 'STUDY' ? '' : 'STUDY')"
+                            :class="aoBriefDecision === 'STUDY' ? 'bg-amber-500/20 text-amber-300 border-amber-500/50' : 'bg-slate-900 text-slate-400 border-slate-800'"
+                            class="px-2 py-1 rounded-lg font-bold border">🟡 À étudier</button>
+                    <button type="button" @click="aoBriefDecision = (aoBriefDecision === 'NO-GO' ? '' : 'NO-GO')"
+                            :class="aoBriefDecision === 'NO-GO' ? 'bg-rose-500/20 text-rose-300 border-rose-500/50' : 'bg-slate-900 text-slate-400 border-slate-800'"
+                            class="px-2 py-1 rounded-lg font-bold border">🔴 NO-GO</button>
+                </div>
+                <div x-show="textStudioMode === 'prompt'" class="text-[11px] text-slate-400">
+                    <button type="button" @click="generateAoPrompt()" :disabled="aoPromptLoading"
+                            class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold">
+                        <span x-text="aoPromptLoading ? '⏳ Régénération...' : '🔄 Régénérer'"></span>
+                    </button>
+                </div>
+
+                <div class="flex items-center gap-2 ml-auto">
+                    <button type="button" @click="copyTextStudio()"
+                            class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs">
+                        📋 Copier
+                    </button>
+                    <button type="button" x-show="textStudioMode === 'synthesis' && $store.app.user?.role !== 'viewer'"
+                            @click="saveAoBrief()" :disabled="aoBriefSaving"
+                            class="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-extrabold text-xs">
+                        <span x-text="aoBriefSaving ? 'Sauvegarde...' : '💾 Enregistrer'"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
     </div>
 </div>

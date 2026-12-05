@@ -161,6 +161,61 @@ window.BergagDossierMixin = function () {
 
         // Prompt IA & Synthèse Stratégique state
         aoPromptText: '',
+        textStudioModalOpen: false,
+        textStudioMode: 'prompt', // 'prompt' | 'synthesis'
+        textStudioTab: 'read',    // 'read' | 'edit'
+
+        openTextStudio(mode = 'prompt', tab = 'read') {
+            this.textStudioMode = mode;
+            this.textStudioTab = tab;
+            this.textStudioModalOpen = true;
+        },
+
+        async copyTextStudio() {
+            const txt = this.textStudioMode === 'prompt' ? this.aoPromptText : this.aoBriefSummary;
+            if (!txt) return;
+            const ok = await this._copyPromptText(txt);
+            Alpine.store('app').showToast(ok ? '📋 Texte copié !' : 'Copie manuelle requise.', ok ? 'success' : 'warning');
+        },
+
+        formatRichText(raw) {
+            if (!raw) return '<p class="text-slate-500 italic">Aucun contenu pour le moment.</p>';
+            const esc = String(raw)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+            const lines = esc.split('\n');
+            const html = [];
+            for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed) {
+                    html.push('<div class="h-2"></div>');
+                    continue;
+                }
+                if (/^={3,}/.test(trimmed) || /^-{3,}$/.test(trimmed)) {
+                    html.push('<hr class="border-slate-800 my-2">');
+                    continue;
+                }
+                const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+                if (hMatch) {
+                    const lvl = hMatch[1].length;
+                    const cls = lvl === 1
+                        ? 'text-sm font-extrabold text-emerald-300 mt-3 mb-1'
+                        : (lvl === 2 ? 'text-xs font-bold text-indigo-300 mt-2.5 mb-1 uppercase tracking-wider' : 'text-xs font-bold text-cyan-300 mt-2 mb-0.5');
+                    html.push(`<div class="${cls}">${hMatch[2]}</div>`);
+                    continue;
+                }
+                const formatted = trimmed
+                    .replace(/\*\*(.+?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>')
+                    .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-[10px]">$1</code>');
+                if (/^[-*•]\s+/.test(trimmed)) {
+                    html.push(`<div class="pl-3 flex items-start gap-1.5 text-slate-200 leading-relaxed"><span class="text-emerald-400 shrink-0">•</span><span>${formatted.replace(/^[-*•]\s+/, '')}</span></div>`);
+                } else {
+                    html.push(`<p class="text-slate-200 leading-relaxed">${formatted}</p>`);
+                }
+            }
+            return html.join('');
+        },
         aoPromptMeta: null,
         aoPromptLoading: false,
         aoPromptShowPreview: false,
@@ -845,6 +900,9 @@ window.BergagDossierMixin = function () {
                 this.fullAnalysisStep = 'done';
                 steps[3].status = 'done';
                 if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'complete', progress: 100, message: `Analyse #${portalId} prête`, steps: [...steps] });
+                if (this.aoPromptText) {
+                    this.openTextStudio('prompt', 'read');
+                }
             } catch (e) {
                 if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'failed', progress: 100, message: 'Erreur analyse #' + portalId });
             } finally {
