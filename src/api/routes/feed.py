@@ -9,6 +9,9 @@ from urllib.parse import quote
 import logging
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
+
+MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
 from typing import Optional, List, Dict, Any, Tuple
 from fastapi import APIRouter, Depends, Query, HTTPException, Response, UploadFile, File, Header
 from fastapi.responses import RedirectResponse
@@ -324,11 +327,19 @@ async def prewarm_feed_caches(targets: Optional[List[Tuple[str, str]]] = None) -
             logger.debug(f"[FeedPrewarm] Skipped {prof_id}/{src_type}: {e}")
 
 
+def _format_morocco_dt(dt: Optional[datetime]) -> str:
+    if not dt:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(MOROCCO_TZ).strftime("%d/%m/%Y %H:%M")
+
+
 def _parse_display_deadline(dl_str: str) -> Optional[datetime]:
     if not dl_str:
         return None
     try:
-        return datetime.strptime(dl_str, "%d/%m/%Y %H:%M").replace(tzinfo=timezone.utc)
+        return datetime.strptime(dl_str, "%d/%m/%Y %H:%M").replace(tzinfo=MOROCCO_TZ)
     except Exception:
         return None
 
@@ -1050,8 +1061,8 @@ async def get_tender_feed(
                             buyer_name=t.buyer.official_name if t.buyer else "Acheteur Inconnu",
                             execution_location=t.execution_location or "Maroc (National)",
                             main_category=t.main_category,
-                            published_at=t.published_at.strftime("%d/%m/%Y %H:%M"),
-                            deadline_at=t.deadline_at.strftime("%d/%m/%Y %H:%M"),
+                            published_at=_format_morocco_dt(t.published_at),
+                            deadline_at=_format_morocco_dt(t.deadline_at),
                             status=t.status,
                             match_score=overall_score,
                             decision_verdict=decision_verdict,
