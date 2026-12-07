@@ -3,7 +3,7 @@
 {% block title %}Ingestion &amp; Couverture Zéro-Perte &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_ingestion.js?v=20261207f"></script>
+<script src="/static/js/pages/admin_ingestion.js?v=20261207h"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -126,7 +126,10 @@
                           x-text="primaryLiveRun?.domain_label"></span>
                     <span class="font-mono font-bold text-white break-all" x-text="primaryLiveRun?.batch_id"></span>
                     <span class="font-mono text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-500/30"
-                          x-text="Math.round(primaryLiveRun?.progress_pct || 0) + '%'"></span>
+                          x-text="Math.round((primaryLiveRun?.missing_only ? primaryLiveRun?.missing_achievement_pct : primaryLiveRun?.progress_pct) || 0) + '%'"></span>
+                    <span x-show="primaryLiveRun?.missing_only && (primaryLiveRun?.missing_target || 0) > 0"
+                          class="font-mono text-[11px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/35 font-bold"
+                          x-text="'🎯 ' + (primaryLiveRun?.missing_reached || 0) + ' / ' + (primaryLiveRun?.missing_target || 0) + ' AO manquants'"></span>
                 </div>
                 <div class="text-xs text-slate-300 break-words" x-text="primaryLiveRun?.phase_label"></div>
             </div>
@@ -274,9 +277,9 @@
                     </div>
                 </div>
                 <div class="flex items-center gap-1.5 pt-0.5">
-                    <button type="button" @click="triggerAoSync(aoAudit?.pages_needed || 50, true, true)" :disabled="aoSyncing || aoStatus?.is_running"
+                    <button type="button" @click="triggerAoMissingCatchup()" :disabled="aoSyncing || aoStatus?.is_running"
                             class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
-                        <span x-text="(aoSyncing || aoStatus?.is_running) ? '⏳ Sync AO...' : ('🛡️ Sync 100%' + ((aoAudit?.missing_ao_count || 0) > 0 ? ' (' + (aoAudit?.missing_ao_count || 0) + ')' : ''))"></span>
+                        <span x-text="(aoSyncing || aoStatus?.is_running) ? '⏳ Sync AO...' : ((aoAudit?.missing_ao_count || 0) > 0 ? ('🎯 Rattraper 100% (-' + (aoAudit?.missing_ao_count || 0) + ')') : '🛡️ Sync 100% AO')"></span>
                     </button>
                     <button type="button" @click="auditAoCoverage(true)" :disabled="auditingAo"
                             class="px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-[11px] shrink-0 tap-scale"
@@ -626,10 +629,10 @@
                 <p class="text-xs text-slate-400">Audit de couverture Atexo et synchronisation des lots actifs.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-                <button type="button" @click="triggerAoSync(aoAudit?.pages_needed || 50, true, true)" :disabled="aoSyncing || aoStatus?.is_running"
+                <button type="button" @click="triggerAoMissingCatchup()" :disabled="aoSyncing || aoStatus?.is_running"
                         class="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm">
-                    <span>🛡️</span>
-                    <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Sync AO en cours...' : ((aoAudit?.missing_ao_count || 0) > 0 ? ('Synchroniser à 100% (' + (aoAudit?.missing_ao_count || 0) + ' restants)') : 'Synchroniser à 100% AO (50p)')"></span>
+                    <span>🎯</span>
+                    <span x-text="(aoSyncing || aoStatus?.is_running) ? 'Rattrapage AO en cours...' : ((aoAudit?.missing_ao_count || 0) > 0 ? ('Rattraper 100% manquants (' + (aoAudit?.missing_ao_count || 0) + ')') : 'Vérifier &amp; Rattraper 100% AO')"></span>
                 </button>
                 <button type="button" @click="auditAoCoverage(true)" :disabled="auditingAo"
                         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">

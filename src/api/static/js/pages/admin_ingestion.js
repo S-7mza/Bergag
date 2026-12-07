@@ -68,6 +68,20 @@ function adminIngestionPage() {
         pollTimer: null,
 
         async init() {
+            window.__bergagPullRefreshHandler = async () => {
+                const tasks = [
+                    this.fetchIngestionDashboard(),
+                    this.fetchAoStatus(),
+                    this.fetchAwardsData(),
+                    this.fetchDailyVolume(this.dailyDays),
+                    this.fetchDailyPlan(this.planDate),
+                    this.auditAoCoverage(false),
+                ];
+                if (this.ingestionDomain === 'recent' && typeof this.fetchRecentIngestedProfile === 'function') {
+                    tasks.push(this.fetchRecentIngestedProfile());
+                }
+                await Promise.allSettled(tasks);
+            };
             const ok = await Alpine.store('app').initAuth({ requireAdmin: true });
             if (ok) {
                 const today = new Date();
@@ -364,6 +378,13 @@ function adminIngestionPage() {
                     if ((rq?.pending_count || 0) > 0 || (rq?.dead_letter_count || 0) > 0) {
                         this.showRetryQueue = true;
                     }
+                    const liveBatch = this.ingestionData?.active_batch
+                        || this.ingestionData?.live_pipelines?.ao
+                        || this.ingestionData?.live_pipelines?.awards
+                        || null;
+                    if (window.BergagPWA && typeof window.BergagPWA.updateBatchProgressNotification === 'function') {
+                        window.BergagPWA.updateBatchProgressNotification(liveBatch);
+                    }
                 }
             } catch (e) {
                 console.error('Error fetching ingestion dashboard:', e);
@@ -534,11 +555,15 @@ function adminIngestionPage() {
             if (aoRun) {
                 return {
                     domain: 'ao',
-                    domain_label: 'AO (Atexo)',
+                    domain_label: aoRun.missing_only ? 'AO • Rattrapage 100%' : 'AO (Atexo)',
                     batch_id: aoRun.batch_id,
                     stage_step: Number(aoRun.stage_step || (aoRun.phase === 'listing_ao' ? 1 : (aoRun.phase === 'ai_scoring' ? 4 : 2))),
-                    progress_pct: Number(aoRun.progress_pct || 5),
+                    progress_pct: aoRun.progress_pct != null ? Number(aoRun.progress_pct) : 0,
                     phase_label: aoRun.phase_label || 'Collecte AO en cours...',
+                    missing_only: Boolean(aoRun.missing_only),
+                    missing_target: Number(aoRun.missing_target || 0),
+                    missing_reached: Number(aoRun.missing_reached || 0),
+                    missing_achievement_pct: aoRun.missing_achievement_pct != null ? Number(aoRun.missing_achievement_pct) : Number(aoRun.progress_pct || 0),
                     processed: Number(aoRun.processed || 0),
                     total: Number(aoRun.total || 0),
                     remaining: Number(aoRun.remaining_count || 0),
@@ -635,13 +660,21 @@ function adminIngestionPage() {
                 if (this._handleBatchConflict(res, data, `Reprise du lot ${batchId}`, () => this.resumeBatch(batchId))) {
                     return;
                 }
-                if (res.ok) {
+                if (res.ok && data.status === 'resume_started') {
                     this.forcePollUntil = Date.now() + 45000;
+                    if (Array.isArray(this.ingestionData?.resumable_batches)) {
+                        this.ingestionData.resumable_batches = this.ingestionData.resumable_batches.filter(
+                            (b) => b.batch_id !== batchId
+                        );
+                    }
                     this._registerInJobsCenter(data, { title: `Reprise ${batchId}`, icon: '▶️', message: 'Reprise depuis checkpoint...' });
                     Alpine.store('app').showToast(data.message || `Reprise du lot ${batchId} lancée.`, 'success');
                     await Promise.all([this.fetchIngestionDashboard(), this.fetchAoStatus()]);
+                    setTimeout(() => {
+                        this.fetchIngestionDashboard();
+                    }, 1500);
                 } else {
-                    Alpine.store('app').showToast(data.detail || 'Impossible de reprendre ce lot.', 'error');
+                    Alpine.store('app').showToast(data.detail || data.message || 'Impossible de reprendre ce lot.', 'error');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
@@ -876,6 +909,47 @@ function adminIngestionPage() {
 
         async triggerAoAwardsCatchup(pages = 300) {
             return this.triggerAoSync(pages, false, true);
+        },
+
+        async triggerAoMissingCatchup() {
+            this.aoSyncing = true;
+            try {
+                const res = await window.BergagAPI.post('/api/admin/ao/catchup-missing?include_awards=false');
+                const data = await res.json();
+                if (this._handleBatchConflict(res, data, 'Rattrapage Garanti 100% AO Manquants', () => this.triggerAoMissingCatchup())) {
+                    return;
+                }
+                if (res.ok) {
+                    this.forcePollUntil = Date.now() + 60000;
+                    this._registerInJobsCenter(data, {
+                        title: 'Rattrapage 100% AO manquants',
+                        icon: '🎯',
+                        message: data.message || 'Rattrapage garanti des AO manquants lancé...',
+                    });
+                    Alpine.store('app').showToast(data.message || 'Rattrapage garanti 100% AO manquants lancé.', 'success');
+                    if (!this.aoStatus) this.aoStatus = {};
+                    this.aoStatus.is_running = true;
+                    if (!this.aoStatus.current_run) {
+                        this.aoStatus.current_run = {
+                            missing_only: true,
+                            missing_target: Number(this.aoAudit?.missing_ao_count || 0),
+                            missing_reached: 0,
+                            missing_achievement_pct: 0,
+                            phase_label: '🎯 Sondage et rattrapage garanti 100% AO manquants...',
+                            progress_pct: 0,
+                            current_item: 'Découpage intelligent par fenêtres Atexo...',
+                        };
+                    }
+                    await this.fetchAoStatus();
+                    setTimeout(() => this.fetchAoStatus(), 1500);
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur rattrapage AO.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.aoSyncing = false;
+            }
         },
 
         async triggerAoBackfill() {

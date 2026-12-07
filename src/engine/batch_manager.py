@@ -2233,6 +2233,7 @@ class IngestionBatchManager:
         trigger_type: str = "manual", 
         user_name: str = "Admin",
         send_emails: bool = False,
+        resume_batch_id: Optional[str] = None,
     ) -> IngestionBatchRecord:
         """
         Executes an ingestion batch with real-time live stepper callback:
@@ -2242,7 +2243,8 @@ class IngestionBatchManager:
         Phase 4: Consolidation & Completion
         """
         self._abort_requested = False
-        batch_id = f"BATCH-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        self._pause_requested = False
+        batch_id = resume_batch_id or f"BATCH-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
         record = IngestionBatchRecord(
             batch_id=batch_id,
             trigger_type=trigger_type,
@@ -2251,9 +2253,14 @@ class IngestionBatchManager:
             pages_requested=pages,
             created_by=f"{user_name} ({trigger_type})",
             current_phase="plan",
-            current_step=f"Phase 1 : Plan d'exécution validé. Scan ciblé de {pages} pages (~{pages * 50} BDC sur portail TGR)",
+            current_step=(
+                f"Reprise du lot {batch_id} : scan de {pages} pages (~{pages * 50} BDC sur portail TGR)"
+                if resume_batch_id
+                else f"Phase 1 : Plan d'exécution validé. Scan ciblé de {pages} pages (~{pages * 50} BDC sur portail TGR)"
+            ),
             progress_pct=5
         )
+        self.batches = [b for b in self.batches if b.batch_id != batch_id]
         self.batches.append(record)
         self.active_batch = record
         self._save_to_storage()

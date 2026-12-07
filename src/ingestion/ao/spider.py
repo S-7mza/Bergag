@@ -265,7 +265,14 @@ class AoIngestionSpider:
                 caution_mad = _parse_mad_amount(caut_el.get_text()) if caut_el else None
 
                 lim_els = box.select(".leftColumn .limita.p-card")
-                deadline_raw = clean_text(lim_els[1].get_text(" ", strip=True)) if len(lim_els) >= 2 else None
+                deadline_raw = clean_text(lim_els[1].get_text(" ", strip=True)) if len(lim_els) >= 2 else (clean_text(lim_els[0].get_text(" ", strip=True)) if lim_els else None)
+                parsed_card_dl = _parse_ao_deadline(deadline_raw)
+                if parsed_card_dl is None:
+                    left_col = box.select_one(".leftColumn")
+                    if left_col:
+                        dl_m = re.search(r"(\d{2}/\d{2}/\d{4}\s+\d{1,2}[:h]\d{2})", clean_text(left_col.get_text(" ", strip=True)))
+                        if dl_m:
+                            parsed_card_dl = _parse_ao_deadline(dl_m.group(1))
                 loc_el = box.select_one(".leftColumn .info-bulle")
                 exec_loc = clean_text(loc_el.get_text(" ", strip=True)) if loc_el else "Maroc"
 
@@ -340,7 +347,7 @@ class AoIngestionSpider:
                     "caution_provisoire_mad": caution_mad,
                     "winner_name": inline_winner,
                     "awarded_amount_mad": inline_award_amt,
-                    "deadline_at": _parse_ao_deadline(deadline_raw),
+                    "deadline_at": parsed_card_dl,
                     "published_at": parsed_pub or datetime.now(morocco_tz),
                     "published_at_verified": bool(parsed_pub),
                     "portal_detail_url": detail_url,
@@ -441,6 +448,24 @@ class AoIngestionSpider:
         def _summary_val(suffix: str) -> str:
             el = soup.select_one(f"#ctl0_CONTENU_PAGE_idEntrepriseConsultationSummary_{suffix}")
             return clean_text(el.get_text(" ", strip=True)) if el else ""
+
+        if not data.get("deadline_at"):
+            dl_span = (
+                _summary_val("dateHeureLimiteRemisePlis")
+                or _summary_val("dateLimiteRemisePlis")
+                or _summary_val("dateLimite")
+            )
+            parsed_det_dl = _parse_ao_deadline(dl_span) if dl_span else None
+            if parsed_det_dl is None:
+                m_det_dl = re.search(
+                    r"(?:date\s+(?:et\s+heure\s+)?limite\s+de\s+remise\s+des\s+plis|date\s+limite)\s*[:\-]?\s*(\d{1,2}[/\s][^\n]{4,30}?\d{4}(?:\s+\d{1,2}[:h]\d{2})?)",
+                    full_text,
+                    re.IGNORECASE,
+                )
+                if m_det_dl:
+                    parsed_det_dl = _parse_ao_deadline(m_det_dl.group(1))
+            if parsed_det_dl is not None:
+                data["deadline_at"] = parsed_det_dl
 
         # Estimation & Caution provisoire (prefer exact Atexo summary spans, fallback to regex)
         est_span = _summary_val("idReferentielZoneText_RepeaterReferentielZoneText_ctl0_labelReferentielZoneText")
@@ -746,7 +771,13 @@ class AoIngestionSpider:
         except Exception:
             pass
 
-        for page in range(1, max_pages + 1):
+        if page_size_active < page_size and portal_total > page_size_active:
+            # If PRADO ignored switching pageSize to 50 and stayed on 10/page, expand page budget cleanly
+            effective_max_pages = max(max_pages, min(max_pages * (page_size // max(1, page_size_active)), 120))
+        else:
+            effective_max_pages = max_pages
+
+        for page in range(1, effective_max_pages + 1):
             if abort_check and abort_check():
                 stop_reason = "aborted"
                 break
@@ -773,7 +804,7 @@ class AoIngestionSpider:
                     last_c = cards[-1]
                     progress_cb({
                         "page": page,
-                        "total_pages": max_pages,
+                        "total_pages": effective_max_pages,
                         "cards_found": len(all_cards),
                         "current_item": f"{last_c.get('reference', '')} — {str(last_c.get('title', ''))[:70]}",
                     })
@@ -782,7 +813,7 @@ class AoIngestionSpider:
             if new_on_page == 0:
                 stop_reason = "duplicate_page"
                 stop_detail = f"0 nouveau dossier sur la page {page} (retour boucle PRADO)"
-                logger.warning(f"AoIngestionSpider stopping at page {page}/{max_pages}: duplicate page returned by PRADO")
+                logger.warning(f"AoIngestionSpider stopping at page {page}/{effective_max_pages}: duplicate page returned by PRADO")
                 break
             if known_ids is not None:
                 new_vs_db = sum(1 for c in cards if int(c.get("portal_id", 0)) not in known_ids)
@@ -793,9 +824,9 @@ class AoIngestionSpider:
                 if early_stop_pages > 0 and consecutive_known_pages >= early_stop_pages:
                     stop_reason = "caught_up"
                     stop_detail = f"{early_stop_pages} pages consécutives déjà en base (arrêt anticipé à p.{page})"
-                    logger.info(f"AoIngestionSpider early-stop at page {page}/{max_pages}: {stop_detail}")
+                    logger.info(f"AoIngestionSpider early-stop at page {page}/{effective_max_pages}: {stop_detail}")
                     break
-            if page >= max_pages:
+            if page >= effective_max_pages:
                 stop_reason = "reached_max_pages"
                 break
             if portal_total > 0 and len(all_cards) >= portal_total:
@@ -942,6 +973,17 @@ class AoIngestionSpider:
             fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneStart"] = s_str
             fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneEnd"] = e_str
         return fields
+
+    async def probe_portal_total_active(self) -> Optional[int]:
+        """Fetches the live count of open consultations from Atexo AllCons&EnCours."""
+        try:
+            html = await self.client.get(self.search_url)
+            el = BeautifulSoup(html or "", "html.parser").select_one("#ctl0_CONTENU_PAGE_resultSearch_nombreElement")
+            if el and el.get_text(strip=True).isdigit():
+                return int(el.get_text(strip=True))
+        except Exception as e:
+            logger.debug(f"AoIngestionSpider probe_portal_total_active failed: {e}")
+        return None
 
     async def probe_ao_window_count(
         self,

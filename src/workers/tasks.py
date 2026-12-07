@@ -208,12 +208,21 @@ async def _mirror_bdc_progress(
 
 
 async def _mirror_ao_progress(stop_event: asyncio.Event, ao_manager: Any) -> None:
-    from src.core.redis_bus import get_cached_json, set_cached_json
+    from src.core.redis_bus import get_batch_control, get_cached_json, set_cached_json
     while not stop_event.is_set():
         abort_req = await get_cached_json("bergag:abort:ao")
         if abort_req and abort_req.get("requested"):
             ao_manager.request_abort()
             await set_cached_json("bergag:abort:ao", None, ttl_seconds=1)
+        try:
+            ctrl = await get_batch_control("ao")
+            if isinstance(ctrl, dict) and ctrl.get("mode") in ("abort", "pause"):
+                if ctrl["mode"] == "abort":
+                    ao_manager.request_abort()
+                elif ctrl["mode"] == "pause":
+                    ao_manager.request_pause()
+        except Exception:
+            pass
         if getattr(ao_manager, "is_running", False) and getattr(ao_manager, "current_run", None):
             await publish_live_ingestion_state("ao", dict(ao_manager.current_run), ttl_seconds=120)
         await asyncio.sleep(1.5)
@@ -502,6 +511,7 @@ async def task_run_ao_sync(
     full_backfill: bool = False,
     pub_window_days: Optional[int] = None,
     windowed: bool = False,
+    catchup_missing: bool = False,
     resume_batch_id: Optional[str] = None,
     defer_attempt: int = 0,
 ) -> Dict[str, Any]:
@@ -515,7 +525,11 @@ async def task_run_ao_sync(
         domain=lock_domain,
         lock_owner=lock_owner,
         task_name="task_run_ao_sync",
-        label=f"AO Sync ({'Awards' if not include_active else f'{max_pages}p'})",
+        label=(
+            "🎯 Rattrapage 100% AO manquants"
+            if catchup_missing
+            else f"AO Sync ({'Awards' if not include_active else f'{max_pages}p'})"
+        ),
         ttl_seconds=3600,
         defer_attempt=defer_attempt,
         task_kwargs={
@@ -527,6 +541,7 @@ async def task_run_ao_sync(
             "full_backfill": full_backfill,
             "pub_window_days": pub_window_days,
             "windowed": windowed,
+            "catchup_missing": catchup_missing,
             "resume_batch_id": resume_batch_id,
         },
     )
@@ -538,7 +553,8 @@ async def task_run_ao_sync(
     hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, lock_domain, lock_owner, ttl_seconds=3600))
     try:
         if job_id:
-            await update_job_state(job_id, status="in_progress", progress=10, message=f"Sync AO ({max_pages} pages)...")
+            msg_init = "🎯 Rattrapage garanti 100% AO manquants..." if catchup_missing else f"Sync AO ({max_pages} pages)..."
+            await update_job_state(job_id, status="in_progress", progress=10, message=msg_init)
         res = await ao_ingestion_manager.run(
             max_pages=max_pages,
             include_awards=include_awards,
@@ -548,6 +564,7 @@ async def task_run_ao_sync(
             full_backfill=full_backfill,
             pub_window_days=pub_window_days,
             windowed=windowed,
+            catchup_missing=catchup_missing,
             resume_batch_id=resume_batch_id,
         )
         await _post_ingestion_sync_and_cache(None)
@@ -785,6 +802,8 @@ async def task_resume_batch(
     from src.ingestion.awards.pipeline import AwardsIngestionPipeline
     from src.models.batch import IngestionBatch
 
+    from src.core.redis_bus import clear_batch_control, set_cached_json
+
     job_id = str(ctx.get("job_id") or "")
     async with async_session_factory() as sess:
         row = (
@@ -795,7 +814,16 @@ async def task_resume_batch(
         domain = getattr(row, "domain", "bdc") or "bdc"
         cp = dict(getattr(row, "checkpoint_data", None) or {})
         row.pause_requested = False
+        row.status = "in_progress"
         await sess.commit()
+
+    # Clear any leftover pause/abort flags in Redis so the resumed batch doesn't immediately exit
+    try:
+        await clear_batch_control(domain)
+        if domain == "ao":
+            await set_cached_json("bergag:abort:ao", {"requested": False}, ttl_seconds=1)
+    except Exception:
+        pass
 
     if domain == "ao":
         lock_domain = "ao:awards" if cp.get("params", {}).get("include_active") is False else "ao"
@@ -862,6 +890,7 @@ async def task_resume_batch(
             trigger_type=str(params.get("trigger_type") or "manual"),
             user_name=triggered_by,
             send_emails=bool(params.get("send_emails", False)),
+            resume_batch_id=batch_id,
         )
     else:
         batch_coro = batch_manager.execute_active_sync_batch(
@@ -872,19 +901,27 @@ async def task_resume_batch(
     mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager, target_task=batch_task))
     hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "bdc", lock_owner, ttl_seconds=3600))
     try:
+        if job_id:
+            await update_job_state(job_id, status="in_progress", progress=15, message=f"Reprise BDC {batch_id}...")
         batch = await batch_task
         await _post_ingestion_sync_and_cache(None)
-        return {
+        res = {
             "batch_id": str(getattr(batch, "batch_id", batch_id)),
             "status": getattr(batch, "status", "completed"),
             "tenders_ingested": getattr(batch, "tenders_ingested", 0),
         }
+        if job_id:
+            await update_job_state(job_id, status="complete", progress=100, message=f"Reprise {batch_id} terminée", result=res)
+        return res
     except asyncio.CancelledError:
-        return {
+        res = {
             "batch_id": str(getattr(getattr(batch_manager, "active_batch", None), "batch_id", batch_id)),
             "status": "aborted",
             "tenders_ingested": int(getattr(getattr(batch_manager, "active_batch", None), "tenders_ingested", 0) or 0),
         }
+        if job_id:
+            await update_job_state(job_id, status="aborted", progress=100, message=f"Reprise {batch_id} arrêtée", result=res)
+        return res
     finally:
         stop_evt.set()
         if not batch_task.done():

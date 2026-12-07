@@ -18,13 +18,32 @@ def build_deadline_horizons(today: date, max_days: int = 185) -> List[Tuple[date
         (16, 30),
         (31, 60),
         (61, 120),
-        (121, max(121, max_days)),
+        (121, min(185, max_days)),
     ]
+    if max_days > 185:
+        raw_spans.append((186, max_days))
     return [
         (today + timedelta(days=s), today + timedelta(days=e))
         for s, e in raw_spans
-        if s <= max_days
+        if s <= e and s <= max_days
     ]
+
+
+def build_pub_backfill_horizons(today: date, max_days: int = 120) -> List[Tuple[date, date]]:
+    """
+    Partitions recent publication history up to `max_days` (default 120) into bounded buckets
+    so publication-date bisecting can recover any AO missed by deadline-bucket filtering.
+    """
+    raw_spans = [(0, 2), (3, 7), (8, 15), (16, 30), (31, 60), (61, 90), (91, max(91, max_days))]
+    out: List[Tuple[date, date]] = []
+    for d_end, d_start in raw_spans:
+        if d_end > max_days:
+            continue
+        s = today - timedelta(days=min(max_days, d_start))
+        e = today - timedelta(days=d_end)
+        if s <= e:
+            out.append((s, e))
+    return out
 
 
 def build_pub_day_horizons(today: date, days_back: int = 30) -> List[Tuple[date, date]]:

@@ -731,6 +731,19 @@
                                     </button>
                                 </div>
                                 <div x-show="$store.pwa?.diagNote" x-cloak class="text-[10px] text-amber-300/90 leading-tight" x-text="$store.pwa?.diagNote"></div>
+                                <div x-show="$store.pwa?.notifEnabled" x-cloak class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06] text-[10px]">
+                                    <span class="text-slate-400 truncate"
+                                          x-text="$store.pwa?.activeBatchSummary ? ('⏳ ' + $store.pwa.activeBatchSummary.domLabel + ' ' + $store.pwa.activeBatchSummary.progress_pct + '% · ' + $store.pwa.activeBatchSummary.batch_id) : 'Progression lot d’ingestion actif'"></span>
+                                    <button type="button" @click="$store.pwa && $store.pwa.toggleBatchProgressAlerts()"
+                                            class="px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0"
+                                            :class="$store.pwa?.batchProgressEnabled ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-500/40' : 'bg-white/[0.06] text-slate-400'"
+                                            x-text="$store.pwa?.batchProgressEnabled ? 'Lot ON' : 'Lot OFF'"></button>
+                                </div>
+                                <a x-show="$store.pwa?.activeBatchSummary" x-cloak href="/admin/ingestion" @click="plusOpen = false"
+                                   class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/25 text-[10px] text-indigo-200">
+                                    <span class="truncate" x-text="$store.pwa?.activeBatchSummary?.current_step || 'Lot en cours...'"></span>
+                                    <span class="font-mono font-bold text-indigo-300 shrink-0" x-text="($store.pwa?.activeBatchSummary?.progress_pct || 0) + '%'"></span>
+                                </a>
                                 <div x-show="($store.pwa?.recentAlerts || []).length > 0" x-cloak class="space-y-1 pt-1 border-t border-white/[0.06]">
                                     <template x-for="al in ($store.pwa?.recentAlerts || []).slice(0, 3)" :key="al.portal_id">
                                         <a :href="al.url" @click="plusOpen = false"
@@ -3201,6 +3214,19 @@
                     </button>
                 </div>
                 <div x-show="$store.pwa?.diagNote" x-cloak class="text-[10px] text-amber-300/90 leading-tight" x-text="$store.pwa?.diagNote"></div>
+                <div x-show="$store.pwa?.notifEnabled" x-cloak class="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06] text-[11px]">
+                    <span class="text-slate-400 truncate"
+                          x-text="$store.pwa?.activeBatchSummary ? ('⏳ ' + $store.pwa.activeBatchSummary.domLabel + ' ' + $store.pwa.activeBatchSummary.progress_pct + '% · ' + $store.pwa.activeBatchSummary.batch_id) : 'Progression lot d’ingestion actif'"></span>
+                    <button type="button" @click="$store.pwa && $store.pwa.toggleBatchProgressAlerts()"
+                            class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
+                            :class="$store.pwa?.batchProgressEnabled ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-500/40' : 'bg-white/[0.06] text-slate-400'"
+                            x-text="$store.pwa?.batchProgressEnabled ? 'Lot ON' : 'Lot OFF'"></button>
+                </div>
+                <a x-show="$store.pwa?.activeBatchSummary" x-cloak href="/admin/ingestion" @click="mobileMoreSheetOpen = false"
+                   class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/25 text-[11px] text-indigo-200">
+                    <span class="truncate" x-text="$store.pwa?.activeBatchSummary?.current_step || 'Lot en cours...'"></span>
+                    <span class="font-mono font-bold text-indigo-300 shrink-0" x-text="($store.pwa?.activeBatchSummary?.progress_pct || 0) + '%'"></span>
+                </a>
                 <div x-show="($store.pwa?.recentAlerts || []).length > 0" x-cloak class="space-y-1 pt-1.5 border-t border-white/[0.06]">
                     <template x-for="al in ($store.pwa?.recentAlerts || []).slice(0, 3)" :key="al.portal_id">
                         <a :href="al.url" @click="mobileMoreSheetOpen = false"

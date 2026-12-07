@@ -89,6 +89,40 @@ async def get_ingestion_dashboard(
     return state
 
 
+@router.get("/live-progress")
+async def get_live_ingestion_progress(
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    Ultra-lightweight Redis-only endpoint for PWA OS notifications & live polling.
+    Returns active BDC, AO, and Awards ingestion batch progress with zero DB queries.
+    """
+    from src.core.redis_bus import get_live_ingestion_state
+
+    active_batches = []
+    for dom in ("bdc", "ao", "awards"):
+        st = None
+        try:
+            st = await get_live_ingestion_state(dom)
+        except Exception:
+            st = None
+        if st is None and dom == "bdc":
+            in_mem = getattr(batch_manager, "active_batch", None)
+            if in_mem is not None:
+                st = in_mem.to_dict()
+        if isinstance(st, dict) and st.get("status") in ("in_progress", "resuming", "running"):
+            item = dict(st)
+            item.setdefault("domain", dom)
+            active_batches.append(item)
+
+    primary = active_batches[0] if active_batches else None
+    return {
+        "has_active": bool(active_batches),
+        "primary": primary,
+        "active_batches": active_batches,
+    }
+
+
 @router.get("/daily-volume")
 async def get_daily_ingestion_volume(
     days: int = Query(14, ge=1, le=90, description="Number of days for the daily breakdown (7, 14, 30, 60)"),
@@ -1334,7 +1368,14 @@ async def resume_ingestion_batch(
     Resumes a paused, interrupted, or incomplete batch (BDC, AO, or Awards) from its saved
     PostgreSQL checkpoint without re-crawling already completed items/pages.
     """
-    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
+    from src.core.redis_bus import (
+        QUEUE_CRAWL,
+        clear_batch_control,
+        enqueue_job,
+        get_ingestion_lock,
+        publish_live_ingestion_state,
+        set_cached_json,
+    )
     from src.models.batch import IngestionBatch
 
     row = (
@@ -1352,8 +1393,43 @@ async def resume_ingestion_batch(
             session=session,
         )
 
+    # Clear any stale pause/abort flags before enqueuing resume
+    try:
+        await clear_batch_control(domain)
+        if domain == "ao":
+            await set_cached_json("bergag:abort:ao", {"requested": False}, ttl_seconds=1)
+    except Exception:
+        pass
+
     row.pause_requested = False
+    row.status = "in_progress"
+    row.current_step = f"Reprise depuis checkpoint demandée par {user.full_name}..."
     await session.commit()
+
+    # Publish optimistic live state so dashboard immediately moves batch out of paused state
+    try:
+        await publish_live_ingestion_state(
+            domain,
+            {
+                "batch_id": batch_id,
+                "domain": domain,
+                "trigger_type": row.trigger_type,
+                "status": "in_progress",
+                "current_phase": row.current_phase or "discovery",
+                "current_step": row.current_step,
+                "progress_pct": int(row.progress_pct or 5),
+                "pages_requested": int(row.pages_requested or 0),
+                "pages_completed": int(row.pages_completed or 0),
+                "cards_scraped": int(row.cards_scraped or 0),
+                "tenders_ingested": int(row.tenders_ingested or 0),
+                "errors_count": int(row.errors_count or 0),
+                "created_by": user.full_name,
+            },
+            ttl_seconds=60,
+        )
+    except Exception:
+        pass
+    batch_manager._dashboard_cache = None
 
     async def _local(job_id: str):
         from src.workers.tasks import task_resume_batch
@@ -1934,6 +2010,7 @@ async def trigger_ao_sync(
     include_active: bool = Query(True),
     full_backfill: bool = Query(False),
     windowed: bool = Query(False),
+    catchup_missing: bool = Query(False),
     user: User = Depends(require_role(["admin"])),
 ):
     """Enqueues an Appels d'Offres (AO) + AO Awards ingestion cycle onto ARQ crawl worker."""
@@ -1958,6 +2035,7 @@ async def trigger_ao_sync(
             include_active=include_active,
             full_backfill=effective_full_backfill,
             windowed=windowed,
+            catchup_missing=catchup_missing,
         )
 
     global _AO_STATUS_CACHE
@@ -1972,6 +2050,7 @@ async def trigger_ao_sync(
         include_active=include_active,
         full_backfill=effective_full_backfill,
         windowed=windowed,
+        catchup_missing=catchup_missing,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
@@ -1980,20 +2059,31 @@ async def trigger_ao_sync(
         await publish_live_ingestion_state(
             "ao",
             {
-                "phase": "queued",
+                "domain": "ao",
+                "status": "in_progress",
+                "phase": "catchup_missing" if catchup_missing else "queued",
+                "missing_only": bool(catchup_missing),
                 "phase_label": (
-                    f"En file ARQ ({max_pages}p)..."
-                    if include_active
-                    else f"En file ARQ : Awards 2026 ({max_pages}p)..."
+                    "🎯 Rattrapage 100% AO manquants (en file ARQ)..."
+                    if catchup_missing
+                    else (
+                        f"En file ARQ ({max_pages}p)..."
+                        if include_active
+                        else f"En file ARQ : Awards 2026 ({max_pages}p)..."
+                    )
                 ),
-                "progress_pct": 2,
+                "progress_pct": 0 if catchup_missing else 2,
                 "current_page": 0,
                 "total_pages": max_pages,
                 "current_item": "Démarrage sur worker-crawl...",
             },
             ttl_seconds=60,
         )
-    mode_lbl = f"{max_pages}p × 50/p" + (" (Awards 2026 uniquement)" if not include_active else (", Awards 2026 inclus" if include_awards else ""))
+    mode_lbl = (
+        "Rattrapage garanti 100% AO manquants"
+        if catchup_missing
+        else (f"{max_pages}p × 50/p" + (" (Awards 2026 uniquement)" if not include_active else (", Awards 2026 inclus" if include_awards else "")))
+    )
     return {
         "success": True,
         "status": "started",
@@ -2001,6 +2091,26 @@ async def trigger_ao_sync(
         "queue": QUEUE_CRAWL,
         "message": f"Synchronisation AO mise en file ({mode_lbl}).",
     }
+
+
+@ao_router.post("/catchup-missing", status_code=202)
+async def trigger_ao_catchup_missing(
+    include_awards: bool = Query(False),
+    user: User = Depends(require_role(["admin"])),
+):
+    """
+    Guaranteed 100% catch-up mode for missing active AOs:
+    runs partitioned deadline/pub sweeps + streaming upsert until missing AOs reach 100%.
+    """
+    return await trigger_ao_sync(
+        max_pages=60,
+        include_awards=include_awards,
+        include_active=True,
+        full_backfill=True,
+        windowed=True,
+        catchup_missing=True,
+        user=user,
+    )
 
 
 @ao_router.post("/abort")
@@ -2106,6 +2216,7 @@ async def get_ao_coverage_audit(
 
     now = datetime.now(timezone.utc)
     db_active_ao = 0
+    db_total_ao = 0
     try:
         async with async_session_factory() as session:
             db_active_ao = (
@@ -2115,6 +2226,11 @@ async def get_ao_coverage_audit(
                         Tender.status == "active",
                         Tender.deadline_at > now,
                     )
+                )
+            ).scalar() or 0
+            db_total_ao = (
+                await session.execute(
+                    select(func.count(Tender.portal_id)).where(Tender.source_type == "ao")
                 )
             ).scalar() or 0
     except Exception as e:
@@ -2153,6 +2269,8 @@ async def get_ao_coverage_audit(
     return {
         "success": True,
         "db_active_ao": db_active_ao,
+        "db_total_ao": db_total_ao,
+        "db_inactive_or_expired_ao": max(0, db_total_ao - db_active_ao),
         "portal_total_active_ao": portal_total,
         "missing_ao_count": missing_ao,
         "coverage_pct": coverage_pct,

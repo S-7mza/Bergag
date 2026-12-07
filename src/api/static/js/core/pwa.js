@@ -6,15 +6,23 @@
     if (typeof window === 'undefined') return;
 
     const ALERTS_ENABLED_KEY = 'bergag_pwa_alerts_70_v1';
+    const BATCH_ALERTS_ENABLED_KEY = 'bergag_pwa_batch_progress_v1';
     const NOTIFIED_LEDGER_KEY = 'bergag_pwa_notified_70_v1';
     const PROFILE_STORAGE_KEY = 'bergag_active_profile';
     const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes while open/backgrounded
+    const BATCH_POLL_ACTIVE_MS = 8 * 1000;
+    const BATCH_POLL_IDLE_MS = 25 * 1000;
     const MIN_SCORE_THRESHOLD = 70;
 
     let deferredInstallPrompt = window.__BERGAG_PWA_PROMPT__ || null;
     let swRegistration = null;
     let pollTimer = null;
+    let batchPollTimer = null;
     let checkInFlight = false;
+    let batchCheckInFlight = false;
+    let batchNotifForbidden = false;
+    let lastBatchSnapshot = null;
+    let lastNotifiedBatchSig = '';
     let lastCheckedTs = 0;
 
     function detectIos() {
@@ -185,6 +193,8 @@
         notifSupported: typeof window !== 'undefined' && 'Notification' in window,
         notifPermission: (typeof Notification !== 'undefined' && Notification.permission) ? Notification.permission : 'default',
         notifEnabled: false,
+        batchProgressEnabled: true,
+        activeBatchSummary: null,
         osNotifGranted: false,
         checkingAlerts: false,
         lastCheckText: '',
@@ -201,12 +211,16 @@
             this.osNotifGranted = this.notifSupported && this.notifPermission === 'granted';
 
             let storedEnabled = false;
+            let storedBatchEnabled = true;
             try {
                 storedEnabled = localStorage.getItem(ALERTS_ENABLED_KEY) === '1';
+                const rawBatch = localStorage.getItem(BATCH_ALERTS_ENABLED_KEY);
+                if (rawBatch === '0') storedBatchEnabled = false;
             } catch (e) {}
 
             // Alert scanning runs if user enabled alerts (using OS popups if granted, or in-app banner fallback)
             this.notifEnabled = storedEnabled;
+            this.batchProgressEnabled = storedBatchEnabled;
             this.diagNote = this._computeDiagNote();
         },
 
@@ -394,7 +408,7 @@
             return true;
         },
 
-        async deliverNotification({ title, body, url, tag, renotify = false, forceBanner = false }) {
+        async deliverNotification({ title, body, url, tag, renotify = false, silent = false, forceBanner = false }) {
             let osDelivered = false;
 
             if (this.notifSupported && Notification.permission === 'granted') {
@@ -404,6 +418,7 @@
                     badge: '/static/icons/icon-192.png',
                     tag: tag || 'bergag-offer-alert',
                     renotify: Boolean(renotify),
+                    silent: Boolean(silent),
                     data: { url: url || '/' },
                 };
 
@@ -542,6 +557,7 @@
                 const unseen = matches.filter((item) => !ledger[`${item.source_type || 'bdc'}:${item.portal_id}`]);
 
                 if (forceTest || notifyOnEnable) {
+                    await this.checkActiveBatchProgress({ forceNotify: true });
                     if (matches.length > 0) {
                         const top = matches[0];
                         const src = String(top.source_type || 'bdc').toUpperCase();
@@ -616,7 +632,152 @@
                 this.checkingAlerts = false;
             }
         },
+
+        toggleBatchProgressAlerts() {
+            this.batchProgressEnabled = !this.batchProgressEnabled;
+            try {
+                localStorage.setItem(BATCH_ALERTS_ENABLED_KEY, this.batchProgressEnabled ? '1' : '0');
+            } catch (e) {}
+            if (this.notifEnabled && this.batchProgressEnabled) {
+                batchNotifForbidden = false;
+                this.checkActiveBatchProgress({ forceNotify: true });
+            } else {
+                this.activeBatchSummary = null;
+                lastBatchSnapshot = null;
+            }
+        },
+
+        _buildProgressBar(pct) {
+            const p = Math.max(0, Math.min(100, Math.round(Number(pct || 0))));
+            const filled = Math.round(p / 10);
+            return `[${'█'.repeat(filled)}${'░'.repeat(10 - filled)}] ${p}%`;
+        },
+
+        async updateBatchProgressNotification(batch, { forceNotify = false } = {}) {
+            if (!batch || typeof batch !== 'object' || !['in_progress', 'resuming', 'running'].includes(batch.status)) {
+                if (lastBatchSnapshot) {
+                    const prev = lastBatchSnapshot;
+                    lastBatchSnapshot = null;
+                    lastNotifiedBatchSig = '';
+                    this.activeBatchSummary = null;
+                    if (this.notifEnabled && this.batchProgressEnabled) {
+                        const domLabel = String(prev.domain || 'bdc').toUpperCase();
+                        await this.deliverNotification({
+                            title: `✅ Lot ${domLabel} terminé (${prev.batch_id})`,
+                            body: `${prev.tenders_ingested || 0} avis traités · Cliquez pour voir le bilan.`,
+                            url: '/admin/ingestion',
+                            tag: 'bergag-active-batch-progress',
+                            renotify: true,
+                            silent: false,
+                            forceBanner: false,
+                        });
+                    }
+                } else {
+                    this.activeBatchSummary = null;
+                }
+                return false;
+            }
+
+            const domain = String(batch.domain || (String(batch.batch_id || '').includes('-AO-') ? 'ao' : 'bdc')).toLowerCase();
+            const domLabel = domain === 'ao' ? 'AO' : (domain === 'awards' ? 'Attributions' : 'BDC');
+            const pct = Math.max(0, Math.min(100, Math.round(Number(batch.progress_pct || 0))));
+            const step = String(batch.current_step || batch.current_phase || 'En cours...').trim();
+            const ingested = Number(batch.tenders_ingested || 0);
+            const rate = Number(batch.items_per_min || 0);
+            const isMissingMode = Boolean(batch.missing_only);
+            const missingTarget = Number(batch.missing_target || 0);
+            const missingReached = Number(batch.missing_reached || 0);
+
+            this.activeBatchSummary = {
+                batch_id: batch.batch_id,
+                domain,
+                domLabel,
+                missing_only: isMissingMode,
+                missing_target: missingTarget,
+                missing_reached: missingReached,
+                progress_pct: pct,
+                current_step: step,
+                tenders_ingested: ingested,
+                items_per_min: rate,
+            };
+            lastBatchSnapshot = this.activeBatchSummary;
+
+            if (!this.notifEnabled || !this.batchProgressEnabled) return false;
+
+            const sig = `${batch.batch_id}:${pct}:${missingReached}:${step.slice(0, 48)}`;
+            if (!forceNotify && sig === lastNotifiedBatchSig) {
+                return false;
+            }
+            lastNotifiedBatchSig = sig;
+
+            const metrics = [];
+            if (isMissingMode && missingTarget > 0) {
+                metrics.push(`${missingReached}/${missingTarget} manquants`);
+            } else if (ingested > 0) {
+                metrics.push(`${ingested} traités`);
+            }
+            if (rate > 0) metrics.push(`${rate}/min`);
+            const bar = this._buildProgressBar(pct);
+            const title = (isMissingMode && missingTarget > 0)
+                ? `🎯 Rattrapage AO • ${pct}% (${missingReached}/${missingTarget})`
+                : `⏳ Ingestion ${domLabel} • ${pct}% (${batch.batch_id})`;
+            const body = `${bar} · ${step.slice(0, 95)}${metrics.length ? ' · ' + metrics.join(' · ') : ''}`;
+
+            await this.deliverNotification({
+                title,
+                body,
+                url: '/admin/ingestion',
+                tag: 'bergag-active-batch-progress',
+                renotify: false,
+                silent: !forceNotify,
+                forceBanner: false,
+            });
+            return true;
+        },
+
+        async checkActiveBatchProgress({ forceNotify = false } = {}) {
+            if (batchCheckInFlight || batchNotifForbidden) return false;
+            if (!this.notifEnabled || !this.batchProgressEnabled) return false;
+
+            const headers = { 'Accept': 'application/json' };
+            try {
+                const token = localStorage.getItem('bergag_token');
+                if (token) headers['Authorization'] = `Bearer ${token}`;
+            } catch (e) {}
+
+            batchCheckInFlight = true;
+            try {
+                const res = await fetch('/api/admin/ingestion/live-progress', {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                    headers,
+                });
+                if (res.status === 401 || res.status === 403) {
+                    batchNotifForbidden = true;
+                    this.activeBatchSummary = null;
+                    return false;
+                }
+                if (!res.ok) return false;
+                const data = await res.json();
+                await this.updateBatchProgressNotification(data?.primary || null, { forceNotify });
+                return Boolean(data?.has_active);
+            } catch (e) {
+                return false;
+            } finally {
+                batchCheckInFlight = false;
+                scheduleBatchProgressPoll();
+            }
+        },
     };
+
+    function scheduleBatchProgressPoll() {
+        if (batchPollTimer) clearTimeout(batchPollTimer);
+        if (!pwaState.notifEnabled || !pwaState.batchProgressEnabled || batchNotifForbidden) return;
+        const delay = lastBatchSnapshot ? BATCH_POLL_ACTIVE_MS : BATCH_POLL_IDLE_MS;
+        batchPollTimer = setTimeout(() => {
+            pwaState.checkActiveBatchProgress();
+        }, delay);
+    }
 
     function startPollingLoop() {
         if (pollTimer) clearInterval(pollTimer);
@@ -625,6 +786,7 @@
                 pwaState.checkHighScoreOffers();
             }
         }, POLL_INTERVAL_MS);
+        scheduleBatchProgressPoll();
     }
 
     function renderInstallGuideModal() {
@@ -804,11 +966,21 @@
             try {
                 const handler = window.__bergagPullRefreshHandler;
                 if (typeof handler === 'function') {
+                    const tasks = [Promise.resolve(handler())];
+                    const jobsStore = window.Alpine && typeof window.Alpine.store === 'function'
+                        ? window.Alpine.store('jobs')
+                        : null;
+                    if (jobsStore && typeof jobsStore.syncActiveFromServer === 'function') {
+                        tasks.push(Promise.resolve(jobsStore.syncActiveFromServer()));
+                    }
+                    if (typeof pwaState?.checkActiveBatchProgress === 'function') {
+                        tasks.push(Promise.resolve(pwaState.checkActiveBatchProgress({ forceNotify: false })));
+                    }
                     await Promise.race([
-                        Promise.resolve(handler()),
+                        Promise.allSettled(tasks),
                         new Promise((resolve) => setTimeout(resolve, 6500)),
                     ]);
-                    showToastMessage('Données actualisées.', 'success');
+                    showToastMessage('Données & suivi actualisés.', 'success');
                 } else {
                     window.location.reload();
                     return;
@@ -849,7 +1021,10 @@
         if (store.notifEnabled) {
             startPollingLoop();
             setTimeout(() => {
-                if (store.notifEnabled) store.checkHighScoreOffers();
+                if (store.notifEnabled) {
+                    store.checkHighScoreOffers();
+                    store.checkActiveBatchProgress();
+                }
             }, 3500);
         }
     }

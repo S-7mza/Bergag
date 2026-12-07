@@ -99,6 +99,7 @@ self.addEventListener('message', (event) => {
                 badge: '/static/icons/icon-192.png',
                 tag: data.tag || 'bergag-offer-alert',
                 renotify: Boolean(data.renotify),
+                silent: Boolean(data.silent),
                 requireInteraction: false,
                 data: { url: data.url || '/' },
             })

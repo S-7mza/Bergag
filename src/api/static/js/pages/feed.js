@@ -757,6 +757,10 @@
                     window.__bergagPullRefreshHandler = async () => {
                         if (!this.isAuthenticated) return;
                         const jobs = [this.fetchFeed(), this.fetchMarketPulse()];
+                        if (this.currentUser?.role === 'admin') {
+                            if (typeof this.fetchIngestionDashboard === 'function') jobs.push(this.fetchIngestionDashboard());
+                            if (typeof this.fetchAoStatus === 'function') jobs.push(this.fetchAoStatus());
+                        }
                         if (window.BergagPWA && window.BergagPWA.notifEnabled) {
                             jobs.push(window.BergagPWA.checkHighScoreOffers());
                         }

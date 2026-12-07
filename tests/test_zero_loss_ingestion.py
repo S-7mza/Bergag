@@ -354,3 +354,217 @@ async def test_restart_ingestion_service_clears_locks_and_requeues(monkeypatch):
     assert res["requeued_jobs"]["ao"] == "job-task_run_ao_sync"
 
 
+@pytest.mark.asyncio
+async def test_resume_ingestion_batch_transitions_status_clears_control_and_publishes_live(monkeypatch):
+    from src.api.routes import batches as batches_route
+    from src.core import redis_bus
+
+    cleared_ctrls = []
+    published_states = []
+    enqueued_tasks = []
+
+    async def fake_clear_ctrl(domain):
+        cleared_ctrls.append(domain)
+
+    async def fake_publish(domain, payload, ttl_seconds=120):
+        published_states.append((domain, payload))
+        return True
+
+    async def fake_enqueue(task_name, *args, **kwargs):
+        enqueued_tasks.append((task_name, kwargs.get("batch_id")))
+        return {"job_id": "job-resume-1", "status": "queued"}
+
+    monkeypatch.setattr(redis_bus, "get_ingestion_lock", AsyncMock(return_value=None))
+    monkeypatch.setattr(redis_bus, "clear_batch_control", fake_clear_ctrl)
+    monkeypatch.setattr(redis_bus, "set_cached_json", AsyncMock())
+    monkeypatch.setattr(redis_bus, "publish_live_ingestion_state", fake_publish)
+    monkeypatch.setattr(redis_bus, "enqueue_job", fake_enqueue)
+
+    batch_row = SimpleNamespace(
+        batch_id="BATCH-PAUSED-1",
+        domain="bdc",
+        trigger_type="active_sync_100_pct",
+        status="paused",
+        pause_requested=True,
+        current_phase="bdc_item",
+        current_step="En pause",
+        progress_pct=42,
+        pages_requested=35,
+        pages_completed=35,
+        cards_scraped=120,
+        tenders_ingested=50,
+        errors_count=0,
+    )
+    mock_scalar = MagicMock(scalar_one_or_none=MagicMock(return_value=batch_row))
+    mock_session = AsyncMock()
+    mock_session.execute = AsyncMock(return_value=mock_scalar)
+    mock_session.commit = AsyncMock()
+
+    res = await batches_route.resume_ingestion_batch(
+        batch_id="BATCH-PAUSED-1",
+        user=SimpleNamespace(full_name="Admin Test"),
+        session=mock_session,
+    )
+
+    assert res["status"] == "resume_started"
+    assert batch_row.status == "in_progress"
+    assert batch_row.pause_requested is False
+    assert "bdc" in cleared_ctrls
+    assert len(published_states) == 1
+    assert published_states[0][0] == "bdc"
+    assert published_states[0][1]["status"] == "in_progress"
+    assert ("task_resume_batch", "BATCH-PAUSED-1") in enqueued_tasks
+
+
+@pytest.mark.asyncio
+async def test_live_ingestion_progress_endpoint_returns_active_batches(monkeypatch):
+    from src.api.routes import batches as batches_route
+    from src.core import redis_bus
+
+    async def fake_live(domain):
+        if domain == "bdc":
+            return {
+                "batch_id": "BATCH-ACTIF-77",
+                "status": "in_progress",
+                "progress_pct": 64,
+                "current_step": "Phase 2 : 185/290 traités",
+                "tenders_ingested": 185,
+            }
+        return None
+
+    monkeypatch.setattr(redis_bus, "get_live_ingestion_state", fake_live)
+    res = await batches_route.get_live_ingestion_progress(user=SimpleNamespace(email="admin@bergag.ma"))
+    assert res["has_active"] is True
+    assert res["primary"]["batch_id"] == "BATCH-ACTIF-77"
+    assert res["primary"]["domain"] == "bdc"
+    assert res["primary"]["progress_pct"] == 64
+
+
+@pytest.mark.asyncio
+async def test_ao_catchup_missing_tracks_achievement_rate_and_converges_to_100(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import patch
+    from src.ingestion.ao.pipeline import AoIngestionPipeline
+
+    pipeline = AoIngestionPipeline(ledger_path=tmp_path / "ao_cu.json")
+    now_utc = datetime.now(timezone.utc)
+
+    def _mk_card(i: int):
+        return {
+            "portal_id": 10000000000 + i,
+            "ref_consultation": i,
+            "org_acronyme": "tst",
+            "source_type": "ao",
+            "reference": f"AO-{i}/2026",
+            "title": f"Projet IA {i}",
+            "buyer_name": "Organisme Public",
+            "main_category": "Services",
+            "procedure_type": "AOO",
+            "deadline_at": now_utc + timedelta(days=20),
+            "published_at": now_utc,
+            "published_at_verified": True,
+            "portal_detail_url": f"https://www.marchespublics.gov.ma/test/{i}",
+            "status": "active",
+        }
+
+    # Portal has 150 active, DB starts with 50 -> missing_target = 100.
+    # Stage 1 yields first 5 missing cards -> must report 5/100 = 5.0% progress!
+    stage1_cards = [_mk_card(i) for i in range(1, 6)]
+    stage2_cards = [_mk_card(i) for i in range(6, 101)]
+    observed_progress = []
+
+    db_count_val = 50
+
+    async def fake_upsert(self_svc, card, batch_id=None):
+        nonlocal db_count_val
+        db_count_val += 1
+        if pipeline.current_run:
+            observed_progress.append((
+                pipeline.current_run.get("missing_reached"),
+                pipeline.current_run.get("missing_target"),
+                pipeline.current_run.get("missing_achievement_pct"),
+            ))
+
+    async def fake_fetch_window(self_sp, ws, we, mode="deadline", max_pages=10, **kwargs):
+        if ws.isoformat() == "2026-12-07":
+            return stage1_cards
+        return stage2_cards
+
+    async def fake_audit_windows(max_days=365, leaf_threshold=150, strict_recheck=False, mode="deadline"):
+        if not strict_recheck and mode == "deadline":
+            return {"incomplete_windows": [{"start_date": "2026-12-07", "end_date": "2026-12-14", "pages_needed": 1, "deficit": 5}], "pages_to_crawl": 1}
+        if strict_recheck and mode == "deadline":
+            return {"incomplete_windows": [{"start_date": "2026-12-15", "end_date": "2026-12-31", "pages_needed": 2, "deficit": 95}], "pages_to_crawl": 2}
+        return {"incomplete_windows": [], "pages_to_crawl": 0}
+
+    fake_res = MagicMock()
+    fake_res.scalars.return_value.all.return_value = []
+    fake_res.all.return_value = []
+    fake_res.scalar.side_effect = lambda: db_count_val
+    fake_res.scalar_one_or_none.return_value = None
+
+    mock_sess = AsyncMock()
+    mock_sess.execute = AsyncMock(return_value=fake_res)
+    mock_sess.commit = AsyncMock()
+    mock_sess.rollback = AsyncMock()
+    mock_sess.add = MagicMock()
+    mock_factory = MagicMock()
+    mock_factory.return_value.__aenter__ = AsyncMock(return_value=mock_sess)
+    mock_factory.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    monkeypatch.setattr(pipeline, "audit_ao_windows", fake_audit_windows)
+
+    with patch("src.ingestion.ao.pipeline.async_session_factory", mock_factory), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.probe_portal_total_active", AsyncMock(return_value=150)), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.fetch_ao_window_cards", side_effect=fake_fetch_window, autospec=True), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.fetch_ao_card_detail", AsyncMock(side_effect=lambda c: c)), \
+         patch("src.ingestion.ao.service.AoIngestionService.upsert_ao", side_effect=fake_upsert, autospec=True), \
+         patch("src.ingestion.coordinator.IngestionCoordinator.save_batch_checkpoint", AsyncMock()), \
+         patch("src.core.redis_bus.get_batch_control", AsyncMock(return_value=None)), \
+         patch("src.core.redis_bus.clear_batch_control", AsyncMock()):
+        res = await pipeline.run(
+            max_pages=60,
+            include_awards=False,
+            include_active=True,
+            full_backfill=True,
+            catchup_missing=True,
+            triggered_by="Test",
+        )
+
+    assert res["status"] == "completed"
+    assert res["missing_only"] is True
+    assert res["missing_target"] == 100
+    assert res["missing_reached"] == 100
+    assert res["missing_achievement_pct"] == 100.0
+    # Wait: verify after the 5th missing AO, achievement was 5 / 100 = 5.0%!
+    assert (5, 100, 5.0) in observed_progress
+
+
+@pytest.mark.asyncio
+async def test_trigger_ao_catchup_missing_endpoint_queues_job(monkeypatch):
+    from src.api.routes import batches as batches_route
+    from src.core import redis_bus
+
+    enqueued = []
+
+    async def fake_enqueue(task_name, *args, **kwargs):
+        enqueued.append((task_name, kwargs))
+        return {"job_id": "job-cu-1", "backend": "arq"}
+
+    monkeypatch.setattr(redis_bus, "get_ingestion_lock", AsyncMock(return_value=None))
+    monkeypatch.setattr(redis_bus, "enqueue_job", fake_enqueue)
+    monkeypatch.setattr(redis_bus, "publish_live_ingestion_state", AsyncMock())
+
+    res = await batches_route.trigger_ao_catchup_missing(
+        include_awards=False,
+        user=SimpleNamespace(full_name="Admin Test"),
+    )
+
+    assert res["success"] is True
+    assert res["status"] == "started"
+    assert enqueued[0][0] == "task_run_ao_sync"
+    assert enqueued[0][1]["catchup_missing"] is True
+    assert enqueued[0][1]["windowed"] is True
+    assert enqueued[0][1]["full_backfill"] is True
+
+
