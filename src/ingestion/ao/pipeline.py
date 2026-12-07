@@ -215,7 +215,7 @@ class AoIngestionPipeline:
                         sql_select(IngestionBatch.pause_requested).where(IngestionBatch.batch_id == batch_id)
                     )
                 ).scalar_one_or_none()
-                if paused:
+                if paused is True:
                     self.pause_requested = True
                     return "pause"
         except Exception:
@@ -282,6 +282,9 @@ class AoIngestionPipeline:
                         ingested = int(cp_loaded.get("ingested") or b_row.tenders_ingested or 0)
                         errors = int(cp_loaded.get("errors") or b_row.errors_count or 0)
                         effective_auto_resume = bool(getattr(b_row, "auto_resume", effective_auto_resume))
+                        b_row.pause_requested = False
+                        b_row.status = "in_progress"
+                        await rs.commit()
             except Exception as e_res:
                 logger.warning(f"[AoIngestionPipeline] Could not load resume checkpoint {resume_batch_id}: {e_res}")
 

@@ -72,6 +72,126 @@
     </div>
 
     <!-- ====================================================================== -->
+    <!-- ZERO-LOSS RESUMABLE RECOVERY BANNER (Paused / Interrupted / Incomplete) -->
+    <!-- ====================================================================== -->
+    <div x-show="(ingestionData?.resumable_batches?.length || 0) > 0" x-cloak class="space-y-2">
+        <template x-for="rb in (ingestionData?.resumable_batches || [])" :key="'resumable-' + rb.batch_id">
+            <div class="rounded-2xl border border-amber-500/45 bg-gradient-to-r from-amber-950/40 via-slate-900 to-slate-900 p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-lg">
+                <div class="space-y-1 min-w-0">
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                        <span class="px-2 py-0.5 rounded-md font-mono font-bold uppercase border"
+                              :class="rb.domain === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35' : (rb.domain === 'awards' ? 'bg-purple-500/20 text-purple-300 border-purple-500/35' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35')"
+                              x-text="(rb.domain || 'bdc').toUpperCase()"></span>
+                        <span class="font-mono font-bold text-amber-300" x-text="'⏸ Lot interrompu récupérable : ' + rb.batch_id"></span>
+                        <span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-200 border border-amber-500/30 font-mono text-[10px]"
+                              x-text="stopReasonLabel(rb.crawl_stop_reason)"></span>
+                    </div>
+                    <div class="text-xs text-slate-300 font-mono flex flex-wrap items-center gap-2">
+                        <span class="text-white font-bold" x-text="(rb.processed_count || 0) + ' / ' + (rb.total_count || '?') + ' traités (' + (rb.progress_pct || 0) + '%)'"></span>
+                        <span class="text-slate-600">·</span>
+                        <span class="text-amber-300 font-semibold" x-text="(rb.remaining_count || 0) + ' restants'"></span>
+                        <span class="text-slate-600">·</span>
+                        <span class="text-slate-400" x-text="'Checkpoint : ' + timeAgoIso(rb.checkpoint_updated_at)"></span>
+                    </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <button type="button" @click="resumeBatch(rb.batch_id)" :disabled="resumingBatchId === rb.batch_id"
+                            class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 shadow-sm tap-scale">
+                        <span>▶</span>
+                        <span x-text="resumingBatchId === rb.batch_id ? 'Reprise...' : ('Continuer' + (rb.remaining_count > 0 ? ' (' + rb.remaining_count + ' restants)' : ''))"></span>
+                    </button>
+                    <button type="button" @click="dismissResumableBatch(rb.batch_id)"
+                            class="px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold tap-scale"
+                            title="Clôturer sans reprendre">
+                        ✕ Clôturer
+                    </button>
+                </div>
+            </div>
+        </template>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- UNIFIED 4-STAGE LIVE PIPELINE STEPPER & DEFERRED QUEUE STRIP           -->
+    <!-- ====================================================================== -->
+    <div x-show="primaryLiveRun" x-cloak class="rounded-2xl border border-indigo-500/40 bg-slate-900 p-4 space-y-3 shadow-lg">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="space-y-0.5 min-w-0">
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <span class="px-2 py-0.5 rounded-md font-mono font-bold uppercase border"
+                          :class="primaryLiveRun?.domain === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35' : (primaryLiveRun?.domain === 'awards' ? 'bg-purple-500/20 text-purple-300 border-purple-500/35' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35')"
+                          x-text="primaryLiveRun?.domain_label"></span>
+                    <span class="font-mono font-bold text-white break-all" x-text="primaryLiveRun?.batch_id"></span>
+                    <span class="font-mono text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-500/30"
+                          x-text="Math.round(primaryLiveRun?.progress_pct || 0) + '%'"></span>
+                </div>
+                <div class="text-xs text-slate-300 break-words" x-text="primaryLiveRun?.phase_label"></div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" @click="pauseBatch(primaryLiveRun?.batch_id)" :disabled="pausingBatchId === primaryLiveRun?.batch_id"
+                        class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-bold tap-scale">
+                    <span x-text="pausingBatchId === primaryLiveRun?.batch_id ? '⏳ Pause...' : '⏸ Pause propre'"></span>
+                </button>
+                <button type="button" @click="primaryLiveRun?.domain === 'ao' ? abortAoSync() : (primaryLiveRun?.domain === 'awards' ? abortAwardsSync() : abortActiveBatch(primaryLiveRun?.batch_id))"
+                        class="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/40 text-rose-300 text-xs font-bold tap-scale">
+                    ⏹ Arrêter
+                </button>
+            </div>
+        </div>
+
+        <!-- 4-Stage Visual Stepper -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+            <template x-for="st in [
+                { step: 1, name: '1. Discovery', sub: 'Pages portail' },
+                { step: 2, name: '2. Enrichment', sub: 'Détails & Lots' },
+                { step: 3, name: '3. Set-Diff Audit', sub: 'Gate >= 98%' },
+                { step: 4, name: '4. Scoring & Alertes', sub: 'Profils IA' }
+            ]" :key="'stage-' + st.step">
+                <div class="rounded-xl border px-2.5 py-2 transition-all"
+                     :class="(primaryLiveRun?.stage_step || 1) > st.step ? 'bg-emerald-950/30 border-emerald-500/35 text-emerald-300' : ((primaryLiveRun?.stage_step || 1) === st.step ? 'bg-indigo-950/50 border-indigo-400/60 text-white ring-1 ring-indigo-400/30' : 'bg-slate-950/60 border-slate-800 text-slate-500')">
+                    <div class="font-bold flex items-center justify-between gap-1">
+                        <span x-text="st.name"></span>
+                        <span x-text="(primaryLiveRun?.stage_step || 1) > st.step ? '✓' : ((primaryLiveRun?.stage_step || 1) === st.step ? '●' : '○')"></span>
+                    </div>
+                    <div class="text-[10px] opacity-80 truncate" x-text="st.sub"></div>
+                </div>
+            </template>
+        </div>
+
+        <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden border border-slate-800">
+            <div class="bg-gradient-to-r from-indigo-500 via-cyan-400 to-emerald-400 h-full transition-all duration-300"
+                 :style="'width: ' + Math.min(100, Math.max(3, primaryLiveRun?.progress_pct || 3)) + '%'"></div>
+        </div>
+
+        <!-- Telemetry Strip -->
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 pt-0.5">
+            <div class="flex flex-wrap items-center gap-3">
+                <span>⚡ <strong class="text-white" x-text="(primaryLiveRun?.throughput_per_min || 0) + ' avis/min'"></strong></span>
+                <span>⏱️ ETA : <strong class="text-cyan-300" x-text="formatEta(primaryLiveRun?.eta_seconds)"></strong></span>
+                <span>💾 Checkpoint : <strong class="text-emerald-300" x-text="timeAgoIso(primaryLiveRun?.last_checkpoint_at)"></strong></span>
+                <span x-show="(ingestionData?.queued_jobs?.length || 0) > 0" class="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30"
+                      x-text="'⏳ ' + (ingestionData?.queued_jobs?.length || 0) + ' job(s) reporté(s) en attente du verrou'"></span>
+            </div>
+            <button type="button" @click="showLiveEvents = !showLiveEvents"
+                    class="text-indigo-300 hover:text-indigo-200 underline">
+                <span x-text="showLiveEvents ? 'Masquer événements ▲' : 'Voir journal temps réel ▼'"></span>
+            </button>
+        </div>
+
+        <div x-show="showLiveEvents" x-cloak class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5 max-h-40 overflow-y-auto space-y-1 text-[11px] font-mono">
+            <template x-if="(primaryLiveRun?.events_log?.length || 0) === 0">
+                <div class="text-slate-500">En attente du prochain checkpoint...</div>
+            </template>
+            <template x-for="(ev, evIdx) in (primaryLiveRun?.events_log || [])" :key="'ev-' + evIdx">
+                <div class="flex items-start gap-2 text-slate-300">
+                    <span class="text-slate-500 shrink-0" x-text="(ev.ts || '').slice(11, 19)"></span>
+                    <span class="text-emerald-400 shrink-0" x-text="'[' + (ev.stage || 'info') + ']'"></span>
+                    <span class="break-words" x-text="ev.message"></span>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
     <!-- TAB 1: GLOBAL DASHBOARD (SLA, Coverage Matrix, Daily Volume, Watchdog) -->
     <!-- ====================================================================== -->
     <div x-show="ingestionDomain === 'dashboard'" class="space-y-4 min-w-0">

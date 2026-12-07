@@ -2740,7 +2740,7 @@ class IngestionBatchManager:
                         select(IngestionBatch.pause_requested).where(IngestionBatch.batch_id == batch_id)
                     )
                 ).scalar_one_or_none()
-                if paused:
+                if paused is True:
                     self._pause_requested = True
                     return "pause"
         except Exception:
@@ -2787,6 +2787,9 @@ class IngestionBatchManager:
                         prior_tenders_ingested = int(b_row.tenders_ingested or 0)
                         prior_errors = int(b_row.errors_count or 0)
                         auto_resume = bool(getattr(b_row, "auto_resume", auto_resume))
+                        b_row.pause_requested = False
+                        b_row.status = "in_progress"
+                        await rs.commit()
             except Exception as e_res:
                 logger.warning(f"[BatchManager] Could not load checkpoint for {resume_batch_id}: {e_res}")
 
