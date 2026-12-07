@@ -3,7 +3,7 @@
 {% block title %}Ingestion &amp; Couverture Zéro-Perte &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_ingestion.js?v=20261207i"></script>
+<script src="/static/js/pages/admin_ingestion.js?v=20261207j"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -208,17 +208,60 @@
             </button>
         </div>
 
-        <div x-show="showLiveEvents" x-cloak class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5 max-h-40 overflow-y-auto space-y-1 text-[11px] font-mono">
-            <template x-if="(primaryLiveRun?.events_log?.length || 0) === 0">
-                <div class="text-slate-500">En attente du prochain checkpoint...</div>
-            </template>
-            <template x-for="(ev, evIdx) in (primaryLiveRun?.events_log || [])" :key="'ev-' + evIdx">
-                <div class="flex items-start gap-2 text-slate-300">
-                    <span class="text-slate-500 shrink-0" x-text="(ev.ts || '').slice(11, 19)"></span>
-                    <span class="text-emerald-400 shrink-0" x-text="'[' + (ev.stage || 'info') + ']'"></span>
-                    <span class="break-words" x-text="ev.message"></span>
+        <div x-show="showLiveEvents" x-cloak class="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-2.5 text-[11px] font-mono">
+            <!-- Funnel Summary + Filter Controls -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+                <div class="flex flex-wrap items-center gap-2 text-[10px]">
+                    <span x-show="primaryLiveRun?.pages_text" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300"
+                          x-text="'Pages : ' + primaryLiveRun.pages_text"></span>
+                    <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold"
+                          x-text="'✓ Ingérés : +' + (primaryLiveRun?.processed || 0)"></span>
+                    <span x-show="(primaryLiveRun?.skipped_count || 0) > 0" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400"
+                          x-text="'↷ Déjà en base : ' + primaryLiveRun.skipped_count"></span>
+                    <span x-show="(primaryLiveRun?.errors_count || 0) > 0" class="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 font-bold"
+                          x-text="'⚠ Erreurs : ' + primaryLiveRun.errors_count"></span>
                 </div>
-            </template>
+                <div class="flex items-center gap-1 text-[10px]">
+                    <button type="button" @click="liveEventFilter = 'all'"
+                            :class="liveEventFilter === 'all' ? 'bg-white/15 text-white font-bold' : 'text-slate-400 hover:text-slate-200'"
+                            class="px-2 py-0.5 rounded">Tous</button>
+                    <button type="button" @click="liveEventFilter = 'success'"
+                            :class="liveEventFilter === 'success' ? 'bg-emerald-500/20 text-emerald-300 font-bold' : 'text-slate-400 hover:text-slate-200'"
+                            class="px-2 py-0.5 rounded">✓ Ingérés</button>
+                    <button type="button" @click="liveEventFilter = 'issues'"
+                            :class="liveEventFilter === 'issues' ? 'bg-rose-500/20 text-rose-300 font-bold' : 'text-slate-400 hover:text-slate-200'"
+                            class="px-2 py-0.5 rounded">⚠ Alertes</button>
+                    <button type="button" @click="copyLiveJournal()"
+                            class="ml-1 px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300"
+                            title="Copier le journal">📋</button>
+                </div>
+            </div>
+
+            <!-- Live Element Being Processed -->
+            <div x-show="primaryLiveRun?.current_item" class="px-2 py-1.5 rounded-lg bg-indigo-950/35 border border-indigo-500/25 text-indigo-200 truncate">
+                <span class="text-indigo-400 font-bold">⚡ En cours : </span>
+                <span x-text="primaryLiveRun?.current_item"></span>
+            </div>
+
+            <!-- Color-Coded Real-Time Event Stream -->
+            <div class="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                <template x-if="filteredLiveEvents.length === 0">
+                    <div class="text-slate-500 py-2">En attente d'événements pour ce filtre...</div>
+                </template>
+                <template x-for="(ev, evIdx) in filteredLiveEvents" :key="'ev-' + evIdx">
+                    <div class="flex items-start gap-2 leading-snug">
+                        <span class="text-slate-500 shrink-0 tabular-nums" x-text="formatEventTime(ev.ts)"></span>
+                        <span class="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase shrink-0 border"
+                              :class="ev.level === 'error' ? 'bg-rose-500/15 border-rose-500/35 text-rose-300' : (ev.level === 'warning' ? 'bg-amber-500/15 border-amber-500/35 text-amber-300' : (ev.level === 'success' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300' : 'bg-cyan-500/10 border-cyan-500/25 text-cyan-300'))"
+                              x-text="ev.stage || 'info'"></span>
+                        <span class="break-words min-w-0 flex-1"
+                              :class="ev.level === 'error' ? 'text-rose-200' : (ev.level === 'warning' ? 'text-amber-200' : 'text-slate-300')"
+                              x-text="ev.message"></span>
+                        <a x-show="ev.url || ev.portal_id" :href="ev.url || ('/avis/' + ev.portal_id)" target="_blank"
+                           class="shrink-0 text-cyan-300 hover:text-cyan-200 underline text-[10px]">Ouvrir &rarr;</a>
+                    </div>
+                </template>
+            </div>
         </div>
     </div>
 
@@ -680,7 +723,14 @@
             <div class="space-y-0.5 min-w-0">
                 <div class="font-bold" x-text="'Couverture Atexo : ' + (aoAudit?.coverage_pct ?? 0) + '% (' + (aoAudit?.db_active_ao || 0) + ' en base / ' + (aoAudit?.portal_total_active_ao ?? '—') + ' actifs portail)'"></div>
                 <div class="text-[11px] opacity-85" x-text="(aoAudit?.missing_ao_count || 0) > 0 ? ((aoAudit?.missing_ao_count || 0) + ' AO actif(s) manquant(s) · ~' + (aoAudit?.pages_needed || 1) + ' page(s) à rattraper') : 'Tous les Appels d\'Offres actifs sont couverts.'"></div>
+                <div x-show="(aoAudit?.db_inactive_or_expired_ao || 0) > 0" class="text-[10px] opacity-75 font-mono"
+                     x-text="'Base AO totale : ' + (aoAudit?.db_total_ao || 0) + ' · expirés/archivés : ' + (aoAudit?.db_status_breakdown?.active_expired || 0) + ' · retirés : ' + (aoAudit?.db_status_breakdown?.withdrawn || 0) + ' · clôturés : ' + (aoAudit?.db_status_breakdown?.closed || 0)"></div>
             </div>
+            <button x-show="(aoAudit?.healable_now || 0) > 0 || (aoAudit?.missing_ao_count || 0) > 0"
+                    type="button" @click="healAoActive()" :disabled="healingAo"
+                    class="px-3 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold shrink-0">
+                <span x-text="healingAo ? 'Réparation...' : ((aoAudit?.healable_now || 0) > 0 ? ('⚡ Réparer +' + aoAudit.healable_now + ' AO en DB') : '⚡ Auto-diagnostiquer DB')"></span>
+            </button>
         </div>
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -866,6 +916,18 @@
                                     <span x-text="b.display_id"></span>
                                     <div x-show="expandedBatchKey === (b.source_kind + '-' + b.display_id) && b.current_step" x-cloak
                                          class="text-[11px] font-sans text-slate-400 mt-1 max-w-md whitespace-normal break-words" x-text="b.current_step"></div>
+                                    <div x-show="expandedBatchKey === (b.source_kind + '-' + b.display_id) && (b.events_log?.length || 0) > 0" x-cloak
+                                         class="mt-2 bg-slate-950/90 border border-slate-800 rounded-lg p-2 max-h-36 overflow-y-auto space-y-1 text-[10px] font-mono max-w-lg">
+                                        <template x-for="(ev, eIdx) in (b.events_log || []).slice(0, 15)" :key="'hev-' + eIdx">
+                                            <div class="flex items-start gap-1.5 leading-snug">
+                                                <span class="text-slate-500 shrink-0" x-text="formatEventTime(ev.ts)"></span>
+                                                <span class="uppercase font-bold shrink-0"
+                                                      :class="ev.level === 'error' ? 'text-rose-300' : (ev.level === 'warning' ? 'text-amber-300' : (ev.level === 'success' ? 'text-emerald-300' : 'text-cyan-300'))"
+                                                      x-text="'[' + (ev.stage || 'info') + ']'"></span>
+                                                <span class="text-slate-300 whitespace-normal break-words" x-text="ev.message"></span>
+                                            </div>
+                                        </template>
+                                    </div>
                                 </td>
                                 <td class="py-3 px-4 text-slate-300">
                                     <div x-text="b.display_type"></div>

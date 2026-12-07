@@ -38,6 +38,8 @@ function adminIngestionPage() {
         aoAudit: null,
         auditingActive: false,
         auditingAo: false,
+        healingAo: false,
+        wasAoRunning: false,
         locatingBdc: false,
         bdcLocateResult: null,
         locatingAo: false,
@@ -60,6 +62,7 @@ function adminIngestionPage() {
         batchSourceFilter: 'all',
         forcePollUntil: 0,
         queuedNotice: null,
+        liveEventFilter: 'all',
 
         // Daily BDC & AO ingestion volume (Dashboard)
         dailyVolume: null,
@@ -80,7 +83,7 @@ function adminIngestionPage() {
                     this.fetchAwardsData(),
                     this.fetchDailyVolume(this.dailyDays),
                     this.fetchDailyPlan(this.planDate),
-                    this.auditAoCoverage(false),
+                    this.auditAoCoverage(true),
                 ];
                 if (this.ingestionDomain === 'recent' && typeof this.fetchRecentIngestedProfile === 'function') {
                     tasks.push(this.fetchRecentIngestedProfile());
@@ -396,6 +399,14 @@ function adminIngestionPage() {
             }
         },
 
+        async _safeJson(res) {
+            try {
+                return await res.json();
+            } catch (err) {
+                return { detail: `Erreur serveur HTTP ${res?.status || 500}` };
+            }
+        },
+
         _registerInJobsCenter(data, { title, icon = '⚙️', message = 'Tâche lancée...' }) {
             const js = window.Alpine && Alpine.store('jobs');
             if (!js) return;
@@ -590,6 +601,9 @@ function adminIngestionPage() {
                     throughput_per_min: Number(bdc.throughput_per_min || 0),
                     eta_seconds: bdc.eta_seconds ?? null,
                     last_checkpoint_at: bdc.last_checkpoint_at || null,
+                    pages_text: bdc.pages_requested ? `${bdc.pages_completed || 0}/${bdc.pages_requested}p` : null,
+                    skipped_count: Number(bdc.skipped_count || 0),
+                    errors_count: Number(bdc.errors_count || 0),
                     current_item: bdc.current_loading_item ? (`#${bdc.current_loading_item.portal_id} · ${bdc.current_loading_item.title || ''}`) : (bdc.current_step || '—'),
                     events_log: bdc.events_log || [],
                 };
@@ -613,6 +627,9 @@ function adminIngestionPage() {
                     throughput_per_min: Number(aoRun.throughput_per_min || 0),
                     eta_seconds: aoRun.eta_seconds ?? null,
                     last_checkpoint_at: aoRun.last_checkpoint_at || null,
+                    pages_text: aoRun.total_pages ? `${aoRun.current_page || 0}/${aoRun.total_pages}p` : null,
+                    skipped_count: Number(aoRun.skipped_existing || 0),
+                    errors_count: Number(aoRun.errors || 0),
                     current_item: aoRun.current_item || '—',
                     events_log: aoRun.events_log || [],
                 };
@@ -625,18 +642,55 @@ function adminIngestionPage() {
                     batch_id: awRun.batch_id,
                     stage_step: 2,
                     progress_pct: Number(awRun.progress_pct || 10),
-                    phase_label: awRun.step_description || 'Collecte Attributions...',
-                    processed: Number(awRun.pages_completed || 0),
+                    phase_label: awRun.current_step || awRun.step_description || 'Collecte Attributions...',
+                    processed: Number(awRun.awards_ingested || awRun.pages_completed || 0),
                     total: Number(awRun.pages_requested || 0),
                     remaining: Math.max(0, Number(awRun.pages_requested || 0) - Number(awRun.pages_completed || 0)),
                     throughput_per_min: 0,
                     eta_seconds: null,
                     last_checkpoint_at: null,
-                    current_item: awRun.batch_id || 'Awards',
-                    events_log: [],
+                    pages_text: awRun.pages_requested ? `${awRun.pages_completed || 0}/${awRun.pages_requested}p` : null,
+                    skipped_count: Number(awRun.skipped_count || 0),
+                    errors_count: Number(awRun.errors_count || 0),
+                    current_item: awRun.current_step || awRun.batch_id || 'Awards',
+                    events_log: awRun.events_log || [],
                 };
             }
             return null;
+        },
+
+        get filteredLiveEvents() {
+            const list = this.primaryLiveRun?.events_log || [];
+            if (this.liveEventFilter === 'issues') {
+                return list.filter((ev) => ['error', 'warning'].includes(ev.level) || ['error', 'warning', 'watchdog', 'paused'].includes(ev.stage));
+            }
+            if (this.liveEventFilter === 'success') {
+                return list.filter((ev) => ev.level === 'success' || ['ingested', 'completed'].includes(ev.stage));
+            }
+            return list;
+        },
+
+        formatEventTime(ts) {
+            if (!ts) return '—';
+            try {
+                const d = new Date(ts);
+                if (!Number.isNaN(d.getTime())) {
+                    return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                }
+            } catch (e) {}
+            return String(ts).slice(11, 19);
+        },
+
+        async copyLiveJournal() {
+            const list = this.primaryLiveRun?.events_log || [];
+            if (!list.length) return;
+            const txt = list.map((ev) => `${this.formatEventTime(ev.ts)} [${ev.stage || 'info'}] ${ev.message}`).join('\n');
+            try {
+                await navigator.clipboard.writeText(txt);
+                Alpine.store('app').showToast('Journal temps réel copié.', 'success');
+            } catch (e) {
+                Alpine.store('app').showToast('Impossible de copier dans le presse-papiers.', 'warning');
+            }
         },
 
         stopReasonLabel(reason) {
@@ -902,9 +956,44 @@ function adminIngestionPage() {
         async fetchAoStatus() {
             try {
                 const res = await window.BergagAPI.get('/api/admin/ao/status');
-                if (res.ok) this.aoStatus = await res.json();
+                if (res.ok) {
+                    const prevRunning = !!this.wasAoRunning;
+                    const data = await res.json();
+                    this.aoStatus = data;
+                    const nowRunning = !!(data && data.is_running);
+                    this.wasAoRunning = nowRunning;
+                    if (prevRunning && !nowRunning) {
+                        this.auditAoCoverage(true);
+                        this.fetchIngestionDashboard();
+                        this.fetchDailyVolume(this.dailyDays);
+                    }
+                }
             } catch (e) {
                 console.error('Error fetching AO status:', e);
+            }
+        },
+
+        async healAoActive() {
+            this.healingAo = true;
+            try {
+                const res = await window.BergagAPI.post('/api/admin/ao/heal-active');
+                const data = await res.json();
+                if (res.ok) {
+                    const n = Number(data.total_healed || 0);
+                    Alpine.store('app').showToast(
+                        n > 0
+                            ? `⚡ ${n} AO restaurés en base (${data.db_active_ao_before} → ${data.db_active_ao_after} actifs).`
+                            : 'Aucune anomalie réparable trouvée en base (les manquants sont absents de la DB).',
+                        n > 0 ? 'success' : 'info'
+                    );
+                    await Promise.all([this.fetchAoStatus(), this.auditAoCoverage(true)]);
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur réparation DB AO.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.healingAo = false;
             }
         },
 
@@ -933,7 +1022,7 @@ function adminIngestionPage() {
             this.bdcLocateResult = null;
             try {
                 const res = await window.BergagAPI.get('/api/admin/ingestion/bdc/locate-first-missing');
-                const data = await res.json();
+                const data = await this._safeJson(res);
                 if (res.ok) {
                     this.bdcLocateResult = data;
                     if (data.found) {
@@ -945,10 +1034,10 @@ function adminIngestionPage() {
                         Alpine.store('app').showToast(`Aucun BDC manquant détecté (${data.probes || 0} sondes).`, 'info');
                     }
                 } else {
-                    Alpine.store('app').showToast(data.detail || 'Erreur localisation BDC.', 'error');
+                    Alpine.store('app').showToast(data.detail || `Erreur localisation BDC (HTTP ${res.status}).`, 'error');
                 }
             } catch (e) {
-                Alpine.store('app').showToast('Erreur réseau.', 'error');
+                Alpine.store('app').showToast('Connexion interrompue ou délai dépassé.', 'error');
             } finally {
                 this.locatingBdc = false;
             }
@@ -959,7 +1048,7 @@ function adminIngestionPage() {
             this.aoLocateResult = null;
             try {
                 const res = await window.BergagAPI.get('/api/admin/ao/locate-first-missing');
-                const data = await res.json();
+                const data = await this._safeJson(res);
                 if (res.ok) {
                     this.aoLocateResult = data;
                     if (data.found && data.first_missing_window) {
@@ -971,10 +1060,10 @@ function adminIngestionPage() {
                         Alpine.store('app').showToast(`Aucun AO manquant localisé (${data.probes || 0} sondes).`, 'info');
                     }
                 } else {
-                    Alpine.store('app').showToast(data.detail || 'Erreur localisation AO.', 'error');
+                    Alpine.store('app').showToast(data.detail || `Erreur localisation AO (HTTP ${res.status}).`, 'error');
                 }
             } catch (e) {
-                Alpine.store('app').showToast('Erreur réseau.', 'error');
+                Alpine.store('app').showToast('Connexion interrompue ou délai dépassé.', 'error');
             } finally {
                 this.locatingAo = false;
             }
@@ -988,7 +1077,7 @@ function adminIngestionPage() {
                 const res = await window.BergagAPI.post(
                     `/api/admin/ao/sync?max_pages=${pages}&include_awards=${incAw}&include_active=${!!includeActive}&full_backfill=${!!fullBackfill}&queue_if_running=${!forceStart}&force=${!!forceStart}`
                 );
-                const data = await res.json();
+                const data = await this._safeJson(res);
                 if (this._handleBatchConflict(res, data, `Synchronisation AO (${pages}p)`, () => this.triggerAoSync(pagesOverride, includeActive, fullBackfill, true))) {
                     return;
                 }
@@ -1034,7 +1123,7 @@ function adminIngestionPage() {
             this.aoSyncing = true;
             try {
                 const res = await window.BergagAPI.post('/api/admin/ao/catchup-missing?include_awards=false');
-                const data = await res.json();
+                const data = await this._safeJson(res);
                 if (this._handleBatchConflict(res, data, 'Rattrapage Garanti 100% AO Manquants', () => this.triggerAoMissingCatchup())) {
                     return;
                 }

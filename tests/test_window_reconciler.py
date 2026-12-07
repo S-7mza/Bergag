@@ -162,3 +162,34 @@ async def test_locate_first_missing_ao_uses_root_split_and_stops_on_first_leaf(m
     assert res["probes"] == 5
     assert calls[0]["root_split"] is True
     assert calls[0]["stop_on_first_leaf"] is True
+
+
+@pytest.mark.asyncio
+async def test_audit_ao_windows_root_split_runs_without_name_error():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from src.ingestion.ao.pipeline import AoIngestionPipeline
+
+    p = AoIngestionPipeline()
+    fake_res = MagicMock()
+    fake_res.scalars.return_value.all.return_value = []
+    fake_res.scalar.return_value = 0
+
+    mock_sess = AsyncMock()
+    mock_sess.execute = AsyncMock(return_value=fake_res)
+    mock_factory = MagicMock()
+    mock_factory.return_value.__aenter__ = AsyncMock(return_value=mock_sess)
+    mock_factory.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    async def fake_probe_with_ids(self_sp, s, e, mode="deadline"):
+        span = (e - s).days
+        return (500 if span > 15 else 25), [10000000001]
+
+    with patch("src.ingestion.ao.pipeline.async_session_factory", mock_factory), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.probe_ao_window_with_ids", side_effect=fake_probe_with_ids, autospec=True), \
+         patch("src.scraper.client.PortalHttpClient.close", AsyncMock()):
+        res = await p.locate_first_missing_ao(max_days=60)
+
+    assert res["found"] is True
+    assert res["method"] == "binary_deadline_split"
+    assert res["first_missing_window"]["deficit"] >= 1

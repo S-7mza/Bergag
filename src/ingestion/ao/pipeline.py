@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -298,7 +298,7 @@ class AoIngestionPipeline:
                 lambda s, e: spider.probe_ao_window_count(s, e, mode=mode),
                 _count_db_window,
                 leaf_threshold=leaf_threshold,
-                max_depth=8 if root_split else 6,
+                max_depth=5 if root_split else 6,
                 strict_recheck=strict_recheck,
                 probe_portal_with_ids=lambda s, e: spider.probe_ao_window_with_ids(s, e, mode=mode),
                 db_active_ids=db_active_ids if db_active_ids else None,
@@ -425,6 +425,22 @@ class AoIngestionPipeline:
                 logger.warning(f"[AoIngestionPipeline] Could not load resume checkpoint {resume_batch_id}: {e_res}")
 
         run_mono_start = time.monotonic()
+
+        def _push_ao_event(stage: str, message: str, level: str = "info", portal_id: Optional[int] = None) -> None:
+            if not self.current_run or not message:
+                return
+            entry: Dict[str, Any] = {
+                "ts": datetime.now(timezone.utc).isoformat(),
+                "level": level,
+                "stage": stage or "info",
+                "message": str(message)[:280],
+            }
+            if portal_id:
+                entry["portal_id"] = int(portal_id)
+                entry["url"] = f"/avis/{int(portal_id)}"
+            ev_list = list(self.current_run.get("events_log") or [])
+            ev_list.insert(0, entry)
+            self.current_run["events_log"] = ev_list[:50]
         self.current_run = {
             "batch_id": batch_id,
             "domain": "ao",
@@ -463,6 +479,9 @@ class AoIngestionPipeline:
             "throughput_per_min": 0.0,
             "eta_seconds": None,
             "last_checkpoint_at": None,
+            "skipped_existing": 0,
+            "cards_discovered": 0,
+            "events_log": list(cp_loaded.get("events_log") or []),
             "current_item": "Connexion au portail Atexo PRADO...",
             "last_loaded_summary": "En attente 1er AO...",
             "next_waiting_summary": "Découverte des pages en cours...",
@@ -485,6 +504,8 @@ class AoIngestionPipeline:
             "auto_resume": effective_auto_resume,
             "resume_eligible": True,
         })
+
+        _push_ao_event("plan", self.current_run["phase_label"], level="info")
 
         def _on_spider_progress(info: Dict[str, Any]) -> None:
             if not self.current_run:
@@ -567,8 +588,11 @@ class AoIngestionPipeline:
             from src.models.tender import AoDetail, Award, Tender
 
             existing_ids: set[int] = set()
+            all_existing_ids: set[int] = set()
             existing_award_ids: set[int] = set()
             existing_deadlines: Dict[int, Any] = {}
+            new_ao_count = 0
+            updated_ao_count = 0
             now_pre = datetime.now(timezone.utc)
             try:
                 async with async_session_factory() as pre_session:
@@ -589,7 +613,9 @@ class AoIngestionPipeline:
                             )
                             for row in res_dl.all():
                                 if isinstance(row, (tuple, list)) and len(row) >= 2:
-                                    existing_deadlines[int(row[0])] = row[1]
+                                    pid_r = int(row[0])
+                                    all_existing_ids.add(pid_r)
+                                    existing_deadlines[pid_r] = row[1]
                         except Exception:
                             pass
                     if include_awards:
@@ -812,12 +838,18 @@ class AoIngestionPipeline:
                         return True
                     old_dl = existing_deadlines.get(pid)
                     new_dl = card.get("deadline_at")
-                    if old_dl is not None and new_dl is not None and old_dl != new_dl:
-                        return True
-                    return False
+                    return self._deadlines_materially_differ(old_dl, new_dl)
 
                 pending_cards = [c for c in ao_cards if _needs_ao_upsert(c)]
                 skipped_existing = len(ao_cards) - len(pending_cards)
+                if self.current_run:
+                    self.current_run["skipped_existing"] = skipped_existing
+                    self.current_run["cards_discovered"] = len(ao_cards)
+                _push_ao_event(
+                    "discovery",
+                    f"Découverte AO : {len(ao_cards)} cartes portail → {len(pending_cards)} nouveaux, {skipped_existing} déjà en base",
+                    level="info",
+                )
                 if skipped_existing > 0:
                     logger.info(
                         f"[AoIngestionPipeline] Skipped {skipped_existing} existing/checkpointed AO(s); "
@@ -875,16 +907,40 @@ class AoIngestionPipeline:
                                 await session.commit()
                                 ingested += 1
                                 pid_ok = int(card.get("portal_id") or 0)
+                                is_brand_new = bool(pid_ok and pid_ok not in all_existing_ids)
+                                if is_brand_new:
+                                    new_ao_count += 1
+                                    all_existing_ids.add(pid_ok)
+                                else:
+                                    updated_ao_count += 1
                                 if pid_ok:
                                     processed_ids_set.add(pid_ok)
+                                    existing_ids.add(pid_ok)
                                 if self.current_run:
                                     lots_n = len(card.get("lots") or []) or 1
+                                    self.current_run["inserted_count"] = new_ao_count
+                                    self.current_run["updated_count"] = updated_ao_count
                                     self.current_run["last_loaded_summary"] = (
                                         f"#{card.get('portal_id')} • {lots_n} lot(s) • {card.get('buyer_name', '')}"
                                     )
+                                    if ingested <= 3 or ingested % 5 == 0:
+                                        kind_lbl = "Nouvel AO" if is_brand_new else "MàJ AO"
+                                        _push_ao_event(
+                                            "ingested",
+                                            f"✓ {kind_lbl} #{pid_ok} {card.get('reference') or ''} — {str(card.get('title') or '')[:55]} ({lots_n} lot(s))",
+                                            level="success",
+                                            portal_id=pid_ok,
+                                        )
                             except Exception as e:
                                 await session.rollback()
                                 errors += 1
+                                pid_fail = int(card.get("portal_id") or 0)
+                                _push_ao_event(
+                                    "error",
+                                    f"✕ Échec AO #{pid_fail or '?'} : {str(e)[:120]} → File Zero-Perte",
+                                    level="error",
+                                    portal_id=pid_fail or None,
+                                )
                                 pid_fail = int(card.get("portal_id") or 0)
                                 if pid_fail and pid_fail not in failed_ao_pids:
                                     failed_ao_pids.append(pid_fail)
@@ -1198,6 +1254,8 @@ class AoIngestionPipeline:
                 "triggered_by": triggered_by,
                 "status": run_status,
                 "ingested": ingested,
+                "inserted_count": new_ao_count,
+                "updated_count": updated_ao_count,
                 "awards_ingested": awards_ingested,
                 "missing_only": bool(catchup_missing),
                 "missing_target": int((self.current_run or {}).get("missing_target") or 0),
@@ -1205,19 +1263,14 @@ class AoIngestionPipeline:
                 "missing_achievement_pct": float((self.current_run or {}).get("missing_achievement_pct") or 0.0),
                 "errors": errors,
                 "error_message": combined_err,
+                "skipped_existing": int((self.current_run or {}).get("skipped_existing") or 0),
+                "events_log": list((self.current_run or {}).get("events_log") or [])[:50],
             }
             self.current_run = None
             self._persist_history(new_entry=run_summary)
             if run_status != "paused":
                 await self._save_ao_batch_to_db(run_summary)
-            try:
-                from src.api.routes import batches as batches_mod
-                if hasattr(batches_mod, "_AO_AUDIT_CACHE"):
-                    batches_mod._AO_AUDIT_CACHE["ts"] = 0.0
-                if hasattr(batches_mod, "_AO_STATUS_CACHE"):
-                    batches_mod._AO_STATUS_CACHE = None
-            except Exception:
-                pass
+            await self._invalidate_audit_cache()
 
         if was_cancelled:
             raise asyncio.CancelledError()
@@ -1275,6 +1328,31 @@ class AoIngestionPipeline:
                     return int(val or 0)
             except Exception:
                 return len(existing_ids)
+
+        try:
+            heal_pre = await self.heal_and_diagnose_ao_status(apply_heal=True)
+            if int(heal_pre.get("total_healed") or 0) > 0:
+                async with async_session_factory() as h_sess:
+                    now_h = datetime.now(timezone.utc)
+                    res_h_ids = await h_sess.execute(
+                        select(Tender.portal_id).where(
+                            Tender.source_type == "ao",
+                            Tender.status == "active",
+                            Tender.deadline_at > now_h,
+                        )
+                    )
+                    existing_ids.update(int(r) for r in res_h_ids.scalars().all())
+                if self.current_run is not None:
+                    ev = list(self.current_run.get("events_log") or [])
+                    ev.insert(0, {
+                        "ts": datetime.now(timezone.utc).isoformat(),
+                        "type": "heal",
+                        "level": "success",
+                        "message": f"⚡ Auto-réparation DB : +{heal_pre['total_healed']} AO actifs restaurés instantanément",
+                    })
+                    self.current_run["events_log"] = ev[:50]
+        except Exception as e_heal:
+            logger.debug(f"[AoIngestionPipeline] Pre-catchup DB heal skipped: {e_heal}")
 
         db_initial = max(len(existing_ids), await _count_db_active_ao())
         portal_total = await spider.probe_portal_total_active()
@@ -1682,6 +1760,156 @@ class AoIngestionPipeline:
             "updated_amounts": updated_amounts,
             "errors": errors,
             "samples": sample_updates,
+        }
+
+    @staticmethod
+    def _deadlines_materially_differ(old_dl: Any, new_dl: Any, tolerance_seconds: int = 3600) -> bool:
+        """Compare two deadlines in UTC, ignoring <=1h timezone/default-hour noise."""
+        if old_dl is None or new_dl is None:
+            return False
+        old_utc = AoIngestionService._coerce_utc_dt(old_dl, None)
+        new_utc = AoIngestionService._coerce_utc_dt(new_dl, None)
+        if old_utc is None or new_utc is None:
+            return False
+        return abs((old_utc - new_utc).total_seconds()) > tolerance_seconds
+
+    @staticmethod
+    async def _invalidate_audit_cache() -> None:
+        """Clears both in-process and Redis-shared AO audit caches across API & worker containers."""
+        try:
+            from src.api.routes import batches as batches_mod
+            if hasattr(batches_mod, "_AO_AUDIT_CACHE"):
+                batches_mod._AO_AUDIT_CACHE["ts"] = 0.0
+                batches_mod._AO_AUDIT_CACHE["portal_total_active"] = None
+            if hasattr(batches_mod, "_AO_STATUS_CACHE"):
+                batches_mod._AO_STATUS_CACHE = None
+        except Exception:
+            pass
+        try:
+            from src.core.redis_bus import get_redis_client
+            r = await get_redis_client()
+            if r is not None:
+                try:
+                    await r.delete("bergag:ao_audit_cache")
+                finally:
+                    await r.aclose()
+        except Exception:
+            pass
+
+    async def heal_and_diagnose_ao_status(self, apply_heal: bool = True) -> Dict[str, Any]:
+        """
+        Diagnoses why AO rows in PostgreSQL may be excluded from active coverage count
+        and optionally repairs them in <1s without re-crawling Atexo:
+          1. Rows wrongly marked withdrawn/missing (or closed without award) whose deadline is still future.
+          2. Active rows whose deadline equals last_seen_on_portal_at (previous missing-deadline now_utc bug).
+        """
+        from sqlalchemy import select
+        from src.models.tender import Award, Tender
+
+        now_utc = datetime.now(timezone.utc)
+        now_ts = now_utc.timestamp()
+
+        def _empty_breakdown() -> Dict[str, int]:
+            return {
+                "active_unexpired": 0,
+                "active_expired": 0,
+                "withdrawn": 0,
+                "closed": 0,
+                "awarded": 0,
+                "cancelled": 0,
+                "other": 0,
+            }
+
+        def _classify(rows_list: list, awarded_pids: set[int]) -> tuple[Dict[str, int], list[int], list[tuple[int, datetime]]]:
+            bd = _empty_breakdown()
+            heal_status_pids: list[int] = []
+            heal_dl_items: list[tuple[int, datetime]] = []
+            for pid, status, dl_raw, last_seen_raw in rows_list:
+                st = (status or "active").lower()
+                dl_utc = AoIngestionService._coerce_utc_dt(dl_raw, None)
+                ls_utc = AoIngestionService._coerce_utc_dt(last_seen_raw, None)
+                is_future = dl_utc is not None and dl_utc.timestamp() > now_ts
+
+                if st == "active":
+                    if is_future:
+                        bd["active_unexpired"] += 1
+                    else:
+                        bd["active_expired"] += 1
+                        if (
+                            dl_utc is not None
+                            and ls_utc is not None
+                            and (now_ts - ls_utc.timestamp()) <= 14 * 86400
+                            and abs((ls_utc - dl_utc).total_seconds()) <= 120
+                        ):
+                            heal_dl_items.append((int(pid), ls_utc + timedelta(days=15)))
+                elif st in ("withdrawn", "missing"):
+                    bd["withdrawn"] += 1
+                    if is_future and int(pid) not in awarded_pids:
+                        heal_status_pids.append(int(pid))
+                elif st == "closed":
+                    bd["closed"] += 1
+                    if is_future and int(pid) not in awarded_pids:
+                        heal_status_pids.append(int(pid))
+                elif st == "awarded":
+                    bd["awarded"] += 1
+                elif st in ("cancelled", "annule", "annulé"):
+                    bd["cancelled"] += 1
+                else:
+                    bd["other"] += 1
+            return bd, heal_status_pids, heal_dl_items
+
+        healed_withdrawn = 0
+        healed_fallback_deadlines = 0
+        async with async_session_factory() as sess:
+            aw_res = await sess.execute(select(Award.tender_id).where(Award.tender_id.isnot(None)))
+            awarded_pids = {int(r) for r in aw_res.scalars().all()}
+
+            row_q = select(
+                Tender.portal_id,
+                Tender.status,
+                Tender.deadline_at,
+                Tender.last_seen_on_portal_at,
+            ).where(Tender.source_type == "ao")
+            rows_before = list((await sess.execute(row_q)).all())
+            bd_before, heal_status_pids, heal_dl_items = _classify(rows_before, awarded_pids)
+
+            if apply_heal and (heal_status_pids or heal_dl_items):
+                target_pids = list({*heal_status_pids, *[p for p, _ in heal_dl_items]})
+                dl_map = dict(heal_dl_items)
+                status_set = set(heal_status_pids)
+                tenders_to_fix = (
+                    await sess.execute(select(Tender).where(Tender.portal_id.in_(target_pids)))
+                ).scalars().all()
+                for t in tenders_to_fix:
+                    pid = int(t.portal_id)
+                    if pid in status_set:
+                        t.status = "active"
+                        t.missing_scan_strikes = 0
+                        healed_withdrawn += 1
+                    if pid in dl_map:
+                        t.deadline_at = dl_map[pid]
+                        t.status = "active"
+                        t.missing_scan_strikes = 0
+                        healed_fallback_deadlines += 1
+                await sess.commit()
+
+            rows_after = list((await sess.execute(row_q)).all()) if apply_heal and (healed_withdrawn or healed_fallback_deadlines) else rows_before
+            bd_after, rem_status, rem_dl = _classify(rows_after, awarded_pids)
+
+        if apply_heal and (healed_withdrawn or healed_fallback_deadlines):
+            await self._invalidate_audit_cache()
+
+        return {
+            "success": True,
+            "applied": bool(apply_heal),
+            "healed_withdrawn": healed_withdrawn,
+            "healed_fallback_deadlines": healed_fallback_deadlines,
+            "total_healed": healed_withdrawn + healed_fallback_deadlines,
+            "healable_now": len(rem_status) + len(rem_dl),
+            "db_active_ao_before": bd_before["active_unexpired"],
+            "db_active_ao_after": bd_after["active_unexpired"],
+            "breakdown_before": bd_before,
+            "breakdown_after": bd_after,
         }
 
 

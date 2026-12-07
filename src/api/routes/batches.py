@@ -2414,6 +2414,7 @@ async def backfill_ao_awards_endpoint(
 
 
 _AO_AUDIT_CACHE: dict = {"ts": 0.0, "portal_total_active": None}
+_AO_AUDIT_REDIS_KEY = "bergag:ao_audit_cache"
 
 
 @ao_router.get("/audit")
@@ -2423,13 +2424,15 @@ async def get_ao_coverage_audit(
 ):
     """
     Compares active Appels d'Offres (AO) in PostgreSQL against the live count
-    of open consultations on Atexo (AllCons&EnCours), cached for 180s.
+    of open consultations on Atexo (AllCons&EnCours), shared across workers via Redis (60s TTL).
     """
     import time
     from datetime import datetime, timezone
     from bs4 import BeautifulSoup
     from sqlalchemy import func, select
+    from src.core.redis_bus import get_cached_json, set_cached_json
     from src.database.session import async_session_factory
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
     from src.models.tender import Tender
     from src.scraper.client import PortalHttpClient
 
@@ -2455,10 +2458,25 @@ async def get_ao_coverage_audit(
     except Exception as e:
         logger.warning(f"[AO Audit] DB count failed: {e}")
 
+    diag_info: Dict[str, Any] = {}
+    try:
+        diag_info = await ao_ingestion_manager.heal_and_diagnose_ao_status(apply_heal=False)
+    except Exception as e_diag:
+        logger.debug(f"[AO Audit] Diagnostic breakdown skipped: {e_diag}")
+
     now_ts = time.time()
-    portal_total = _AO_AUDIT_CACHE.get("portal_total_active")
+    portal_total = None
     is_cached = True
-    if force or portal_total is None or (now_ts - _AO_AUDIT_CACHE.get("ts", 0.0)) > 180.0:
+    if not force:
+        cached_redis = await get_cached_json(_AO_AUDIT_REDIS_KEY)
+        if isinstance(cached_redis, dict) and cached_redis.get("portal_total_active") is not None:
+            if (now_ts - float(cached_redis.get("ts") or 0.0)) <= 60.0:
+                portal_total = cached_redis.get("portal_total_active")
+        if portal_total is None and _AO_AUDIT_CACHE.get("portal_total_active") is not None:
+            if (now_ts - float(_AO_AUDIT_CACHE.get("ts", 0.0))) <= 60.0:
+                portal_total = _AO_AUDIT_CACHE.get("portal_total_active")
+
+    if force or portal_total is None:
         is_cached = False
         client = PortalHttpClient()
         try:
@@ -2469,6 +2487,11 @@ async def get_ao_coverage_audit(
                 portal_total = int(el.get_text(strip=True))
                 _AO_AUDIT_CACHE["portal_total_active"] = portal_total
                 _AO_AUDIT_CACHE["ts"] = now_ts
+                await set_cached_json(
+                    _AO_AUDIT_REDIS_KEY,
+                    {"ts": now_ts, "portal_total_active": portal_total},
+                    ttl_seconds=60,
+                )
         except Exception as e:
             logger.warning(f"[AO Audit] Portal fetch failed: {e}")
         finally:
@@ -2490,6 +2513,8 @@ async def get_ao_coverage_audit(
         "db_active_ao": db_active_ao,
         "db_total_ao": db_total_ao,
         "db_inactive_or_expired_ao": max(0, db_total_ao - db_active_ao),
+        "db_status_breakdown": diag_info.get("breakdown_before") or {},
+        "healable_now": int(diag_info.get("healable_now") or 0),
         "portal_total_active_ao": portal_total,
         "missing_ao_count": missing_ao,
         "coverage_pct": coverage_pct,
@@ -2497,6 +2522,18 @@ async def get_ao_coverage_audit(
         "is_cached": is_cached,
         "is_fully_covered": (portal_total is not None and missing_ao == 0),
     }
+
+
+@ao_router.post("/heal-active")
+async def heal_ao_active_endpoint(
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """
+    Instantly restores (<1s, no crawl) AO tenders in PostgreSQL that are excluded from
+    active coverage due to stale 'withdrawn'/'closed' flags or missing-deadline now_utc bug.
+    """
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+    return await ao_ingestion_manager.heal_and_diagnose_ao_status(apply_heal=True)
 
 
 @ao_router.get("/audit-windows")
@@ -2519,7 +2556,11 @@ async def locate_first_missing_ao_endpoint(
 ):
     """O(log N) binary search locator to find the very first missing AO window & IDs."""
     from src.ingestion.ao.pipeline import ao_ingestion_manager
-    return await ao_ingestion_manager.locate_first_missing_ao(max_days=max_days)
+    try:
+        return await ao_ingestion_manager.locate_first_missing_ao(max_days=max_days)
+    except Exception as err:
+        logger.exception(f"[AO Locate] Failed: {err}")
+        raise HTTPException(status_code=500, detail=f"Erreur localisation AO : {err}")
 
 
 @router.get("/bdc/locate-first-missing")
@@ -2527,7 +2568,11 @@ async def locate_first_missing_bdc_endpoint(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """O(log P) binary search locator over TGR pages (with date-bisection fallback) for the 1st missing BDC."""
-    return await batch_manager.locate_first_missing_bdc()
+    try:
+        return await batch_manager.locate_first_missing_bdc()
+    except Exception as err:
+        logger.exception(f"[BDC Locate] Failed: {err}")
+        raise HTTPException(status_code=500, detail=f"Erreur localisation BDC : {err}")
 
 
 @router.get("/bdc/audit-windows")
