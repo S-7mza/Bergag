@@ -576,7 +576,7 @@
                             :class="activeModule === 'feed' ? 'bg-white/[0.08] text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
                             class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap">
                         <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
-                        <span>Opportunités</span>
+                        <span>Offres</span>
                         <span class="px-1.5 py-0.5 bg-white/[0.06] text-slate-300 text-[10px] rounded font-mono tabular-nums" x-text="feedStats.total || items.length"></span>
                     </button>
 
@@ -598,7 +598,7 @@
                        href="/tuner"
                        class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
                         <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
-                        <span>Swipe &amp; Tune</span>
+                        <span>Préférences IA</span>
                     </a>
 
                     <a x-show="hasPermission('tender:pricing_calculator')"
@@ -1879,6 +1879,17 @@
 
 
 
+                <!-- First-Visit Quick Guide (Dismissible once) -->
+                <div x-data="{ hideGuide: localStorage.getItem('bergag_welcome_dismissed') === '1' }"
+                     x-show="!hideGuide" x-cloak
+                     class="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-100">
+                    <span>👋 <strong>Bienvenue :</strong> 1. Choisissez votre secteur en haut &rarr; 2. Touchez une offre &rarr; 3. Cliquez <strong>⚡ Analyser</strong> ou <strong>Préparer</strong>.</span>
+                    <button type="button" @click="hideGuide = true; localStorage.setItem('bergag_welcome_dismissed', '1')"
+                            class="px-2 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 font-semibold shrink-0">
+                        Compris &times;
+                    </button>
+                </div>
+
                 <!-- Native Mobile Search & Swipeable Quick-Filter Chip Rail -->
                 <div class="md:hidden space-y-2.5">
                     <div class="flex items-center gap-2">
@@ -1902,48 +1913,33 @@
                         <button type="button" @click="minScore = 0; alignmentFilter = 'all'; fetchFeed()"
                                 :class="minScore === 0 && alignmentFilter === 'all' ? 'bg-white text-slate-950 font-bold' : 'bg-[#11141b] text-slate-300 border border-white/[0.08]'"
                                 class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
-                            Tous (<span x-text="feedStats.total || items.length"></span>)
+                            Toutes (<span x-text="feedStats.total || items.length"></span>)
                         </button>
                         <button type="button" @click="minScore = 80; alignmentFilter = 'all'; fetchFeed()"
                                 :class="minScore === 80 && alignmentFilter === 'all' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#11141b] text-emerald-300 border border-emerald-500/25'"
                                 class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
-                            🎯 GO ≥80% <span x-show="feedStats.ge80 > 0" x-text="'(' + feedStats.ge80 + ')'"></span>
-                        </button>
-                        <button type="button" @click="minScore = 50; alignmentFilter = 'all'; fetchFeed()"
-                                :class="minScore === 50 && alignmentFilter === 'all' ? 'bg-amber-400 text-slate-950 font-bold' : 'bg-[#11141b] text-amber-300 border border-amber-500/25'"
-                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
-                            ≥ 50% <span x-show="feedStats.ge50 > 0" x-text="'(' + feedStats.ge50 + ')'"></span>
+                            ⭐ Recommandées <span x-show="feedStats.ge80 > 0" x-text="'(' + feedStats.ge80 + ')'"></span>
                         </button>
                         <button type="button" @click="statusFilter = (statusFilter === 'open' ? 'all' : 'open'); fetchFeed()"
                                 :class="statusFilter === 'open' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-semibold' : 'bg-[#11141b] text-slate-400 border-white/[0.08]'"
                                 class="px-3.5 py-1.5 rounded-full border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5">
                             <span class="w-1.5 h-1.5 rounded-full" :class="statusFilter === 'open' ? 'bg-emerald-400' : 'bg-slate-600'"></span>
-                            <span>Actifs</span>
+                            <span>Actives</span>
                         </button>
                         <button type="button" @click="publishedWithin = (publishedWithin === '24h' ? 'all' : '24h'); fetchFeed()"
                                 :class="publishedWithin === '24h' ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-[#11141b] text-cyan-300 border border-cyan-500/25'"
                                 class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
-                            🆕 &lt;24h
+                            🆕 24h
                         </button>
-                        <button type="button" @click="publishedWithin = (publishedWithin === '48h' ? 'all' : '48h'); fetchFeed()"
-                                :class="publishedWithin === '48h' ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-[#11141b] text-slate-300 border border-white/[0.08]'"
-                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
-                            🆕 48h
-                        </button>
-                        <button type="button" @click="publishedWithin = (publishedWithin === '7d' ? 'all' : '7d'); fetchFeed()"
-                                :class="publishedWithin === '7d' ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-[#11141b] text-slate-300 border border-white/[0.08]'"
-                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
-                            🆕 7j
-                        </button>
-                        <button type="button" @click="selectedUrgency = (selectedUrgency === 'urgent' ? 'all' : 'urgent'); fetchFeed()"
-                                :class="selectedUrgency === 'urgent' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
+                        <button type="button" @click="selectedUrgency = (selectedUrgency === '1d,2d' ? 'all' : '1d,2d'); fetchFeed()"
+                                :class="selectedUrgency === '1d,2d' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
                                 class="px-3.5 py-1.5 rounded-full border text-xs whitespace-nowrap shrink-0 tap-scale">
-                            🔥 Urgent &lt;48h
+                            🔥 Urgentes &lt;48h
                         </button>
                         <button type="button" @click="alignmentFilter = (alignmentFilter === 'aligned' ? 'all' : 'aligned'); minScore = 0; fetchFeed()"
                                 :class="alignmentFilter === 'aligned' ? 'bg-teal-500/20 text-teal-300 border-teal-500/40 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
                                 class="px-3.5 py-1.5 rounded-full border text-xs whitespace-nowrap shrink-0 tap-scale">
-                            ✅ Confirmés
+                            ✓ Suivies
                         </button>
                     </div>
                 </div>
@@ -1964,16 +1960,11 @@
                         <!-- Sorting Dropdown -->
                         <div class="flex items-center gap-1.5 shrink-0">
                             <select x-model="sortBy" @change="sortLocalItems(); fetchFeed()" class="w-full sm:w-auto max-w-full min-w-0 truncate bg-[#0a0c10] border border-white/[0.08] text-slate-200 text-xs rounded-lg px-2.5 py-2 outline-none focus:border-emerald-500/60">
-                                <option value="score_desc">Tri : Score Profil (Décr.)</option>
-                                <option value="ai_score_desc">Tri : Score IA (Top IA)</option>
-                                <option value="deadline_asc">Tri : Échéance urgente</option>
-                                <option value="items_desc">Tri : Articles (Max)</option>
-                                <option value="id_desc">Tri : Plus récents (# ID)</option>
-                                <option value="ai_score_asc">Tri : Score IA (Crois.)</option>
-                                <option value="score_asc">Tri : Score Profil (Crois.)</option>
-                                <option value="deadline_desc">Tri : Échéance lointaine</option>
-                                <option value="items_asc">Tri : Articles (Min)</option>
-                                <option value="id_asc">Tri : Plus anciens (# ID)</option>
+                                <option value="score_desc">Tri : Plus pertinentes</option>
+                                <option value="ai_score_desc">Tri : Meilleur score IA</option>
+                                <option value="deadline_asc">Tri : Date limite proche</option>
+                                <option value="id_desc">Tri : Plus récentes</option>
+                                <option value="items_desc">Tri : Plus d'articles</option>
                             </select>
                         </div>
 
@@ -1995,38 +1986,22 @@
                                 Cartes
                             </button>
                         </div>
-
-                        <!-- Direct AI DB Sync Trigger Button (Analyst/Admin only) -->
-                        <button x-show="currentUser.role !== 'viewer'" @click="triggerAiDbSync()" :disabled="aiSyncing"
-                                class="px-3 py-2 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                                title="Diagnostiquer tous les avis sans API externe et mettre à jour directement les taux en base de données">
-                            <svg class="w-3.5 h-3.5" :class="{'animate-spin': aiSyncing}" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14.9-4M20 12a8 8 0 0 1-14.9 4"/></svg>
-                            <span x-text="aiSyncing ? 'Diagnostic...' : 'Diagnostic IA BD'"></span>
-                        </button>
-
-                        <!-- Dedicated Recalculate Scores Button (24h Cache Refresh on Demand) -->
-                        <button x-show="currentUser.role !== 'viewer'" @click="recalculateScores()" :disabled="recalculatingScores"
-                                class="px-3 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                                title="Recalculer immédiatement les scores BDC & AO pour ce profil (sinon recalcul automatique 1x/24h et à chaque ingestion)">
-                            <svg class="w-3.5 h-3.5" :class="{'animate-spin': recalculatingScores}" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-                            <span x-text="recalculatingScores ? 'Recalcul...' : 'Recalculer les scores'"></span>
-                        </button>
                     </div>
 
                     <!-- Row 2: Single-Line Quick Decision & Status Pills -->
                     <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.06] text-xs tabular-nums">
                         <div class="flex items-center bg-[#0a0c10] p-1 rounded-lg border border-white/[0.07] overflow-x-auto">
                             <button @click="minScore = 0; alignmentFilter = 'all'; fetchFeed()" :class="minScore === 0 && alignmentFilter === 'all' ? 'bg-white/[0.09] text-white font-medium' : 'text-slate-400 hover:text-slate-200'" class="px-2.5 py-1 rounded-md transition-colors whitespace-nowrap">
-                                Tous (<span x-text="feedStats.total || items.length"></span>)
+                                Toutes (<span x-text="feedStats.total || items.length"></span>)
                             </button>
                             <button @click="minScore = 50; alignmentFilter = 'all'; fetchFeed()" :class="minScore === 50 && alignmentFilter === 'all' ? 'bg-amber-500/15 text-amber-300 font-medium' : 'text-slate-400 hover:text-slate-200'" class="px-2.5 py-1 rounded-md transition-colors whitespace-nowrap">
                                 &ge; 50% <span x-show="feedStats.ge50 > 0" class="opacity-75" x-text="'(' + feedStats.ge50 + ')'"></span>
                             </button>
                             <button @click="minScore = 80; alignmentFilter = 'all'; fetchFeed()" :class="minScore === 80 && alignmentFilter === 'all' ? 'bg-emerald-500/15 text-emerald-300 font-medium' : 'text-slate-400 hover:text-slate-200'" class="px-2.5 py-1 rounded-md transition-colors whitespace-nowrap">
-                                &ge; 80% GO <span x-show="feedStats.ge80 > 0" class="opacity-75" x-text="'(' + feedStats.ge80 + ')'"></span>
+                                ⭐ Recommandées <span x-show="feedStats.ge80 > 0" class="opacity-75" x-text="'(' + feedStats.ge80 + ')'"></span>
                             </button>
                             <button @click="alignmentFilter = (alignmentFilter === 'aligned' ? 'all' : 'aligned'); minScore = 0; fetchFeed()" :class="alignmentFilter === 'aligned' ? 'bg-teal-500/15 text-teal-300 font-medium' : 'text-slate-400 hover:text-slate-200'" class="px-2.5 py-1 rounded-md transition-colors whitespace-nowrap flex items-center gap-1.5">
-                                <span>Confirmés</span>
+                                <span>Suivies</span>
                                 <span x-show="feedStats.aligned > 0" class="px-1.5 py-0.2 text-[10px] rounded bg-teal-500/20 text-teal-300 font-mono" x-text="feedStats.aligned"></span>
                             </button>
                         </div>
@@ -2035,18 +2010,18 @@
                                 :class="statusFilter === 'open' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-[#0a0c10] text-slate-400 border-white/[0.07] hover:text-slate-200'"
                                 class="px-2.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap">
                             <span class="w-1.5 h-1.5 rounded-full" :class="statusFilter === 'open' ? 'bg-emerald-400' : 'bg-slate-600'"></span>
-                            <span x-text="statusFilter === 'open' ? 'Actifs uniquement' : 'Masquer clôturés'"></span>
+                            <span x-text="statusFilter === 'open' ? 'Actives uniquement' : 'Inclure clôturées'"></span>
                         </button>
 
                         <!-- Launch Recency Pills (Just Launched BDC / AO) -->
-                        <div class="flex items-center bg-[#0a0c10] p-1 rounded-lg border border-white/[0.07]" title="Avis publiés / lancés récemment">
-                            <span class="px-2 text-[11px] text-slate-500 font-medium">🆕 Lancés :</span>
+                        <div class="flex items-center bg-[#0a0c10] p-1 rounded-lg border border-white/[0.07]" title="Offres publiées récemment">
+                            <span class="px-2 text-[11px] text-slate-500 font-medium">🆕 Nouvelles :</span>
                             <button type="button" @click="publishedWithin = 'all'; fetchFeed()"
                                     :class="publishedWithin === 'all' ? 'bg-white/[0.09] text-white font-medium' : 'text-slate-400 hover:text-slate-200'"
-                                    class="px-2 py-1 rounded-md transition-colors whitespace-nowrap">Tous</button>
+                                    class="px-2 py-1 rounded-md transition-colors whitespace-nowrap">Toutes</button>
                             <button type="button" @click="publishedWithin = (publishedWithin === '24h' ? 'all' : '24h'); fetchFeed()"
                                     :class="publishedWithin === '24h' ? 'bg-cyan-500/20 text-cyan-300 font-semibold' : 'text-slate-400 hover:text-slate-200'"
-                                    class="px-2 py-1 rounded-md transition-colors whitespace-nowrap">&lt;24h</button>
+                                    class="px-2 py-1 rounded-md transition-colors whitespace-nowrap">24h</button>
                             <button type="button" @click="publishedWithin = (publishedWithin === '48h' ? 'all' : '48h'); fetchFeed()"
                                     :class="publishedWithin === '48h' ? 'bg-cyan-500/20 text-cyan-300 font-semibold' : 'text-slate-400 hover:text-slate-200'"
                                     class="px-2 py-1 rounded-md transition-colors whitespace-nowrap">48h</button>
@@ -2055,24 +2030,15 @@
                                     class="px-2 py-1 rounded-md transition-colors whitespace-nowrap">7j</button>
                         </div>
 
-                        <button x-show="isAuthenticated && currentUser.role !== 'viewer'"
-                                @click="agBatchModalOpen = true"
-                                class="px-2.5 py-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap">
-                            <span>🧠</span>
-                            <span>Studio Expert</span>
-                        </button>
-
                         <select x-model="studioFilter" @change="fetchFeed()"
                                 :class="studioFilter !== 'all' ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 font-semibold' : 'border-white/[0.08] bg-[#0a0c10] text-slate-300'"
                                 class="w-full sm:w-auto max-w-full min-w-0 truncate px-2.5 py-1.5 rounded-lg border text-xs outline-none transition-colors">
-                            <option value="all">🧠 Studio : Tous</option>
-                            <option value="studied" x-text="'✅ Étudiés Studio (' + (feedStats.studioStudied || 0) + ')'"></option>
-                            <option value="pending">⏳ À étudier (Studio)</option>
-                            <option value="p1">🚀 Studio P1</option>
-                            <option value="p2">🎯 Studio P2</option>
-                            <option value="go" x-text="'💎 Studio GO (' + (feedStats.studioGo || 0) + ')'"></option>
-                            <option value="consider">⚠️ Studio CONSIDER</option>
-                            <option value="nogo">⛔ Écartés Studio (NO-GO)</option>
+                            <option value="all">📝 Notes IA : Toutes</option>
+                            <option value="studied" x-text="'✅ Analysées (' + (feedStats.studioStudied || 0) + ')'"></option>
+                            <option value="pending">⏳ À analyser</option>
+                            <option value="p1">🚀 Priorité haute</option>
+                            <option value="go" x-text="'💎 Recommandées (' + (feedStats.studioGo || 0) + ')'"></option>
+                            <option value="nogo">⛔ Écartées</option>
                         </select>
 
                         <select x-model="integrityFilter" @change="fetchFeed()"
@@ -2951,7 +2917,7 @@
             <span class="px-3 py-1 rounded-full" :class="activeModule === 'feed' ? 'bg-emerald-500/15' : ''">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
             </span>
-            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Flux</span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Offres</span>
         </button>
 
         <a href="/pipeline"
@@ -2978,7 +2944,7 @@
             <span class="px-3 py-1 rounded-full">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
             </span>
-            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Swipe IA</span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Préférences</span>
         </a>
 
         <button type="button" @click="mobileMoreSheetOpen = true"

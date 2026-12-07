@@ -25,21 +25,29 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_REDIS_POOLS: Dict[int, Any] = {}
+
+
 async def get_redis_client():
-    """Returns a short-lived or pooled async Redis client, or None if Redis is unavailable."""
+    """Returns a pooled async Redis client (without per-call PING overhead), or None if unavailable."""
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return None
     try:
         import redis.asyncio as aioredis
-        client = aioredis.from_url(
-            settings.redis_url,
-            encoding="utf-8",
-            decode_responses=True,
-            socket_connect_timeout=1.5,
-            socket_timeout=2.0,
-        )
-        await client.ping()
-        return client
+        loop = asyncio.get_running_loop()
+        loop_id = id(loop)
+        pool = _REDIS_POOLS.get(loop_id)
+        if pool is None:
+            pool = aioredis.ConnectionPool.from_url(
+                settings.redis_url,
+                encoding="utf-8",
+                decode_responses=True,
+                socket_connect_timeout=1.5,
+                socket_timeout=2.0,
+                max_connections=32,
+            )
+            _REDIS_POOLS[loop_id] = pool
+        return aioredis.Redis(connection_pool=pool)
     except Exception:
         return None
 

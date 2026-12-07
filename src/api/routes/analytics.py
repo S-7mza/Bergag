@@ -36,9 +36,16 @@ async def get_market_pulse(
             return _MARKET_PULSE_CACHE[1]
 
         from datetime import datetime, timedelta, timezone
-        from sqlalchemy import func, select
+        from sqlalchemy import case, func, select
+        from src.core.redis_bus import get_cached_json, set_cached_json
         from src.models.raw import RawIngestionLog
         from src.models.tender import Award, Tender
+
+        if use_cache:
+            redis_pulse = await get_cached_json("bergag:market_pulse")
+            if isinstance(redis_pulse, dict) and "active_bdc" in redis_pulse:
+                _MARKET_PULSE_CACHE = (time.monotonic(), redis_pulse)
+                return redis_pulse
 
         now = datetime.now(timezone.utc)
         urgent_cutoff = now + timedelta(hours=24)
@@ -50,35 +57,22 @@ async def get_market_pulse(
         last_sync_display = None
 
         try:
-            active_bdc = (
+            tender_agg = (
                 await session.execute(
-                    select(func.count(Tender.portal_id)).where(
-                        Tender.source_type == "bdc",
+                    select(
+                        func.count(case((Tender.source_type == "bdc", 1))).label("active_bdc"),
+                        func.count(case((Tender.source_type == "ao", 1))).label("active_ao"),
+                        func.count(case((Tender.deadline_at <= urgent_cutoff, 1))).label("closing_24h"),
+                    ).where(
                         Tender.status == "active",
                         Tender.deadline_at > now,
                     )
                 )
-            ).scalar() or 0
-
-            active_ao = (
-                await session.execute(
-                    select(func.count(Tender.portal_id)).where(
-                        Tender.source_type == "ao",
-                        Tender.status == "active",
-                        Tender.deadline_at > now,
-                    )
-                )
-            ).scalar() or 0
-
-            closing_24h = (
-                await session.execute(
-                    select(func.count(Tender.portal_id)).where(
-                        Tender.status == "active",
-                        Tender.deadline_at > now,
-                        Tender.deadline_at <= urgent_cutoff,
-                    )
-                )
-            ).scalar() or 0
+            ).first()
+            if tender_agg is not None:
+                active_bdc = int(tender_agg[0] or 0)
+                active_ao = int(tender_agg[1] or 0)
+                closing_24h = int(tender_agg[2] or 0)
 
             total_awards = (await session.execute(select(func.count(Award.id)))).scalar() or 0
 
@@ -99,6 +93,7 @@ async def get_market_pulse(
         }
         if use_cache:
             _MARKET_PULSE_CACHE = (time.monotonic(), payload)
+            await set_cached_json("bergag:market_pulse", payload, ttl_seconds=60)
         return payload
 
 
@@ -120,8 +115,16 @@ async def get_top_competitors(
     Returns top-performing suppliers based on historical award volume,
     total value (MAD TTC), and average pricing density.
     """
+    from src.core.redis_bus import get_cached_json, set_cached_json
+    cache_key = f"bergag:radar:comp:{limit}:{offset}:{keyword or ''}:{buyer or ''}:{winner or ''}:{year or ''}:{months or ''}:{sort_by}:{nature or ''}:{source_type}"
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    if use_cache:
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, list):
+            return cached
+
     radar = CompetitorRadar(session)
-    return await radar.get_top_competitors(
+    res = await radar.get_top_competitors(
         limit=limit,
         offset=offset,
         title_keyword=keyword,
@@ -133,6 +136,9 @@ async def get_top_competitors(
         nature=nature,
         source_type=source_type,
     )
+    if use_cache:
+        await set_cached_json(cache_key, res, ttl_seconds=120)
+    return res
 
 
 @router.get("/ao-awards")
@@ -239,8 +245,16 @@ async def get_buyer_spending_velocity(
     Tracks annual BDC spending per public buyer against the 500,000 MAD Article 91
     statutory limit, flagging upcoming formal Marchés Publics (Appels d'Offres).
     """
+    from src.core.redis_bus import get_cached_json, set_cached_json
+    cache_key = f"bergag:radar:buyers:{year or ''}:{buyer or ''}:{keyword or ''}:{winner or ''}:{alert}:{limit}"
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    if use_cache:
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, list):
+            return cached
+
     radar = BuyerRadar(session)
-    return await radar.get_buyer_spending_velocity(
+    res = await radar.get_buyer_spending_velocity(
         year=year,
         buyer_keyword=buyer,
         title_keyword=keyword,
@@ -248,6 +262,9 @@ async def get_buyer_spending_velocity(
         alert_filter=alert,
         limit=limit,
     )
+    if use_cache:
+        await set_cached_json(cache_key, res, ttl_seconds=120)
+    return res
 
 @router.get("/buyers/{buyer_name:path}")
 async def get_buyer_dossier(
@@ -278,6 +295,16 @@ async def get_seasonality_radar(
     """
     Returns monthly award volume distribution and Q4 budget acceleration metrics.
     """
+    from src.core.redis_bus import get_cached_json, set_cached_json
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    if use_cache:
+        cached = await get_cached_json("bergag:radar:seasonality")
+        if isinstance(cached, dict) and "monthly_distribution" in cached:
+            return cached
+
     radar = BuyerRadar(session)
-    return await radar.get_seasonality_radar()
+    res = await radar.get_seasonality_radar()
+    if use_cache:
+        await set_cached_json("bergag:radar:seasonality", res, ttl_seconds=300)
+    return res
 

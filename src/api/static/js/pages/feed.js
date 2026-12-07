@@ -921,9 +921,12 @@
                     // 1. Immediately fetch Opportunity Feed with 100% network priority
                     this.fetchFeed();
 
-                    this.fetchPipeline();
-
-                    this.fetchMarketPulse();
+                    // Defer secondary dashboard widgets slightly so feed gets full bandwidth & main-thread priority
+                    setTimeout(() => {
+                        if (!this.isAuthenticated) return;
+                        this.fetchPipeline();
+                        this.fetchMarketPulse();
+                    }, 120);
 
                     this.recalcStudioPricing();
 
@@ -1036,7 +1039,7 @@
                 },
 
                 buildFeedUrl(limitVal = 300, offsetVal = 0) {
-                    let url = `/api/feed?profile_name=${this.selectedProfile}&min_score=${this.minScore}&role=${this.currentUser.role}&sort_by=${this.sortBy}&source_type=${this.sourceType || 'bdc'}&limit=${limitVal}&offset=${offsetVal}`;
+                    let url = `/api/feed?profile_name=${this.selectedProfile}&min_score=${this.minScore}&role=${this.currentUser.role}&sort_by=${this.sortBy}&source_type=${this.sourceType || 'bdc'}&limit=${limitVal}&offset=${offsetVal}&slim=true`;
                     if (this.searchQuery) url += `&search=${encodeURIComponent(this.searchQuery)}`;
                     if (this.selectedRegion !== 'all') url += `&region=${encodeURIComponent(this.selectedRegion)}`;
                     if (this.selectedCategory !== 'all') url += `&category=${encodeURIComponent(this.selectedCategory)}`;
@@ -1047,6 +1050,19 @@
                     if (this.studioFilter && this.studioFilter !== 'all') url += `&studio_filter=${encodeURIComponent(this.studioFilter)}`;
                     if (this.integrityFilter && this.integrityFilter !== 'all') url += `&integrity_filter=${encodeURIComponent(this.integrityFilter)}`;
                     return url;
+                },
+
+                _freezeHeavySubObjects(list) {
+                    if (!Array.isArray(list)) return [];
+                    for (let i = 0; i < list.length; i++) {
+                        const it = list[i];
+                        if (!it || typeof it !== 'object') continue;
+                        if (it.ai_matching && typeof it.ai_matching === 'object') Object.freeze(it.ai_matching);
+                        if (it.xyz_evaluation && typeof it.xyz_evaluation === 'object') Object.freeze(it.xyz_evaluation);
+                        if (it.ao_detail && typeof it.ao_detail === 'object') Object.freeze(it.ao_detail);
+                        if (it.dedicated_risk && typeof it.dedicated_risk === 'object') Object.freeze(it.dedicated_risk);
+                    }
+                    return list;
                 },
 
                 async fetchMoreFromServer(batchSize = 100) {
@@ -2235,7 +2251,7 @@
                         if (signal.aborted) return;
 
                         const fetchedItems = await res.json();
-                        this.items = Array.isArray(fetchedItems) ? fetchedItems : [];
+                        this.items = this._freezeHeavySubObjects(Array.isArray(fetchedItems) ? fetchedItems : []);
                         this.sortLocalItems();
                         this.displayLimit = 50;
                         this.selectedIndex = 0;

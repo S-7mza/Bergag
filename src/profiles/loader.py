@@ -1,9 +1,19 @@
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Tuple
 import yaml
 from src.profiles.schema import CompanyProfileSchema
 
 PROFILES_DIR = Path(__file__).parent / "configs"
+
+_PROFILE_MTIME_CACHE: Dict[Path, Tuple[float, CompanyProfileSchema]] = {}
+_ALL_PROFILES_CACHE: Optional[Tuple[Tuple[Tuple[str, float], ...], list[CompanyProfileSchema]]] = None
+
+
+def invalidate_profile_loader_cache() -> None:
+    """Clears in-memory YAML profile caches after profile mutations."""
+    global _ALL_PROFILES_CACHE
+    _PROFILE_MTIME_CACHE.clear()
+    _ALL_PROFILES_CACHE = None
 
 DEFAULT_SECTOR_ICONS: Dict[str, str] = {
     "special_ai_hybrid": "⚡",
@@ -31,6 +41,11 @@ def load_profile(profile_path: Path | str) -> CompanyProfileSchema:
     if not path.exists():
         raise FileNotFoundError(f"Profile configuration not found: {path}")
 
+    mtime = path.stat().st_mtime
+    cached = _PROFILE_MTIME_CACHE.get(path)
+    if cached and cached[0] == mtime:
+        return cached[1]
+
     with open(path, "r", encoding="utf-8") as f:
         data = yaml.safe_load(f)
 
@@ -39,9 +54,16 @@ def load_profile(profile_path: Path | str) -> CompanyProfileSchema:
     prof.profile_id = slug
     if not prof.icon:
         prof.icon = DEFAULT_SECTOR_ICONS.get(slug, "🏷️")
+    _PROFILE_MTIME_CACHE[path] = (mtime, prof)
     return prof
 
 def load_all_profiles() -> list[CompanyProfileSchema]:
+    global _ALL_PROFILES_CACHE
+    yaml_files = sorted(PROFILES_DIR.glob("*.yaml")) if PROFILES_DIR.exists() else []
+    sig = tuple((p.name, p.stat().st_mtime) for p in yaml_files)
+    if _ALL_PROFILES_CACHE and _ALL_PROFILES_CACHE[0] == sig:
+        return list(_ALL_PROFILES_CACHE[1])
+
     profiles = []
     # Preferred display order
     order = [
@@ -57,10 +79,11 @@ def load_all_profiles() -> list[CompanyProfileSchema]:
             seen.add(p_path.name)
 
     # Any other custom profiles
-    for yaml_file in sorted(PROFILES_DIR.glob("*.yaml")):
+    for yaml_file in yaml_files:
         if yaml_file.name not in seen:
             profiles.append(load_profile(yaml_file))
-    return profiles
+    _ALL_PROFILES_CACHE = (sig, profiles)
+    return list(profiles)
 
 def save_profile(profile_data: Dict[str, Any], slug: str) -> CompanyProfileSchema:
     """Saves or updates a sector profile YAML file on disk"""
@@ -79,6 +102,7 @@ def save_profile(profile_data: Dict[str, Any], slug: str) -> CompanyProfileSchem
     with open(target_path, "w", encoding="utf-8") as f:
         yaml.dump(dump_dict, f, allow_unicode=True, sort_keys=False)
 
+    invalidate_profile_loader_cache()
     return validated
 
 def delete_profile(slug: str) -> bool:
@@ -87,6 +111,7 @@ def delete_profile(slug: str) -> bool:
     target_path = PROFILES_DIR / f"{clean_slug}.yaml"
     if target_path.exists():
         target_path.unlink()
+        invalidate_profile_loader_cache()
         return True
     return False
 

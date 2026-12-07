@@ -55,6 +55,7 @@ class Tender(Base, TimestampMixin):
     
     attachment_available: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     attachment_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    line_item_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     buyer: Mapped["Buyer"] = relationship("Buyer", back_populates="tenders")
     line_items: Mapped[List["LineItem"]] = relationship(

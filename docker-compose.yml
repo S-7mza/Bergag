@@ -11,9 +11,12 @@ services:
       PGDATA: /var/lib/postgresql/data/pgdata
     command: >
       postgres 
-      -c shared_buffers=256MB 
-      -c work_mem=16MB 
-      -c maintenance_work_mem=64MB 
+      -c shared_buffers=512MB 
+      -c effective_cache_size=1536MB
+      -c work_mem=32MB 
+      -c maintenance_work_mem=128MB 
+      -c random_page_cost=1.1
+      -c effective_io_concurrency=200
       -c timezone=Africa/Casablanca
     volumes:
       - pgdata:/var/lib/postgresql/data

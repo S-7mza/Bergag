@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from sqlalchemy import select, func, extract
+from sqlalchemy import select, func, extract, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import Award
 
@@ -45,7 +45,59 @@ class AwardsAuditor:
     async def get_stats(self) -> Dict[str, Any]:
         """
         Gathers comprehensive statistics on the 'awards' table.
+        Uses mv_awards_global_stats materialized view + Redis cache when available.
         """
+        import os
+        from src.core.redis_bus import get_cached_json, set_cached_json
+
+        use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+        if use_cache:
+            cached = await get_cached_json("bergag:awards_global_stats")
+            if isinstance(cached, dict) and "total_awards" in cached:
+                return cached
+
+        try:
+            bind = self.session.get_bind() if hasattr(self.session, "get_bind") else None
+            if bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
+                mv_row = (
+                    await self.session.execute(
+                        text(
+                            "SELECT total_awards, total_ao_awards, total_awarded, total_infructueux, "
+                            "total_awarded_mad, avg_contract_mad, avg_competition_density, "
+                            "linked_tenders_count, unique_winners_count, unique_buyers_count, latest_award_date "
+                            "FROM mv_awards_global_stats LIMIT 1"
+                        )
+                    )
+                ).first()
+                if mv_row is not None and int(mv_row[0] or 0) > 0:
+                    total_count = int(mv_row[0] or 0)
+                    total_ao_awards = int(mv_row[1] or 0)
+                    linked_count = int(mv_row[7] or 0)
+                    latest_dt = mv_row[10]
+                    payload = {
+                        "total_awards": total_count,
+                        "total_bdc_awards": max(0, total_count - total_ao_awards),
+                        "total_ao_awards": total_ao_awards,
+                        "total_awarded": int(mv_row[2] or 0),
+                        "total_infructueux": int(mv_row[3] or 0),
+                        "total_awarded_mad": round(float(mv_row[4] or 0.0), 2),
+                        "avg_contract_mad": round(float(mv_row[5] or 0.0), 2),
+                        "avg_competition_density": round(float(mv_row[6] or 0.0), 1),
+                        "linked_tenders_count": linked_count,
+                        "linkage_rate_pct": round((linked_count / total_count * 100.0), 1) if total_count > 0 else 0.0,
+                        "unique_winners_count": int(mv_row[8] or 0),
+                        "unique_buyers_count": int(mv_row[9] or 0),
+                        "latest_award_date": latest_dt.strftime("%d/%m/%Y %H:%M") if latest_dt else None,
+                        "is_fallback_active": False,
+                        "status_label": "Données Réelles en direct",
+                        "status_badge_class": "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30",
+                    }
+                    if use_cache:
+                        await set_cached_json("bergag:awards_global_stats", payload, ttl_seconds=60)
+                    return payload
+        except Exception:
+            pass
+
         # Overall counts
         stmt_total = select(func.count(Award.id))
         total_res = await self.session.execute(stmt_total)

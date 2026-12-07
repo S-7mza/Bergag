@@ -322,7 +322,7 @@ async def fetch_buyer_integrity_map(
             .where(
                 Award.buyer_name_raw.in_(missing),
                 Award.amount_ttc > 0,
-                Award.status.ilike("%attribu%"),
+                Award.status == "Attribué",
                 Award.winner_name.is_not(None),
                 Award.winner_name != "",
                 ~Award.winner_name.ilike("%Voir Avis AO%"),
@@ -349,7 +349,7 @@ async def fetch_buyer_integrity_map(
             .where(
                 Award.buyer_name_raw.in_(missing),
                 Award.amount_ttc > 0,
-                Award.status.ilike("%attribu%"),
+                Award.status == "Attribué",
                 Award.winner_name.is_not(None),
                 Award.winner_name != "",
                 ~Award.winner_name.ilike("%Voir Avis AO%"),
@@ -408,32 +408,54 @@ async def fetch_same_day_burst_counts(
     portal_ids: Sequence[int],
 ) -> Dict[int, int]:
     """
-    Returns {portal_id: same_buyer_same_day_count} for active BDCs.
+    Returns {portal_id: same_buyer_same_day_count} for active BDCs,
+    scoped strictly to the buyers & publication dates of `portal_ids`.
     """
     if not portal_ids:
         return {}
     try:
-        sub = (
+        target_rows = (
+            await session.execute(
+                select(
+                    Tender.portal_id,
+                    Tender.buyer_id,
+                    func.date(Tender.published_at).label("pub_day"),
+                ).where(
+                    Tender.portal_id.in_(list(portal_ids)),
+                    Tender.source_type == "bdc",
+                )
+            )
+        ).all()
+        if not target_rows:
+            return {}
+
+        buyer_ids = list({r[1] for r in target_rows if r[1] is not None})
+        pub_days = [r[2] for r in target_rows if r[2] is not None]
+        if not buyer_ids or not pub_days:
+            return {}
+
+        min_day = min(pub_days)
+        max_day = max(pub_days)
+        counts_stmt = (
             select(
                 Tender.buyer_id,
                 func.date(Tender.published_at).label("pub_day"),
                 func.count(Tender.portal_id).label("cnt"),
             )
-            .where(Tender.source_type == "bdc")
-            .group_by(Tender.buyer_id, func.date(Tender.published_at))
-            .subquery()
-        )
-        stmt = (
-            select(Tender.portal_id, sub.c.cnt)
-            .join(
-                sub,
-                (Tender.buyer_id == sub.c.buyer_id)
-                & (func.date(Tender.published_at) == sub.c.pub_day),
+            .where(
+                Tender.source_type == "bdc",
+                Tender.buyer_id.in_(buyer_ids),
+                func.date(Tender.published_at) >= min_day,
+                func.date(Tender.published_at) <= max_day,
             )
-            .where(Tender.portal_id.in_(list(portal_ids)))
+            .group_by(Tender.buyer_id, func.date(Tender.published_at))
         )
-        res = await session.execute(stmt)
-        return {int(pid): int(cnt or 0) for pid, cnt in res.all()}
+        counts_res = await session.execute(counts_stmt)
+        pair_counts = {(r[0], str(r[1])): int(r[2] or 0) for r in counts_res.all()}
+        return {
+            int(pid): pair_counts.get((bid, str(pday)), 0)
+            for pid, bid, pday in target_rows
+        }
     except Exception:
         return {}
 

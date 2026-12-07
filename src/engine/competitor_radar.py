@@ -205,7 +205,9 @@ class CompetitorRadar:
             stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
 
         if year:
-            stmt = stmt.where(extract("year", Award.published_at) == year)
+            yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
+            yr_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
         elif months and months > 0:
             cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
             stmt = stmt.where(Award.published_at >= cutoff)
@@ -335,7 +337,9 @@ class CompetitorRadar:
         if buyer_keyword and buyer_keyword.strip():
             stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
         if year:
-            stmt = stmt.where(extract("year", Award.published_at) == year)
+            yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
+            yr_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
         elif months and months > 0:
             cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
             stmt = stmt.where(Award.published_at >= cutoff)
@@ -543,7 +547,9 @@ class CompetitorRadar:
         if buyer_keyword and buyer_keyword.strip():
             stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
         if year:
-            stmt = stmt.where(extract("year", Award.published_at) == year)
+            yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
+            yr_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
         elif months and months > 0:
             cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
             stmt = stmt.where(Award.published_at >= cutoff)
@@ -690,7 +696,9 @@ class CompetitorRadar:
             stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
 
         if year:
-            stmt = stmt.where(extract("year", Award.published_at) == year)
+            yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
+            yr_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
         elif months and months > 0:
             cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
             stmt = stmt.where(Award.published_at >= cutoff)

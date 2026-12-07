@@ -8,6 +8,11 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
+try:
+    from fastapi.responses import ORJSONResponse as _FastJSONResponse
+    import orjson as _orjson  # noqa: F401
+except Exception:
+    _FastJSONResponse = JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -76,6 +81,7 @@ app = FastAPI(
     description="Autonomous Moroccan Public Procurement (BDC & AO) Intelligence Engine with RBAC",
     version="2.3.0",
     lifespan=lifespan,
+    default_response_class=_FastJSONResponse,
 )
 
 from src.config.settings import settings
@@ -334,14 +340,23 @@ async def _background_db_matching_sync():
     except Exception as e:
         logger.debug(f"Startup DB matching sync deferred (database offline/busy): {e}")
 
-# Template loader (dynamic reload to reflect template edits immediately)
+_DASHBOARD_HTML_CACHE: Optional[tuple] = None
+
+
+# Template loader (mtime-cached in RAM so GET / never re-reads 400KB from disk)
 def load_dashboard_html() -> str:
     """Loads dashboard HTML from templates directory and swaps CDN Tailwind for compiled CSS in production."""
+    global _DASHBOARD_HTML_CACHE
     template_path = TEMPLATES_DIR / "index.html"
     if not template_path.exists():
         return "<html><body><h1>Dashboard template not found</h1></body></html>"
+    has_tw = (STATIC_DIR / "css" / "tailwind.min.css").exists()
+    sig = (template_path.stat().st_mtime, has_tw)
+    if _DASHBOARD_HTML_CACHE and _DASHBOARD_HTML_CACHE[0] == sig:
+        return _DASHBOARD_HTML_CACHE[1]
+
     html = template_path.read_text(encoding="utf-8")
-    if (STATIC_DIR / "css" / "tailwind.min.css").exists():
+    if has_tw:
         import re
         html = re.sub(
             r"<!--\s*Tailwind CSS CDN\s*-->.*?<script>\s*tailwind\.config\s*=.*?</script>",
@@ -350,6 +365,7 @@ def load_dashboard_html() -> str:
             count=1,
             flags=re.DOTALL,
         )
+    _DASHBOARD_HTML_CACHE = (sig, html)
     return html
 
 @app.get("/favicon.ico", include_in_schema=False)

@@ -204,7 +204,7 @@ def _load_disk_feed_cache(profile_name: str, source_type: str) -> Optional[List[
         return None
 
 
-def _save_disk_feed_cache(profile_name: str, source_type: str, items: List[TenderFeedItem]) -> None:
+def _save_disk_feed_cache_sync(profile_name: str, source_type: str, items: List[TenderFeedItem]) -> None:
     try:
         FEED_DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         path = _safe_cache_filename(profile_name, source_type)
@@ -217,6 +217,15 @@ def _save_disk_feed_cache(profile_name: str, source_type: str, items: List[Tende
         _FEED_DISK_MTIMES[(profile_name, source_type)] = path.stat().st_mtime
     except Exception as e:
         logger.debug(f"Disk feed cache write skipped: {e}")
+
+
+def _save_disk_feed_cache(profile_name: str, source_type: str, items: List[TenderFeedItem]) -> None:
+    import asyncio
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(asyncio.to_thread(_save_disk_feed_cache_sync, profile_name, source_type, list(items)))
+    except RuntimeError:
+        _save_disk_feed_cache_sync(profile_name, source_type, items)
 
 
 def invalidate_feed_cache(profile_name: Optional[str] = None, prewarm: bool = True):
@@ -527,6 +536,258 @@ async def recalculate_scores_endpoint(
     }
 
 
+async def _try_precomputed_profile_feed(
+    *,
+    session: AsyncSession,
+    response: Response,
+    profile_name: str,
+    profile: CompanyProfileSchema,
+    source_type: str,
+    effective_min_score: float,
+    region: Optional[str],
+    category: Optional[str],
+    urgency: Optional[str],
+    published_within: Optional[str],
+    status_filter: Optional[str],
+    exclude_closed: bool,
+    sort_by: str,
+    limit: int,
+    offset: int,
+    slim: bool,
+) -> Optional[List[TenderFeedItem]]:
+    """
+    DB-first fast path: queries precomputed `profile_matches` joined with `tenders` & `buyers`
+    using SQL-level filtering, sorting, and LIMIT/OFFSET without loading `line_items` or
+    re-scoring thousands of tenders in Python. Returns None if `profile_matches` is not yet populated.
+    """
+    from sqlalchemy import case, func
+    try:
+        prof_row = (
+            await session.execute(
+                select(CompanyProfile.id).where(
+                    or_(
+                        CompanyProfile.tenant_id == profile.tenant_id,
+                        CompanyProfile.profile_name == profile.profile_name,
+                    )
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if not prof_row:
+            return None
+
+        # Quick check whether precomputed matches exist for this profile & source_type
+        has_any = (
+            await session.execute(
+                select(ProfileMatch.id)
+                .join(Tender, ProfileMatch.tender_id == Tender.portal_id)
+                .where(
+                    ProfileMatch.profile_id == prof_row,
+                    Tender.source_type == source_type,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if not has_any:
+            return None
+
+        now = datetime.now(timezone.utc)
+        base_filters = [
+            ProfileMatch.profile_id == prof_row,
+            Tender.status == "active",
+            Tender.source_type == source_type,
+        ]
+
+        is_open_only = (status_filter == "open" or exclude_closed)
+        if is_open_only:
+            base_filters.extend([
+                Tender.deadline_at > now,
+                ~Tender.title.ilike("%annulation%"),
+                ~Tender.title.ilike("%annule et remplace%"),
+                ~Tender.reference.ilike("DA%"),
+            ])
+        elif status_filter == "closed":
+            base_filters.append(Tender.deadline_at <= now)
+
+        if region and region != "all":
+            region_list = [r.strip() for r in region.split(",") if r.strip() and r.strip().lower() != "all"]
+            if region_list:
+                base_filters.append(or_(*[Tender.execution_location.ilike(f"%{r}%") for r in region_list]))
+
+        if category and category != "all":
+            cat_clean = category.lower().strip()
+            if cat_clean in ("both", "materiel_services", "fournitures_services", "materiel_service", "all_tech"):
+                base_filters.append(Tender.main_category.in_(["Fournitures", "Services"]))
+            elif "," in category:
+                cats = [c.strip() for c in category.split(",") if c.strip()]
+                base_filters.append(or_(*[Tender.main_category.ilike(f"%{c}%") for c in cats]))
+            elif cat_clean in ("fournitures", "materiel", "matériel"):
+                base_filters.append(or_(Tender.main_category.ilike("%Fourniture%"), Tender.main_category.ilike("%materiel%")))
+            elif cat_clean in ("services", "service"):
+                base_filters.append(Tender.main_category.ilike("%Service%"))
+            elif cat_clean in ("travaux", "travail"):
+                base_filters.append(Tender.main_category.ilike("%Travaux%"))
+            else:
+                base_filters.append(Tender.main_category.ilike(f"%{category}%"))
+
+        if urgency and urgency.strip() and urgency.strip().lower() != "all":
+            raw_keys = [k.strip() for k in urgency.split(",") if k.strip()]
+            valid_intervals = [URGENCY_RANGE_MAP[k] for k in raw_keys if k in URGENCY_RANGE_MAP]
+            if valid_intervals:
+                iv_conds = []
+                for min_days, max_days in valid_intervals:
+                    min_b = now + timedelta(days=min_days) if min_days > 0 else now
+                    if max_days is not None:
+                        iv_conds.append(and_(Tender.deadline_at > min_b, Tender.deadline_at <= now + timedelta(days=max_days)))
+                    else:
+                        iv_conds.append(Tender.deadline_at > min_b)
+                if iv_conds:
+                    base_filters.append(or_(*iv_conds))
+
+        pw_val = (published_within or "all").strip().lower()
+        if pw_val in ("24h", "48h", "7d", "1w"):
+            delta = timedelta(hours=24) if pw_val == "24h" else (timedelta(hours=48) if pw_val == "48h" else timedelta(days=7))
+            base_filters.append(Tender.published_at >= (now - delta))
+
+        # Single aggregate query for header badges
+        stats_row = (
+            await session.execute(
+                select(
+                    func.count(ProfileMatch.id),
+                    func.count(case((ProfileMatch.overall_score >= 80, 1))),
+                    func.count(case((ProfileMatch.overall_score >= 50, 1))),
+                )
+                .join(Tender, ProfileMatch.tender_id == Tender.portal_id)
+                .where(*base_filters)
+            )
+        ).first()
+
+        total_candidates = int(stats_row[0] or 0) if stats_row else 0
+        count_ge_80 = int(stats_row[1] or 0) if stats_row else 0
+        count_ge_50 = int(stats_row[2] or 0) if stats_row else 0
+
+        if effective_min_score > 0:
+            base_filters.append(ProfileMatch.overall_score >= effective_min_score)
+
+        order_map = {
+            "ai_score_desc": (desc(func.coalesce(ProfileMatch.ai_matching_rate, 0)), desc(ProfileMatch.overall_score), desc(Tender.portal_id)),
+            "ai_score_asc": (func.coalesce(ProfileMatch.ai_matching_rate, 0).asc(), ProfileMatch.overall_score.asc(), Tender.portal_id.asc()),
+            "score_asc": (ProfileMatch.overall_score.asc(), func.coalesce(ProfileMatch.ai_matching_rate, 0).asc(), Tender.portal_id.asc()),
+            "deadline_asc": (Tender.deadline_at.asc(), desc(ProfileMatch.overall_score)),
+            "deadline_desc": (desc(Tender.deadline_at), desc(ProfileMatch.overall_score)),
+            "items_desc": (desc(Tender.line_item_count), desc(ProfileMatch.overall_score)),
+            "items_asc": (Tender.line_item_count.asc(), desc(ProfileMatch.overall_score)),
+            "id_desc": (desc(Tender.portal_id),),
+            "id_asc": (Tender.portal_id.asc(),),
+        }
+        order_clauses = order_map.get(sort_by or "score_desc", (desc(ProfileMatch.overall_score), desc(func.coalesce(ProfileMatch.ai_matching_rate, 0)), desc(Tender.portal_id)))
+
+        # Select ONLY scalar columns needed for feed cards (zero LineItem loading!)
+        cols = [
+            Tender.portal_id,
+            Tender.source_type,
+            Tender.reference,
+            Tender.title,
+            Buyer.official_name,
+            Tender.execution_location,
+            Tender.main_category,
+            Tender.published_at,
+            Tender.deadline_at,
+            Tender.status,
+            Tender.line_item_count,
+            ProfileMatch.overall_score,
+            ProfileMatch.decision_recommendation,
+            ProfileMatch.ai_diagnosis,
+            ProfileMatch.xyz_evaluation,
+        ]
+        page_stmt = (
+            select(*cols)
+            .join(Tender, ProfileMatch.tender_id == Tender.portal_id)
+            .outerjoin(Buyer, Tender.buyer_id == Buyer.id)
+            .where(*base_filters)
+            .order_by(*order_clauses)
+            .offset(offset)
+            .limit(limit)
+        )
+        rows = (await session.execute(page_stmt)).all()
+
+        ao_ids = [int(r[0]) for r in rows if (r[1] or "bdc") == "ao"]
+        ao_details_map: Dict[int, Dict[str, Any]] = {}
+        if ao_ids:
+            from src.ingestion.ao.dce_inbox import load_ao_extra_cache
+            ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))
+            for aod in ao_res.scalars().all():
+                extra = load_ao_extra_cache(int(aod.tender_id))
+                ao_details_map[int(aod.tender_id)] = {
+                    "ref_consultation": aod.ref_consultation,
+                    "org_acronyme": aod.org_acronyme,
+                    "procedure_type": aod.procedure_type,
+                    "attribution_mode": aod.attribution_mode,
+                    "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
+                    "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
+                    "lots": [] if slim else (aod.lots or []),
+                    "visite_obligatoire": bool(aod.visite_obligatoire),
+                    "visite_date": aod.visite_date,
+                    "references_requises": [] if slim else (aod.references_requises or []),
+                    "dce_url": aod.dce_url,
+                    "portal_detail_url": aod.portal_detail_url,
+                    **({} if slim else extra),
+                }
+
+        aligned_ids = set(feedback_manager.get_aligned_portal_ids(profile_name))
+        misaligned_ids = set(feedback_manager.get_misaligned_portal_ids(profile_name))
+
+        items: List[TenderFeedItem] = []
+        for r in rows:
+            pid = int(r[0])
+            t_src = r[1] or "bdc"
+            ao_info = ao_details_map.get(pid)
+            p_url = (
+                ao_info["portal_detail_url"]
+                if (t_src == "ao" and ao_info and ao_info.get("portal_detail_url"))
+                else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{pid}"
+            )
+            align_fb = "aligned" if pid in aligned_ids else ("misaligned" if pid in misaligned_ids else None)
+            ai_diag_raw = r[13]
+            xyz_raw = r[14]
+            if slim and isinstance(xyz_raw, dict):
+                xyz_raw = {k: v for k, v in xyz_raw.items() if k not in ("cps_findings", "attention_drivers")}
+            items.append(
+                TenderFeedItem(
+                    portal_id=pid,
+                    source_type=t_src,
+                    reference=r[2],
+                    title=r[3],
+                    buyer_name=r[4] or "Acheteur Inconnu",
+                    execution_location=r[5] or "Maroc (National)",
+                    main_category=r[6],
+                    published_at=_format_morocco_dt(r[7]),
+                    deadline_at=_format_morocco_dt(r[8]),
+                    status=r[9],
+                    match_score=float(r[11] or 0.0),
+                    decision_verdict=r[12] or "CONSIDER",
+                    line_item_count=int(r[10] or 0),
+                    portal_url=p_url,
+                    alignment_feedback=align_fb,
+                    ai_matching=ai_diag_raw,
+                    xyz_evaluation=xyz_raw,
+                    ao_detail=ao_info,
+                )
+            )
+
+        await attach_dedicated_risk_to_items(session, items)
+        response.headers["X-Score-Cache"] = "DB-PRECOMPUTED"
+        response.headers["X-Total-Count"] = str(total_candidates)
+        response.headers["X-Count-Ge-80"] = str(count_ge_80)
+        response.headers["X-Count-Ge-50"] = str(count_ge_50)
+        response.headers["X-Count-Aligned"] = str(len(aligned_ids))
+        response.headers["X-Count-Studio-Studied"] = "0"
+        response.headers["X-Count-Studio-Go"] = "0"
+        return items
+    except Exception as e:
+        logger.debug(f"Precomputed feed fast-path skipped ({profile_name}): {e}")
+        return None
+
+
 @router.get("/feed", response_model=List[TenderFeedItem])
 async def get_tender_feed(
     response: Response,
@@ -542,6 +803,7 @@ async def get_tender_feed(
     studio_filter: Optional[str] = Query("all", description="Filter by Antigravity Studio diagnosis: 'all', 'studied', 'pending', 'p1', 'p2', 'go', 'consider', 'nogo'"),
     integrity_filter: Optional[str] = Query("all", description="Forensic integrity filter: 'all', 'hide_arranged', 'suspects_only'"),
     fast_preview: bool = Query(False, description="Fast cold-start preview mode returning top nearest tenders immediately without full-pool lock"),
+    slim: bool = Query(False, description="Omit heavy nested arrays for faster list rendering"),
     exclude_closed: bool = Query(False, description="Whether to eliminate closed/expired offers"),
     sort_by: Optional[str] = Query("score_desc", description="Sort criteria (score_desc, score_asc, ai_score_desc, ai_score_asc, deadline_asc, deadline_desc, items_desc, items_asc, id_desc, id_asc)"),
     source_type: str = Query("bdc", pattern="^(bdc|ao|all)$", description="Filter by tender type: 'bdc' (default), 'ao', or 'all'"),
@@ -572,6 +834,7 @@ async def get_tender_feed(
     studio_filter = _q(studio_filter)
     integrity_filter = (_q(integrity_filter) or "all").lower()
     fast_preview = bool(_q(fast_preview))
+    slim = bool(_q(slim))
     exclude_closed = _q(exclude_closed)
     sort_by = _q(sort_by)
     source_type = _q(source_type)
@@ -611,6 +874,28 @@ async def get_tender_feed(
         if has_search
         else base_key
     )
+
+    if use_cache and not has_search and not is_all_sectors and not fast_preview and source_type in ("bdc", "ao") and (alignment_filter or "all") == "all" and (studio_filter or "all") == "all" and integrity_filter == "all":
+        precomputed_items = await _try_precomputed_profile_feed(
+            session=session,
+            response=response,
+            profile_name=profile_name,
+            profile=profile,
+            source_type=source_type,
+            effective_min_score=effective_min_score,
+            region=region,
+            category=category,
+            urgency=urgency,
+            published_within=published_within,
+            status_filter=status_filter,
+            exclude_closed=exclude_closed,
+            sort_by=sort_by or "score_desc",
+            limit=limit,
+            offset=offset,
+            slim=slim,
+        )
+        if precomputed_items is not None:
+            return precomputed_items
 
     scored_items: Optional[List[TenderFeedItem]] = None
     if use_cache and not has_search and source_type == "all":
@@ -1082,7 +1367,8 @@ async def get_tender_feed(
                     )
 
                 if new_ai_computed:
-                    ai_matching_agent._persist_ledger()
+                    import asyncio as _asyncio_bg
+                    _asyncio_bg.create_task(_asyncio_bg.to_thread(ai_matching_agent._persist_ledger))
 
                 if use_cache and not has_search and not fast_scoped_recency and not fast_preview:
                     _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), list(scored_items))

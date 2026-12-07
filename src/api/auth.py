@@ -28,6 +28,15 @@ RBAC_PROFILE_FILE = Path("data/user_profiles_rbac.json")
 _LOGIN_FAILURES: Dict[str, List[float]] = {}
 MAX_LOGIN_ATTEMPTS = 5
 LOGIN_WINDOW_SECONDS = 300
+_AUTH_USER_CACHE: Dict[str, tuple[float, "User"]] = {}
+_AUTH_USER_CACHE_TTL = 60.0
+
+
+def invalidate_auth_user_cache(email: Optional[str] = None) -> None:
+    if email:
+        _AUTH_USER_CACHE.pop(email.strip().lower(), None)
+    else:
+        _AUTH_USER_CACHE.clear()
 
 
 def _load_rbac_profiles() -> Dict[str, Dict[str, Any]]:
@@ -469,6 +478,15 @@ async def get_current_user(
 
     user_email = (payload.get("email") or "").strip().lower()
 
+    # 0. Short-TTL in-process user cache avoids a DB round-trip on every API request
+    now_mono = time.monotonic()
+    cached_entry = _AUTH_USER_CACHE.get(user_email)
+    if cached_entry and (now_mono - cached_entry[0]) < _AUTH_USER_CACHE_TTL:
+        cached_user = cached_entry[1]
+        if not cached_user.is_active:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Compte utilisateur désactivé.")
+        return cached_user
+
     # 1. Check PostgreSQL DB first (supports dynamically created users)
     try:
         db_user = await find_user_in_db(user_email, session)
@@ -479,7 +497,7 @@ async def get_current_user(
                     detail="Compte utilisateur désactivé."
                 )
             scope = get_user_profile_scope(db_user.email, db_user.role)
-            return User(
+            resolved = User(
                 id=str(db_user.id),
                 email=db_user.email,
                 username=db_user.username,
@@ -492,6 +510,8 @@ async def get_current_user(
                 default_profile=scope["default_profile"],
                 allowed_profiles=scope["allowed_profiles"],
             )
+            _AUTH_USER_CACHE[user_email] = (now_mono, resolved)
+            return resolved
     except HTTPException:
         raise
     except Exception as e:

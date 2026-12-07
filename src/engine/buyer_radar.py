@@ -1,7 +1,7 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
-from sqlalchemy import select, func, desc, extract
+from sqlalchemy import select, func, desc, extract, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import Award, Buyer, Tender
 from src.engine.competitor_radar import (
@@ -14,6 +14,12 @@ from src.engine.competitor_radar import (
 logger = logging.getLogger(__name__)
 
 LEGAL_BDC_ANNUAL_CEILING_MAD = 500000.0  # Decree 2-22-431 Article 91
+
+
+def _year_bounds(year: int) -> tuple[datetime, datetime]:
+    start = datetime(year, 1, 1, tzinfo=timezone.utc)
+    end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+    return start, end
 
 
 def _compute_concentration_metrics(bdcs: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -104,6 +110,7 @@ class BuyerRadar:
         has_filters = any([buyer_keyword, title_keyword, winner_keyword, alert_filter != "all"])
 
         is_ao_expr = _is_ao_award_expr()
+        yr_start, yr_end = _year_bounds(target_year)
         stmt = (
             select(
                 Award.buyer_name_raw,
@@ -114,7 +121,8 @@ class BuyerRadar:
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
             .where(~is_ao_expr)
-            .where(extract("year", Award.published_at) == target_year)
+            .where(Award.published_at >= yr_start)
+            .where(Award.published_at < yr_end)
         )
 
         if buyer_keyword and buyer_keyword.strip():
@@ -197,23 +205,38 @@ class BuyerRadar:
         buyer_ao_map: Dict[str, Dict[str, Any]] = {}
         if buyer_names:
             detail_stmt = (
-                select(Award)
+                select(
+                    Award.buyer_name_raw,
+                    Award.title_raw,
+                    Award.winner_name,
+                    Award.amount_ttc,
+                )
                 .outerjoin(Tender, Award.tender_id == Tender.portal_id)
                 .where(Award.buyer_name_raw.in_(buyer_names))
                 .where(Award.status == "Attribué")
                 .where(~is_ao_expr)
-                .where(extract("year", Award.published_at) == target_year)
+                .where(Award.published_at >= yr_start)
+                .where(Award.published_at < yr_end)
             )
             if title_keyword and title_keyword.strip():
                 detail_stmt = detail_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
             if winner_keyword and winner_keyword.strip():
                 detail_stmt = detail_stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
             detail_res = await self.session.execute(detail_stmt)
-            for a in detail_res.scalars().all():
-                buyer_awards_map.setdefault(a.buyer_name_raw, []).append({
-                    "title": a.title_raw,
-                    "winner_name": a.winner_name,
-                    "amount_ttc": float(a.amount_ttc or 0.0),
+            for row in detail_res.all():
+                if isinstance(row, tuple) or hasattr(row, "_mapping"):
+                    b_raw, t_raw, w_name, amt = row[0], row[1], row[2], row[3]
+                else:
+                    b_raw = getattr(row, "buyer_name_raw", None)
+                    t_raw = getattr(row, "title_raw", None)
+                    w_name = getattr(row, "winner_name", None)
+                    amt = getattr(row, "amount_ttc", 0.0)
+                if not isinstance(b_raw, str) or not isinstance(t_raw, str):
+                    continue
+                buyer_awards_map.setdefault(b_raw, []).append({
+                    "title": t_raw,
+                    "winner_name": w_name if isinstance(w_name, str) else "",
+                    "amount_ttc": float(amt or 0.0),
                 })
 
             ao_agg_stmt = (
@@ -226,7 +249,8 @@ class BuyerRadar:
                 .where(Award.buyer_name_raw.in_(buyer_names))
                 .where(Award.status == "Attribué")
                 .where(is_ao_expr)
-                .where(extract("year", Award.published_at) == target_year)
+                .where(Award.published_at >= yr_start)
+                .where(Award.published_at < yr_end)
                 .group_by(Award.buyer_name_raw)
             )
             try:
@@ -374,7 +398,8 @@ class BuyerRadar:
             .where(Award.status == "Attribué")
         )
         if target_year:
-            stmt = stmt.where(extract("year", Award.published_at) == target_year)
+            yr_start, yr_end = _year_bounds(target_year)
+            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
         if title_keyword and title_keyword.strip():
             stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
 
@@ -494,20 +519,34 @@ class BuyerRadar:
     async def get_seasonality_radar(self) -> Dict[str, Any]:
         """
         Analyzes historical monthly publication volume to pinpoint Q4 budget rush patterns.
+        Uses mv_awards_seasonality materialized view when available on PostgreSQL.
         """
-        stmt = (
-            select(
-                extract("month", Award.published_at).label("month"),
-                func.count(Award.id).label("awards_count"),
-                func.sum(Award.amount_ttc).label("monthly_mad")
-            )
-            .where(Award.status == "Attribué")
-            .group_by("month")
-            .order_by("month")
-        )
+        rows = None
+        try:
+            bind = self.session.get_bind() if hasattr(self.session, "get_bind") else None
+            if bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
+                mv_res = await self.session.execute(
+                    text("SELECT month, awards_count, monthly_mad FROM mv_awards_seasonality ORDER BY month")
+                )
+                mv_rows = mv_res.all()
+                if mv_rows:
+                    rows = mv_rows
+        except Exception:
+            rows = None
 
-        res = await self.session.execute(stmt)
-        rows = res.all()
+        if rows is None:
+            stmt = (
+                select(
+                    extract("month", Award.published_at).label("month"),
+                    func.count(Award.id).label("awards_count"),
+                    func.sum(Award.amount_ttc).label("monthly_mad")
+                )
+                .where(Award.status == "Attribué")
+                .group_by("month")
+                .order_by("month")
+            )
+            res = await self.session.execute(stmt)
+            rows = res.all()
         monthly_stats = []
         q4_spend = 0.0
         total_spend = 0.0
