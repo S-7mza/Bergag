@@ -40,7 +40,14 @@ def _parse_ao_deadline(raw: Optional[str]) -> Optional[datetime]:
                 return datetime(year, month, day, hour, minute, tzinfo=ZoneInfo("Africa/Casablanca"))
             except ValueError:
                 pass
-    return parse_date(raw)
+    iso = parse_date(raw)
+    if not iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=ZoneInfo("Africa/Casablanca"))
+    except ValueError:
+        return None
 
 
 def _parse_mad_amount(text: str) -> Optional[float]:
@@ -400,7 +407,7 @@ class AoIngestionSpider:
                 "buyer_name": buyer_name,
                 "main_category": cat,
                 "procedure_type": proc_type,
-                "deadline_at": parse_date(deadline_raw),
+                "deadline_at": _parse_ao_deadline(deadline_raw),
                 "published_at": datetime.now(timezone.utc),
                 "portal_detail_url": detail_url,
                 "status": "active",

@@ -1,0 +1,391 @@
+import logging
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any, Dict, List, Optional, Sequence
+
+from sqlalchemy import desc, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from src.engine.cancellation_tracker import (
+    extract_target_cancelled_reference,
+    is_cancellation_notice,
+)
+from src.ingestion.awards.matcher import (
+    clean_procurement_reference,
+    compute_compound_ref_key,
+)
+from src.models.tender import Award, Buyer, Tender, TenderOutcome
+
+logger = logging.getLogger(__name__)
+
+
+def _serialize_outcome(
+    outcome: Optional[TenderOutcome],
+    tender: Optional[Tender] = None,
+    award: Optional[Award] = None,
+    bid_amount_mad: Optional[float] = None,
+) -> Dict[str, Any]:
+    now_utc = datetime.now(timezone.utc)
+    status = "open"
+    winner_name = None
+    awarded_amount = None
+    devis_count = None
+    awarded_at = None
+    cancellation_mode = None
+    cancellation_source_portal_id = None
+    cancellation_source_ref = None
+    cancellation_reason = None
+    superseded_by_portal_id = None
+    last_checked_at = None
+    check_source = "db"
+
+    if outcome is not None:
+        status = outcome.outcome_status or "open"
+        winner_name = outcome.winner_name
+        awarded_amount = float(outcome.awarded_amount_ttc) if outcome.awarded_amount_ttc is not None else None
+        devis_count = outcome.devis_count
+        awarded_at = outcome.awarded_at.strftime("%d/%m/%Y") if outcome.awarded_at else None
+        cancellation_mode = outcome.cancellation_mode
+        cancellation_source_portal_id = outcome.cancellation_source_portal_id
+        cancellation_source_ref = outcome.cancellation_source_ref
+        cancellation_reason = outcome.cancellation_reason
+        superseded_by_portal_id = outcome.superseded_by_portal_id
+        last_checked_at = outcome.last_checked_at.strftime("%d/%m/%Y %H:%M") if outcome.last_checked_at else None
+        check_source = outcome.check_source or "db"
+
+    if award is not None and status in ("open", "awaiting_result", "attribue", "infructueux"):
+        if award.status == "Attribué":
+            status = "attribue"
+            winner_name = winner_name or award.winner_name
+            if awarded_amount is None and award.amount_ttc is not None:
+                awarded_amount = float(award.amount_ttc)
+            devis_count = devis_count if devis_count is not None else award.devis_received_count
+            awarded_at = awarded_at or (award.published_at.strftime("%d/%m/%Y") if award.published_at else None)
+        elif award.status == "Infructueux":
+            status = "infructueux"
+
+    if tender is not None and status in ("open", "awaiting_result"):
+        t_status = (tender.status or "active").lower().strip()
+        if t_status in ("annule", "annulé", "cancelled"):
+            status = "annule"
+            cancellation_mode = cancellation_mode or "in_place"
+            cancellation_reason = cancellation_reason or "Consultation marquée annulée sur la fiche du portail"
+        elif t_status in ("attribue", "awarded"):
+            status = "attribue"
+        elif t_status == "infructueux":
+            status = "infructueux"
+        elif tender.deadline_at:
+            dl = tender.deadline_at if tender.deadline_at.tzinfo else tender.deadline_at.replace(tzinfo=timezone.utc)
+            if dl <= now_utc:
+                status = "awaiting_result"
+
+    bid_delta_mad = None
+    if awarded_amount is not None and bid_amount_mad is not None and bid_amount_mad > 0:
+        bid_delta_mad = round(float(bid_amount_mad) - float(awarded_amount), 2)
+
+    return {
+        "status": status,
+        "winner_name": winner_name,
+        "awarded_amount_ttc": awarded_amount,
+        "bid_delta_mad": bid_delta_mad,
+        "devis_count": devis_count,
+        "awarded_at": awarded_at,
+        "cancellation_mode": cancellation_mode,
+        "cancellation_source_portal_id": cancellation_source_portal_id,
+        "cancellation_source_ref": cancellation_source_ref,
+        "cancellation_reason": cancellation_reason,
+        "superseded_by_portal_id": superseded_by_portal_id,
+        "last_checked_at": last_checked_at,
+        "check_source": check_source,
+    }
+
+
+class DossierFollowupService:
+    """
+    Resolves and persists lifecycle outcomes for tracked dossiers (BDC & AO):
+    - Completed / Awarded (winner, exact price TTC, devis count, delta vs your bid)
+    - Infructueux
+    - Cancelled & HOW (in_place vs dedicated_notice vs annule_et_remplace replacement)
+    """
+
+    @staticmethod
+    async def enrich_pipeline_items(
+        session: Optional[AsyncSession],
+        items: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        if not items or session is None:
+            for it in items:
+                it.setdefault("outcome", _serialize_outcome(None, bid_amount_mad=it.get("bid_amount_mad")))
+            return items
+
+        pids = [int(it["portal_id"]) for it in items if it.get("portal_id")]
+        if not pids:
+            return items
+
+        outcomes_map: Dict[int, TenderOutcome] = {}
+        tenders_map: Dict[int, Tender] = {}
+        awards_map: Dict[int, Award] = {}
+
+        try:
+            o_res = await session.execute(select(TenderOutcome).where(TenderOutcome.tender_id.in_(pids)))
+            for o in o_res.scalars().all():
+                outcomes_map[int(o.tender_id)] = o
+        except Exception as e:
+            logger.debug(f"TenderOutcome batch query skipped: {e}")
+
+        try:
+            t_res = await session.execute(select(Tender).where(Tender.portal_id.in_(pids)))
+            for t in t_res.scalars().all():
+                tenders_map[int(t.portal_id)] = t
+        except Exception as e:
+            logger.debug(f"Tender batch query skipped: {e}")
+
+        try:
+            a_res = await session.execute(
+                select(Award)
+                .where(Award.tender_id.in_(pids))
+                .order_by(desc(Award.amount_ttc))
+            )
+            for a in a_res.scalars().all():
+                if a.tender_id is not None and int(a.tender_id) not in awards_map:
+                    awards_map[int(a.tender_id)] = a
+        except Exception as e:
+            logger.debug(f"Award batch query skipped: {e}")
+
+        for it in items:
+            pid = int(it["portal_id"])
+            it["outcome"] = _serialize_outcome(
+                outcomes_map.get(pid),
+                tender=tenders_map.get(pid),
+                award=awards_map.get(pid),
+                bid_amount_mad=it.get("bid_amount_mad"),
+            )
+        return items
+
+    @staticmethod
+    async def _find_unlinked_award_for_tender(
+        session: AsyncSession,
+        tender: Tender,
+    ) -> Optional[Award]:
+        buyer_name = tender.buyer.official_name if tender.buyer else ""
+        clean_ref, year = clean_procurement_reference(tender.reference or "")
+        if tender.published_at:
+            year = tender.published_at.year
+        compound_key = compute_compound_ref_key(buyer_name, tender.reference or "", year)
+
+        # 1. Compound ref key match in awards
+        aw = (
+            await session.execute(
+                select(Award)
+                .where(Award.compound_ref_key.ilike(compound_key))
+                .order_by(desc(Award.amount_ttc))
+                .limit(1)
+            )
+        ).scalars().first()
+        if aw:
+            return aw
+
+        # 2. Match by buyer_name_raw + normalized reference
+        if buyer_name and tender.reference:
+            cands = (
+                await session.execute(
+                    select(Award)
+                    .where(Award.buyer_name_raw.ilike(f"%{buyer_name[:35]}%"))
+                    .order_by(desc(Award.published_at))
+                    .limit(150)
+                )
+            ).scalars().all()
+            for cand in cands:
+                c_ref, _ = clean_procurement_reference(cand.reference or "")
+                if c_ref == clean_ref:
+                    return cand
+        return None
+
+    @staticmethod
+    async def _find_cancellation_notice_in_db(
+        session: AsyncSession,
+        tender: Tender,
+    ) -> Optional[Dict[str, Any]]:
+        clean_ref, _ = clean_procurement_reference(tender.reference or "")
+        stmt = select(Tender).where(
+            Tender.portal_id != tender.portal_id,
+            or_(
+                Tender.title.ilike("%annulation%"),
+                Tender.title.ilike("%annule et remplace%"),
+                Tender.reference.ilike("DA%"),
+            ),
+        )
+        if tender.buyer_id:
+            stmt = stmt.where(Tender.buyer_id == tender.buyer_id)
+        rows = (await session.execute(stmt)).scalars().all()
+        for cand in rows:
+            target_ref = extract_target_cancelled_reference(cand.title, cand.reference)
+            if not target_ref:
+                continue
+            target_clean, _ = clean_procurement_reference(target_ref)
+            if target_ref.lower() == (tender.reference or "").strip().lower() or target_clean == clean_ref:
+                is_rep = bool("annule et remplace" in (cand.title or "").lower())
+                return {
+                    "mode": "annule_et_remplace" if is_rep else "dedicated_notice",
+                    "outcome_status": "replaced" if is_rep else "annule",
+                    "source_portal_id": int(cand.portal_id),
+                    "source_ref": cand.reference,
+                    "reason": cand.title,
+                    "superseded_by_portal_id": int(cand.portal_id) if is_rep else None,
+                }
+        return None
+
+    @classmethod
+    async def resolve_dossier_outcome(
+        cls,
+        session: AsyncSession,
+        portal_id: int,
+        force_live: bool = False,
+        bid_amount_mad: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        tender = (
+            await session.execute(
+                select(Tender).options(selectinload(Tender.buyer)).where(Tender.portal_id == portal_id)
+            )
+        ).scalar_one_or_none()
+
+        if not tender:
+            return _serialize_outcome(None, bid_amount_mad=bid_amount_mad)
+
+        outcome = (
+            await session.execute(select(TenderOutcome).where(TenderOutcome.tender_id == portal_id))
+        ).scalar_one_or_none()
+        if outcome is None:
+            outcome = TenderOutcome(tender_id=portal_id, outcome_status="open", check_source="db")
+            session.add(outcome)
+
+        # Step 1: Check local awards table (linked or unlinked)
+        award = (
+            await session.execute(
+                select(Award).where(Award.tender_id == portal_id).order_by(desc(Award.amount_ttc)).limit(1)
+            )
+        ).scalars().first()
+        if award is None:
+            award = await cls._find_unlinked_award_for_tender(session, tender)
+            if award is not None and award.tender_id is None:
+                award.tender_id = portal_id
+
+        if award is not None:
+            outcome.award_id = award.id
+            outcome.check_source = "db_award"
+            if award.status == "Attribué":
+                outcome.outcome_status = "attribue"
+                outcome.winner_name = award.winner_name
+                outcome.awarded_amount_ttc = award.amount_ttc
+                outcome.devis_count = award.devis_received_count
+                outcome.awarded_at = award.published_at
+                tender.status = "attribue"
+            else:
+                outcome.outcome_status = "infructueux"
+                tender.status = "infructueux"
+            outcome.last_checked_at = datetime.now(timezone.utc)
+            await session.commit()
+            return _serialize_outcome(outcome, tender=tender, award=award, bid_amount_mad=bid_amount_mad)
+
+        # Step 2: Check local cancellation / replacement notices
+        cancel_info = await cls._find_cancellation_notice_in_db(session, tender)
+        if cancel_info:
+            outcome.outcome_status = cancel_info["outcome_status"]
+            outcome.cancellation_mode = cancel_info["mode"]
+            outcome.cancellation_source_portal_id = cancel_info["source_portal_id"]
+            outcome.cancellation_source_ref = (cancel_info["source_ref"] or "")[:64] or None
+            outcome.cancellation_reason = cancel_info["reason"]
+            outcome.superseded_by_portal_id = cancel_info["superseded_by_portal_id"]
+            outcome.check_source = "db_cancellation"
+            tender.status = "annule"
+            outcome.last_checked_at = datetime.now(timezone.utc)
+            await session.commit()
+            return _serialize_outcome(outcome, tender=tender, bid_amount_mad=bid_amount_mad)
+
+        # Step 2b: In-place cancellation already tagged on Tender
+        if (tender.status or "").lower().strip() in ("annule", "annulé", "cancelled"):
+            outcome.outcome_status = "annule"
+            outcome.cancellation_mode = outcome.cancellation_mode or "in_place"
+            outcome.cancellation_reason = outcome.cancellation_reason or "Consultation annulée directement sur la fiche"
+            outcome.last_checked_at = datetime.now(timezone.utc)
+            await session.commit()
+            return _serialize_outcome(outcome, tender=tender, bid_amount_mad=bid_amount_mad)
+
+        # Step 3: Targeted Live Portal Check (only when explicitly requested)
+        if force_live:
+            await cls._probe_live_portal(session, tender, outcome)
+
+        if outcome.outcome_status in ("open", "awaiting_result"):
+            now_utc = datetime.now(timezone.utc)
+            dl = tender.deadline_at if (tender.deadline_at and tender.deadline_at.tzinfo) else (
+                tender.deadline_at.replace(tzinfo=timezone.utc) if tender.deadline_at else None
+            )
+            outcome.outcome_status = "awaiting_result" if (dl and dl <= now_utc) else "open"
+
+        outcome.last_checked_at = datetime.now(timezone.utc)
+        await session.commit()
+        return _serialize_outcome(outcome, tender=tender, bid_amount_mad=bid_amount_mad)
+
+    @classmethod
+    async def _probe_live_portal(
+        cls,
+        session: AsyncSession,
+        tender: Tender,
+        outcome: TenderOutcome,
+    ) -> None:
+        from src.scraper.client import PortalHttpClient
+
+        t_src = (getattr(tender, "source_type", "bdc") or "bdc").lower()
+        client = PortalHttpClient()
+        try:
+            if t_src == "bdc":
+                # 3a. Check /show/{portal_id} for in-place cancellation
+                try:
+                    from src.scraper.detail_spider import DetailSpider
+                    _, detail_data = await DetailSpider(client).fetch_detail(tender.portal_id)
+                    if (detail_data.get("status") or "").lower() in ("annule", "annulé", "cancelled"):
+                        tender.status = "annule"
+                        outcome.outcome_status = "annule"
+                        outcome.cancellation_mode = "in_place"
+                        outcome.cancellation_reason = "Annulation constatée sur la fiche TGR (/show)"
+                        outcome.check_source = "portal_detail"
+                        return
+                except Exception as e:
+                    logger.debug(f"Live detail probe skipped for #{tender.portal_id}: {e}")
+
+                # 3b. Query /resultat filtered by tender reference
+                try:
+                    from src.scraper.results_spider import ResultsSpider
+                    from src.ingestion.awards.service import AwardsIngestionService
+
+                    _, cards, _ = await ResultsSpider(client).fetch_results(
+                        page=1,
+                        page_size=25,
+                        keyword=tender.reference,
+                    )
+                    clean_target, _ = clean_procurement_reference(tender.reference or "")
+                    svc = AwardsIngestionService(session, client)
+                    for card in cards:
+                        c_ref, _ = clean_procurement_reference(card.get("reference") or "")
+                        if c_ref == clean_target:
+                            award = await svc.ingest_award(card)
+                            if award.tender_id is None:
+                                award.tender_id = tender.portal_id
+                            outcome.award_id = award.id
+                            outcome.check_source = "portal_results"
+                            if award.status == "Attribué":
+                                outcome.outcome_status = "attribue"
+                                outcome.winner_name = award.winner_name
+                                outcome.awarded_amount_ttc = award.amount_ttc
+                                outcome.devis_count = award.devis_received_count
+                                outcome.awarded_at = award.published_at
+                                tender.status = "attribue"
+                            else:
+                                outcome.outcome_status = "infructueux"
+                                tender.status = "infructueux"
+                            return
+                except Exception as e:
+                    logger.debug(f"Live results probe skipped for #{tender.portal_id}: {e}")
+        finally:
+            await client.close()

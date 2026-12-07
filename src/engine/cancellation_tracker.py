@@ -3,7 +3,7 @@ import logging
 from typing import Optional, Dict, Any, List, Tuple
 from sqlalchemy import select, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.models.tender import Tender
+from src.models.tender import Tender, TenderOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +93,46 @@ def extract_target_cancelled_reference(title: Optional[str], reference: Optional
     return None
 
 
+async def _upsert_cancellation_outcome(
+    session: AsyncSession,
+    *,
+    tender_id: int,
+    outcome_status: str,
+    cancellation_mode: str,
+    source_portal_id: Optional[int] = None,
+    source_ref: Optional[str] = None,
+    reason: Optional[str] = None,
+    superseded_by_portal_id: Optional[int] = None,
+) -> None:
+    """Persists cancellation/replacement provenance into tender_outcomes."""
+    try:
+        existing = (
+            await session.execute(select(TenderOutcome).where(TenderOutcome.tender_id == tender_id))
+        ).scalar_one_or_none()
+        if existing is None:
+            existing = TenderOutcome(
+                tender_id=tender_id,
+                outcome_status=outcome_status,
+                cancellation_mode=cancellation_mode,
+                cancellation_source_portal_id=source_portal_id,
+                cancellation_source_ref=source_ref[:64] if source_ref else None,
+                cancellation_reason=reason,
+                superseded_by_portal_id=superseded_by_portal_id,
+                check_source="db_cancellation",
+            )
+            session.add(existing)
+        else:
+            existing.outcome_status = outcome_status
+            existing.cancellation_mode = cancellation_mode
+            existing.cancellation_source_portal_id = source_portal_id
+            existing.cancellation_source_ref = source_ref[:64] if source_ref else None
+            existing.cancellation_reason = reason
+            existing.superseded_by_portal_id = superseded_by_portal_id
+            existing.check_source = "db_cancellation"
+    except Exception as e:
+        logger.debug(f"Could not persist TenderOutcome cancellation for #{tender_id}: {e}")
+
+
 async def reconcile_database_cancellations(session: AsyncSession) -> Dict[str, Any]:
     """
     Scans PostgreSQL for all cancellation notices, marks the notices themselves as 'annule',
@@ -144,16 +184,41 @@ async def reconcile_database_cancellations(session: AsyncSession) -> Dict[str, A
                     targets = tgt_res.scalars().all()
 
                 for tgt in targets:
-                    if tgt.status != "annule":
-                        tgt.status = "annule"
-                        targets_cancelled += 1
-                        linked_cancellations.append({
-                            "notice_portal_id": t.portal_id,
-                            "notice_reference": t.reference,
-                            "target_portal_id": tgt.portal_id,
-                            "target_reference": tgt.reference,
-                            "buyer": t.buyer.official_name if t.buyer else "Inconnu"
-                        })
+                    if is_replacement:
+                        if tgt.status != "annule":
+                            tgt.status = "annule"
+                            targets_cancelled += 1
+                        await _upsert_cancellation_outcome(
+                            session=session,
+                            tender_id=tgt.portal_id,
+                            outcome_status="replaced",
+                            cancellation_mode="annule_et_remplace",
+                            source_portal_id=t.portal_id,
+                            source_ref=t.reference,
+                            reason=t.title,
+                            superseded_by_portal_id=t.portal_id,
+                        )
+                    else:
+                        if tgt.status != "annule":
+                            tgt.status = "annule"
+                            targets_cancelled += 1
+                        await _upsert_cancellation_outcome(
+                            session=session,
+                            tender_id=tgt.portal_id,
+                            outcome_status="annule",
+                            cancellation_mode="dedicated_notice",
+                            source_portal_id=t.portal_id,
+                            source_ref=t.reference,
+                            reason=t.title,
+                        )
+                    linked_cancellations.append({
+                        "notice_portal_id": t.portal_id,
+                        "notice_reference": t.reference,
+                        "target_portal_id": tgt.portal_id,
+                        "target_reference": tgt.reference,
+                        "cancellation_mode": "annule_et_remplace" if is_replacement else "dedicated_notice",
+                        "buyer": t.buyer.official_name if t.buyer else "Inconnu"
+                    })
 
     if notices_tagged > 0 or targets_cancelled > 0:
         await session.commit()

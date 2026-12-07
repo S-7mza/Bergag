@@ -207,3 +207,39 @@ class AoDetail(Base):
 
     tender: Mapped["Tender"] = relationship("Tender")
 
+
+class TenderOutcome(Base):
+    """
+    Unified lifecycle & follow-up outcome for a Tender (completed/awarded price,
+    infructueux, or cancellation provenance: in_place vs dedicated_notice vs annule_et_remplace).
+    """
+    __tablename__ = "tender_outcomes"
+
+    tender_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("tenders.portal_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    outcome_status: Mapped[str] = mapped_column(String(32), default="open", nullable=False, index=True)
+    award_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("awards.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    winner_name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    awarded_amount_ttc: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
+    devis_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    awarded_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancellation_mode: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)  # in_place | dedicated_notice | annule_et_remplace
+    cancellation_source_portal_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    cancellation_source_ref: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    cancellation_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    superseded_by_portal_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    check_source: Mapped[str] = mapped_column(String(32), default="db", nullable=False)
+    last_checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+

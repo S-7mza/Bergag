@@ -279,6 +279,12 @@ class PipelineManager:
                 if diag and getattr(diag, "matching_rate", None) is not None:
                     it["match_score"] = round(float(diag.matching_rate), 1)
 
+        try:
+            from src.engine.dossier_followup import DossierFollowupService
+            await DossierFollowupService.enrich_pipeline_items(session, items)
+        except Exception as e:
+            logger.debug(f"Dossier follow-up enrichment skipped: {e}")
+
         return items
 
     async def remove_item(self, portal_id: int, session: Optional[AsyncSession] = None) -> bool:

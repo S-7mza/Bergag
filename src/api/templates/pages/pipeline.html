@@ -21,10 +21,17 @@
                 <p class="text-xs text-slate-400 mt-1">Espace collaboratif : qualifiez, chiffrez et suivez vos réponses aux consultations publiques</p>
             </div>
 
-            <button type="button" @click="fetchPipeline()" :disabled="loadingPipeline"
-                    class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition-all flex items-center gap-1.5">
-                <span :class="loadingPipeline ? 'animate-spin' : ''">🔄</span> Actualiser
-            </button>
+            <div class="flex items-center gap-2 flex-wrap">
+                <button type="button" @click="checkAllFollowups()" :disabled="checkingAllFollowup || loadingPipeline"
+                        class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 tap-scale">
+                    <span :class="checkingAllFollowup ? 'animate-spin' : ''">🔍</span>
+                    <span x-text="checkingAllFollowup ? 'Vérification TGR...' : 'Vérifier le suivi TGR'"></span>
+                </button>
+                <button type="button" @click="fetchPipeline()" :disabled="loadingPipeline"
+                        class="px-3 py-1.5 bergag-btn-secondary text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 tap-scale">
+                    <span :class="loadingPipeline ? 'animate-spin' : ''">🔄</span> Actualiser
+                </button>
+            </div>
         </div>
 
         <div class="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
@@ -63,6 +70,29 @@
                 <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="pipelineFilter === 'won' ? 'bg-slate-950 text-amber-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('won')"></span>
             </button>
         </div>
+
+        <!-- Outcome Follow-up Filter Pills -->
+        <div class="flex items-center gap-2 overflow-x-auto pb-1 text-[11px] pt-1 border-t border-slate-800/70">
+            <span class="font-mono uppercase text-slate-500 shrink-0">Suivi Résultat :</span>
+            <button type="button" @click="outcomeFilter = 'all'"
+                    :class="outcomeFilter === 'all' ? 'bg-white text-slate-950 font-bold' : 'bergag-chip'"
+                    class="px-2.5 py-1 rounded-lg border whitespace-nowrap tap-scale">Tous</button>
+            <button type="button" @click="outcomeFilter = 'attribue'"
+                    :class="outcomeFilter === 'attribue' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 font-bold' : 'bergag-chip'"
+                    class="px-2.5 py-1 rounded-lg border whitespace-nowrap tap-scale">
+                🏆 Attribués (<span x-text="countByOutcome('attribue')"></span>)
+            </button>
+            <button type="button" @click="outcomeFilter = 'awaiting_result'"
+                    :class="outcomeFilter === 'awaiting_result' ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 font-bold' : 'bergag-chip'"
+                    class="px-2.5 py-1 rounded-lg border whitespace-nowrap tap-scale">
+                ⏳ En attente (<span x-text="countByOutcome('awaiting_result')"></span>)
+            </button>
+            <button type="button" @click="outcomeFilter = 'annule'"
+                    :class="outcomeFilter === 'annule' ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 font-bold' : 'bergag-chip'"
+                    class="px-2.5 py-1 rounded-lg border whitespace-nowrap tap-scale">
+                🚫 Annulés (<span x-text="countByOutcome('annule') + countByOutcome('replaced')"></span>)
+            </button>
+        </div>
     </div>
 
     <!-- Empty State -->
@@ -78,8 +108,8 @@
     </div>
 
     <!-- Pipeline Cards Grid -->
-    <div x-show="pipelineItems.length > 0" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <template x-for="item in pipelineItems" :key="item.portal_id">
+    <div x-show="visiblePipelineItems.length > 0" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <template x-for="item in visiblePipelineItems" :key="item.portal_id">
             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-5 flex flex-col justify-between gap-4 hover:border-slate-700 transition-all overflow-hidden min-w-0">
                 <div class="space-y-2 min-w-0">
                     <div class="flex items-center justify-between gap-2 text-xs">
@@ -89,9 +119,70 @@
                     </div>
                     <div data-title-box>
                         <a :href="(item.source_type === 'ao' ? '/ao/' : '/avis/') + item.portal_id" class="block text-sm font-bold text-white hover:text-emerald-400 transition-colors line-clamp-2 break-words whitespace-normal leading-snug" :data-full-title="item.title" :data-title-meta="item.buyer_name || 'Acheteur Public'" x-text="item.title"></a>
-                        <button type="button" data-title-expand x-show="(item.title || '').length > 95" class="mt-0.5 text-[10px] font-semibold text-emerald-400/90 hover:text-emerald-300">Voir tout ▾</button>
+                        <button type="button" data-title-expand x-show="(item.title || '').length > 95" class="mt-1 bergag-btn-ghost-pill text-[10px]">Voir tout ▾</button>
                     </div>
                     <div class="text-xs text-slate-400 truncate" x-text="item.buyer_name || 'Acheteur Public'"></div>
+
+                    <!-- Outcome Follow-up Banner (Award Price / Cancellation Provenance / Awaiting Result) -->
+                    <template x-if="item.outcome && item.outcome.status === 'attribue'">
+                        <div class="mt-2 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1 text-xs">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold text-emerald-300">🏆 Marché Attribué</span>
+                                <span class="font-mono font-extrabold text-white"
+                                      x-text="item.outcome.awarded_amount_ttc ? (Math.round(item.outcome.awarded_amount_ttc).toLocaleString('fr-FR') + ' DH TTC') : 'Prix non publié'"></span>
+                            </div>
+                            <div class="text-[11px] text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span>Attributaire : <strong class="text-white" x-text="item.outcome.winner_name || '—'"></strong></span>
+                                <template x-if="item.outcome.devis_count">
+                                    <span class="font-mono text-slate-400" x-text="'· ' + item.outcome.devis_count + ' devis'"></span>
+                                </template>
+                                <template x-if="item.outcome.bid_delta_mad !== null && item.outcome.bid_delta_mad !== undefined">
+                                    <span class="font-mono font-semibold"
+                                          :class="item.outcome.bid_delta_mad > 0 ? 'text-amber-300' : 'text-emerald-300'"
+                                          x-text="'· Écart votre offre : ' + (item.outcome.bid_delta_mad > 0 ? '+' : '') + Math.round(item.outcome.bid_delta_mad).toLocaleString('fr-FR') + ' DH'"></span>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
+
+                    <template x-if="item.outcome && (item.outcome.status === 'annule' || item.outcome.status === 'replaced')">
+                        <div class="mt-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 space-y-1.5 text-xs">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold text-rose-300"
+                                      x-text="item.outcome.cancellation_mode === 'dedicated_notice' ? '🚫 Annulé par avis dédié' : (item.outcome.cancellation_mode === 'annule_et_remplace' ? '🔁 Annulé &amp; Remplacé' : '🚫 Annulé sur la fiche')"></span>
+                                <span x-show="item.outcome.cancellation_source_ref" class="font-mono text-[10px] text-rose-200" x-text="item.outcome.cancellation_source_ref"></span>
+                            </div>
+                            <p x-show="item.outcome.cancellation_reason" class="text-[11px] text-slate-300 line-clamp-2" x-text="item.outcome.cancellation_reason"></p>
+                            <div class="flex flex-wrap items-center gap-2" x-show="item.outcome.cancellation_source_portal_id || item.outcome.superseded_by_portal_id">
+                                <template x-if="item.outcome.cancellation_mode === 'dedicated_notice' && item.outcome.cancellation_source_portal_id">
+                                    <a :href="'/avis/' + item.outcome.cancellation_source_portal_id" class="bergag-btn-ghost-pill text-[11px]">
+                                        Voir l'avis d'annulation #<span x-text="item.outcome.cancellation_source_portal_id"></span> &rarr;
+                                    </a>
+                                </template>
+                                <template x-if="item.outcome.superseded_by_portal_id">
+                                    <a :href="'/avis/' + item.outcome.superseded_by_portal_id" class="bergag-btn-ghost-pill text-[11px]">
+                                        Ouvrir le nouvel avis #<span x-text="item.outcome.superseded_by_portal_id"></span> &rarr;
+                                    </a>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
+
+                    <template x-if="item.outcome && item.outcome.status === 'infructueux'">
+                        <div class="mt-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 font-semibold">
+                            ⚠️ Déclaré Infructueux (aucune offre retenue)
+                        </div>
+                    </template>
+
+                    <template x-if="item.outcome && item.outcome.status === 'awaiting_result'">
+                        <div class="mt-2 p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+                            <span class="text-amber-300 font-medium">⏳ Clôturé · En attente de résultat</span>
+                            <button type="button" @click="checkSingleFollowup(item.portal_id)" :disabled="checkingFollowupId === item.portal_id"
+                                    class="bergag-btn-ghost-pill text-[11px] tap-scale">
+                                <span x-text="checkingFollowupId === item.portal_id ? '⏳...' : '🔍 Vérifier TGR'"></span>
+                            </button>
+                        </div>
+                    </template>
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-800/80">

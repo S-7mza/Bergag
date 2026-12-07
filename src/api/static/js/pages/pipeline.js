@@ -5,7 +5,10 @@ function pipelinePage() {
     return {
         pipelineItems: [],
         pipelineFilter: 'all',
+        outcomeFilter: 'all',
         loadingPipeline: false,
+        checkingAllFollowup: false,
+        checkingFollowupId: null,
 
         async init() {
             window.__bergagPullRefreshHandler = () => this.fetchPipeline();
@@ -34,6 +37,57 @@ function pipelinePage() {
                 Alpine.store('app').showToast('Erreur chargement pipeline.', 'error');
             } finally {
                 this.loadingPipeline = false;
+            }
+        },
+
+        get visiblePipelineItems() {
+            if (!this.outcomeFilter || this.outcomeFilter === 'all') return this.pipelineItems;
+            return this.pipelineItems.filter((i) => (i.outcome?.status || 'open') === this.outcomeFilter);
+        },
+
+        countByOutcome(status) {
+            return this.pipelineItems.filter((i) => (i.outcome?.status || 'open') === status).length;
+        },
+
+        async checkSingleFollowup(portalId) {
+            if (!portalId) return;
+            this.checkingFollowupId = portalId;
+            try {
+                const res = await window.BergagAPI.post(`/api/pipeline/${encodeURIComponent(portalId)}/check-followup?force_live=true`);
+                const data = await res.json();
+                if (res.ok && data.outcome) {
+                    const target = this.pipelineItems.find((i) => i.portal_id === portalId);
+                    if (target) target.outcome = data.outcome;
+                    const st = data.outcome.status;
+                    const msg = st === 'attribue'
+                        ? `🏆 Attribué à ${data.outcome.winner_name || 'un concurrent'} (${Math.round(data.outcome.awarded_amount_ttc || 0).toLocaleString('fr-FR')} DH)`
+                        : (st === 'annule' || st === 'replaced'
+                            ? `🚫 Annulation détectée (${data.outcome.cancellation_mode || 'fiche'})`
+                            : (st === 'infructueux' ? '⚠️ Déclaré Infructueux' : '⏳ Toujours en attente de résultat sur TGR'));
+                    Alpine.store('app').showToast(msg, st === 'attribue' ? 'success' : 'info');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur vérification suivi TGR.', 'error');
+            } finally {
+                this.checkingFollowupId = null;
+            }
+        },
+
+        async checkAllFollowups() {
+            this.checkingAllFollowup = true;
+            try {
+                const res = await window.BergagAPI.post('/api/pipeline/check-followup-all?force_live=true');
+                const data = await res.json();
+                if (res.ok) {
+                    Alpine.store('app').showToast(data.message || 'Suivi mis à jour.', 'success');
+                    await this.fetchPipeline();
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur vérification suivi.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau vérification suivi.', 'error');
+            } finally {
+                this.checkingAllFollowup = false;
             }
         },
 

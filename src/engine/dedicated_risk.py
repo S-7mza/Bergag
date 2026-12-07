@@ -18,8 +18,15 @@ Combines five independent forensic pillars into a 0-100 risk score:
 import math
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from zoneinfo import ZoneInfo
+
+_MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
+
+
+def _to_morocco_dt(dt: datetime) -> datetime:
+    return dt.astimezone(_MOROCCO_TZ) if dt.tzinfo is not None else dt.replace(tzinfo=_MOROCCO_TZ)
 
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -79,11 +86,8 @@ def compute_business_hours(pub_dt: datetime, dl_dt: datetime) -> float:
     Computes actual Moroccan administrative working hours (Mon-Fri 08:30-16:30)
     between `pub_dt` and `dl_dt`.
     """
-    if (pub_dt.tzinfo is None) != (dl_dt.tzinfo is None):
-        start = pub_dt.replace(tzinfo=None)
-        end = dl_dt.replace(tzinfo=None)
-    else:
-        start, end = pub_dt, dl_dt
+    start = _to_morocco_dt(pub_dt)
+    end = _to_morocco_dt(dl_dt)
 
     if end <= start:
         return 0.0
@@ -184,11 +188,8 @@ def evaluate_dedicated_risk(
     stype = (source_type or "bdc").lower()
 
     if pub_dt and dl_dt:
-        if (pub_dt.tzinfo is None) != (dl_dt.tzinfo is None):
-            pub_cmp = pub_dt.replace(tzinfo=None)
-            dl_cmp = dl_dt.replace(tzinfo=None)
-        else:
-            pub_cmp, dl_cmp = pub_dt, dl_dt
+        pub_cmp = _to_morocco_dt(pub_dt)
+        dl_cmp = _to_morocco_dt(dl_dt)
 
         window_hours = (dl_cmp - pub_cmp).total_seconds() / 3600.0
         biz_hours_val = compute_business_hours(pub_cmp, dl_cmp)

@@ -31,12 +31,24 @@ class AoIngestionService:
         await self.session.flush()
         return buyer
 
+    @staticmethod
+    def _coerce_utc_dt(val: Any, fallback: datetime) -> datetime:
+        if isinstance(val, datetime):
+            return val.astimezone(timezone.utc) if val.tzinfo else val.replace(tzinfo=timezone.utc)
+        if isinstance(val, str) and val.strip():
+            try:
+                parsed = datetime.fromisoformat(val.strip().replace("Z", "+00:00"))
+                return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+            except ValueError:
+                pass
+        return fallback
+
     async def upsert_ao(self, ao_data: Dict[str, Any]) -> Tender:
         portal_id = int(ao_data["portal_id"])
         buyer = await self._get_or_create_buyer(ao_data.get("buyer_name") or "Organisme Public")
         now_utc = datetime.now(timezone.utc)
-        published_at = ao_data.get("published_at") or now_utc
-        deadline_at = ao_data.get("deadline_at") or now_utc
+        published_at = self._coerce_utc_dt(ao_data.get("published_at"), now_utc)
+        deadline_at = self._coerce_utc_dt(ao_data.get("deadline_at"), now_utc)
         ref = (ao_data.get("reference") or f"AO-{portal_id}")[:64]
         compound_key = f"{buyer.slug}:{ref}:{published_at.year}"
 

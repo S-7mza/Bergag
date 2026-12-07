@@ -62,26 +62,26 @@ class AwardMatcher:
         stmt = select(Tender.portal_id).where(
             (Tender.compound_natural_key == compound_key) |
             (Tender.compound_natural_key.ilike(compound_key))
-        )
+        ).limit(1)
         res = await self.session.execute(stmt)
-        portal_id = res.scalar_one_or_none()
+        portal_id = res.scalars().first()
         if portal_id:
             logger.debug(f"Award matched (Pass 1 Exact): {compound_key} -> #{portal_id}")
             return portal_id
 
-        # Pass 2: Secondary Clean Reference + Buyer Slug match
+        # Pass 2: Secondary Normalized Compound Prefix / Reference + Buyer Slug match
         buyer_slug = slugify(buyer_name)
         stmt_buyer = (
-            select(Tender.portal_id)
+            select(Tender.portal_id, Tender.reference)
             .join(Buyer, Tender.buyer_id == Buyer.id)
             .where(Buyer.slug == buyer_slug)
-            .where(Tender.reference.ilike(f"%{clean_ref}%"))
         )
         res_buyer = await self.session.execute(stmt_buyer)
-        portal_id = res_buyer.scalar_one_or_none()
-        if portal_id:
-            logger.debug(f"Award matched (Pass 2 Buyer+Ref): #{portal_id}")
-            return portal_id
+        for cand_pid, cand_ref in res_buyer.all():
+            cand_clean, _ = clean_procurement_reference(cand_ref or "")
+            if cand_clean == clean_ref:
+                logger.debug(f"Award matched (Pass 2 Buyer+NormalizedRef): #{cand_pid}")
+                return cand_pid
 
         # Pass 3: Fuzzy Trigram Title Match if pg_trgm available
         try:

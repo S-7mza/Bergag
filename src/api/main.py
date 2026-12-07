@@ -200,7 +200,7 @@ async def _startup_seed_users():
 
 async def _maybe_run_hourly_ao_sync() -> bool:
     """Trigger an hourly incremental AO crawl (5 pages) if >= 55 minutes elapsed since the last AO run."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta, timezone, timezone
     from src.ingestion.ao.pipeline import ao_ingestion_manager
 
     if ao_ingestion_manager.is_running:
@@ -241,7 +241,7 @@ async def _run_scheduled_check_once():
     - Guarantees an hourly incremental BDC ingestion batch (pages=5) if no worker ran recently.
     - Guarantees an hourly incremental AO ingestion run (max_pages=5) if no AO run completed recently.
     """
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
     from sqlalchemy import desc, select
     from src.database.session import async_session_factory
     from src.engine.batch_manager import batch_manager
@@ -250,9 +250,14 @@ async def _run_scheduled_check_once():
     if batch_manager.active_batch is not None:
         return "busy"
 
-    now = datetime.now()
+    now = datetime.now(timezone.utc)
     last_full_sync: datetime | None = None
     last_any_batch: datetime | None = None
+
+    def _to_utc(dt: datetime | None) -> datetime | None:
+        if dt is None:
+            return None
+        return dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
     # Check both in-memory ledger and PostgreSQL for latest completed batches (coordinates with mp_worker)
     try:
@@ -278,19 +283,17 @@ async def _run_scheduled_check_once():
     except Exception as e:
         logger.debug(f"[AutoScheduler] DB check fallback to memory ledger: {e}")
 
+    last_full_sync = _to_utc(last_full_sync)
+    last_any_batch = _to_utc(last_any_batch)
+
     # Fallback to in-memory ledger timestamps if DB had none
     for b in reversed(batch_manager.batches):
         if b.status == "completed" and b.completed_at:
-            if b.trigger_type == "active_sync_100_pct" and (last_full_sync is None or b.completed_at > last_full_sync):
-                last_full_sync = b.completed_at
-            if last_any_batch is None or b.completed_at > last_any_batch:
-                last_any_batch = b.completed_at
-
-    # Normalize naive comparison
-    if last_full_sync and last_full_sync.tzinfo is not None:
-        last_full_sync = last_full_sync.replace(tzinfo=None)
-    if last_any_batch and last_any_batch.tzinfo is not None:
-        last_any_batch = last_any_batch.replace(tzinfo=None)
+            b_done = _to_utc(b.completed_at)
+            if b.trigger_type == "active_sync_100_pct" and (last_full_sync is None or b_done > last_full_sync):
+                last_full_sync = b_done
+            if last_any_batch is None or b_done > last_any_batch:
+                last_any_batch = b_done
 
     bdc_outcome = "up_to_date"
     if last_full_sync is None or (now - last_full_sync) >= timedelta(hours=24):

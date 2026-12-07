@@ -1,8 +1,11 @@
 import re
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 from typing import Any
 from src.engine.cancellation_tracker import is_cancellation_notice
+
+_MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
 
 FRENCH_MONTHS = {
     'janvier': 1, 'janv': 1, 'jan': 1,
@@ -25,24 +28,42 @@ def clean_text(text: str | None) -> str:
     return re.sub(r'\s+', ' ', text).strip()
 
 def parse_date(date_str: str | None) -> str | None:
-    """Parses French portal datetimes like '27/11/2026 14:00', '16 mars 2027 à 14:00', or '31 déc. 2026 à 12:00'"""
+    """Parses French portal datetimes like '27/11/2026 14:00', '16 mars 2027 à 14:00', or '27/11/2026'."""
     if not date_str:
         return None
     cleaned = clean_text(date_str)
-    # 1. Match numeric dd/mm/yyyy hh:mm
-    match = re.search(r'(\d{1,2})/(\d{1,2})/(\d{4})\s*(?:à|a)?\s*(\d{1,2}):(\d{2})', cleaned)
+    # 1. Match numeric dd/mm/yyyy (optional hh:mm)
+    match = re.search(r'(\d{1,2})/(\d{1,2})/(\d{4})(?:\s*(?:à|a)?\s*(\d{1,2}):(\d{2}))?', cleaned)
     if match:
         day, month, year, hour, minute = match.groups()
-        return f"{int(year):04d}-{int(month):02d}-{int(day):02d}T{int(hour):02d}:{int(minute):02d}:00+01:00"
+        try:
+            dt = datetime(
+                int(year), int(month), int(day),
+                int(hour) if hour is not None else 0,
+                int(minute) if minute is not None else 0,
+                tzinfo=_MOROCCO_TZ,
+            )
+            return dt.isoformat()
+        except ValueError:
+            return None
 
-    # 2. Match text dd month yyyy hh:mm (e.g. '16 mars 2027 à 14:00' or '31 déc. 2026 à 12:00')
-    match_french = re.search(r'(\d{1,2})\s+([a-zA-ZéûÉÛ\.]+)\s+(\d{4})\s*(?:à|a)?\s*(\d{1,2}):(\d{2})', cleaned, re.IGNORECASE)
+    # 2. Match text dd month yyyy (optional hh:mm)
+    match_french = re.search(r'(\d{1,2})\s+([a-zA-ZéûÉÛ\.]+)\s+(\d{4})(?:\s*(?:à|a)?\s*(\d{1,2}):(\d{2}))?', cleaned, re.IGNORECASE)
     if match_french:
         day, month_raw, year, hour, minute = match_french.groups()
         month_key = month_raw.lower().replace('.', '').strip()
         if month_key in FRENCH_MONTHS:
             mo = FRENCH_MONTHS[month_key]
-            return f"{int(year):04d}-{mo:02d}-{int(day):02d}T{int(hour):02d}:{int(minute):02d}:00+01:00"
+            try:
+                dt = datetime(
+                    int(year), mo, int(day),
+                    int(hour) if hour is not None else 0,
+                    int(minute) if minute is not None else 0,
+                    tzinfo=_MOROCCO_TZ,
+                )
+                return dt.isoformat()
+            except ValueError:
+                return None
     return None
 
 def parse_total_results(html: str) -> int:
