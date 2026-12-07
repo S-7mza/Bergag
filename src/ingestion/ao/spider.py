@@ -300,13 +300,18 @@ class AoIngestionSpider:
 
                 m_pub = re.search(
                     r"(?:Date\s+de\s+(?:mise\s+en\s+ligne|publication)|Publi[eé]\s+le)\s*[:\-]?\s*(\d{2}/\d{2}/\d{4}(?:\s+\d{2}:\d{2})?)",
-                    box_text,
+                    card_text,
                     re.IGNORECASE,
                 )
                 from zoneinfo import ZoneInfo
                 morocco_tz = ZoneInfo("Africa/Casablanca")
                 parsed_pub = _parse_ao_deadline(m_pub.group(1)) if m_pub else None
-                if parsed_pub and parsed_pub.tzinfo is None:
+                if isinstance(parsed_pub, str):
+                    try:
+                        parsed_pub = datetime.fromisoformat(parsed_pub.replace("Z", "+00:00"))
+                    except Exception:
+                        parsed_pub = None
+                if parsed_pub and getattr(parsed_pub, "tzinfo", None) is None:
                     parsed_pub = parsed_pub.replace(tzinfo=morocco_tz)
 
                 results.append({
