@@ -249,10 +249,14 @@ async def get_daily_ingestion_plan(
             if isinstance(raw, datetime):
                 dt = raw
             else:
-                s = str(raw).strip().replace(" ", "T")
-                if s.endswith("Z"):
-                    s = s[:-1] + "+00:00"
-                dt = datetime.fromisoformat(s)
+                s = str(raw).strip()
+                if "/" in s[:10]:
+                    dt = datetime.strptime(s[:19], "%d/%m/%Y %H:%M:%S" if len(s) >= 19 else "%d/%m/%Y")
+                else:
+                    s = s.replace(" ", "T")
+                    if s.endswith("Z"):
+                        s = s[:-1] + "+00:00"
+                    dt = datetime.fromisoformat(s)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
             return dt.astimezone(tz)
@@ -1640,6 +1644,7 @@ async def trigger_ao_sync(
     include_awards: bool = Query(True),
     include_active: bool = Query(True),
     full_backfill: bool = Query(False),
+    windowed: bool = Query(False),
     user: User = Depends(require_role(["admin"])),
 ):
     """Enqueues an Appels d'Offres (AO) + AO Awards ingestion cycle onto ARQ crawl worker."""
@@ -1663,6 +1668,7 @@ async def trigger_ao_sync(
             triggered_by=user.full_name,
             include_active=include_active,
             full_backfill=effective_full_backfill,
+            windowed=windowed,
         )
 
     global _AO_STATUS_CACHE
@@ -1676,6 +1682,7 @@ async def trigger_ao_sync(
         triggered_by=user.full_name,
         include_active=include_active,
         full_backfill=effective_full_backfill,
+        windowed=windowed,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
@@ -1864,6 +1871,40 @@ async def get_ao_coverage_audit(
         "is_cached": is_cached,
         "is_fully_covered": (portal_total is not None and missing_ao == 0),
     }
+
+
+@ao_router.get("/audit-windows")
+async def audit_ao_windows_endpoint(
+    max_days: int = Query(185, ge=7, le=365),
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """
+    Probes bounded deadline horizons on Atexo and bisects oversized incomplete
+    ranges to pinpoint exact `[start_date, end_date]` AO gaps instead of guessing pages.
+    """
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+    return await ao_ingestion_manager.audit_ao_windows(max_days=max_days)
+
+
+@router.get("/bdc/audit-windows")
+async def audit_bdc_windows_endpoint(
+    days_back: int = Query(30, ge=1, le=90),
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """
+    Probes bounded BDC publication-date windows on TGR and bisects incomplete
+    buckets so exact missing `[start_date, end_date]` ranges are known.
+    """
+    return await batch_manager.audit_bdc_windows(days_back=days_back)
+
+
+@router.post("/bdc/sync-windows")
+async def sync_bdc_windows_endpoint(
+    days_back: int = Query(30, ge=1, le=90),
+    user: User = Depends(require_role(["admin"])),
+):
+    """Reconciles only the exact incomplete BDC date windows instead of full 50+ page scans."""
+    return await batch_manager.sync_bdc_incomplete_windows(days_back=days_back, user_name=user.full_name)
 
 
 @ao_router.post("/scan-inbox")

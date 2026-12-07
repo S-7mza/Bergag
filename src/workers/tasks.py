@@ -423,6 +423,7 @@ async def task_run_ao_sync(
     include_active: bool = True,
     full_backfill: bool = False,
     pub_window_days: Optional[int] = None,
+    windowed: bool = False,
     resume_batch_id: Optional[str] = None,
     defer_attempt: int = 0,
 ) -> Dict[str, Any]:
@@ -447,6 +448,7 @@ async def task_run_ao_sync(
             "include_active": include_active,
             "full_backfill": full_backfill,
             "pub_window_days": pub_window_days,
+            "windowed": windowed,
             "resume_batch_id": resume_batch_id,
         },
     )
@@ -467,6 +469,7 @@ async def task_run_ao_sync(
             include_active=include_active,
             full_backfill=full_backfill,
             pub_window_days=pub_window_days,
+            windowed=windowed,
             resume_batch_id=resume_batch_id,
         )
         await _post_ingestion_sync_and_cache(None)

@@ -1,6 +1,6 @@
 /**
  * Page controller for /admin/ingestion:
- * 5 dedicated tabs: Dashboard | BDC | AO | Attributions | Nouveautés
+ * Operational tabs: Dashboard | BDC | AO | Attributions | Plan & Calendrier
  * Connected to ARQ worker-crawl queues, Redis distributed live state, and PostgreSQL Zero-Loss retry queue.
  */
 function adminIngestionPage() {
@@ -17,6 +17,12 @@ function adminIngestionPage() {
             retry_queue: { pending_count: 0, dead_letter_count: 0, resolved_count: 0, due_now_count: 0, items: [] },
         },
         showLiveEvents: false,
+        showDailyTable: false,
+        showBdcManualTools: false,
+        showRetryQueue: false,
+        showAoAdvancedTools: false,
+        showPlanTimeline: false,
+        expandedBatchKey: null,
         resumingBatchId: null,
         pausingBatchId: null,
         activeAudit: null,
@@ -40,18 +46,9 @@ function adminIngestionPage() {
         histStartDate: '',
         histEndDate: '',
         histPages: 20,
-        showHistoricalBox: false,
         batchFilter: 'all',
         batchSourceFilter: 'all',
-        recentProfileDays: 2,
-        recentProfileSource: 'all',
-        recentProfileId: 'special_ai_hybrid',
-        recentProfileData: null,
-        loadingRecentProfile: false,
-        recentProfileProgress: 0,
-        recentProfileProgressMsg: '',
         forcePollUntil: 0,
-        availableProfiles: [],
 
         // Daily BDC & AO ingestion volume (Dashboard)
         dailyVolume: null,
@@ -79,7 +76,6 @@ function adminIngestionPage() {
                     this.fetchAoStatus(),
                     this.auditAoCoverage(false),
                     this.fetchAwardsData(),
-                    this.fetchProfiles(),
                 ]);
 
                 // Live polling when a crawl batch is active or recently triggered
@@ -97,6 +93,44 @@ function adminIngestionPage() {
                     }
                 }, 2000);
             }
+        },
+
+        setDomain(domain) {
+            this.ingestionDomain = domain;
+            if (domain === 'bdc' || domain === 'ao' || domain === 'awards') {
+                this.batchSourceFilter = domain;
+            } else {
+                this.batchSourceFilter = 'all';
+            }
+            this.expandedBatchKey = null;
+
+            if (domain === 'dashboard') {
+                this.fetchDailyVolume(this.dailyDays);
+                this.fetchIngestionDashboard();
+            } else if (domain === 'bdc') {
+                this.fetchIngestionDashboard();
+            } else if (domain === 'ao') {
+                this.fetchAoStatus();
+                this.auditAoCoverage(false);
+            } else if (domain === 'awards') {
+                this.fetchAwardsData();
+            } else if (domain === 'plan') {
+                this.fetchDailyPlan();
+            }
+        },
+
+        toggleBatchExpand(key) {
+            this.expandedBatchKey = (this.expandedBatchKey === key) ? null : key;
+        },
+
+        formatBatchDate(ts) {
+            if (!ts) return '—';
+            const s = String(ts).trim();
+            const dmy = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}:\d{2}))?/);
+            if (dmy) {
+                return `${dmy[3]}-${dmy[2]}-${dmy[1]} ${dmy[4] || ''}`.trim();
+            }
+            return s.slice(0, 16).replace('T', ' ');
         },
 
         async fetchDailyVolume(daysOverride = undefined) {
@@ -119,13 +153,6 @@ function adminIngestionPage() {
         get dailySeriesNewestFirst() {
             const series = this.dailyVolume?.daily_series || [];
             return [...series].reverse();
-        },
-
-        async fetchProfiles() {
-            try {
-                const res = await window.BergagAPI.get('/api/profiles');
-                if (res.ok) this.availableProfiles = await res.json();
-            } catch (e) {}
         },
 
         get filteredBatches() {
@@ -203,8 +230,13 @@ function adminIngestionPage() {
             const toEpochMs = (ts) => {
                 if (!ts) return 0;
                 let s = String(ts).trim();
-                if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)) s = s.replace(' ', 'T');
-                if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(s)) s += 'Z';
+                const dmy = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}:\d{2}(?::\d{2})?))?/);
+                if (dmy) {
+                    s = `${dmy[3]}-${dmy[2]}-${dmy[1]}T${dmy[4] || '00:00:00'}Z`;
+                } else {
+                    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)) s = s.replace(' ', 'T');
+                    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(s)) s += 'Z';
+                }
                 const ms = Date.parse(s);
                 return Number.isFinite(ms) ? ms : 0;
             };
@@ -302,6 +334,10 @@ function adminIngestionPage() {
                     if (this.dailyPlan?.selected_date) {
                         this.planDate = this.dailyPlan.selected_date;
                     }
+                    if ((this.dailyPlan?.summary?.issues_count || 0) > 0) {
+                        this.showPlanTimeline = true;
+                        this.planFilter = 'issues';
+                    }
                 }
             } catch (e) {
                 console.error('Error fetching daily plan:', e);
@@ -317,6 +353,10 @@ function adminIngestionPage() {
                     this.ingestionData = await res.json();
                     if (this.ingestionData.active_audit) {
                         this.activeAudit = this.ingestionData.active_audit;
+                    }
+                    const rq = this.ingestionData?.retry_queue;
+                    if ((rq?.pending_count || 0) > 0 || (rq?.dead_letter_count || 0) > 0) {
+                        this.showRetryQueue = true;
                     }
                 }
             } catch (e) {
@@ -553,7 +593,7 @@ function adminIngestionPage() {
         async auditActiveMarket() {
             this.auditingActive = true;
             try {
-                const res = await window.BergagAPI.get('/api/admin/ingestion/audit-active?force=true');
+                const res = await window.BergagAPI.get('/api/admin/ingestion/audit-active?force=true&deep=true');
                 if (res.ok) {
                     this.activeAudit = await res.json();
                     Alpine.store('app').showToast(
@@ -793,50 +833,6 @@ function adminIngestionPage() {
                 Alpine.store('app').showToast('Erreur réseau scan DCE.', 'error');
             } finally {
                 this.scanningDceInbox = false;
-            }
-        },
-
-        async fetchRecentIngestedProfile() {
-            this.loadingRecentProfile = true;
-            this.recentProfileProgress = 5;
-            this.recentProfileProgressMsg = 'Initialisation de l’analyse BDC & AO...';
-            try {
-                const prof = encodeURIComponent(this.recentProfileId || 'special_ai_hybrid');
-                const startRes = await window.BergagAPI.post(
-                    `/api/admin/ingestion/recent-profile/start?days=${this.recentProfileDays}&profile_name=${prof}&source_type=${this.recentProfileSource}`
-                );
-                if (startRes.ok) {
-                    const startData = await startRes.json();
-                    const jobId = startData.job_id;
-                    for (let i = 0; i < 120; i++) {
-                        await new Promise((r) => setTimeout(r, 450));
-                        const jr = await window.BergagAPI.get(`/api/jobs/${jobId}`);
-                        if (!jr.ok) break;
-                        const job = await jr.json();
-                        this.recentProfileProgress = Math.max(this.recentProfileProgress, Number(job.progress || 0));
-                        this.recentProfileProgressMsg = job.message || 'Analyse en cours...';
-                        if (job.status === 'complete' && job.result) {
-                            this.recentProfileData = job.result;
-                            this.recentProfileProgress = 100;
-                            return;
-                        }
-                        if (job.status === 'failed') {
-                            Alpine.store('app').showToast(job.error || 'Erreur analyse Nouveautés.', 'error');
-                            return;
-                        }
-                    }
-                }
-                const res = await window.BergagAPI.get(
-                    `/api/admin/ingestion/recent-profile?days=${this.recentProfileDays}&profile_name=${prof}&source_type=${this.recentProfileSource}`
-                );
-                if (res.ok) {
-                    this.recentProfileData = await res.json();
-                    this.recentProfileProgress = 100;
-                }
-            } catch (e) {
-                console.error('Error fetching recent ingested profile:', e);
-            } finally {
-                this.loadingRecentProfile = false;
             }
         },
     };

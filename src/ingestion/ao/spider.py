@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
@@ -915,6 +915,91 @@ class AoIngestionSpider:
         )
         self.last_active_stats = dict(self.last_prado_stats)
         return all_cards
+
+    @staticmethod
+    def build_window_post_fields(
+        start_date: date,
+        end_date: date,
+        mode: str = "deadline",
+    ) -> Dict[str, str]:
+        """
+        Builds Atexo EntrepriseAdvancedSearch PRADO POST parameters for either
+        deadline bounds (`mode='deadline'`) or publication bounds (`mode='pub'`).
+        """
+        fields: Dict[str, str] = {
+            "PRADO_POSTBACK_TARGET": "ctl0$CONTENU_PAGE$AdvancedSearch$lancerRecherche",
+            "PRADO_POSTBACK_PARAMETER": "",
+        }
+        s_str = start_date.strftime("%d/%m/%Y")
+        e_str = end_date.strftime("%d/%m/%Y")
+        if mode == "pub":
+            now_ma = datetime.now(ZoneInfo("Africa/Casablanca")).date()
+            fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneStart"] = now_ma.strftime("%d/%m/%Y")
+            fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneEnd"] = (now_ma + timedelta(days=185)).strftime("%d/%m/%Y")
+            fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneCalculeStart"] = s_str
+            fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneCalculeEnd"] = e_str
+        else:
+            fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneStart"] = s_str
+            fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneEnd"] = e_str
+        return fields
+
+    async def probe_ao_window_count(
+        self,
+        start_date: date,
+        end_date: date,
+        mode: str = "deadline",
+    ) -> int:
+        """
+        Lightweight 1-probe count of active AOs on Atexo within `[start_date, end_date]`
+        without switching pageSize or paginating.
+        """
+        search_path = "/index.php?page=entreprise.EntrepriseAdvancedSearch&searchAnnCons"
+        html = await self.client.get(search_path)
+        hc = await self.client._get_client()
+        full_url = f"{self.client.base_url}{search_path}"
+        post_headers = {"Referer": full_url, "Origin": self.client.base_url}
+        form_init = self._extract_prado_form(html)
+        if not form_init:
+            return 0
+        form_init.update(self.build_window_post_fields(start_date, end_date, mode=mode))
+        await asyncio.sleep(min(0.4, float(getattr(self.client, "rate_limit_seconds", 0.5) or 0.3)))
+        resp = await hc.post(full_url, data=form_init, headers=post_headers, timeout=45.0)
+        if resp.status_code != 200:
+            raise RuntimeError(f"Atexo probe HTTP {resp.status_code} for {start_date}..{end_date}")
+        cnt_el = BeautifulSoup(resp.text, "html.parser").select_one("#ctl0_CONTENU_PAGE_resultSearch_nombreElement")
+        if cnt_el and cnt_el.get_text(strip=True).isdigit():
+            return int(cnt_el.get_text(strip=True))
+        return len(self.parse_ao_listing(resp.text))
+
+    async def fetch_ao_window_cards(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        mode: str = "deadline",
+        max_pages: int = 10,
+        progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        known_ids: Optional[set[int]] = None,
+        abort_check: Optional[Callable[[], bool]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Discovers active AO cards strictly within a bounded `[start_date, end_date]` window."""
+        search_path = "/index.php?page=entreprise.EntrepriseAdvancedSearch&searchAnnCons"
+        post_fields = self.build_window_post_fields(start_date, end_date, mode=mode)
+        cards = await self._fetch_prado_pages(
+            search_path,
+            max_pages=max_pages,
+            page_size=50,
+            progress_cb=(
+                (lambda info: progress_cb({"stage": "listing_ao", **info}))
+                if progress_cb
+                else None
+            ),
+            abort_check=abort_check,
+            known_ids=known_ids,
+            early_stop_pages=0,
+            initial_post_fields=post_fields,
+        )
+        return cards
 
     async def _enrich_cards_concurrently(
         self,

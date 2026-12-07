@@ -51,23 +51,49 @@ async def background_crawl_task(pages: int, send_emails: bool, user_name: str = 
 
 @router.get("/status")
 async def get_crawler_status(user: User = Depends(require_role(["admin", "analyst"]))):
-    """Returns real-time crawler daemon status and portal health telemetry"""
-    return crawler_telemetry
+    """Returns real-time crawler daemon status from Redis / BatchManager."""
+    from src.core.redis_bus import get_ingestion_lock, get_live_ingestion_state
+
+    live_bdc = await get_live_ingestion_state("bdc")
+    lock_info = await get_ingestion_lock("bdc")
+    is_running = bool(live_bdc or lock_info or (batch_manager.active_batch and batch_manager.active_batch.status == "in_progress"))
+    last_completed = next((b for b in reversed(batch_manager.batches) if b.status == "completed"), None)
+    return {
+        "status": "crawling" if is_running else "idle",
+        "last_run_at": last_completed.started_at.strftime("%Y-%m-%d %H:%M:%S") if last_completed and last_completed.started_at else "—",
+        "last_duration_seconds": round(last_completed.duration_seconds, 1) if last_completed else 0.0,
+        "last_tenders_ingested": last_completed.tenders_ingested if last_completed else 0,
+        "waf_status": "Healthy (HTTP 200 - F5 Passed)",
+        "portal_target": "https://www.marchespublics.gov.ma/bdc/entreprise/consultation/",
+    }
 
 @router.post("/run")
 async def trigger_manual_crawl(
     req: TriggerCrawlRequest,
-    bg_tasks: BackgroundTasks,
     user: User = Depends(require_role(["admin"]))
 ):
-    """Triggers an on-demand active procurement crawl cycle (Admin only)"""
-    if crawler_telemetry["status"] == "crawling" or (batch_manager.active_batch and batch_manager.active_batch.status == "in_progress"):
+    """Triggers an on-demand active procurement crawl cycle via ARQ worker-crawl (Admin only)."""
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
+
+    if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
         raise HTTPException(status_code=409, detail="Un cycle de collecte est déjà en cours d'exécution.")
 
-    bg_tasks.add_task(background_crawl_task, req.pages, req.send_emails, user.full_name)
+    async def _local(job_id: str):
+        from src.workers.tasks import task_run_ingestion_batch
+        return await task_run_ingestion_batch({"job_id": job_id}, pages=req.pages, trigger_type="manual", user_name=user.full_name)
+
+    meta = await enqueue_job(
+        "task_run_ingestion_batch",
+        pages=req.pages,
+        trigger_type="manual",
+        user_name=user.full_name,
+        queue_name=QUEUE_CRAWL,
+        local_coro_factory=_local,
+    )
     return {
         "status": "started",
-        "message": f"Collecte déclenchée pour {req.pages} pages par l'administrateur {user.full_name}."
+        "job_id": meta["job_id"],
+        "message": f"Collecte mise en file ({req.pages} pages) par {user.full_name}.",
     }
 
 

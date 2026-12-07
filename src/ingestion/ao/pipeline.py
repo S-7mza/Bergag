@@ -222,6 +222,55 @@ class AoIngestionPipeline:
             pass
         return None
 
+    async def audit_ao_windows(
+        self,
+        max_days: int = 185,
+        leaf_threshold: int = 200,
+    ) -> Dict[str, Any]:
+        """
+        Probes bounded deadline horizons on Atexo vs PostgreSQL active AOs and auto-bisects
+        any incomplete bucket > `leaf_threshold` so exact missing `[start_date, end_date]`
+        windows are identified before crawling.
+        """
+        from zoneinfo import ZoneInfo
+        from sqlalchemy import func, select
+        from src.ingestion.window_reconciler import build_deadline_horizons, probe_and_bisect_windows
+        from src.models.tender import Tender
+
+        tz = ZoneInfo("Africa/Casablanca")
+        today_ma = datetime.now(tz).date()
+        horizons = build_deadline_horizons(today_ma, max_days=max_days)
+
+        async def _count_db_window(w_start, w_end) -> int:
+            s_dt = datetime.combine(w_start, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
+            e_dt = datetime.combine(w_end, datetime.max.time(), tzinfo=tz).astimezone(timezone.utc)
+            async with async_session_factory() as sess:
+                res = await sess.execute(
+                    select(func.count(Tender.portal_id)).where(
+                        Tender.source_type == "ao",
+                        Tender.status == "active",
+                        Tender.deadline_at >= s_dt,
+                        Tender.deadline_at <= e_dt,
+                    )
+                )
+                return int(res.scalar() or 0)
+
+        client = PortalHttpClient()
+        spider = AoIngestionSpider(client)
+        try:
+            report = await probe_and_bisect_windows(
+                horizons,
+                lambda s, e: spider.probe_ao_window_count(s, e, mode="deadline"),
+                _count_db_window,
+                leaf_threshold=leaf_threshold,
+            )
+            return {"success": True, "domain": "ao", "mode": "deadline_windows", **report}
+        finally:
+            try:
+                await client.close()
+            except Exception:
+                pass
+
     async def run(
         self,
         max_pages: int = 5,
@@ -231,6 +280,7 @@ class AoIngestionPipeline:
         include_active: bool = True,
         full_backfill: bool = False,
         pub_window_days: Optional[int] = None,
+        windowed: bool = False,
         resume_batch_id: Optional[str] = None,
         auto_resume: Optional[bool] = None,
     ) -> Dict[str, Any]:
@@ -445,8 +495,9 @@ class AoIngestionPipeline:
             except Exception as e:
                 logger.debug(f"Could not preload existing AO ids: {e}")
 
-            early_stop_pages = 0 if (full_backfill or pub_window_days is not None) else 2
+            early_stop_pages = 0 if (full_backfill or pub_window_days is not None or windowed) else 2
             spider = AoIngestionSpider(client)
+            window_audit_report: Optional[Dict[str, Any]] = None
 
             if include_active:
                 # Phase 1: Discovery (skip if resuming with saved discovered_cards)
@@ -457,6 +508,85 @@ class AoIngestionPipeline:
                         f"[AoIngestionPipeline] Resumed {batch_id}: skipped discovery, loaded "
                         f"{len(ao_cards)} discovered AO cards ({len(processed_ids_set)} already processed)."
                     )
+                elif windowed and pub_window_days is None:
+                    if self.current_run:
+                        self.current_run.update({
+                            "phase": "window_probe",
+                            "phase_label": "Sondage & bisection des fenêtres de dates Atexo...",
+                            "progress_pct": 4.0,
+                        })
+                    window_audit_report = await self.audit_ao_windows()
+                    inc_wins = list(window_audit_report.get("incomplete_windows") or [])
+                    seen_pids: set[int] = set()
+                    ao_cards = []
+                    total_w = max(1, len(inc_wins))
+                    pages_sum = 0
+                    failed_w_pages: List[str] = []
+                    for w_idx, w in enumerate(inc_wins, start=1):
+                        if self.abort_requested or self.pause_requested:
+                            break
+                        from datetime import date as dt_date
+                        ws = dt_date.fromisoformat(w["start_date"])
+                        we = dt_date.fromisoformat(w["end_date"])
+                        w_pages = max(1, min(12, int(w.get("pages_needed") or 4)))
+                        if self.current_run:
+                            self.current_run.update({
+                                "phase": "listing_ao",
+                                "phase_label": f"Fenêtre {w_idx}/{total_w} : {w['start_date']} → {w['end_date']} (-{w.get('deficit', 0)} AO)",
+                                "progress_pct": round(5.0 + (w_idx / total_w) * 20.0, 1),
+                            })
+                        w_cards = await spider.fetch_ao_window_cards(
+                            ws,
+                            we,
+                            mode="deadline",
+                            max_pages=w_pages,
+                            progress_cb=_on_spider_progress,
+                            known_ids=existing_ids,
+                            abort_check=lambda: self.abort_requested or self.pause_requested,
+                        )
+                        w_stats = dict(getattr(spider, "last_prado_stats", None) or {})
+                        pages_sum += int(w_stats.get("pages_fetched") or 0)
+                        if w_stats.get("failed_pages"):
+                            failed_w_pages.append(f"{w['start_date']}..{w['end_date']}")
+                        for c in w_cards:
+                            pid = int(c.get("portal_id") or 0)
+                            if pid and pid not in seen_pids:
+                                seen_pids.add(pid)
+                                ao_cards.append(c)
+                    active_crawl_stats = {
+                        "pages_requested": int(window_audit_report.get("pages_to_crawl") or 0),
+                        "pages_fetched": pages_sum,
+                        "cards_found": len(ao_cards),
+                        "portal_total": int(window_audit_report.get("total_portal_in_incomplete") or len(ao_cards)),
+                        "failed_pages": failed_w_pages,
+                        "stop_reason": "windowed_completed",
+                    }
+                    checkpoint_state.update({
+                        "phase": "enrich_details",
+                        "active_crawl_stats": active_crawl_stats,
+                        "window_audit": window_audit_report,
+                        "discovered_cards": [_serialize_ao_card(c) for c in ao_cards],
+                        "discovered_ids": [int(c["portal_id"]) for c in ao_cards if c.get("portal_id")],
+                        "processed_ids": sorted(processed_ids_set),
+                        "failed_ids": failed_ao_pids,
+                        "total_items": len(ao_cards),
+                        "ingested": ingested,
+                        "errors": errors,
+                    })
+                    try:
+                        async with async_session_factory() as cp_sess:
+                            await IngestionCoordinator.save_batch_checkpoint(
+                                cp_sess,
+                                batch_id,
+                                checkpoint_state,
+                                progress_pct=25,
+                                current_phase="enrich_details",
+                                current_step=f"Phase 1 fenêtrée : {len(ao_cards)} AO découverts ({len(inc_wins)} plage(s))",
+                                pages_completed=pages_sum,
+                            )
+                            await cp_sess.commit()
+                    except Exception:
+                        pass
                 else:
                     ao_cards = await spider.discover_active_ao_cards(
                         max_pages=max_pages,
@@ -820,7 +950,7 @@ class AoIngestionPipeline:
                 except Exception:
                     pass
 
-            is_full_ao_scan = bool(include_active and full_backfill and pub_window_days is None)
+            is_full_ao_scan = bool(include_active and full_backfill and pub_window_days is None and not windowed)
             eff_pages_fetched = pages_fetched if pages_fetched > 0 else (1 if ao_cards and active_crawl_stats.get("stop_reason") in (None, "completed") else 0)
             eff_pages_req = int(active_crawl_stats.get("pages_requested") or eff_pages_fetched or max_pages) if include_active else max_pages
             gate = IngestionCoordinator.evaluate_completeness_gate(
@@ -897,6 +1027,8 @@ class AoIngestionPipeline:
                 "resume_eligible": bool(run_status in ("paused", "incomplete") and checkpoint_state.get("discovered_cards")),
                 "auto_resume": effective_auto_resume,
                 "include_awards": include_awards,
+                "windowed": windowed,
+                "window_audit": window_audit_report,
                 "triggered_by": triggered_by,
                 "status": run_status,
                 "ingested": ingested,

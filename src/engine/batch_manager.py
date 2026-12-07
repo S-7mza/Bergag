@@ -113,14 +113,15 @@ class IngestionBatchRecord:
             "batch_id": self.batch_id,
             "trigger_type": self.trigger_type,
             "trigger_label": (
-                "Automatique (Daemon)" if self.trigger_type == "scheduled" 
-                else ("Rattrapage Diagnostique" if self.trigger_type == "diagnostic_remediation" 
-                      else ("Données Antérieures (Historique)" if self.trigger_type == "historical"
-                            else "Manuel (Admin)"))
+                "Automatique (Daemon)" if self.trigger_type == "scheduled"
+                else ("Sync 100% Actif" if self.trigger_type == "active_sync_100_pct"
+                      else ("Rattrapage Diagnostique" if self.trigger_type == "diagnostic_remediation"
+                            else ("Données Antérieures (Historique)" if self.trigger_type == "historical"
+                                  else "Manuel (Admin)")))
             ),
             "status": self.status,
-            "started_at": self.started_at.strftime("%d/%m/%Y %H:%M:%S") if self.started_at else None,
-            "completed_at": self.completed_at.strftime("%d/%m/%Y %H:%M:%S") if self.completed_at else None,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "completed_at": self.completed_at.isoformat() if self.completed_at else None,
             "duration_seconds": round(self.duration_seconds, 1),
             "pages_requested": self.pages_requested,
             "pages_completed": self.pages_completed,
@@ -3483,6 +3484,140 @@ class IngestionBatchManager:
         except Exception as e:
             logger.debug(f"[BatchManager] DB abort sync skipped: {e}")
         return res
+
+    async def audit_bdc_windows(
+        self,
+        days_back: int = 30,
+        leaf_threshold: int = 200,
+    ) -> Dict[str, Any]:
+        """
+        Probes bounded publication-date windows on the TGR BDC portal vs PostgreSQL
+        and bisects any incomplete window > `leaf_threshold` so exact `[start_date, end_date]`
+        gaps are identified without scanning 50+ blind pages.
+        """
+        from zoneinfo import ZoneInfo
+        from sqlalchemy import func
+        from src.ingestion.window_reconciler import build_pub_day_horizons, probe_and_bisect_windows
+
+        tz = ZoneInfo("Africa/Casablanca")
+        today_ma = datetime.now(tz).date()
+        buckets = build_pub_day_horizons(today_ma, days_back=days_back)
+
+        client = PortalHttpClient()
+        spider = ListingSpider(client)
+
+        async def _probe_portal(w_start, w_end) -> int:
+            _, _, tot = await spider.fetch_by_date(
+                w_start.strftime("%d/%m/%Y"),
+                w_end.strftime("%d/%m/%Y"),
+                page=1,
+                page_size=1,
+            )
+            return int(tot or 0)
+
+        async def _count_db(w_start, w_end) -> int:
+            s_dt = datetime.combine(w_start, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
+            e_dt = datetime.combine(w_end, datetime.max.time(), tzinfo=tz).astimezone(timezone.utc)
+            async with async_session_factory() as sess:
+                res = await sess.execute(
+                    select(func.count(Tender.portal_id)).where(
+                        Tender.source_type == "bdc",
+                        Tender.published_at >= s_dt,
+                        Tender.published_at <= e_dt,
+                    )
+                )
+                return int(res.scalar() or 0)
+
+        try:
+            report = await probe_and_bisect_windows(
+                buckets,
+                _probe_portal,
+                _count_db,
+                leaf_threshold=leaf_threshold,
+            )
+            return {"success": True, "domain": "bdc", "days_back": days_back, **report}
+        finally:
+            try:
+                await client.close()
+            except Exception:
+                pass
+
+    async def sync_bdc_incomplete_windows(
+        self,
+        days_back: int = 30,
+        user_name: str = "Admin",
+    ) -> Dict[str, Any]:
+        """
+        Identifies exact incomplete BDC publication windows, discovers only missing portal IDs
+        within those windows, and triggers targeted remediation for those exact IDs.
+        """
+        from datetime import date as dt_date
+        audit = await self.audit_bdc_windows(days_back=days_back)
+        inc_wins = list(audit.get("incomplete_windows") or [])
+        if not inc_wins:
+            return {
+                "success": True,
+                "status": "up_to_date",
+                "audit": audit,
+                "missing_ids_count": 0,
+                "message": "Aucune fenêtre BDC incomplète détectée.",
+            }
+
+        client = PortalHttpClient()
+        spider = ListingSpider(client)
+        discovered_pids: List[int] = []
+        seen: set[int] = set()
+        try:
+            for w in inc_wins:
+                ws = dt_date.fromisoformat(w["start_date"]).strftime("%d/%m/%Y")
+                we = dt_date.fromisoformat(w["end_date"]).strftime("%d/%m/%Y")
+                pages_n = max(1, min(15, int(w.get("pages_needed") or 4)))
+                for p in range(1, pages_n + 1):
+                    _, cards, _ = await spider.fetch_by_date(ws, we, page=p, page_size=50)
+                    if not cards:
+                        break
+                    for c in cards:
+                        pid = int(c.get("portal_id") or 0)
+                        if pid and pid not in seen:
+                            seen.add(pid)
+                            discovered_pids.append(pid)
+        finally:
+            try:
+                await client.close()
+            except Exception:
+                pass
+
+        missing_pids: List[int] = []
+        if discovered_pids:
+            async with async_session_factory() as sess:
+                res = await sess.execute(
+                    select(Tender.portal_id).where(Tender.portal_id.in_(discovered_pids))
+                )
+                existing = {int(x) for x in res.scalars().all()}
+            missing_pids = [pid for pid in discovered_pids if pid not in existing]
+
+        if not missing_pids:
+            return {
+                "success": True,
+                "status": "up_to_date",
+                "audit": audit,
+                "missing_ids_count": 0,
+                "message": "Tous les IDs découverts dans les fenêtres sont déjà en base.",
+            }
+
+        rec = await self.execute_active_sync_batch(
+            user_name=f"{user_name} (Fenêtres exactes)",
+            target_portal_ids=missing_pids,
+        )
+        return {
+            "success": True,
+            "status": rec.status,
+            "batch_id": rec.batch_id,
+            "audit": audit,
+            "missing_ids_count": len(missing_pids),
+            "tenders_ingested": rec.tenders_ingested,
+            "message": f"Rattrapage ciblé ({audit.get('earliest_start')} → {audit.get('latest_end')}) : +{rec.tenders_ingested}/{len(missing_pids)} avis.",
+        }
 
 # Global Singleton Instance
 batch_manager = IngestionBatchManager()
