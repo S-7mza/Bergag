@@ -780,7 +780,7 @@
                                   x-text="b.display_status"></span>
                         </div>
                         <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono text-slate-400">
-                            <span x-text="b.source_kind === 'ao' ? ('+' + b.display_ingested + ' AO/attr. · ' + b.display_errors + ' err.') : (b.source_kind === 'awards' ? ('+' + b.display_ingested + ' attr. · ' + b.display_fetched + 'p') : (b.display_fetched + ' trouvés / +' + b.display_ingested + ' nouveaux'))"></span>
+                            <span x-text="b.source_kind === 'ao' ? ((b.display_summary || ('+' + b.display_ingested + ' AO')) + ' · ' + b.display_errors + ' err.') : (b.source_kind === 'awards' ? ('+' + b.display_ingested + ' Awards · ' + b.display_fetched + 'p') : (b.display_fetched + ' trouvés / +' + b.display_ingested + ' nouveaux'))"></span>
                             <span x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></span>
                         </div>
                         <div x-show="b.issue_summary"
@@ -825,7 +825,7 @@
                                          class="opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity duration-150 absolute left-4 top-full mt-1 z-30 w-72 max-w-xs bg-slate-950 border border-rose-500/40 text-rose-200 text-[11px] leading-snug rounded-xl px-3 py-2 shadow-2xl whitespace-normal break-words"
                                          x-text="b.issue_summary"></div>
                                 </td>
-                                <td class="py-3 px-4 font-mono tabular-nums text-slate-300" x-text="b.source_kind === 'ao' ? ('+' + b.display_ingested + ' AO/attr.') : (b.source_kind === 'awards' ? ('+' + b.display_ingested + ' attr. (' + b.display_fetched + 'p)') : (b.display_fetched + ' / +' + b.display_ingested))"></td>
+                                <td class="py-3 px-4 font-mono tabular-nums text-slate-300" x-text="b.source_kind === 'ao' ? (b.display_summary || ('+' + b.display_ingested + ' AO')) : (b.source_kind === 'awards' ? ('+' + b.display_ingested + ' Awards (' + b.display_fetched + 'p)') : (b.display_fetched + ' / +' + b.display_ingested))"></td>
                                 <td class="py-3 px-4 font-mono tabular-nums" :class="b.display_errors > 0 ? 'text-rose-300 font-bold' : 'text-slate-500'" x-text="b.display_errors"></td>
                                 <td class="py-3 px-4 font-mono text-slate-400" x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></td>
                             </tr>

@@ -1251,7 +1251,7 @@
                                     class="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 text-[11px] font-semibold">
                                 ↻
                             </button>
-                            <button type="button" @click="triggerAoSync(aoAudit?.pages_needed || 130)" :disabled="aoSyncing || aoStatus?.is_running"
+                            <button type="button" @click="triggerAoSync(aoAudit?.pages_needed || 130, true)" :disabled="aoSyncing || aoStatus?.is_running"
                                     class="px-3 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-[11px] flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50">
                                 <span x-show="!(aoSyncing || aoStatus?.is_running)">🏛️</span>
                                 <span x-show="aoSyncing || aoStatus?.is_running" class="animate-spin">⚙️</span>
@@ -5227,7 +5227,7 @@
 
 
 
-    <script src="/static/js/pages/feed.js?v=20261206a"></script>
+    <script src="/static/js/pages/feed.js?v=20261207a"></script>
 
 </body>
 

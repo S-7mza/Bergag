@@ -146,6 +146,10 @@ function adminIngestionPage() {
                 const pageLabel = (h.pages_fetched != null && h.max_pages && Number(h.pages_fetched) < Number(h.max_pages))
                     ? `${h.pages_fetched}/${h.max_pages}p`
                     : `${h.max_pages || '?'}p`;
+                const aoVal = isJal ? (Number(h.updated_winners || 0) + Number(h.updated_amounts || 0)) : aoCount;
+                const aoSummary = isJal
+                    ? `+${aoVal} JAL`
+                    : `+${aoCount} AO${awCount > 0 ? ` · +${awCount} Awards` : ''}`;
                 return {
                     ...h,
                     source_kind: 'ao',
@@ -156,7 +160,8 @@ function adminIngestionPage() {
                     status: statusVal,
                     trigger_type: 'ao',
                     display_fetched: isJal ? (h.scanned || 0) : (aoCount + awCount),
-                    display_ingested: isJal ? (Number(h.updated_winners || 0) + Number(h.updated_amounts || 0)) : (aoCount + awCount),
+                    display_ingested: aoVal + (isJal ? 0 : awCount),
+                    display_summary: aoSummary,
                     display_errors: errCount,
                 };
             });
@@ -525,7 +530,7 @@ function adminIngestionPage() {
         },
 
         async triggerAoAwardsCatchup(pages = 300) {
-            return this.triggerAoSync(pages, false);
+            return this.triggerAoSync(pages, false, true);
         },
 
         async triggerAoBackfill() {
