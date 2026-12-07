@@ -61,7 +61,8 @@ class AwardsBatchManager:
         date_end: Optional[str] = None,
         keyword: Optional[str] = None,
         category: Optional[str] = None,
-        user_name: str = "Opérateur"
+        user_name: str = "Opérateur",
+        full_backfill: bool = False,
     ) -> Dict[str, Any]:
         if self.is_sync_running():
             raise RuntimeError("Une synchronisation des attributions est déjà en cours d'exécution.")
@@ -119,7 +120,8 @@ class AwardsBatchManager:
                 progress_callback=on_progress,
                 is_aborted_callback=is_aborted,
                 batch_id=batch_id,
-                triggered_by=user_name
+                triggered_by=user_name,
+                full_backfill=full_backfill,
             )
             record.status = summary.get("status", "completed")
             record.completed_at = datetime.now(timezone.utc)

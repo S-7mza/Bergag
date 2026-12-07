@@ -657,11 +657,14 @@ class AoIngestionSpider:
         page_size: int = 50,
         progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
         abort_check: Optional[Callable[[], bool]] = None,
+        known_ids: Optional[set[int]] = None,
+        early_stop_pages: int = 0,
     ) -> List[Dict[str, Any]]:
         all_cards: List[Dict[str, Any]] = []
         seen_ids = set()
         pages_fetched = 0
         page_size_active = 10
+        consecutive_known_pages = 0
         stop_reason = "completed"
         stop_detail = ""
         self.last_prado_stats = {
@@ -736,6 +739,17 @@ class AoIngestionSpider:
                 stop_detail = f"0 nouveau dossier sur la page {page} (retour boucle PRADO)"
                 logger.warning(f"AoIngestionSpider stopping at page {page}/{max_pages}: duplicate page returned by PRADO")
                 break
+            if known_ids is not None:
+                new_vs_db = sum(1 for c in cards if int(c.get("portal_id", 0)) not in known_ids)
+                if new_vs_db == 0:
+                    consecutive_known_pages += 1
+                else:
+                    consecutive_known_pages = 0
+                if early_stop_pages > 0 and consecutive_known_pages >= early_stop_pages:
+                    stop_reason = "caught_up"
+                    stop_detail = f"{early_stop_pages} pages consécutives déjà en base (arrêt anticipé à p.{page})"
+                    logger.info(f"AoIngestionSpider early-stop at page {page}/{max_pages}: {stop_detail}")
+                    break
             if page >= max_pages:
                 stop_reason = "reached_max_pages"
                 break
@@ -784,6 +798,7 @@ class AoIngestionSpider:
         progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
         skip_detail_ids: Optional[set[int]] = None,
         abort_check: Optional[Callable[[], bool]] = None,
+        early_stop_pages: int = 0,
     ) -> List[Dict[str, Any]]:
         """Fetches active AO cards (50/page via PRADO) and enriches new/missing cards with detail page metadata."""
         all_cards = await self._fetch_prado_pages(
@@ -796,6 +811,8 @@ class AoIngestionSpider:
                 else None
             ),
             abort_check=abort_check,
+            known_ids=skip_detail_ids,
+            early_stop_pages=early_stop_pages,
         )
         self.last_active_stats = dict(self.last_prado_stats)
         if not all_cards:
@@ -853,6 +870,7 @@ class AoIngestionSpider:
         skip_award_ids: Optional[set[int]] = None,
         abort_check: Optional[Callable[[], bool]] = None,
         enrich_details: bool = True,
+        early_stop_pages: int = 0,
     ) -> List[Dict[str, Any]]:
         """Fetches AO definitive awards (AvisAttribution, 50/page via PRADO) filtered to `year`."""
         awards_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&AvisAttribution"
@@ -866,6 +884,8 @@ class AoIngestionSpider:
                 else None
             ),
             abort_check=abort_check,
+            known_ids=skip_award_ids,
+            early_stop_pages=early_stop_pages,
         )
         self.last_awards_stats = dict(self.last_prado_stats)
         year_str = str(year)

@@ -1093,6 +1093,7 @@ async def trigger_ao_sync(
     max_pages: int = Query(5, ge=1, le=400),
     include_awards: bool = Query(True),
     include_active: bool = Query(True),
+    full_backfill: bool = Query(False),
     user: User = Depends(require_role(["admin"])),
 ):
     """Enqueues an Appels d'Offres (AO) + AO Awards ingestion cycle onto ARQ crawl worker."""
@@ -1111,6 +1112,7 @@ async def trigger_ao_sync(
             year=2026,
             triggered_by=user.full_name,
             include_active=include_active,
+            full_backfill=full_backfill,
         )
 
     global _AO_STATUS_CACHE
@@ -1123,6 +1125,7 @@ async def trigger_ao_sync(
         year=2026,
         triggered_by=user.full_name,
         include_active=include_active,
+        full_backfill=full_backfill,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )

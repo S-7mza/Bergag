@@ -486,13 +486,13 @@ function adminIngestionPage() {
             }
         },
 
-        async triggerAoSync(pagesOverride = null, includeActive = true) {
+        async triggerAoSync(pagesOverride = null, includeActive = true, fullBackfill = false) {
             this.aoSyncing = true;
             const pages = parseInt(pagesOverride || this.aoPages || 5, 10);
             const incAw = includeActive ? !!this.aoIncludeAwards : true;
             try {
                 const res = await window.BergagAPI.post(
-                    `/api/admin/ao/sync?max_pages=${pages}&include_awards=${incAw}&include_active=${!!includeActive}`
+                    `/api/admin/ao/sync?max_pages=${pages}&include_awards=${incAw}&include_active=${!!includeActive}&full_backfill=${!!fullBackfill}`
                 );
                 const data = await res.json();
                 if (res.ok) {

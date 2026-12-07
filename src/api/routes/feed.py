@@ -1442,17 +1442,23 @@ async def get_tender_feed(
                             if (_parse_display_deadline(item.published_at) or datetime.min.replace(tzinfo=timezone.utc)) >= cutoff
                         ]
                     # Eliminate closed/expired or cancelled offers if requested
+                    now_open_utc = datetime.now(timezone.utc)
                     if is_open_only:
-                        scored_items = [
-                            item for item in scored_items
-                            if item.decision_verdict not in ("CLÔTURÉ", "ANNULÉ")
-                            and not is_cancellation_notice(item.title, item.reference)
-                        ]
+                        def _is_still_open(it: TenderFeedItem) -> bool:
+                            if it.decision_verdict in ("CLÔTURÉ", "ANNULÉ") or is_cancellation_notice(it.title, it.reference):
+                                return False
+                            dl = _parse_display_deadline(it.deadline_at)
+                            return dl is None or dl > now_open_utc
+
+                        scored_items = [item for item in scored_items if _is_still_open(item)]
                     elif status_filter == "closed":
-                        scored_items = [
-                            item for item in scored_items
-                            if item.decision_verdict == "CLÔTURÉ"
-                        ]
+                        def _is_closed_now(it: TenderFeedItem) -> bool:
+                            if it.decision_verdict == "CLÔTURÉ":
+                                return True
+                            dl = _parse_display_deadline(it.deadline_at)
+                            return dl is not None and dl <= now_open_utc
+
+                        scored_items = [item for item in scored_items if _is_closed_now(item)]
                     elif status_filter == "cancelled":
                         scored_items = [
                             item for item in scored_items

@@ -1553,9 +1553,16 @@
 
 
                 get visibleItems() {
-
-                    return this.items.slice(0, this.displayLimit);
-
+                    let list = this.items;
+                    if (this.statusFilter === 'open') {
+                        const nowMs = this.nowTimestamp || Date.now();
+                        list = list.filter((it) => {
+                            if (!it || it.decision_verdict === 'CLÔTURÉ' || it.decision_verdict === 'ANNULÉ') return false;
+                            const dlMs = this._parseFrDateMs(it.deadline_at);
+                            return isNaN(dlMs) || dlMs > nowMs;
+                        });
+                    }
+                    return list.slice(0, this.displayLimit);
                 },
 
 

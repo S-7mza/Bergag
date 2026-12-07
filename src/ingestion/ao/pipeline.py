@@ -93,6 +93,7 @@ class AoIngestionPipeline:
         year: int = 2026,
         triggered_by: str = "System",
         include_active: bool = True,
+        full_backfill: bool = False,
     ) -> Dict[str, Any]:
         if self.is_running:
             return {"status": "already_running", "ingested": 0, "awards_ingested": 0, "errors": 0}
@@ -195,15 +196,25 @@ class AoIngestionPipeline:
         error_samples: List[str] = []
         try:
             from sqlalchemy import select
-            from src.models.tender import AoDetail, Award
+            from src.models.tender import AoDetail, Award, Tender
 
             existing_ids: set[int] = set()
             existing_award_ids: set[int] = set()
+            existing_deadlines: Dict[int, Any] = {}
             try:
                 async with async_session_factory() as pre_session:
                     if include_active:
                         res_ids = await pre_session.execute(select(AoDetail.tender_id))
                         existing_ids = {int(r) for r in res_ids.scalars().all()}
+                        try:
+                            res_dl = await pre_session.execute(
+                                select(Tender.portal_id, Tender.deadline_at).where(Tender.source_type == "ao")
+                            )
+                            for row in res_dl.all():
+                                if isinstance(row, (tuple, list)) and len(row) >= 2:
+                                    existing_deadlines[int(row[0])] = row[1]
+                        except Exception:
+                            pass
                     if include_awards:
                         res_aw_ids = await pre_session.execute(
                             select(Award.tender_id).where(Award.compound_ref_key.ilike("AO:%")).where(Award.tender_id.isnot(None))
@@ -212,6 +223,7 @@ class AoIngestionPipeline:
             except Exception as e:
                 logger.debug(f"Could not preload existing AO ids: {e}")
 
+            early_stop_pages = 0 if full_backfill else 2
             spider = AoIngestionSpider(client)
             active_crawl_stats: Dict[str, Any] = {}
             awards_crawl_stats: Dict[str, Any] = {}
@@ -221,6 +233,7 @@ class AoIngestionPipeline:
                     progress_cb=_on_spider_progress,
                     skip_detail_ids=existing_ids,
                     abort_check=lambda: self.abort_requested,
+                    early_stop_pages=early_stop_pages,
                 )
                 active_crawl_stats = dict(getattr(spider, "last_active_stats", None) or {})
                 if active_crawl_stats.get("stop_reason") in ("initial_get_failed", "postback_failed", "duplicate_page"):
@@ -230,9 +243,18 @@ class AoIngestionPipeline:
                     detail = active_crawl_stats.get("detail") or ""
                     if len(error_samples) < 3:
                         error_samples.append(f"Pagination AO arrêtée p.{pf}/{max_pages} ({reason}: {detail})"[:140])
-                new_ao_cards = [
-                    c for c in ao_cards if int(c.get("portal_id", 0)) not in existing_ids
-                ]
+
+                def _needs_ao_upsert(card: Dict[str, Any]) -> bool:
+                    pid = int(card.get("portal_id", 0))
+                    if pid not in existing_ids:
+                        return True
+                    old_dl = existing_deadlines.get(pid)
+                    new_dl = card.get("deadline_at")
+                    if old_dl is not None and new_dl is not None and old_dl != new_dl:
+                        return True
+                    return False
+
+                new_ao_cards = [c for c in ao_cards if _needs_ao_upsert(c)]
                 skipped_existing = len(ao_cards) - len(new_ao_cards)
                 if skipped_existing > 0:
                     logger.info(
@@ -298,6 +320,7 @@ class AoIngestionPipeline:
                     skip_award_ids=existing_award_ids,
                     abort_check=lambda: self.abort_requested,
                     enrich_details=include_active,
+                    early_stop_pages=early_stop_pages,
                 )
                 awards_crawl_stats = dict(getattr(spider, "last_awards_stats", None) or {})
                 if awards_crawl_stats.get("stop_reason") in ("initial_get_failed", "postback_failed", "duplicate_page"):

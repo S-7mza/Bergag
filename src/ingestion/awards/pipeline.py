@@ -4,9 +4,12 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Dict, Any, List
+from sqlalchemy import select
 from src.database.session import async_session_factory
+from src.models.tender import Award
 from src.scraper.client import PortalHttpClient
 from src.scraper.results_spider import ResultsSpider
+from src.ingestion.awards.matcher import compute_compound_ref_key
 from src.ingestion.awards.service import AwardsIngestionService
 from src.ingestion.base import ProgressCallback, AbortCheckCallback
 
@@ -52,7 +55,8 @@ class AwardsIngestionPipeline:
         progress_callback: Optional[ProgressCallback] = None,
         is_aborted_callback: Optional[AbortCheckCallback] = None,
         batch_id: Optional[str] = None,
-        triggered_by: str = "Opérateur (Manuel)"
+        triggered_by: str = "Opérateur (Manuel)",
+        full_backfill: bool = False,
     ) -> Dict[str, Any]:
         """
         Executes an autonomous awards synchronization cycle:
@@ -91,8 +95,10 @@ class AwardsIngestionPipeline:
 
         spider = ResultsSpider(client)
         total_ingested = 0
+        total_skipped = 0
         total_errors = 0
         pages_completed = 0
+        consecutive_known_pages = 0
         portal_total_archive = 0
         recent_awards: List[Dict[str, Any]] = []
         error_samples: List[str] = []
@@ -152,7 +158,48 @@ class AwardsIngestionPipeline:
                             except Exception:
                                 pass
 
-                        for a in awards:
+                        # Bulk pre-check per page: skip awards already present in DB without running AwardMatcher
+                        def _card_identity(card: Dict[str, Any]) -> tuple[str, str]:
+                            b_name = (card.get("buyer_name") or "Acheteur Inconnu").strip()
+                            ref = (card.get("reference") or "").strip()[:64]
+                            w_name = (card.get("winner_name") or "—").strip()
+                            return compute_compound_ref_key(b_name, ref)[:255], w_name
+
+                        page_keys = list({_card_identity(a)[0] for a in awards})
+                        known_pairs: set[tuple[str, str]] = set()
+                        if page_keys:
+                            try:
+                                res_known = await session.execute(
+                                    select(Award.compound_ref_key, Award.winner_name).where(
+                                        Award.compound_ref_key.in_(page_keys)
+                                    )
+                                )
+                                for row in res_known.all():
+                                    if isinstance(row, (tuple, list)) and len(row) >= 2:
+                                        known_pairs.add((str(row[0]), str(row[1])))
+                            except Exception as e_pre:
+                                logger.debug(f"[{batch_id}] Bulk awards pre-check skipped: {e_pre}")
+
+                        new_awards = [a for a in awards if _card_identity(a) not in known_pairs]
+                        page_skipped = len(awards) - len(new_awards)
+                        total_skipped += page_skipped
+
+                        if not new_awards:
+                            consecutive_known_pages += 1
+                            if (
+                                not full_backfill
+                                and not any([date_start, date_end, keyword, category])
+                                and consecutive_known_pages >= 2
+                            ):
+                                logger.info(
+                                    f"[{batch_id}] Awards early-stop at page {page}/{max_pages}: "
+                                    f"2 consecutive pages already in DB ({total_skipped} skipped)."
+                                )
+                                break
+                            continue
+                        consecutive_known_pages = 0
+
+                        for a in new_awards:
                             if is_aborted_callback and is_aborted_callback():
                                 break
 

@@ -309,6 +309,7 @@ async def task_run_ao_sync(
     year: int = 2026,
     triggered_by: str = "Admin (ARQ)",
     include_active: bool = True,
+    full_backfill: bool = False,
 ) -> Dict[str, Any]:
     """ARQ crawl-queue task for Appels d'Offres (AO) sync."""
     from src.ingestion.ao.pipeline import ao_ingestion_manager
@@ -328,6 +329,7 @@ async def task_run_ao_sync(
             year=year,
             triggered_by=triggered_by,
             include_active=include_active,
+            full_backfill=full_backfill,
         )
         await _post_ingestion_sync_and_cache(None)
         if job_id:

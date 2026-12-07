@@ -56,6 +56,7 @@ class AwardsSyncRequest(BaseModel):
     date_end: Optional[str] = Field(default=None, description="Date fin publication résultat (JJ/MM/AAAA)")
     keyword: Optional[str] = Field(default=None, description="Mot-clé de filtrage")
     category: Optional[str] = Field(default=None, description="Catégorie (1: Travaux, 2: Fournitures, 3: Services)")
+    full_backfill: bool = Field(default=False, description="Désactive l'arrêt anticipé après 2 pages déjà connues")
 
 @router.get("/stats")
 async def get_awards_stats(
@@ -117,7 +118,8 @@ async def trigger_awards_sync(
         date_end=req.date_end,
         keyword=req.keyword,
         category=req.category,
-        user_name=user.full_name
+        user_name=user.full_name,
+        full_backfill=req.full_backfill,
     )
 
     return {
