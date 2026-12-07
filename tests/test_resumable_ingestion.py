@@ -112,7 +112,7 @@ async def test_ao_chunked_pause_and_true_resume(tmp_path):
     def _resume_exec(stmt):
         res = MagicMock()
         s_txt = str(stmt)
-        if "pause_requested" in s_txt:
+        if "SELECT ingestion_batches.pause_requested" in s_txt and "checkpoint_data" not in s_txt:
             res.scalar_one_or_none.return_value = False
         elif "FROM ingestion_batches" in s_txt:
             res.scalar_one_or_none.return_value = paused_row
@@ -202,7 +202,7 @@ async def test_bdc_active_sync_pause_and_resume(tmp_path):
     def _exec_resume(stmt):
         res = MagicMock()
         s_txt = str(stmt)
-        if "pause_requested" in s_txt:
+        if "SELECT ingestion_batches.pause_requested" in s_txt and "checkpoint_data" not in s_txt:
             res.scalar_one_or_none.return_value = False
         elif "FROM ingestion_batches" in str(stmt):
             res.scalar_one_or_none.return_value = paused_db

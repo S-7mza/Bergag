@@ -821,11 +821,13 @@ class AoIngestionPipeline:
                     pass
 
             is_full_ao_scan = bool(include_active and full_backfill and pub_window_days is None)
+            eff_pages_fetched = pages_fetched if pages_fetched > 0 else (1 if ao_cards and active_crawl_stats.get("stop_reason") in (None, "completed") else 0)
+            eff_pages_req = int(active_crawl_stats.get("pages_requested") or eff_pages_fetched or max_pages) if include_active else max_pages
             gate = IngestionCoordinator.evaluate_completeness_gate(
                 portal_total=portal_tot_ao,
                 unique_discovered=cards_discovered,
-                pages_requested=int(active_crawl_stats.get("pages_requested") or max_pages) if include_active else max_pages,
-                pages_succeeded=pages_fetched,
+                pages_requested=eff_pages_req,
+                pages_succeeded=eff_pages_fetched if include_active else pages_fetched,
                 failed_items_queued=len(failed_ao_pids),
                 failed_pages_queued=len(active_crawl_stats.get("failed_pages") or []),
                 is_full_scan=is_full_ao_scan,

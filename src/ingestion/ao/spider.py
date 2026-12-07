@@ -832,8 +832,14 @@ class AoIngestionSpider:
                 break
             html = next_html
 
+        import math
+        expected_pages = (
+            min(max_pages, math.ceil(portal_total / max(1, page_size_active)))
+            if portal_total > 0
+            else (pages_fetched if (stop_reason == "completed" and not failed_pages and pages_fetched > 0) else max_pages)
+        )
         self.last_prado_stats = {
-            "pages_requested": max_pages,
+            "pages_requested": max(pages_fetched, expected_pages) if (stop_reason == "completed" and not failed_pages) else max_pages,
             "pages_fetched": pages_fetched,
             "cards_found": len(all_cards),
             "portal_total": portal_total,
