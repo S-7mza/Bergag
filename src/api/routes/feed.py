@@ -575,22 +575,35 @@ async def _try_precomputed_profile_feed(
         if not prof_row:
             return None
 
-        # Quick check whether precomputed matches exist for this profile & source_type
-        has_any = (
+        now = datetime.now(timezone.utc)
+        # Verify that profile_matches actually covers the active/open tenders for this source_type
+        # (sync_avis_diagnoses_to_db may only have synced older/expired tenders).
+        total_active_in_db = (
             await session.execute(
-                select(ProfileMatch.id)
+                select(func.count(Tender.portal_id)).where(
+                    Tender.status == "active",
+                    Tender.source_type == source_type,
+                    Tender.deadline_at > now,
+                )
+            )
+        ).scalar() or 0
+
+        matched_active_count = (
+            await session.execute(
+                select(func.count(ProfileMatch.id))
                 .join(Tender, ProfileMatch.tender_id == Tender.portal_id)
                 .where(
                     ProfileMatch.profile_id == prof_row,
+                    Tender.status == "active",
                     Tender.source_type == source_type,
+                    Tender.deadline_at > now,
                 )
-                .limit(1)
             )
-        ).scalar_one_or_none()
-        if not has_any:
+        ).scalar() or 0
+
+        if matched_active_count == 0 or (total_active_in_db > 0 and matched_active_count < total_active_in_db):
             return None
 
-        now = datetime.now(timezone.utc)
         base_filters = [
             ProfileMatch.profile_id == prof_row,
             Tender.status == "active",
@@ -601,9 +614,9 @@ async def _try_precomputed_profile_feed(
         if is_open_only:
             base_filters.extend([
                 Tender.deadline_at > now,
-                ~Tender.title.ilike("%annulation%"),
-                ~Tender.title.ilike("%annule et remplace%"),
-                ~Tender.reference.ilike("DA%"),
+                ~Tender.title.ilike("%décision d'annulation%"),
+                ~Tender.title.ilike("%decision d'annulation%"),
+                ~Tender.title.ilike("%avis d'annulation%"),
             ])
         elif status_filter == "closed":
             base_filters.append(Tender.deadline_at <= now)
@@ -1133,9 +1146,9 @@ async def get_tender_feed(
                             Tender.deadline_at > now,
                             Tender.status != "annule",
                             Tender.status != "cancelled",
-                            ~Tender.title.ilike("%annulation%"),
-                            ~Tender.title.ilike("%annule et remplace%"),
-                            ~Tender.reference.ilike("DA%")
+                            ~Tender.title.ilike("%décision d'annulation%"),
+                            ~Tender.title.ilike("%decision d'annulation%"),
+                            ~Tender.title.ilike("%avis d'annulation%"),
                         )
                     elif status_filter == "closed":
                         stmt = stmt.where(Tender.deadline_at <= now)
@@ -1143,9 +1156,9 @@ async def get_tender_feed(
                         stmt = stmt.where(
                             or_(
                                 Tender.status.in_(["annule", "cancelled"]),
-                                Tender.title.ilike("%annulation%"),
-                                Tender.title.ilike("%annule et remplace%"),
-                                Tender.reference.ilike("DA%")
+                                Tender.title.ilike("%décision d'annulation%"),
+                                Tender.title.ilike("%decision d'annulation%"),
+                                Tender.title.ilike("%avis d'annulation%"),
                             )
                         )
 
@@ -1168,8 +1181,10 @@ async def get_tender_feed(
                             if interval_conditions:
                                 stmt = stmt.where(or_(*interval_conditions))
 
-                if (fast_preview or source_type == "ao") and status_filter != "closed" and not has_search:
-                    cutoff_dt = datetime.now(timezone.utc) if fast_preview else (datetime.now(timezone.utc) - timedelta(days=14))
+                # Always exclude ancient expired tenders from the active prewarm pool so
+                # historical BDCs (status='active' in DB) never crowd out the 3,500-row LIMIT.
+                if status_filter != "closed" and status_filter != "cancelled" and not has_search:
+                    cutoff_dt = now if (fast_preview or is_open_only) else (now - timedelta(days=14))
                     stmt = stmt.where(Tender.deadline_at >= cutoff_dt)
 
                 pool_limit = (

@@ -49,11 +49,17 @@ STOP_TARGETS = {"de", "du", "des", "le", "la", "les", "sur", "au", "aux", "par",
 
 def is_cancellation_notice(title: Optional[str], reference: Optional[str]) -> bool:
     """
-    Returns True if the consultation is itself an administrative cancellation notice
-    (Avis d'Annulation / Décision d'Annulation / Annule et Remplace).
+    Returns True ONLY if the consultation is a pure administrative cancellation notice
+    (Avis/Décision d'Annulation). Consultations containing 'Annule et Remplace' are
+    active replacement tenders that suppliers CAN apply for (they cancel the old one,
+    not themselves).
     """
     title_clean = (title or "").strip()
     ref_clean = (reference or "").strip()
+
+    # 'Annule et remplace' is an active replacement tender, NOT a dead/cancelled tender
+    if re.search(r"annule\s+et\s+remplace", title_clean, re.IGNORECASE):
+        return False
 
     if ref_clean.upper().startswith("DA") and len(ref_clean) > 2:
         return True
@@ -107,20 +113,21 @@ async def reconcile_database_cancellations(session: AsyncSession) -> Dict[str, A
     linked_cancellations: List[Dict[str, Any]] = []
 
     for t in candidates:
-        if is_cancellation_notice(t.title, t.reference):
-            if t.status != "annule":
+        is_pure_cancel = is_cancellation_notice(t.title, t.reference)
+        is_replacement = bool(re.search(r"annule\s+et\s+remplace", t.title or "", re.IGNORECASE))
+        if is_pure_cancel or is_replacement:
+            if is_pure_cancel and t.status != "annule":
                 t.status = "annule"
                 notices_tagged += 1
 
             target_ref = extract_target_cancelled_reference(t.title, t.reference)
             if target_ref:
-                # Find previous consultations from the same buyer or matching reference
+                # Find previous consultations from the same buyer with exact reference match
                 target_stmt = select(Tender).where(
                     Tender.portal_id != t.portal_id,
                     or_(
                         Tender.reference == target_ref,
-                        Tender.reference.ilike(f"%{target_ref}%"),
-                        Tender.compound_natural_key.ilike(f"%{target_ref}%")
+                        Tender.compound_natural_key.ilike(f"%:{target_ref}:%")
                     )
                 )
                 if t.buyer_id:

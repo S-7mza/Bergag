@@ -346,6 +346,9 @@ async def run_watchdog_recovery(
 
     rep = await IngestionCoordinator.recover_stale_batches(session, stale_minutes=stale_minutes)
     await session.commit()
+    batch_manager._reconcile_stale_batches(max_age_minutes=stale_minutes)
+    batch_manager._save_to_storage()
+    batch_manager._dashboard_cache = None
     return {"status": "ok", **rep}
 
 

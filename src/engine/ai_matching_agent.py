@@ -304,10 +304,12 @@ class AIAvisMatchingAgent:
             if getattr(m, "tender_id", getattr(m, "portal_id", None)) is not None
         }
 
-        # 3. Fetch all candidate tenders with full details
+        # 3. Fetch active/open tenders first (ordered by newest/closest open deadline), then recent
+        now_utc = datetime.now(timezone.utc)
         tenders_stmt = (
             select(Tender)
             .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+            .where(Tender.status == "active", Tender.deadline_at > now_utc)
             .order_by(Tender.deadline_at.asc())
             .limit(limit)
         )

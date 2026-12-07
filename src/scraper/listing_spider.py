@@ -103,6 +103,19 @@ class ListingSpider:
         logger.info(f"ListingSpider: Exhaustive active crawl completed: {len(all_cards)}/{total_count} cards gathered across {pages_needed} pages.")
         return total_count, all_cards
 
+    @staticmethod
+    def _to_portal_iso_date(raw_date: str) -> str:
+        """Converts DD/MM/YYYY (or DD-MM-YYYY) to YYYY-MM-DD required by marchespublics.gov.ma fp-date inputs."""
+        s = (raw_date or "").strip()
+        if not s:
+            return s
+        parts = s.replace("-", "/").split("/")
+        if len(parts) == 3:
+            if len(parts[0]) == 4:
+                return f"{int(parts[0]):04d}-{int(parts[1]):02d}-{int(parts[2]):02d}"
+            return f"{int(parts[2]):04d}-{int(parts[1]):02d}-{int(parts[0]):02d}"
+        return s
+
     async def fetch_by_date(
         self, 
         date_str: str, 
@@ -114,14 +127,15 @@ class ListingSpider:
         Fetches consultations filtered by official publication date or date range ('Date de mise en ligne').
         Returns (raw_log, cards, total_matching_results).
         """
-        end_date = end_date_str or date_str
+        start_iso = self._to_portal_iso_date(date_str)
+        end_iso = self._to_portal_iso_date(end_date_str or date_str)
         url = (
             f"/bdc/entreprise/consultation/?"
-            f"search_consultation_entreprise[dateMiseEnLigneStart]={date_str}&"
-            f"search_consultation_entreprise[dateMiseEnLigneEnd]={end_date}&"
+            f"search_consultation_entreprise[dateMiseEnLigneStart]={start_iso}&"
+            f"search_consultation_entreprise[dateMiseEnLigneEnd]={end_iso}&"
             f"search_consultation_entreprise[pageSize]={page_size}&page={page}"
         )
-        logger.info(f"ListingSpider: Fetching for publication range {date_str} -> {end_date} (page {page}, size {page_size})")
+        logger.info(f"ListingSpider: Fetching for publication range {start_iso} -> {end_iso} (page {page}, size {page_size})")
         
         html = await self.client.get(url)
         content_hash = hashlib.sha256(html.encode('utf-8')).hexdigest()

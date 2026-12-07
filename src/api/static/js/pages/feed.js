@@ -955,7 +955,9 @@
                     if (!str) return NaN;
                     const parts = String(str).trim().split(/[\s/:]+/);
                     if (parts.length >= 5) {
-                        return new Date(parts[2], parts[1] - 1, parts[0], parts[3], parts[4]).getTime();
+                        const iso = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}T${parts[3].padStart(2, '0')}:${parts[4].padStart(2, '0')}:00+01:00`;
+                        const ms = new Date(iso).getTime();
+                        if (!isNaN(ms)) return ms;
                     }
                     const ms = new Date(str).getTime();
                     return isNaN(ms) ? NaN : ms;
@@ -1722,7 +1724,7 @@
 
                         const [d, m, y] = datePart.split('/');
 
-                        deadlineTime = new Date(`${y}-${m}-${d}T${timePart}:00`).getTime();
+                        deadlineTime = new Date(`${y}-${m}-${d}T${timePart}:00+01:00`).getTime();
 
                     } else {
 

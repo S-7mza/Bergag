@@ -123,6 +123,7 @@ async def run_active_crawl_cycle(
     logger.info(f"Loaded {len(profiles)} company profiles: {[p.profile_name for p in profiles]}")
 
     processed_count = 0
+    newly_ingested_count = 0
     alerts_sent = 0
     first_portal_id = None
     last_portal_id = None
@@ -203,6 +204,8 @@ async def run_active_crawl_cycle(
                                     await progress_callback("bdc_ingested", {
                                         "phase": "bdc_item",
                                         "processed_count": processed_count,
+                                        "newly_ingested_count": newly_ingested_count,
+                                        "is_new": False,
                                         "portal_id": portal_id,
                                         "reference": card.get("reference", f"#{portal_id}"),
                                         "title": card.get("title", "Consultation BDC"),
@@ -242,6 +245,7 @@ async def run_active_crawl_cycle(
                             tender = await service.ingest_tender_detail(detail_data, raw_log=raw_detail)
                             await session.commit()
                             processed_count += 1
+                            newly_ingested_count += 1
                             existing_portal_ids.add(portal_id)
 
                             # Evaluate against each profile
@@ -281,6 +285,8 @@ async def run_active_crawl_cycle(
                                         "first_bdc_id": first_portal_id,
                                         "last_bdc_id": last_portal_id,
                                         "processed_count": processed_count,
+                                        "newly_ingested_count": newly_ingested_count,
+                                        "is_new": True,
                                         "estimated_total": max_pages * 50,
                                         "reference": detail_data.get("reference", ""),
                                         "title": detail_data.get("title", "")[:45],
@@ -299,6 +305,8 @@ async def run_active_crawl_cycle(
 
                 except Exception as e:
                     logger.error(f"Failed to crawl listing page {page}: {e}")
+                    if page == 1 and processed_count == 0:
+                        raise
                     break
 
     finally:
@@ -364,6 +372,7 @@ async def run_historical_crawl_cycle(
     profiles = load_all_profiles()
 
     processed_count = 0
+    newly_ingested_count = 0
     alerts_sent = 0
     first_portal_id = None
     last_portal_id = None
@@ -449,6 +458,8 @@ async def run_historical_crawl_cycle(
                                     await progress_callback("bdc_ingested", {
                                         "phase": "bdc_item",
                                         "processed_count": processed_count,
+                                        "newly_ingested_count": newly_ingested_count,
+                                        "is_new": False,
                                         "portal_id": portal_id,
                                         "reference": card.get("reference", f"#{portal_id}"),
                                         "title": card.get("title", "Consultation BDC"),
@@ -488,6 +499,7 @@ async def run_historical_crawl_cycle(
                             tender = await service.ingest_tender_detail(detail_data, raw_log=raw_detail)
                             await session.commit()
                             processed_count += 1
+                            newly_ingested_count += 1
                             existing_portal_ids.add(portal_id)
 
                             # Evaluate against each profile
@@ -519,6 +531,8 @@ async def run_historical_crawl_cycle(
                                         "first_bdc_id": first_portal_id,
                                         "last_bdc_id": last_portal_id,
                                         "processed_count": processed_count,
+                                        "newly_ingested_count": newly_ingested_count,
+                                        "is_new": True,
                                         "estimated_total": max_pages * 50,
                                         "reference": detail_data.get("reference", ""),
                                         "title": detail_data.get("title", "")[:45],
@@ -537,6 +551,8 @@ async def run_historical_crawl_cycle(
 
                 except Exception as e:
                     logger.error(f"Failed to crawl historical listing page {page}: {e}")
+                    if page == 1 and processed_count == 0:
+                        raise
                     break
 
     finally:
@@ -843,24 +859,31 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                 )
             )
             if sync_due and batch_manager.active_batch is None:
-                logger.info(f"[Daemon] Running 08:10 AM 100% active BDC market sync ({today_str})...")
-                last_full_sync_attempt_at = now_utc
-                batch_res = await batch_manager.execute_active_sync_batch(user_name="Daemon Worker (Sync Quotidien 100%)")
-                if getattr(batch_res, "status", None) != "failed":
-                    last_full_sync_date = today_str
-                    last_incremental_at = datetime.now(timezone.utc)
+                from src.core.redis_bus import acquire_ingestion_lock, release_ingestion_lock
+                if await acquire_ingestion_lock("bdc", "daemon:daily_sync", ttl_seconds=3600):
                     try:
-                        async with async_session_factory() as session:
-                            await IngestionCoordinator.set_watermark(
-                                session, "bdc_daily_sync",
-                                last_run_date=today_str, last_status="completed",
-                                last_batch_id=getattr(batch_res, "batch_id", None),
-                            )
-                            await session.commit()
-                    except Exception:
-                        pass
+                        logger.info(f"[Daemon] Running 08:10 AM 100% active BDC market sync ({today_str})...")
+                        last_full_sync_attempt_at = now_utc
+                        batch_res = await batch_manager.execute_active_sync_batch(user_name="Daemon Worker (Sync Quotidien 100%)")
+                        if getattr(batch_res, "status", None) != "failed":
+                            last_full_sync_date = today_str
+                            last_incremental_at = datetime.now(timezone.utc)
+                            try:
+                                async with async_session_factory() as session:
+                                    await IngestionCoordinator.set_watermark(
+                                        session, "bdc_daily_sync",
+                                        last_run_date=today_str, last_status="completed",
+                                        last_batch_id=getattr(batch_res, "batch_id", None),
+                                    )
+                                    await session.commit()
+                            except Exception:
+                                pass
+                        else:
+                            logger.warning("[Daemon] Daily 100% BDC sync failed (portal 5xx?); will retry in 15 min.")
+                    finally:
+                        await release_ingestion_lock("bdc")
                 else:
-                    logger.warning("[Daemon] Daily 100% BDC sync failed (portal 5xx?); will retry in 15 min.")
+                    logger.info("[Daemon] Daily 100% BDC sync deferred: Redis BDC ingestion lock held by another worker.")
 
             # 2. 2nd Morning Sync (08:40 AM, 130 pages) & Afternoon AO Refresh (14:00 PM, 5 pages)
             ao_slot = None
@@ -921,15 +944,22 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                 and batch_manager.active_batch is None
                 and (last_incremental_at is None or (now_utc - last_incremental_at).total_seconds() >= interval_seconds)
             ):
-                cycle_count += 1
-                logger.info(f"--- Starting Autonomous Incremental Crawl Cycle #{cycle_count} ---")
-                await batch_manager.execute_batch(
-                    pages=pages,
-                    trigger_type="scheduled",
-                    user_name="Daemon Worker",
-                    send_emails=send_emails,
-                )
-                last_incremental_at = datetime.now(timezone.utc)
+                from src.core.redis_bus import acquire_ingestion_lock, release_ingestion_lock
+                if await acquire_ingestion_lock("bdc", "daemon:hourly", ttl_seconds=1800):
+                    try:
+                        cycle_count += 1
+                        logger.info(f"--- Starting Autonomous Incremental Crawl Cycle #{cycle_count} ---")
+                        await batch_manager.execute_batch(
+                            pages=pages,
+                            trigger_type="scheduled",
+                            user_name="Daemon Worker",
+                            send_emails=send_emails,
+                        )
+                        last_incremental_at = datetime.now(timezone.utc)
+                    finally:
+                        await release_ingestion_lock("bdc")
+                else:
+                    logger.info("[Daemon] Hourly incremental BDC crawl skipped: BDC lock held by another worker.")
 
             # 5. Hourly incremental AO crawl (skip overnight portal maintenance 00:00–07:59)
             from src.ingestion.ao.pipeline import ao_ingestion_manager

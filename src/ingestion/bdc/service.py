@@ -119,13 +119,16 @@ class BdcIngestionService:
                 return datetime.now(morocco_tz)
 
         published_dt = safe_dt(detail_data.get("published_at"))
-        deadline_dt = safe_dt(detail_data.get("deadline_at"))
+        raw_deadline = detail_data.get("deadline_at")
+        deadline_dt = safe_dt(raw_deadline) if raw_deadline else (tender.deadline_at if tender and tender.deadline_at else safe_dt(None))
         main_category = (detail_data.get("main_category") or "Fournitures")[:32]
 
         if tender:
             # Explicit update requested (skip_if_exists=False)
-            tender.deadline_at = deadline_dt
-            tender.published_at = published_dt
+            if raw_deadline:
+                tender.deadline_at = deadline_dt
+            if detail_data.get("published_at"):
+                tender.published_at = published_dt
             tender.status = (detail_data.get("status") or "active")[:32]
             tender.title = detail_data.get("title", "")
             tender.main_category = main_category

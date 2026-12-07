@@ -2,6 +2,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
 
@@ -36,7 +37,7 @@ def _parse_ao_deadline(raw: Optional[str]) -> Optional[datetime]:
         month = _FRENCH_MONTHS.get(mon_key) or _FRENCH_MONTHS.get(mon_key[:3])
         if month:
             try:
-                return datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+                return datetime(year, month, day, hour, minute, tzinfo=ZoneInfo("Africa/Casablanca"))
             except ValueError:
                 pass
     return parse_date(raw)

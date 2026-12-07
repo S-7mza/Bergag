@@ -385,21 +385,23 @@ class IngestionBatchManager:
                 db_batches = res.scalars().all()
                 if db_batches:
                     db_batch_map = {b.batch_id: IngestionBatchRecord.from_db_model(b) for b in db_batches}
-                    # FIX: Preserve live in-memory active batch state so polling does not overwrite real-time progress
-                    for b in self.batches:
-                        if b.status == "in_progress" or (self.active_batch and b.batch_id == self.active_batch.batch_id):
-                            db_batch_map[b.batch_id] = b
+                    # Preserve ONLY the batch actively running in THIS process; never overwrite DB state with stale in-memory in_progress entries from other workers
+                    if self.active_batch:
+                        db_batch_map[self.active_batch.batch_id] = self.active_batch
                     self.batches = sorted(list(db_batch_map.values()), key=lambda x: x.started_at)
 
-                    # Reconcile stale/orphaned in_progress batches from crashed/restarted workers (>25 min old)
-                    stale_updated = self._reconcile_stale_batches(max_age_minutes=25)
+                    # Reconcile stale/orphaned in_progress batches from crashed/restarted workers (>60 min old)
+                    stale_updated = self._reconcile_stale_batches(max_age_minutes=60)
                     if stale_updated:
                         from sqlalchemy import update as sql_update
                         now_utc = datetime.now(timezone.utc)
                         for sb in stale_updated:
                             await session.execute(
                                 sql_update(IngestionBatch)
-                                .where(IngestionBatch.batch_id == sb.batch_id)
+                                .where(
+                                    IngestionBatch.batch_id == sb.batch_id,
+                                    IngestionBatch.status == "in_progress",
+                                )
                                 .values(
                                     status=sb.status,
                                     completed_at=now_utc,
@@ -2162,7 +2164,10 @@ class IngestionBatchManager:
                 }
                 record.queued_items = [c for c in record.queued_items if c.get("portal_id") != p_id]
             elif phase == "bdc_item":
-                record.tenders_ingested = data.get("processed_count", record.tenders_ingested)
+                if "newly_ingested_count" in data:
+                    record.tenders_ingested = data["newly_ingested_count"]
+                else:
+                    record.tenders_ingested = data.get("processed_count", record.tenders_ingested)
                 p_id = data.get("portal_id")
                 if p_id:
                     if record.first_bdc_id is None:
@@ -2425,7 +2430,10 @@ class IngestionBatchManager:
                 }
                 record.queued_items = [c for c in record.queued_items if c.get("portal_id") != p_id]
             elif phase == "bdc_item":
-                record.tenders_ingested = data.get("processed_count", record.tenders_ingested)
+                if "newly_ingested_count" in data:
+                    record.tenders_ingested = data["newly_ingested_count"]
+                else:
+                    record.tenders_ingested = data.get("processed_count", record.tenders_ingested)
                 p_id = data.get("portal_id")
                 if p_id:
                     if record.first_bdc_id is None:
@@ -2562,26 +2570,45 @@ class IngestionBatchManager:
             portal_cards = []
 
             if target_portal_ids:
-                record.current_step = f"Phase 1 : {len(target_portal_ids)} identifiants ciblés reçus pour rattrapage."
-                record.progress_pct = 20
                 clean_target_pids = [int(p) for p in target_portal_ids if p is not None]
+                record.cards_scraped = len(clean_target_pids)
+                record.current_step = f"Phase 1 : {len(clean_target_pids)} identifiants ciblés reçus pour rattrapage."
+                record.progress_pct = 20
             else:
                 record.current_step = "Phase 1 : Balayage exhaustif de toutes les pages d'avis ouverts sur le portail TGR..."
+                disc_error = None
                 try:
                     portal_total, portal_cards = await asyncio.wait_for(
                         spider.fetch_all_active_cards(max_pages=80, concurrency=3),
-                        timeout=180.0
+                        timeout=300.0
                     )
                 except Exception as e_disc:
-                    logger.warning(f"[BatchManager] Active discovery error: {e_disc}")
+                    disc_error = str(e_disc) or type(e_disc).__name__
+                    logger.warning(f"[BatchManager] Active discovery error: {disc_error}")
                     if not portal_cards:
-                        _, cards_p1, total_p1 = await spider.fetch_active(page=1, page_size=50)
-                        portal_cards = cards_p1
-                        portal_total = total_p1
+                        try:
+                            _, cards_p1, total_p1 = await spider.fetch_active(page=1, page_size=50)
+                            portal_cards = cards_p1
+                            portal_total = total_p1
+                        except Exception as e_p1:
+                            disc_error = f"{disc_error}; p1 fallback: {e_p1}"
 
                 record.cards_scraped = len(portal_cards)
                 record.progress_pct = 20
+                if disc_error and portal_total > max(50, len(portal_cards) * 2):
+                    record.status = "failed"
+                    record.errors_count += 1
+                    record.error_details = f"Balayage actif incomplet ({len(portal_cards)}/{portal_total}) : {disc_error}"
+                    record.current_step = f"Échec balayage complet : seulement {len(portal_cards)}/{portal_total} avis récupérés ({disc_error})"
+                    record.completed_at = datetime.now()
+                    record.duration_seconds = (datetime.now() - start_time).total_seconds()
+                    await client.close()
+                    return record
                 record.current_step = f"Phase 1 terminée : {len(portal_cards)} avis ouverts recensés sur le portail TGR ({portal_total} au total)."
+                try:
+                    await self._save_batch_to_db(record)
+                except Exception:
+                    pass
 
             if self._abort_requested:
                 record.status = "aborted"
@@ -2676,6 +2703,10 @@ class IngestionBatchManager:
                         record.tenders_ingested += 1
                         if imported_count % 15 == 0:
                             self._save_to_storage()
+                            try:
+                                await self._save_batch_to_db(record)
+                            except Exception:
+                                pass
                         record.line_items_extracted += len(detail_data.get("line_items", []))
                         if record.first_bdc_id is None:
                             record.first_bdc_id = pid

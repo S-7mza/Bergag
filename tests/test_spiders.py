@@ -49,3 +49,19 @@ async def test_detail_spider_with_fixture():
     assert len(detail["line_items"]) == 7
     assert detail["line_items"][0]["quantity"] == 14.0
 
+
+@pytest.mark.asyncio
+async def test_listing_spider_fetch_by_date_normalizes_to_iso():
+    fixture_path = FIXTURES_DIR / "active_listing_page1.html"
+    html = fixture_path.read_text(encoding="utf-8")
+
+    mock_client = AsyncMock()
+    mock_client.get.return_value = html
+
+    spider = ListingSpider(client=mock_client)
+    await spider.fetch_by_date(date_str="07/12/2026", end_date_str="08/12/2026", page=1, page_size=50)
+
+    called_url = mock_client.get.call_args[0][0]
+    assert "dateMiseEnLigneStart]=2026-12-07" in called_url
+    assert "dateMiseEnLigneEnd]=2026-12-08" in called_url
+

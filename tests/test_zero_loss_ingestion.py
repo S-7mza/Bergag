@@ -202,3 +202,63 @@ def test_recent_profile_start_job_endpoint_and_status(monkeypatch):
     assert "progress" in job_data
     assert job_data["status"] in {"queued", "running", "complete"}
 
+
+@pytest.mark.asyncio
+async def test_sync_batches_with_db_does_not_revert_completed_to_stale_in_progress(monkeypatch):
+    from datetime import datetime, timezone
+    from src.engine import batch_manager as bm_mod
+    from src.engine.batch_manager import IngestionBatchManager, IngestionBatchRecord
+
+    bm = IngestionBatchManager.__new__(IngestionBatchManager)
+    bm.active_batch = None
+    bm._save_to_storage = MagicMock()
+    bm.batches = [
+        IngestionBatchRecord(
+            batch_id="BATCH-MULTI-1",
+            trigger_type="scheduled",
+            status="in_progress",
+            started_at=datetime.now(timezone.utc),
+            cards_scraped=0,
+            tenders_ingested=0,
+        )
+    ]
+
+    db_row = SimpleNamespace(
+        batch_id="BATCH-MULTI-1",
+        trigger_type="scheduled",
+        status="completed",
+        started_at=datetime.now(timezone.utc),
+        completed_at=datetime.now(timezone.utc),
+        duration_seconds=12.5,
+        pages_requested=5,
+        pages_completed=5,
+        cards_scraped=250,
+        tenders_ingested=14,
+        line_items_extracted=42,
+        alerts_dispatched=0,
+        quality_score=98.8,
+        errors_count=0,
+        error_details=None,
+        created_by="worker-crawl",
+        first_bdc_id=420001,
+        last_bdc_id=420014,
+        current_step="Terminé",
+        current_phase="completed",
+        progress_pct=100,
+    )
+
+    mock_res = MagicMock()
+    mock_res.scalars.return_value = MagicMock(all=MagicMock(return_value=[db_row]))
+    mock_session = AsyncMock()
+    mock_session.execute = AsyncMock(return_value=mock_res)
+    mock_cm = MagicMock()
+    mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_cm.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(bm_mod, "async_session_factory", lambda: mock_cm)
+
+    await bm._sync_batches_with_db()
+    assert len(bm.batches) == 1
+    assert bm.batches[0].status == "completed"
+    assert bm.batches[0].cards_scraped == 250
+    assert bm.batches[0].tenders_ingested == 14
+

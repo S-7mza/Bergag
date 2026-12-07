@@ -31,6 +31,7 @@ class PortalHttpClient:
         self.proxy_url = settings.proxy_url
         self.client: httpx.AsyncClient | None = None
         self._session_initialized = False
+        self._session_lock = asyncio.Lock()
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self.client is None or self.client.is_closed:
@@ -45,15 +46,18 @@ class PortalHttpClient:
 
     async def _ensure_session(self, client: httpx.AsyncClient):
         """Initial handshake to acquire F5 ASM session cookies (TS01c367b8, DCOOKIE)"""
-        if not self._session_initialized:
-            try:
-                handshake_url = f"{self.base_url}/bdc/entreprise/consultation/"
-                logger.debug(f"Performing initial WAF session handshake with {handshake_url}")
-                resp = await client.get(handshake_url)
-                if resp.status_code == 200:
-                    self._session_initialized = True
-            except Exception as e:
-                logger.warning(f"Initial WAF handshake notice: {e}")
+        if self._session_initialized:
+            return
+        async with self._session_lock:
+            if not self._session_initialized:
+                try:
+                    handshake_url = f"{self.base_url}/bdc/entreprise/consultation/"
+                    logger.debug(f"Performing initial WAF session handshake with {handshake_url}")
+                    resp = await client.get(handshake_url)
+                    if resp.status_code == 200:
+                        self._session_initialized = True
+                except Exception as e:
+                    logger.warning(f"Initial WAF handshake notice: {e}")
 
     async def _polite_delay(self):
         """Applies a jittered polite rate delay (e.g. 1.0s +/- 0.3s)"""
