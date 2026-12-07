@@ -143,13 +143,16 @@ function adminIngestionPage() {
                 const awCount = Number(h.awards_ingested || 0);
                 const errCount = Number(h.errors || 0);
                 const statusVal = h.status || (h.error_message ? 'failed' : 'completed');
+                const pageLabel = (h.pages_fetched != null && h.max_pages && Number(h.pages_fetched) < Number(h.max_pages))
+                    ? `${h.pages_fetched}/${h.max_pages}p`
+                    : `${h.max_pages || '?'}p`;
                 return {
                     ...h,
                     source_kind: 'ao',
                     display_id: h.batch_id || `AO-${(h.started_at || h.finished_at || String(idx)).slice(0, 16).replace(/[^0-9A-Za-z]/g, '')}`,
                     display_type: isJal
                         ? `JAL AO (${h.scanned || 0} scannés)`
-                        : `Sync AO (${h.max_pages || '?'}p${h.include_awards ? ' + Awards' : ''})`,
+                        : `Sync AO (${pageLabel}${h.include_awards ? ' + Awards' : ''})`,
                     status: statusVal,
                     trigger_type: 'ao',
                     display_fetched: isJal ? (h.scanned || 0) : (aoCount + awCount),

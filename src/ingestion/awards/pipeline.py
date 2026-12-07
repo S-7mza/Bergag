@@ -95,6 +95,7 @@ class AwardsIngestionPipeline:
         pages_completed = 0
         portal_total_archive = 0
         recent_awards: List[Dict[str, Any]] = []
+        error_samples: List[str] = []
 
         try:
             async with async_session_factory() as session:
@@ -187,12 +188,18 @@ class AwardsIngestionPipeline:
 
                             except Exception as item_err:
                                 total_errors += 1
+                                ref_label = a.get("reference") or a.get("title") or "?"
+                                if len(error_samples) < 5:
+                                    error_samples.append(f"{str(ref_label)[:30]}: {type(item_err).__name__}: {str(item_err)[:120]}")
                                 logger.error(f"Failed to ingest award card {a.get('reference')}: {item_err}")
                                 await session.rollback()
+                                service._buyer_cache.clear()
 
                     except Exception as page_err:
                         logger.error(f"Failed to crawl results page {page}: {page_err}")
                         total_errors += 1
+                        if len(error_samples) < 5:
+                            error_samples.append(f"Page {page}: {type(page_err).__name__}: {str(page_err)[:120]}")
                         break
 
         finally:
@@ -214,6 +221,7 @@ class AwardsIngestionPipeline:
             "pages_completed": pages_completed,
             "awards_ingested": total_ingested,
             "errors_count": total_errors,
+            "error_details": " | ".join(error_samples) if error_samples else None,
             "portal_total_archive": portal_total_archive,
             "recent_awards": recent_awards[:15]
         }

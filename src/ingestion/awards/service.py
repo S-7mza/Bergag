@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 from sqlalchemy import select
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.scraper.client import PortalHttpClient
 from src.scraper.results_spider import ResultsSpider
@@ -98,6 +99,10 @@ class AwardsIngestionService:
         # 5. Amount TTC and Devis count
         try:
             amount = Decimal(str(award_data.get("amount_ttc", 0.0) or 0.0))
+            if not amount.is_finite():
+                amount = Decimal("0.00")
+            else:
+                amount = amount.quantize(Decimal("0.01"))
         except Exception:
             amount = Decimal("0.00")
 
@@ -113,9 +118,14 @@ class AwardsIngestionService:
             select(Award)
             .where(Award.compound_ref_key == compound_key)
             .where(Award.winner_name == winner_name)
+            .order_by(Award.scraped_at.desc())
         )
         res = await self.session.execute(stmt)
-        award = res.scalar_one_or_none()
+        try:
+            award = res.scalar_one_or_none()
+        except MultipleResultsFound:
+            res_dup = await self.session.execute(stmt.limit(1))
+            award = res_dup.scalars().first()
 
         if award:
             # Update existing record

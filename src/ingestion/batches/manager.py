@@ -124,8 +124,10 @@ class AwardsBatchManager:
             record.status = summary.get("status", "completed")
             record.completed_at = datetime.now(timezone.utc)
             record.duration_seconds = summary.get("duration_seconds", 0.0)
+            record.pages_completed = summary.get("pages_completed", record.pages_completed)
             record.awards_ingested = summary.get("awards_ingested", 0)
             record.errors_count = summary.get("errors_count", 0)
+            record.error_details = summary.get("error_details")
             record.portal_total_archive = summary.get("portal_total_archive", 0)
             record.current_step = f"Terminé : {record.awards_ingested} attributions ingérées"
             record.progress_pct = 100

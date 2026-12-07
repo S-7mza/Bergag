@@ -206,6 +206,9 @@ class AoIngestionSpider:
     def __init__(self, client: PortalHttpClient):
         self.client = client
         self.search_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&AllCons&EnCours&searchAnnCons"
+        self.last_prado_stats: Dict[str, Any] = {}
+        self.last_active_stats: Dict[str, Any] = {}
+        self.last_awards_stats: Dict[str, Any] = {}
 
     def parse_ao_listing(self, html: str) -> List[Dict[str, Any]]:
         soup = BeautifulSoup(html, "html.parser")
@@ -657,10 +660,26 @@ class AoIngestionSpider:
     ) -> List[Dict[str, Any]]:
         all_cards: List[Dict[str, Any]] = []
         seen_ids = set()
+        pages_fetched = 0
+        page_size_active = 10
+        stop_reason = "completed"
+        stop_detail = ""
+        self.last_prado_stats = {
+            "pages_requested": max_pages,
+            "pages_fetched": 0,
+            "cards_found": 0,
+            "page_size_active": page_size_active,
+            "stop_reason": "in_progress",
+            "detail": "",
+        }
         try:
             html = await self.client.get(search_url)
         except Exception as e:
             logger.warning(f"AoIngestionSpider initial GET {search_url} failed: {e}")
+            self.last_prado_stats.update({
+                "stop_reason": "initial_get_failed",
+                "detail": str(e)[:120],
+            })
             return []
 
         hc = await self.client._get_client()
@@ -677,15 +696,24 @@ class AoIngestionSpider:
                 resp = await hc.post(full_url, data=form_data, headers=post_headers, timeout=90.0)
                 if resp.status_code == 200 and len(resp.text) > 10000:
                     html = resp.text
+                    page_size_active = page_size
+                else:
+                    logger.warning(
+                        f"AoIngestionSpider pageSize={page_size} switch ignored "
+                        f"(HTTP {resp.status_code}, len={len(resp.text)})"
+                    )
             except Exception as e:
-                logger.debug(f"PRADO pageSize={page_size} switch skipped: {e}")
+                logger.warning(f"AoIngestionSpider pageSize={page_size} switch failed: {e}")
 
         for page in range(1, max_pages + 1):
             if abort_check and abort_check():
+                stop_reason = "aborted"
                 break
             cards = self.parse_ao_listing(html)
             if not cards:
+                stop_reason = "empty_page"
                 break
+            pages_fetched = page
             new_on_page = 0
             for c in cards:
                 if c["ref_consultation"] not in seen_ids:
@@ -703,16 +731,25 @@ class AoIngestionSpider:
                     })
                 except Exception:
                     pass
-            if new_on_page == 0 or page >= max_pages:
+            if new_on_page == 0:
+                stop_reason = "duplicate_page"
+                stop_detail = f"0 nouveau dossier sur la page {page} (retour boucle PRADO)"
+                logger.warning(f"AoIngestionSpider stopping at page {page}/{max_pages}: duplicate page returned by PRADO")
+                break
+            if page >= max_pages:
+                stop_reason = "reached_max_pages"
                 break
 
             # Advance to next page via PRADO postback (with retry & extended timeout for 50-row pages)
             form_data = self._extract_prado_form(html)
             if not form_data:
+                stop_reason = "missing_form"
+                stop_detail = f"Formulaire PRADO absent à la page {page}"
                 break
             form_data["PRADO_POSTBACK_TARGET"] = "ctl0$CONTENU_PAGE$resultSearch$PagerTop$ctl2"
             form_data["PRADO_POSTBACK_PARAMETER"] = ""
             next_html = None
+            last_err = ""
             for attempt in range(1, 3):
                 try:
                     await asyncio.sleep(self.client.rate_limit_seconds)
@@ -720,13 +757,25 @@ class AoIngestionSpider:
                     if resp.status_code == 200 and len(resp.text) > 5000:
                         next_html = resp.text
                         break
+                    last_err = f"HTTP {resp.status_code} ({len(resp.text)} octets)"
                     logger.warning(f"AoIngestionSpider PRADO page {page + 1} HTTP {resp.status_code} (attempt {attempt})")
                 except Exception as e:
+                    last_err = repr(e)
                     logger.warning(f"AoIngestionSpider PRADO page {page + 1} failed (attempt {attempt}): {e!r}")
             if not next_html:
+                stop_reason = "postback_failed"
+                stop_detail = last_err or f"Echec transition vers page {page + 1}"
                 break
             html = next_html
 
+        self.last_prado_stats = {
+            "pages_requested": max_pages,
+            "pages_fetched": pages_fetched,
+            "cards_found": len(all_cards),
+            "page_size_active": page_size_active,
+            "stop_reason": stop_reason,
+            "detail": stop_detail,
+        }
         return all_cards
 
     async def fetch_active_ao(
@@ -748,6 +797,7 @@ class AoIngestionSpider:
             ),
             abort_check=abort_check,
         )
+        self.last_active_stats = dict(self.last_prado_stats)
         if not all_cards:
             return []
 
@@ -817,6 +867,7 @@ class AoIngestionSpider:
             ),
             abort_check=abort_check,
         )
+        self.last_awards_stats = dict(self.last_prado_stats)
         year_str = str(year)
         filtered = []
         skip_set = skip_award_ids or set()

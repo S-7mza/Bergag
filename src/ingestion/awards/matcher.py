@@ -84,22 +84,24 @@ class AwardMatcher:
                 return cand_pid
 
         # Pass 3: Fuzzy Trigram Title Match if pg_trgm available
-        try:
-            stmt_trgm = (
-                select(Tender.portal_id)
-                .join(Buyer, Tender.buyer_id == Buyer.id)
-                .where(Buyer.slug == buyer_slug)
-                .where(text("similarity(tenders.title, :title) > 0.70"))
-                .params(title=title)
-                .limit(1)
-            )
-            res_trgm = await self.session.execute(stmt_trgm)
-            portal_id = res_trgm.scalar_one_or_none()
-            if portal_id:
-                logger.info(f"Award matched (Pass 3 Trigram Title): #{portal_id}")
-                return portal_id
-        except Exception:
-            # Fallback if executing on an environment without pg_trgm
-            pass
+        if title and title.strip():
+            try:
+                async with self.session.begin_nested():
+                    stmt_trgm = (
+                        select(Tender.portal_id)
+                        .join(Buyer, Tender.buyer_id == Buyer.id)
+                        .where(Buyer.slug == buyer_slug)
+                        .where(text("similarity(tenders.title, :title) > 0.70"))
+                        .params(title=title)
+                        .limit(1)
+                    )
+                    res_trgm = await self.session.execute(stmt_trgm)
+                    portal_id = res_trgm.scalar_one_or_none()
+                    if portal_id:
+                        logger.info(f"Award matched (Pass 3 Trigram Title): #{portal_id}")
+                        return portal_id
+            except Exception:
+                # Fallback if executing on an environment without pg_trgm
+                pass
 
         return None

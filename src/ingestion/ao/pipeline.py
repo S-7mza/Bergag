@@ -213,6 +213,8 @@ class AoIngestionPipeline:
                 logger.debug(f"Could not preload existing AO ids: {e}")
 
             spider = AoIngestionSpider(client)
+            active_crawl_stats: Dict[str, Any] = {}
+            awards_crawl_stats: Dict[str, Any] = {}
             if include_active:
                 ao_cards = await spider.fetch_active_ao(
                     max_pages=max_pages,
@@ -220,6 +222,14 @@ class AoIngestionPipeline:
                     skip_detail_ids=existing_ids,
                     abort_check=lambda: self.abort_requested,
                 )
+                active_crawl_stats = dict(getattr(spider, "last_active_stats", None) or {})
+                if active_crawl_stats.get("stop_reason") in ("initial_get_failed", "postback_failed", "duplicate_page"):
+                    errors += 1
+                    pf = active_crawl_stats.get("pages_fetched", 0)
+                    reason = active_crawl_stats.get("stop_reason")
+                    detail = active_crawl_stats.get("detail") or ""
+                    if len(error_samples) < 3:
+                        error_samples.append(f"Pagination AO arrêtée p.{pf}/{max_pages} ({reason}: {detail})"[:140])
                 new_ao_cards = [
                     c for c in ao_cards if int(c.get("portal_id", 0)) not in existing_ids
                 ]
@@ -289,6 +299,14 @@ class AoIngestionPipeline:
                     abort_check=lambda: self.abort_requested,
                     enrich_details=include_active,
                 )
+                awards_crawl_stats = dict(getattr(spider, "last_awards_stats", None) or {})
+                if awards_crawl_stats.get("stop_reason") in ("initial_get_failed", "postback_failed", "duplicate_page"):
+                    errors += 1
+                    pf_aw = awards_crawl_stats.get("pages_fetched", 0)
+                    reason_aw = awards_crawl_stats.get("stop_reason")
+                    detail_aw = awards_crawl_stats.get("detail") or ""
+                    if len(error_samples) < 3:
+                        error_samples.append(f"Pagination Awards AO arrêtée p.{pf_aw}/{max_pages} ({reason_aw}: {detail_aw})"[:140])
                 total_aw_cards = len(aw_cards)
                 async with async_session_factory() as aw_session:
                     aw_svc = AoIngestionService(aw_session)
@@ -366,11 +384,15 @@ class AoIngestionPipeline:
                 run_status = "completed"
 
             combined_err = err_msg or (" | ".join(error_samples) if error_samples else None)
+            pages_fetched = active_crawl_stats.get("pages_fetched") if include_active else awards_crawl_stats.get("pages_fetched")
+            crawl_stop_reason = active_crawl_stats.get("stop_reason") if include_active else awards_crawl_stats.get("stop_reason")
             run_summary = {
                 "batch_id": batch_id,
                 "started_at": started_at,
                 "finished_at": datetime.now(timezone.utc).isoformat(),
                 "max_pages": max_pages,
+                "pages_fetched": pages_fetched,
+                "crawl_stop_reason": crawl_stop_reason,
                 "include_awards": include_awards,
                 "triggered_by": triggered_by,
                 "status": run_status,
