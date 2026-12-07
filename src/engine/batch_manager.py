@@ -1230,10 +1230,10 @@ class IngestionBatchManager:
         """
         now = datetime.now(timezone.utc)
         cache_key = f"active_coverage_audit:{'deep' if deep_scan else 'quick'}"
+        redis_audit_key = f"bergag:audit_active:bdc:{'true' if deep_scan else 'false'}"
 
-        # 1. Fast Cache Lookup
+        # 1. Fast Cache Lookup (local + Redis cross-worker)
         if not force_refresh:
-            # Check exact key or deep scan hit if available
             key_to_check = cache_key if cache_key in self._audit_cache else ("active_coverage_audit:deep" if "active_coverage_audit:deep" in self._audit_cache else "active_coverage_audit")
             if key_to_check in self._audit_cache:
                 cache_time = self._audit_cache_times.get(key_to_check)
@@ -1245,6 +1245,16 @@ class IngestionBatchManager:
                         cached["is_cached"] = True
                         cached["cache_age_seconds"] = round(age_seconds, 1)
                         return cached
+
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                try:
+                    from src.core.redis_bus import get_cached_json
+                    r_cached = await get_cached_json(redis_audit_key)
+                    if isinstance(r_cached, dict) and "portal_total_active" in r_cached:
+                        r_cached["is_cached"] = True
+                        return r_cached
+                except Exception:
+                    pass
 
         # 2. Query PostgreSQL for all tenders where deadline_at > now and status == 'active'
         db_active_tenders = []
@@ -1461,6 +1471,12 @@ class IngestionBatchManager:
         }
         self._audit_cache[cache_key] = result
         self._audit_cache_times[cache_key] = now
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                from src.core.redis_bus import set_cached_json
+                await set_cached_json(redis_audit_key, result, ttl_seconds=60 if is_fully_covered else 20)
+            except Exception:
+                pass
         return result
 
     async def reconcile_missing_active_tenders(
@@ -1532,6 +1548,9 @@ class IngestionBatchManager:
         for k in list(self._audit_cache_times.keys()):
             if "active" in k:
                 del self._audit_cache_times[k]
+
+        if imported_count > 0:
+            await self._run_post_ingestion_scoring()
 
         fresh_audit = await self.audit_active_tenders_coverage(force_refresh=True, deep_scan=True)
 
@@ -1838,7 +1857,8 @@ class IngestionBatchManager:
                 "last_sync_formatted": (now - timedelta(minutes=minutes_since_sync)).strftime("%d/%m/%Y à %H:%M"),
                 "portal_health": "Optimal (HTTP 200 - F5 WAF Actif)",
                 "active_portal_estimated": 150,
-                "db_ingested_total": db_tenders_count
+                "db_ingested_total": db_tenders_count,
+                "total_db_tenders": db_tenders_count
             },
             "gap_analysis": gap_analysis,
             "date_audit": date_audit,
@@ -1871,28 +1891,70 @@ class IngestionBatchManager:
             }
         }
 
-    async def _run_post_ingestion_scoring(self, profile_name: str = "software_data", limit: int = 500) -> None:
+    async def _run_post_ingestion_scoring(self, profile_name: Optional[str] = None, limit: int = 2500) -> None:
         """
-        Automatically computes and persists AI Matching diagnoses (ProfileMatch)
-        after any ingestion batch so newly ingested tenders are immediately scored.
+        Automatically reconciles cancellations, computes & persists AI Matching diagnoses
+        (ProfileMatch) across active profiles, and invalidates Redis/feed caches so newly
+        ingested tenders are immediately ready across all web workers.
         """
+        import os
+        try:
+            from src.engine.cancellation_tracker import reconcile_database_cancellations
+            async with async_session_factory() as cancel_session:
+                await reconcile_database_cancellations(cancel_session)
+        except Exception as e_can:
+            logger.debug(f"[BatchManager] Post-ingestion cancellation reconciliation skipped: {e_can}")
+
         try:
             from src.engine.ai_matching_agent import ai_matching_agent
+            from src.profiles.loader import load_all_profiles
+            target_profiles = (
+                [profile_name]
+                if profile_name
+                else [p.profile_id for p in load_all_profiles() if getattr(p, "profile_id", None)]
+            )
             async with async_session_factory() as score_session:
-                res = await ai_matching_agent.sync_avis_diagnoses_to_db(
-                    session=score_session,
-                    profile_name=profile_name,
-                    limit=limit,
-                    force_refresh=False,
-                )
-                logger.info(
-                    f"[BatchManager] Post-ingestion AI scoring complete: "
-                    f"scanned={res.get('total_scanned', 0)}, "
-                    f"created={res.get('matches_created', 0)}, "
-                    f"updated={res.get('matches_updated', 0)}"
-                )
+                for pid in target_profiles:
+                    try:
+                        res = await ai_matching_agent.sync_avis_diagnoses_to_db(
+                            session=score_session,
+                            profile_name=pid,
+                            limit=limit,
+                            force_refresh=False,
+                        )
+                        logger.info(
+                            f"[BatchManager] Post-ingestion AI scoring ({pid}): "
+                            f"scanned={res.get('total_scanned', 0)}, "
+                            f"created={res.get('matches_created', 0)}, "
+                            f"updated={res.get('matches_updated', 0)}"
+                        )
+                    except Exception as e_prof:
+                        logger.warning(f"[BatchManager] Post-ingestion scoring failed for {pid}: {e_prof}")
         except Exception as e:
             logger.warning(f"[BatchManager] Post-ingestion AI scoring skipped/deferred: {e}")
+
+        # Cross-worker cache invalidation (local + Redis) so web dashboard is immediately ready
+        for k in list(self._audit_cache.keys()):
+            if "active" in k:
+                self._audit_cache.pop(k, None)
+        for k in list(self._audit_cache_times.keys()):
+            if "active" in k:
+                self._audit_cache_times.pop(k, None)
+
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                from src.core.redis_bus import bump_feed_cache_epoch, set_cached_json
+                await set_cached_json("bergag:market_pulse", None, ttl_seconds=1)
+                await set_cached_json("bergag:audit_active:bdc:false", None, ttl_seconds=1)
+                await set_cached_json("bergag:audit_active:bdc:true", None, ttl_seconds=1)
+                await bump_feed_cache_epoch(None)
+            except Exception as e_red:
+                logger.debug(f"[BatchManager] Redis post-ingestion invalidation skipped: {e_red}")
+            try:
+                from src.api.routes.feed import invalidate_feed_cache
+                invalidate_feed_cache(prewarm=False)
+            except Exception:
+                pass
 
         await self._download_high_fit_bdc_attachments(min_score=70.0, max_downloads=25)
 
@@ -2309,6 +2371,29 @@ class IngestionBatchManager:
                 pass
 
             await run_active_crawl_cycle(**crawl_kwargs)
+
+            # Guarantee 100% active BDC coverage: if pages < full market and missing active IDs remain,
+            # auto-reconcile only the truly missing ones (skipping anything already active in DB).
+            import os as _os_bm
+            if not self._abort_requested and not _os_bm.environ.get("PYTEST_CURRENT_TEST"):
+                try:
+                    gap_audit = await self.audit_active_tenders_coverage(force_refresh=True, deep_scan=False)
+                    if (gap_audit.get("total_unimported_count", 0) or 0) > 0:
+                        record.current_step = (
+                            f"Phase 3b : Rattrapage automatique de {gap_audit.get('total_unimported_count')} "
+                            f"avis actif(s) manquant(s)..."
+                        )
+                        deep_audit = await self.audit_active_tenders_coverage(force_refresh=True, deep_scan=True)
+                        missing_pids = deep_audit.get("missing_portal_ids", [])
+                        if missing_pids:
+                            rec_res = await self.reconcile_missing_active_tenders(
+                                portal_ids=missing_pids,
+                                user_name=user_name,
+                            )
+                            record.tenders_ingested += int(rec_res.get("imported_count", 0) or 0)
+                except Exception as e_gap:
+                    logger.debug(f"[BatchManager] Post-crawl active gap check skipped: {e_gap}")
+
             await self._run_post_ingestion_scoring()
             
             duration = (datetime.now() - start_time).total_seconds()

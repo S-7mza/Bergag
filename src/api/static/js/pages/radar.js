@@ -4,6 +4,8 @@
 function radarPage() {
     return {
         loadingRadar: false,
+        _radarAbortController: null,
+        _radarRequestSeq: 0,
         awardsStats: null,
         marketRadar: {
             competitors: [],
@@ -67,6 +69,14 @@ function radarPage() {
         },
 
         async fetchMarketRadar() {
+            if (this._radarAbortController) {
+                try { this._radarAbortController.abort(); } catch (e) {}
+            }
+            const controller = new AbortController();
+            this._radarAbortController = controller;
+            const reqSeq = ++this._radarRequestSeq;
+            const signal = controller.signal;
+
             this.loadingRadar = true;
             this.syncUrl();
             try {
@@ -109,11 +119,13 @@ function radarPage() {
                 }
 
                 const [compRes, buyerRes, aoRes, statsRes] = await Promise.all([
-                    window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString()),
-                    window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString()),
-                    window.BergagAPI.get('/api/analytics/ao-awards?' + aoParams.toString()),
-                    window.BergagAPI.get('/api/admin/awards/stats'),
+                    window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString(), { signal }),
+                    window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal }),
+                    window.BergagAPI.get('/api/analytics/ao-awards?' + aoParams.toString(), { signal }),
+                    window.BergagAPI.get('/api/admin/awards/stats', { signal }),
                 ]);
+
+                if (signal.aborted || reqSeq !== this._radarRequestSeq) return;
 
                 if (compRes.ok) this.marketRadar.competitors = await compRes.json();
                 if (buyerRes.ok) this.marketRadar.buyers = await buyerRes.json();
@@ -124,10 +136,13 @@ function radarPage() {
                 }
                 if (statsRes.ok) this.awardsStats = await statsRes.json();
             } catch (e) {
+                if (e && e.name === 'AbortError') return;
                 console.error('Error fetching market radar:', e);
                 Alpine.store('app').showToast('Erreur chargement Radar.', 'error');
             } finally {
-                this.loadingRadar = false;
+                if (reqSeq === this._radarRequestSeq) {
+                    this.loadingRadar = false;
+                }
             }
         },
 

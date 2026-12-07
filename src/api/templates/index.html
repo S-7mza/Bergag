@@ -1908,38 +1908,45 @@
                         </button>
                     </div>
 
-                    <!-- Horizontal Swipeable Chip Rail -->
-                    <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-3.5 px-3.5">
+                    <!-- Row 1: Mutually Exclusive View Switcher (Pick 1) -->
+                    <div class="grid grid-cols-3 gap-1 bg-[#11141b] p-1 rounded-xl border border-white/[0.08] text-xs">
                         <button type="button" @click="minScore = 0; alignmentFilter = 'all'; fetchFeed()"
-                                :class="minScore === 0 && alignmentFilter === 'all' ? 'bg-white text-slate-950 font-bold' : 'bg-[#11141b] text-slate-300 border border-white/[0.08]'"
-                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
+                                :class="minScore === 0 && alignmentFilter === 'all' ? 'bg-white text-slate-950 font-bold shadow-sm' : 'text-slate-300 hover:text-white'"
+                                class="py-1.5 px-2 rounded-lg text-center truncate tap-scale transition-colors">
                             Toutes (<span x-text="feedStats.total || items.length"></span>)
                         </button>
                         <button type="button" @click="minScore = 80; alignmentFilter = 'all'; fetchFeed()"
-                                :class="minScore === 80 && alignmentFilter === 'all' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#11141b] text-emerald-300 border border-emerald-500/25'"
-                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
-                            ⭐ Recommandées <span x-show="feedStats.ge80 > 0" x-text="'(' + feedStats.ge80 + ')'"></span>
+                                :class="minScore === 80 && alignmentFilter === 'all' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-emerald-300 hover:bg-white/[0.04]'"
+                                class="py-1.5 px-2 rounded-lg text-center truncate tap-scale transition-colors">
+                            ⭐ Top <span x-show="feedStats.ge80 > 0" x-text="'(' + feedStats.ge80 + ')'"></span>
                         </button>
+                        <button type="button" @click="alignmentFilter = (alignmentFilter === 'aligned' ? 'all' : 'aligned'); minScore = 0; fetchFeed()"
+                                :class="alignmentFilter === 'aligned' ? 'bg-teal-400 text-slate-950 font-bold shadow-sm' : 'text-teal-300 hover:bg-white/[0.04]'"
+                                class="py-1.5 px-2 rounded-lg text-center truncate tap-scale transition-colors">
+                            ✓ Suivies <span x-show="feedStats.aligned > 0" x-text="'(' + feedStats.aligned + ')'"></span>
+                        </button>
+                    </div>
+
+                    <!-- Row 2: Combinable Multi-Select Toggles (Mix 1, 2, or all 3) -->
+                    <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-3.5 px-3.5">
+                        <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 shrink-0">+ Filtres :</span>
                         <button type="button" @click="statusFilter = (statusFilter === 'open' ? 'all' : 'open'); fetchFeed()"
-                                :class="statusFilter === 'open' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-semibold' : 'bg-[#11141b] text-slate-400 border-white/[0.08]'"
-                                class="px-3.5 py-1.5 rounded-full border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5">
-                            <span class="w-1.5 h-1.5 rounded-full" :class="statusFilter === 'open' ? 'bg-emerald-400' : 'bg-slate-600'"></span>
+                                :class="statusFilter === 'open' ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/50 font-semibold' : 'bg-[#11141b] text-slate-400 border-white/[0.08]'"
+                                class="px-3 py-1.5 rounded-lg border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5 transition-colors">
+                            <span x-text="statusFilter === 'open' ? '✓' : '+'"></span>
                             <span>Actives</span>
                         </button>
                         <button type="button" @click="publishedWithin = (publishedWithin === '24h' ? 'all' : '24h'); fetchFeed()"
-                                :class="publishedWithin === '24h' ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-[#11141b] text-cyan-300 border border-cyan-500/25'"
-                                class="px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap shrink-0 tap-scale transition-colors">
-                            🆕 24h
+                                :class="publishedWithin === '24h' ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/50 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
+                                class="px-3 py-1.5 rounded-lg border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5 transition-colors">
+                            <span x-text="publishedWithin === '24h' ? '✓' : '+'"></span>
+                            <span>🆕 24h</span>
                         </button>
                         <button type="button" @click="selectedUrgency = (selectedUrgency === '1d,2d' ? 'all' : '1d,2d'); fetchFeed()"
-                                :class="selectedUrgency === '1d,2d' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
-                                class="px-3.5 py-1.5 rounded-full border text-xs whitespace-nowrap shrink-0 tap-scale">
-                            🔥 Urgentes &lt;48h
-                        </button>
-                        <button type="button" @click="alignmentFilter = (alignmentFilter === 'aligned' ? 'all' : 'aligned'); minScore = 0; fetchFeed()"
-                                :class="alignmentFilter === 'aligned' ? 'bg-teal-500/20 text-teal-300 border-teal-500/40 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
-                                class="px-3.5 py-1.5 rounded-full border text-xs whitespace-nowrap shrink-0 tap-scale">
-                            ✓ Suivies
+                                :class="selectedUrgency === '1d,2d' ? 'bg-rose-500/20 text-rose-200 border-rose-500/50 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
+                                class="px-3 py-1.5 rounded-lg border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5 transition-colors">
+                            <span x-text="selectedUrgency === '1d,2d' ? '✓' : '+'"></span>
+                            <span>🔥 &lt;48h</span>
                         </button>
                     </div>
                 </div>
@@ -2186,13 +2193,14 @@
                 </div>
 
                 <!-- NON-BLOCKING BACKGROUND REFRESH INDICATOR (when SWR cache already hydrated instant results) -->
-                <div x-show="refreshing && !loading && !(feedProgress && feedProgress.active)" x-cloak class="flex items-center justify-between px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-300">
+                <div x-show="refreshing && !loading && !(feedProgress && feedProgress.active)" x-cloak class="relative overflow-hidden flex items-center justify-between px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-300">
+                    <div class="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-emerald-500/0 via-emerald-400 to-cyan-400 animate-pulse"></div>
                     <span class="inline-flex items-center gap-2 font-medium">
                         <svg class="w-3.5 h-3.5 animate-spin shrink-0" fill="none" viewBox="0 0 24 24">
                             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
                             <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path>
                         </svg>
-                        Actualisation en cours...
+                        Actualisation en cours... (vous pouvez changer de filtre à tout moment)
                     </span>
                     <span class="font-mono text-[10px] text-emerald-400/80" x-text="items.length + ' affichés'"></span>
                 </div>
@@ -2233,7 +2241,7 @@
 
                 <!-- TABLE VIEW (Desktop Only — Mobile uses Native Feed Cards below) -->
 
-                <div x-show="!loading && viewMode === 'table'" class="hidden md:block bg-slate-900/95 rounded-2xl border border-slate-800/90 shadow-xl overflow-hidden">
+                <div x-show="!loading && viewMode === 'table'" :class="{ 'opacity-55 pointer-events-none transition-opacity duration-150': refreshing && !loading }" class="hidden md:block bg-slate-900/95 rounded-2xl border border-slate-800/90 shadow-xl overflow-hidden">
 
                     <div class="w-full overflow-x-auto">
 
@@ -2851,7 +2859,7 @@
                             <div x-show="displayLimit < (feedStats.total || items.length)" class="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
                                 <button type="button"
                                         @click="loadMoreItems()"
-                                        :disabled="loadingMore || loadingAction !== ''"
+                                        :disabled="loading || refreshing || loadingMore || loadingAction !== ''"
                                         class="px-3.5 py-2.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-100 text-xs font-bold border border-slate-700 transition-all active:scale-95 flex items-center justify-center gap-1.5 tap-scale">
                                     <svg x-show="loadingAction === 'more'" class="animate-spin h-3.5 w-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none">
                                         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
@@ -2862,13 +2870,13 @@
 
                                 <button type="button"
                                         @click="showAllItems()"
-                                        :disabled="loadingMore || loadingAction !== ''"
+                                        :disabled="loading || refreshing || loadingMore || loadingAction !== ''"
                                         class="px-3.5 py-2.5 sm:py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold shadow-md shadow-emerald-500/15 transition-all active:scale-95 flex items-center justify-center gap-1.5 tap-scale">
                                     <svg x-show="loadingAction === 'all'" class="animate-spin h-3.5 w-3.5 text-slate-950" viewBox="0 0 24 24" fill="none">
                                         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
                                         <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path>
                                     </svg>
-                                    <span x-text="loadingAction === 'all' ? 'Chargement...' : ('Tout afficher (' + (feedStats.total || items.length) + ')')"></span>
+                                    <span x-text="loadingAction === 'all' ? 'Chargement...' : ('Tout afficher (' + activeViewTotal + ')')"></span>
                                 </button>
                             </div>
                         </div>
@@ -3053,7 +3061,7 @@
 
         <button type="button" @click="mobileFilterSheetOpen = false"
                 class="w-full py-3.5 rounded-2xl bg-emerald-500 text-slate-950 font-black text-sm tap-scale shadow-lg shadow-emerald-500/20">
-            Voir les résultats (<span x-text="feedStats.total || items.length"></span>)
+            Voir les résultats (<span x-text="activeViewTotal"></span>)
         </button>
     </div>
 </div>

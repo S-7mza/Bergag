@@ -48,8 +48,8 @@ window.BergagAPI = {
         return res;
     },
 
-    get(url) {
-        return this.request(url, { method: 'GET' });
+    get(url, options = {}) {
+        return this.request(url, { method: 'GET', ...options });
     },
 
     post(url, body = null) {

@@ -123,6 +123,7 @@ class BdcIngestionService:
         deadline_dt = safe_dt(raw_deadline) if raw_deadline else (tender.deadline_at if tender and tender.deadline_at else safe_dt(None))
         main_category = (detail_data.get("main_category") or "Fournitures")[:32]
 
+        raw_line_items = detail_data.get("line_items", [])
         if tender:
             # Explicit update requested (skip_if_exists=False)
             if raw_deadline:
@@ -137,6 +138,7 @@ class BdcIngestionService:
             tender.attachment_available = detail_data.get("attachment_available", False)
             tender.attachment_url = detail_data.get("attachment_url")
             tender.compound_natural_key = compound_key
+            tender.line_item_count = len(raw_line_items)
             
             # Clear old line items and replace
             stmt_delete = select(LineItem).where(LineItem.tender_id == portal_id)
@@ -159,7 +161,8 @@ class BdcIngestionService:
                 deadline_at=deadline_dt,
                 status="active",
                 attachment_available=detail_data.get("attachment_available", False),
-                attachment_url=detail_data.get("attachment_url")
+                attachment_url=detail_data.get("attachment_url"),
+                line_item_count=len(raw_line_items),
             )
             self.session.add(tender)
 

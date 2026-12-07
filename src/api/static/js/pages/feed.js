@@ -950,6 +950,8 @@
                 _fetchMorePromise: null,
                 _feedUrlCache: new Map(),
                 _basePoolByKey: new Map(),
+                _feedRequestSeq: 0,
+                _feedDebounceTimer: null,
 
                 _parseFrDateMs(str) {
                     if (!str) return NaN;
@@ -1093,7 +1095,6 @@
                             const more = await res.json();
                             if (!Array.isArray(more) || more.length === 0) {
                                 this.serverFeedExhausted = true;
-                                this.feedStats.total = this.items.length;
                                 return;
                             }
                             this._fetchMoreErrorTs = 0;
@@ -1102,7 +1103,6 @@
                             this.items = [...this.items, ...uniqueMore];
                             if (more.length < batchSize) {
                                 this.serverFeedExhausted = true;
-                                this.feedStats.total = this.items.length;
                             }
                         } catch (e) {
                             this._fetchMoreErrorTs = Date.now();
@@ -1116,6 +1116,19 @@
                     await run;
                 },
 
+                get activeViewTotal() {
+                    if (this.alignmentFilter === 'aligned') {
+                        return this.feedStats.aligned || this.items.length;
+                    }
+                    if (Number(this.minScore || 0) >= 80 && this.alignmentFilter === 'all') {
+                        return this.feedStats.ge80 || this.items.length;
+                    }
+                    if (Number(this.minScore || 0) >= 50 && this.alignmentFilter === 'all') {
+                        return this.feedStats.ge50 || this.items.length;
+                    }
+                    return this.feedStats.total || this.items.length;
+                },
+
                 async showAllItems() {
                     if (this.loadingAction === 'all') return;
                     this.loadingAction = 'all';
@@ -1124,12 +1137,11 @@
                         if (this._fetchMorePromise) {
                             await this._fetchMorePromise;
                         }
-                        if (!this.serverFeedExhausted && this.items.length < (this.feedStats.total || 0)) {
+                        if (!this.serverFeedExhausted && this.items.length < (this.activeViewTotal || 0)) {
                             await this.fetchMoreFromServer(5000);
                         }
                         await new Promise(r => setTimeout(r, 180));
                         this.displayLimit = this.items.length;
-                        this.feedStats.total = Math.max(this.feedStats.total || 0, this.items.length);
                         this.showToast(`✓ ${this.items.length.toLocaleString('fr-FR')} consultations affichées`, 'success');
                     } finally {
                         this.loadingAction = '';
@@ -1146,18 +1158,17 @@
                         if (this.displayLimit < this.items.length) {
                             await new Promise(r => setTimeout(r, 150));
                             this.displayLimit = Math.min(this.items.length, this.displayLimit + 50);
-                            if (!this.serverFeedExhausted && (this.items.length - this.displayLimit) <= 50 && this.items.length < (this.feedStats.total || 0)) {
+                            if (!this.serverFeedExhausted && (this.items.length - this.displayLimit) <= 50 && this.items.length < (this.activeViewTotal || 0)) {
                                 this.fetchMoreFromServer(100);
                             }
                             return;
                         }
 
-                        if (!this.serverFeedExhausted && this.items.length < (this.feedStats.total || 0)) {
+                        if (!this.serverFeedExhausted && this.items.length < (this.activeViewTotal || 0)) {
                             await this.fetchMoreFromServer(100);
                             this.displayLimit = Math.min(this.items.length, this.displayLimit + 50);
                         } else {
                             this.displayLimit = this.items.length;
-                            this.feedStats.total = this.items.length;
                         }
                     } finally {
                         this.loadingAction = '';
@@ -2089,7 +2100,21 @@
                     this.feedProgress.active = false;
                 },
 
+                scheduleFeedFetch(delayMs = 150) {
+                    if (this._feedDebounceTimer) {
+                        clearTimeout(this._feedDebounceTimer);
+                    }
+                    this._feedDebounceTimer = setTimeout(() => {
+                        this._feedDebounceTimer = null;
+                        this.fetchFeed();
+                    }, delayMs);
+                },
+
                 async fetchFeed() {
+                    if (this._feedDebounceTimer) {
+                        clearTimeout(this._feedDebounceTimer);
+                        this._feedDebounceTimer = null;
+                    }
                     if (window.BergagPWA && this.selectedProfile) {
                         window.BergagPWA.setActiveProfile(this.selectedProfile);
                     }
@@ -2101,6 +2126,7 @@
                     }
                     const currentController = new AbortController();
                     this._feedAbortController = currentController;
+                    const reqSeq = ++this._feedRequestSeq;
                     const signal = currentController.signal;
 
                     const isDefaultFeed = !this.searchQuery
@@ -2250,7 +2276,7 @@
                             credentials: 'same-origin',
                             headers: hdrs,
                         });
-                        if (signal.aborted) return;
+                        if (signal.aborted || reqSeq !== this._feedRequestSeq) return;
 
                         const fetchedItems = await res.json();
                         this.items = this._freezeHeavySubObjects(Array.isArray(fetchedItems) ? fetchedItems : []);

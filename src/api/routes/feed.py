@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
 from typing import Optional, List, Dict, Any, Tuple
-from fastapi import APIRouter, Depends, Query, HTTPException, Response, UploadFile, File, Header
+from fastapi import APIRouter, Depends, Query, HTTPException, Request, Response, UploadFile, File, Header
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, desc, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -823,6 +823,7 @@ async def get_tender_feed(
     role: Optional[str] = Query("admin", description="Current user role for RBAC scoping"),
     limit: int = Query(2500, ge=1, le=5000),
     offset: int = Query(0, ge=0, description="Pagination offset into the sorted feed"),
+    request: Request = None,
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ):
@@ -1197,6 +1198,9 @@ async def get_tender_feed(
                 res = await session.execute(stmt)
                 tenders = res.scalars().all()
 
+                if request is not None and await request.is_disconnected():
+                    return []
+
                 ao_ids = [t.portal_id for t in tenders if getattr(t, "source_type", "bdc") == "ao"]
                 ao_details_map: Dict[int, Dict[str, Any]] = {}
                 if ao_ids:
@@ -1238,6 +1242,8 @@ async def get_tender_feed(
                 new_ai_computed = False
                 for idx, t in enumerate(tenders):
                     if idx % 50 == 49:
+                        if request is not None and await request.is_disconnected():
+                            return []
                         await asyncio.sleep(0)
                     tender_dict = {
                         "portal_id": t.portal_id,

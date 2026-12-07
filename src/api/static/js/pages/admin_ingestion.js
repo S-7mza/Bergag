@@ -36,6 +36,7 @@ function adminIngestionPage() {
         histPages: 20,
         showHistoricalBox: false,
         batchFilter: 'all',
+        batchSourceFilter: 'all',
         recentProfileDays: 2,
         recentProfileSource: 'all',
         recentProfileId: 'special_ai_hybrid',
@@ -116,15 +117,54 @@ function adminIngestionPage() {
         },
 
         get filteredBatches() {
-            const batches = this.ingestionData?.batches || [];
-            if (this.batchFilter === 'all') return batches;
+            const bdcBatches = (this.ingestionData?.batches || []).map((b) => ({
+                ...b,
+                source_kind: 'bdc',
+                display_id: b.batch_id || b.id,
+                display_type: b.trigger_label || b.trigger_type || 'BDC',
+                display_fetched: b.cards_scraped ?? b.total_fetched ?? 0,
+                display_ingested: b.tenders_ingested ?? b.new_tenders ?? 0,
+                display_errors: b.errors_count || 0,
+            }));
+
+            const aoRuns = (this.aoStatus?.history || []).map((h, idx) => {
+                const isJal = h.type === 'jal_backfill' || (!h.max_pages && (h.scanned !== undefined || h.updated_winners !== undefined));
+                const aoCount = Number(h.ingested || 0);
+                const awCount = Number(h.awards_ingested || 0);
+                const errCount = Number(h.errors || 0);
+                const statusVal = h.status || (h.error_message ? 'failed' : 'completed');
+                return {
+                    ...h,
+                    source_kind: 'ao',
+                    display_id: h.batch_id || `AO-${(h.started_at || h.finished_at || String(idx)).slice(0, 16).replace(/[^0-9A-Za-z]/g, '')}`,
+                    display_type: isJal
+                        ? `JAL AO (${h.scanned || 0} scannés)`
+                        : `Sync AO (${h.max_pages || '?'}p${h.include_awards ? ' + Awards' : ''})`,
+                    status: statusVal,
+                    trigger_type: 'ao',
+                    display_fetched: isJal ? (h.scanned || 0) : (aoCount + awCount),
+                    display_ingested: isJal ? (Number(h.updated_winners || 0) + Number(h.updated_amounts || 0)) : (aoCount + awCount),
+                    display_errors: errCount,
+                };
+            });
+
+            let combined = [...bdcBatches, ...aoRuns];
+            combined.sort((a, b) => String(b.started_at || b.finished_at || '').localeCompare(String(a.started_at || a.finished_at || '')));
+
+            if (this.batchSourceFilter === 'bdc') {
+                combined = combined.filter((b) => b.source_kind === 'bdc');
+            } else if (this.batchSourceFilter === 'ao') {
+                combined = combined.filter((b) => b.source_kind === 'ao');
+            }
+
+            if (this.batchFilter === 'all') return combined;
             if (this.batchFilter === 'historical') {
-                return batches.filter((b) => b.trigger_type === 'historical');
+                return combined.filter((b) => b.trigger_type === 'historical');
             }
             if (this.batchFilter === 'errors') {
-                return batches.filter((b) => (b.errors_count || 0) > 0 || b.status === 'failed' || b.status === 'interrupted');
+                return combined.filter((b) => (b.display_errors || 0) > 0 || b.status === 'failed' || b.status === 'interrupted');
             }
-            return batches.filter((b) => b.status === this.batchFilter);
+            return combined.filter((b) => b.status === this.batchFilter);
         },
 
         async fetchIngestionDashboard() {

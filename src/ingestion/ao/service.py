@@ -77,6 +77,7 @@ class AoIngestionService:
         if not existing_li:
             lots = ao_data.get("lots") or []
             if lots:
+                tender.line_item_count = len(lots)
                 for idx, lot in enumerate(lots, start=1):
                     self.session.add(LineItem(
                         tender_id=portal_id,
@@ -87,6 +88,7 @@ class AoIngestionService:
                         quantity=Decimal("1.00"),
                     ))
             else:
+                tender.line_item_count = 1
                 self.session.add(LineItem(
                     tender_id=portal_id,
                     item_order=1,
