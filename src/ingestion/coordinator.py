@@ -277,30 +277,28 @@ class IngestionCoordinator:
         }
 
     @staticmethod
-    async def recover_stale_batches(session: AsyncSession, stale_minutes: int = 30) -> Dict[str, Any]:
+    async def recover_stale_batches(
+        session: AsyncSession,
+        stale_minutes: int = 30,
+        *,
+        on_boot: bool = False,
+    ) -> Dict[str, Any]:
         """
         Auto-heals batches left stuck in `in_progress` after a worker crash, SIGTERM, or deploy.
-        If checkpoint_data exists, transitions cleanly to `paused` with `resume_eligible=True`
-        so the batch can continue without restarting from scratch.
+        When `on_boot=True`, also collects batches gracefully paused on shutdown (`server_restart`)
+        and recovers any `in_progress` row immediately regardless of heartbeat age.
         """
         now = datetime.now(timezone.utc)
-        cutoff = now - timedelta(minutes=stale_minutes)
+        cutoff = now if on_boot else (now - timedelta(minutes=stale_minutes))
         heartbeat_col = func.coalesce(IngestionBatch.checkpoint_updated_at, IngestionBatch.started_at)
 
-        stale_rows = list(
-            (
-                await session.execute(
-                    select(IngestionBatch).where(
-                        IngestionBatch.status == "in_progress",
-                        heartbeat_col < cutoff,
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
+        stmt_stale = select(IngestionBatch).where(IngestionBatch.status == "in_progress")
+        if not on_boot:
+            stmt_stale = stmt_stale.where(heartbeat_col < cutoff)
+        stale_rows = list((await session.execute(stmt_stale)).scalars().all())
 
         auto_resume_ids: List[str] = []
+        seen_ids: set[str] = set()
         batches_recovered = 0
         for b in stale_rows:
             has_cp = bool(getattr(b, "checkpoint_data", None))
@@ -326,8 +324,32 @@ class IngestionCoordinator:
             )
             b.events_log = ev_log[:30]
             if has_cp and getattr(b, "auto_resume", False):
-                auto_resume_ids.append(str(b.batch_id))
+                bid_s = str(b.batch_id)
+                if bid_s not in seen_ids:
+                    seen_ids.add(bid_s)
+                    auto_resume_ids.append(bid_s)
             batches_recovered += 1
+
+        if on_boot:
+            paused_boot_rows = list(
+                (
+                    await session.execute(
+                        select(IngestionBatch).where(
+                            IngestionBatch.status == "paused",
+                            IngestionBatch.auto_resume.is_(True),
+                            IngestionBatch.resume_eligible.is_(True),
+                            IngestionBatch.crawl_stop_reason == "server_restart",
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for pb in paused_boot_rows:
+                bid_s = str(pb.batch_id)
+                if getattr(pb, "checkpoint_data", None) and bid_s not in seen_ids:
+                    seen_ids.add(bid_s)
+                    auto_resume_ids.append(bid_s)
 
         retry_res = await session.execute(
             update(IngestionRetryItem)
@@ -338,7 +360,7 @@ class IngestionCoordinator:
             .values(status="pending", next_retry_at=now)
         )
         retries_reset = int(retry_res.rowcount or 0)
-        if batches_recovered > 0:
+        if batches_recovered > 0 or on_boot:
             for dom in ("bdc", "bdc:active", "ao", "ao:active", "awards", "awards:bdc", "awards:ao", "dce:playwright"):
                 await release_ingestion_lock(dom)
         return {

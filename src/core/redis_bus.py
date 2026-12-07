@@ -267,6 +267,13 @@ async def enqueue_job(
     meta["backend"] = "local_asyncio"
     if local_coro_factory is not None:
         async def _runner():
+            if _defer_by is not None:
+                try:
+                    delay_s = max(0.0, float(_defer_by.total_seconds()))
+                    if delay_s > 0:
+                        await asyncio.sleep(delay_s)
+                except Exception:
+                    pass
             await update_job_state(job_id, status="in_progress", progress=15, message="Traitement en cours...")
             try:
                 res = await local_coro_factory(job_id)

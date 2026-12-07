@@ -50,6 +50,16 @@ logger = logging.getLogger(__name__)
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
 
+async def _startup_auto_resume_batches():
+    """Ensures any interrupted/paused auto-resumable batch continues automatically after deploy/restart."""
+    await asyncio.sleep(4)
+    try:
+        from src.workers.tasks import crawl_worker_on_startup
+        await crawl_worker_on_startup({})
+    except Exception as e:
+        logger.debug(f"Web startup auto-resume skipped: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -65,12 +75,19 @@ async def lifespan(app: FastAPI):
             bg_tasks.append(asyncio.create_task(_background_db_matching_sync()))
             bg_tasks.append(asyncio.create_task(_background_prewarm_feed_caches()))
             bg_tasks.append(asyncio.create_task(_autonomous_ingestion_scheduler()))
+            bg_tasks.append(asyncio.create_task(_startup_auto_resume_batches()))
         else:
             logger.info("In-web background loops disabled (handled by dedicated worker/scheduler containers).")
 
     try:
         yield
     finally:
+        if not os.environ.get("PYTEST_CURRENT_TEST") and settings.enable_in_web_background_tasks:
+            try:
+                from src.workers.tasks import crawl_worker_on_shutdown
+                await crawl_worker_on_shutdown({})
+            except Exception:
+                pass
         for task in bg_tasks:
             if not task.done():
                 task.cancel()

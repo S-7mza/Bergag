@@ -2341,7 +2341,9 @@ class IngestionBatchManager:
                 if resume_batch_id
                 else f"Phase 1 : Plan d'exécution validé. Scan ciblé de {pages} pages (~{pages * 50} BDC sur portail TGR)"
             ),
-            progress_pct=5
+            progress_pct=5,
+            resume_eligible=True,
+            auto_resume=True,
         )
         self.batches = [b for b in self.batches if b.batch_id != batch_id]
         self.batches.append(record)
@@ -2349,6 +2351,20 @@ class IngestionBatchManager:
         self._save_to_storage()
         try:
             await self._save_batch_to_db(record)
+            from src.ingestion.coordinator import IngestionCoordinator
+            async with async_session_factory() as cp_init_sess:
+                await IngestionCoordinator.save_batch_checkpoint(
+                    cp_init_sess,
+                    batch_id,
+                    {
+                        "mode": "incremental",
+                        "params": {"pages": pages, "trigger_type": trigger_type, "send_emails": send_emails},
+                    },
+                    progress_pct=5,
+                    current_phase="plan",
+                    current_step=record.current_step,
+                )
+                await cp_init_sess.commit()
         except Exception:
             pass
 

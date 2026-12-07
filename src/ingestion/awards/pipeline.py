@@ -167,7 +167,7 @@ class AwardsIngestionPipeline:
                             current_phase="discovery",
                             progress_pct=5,
                             resume_eligible=True,
-                            auto_resume=bool(full_backfill),
+                            auto_resume=True,
                             checkpoint_data=checkpoint_state,
                         )
                     )

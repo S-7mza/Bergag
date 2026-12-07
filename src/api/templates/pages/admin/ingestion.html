@@ -68,6 +68,30 @@
         </div>
     </div>
 
+    <!-- Non-blocking Queued-After-Active Banner with Optional Force Start -->
+    <div x-show="queuedNotice" x-cloak
+         class="rounded-2xl bg-indigo-950/60 border border-indigo-500/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div class="space-y-0.5 min-w-0">
+            <div class="font-bold text-indigo-200 flex items-center gap-2">
+                <span class="animate-pulse">⏳</span>
+                <span x-text="queuedNotice?.message"></span>
+            </div>
+            <div x-show="queuedNotice?.activeConflict?.batch_id" class="text-[11px] font-mono text-slate-300 truncate"
+                 x-text="'Lot actif conservé : ' + (queuedNotice?.activeConflict?.batch_id || '') + ' (' + Math.round(queuedNotice?.activeConflict?.progress_pct || 0) + '%)'"></div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+            <button type="button" x-show="queuedNotice?.forceFn"
+                    @click="const fn = queuedNotice?.forceFn; queuedNotice = null; if (fn) fn();"
+                    class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs tap-scale">
+                ⚡ Forcer maintenant (arrêter l’actuel)
+            </button>
+            <button type="button" @click="queuedNotice = null"
+                    class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs">
+                Fermer
+            </button>
+        </div>
+    </div>
+
     <!-- ====================================================================== -->
     <!-- ZERO-LOSS RESUMABLE RECOVERY BANNER (Paused / Interrupted / Incomplete) -->
     <!-- ====================================================================== -->
@@ -1051,6 +1075,11 @@
                     <span>🔄</span>
                     <span>Redémarrer Service</span>
                 </button>
+                <button type="button" @click="resolveConflictAndStart('queue')" :disabled="conflictActionBusy"
+                        class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center gap-1.5 tap-scale">
+                    <span>⏳</span>
+                    <span>Attendre la fin &amp; Lancer</span>
+                </button>
                 <button x-show="batchConflictModal?.conflict?.can_pause" type="button"
                         @click="resolveConflictAndStart('pause')" :disabled="conflictActionBusy"
                         class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 tap-scale">
@@ -1059,8 +1088,8 @@
                 </button>
                 <button type="button" @click="resolveConflictAndStart('abort')" :disabled="conflictActionBusy"
                         class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-bold text-xs inline-flex items-center gap-1.5 tap-scale">
-                    <span>⏹</span>
-                    <span x-text="conflictActionBusy ? 'Traitement...' : 'Annuler l’actuel &amp; Lancer'"></span>
+                    <span>⚡</span>
+                    <span x-text="conflictActionBusy ? 'Traitement...' : 'Forcer l’arrêt &amp; Lancer'"></span>
                 </button>
             </div>
         </div>

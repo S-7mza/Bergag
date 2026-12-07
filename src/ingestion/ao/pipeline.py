@@ -386,7 +386,7 @@ class AoIngestionPipeline:
         ingested = 0
         awards_ingested = 0
         errors = 0
-        effective_auto_resume = bool(auto_resume if auto_resume is not None else ((full_backfill or catchup_missing) and include_active))
+        effective_auto_resume = bool(auto_resume if auto_resume is not None else (include_active or include_awards))
 
         if resume_batch_id:
             try:

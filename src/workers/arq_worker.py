@@ -3,6 +3,7 @@ from arq.connections import RedisSettings
 from src.config.settings import settings
 from src.core.redis_bus import QUEUE_CRAWL, QUEUE_FAST
 from src.workers.tasks import (
+    crawl_worker_on_shutdown,
     crawl_worker_on_startup,
     task_attachment_fetch_and_extract,
     task_backfill_ao_awards,
@@ -54,7 +55,8 @@ class CrawlWorkerSettings:
         task_resume_batch,
     ]
     on_startup = crawl_worker_on_startup
+    on_shutdown = crawl_worker_on_shutdown
     queue_name = QUEUE_CRAWL
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
-    max_jobs = 2
+    max_jobs = 4
     job_timeout = 3600

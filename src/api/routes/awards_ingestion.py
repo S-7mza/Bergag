@@ -57,6 +57,8 @@ class AwardsSyncRequest(BaseModel):
     keyword: Optional[str] = Field(default=None, description="Mot-clé de filtrage")
     category: Optional[str] = Field(default=None, description="Catégorie (1: Travaux, 2: Fournitures, 3: Services)")
     full_backfill: bool = Field(default=False, description="Désactive l'arrêt anticipé après 2 pages déjà connues")
+    queue_if_running: bool = Field(default=False, description="Attendre la fin de la sync Awards active avant de démarrer")
+    force: bool = Field(default=False, description="Forcer l'arrêt de la sync Awards active et démarrer immédiatement")
 
 @router.get("/stats")
 async def get_awards_stats(
@@ -101,30 +103,72 @@ async def trigger_awards_sync(
     user: User = Depends(require_role(["admin"]))
 ):
     """
-    Triggers an autonomous awards synchronization cycle in the background (Admin only).
-    Crawls historical results from /bdc/entreprise/consultation/resultat at pageSize=50.
+    Triggers an autonomous awards synchronization cycle onto ARQ crawl worker (Admin only).
+    If another Awards sync is running: queues behind it when `queue_if_running=True`,
+    replaces it when `force=True`, or returns HTTP 409 conflict details.
     """
-    if awards_batch_manager.is_sync_running():
-        from src.api.routes.batches import build_running_batch_conflict_response
-        return await build_running_batch_conflict_response(
-            "awards",
-            "Une synchronisation des attributions est déjà en cours.",
+    from src.api.routes.batches import handle_active_batch_policy
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, register_deferred_job
+
+    pol = await handle_active_batch_policy(
+        "awards",
+        force=req.force,
+        queue_if_running=req.queue_if_running,
+        user_name=user.full_name,
+        conflict_message="Une synchronisation des attributions est déjà en cours.",
+    )
+    if pol is not None and not isinstance(pol, dict):
+        return pol
+    queued_behind = isinstance(pol, dict) and pol.get("_policy") == "queue_after_active"
+
+    async def _local(job_id: str):
+        from src.workers.tasks import task_run_awards_sync
+        return await task_run_awards_sync(
+            {"job_id": job_id},
+            pages=req.pages,
+            page_size=req.page_size,
+            date_start=req.date_start,
+            date_end=req.date_end,
+            keyword=req.keyword,
+            category=req.category,
+            full_backfill=req.full_backfill,
+            triggered_by=user.full_name,
         )
 
-    bg_tasks.add_task(
-        awards_batch_manager.execute_sync,
+    meta = await enqueue_job(
+        "task_run_awards_sync",
         pages=req.pages,
         page_size=req.page_size,
         date_start=req.date_start,
         date_end=req.date_end,
         keyword=req.keyword,
         category=req.category,
-        user_name=user.full_name,
         full_backfill=req.full_backfill,
+        triggered_by=user.full_name,
+        queue_name=QUEUE_CRAWL,
+        local_coro_factory=_local,
     )
+
+    if queued_behind:
+        await register_deferred_job(
+            "awards:bdc",
+            "task_run_awards_sync:awards:bdc",
+            task_name="task_run_awards_sync",
+            label=f"Attributions ({req.pages}p)",
+            defer_seconds=20,
+        )
+        return {
+            "status": "queued_after_active",
+            "queued": True,
+            "job_id": meta["job_id"],
+            "conflict": pol["conflict"],
+            "message": f"⏳ Sync Attributions ({req.pages}p) mise en file — démarrera après la sync active.",
+            "pages_requested": req.pages,
+        }
 
     return {
         "status": "sync_started",
+        "job_id": meta["job_id"],
         "message": f"Synchronisation des attributions démarrée ({req.pages} pages, ~{req.pages * req.page_size} avis).",
         "pages_requested": req.pages
     }

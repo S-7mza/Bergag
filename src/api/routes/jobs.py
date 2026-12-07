@@ -77,28 +77,56 @@ async def read_active_jobs(
             "steps": res.get("steps") or [],
         })
 
-    # Include live singleton ingestion/sync processes if running without an active Redis job entry
+    # Include live singleton / Redis ingestion states so mobile Progress Center never misses active syncs
     try:
-        from src.ingestion.bdc.batches import batch_manager
+        from src.core.redis_bus import get_live_ingestion_state
+        from src.engine.batch_manager import batch_manager
+
+        bdc_live = await get_live_ingestion_state("bdc")
         ab = getattr(batch_manager, "active_batch", None)
-        if ab is not None and getattr(ab, "status", "") == "in_progress":
-            d = ab.to_dict()
-            done = int(d.get("processed_items") or d.get("inserted_count") or 0)
-            tot = int(d.get("total_items") or d.get("expected_count") or 0)
-            pct = min(99, int((done / tot) * 100)) if tot > 0 else 25
-            if not any("ingestion" in (it.get("action_url") or "") for it in items):
+        d = bdc_live if (isinstance(bdc_live, dict) and bdc_live.get("status") in ("in_progress", "resuming", "running")) else (
+            ab.to_dict() if (ab is not None and getattr(ab, "status", "") in ("in_progress", "resuming")) else None
+        )
+        if d is not None:
+            pct = max(2, min(99, int(round(float(d.get("progress_pct") or 0)))))
+            if not any("ingestion" in (it.get("action_url") or "") and "bdc" in (it.get("id") or "").lower() for it in items):
                 items.append({
                     "id": f"live_batch_{d.get('batch_id', 'bdc')}",
                     "kind": "server_live",
                     "job_id": "",
-                    "title": "Ingestion BDC en cours",
+                    "title": f"Ingestion BDC ({d.get('batch_id', '')})",
                     "icon": "📥",
                     "action_url": "/admin/ingestion",
                     "status": "in_progress",
                     "progress": pct,
-                    "message": f"Lot #{d.get('batch_id', '')} : {done}/{tot or '?'} avis",
+                    "message": str(d.get("current_step") or d.get("current_phase") or "Ingestion BDC en cours..."),
                     "steps": [],
                 })
+    except Exception:
+        pass
+
+    try:
+        from src.core.redis_bus import get_live_ingestion_state
+        from src.ingestion.ao.pipeline import ao_ingestion_manager
+
+        ao_live = await get_live_ingestion_state("ao")
+        ao_d = ao_live if (isinstance(ao_live, dict) and ao_live.get("status") in ("in_progress", "resuming", "running")) else (
+            dict(ao_ingestion_manager.current_run) if (ao_ingestion_manager.is_running and ao_ingestion_manager.current_run) else None
+        )
+        if ao_d is not None:
+            pct = max(2, min(99, int(round(float(ao_d.get("progress_pct") or 0)))))
+            items.append({
+                "id": f"live_ao_{ao_d.get('batch_id', 'ao')}",
+                "kind": "server_live",
+                "job_id": "",
+                "title": f"Sync AO ({ao_d.get('batch_id', '')})",
+                "icon": "🏛️",
+                "action_url": "/admin/ingestion",
+                "status": "in_progress",
+                "progress": pct,
+                "message": str(ao_d.get("current_step") or ao_d.get("phase_label") or ao_d.get("current_item") or "Sync AO en cours..."),
+                "steps": [],
+            })
     except Exception:
         pass
 
@@ -106,6 +134,7 @@ async def read_active_jobs(
         from src.api.routes.awards_ingestion import get_awards_sync_state
         aw = await get_awards_sync_state()
         if isinstance(aw, dict) and aw.get("is_running"):
+            aj = aw.get("active_job") or {}
             items.append({
                 "id": "live_awards_sync",
                 "kind": "server_live",
@@ -114,8 +143,8 @@ async def read_active_jobs(
                 "icon": "🏆",
                 "action_url": "/admin/ingestion",
                 "status": "in_progress",
-                "progress": int(aw.get("progress") or 40),
-                "message": str(aw.get("message") or "Synchronisation des attributions en cours..."),
+                "progress": int(aj.get("progress_pct") or aw.get("progress") or 40),
+                "message": str(aj.get("current_step") or aw.get("message") or "Synchronisation des attributions en cours..."),
                 "steps": [],
             })
     except Exception:

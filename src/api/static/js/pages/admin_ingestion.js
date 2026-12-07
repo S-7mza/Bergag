@@ -59,6 +59,7 @@ function adminIngestionPage() {
         batchFilter: 'all',
         batchSourceFilter: 'all',
         forcePollUntil: 0,
+        queuedNotice: null,
 
         // Daily BDC & AO ingestion volume (Dashboard)
         dailyVolume: null,
@@ -437,6 +438,21 @@ function adminIngestionPage() {
             return false;
         },
 
+        _handleQueuedAfterActive(res, data, requestedLabel, forceFn) {
+            if (res.ok && data?.status === 'queued_after_active') {
+                this.forcePollUntil = Date.now() + 30000;
+                this.queuedNotice = {
+                    message: data.message || 'Lot mis en file d’attente — démarrera automatiquement après le lot actif.',
+                    requestedLabel: requestedLabel || 'Nouveau lot',
+                    activeConflict: data.conflict || {},
+                    forceFn: forceFn || null,
+                };
+                Alpine.store('app').showToast(this.queuedNotice.message, 'info');
+                return true;
+            }
+            return false;
+        },
+
         async resolveConflictAndStart(mode = 'abort') {
             if (!this.batchConflictModal || this.conflictActionBusy) return;
             const modal = this.batchConflictModal;
@@ -447,6 +463,13 @@ function adminIngestionPage() {
             this.conflictActionBusy = true;
             try {
                 let actRes;
+                if (mode === 'queue') {
+                    this.batchConflictModal = null;
+                    if (typeof retryFn === 'function') {
+                        await retryFn(false);
+                    }
+                    return;
+                }
                 if (mode === 'pause' && bid) {
                     actRes = await window.BergagAPI.post(`/api/admin/ingestion/batches/${encodeURIComponent(bid)}/pause`);
                 } else if (dom === 'ao') {
@@ -479,16 +502,23 @@ function adminIngestionPage() {
             }
         },
 
-        async triggerIncrementalBatch() {
+        async triggerIncrementalBatch(forceStart = false) {
             try {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/batches/trigger', {
                     pages: parseInt(this.batchPages, 10),
+                    queue_if_running: !forceStart,
+                    force: !!forceStart,
                 });
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, `Lot manuel BDC (${this.batchPages} pages)`, () => this.triggerIncrementalBatch())) {
+                if (this._handleBatchConflict(res, data, `Lot manuel BDC (${this.batchPages} pages)`, () => this.triggerIncrementalBatch(true))) {
+                    return;
+                }
+                if (this._handleQueuedAfterActive(res, data, `Lot manuel BDC (${this.batchPages} pages)`, () => this.triggerIncrementalBatch(true))) {
+                    await this.fetchIngestionDashboard();
                     return;
                 }
                 if (res.ok) {
+                    this.queuedNotice = null;
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Ingestion BDC Actifs', icon: '📥', message: 'Lot BDC en cours...' });
                     Alpine.store('app').showToast(data.message || 'Lot d’ingestion BDC mis en file.', 'success');
@@ -501,7 +531,7 @@ function adminIngestionPage() {
             }
         },
 
-        async triggerHistoricalBatch() {
+        async triggerHistoricalBatch(forceStart = false) {
             if (!this.histStartDate) {
                 Alpine.store('app').showToast('Veuillez saisir une date (JJ/MM/AAAA).', 'warning');
                 return;
@@ -513,12 +543,20 @@ function adminIngestionPage() {
                     period_mode: 'range',
                     pages: parseInt(this.histPages || 20, 10),
                     send_emails: false,
+                    queue_if_running: !forceStart,
+                    force: !!forceStart,
                 });
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, `Rattrapage historique (${this.histStartDate} → ${this.histEndDate || this.histStartDate})`, () => this.triggerHistoricalBatch())) {
+                if (this._handleBatchConflict(res, data, `Rattrapage historique (${this.histStartDate} → ${this.histEndDate || this.histStartDate})`, () => this.triggerHistoricalBatch(true))) {
+                    return;
+                }
+                if (this._handleQueuedAfterActive(res, data, `Rattrapage historique (${this.histStartDate} → ${this.histEndDate || this.histStartDate})`, () => this.triggerHistoricalBatch(true))) {
+                    this.showHistoricalBox = false;
+                    await this.fetchIngestionDashboard();
                     return;
                 }
                 if (res.ok) {
+                    this.queuedNotice = null;
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Ingestion Historique BDC', icon: '📜', message: 'Rattrapage historique...' });
                     Alpine.store('app').showToast(data.message || 'Rattrapage historique lancé.', 'success');
@@ -639,9 +677,6 @@ function adminIngestionPage() {
             try {
                 const res = await window.BergagAPI.post(`/api/admin/ingestion/batches/${encodeURIComponent(batchId)}/pause`);
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, `Synchronisation AO (${pages}p)`, () => this.triggerAoSync(pagesOverride, includeActive, fullBackfill))) {
-                    return;
-                }
                 if (res.ok) {
                     this.forcePollUntil = Date.now() + 20000;
                     Alpine.store('app').showToast(data.message || 'Pause propre demandée — sauvegarde du checkpoint...', 'warning');
@@ -732,15 +767,23 @@ function adminIngestionPage() {
             }
         },
 
-        async syncAllActiveMarket() {
+        async syncAllActiveMarket(forceStart = false) {
             this.syncingAllActive = true;
             try {
-                const res = await window.BergagAPI.post('/api/admin/ingestion/audit-active/sync-all', {});
+                const res = await window.BergagAPI.post('/api/admin/ingestion/audit-active/sync-all', {
+                    queue_if_running: !forceStart,
+                    force: !!forceStart,
+                });
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, 'Synchronisation 100% Marché Actif BDC', () => this.syncAllActiveMarket())) {
+                if (this._handleBatchConflict(res, data, 'Synchronisation 100% Marché Actif BDC', () => this.syncAllActiveMarket(true))) {
+                    return;
+                }
+                if (this._handleQueuedAfterActive(res, data, 'Synchronisation 100% Marché Actif BDC', () => this.syncAllActiveMarket(true))) {
+                    await this.fetchIngestionDashboard();
                     return;
                 }
                 if (res.ok) {
+                    this.queuedNotice = null;
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Synchronisation 100% BDC', icon: '📥', message: 'Sync complète BDC...' });
                     Alpine.store('app').showToast(data.message || 'Synchronisation 100% BDC lancée.', 'success');
@@ -755,15 +798,20 @@ function adminIngestionPage() {
             }
         },
 
-        async drainRetryQueue() {
+        async drainRetryQueue(forceStart = false) {
             this.drainingRetry = true;
             try {
-                const res = await window.BergagAPI.post('/api/admin/ingestion/retry-queue/drain?source_type=bdc&limit=40');
+                const res = await window.BergagAPI.post(`/api/admin/ingestion/retry-queue/drain?source_type=bdc&limit=40&queue_if_running=${!forceStart}&force=${!!forceStart}`);
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, 'Rattrapage File Zéro-Perte', () => this.drainRetryQueue())) {
+                if (this._handleBatchConflict(res, data, 'Rattrapage File Zéro-Perte', () => this.drainRetryQueue(true))) {
+                    return;
+                }
+                if (this._handleQueuedAfterActive(res, data, 'Rattrapage File Zéro-Perte', () => this.drainRetryQueue(true))) {
+                    await this.fetchIngestionDashboard();
                     return;
                 }
                 if (res.ok) {
+                    this.queuedNotice = null;
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Rattrapage File Zero-Perte', icon: '🔁', message: 'Drainage de la file...' });
                     Alpine.store('app').showToast(data.message || 'Rattrapage File Zero-Perte lancé.', 'success');
@@ -810,14 +858,23 @@ function adminIngestionPage() {
             }
         },
 
-        async triggerAwardsSync(pages = 5) {
+        async triggerAwardsSync(pages = 5, forceStart = false) {
             try {
-                const res = await window.BergagAPI.post('/api/admin/ingestion/awards/sync', { pages });
+                const res = await window.BergagAPI.post('/api/admin/ingestion/awards/sync', {
+                    pages,
+                    queue_if_running: !forceStart,
+                    force: !!forceStart,
+                });
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages))) {
+                if (this._handleBatchConflict(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true))) {
+                    return;
+                }
+                if (this._handleQueuedAfterActive(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true))) {
+                    await this.fetchAwardsData();
                     return;
                 }
                 if (res.ok) {
+                    this.queuedNotice = null;
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Synchronisation Attributions', icon: '🏆', message: 'Collecte des attributions...' });
                     Alpine.store('app').showToast(data.message || 'Sync attributions lancée.', 'success');
@@ -923,19 +980,24 @@ function adminIngestionPage() {
             }
         },
 
-        async triggerAoSync(pagesOverride = null, includeActive = true, fullBackfill = false) {
+        async triggerAoSync(pagesOverride = null, includeActive = true, fullBackfill = false, forceStart = false) {
             this.aoSyncing = true;
             const pages = parseInt(pagesOverride || this.aoPages || 5, 10);
             const incAw = includeActive ? !!this.aoIncludeAwards : true;
             try {
                 const res = await window.BergagAPI.post(
-                    `/api/admin/ao/sync?max_pages=${pages}&include_awards=${incAw}&include_active=${!!includeActive}&full_backfill=${!!fullBackfill}`
+                    `/api/admin/ao/sync?max_pages=${pages}&include_awards=${incAw}&include_active=${!!includeActive}&full_backfill=${!!fullBackfill}&queue_if_running=${!forceStart}&force=${!!forceStart}`
                 );
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, `Synchronisation AO (${pages}p)`, () => this.triggerAoSync(pagesOverride, includeActive, fullBackfill))) {
+                if (this._handleBatchConflict(res, data, `Synchronisation AO (${pages}p)`, () => this.triggerAoSync(pagesOverride, includeActive, fullBackfill, true))) {
+                    return;
+                }
+                if (this._handleQueuedAfterActive(res, data, `Synchronisation AO (${pages}p)`, () => this.triggerAoSync(pagesOverride, includeActive, fullBackfill, true))) {
+                    await this.fetchAoStatus();
                     return;
                 }
                 if (res.ok) {
+                    this.queuedNotice = null;
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, {
                         title: includeActive ? 'Synchronisation Appels d\'Offres' : 'Collecte Awards AO 2026',

@@ -255,8 +255,8 @@ async def _acquire_or_defer(
     label: str,
     ttl_seconds: int = 3600,
     defer_attempt: int = 0,
-    max_defer_attempts: int = 4,
-    defer_seconds: int = 90,
+    max_defer_attempts: int = 60,
+    defer_seconds: int = 20,
     task_kwargs: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
@@ -757,6 +757,11 @@ async def task_drain_retry_queue(
 async def task_run_awards_sync(
     ctx: Dict[str, Any],
     pages: int = 10,
+    page_size: int = 50,
+    date_start: Optional[str] = None,
+    date_end: Optional[str] = None,
+    keyword: Optional[str] = None,
+    category: Optional[str] = None,
     full_backfill: bool = False,
     triggered_by: str = "Daemon Worker (Awards ARQ)",
     resume_batch_id: Optional[str] = None,
@@ -775,7 +780,17 @@ async def task_run_awards_sync(
         label=f"Attributions ({pages}p)",
         ttl_seconds=1800,
         defer_attempt=defer_attempt,
-        task_kwargs={"pages": pages, "full_backfill": full_backfill, "triggered_by": triggered_by, "resume_batch_id": resume_batch_id},
+        task_kwargs={
+            "pages": pages,
+            "page_size": page_size,
+            "date_start": date_start,
+            "date_end": date_end,
+            "keyword": keyword,
+            "category": category,
+            "full_backfill": full_backfill,
+            "triggered_by": triggered_by,
+            "resume_batch_id": resume_batch_id,
+        },
     )
     if deferred is not None:
         return deferred
@@ -783,13 +798,22 @@ async def task_run_awards_sync(
         if resume_batch_id:
             return await AwardsIngestionPipeline().run(
                 max_pages=pages,
+                page_size=page_size,
+                date_start=date_start,
+                date_end=date_end,
+                keyword=keyword,
+                category=category,
                 triggered_by=triggered_by,
                 full_backfill=full_backfill,
                 resume_batch_id=resume_batch_id,
             )
         return await awards_batch_manager.execute_sync(
             pages=pages,
-            page_size=50,
+            page_size=page_size,
+            date_start=date_start,
+            date_end=date_end,
+            keyword=keyword,
+            category=category,
             user_name=triggered_by,
             full_backfill=full_backfill,
         )
@@ -943,18 +967,18 @@ async def task_resume_batch(
 async def crawl_worker_on_startup(ctx: Dict[str, Any]) -> None:
     """
     Runs immediately when CrawlWorker starts after a container build/restart:
-    1. Recovers any orphaned in_progress batches older than 2 min (preserving checkpoints as 'paused').
-    2. Re-enqueues any checkpointed auto_resume=True batches so full syncs never stop incomplete.
+    1. Recovers any orphaned in_progress or shutdown-paused batches (`on_boot=True`).
+    2. Re-enqueues any checkpointed auto_resume=True batches so active syncs continue automatically.
     """
     try:
         from src.database.session import async_session_factory
         from src.ingestion.coordinator import IngestionCoordinator
 
         async with async_session_factory() as sess:
-            rec = await IngestionCoordinator.recover_stale_batches(sess, stale_minutes=2)
+            rec = await IngestionCoordinator.recover_stale_batches(sess, stale_minutes=0, on_boot=True)
             await sess.commit()
             auto_ids = list(rec.get("auto_resume_batch_ids") or [])
-            if rec.get("batches_recovered"):
+            if rec.get("batches_recovered") or auto_ids:
                 logger.info(
                     f"[CrawlWorker Boot] Recovered {rec['batches_recovered']} orphaned batch(es); "
                     f"auto_resume_queue={auto_ids}"
@@ -963,12 +987,55 @@ async def crawl_worker_on_startup(ctx: Dict[str, Any]) -> None:
                 await enqueue_job(
                     "task_resume_batch",
                     batch_id=bid,
-                    triggered_by="Auto-Resume (Post-Redémarrage)",
+                    triggered_by="Auto-Resume (Post-Déploiement)",
                     queue_name=QUEUE_CRAWL,
-                    _defer_by=timedelta(seconds=5),
+                    _defer_by=timedelta(seconds=4),
                 )
     except Exception as e_boot:
         logger.debug(f"[CrawlWorker Boot] Startup recovery deferred: {e_boot}")
+
+
+async def crawl_worker_on_shutdown(ctx: Dict[str, Any]) -> None:
+    """
+    Runs on graceful SIGTERM / deploy shutdown: marks active in_progress batches
+    as paused with `crawl_stop_reason='server_restart'` & `auto_resume=True` and releases locks.
+    """
+    try:
+        from datetime import datetime, timezone
+        from sqlalchemy import select
+        from src.database.session import async_session_factory
+        from src.engine.batch_manager import batch_manager
+        from src.ingestion.ao.pipeline import ao_ingestion_manager
+        from src.models.batch import IngestionBatch
+
+        try:
+            batch_manager._pause_requested = True
+            ao_ingestion_manager.request_pause()
+        except Exception:
+            pass
+
+        now_utc = datetime.now(timezone.utc)
+        async with async_session_factory() as sess:
+            rows = list(
+                (await sess.execute(select(IngestionBatch).where(IngestionBatch.status == "in_progress")))
+                .scalars()
+                .all()
+            )
+            for b in rows:
+                b.status = "paused" if getattr(b, "checkpoint_data", None) else "interrupted"
+                b.crawl_stop_reason = "server_restart"
+                b.completed_at = now_utc
+                if getattr(b, "checkpoint_data", None):
+                    b.resume_eligible = True
+                    b.auto_resume = True
+                b.current_phase = b.status
+                b.current_step = "Pause automatique avant redémarrage (reprise auto au boot)..."
+            if rows:
+                await sess.commit()
+        for dom in ("bdc", "bdc:active", "ao", "ao:active", "awards", "awards:bdc", "awards:ao", "dce:playwright"):
+            await release_ingestion_lock(dom)
+    except Exception as e_sd:
+        logger.debug(f"[CrawlWorker Shutdown] Graceful pause skipped: {e_sd}")
 
 
 async def task_run_dce_acquisition(

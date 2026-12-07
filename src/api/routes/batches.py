@@ -18,6 +18,8 @@ router = APIRouter(prefix="/api/admin/ingestion", tags=["Admin Ingestion Batches
 class TriggerBatchRequest(BaseModel):
     pages: int = Field(default=2, ge=1, le=100, description="Nombre de pages de 50 avis à ingérer (jusqu'à 100 pages / 5000 avis)")
     send_emails: bool = Field(default=True, description="Expédier les alertes Gmail pour les offres GO")
+    queue_if_running: bool = Field(default=False, description="Attendre la fin du lot actif avant de démarrer")
+    force: bool = Field(default=False, description="Forcer l'arrêt du lot actif et démarrer immédiatement")
 
 class RemediateRequest(BaseModel):
     pages: int = Field(default=3, ge=1, le=100, description="Nombre de pages de rattrapage (jusqu'à 100 pages)")
@@ -35,6 +37,8 @@ class ActiveAuditReconcileRequest(BaseModel):
 
 class SyncAllActiveRequest(BaseModel):
     portal_ids: Optional[List[int]] = Field(default=None, description="Identifiants spécifiques ou null pour balayage complet")
+    queue_if_running: bool = Field(default=False, description="Attendre la fin du lot actif avant de démarrer")
+    force: bool = Field(default=False, description="Forcer l'arrêt du lot actif et démarrer immédiatement")
 
 class TriggerHistoricalBatchRequest(BaseModel):
     start_date: str = Field(description="Date de début (DD/MM/YYYY)")
@@ -42,6 +46,8 @@ class TriggerHistoricalBatchRequest(BaseModel):
     period_mode: str = Field(default="range", description="Mode de période ('day', 'range', 'month')")
     pages: int = Field(default=20, ge=1, le=100, description="Nombre max de pages (50 avis/page, jusqu'à 100 pages)")
     send_emails: bool = Field(default=False, description="Expédier les alertes pour les avis historiques")
+    queue_if_running: bool = Field(default=False, description="Attendre la fin du lot actif avant de démarrer")
+    force: bool = Field(default=False, description="Forcer l'arrêt du lot actif et démarrer immédiatement")
 
 @router.get("/dashboard")
 async def get_ingestion_dashboard(
@@ -123,6 +129,24 @@ async def get_live_ingestion_progress(
             in_mem = getattr(batch_manager, "active_batch", None)
             if in_mem is not None:
                 st = in_mem.to_dict()
+        elif st is None and dom == "ao":
+            try:
+                from src.ingestion.ao.pipeline import ao_ingestion_manager
+                if ao_ingestion_manager.is_running and ao_ingestion_manager.current_run:
+                    st = dict(ao_ingestion_manager.current_run)
+                    st.setdefault("status", "in_progress")
+                    st.setdefault("current_step", st.get("phase_label") or st.get("current_item") or "Sync AO en cours...")
+                    st.setdefault("tenders_ingested", int(st.get("ingested") or 0) + int(st.get("awards_ingested") or 0))
+            except Exception:
+                pass
+        elif st is None and dom == "awards":
+            try:
+                from src.ingestion.batches.manager import awards_batch_manager
+                if awards_batch_manager.is_sync_running() and awards_batch_manager.active_job:
+                    st = awards_batch_manager.active_job.to_dict()
+                    st.setdefault("tenders_ingested", int(st.get("awards_ingested") or 0))
+            except Exception:
+                pass
         if isinstance(st, dict) and st.get("status") in ("in_progress", "resuming", "running"):
             item = dict(st)
             item.setdefault("domain", dom)
@@ -877,9 +901,78 @@ async def build_running_batch_conflict_response(
                 "lock_acquired_at": lock_info.get("acquired_at") if isinstance(lock_info, dict) else None,
                 "can_pause": bool(batch_id and not str(batch_id).startswith("queued_")),
                 "can_abort": True,
+                "can_queue": True,
+                "can_force": True,
             },
         },
     )
+
+
+async def handle_active_batch_policy(
+    domain: str,
+    *,
+    force: bool,
+    queue_if_running: bool,
+    user_name: str,
+    conflict_message: str,
+    session: Optional[AsyncSession] = None,
+) -> Optional[Any]:
+    """
+    Shared same-type concurrency policy for BDC / AO / Awards ingestion triggers:
+    - If nothing is running for `domain`: returns None (proceed immediately).
+    - If running AND `force=True`: cleanly aborts active batch + releases lock, returns None.
+    - If running AND `queue_if_running=True`: returns `{'_policy': 'queue_after_active', 'conflict': ...}`
+      without interrupting the active batch.
+    - Otherwise returns HTTP 409 conflict JSONResponse.
+    """
+    import asyncio
+    import json
+    from src.core.redis_bus import (
+        get_ingestion_lock,
+        release_ingestion_lock,
+        request_batch_control,
+        set_cached_json,
+    )
+
+    norm_dom = "awards" if domain in ("awards", "awards:bdc") else ("ao" if domain == "ao" else "bdc")
+    lock_dom = "ao" if norm_dom == "ao" else ("awards:bdc" if norm_dom == "awards" else "bdc")
+
+    is_running = bool(await get_ingestion_lock(lock_dom))
+    if norm_dom == "bdc" and batch_manager.active_batch is not None:
+        is_running = True
+    elif norm_dom == "ao":
+        from src.ingestion.ao.pipeline import ao_ingestion_manager
+        if ao_ingestion_manager.is_running:
+            is_running = True
+    elif norm_dom == "awards":
+        from src.ingestion.batches.manager import awards_batch_manager
+        if awards_batch_manager.is_sync_running():
+            is_running = True
+
+    if not is_running:
+        return None
+
+    if force:
+        if norm_dom == "bdc":
+            await batch_manager.abort_batch_async(user_name=user_name)
+        elif norm_dom == "ao":
+            from src.ingestion.ao.pipeline import ao_ingestion_manager
+            ao_ingestion_manager.request_abort()
+            await request_batch_control("ao", None, mode="abort", requested_by=user_name)
+            await set_cached_json("bergag:abort:ao", {"requested": True}, ttl_seconds=300)
+        elif norm_dom == "awards":
+            from src.ingestion.batches.manager import awards_batch_manager
+            awards_batch_manager.abort_sync(user_name=user_name)
+            await request_batch_control("awards", None, mode="abort", requested_by=user_name)
+        await release_ingestion_lock(lock_dom)
+        await asyncio.sleep(0.35)
+        return None
+
+    conflict_resp = await build_running_batch_conflict_response(norm_dom, conflict_message, session=session)
+    if queue_if_running:
+        body = json.loads(conflict_resp.body.decode("utf-8"))
+        return {"_policy": "queue_after_active", "conflict": body.get("conflict") or {}}
+    return conflict_resp
 
 
 async def _seed_queued_bdc_live_state(
@@ -920,13 +1013,23 @@ async def _seed_queued_bdc_live_state(
 async def drain_retry_queue_endpoint(
     source_type: str = Query("bdc", pattern="^(bdc|ao)$"),
     limit: int = Query(40, ge=1, le=100),
+    queue_if_running: bool = Query(False),
+    force: bool = Query(False),
     user: User = Depends(require_role(["admin"])),
-) -> Dict[str, Any]:
+) -> Any:
     """Enqueues draining of due PostgreSQL retry-queue IDs onto ARQ crawl worker."""
-    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, register_deferred_job
 
-    if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
-        return await build_running_batch_conflict_response("bdc", "Un lot d'ingestion BDC est déjà en cours d'exécution.")
+    pol = await handle_active_batch_policy(
+        "bdc",
+        force=force,
+        queue_if_running=queue_if_running,
+        user_name=user.full_name,
+        conflict_message="Un lot d'ingestion BDC est déjà en cours d'exécution.",
+    )
+    if isinstance(pol, JSONResponse):
+        return pol
+    queued_behind = isinstance(pol, dict) and pol.get("_policy") == "queue_after_active"
 
     async def _local(job_id: str):
         from src.workers.tasks import task_drain_retry_queue
@@ -943,6 +1046,21 @@ async def drain_retry_queue_endpoint(
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
+    if queued_behind:
+        await register_deferred_job(
+            "bdc",
+            "task_drain_retry_queue:bdc",
+            task_name="task_drain_retry_queue",
+            label=f"File Zero-Perte ({source_type.upper()}, max {limit})",
+            defer_seconds=20,
+        )
+        return {
+            "status": "queued_after_active",
+            "queued": True,
+            "job_id": meta["job_id"],
+            "conflict": pol["conflict"],
+            "message": f"⏳ File Zero-Perte mise en file d'attente — démarrera après le lot BDC actif.",
+        }
     await _seed_queued_bdc_live_state(
         meta["job_id"],
         trigger_type="retry_drain",
@@ -1139,13 +1257,18 @@ async def sync_all_active_tenders_endpoint(
     """
     Enqueues 100% active BDC market synchronization onto ARQ crawl worker (non-blocking).
     """
-    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, register_deferred_job
 
-    if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
-        return await build_running_batch_conflict_response(
-            "bdc",
-            "Un lot d'ingestion ou de synchronisation est déjà en cours d'exécution.",
-        )
+    pol = await handle_active_batch_policy(
+        "bdc",
+        force=bool(req and req.force),
+        queue_if_running=bool(req and req.queue_if_running),
+        user_name=user.full_name,
+        conflict_message="Un lot d'ingestion ou de synchronisation est déjà en cours d'exécution.",
+    )
+    if isinstance(pol, JSONResponse):
+        return pol
+    queued_behind = isinstance(pol, dict) and pol.get("_policy") == "queue_after_active"
 
     p_ids = req.portal_ids if req else None
 
@@ -1163,6 +1286,22 @@ async def sync_all_active_tenders_endpoint(
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
+    if queued_behind:
+        await register_deferred_job(
+            "bdc",
+            "task_run_bdc_active_sync:bdc",
+            task_name="task_run_bdc_active_sync",
+            label="BDC Sync 100%",
+            defer_seconds=20,
+        )
+        return {
+            "status": "queued_after_active",
+            "queued": True,
+            "job_id": meta["job_id"],
+            "queue": QUEUE_CRAWL,
+            "conflict": pol["conflict"],
+            "message": "⏳ Sync 100% BDC mise en file d'attente — démarrera automatiquement après le lot actif.",
+        }
     await _seed_queued_bdc_live_state(
         meta["job_id"],
         trigger_type="sync_all_active",
@@ -1230,13 +1369,18 @@ async def trigger_custom_batch(
     """
     Enqueues an on-demand incremental BDC ingestion batch onto ARQ crawl worker (Admin only).
     """
-    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, register_deferred_job
 
-    if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
-        return await build_running_batch_conflict_response(
-            "bdc",
-            "Un lot d'ingestion est déjà en cours d'exécution.",
-        )
+    pol = await handle_active_batch_policy(
+        "bdc",
+        force=req.force,
+        queue_if_running=req.queue_if_running,
+        user_name=user.full_name,
+        conflict_message="Un lot d'ingestion est déjà en cours d'exécution.",
+    )
+    if isinstance(pol, JSONResponse):
+        return pol
+    queued_behind = isinstance(pol, dict) and pol.get("_policy") == "queue_after_active"
 
     async def _local(job_id: str):
         from src.workers.tasks import task_run_ingestion_batch
@@ -1253,6 +1397,22 @@ async def trigger_custom_batch(
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
+    if queued_behind:
+        await register_deferred_job(
+            "bdc",
+            "task_run_ingestion_batch:bdc",
+            task_name="task_run_ingestion_batch",
+            label=f"BDC Manuel ({req.pages}p)",
+            defer_seconds=20,
+        )
+        return {
+            "status": "queued_after_active",
+            "queued": True,
+            "job_id": meta["job_id"],
+            "queue": QUEUE_CRAWL,
+            "conflict": pol["conflict"],
+            "message": f"⏳ Lot manuel ({req.pages} pages) mis en file d'attente — démarrera après le lot actif.",
+        }
     await _seed_queued_bdc_live_state(
         meta["job_id"],
         trigger_type="manual",
@@ -1275,13 +1435,18 @@ async def trigger_historical_batch_endpoint(
     """
     Enqueues a historical/date-range BDC ingestion batch onto ARQ crawl worker (Admin only).
     """
-    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, register_deferred_job
 
-    if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
-        return await build_running_batch_conflict_response(
-            "bdc",
-            "Un lot d'ingestion est déjà en cours d'exécution. Vous pouvez l'interrompre ou le mettre en pause.",
-        )
+    pol = await handle_active_batch_policy(
+        "bdc",
+        force=req.force,
+        queue_if_running=req.queue_if_running,
+        user_name=user.full_name,
+        conflict_message="Un lot d'ingestion est déjà en cours d'exécution. Vous pouvez l'interrompre ou le mettre en pause.",
+    )
+    if isinstance(pol, JSONResponse):
+        return pol
+    queued_behind = isinstance(pol, dict) and pol.get("_policy") == "queue_after_active"
 
     end_d = req.end_date or req.start_date
 
@@ -1311,6 +1476,22 @@ async def trigger_historical_batch_endpoint(
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
+    if queued_behind:
+        await register_deferred_job(
+            "bdc",
+            "task_run_bdc_historical:bdc",
+            task_name="task_run_bdc_historical",
+            label=f"BDC Historique ({req.start_date} → {end_d})",
+            defer_seconds=20,
+        )
+        return {
+            "status": "queued_after_active",
+            "queued": True,
+            "job_id": meta["job_id"],
+            "queue": QUEUE_CRAWL,
+            "conflict": pol["conflict"],
+            "message": f"⏳ Lot historique ({req.start_date} → {end_d}) mis en file — démarrera après le lot actif.",
+        }
     await _seed_queued_bdc_live_state(
         meta["job_id"],
         trigger_type="historical",
@@ -2024,14 +2205,23 @@ async def trigger_ao_sync(
     full_backfill: bool = Query(False),
     windowed: bool = Query(False),
     catchup_missing: bool = Query(False),
+    queue_if_running: bool = Query(False),
+    force: bool = Query(False),
     user: User = Depends(require_role(["admin"])),
 ):
     """Enqueues an Appels d'Offres (AO) + AO Awards ingestion cycle onto ARQ crawl worker."""
-    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
-    from src.ingestion.ao.pipeline import ao_ingestion_manager
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, register_deferred_job
 
-    if ao_ingestion_manager.is_running or await get_ingestion_lock("ao"):
-        return await build_running_batch_conflict_response("ao", "Une synchronisation AO est déjà en cours.")
+    pol = await handle_active_batch_policy(
+        "ao",
+        force=force,
+        queue_if_running=queue_if_running,
+        user_name=user.full_name,
+        conflict_message="Une synchronisation AO est déjà en cours.",
+    )
+    if isinstance(pol, JSONResponse):
+        return pol
+    queued_behind = isinstance(pol, dict) and pol.get("_policy") == "queue_after_active"
 
     # Any catch-up request spanning >= 20 pages (e.g. 50p, 117p, 300p) must not stop
     # early on page 2 when the first 100 newest/furthest-deadline AOs are already in DB.
@@ -2067,6 +2257,22 @@ async def trigger_ao_sync(
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
+    if queued_behind:
+        await register_deferred_job(
+            "ao",
+            "task_run_ao_sync:ao",
+            task_name="task_run_ao_sync",
+            label=f"Sync AO ({max_pages}p)",
+            defer_seconds=20,
+        )
+        return {
+            "status": "queued_after_active",
+            "queued": True,
+            "job_id": meta["job_id"],
+            "queue": QUEUE_CRAWL,
+            "conflict": pol["conflict"],
+            "message": f"⏳ Synchronisation AO mise en file d'attente — démarrera automatiquement après le lot actif.",
+        }
     if meta.get("backend") == "arq":
         from src.core.redis_bus import publish_live_ingestion_state
         await publish_live_ingestion_state(

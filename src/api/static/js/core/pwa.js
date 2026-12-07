@@ -737,13 +737,18 @@
 
         async checkActiveBatchProgress({ forceNotify = false } = {}) {
             if (batchCheckInFlight || batchNotifForbidden) return false;
-            if (!this.notifEnabled || !this.batchProgressEnabled) return false;
+            if (!this.batchProgressEnabled) return false;
 
             const headers = { 'Accept': 'application/json' };
+            let hasToken = false;
             try {
                 const token = localStorage.getItem('bergag_token');
-                if (token) headers['Authorization'] = `Bearer ${token}`;
+                if (token) {
+                    headers['Authorization'] = `Bearer ${token}`;
+                    hasToken = true;
+                }
             } catch (e) {}
+            if (!hasToken) return false;
 
             batchCheckInFlight = true;
             try {
@@ -772,7 +777,7 @@
 
     function scheduleBatchProgressPoll() {
         if (batchPollTimer) clearTimeout(batchPollTimer);
-        if (!pwaState.notifEnabled || !pwaState.batchProgressEnabled || batchNotifForbidden) return;
+        if (!pwaState.batchProgressEnabled || batchNotifForbidden) return;
         const delay = lastBatchSnapshot ? BATCH_POLL_ACTIVE_MS : BATCH_POLL_IDLE_MS;
         batchPollTimer = setTimeout(() => {
             pwaState.checkActiveBatchProgress();
@@ -1023,9 +1028,14 @@
             setTimeout(() => {
                 if (store.notifEnabled) {
                     store.checkHighScoreOffers();
-                    store.checkActiveBatchProgress();
                 }
             }, 3500);
+        }
+        if (store.batchProgressEnabled) {
+            scheduleBatchProgressPoll();
+            setTimeout(() => {
+                store.checkActiveBatchProgress();
+            }, 1500);
         }
     }
 
