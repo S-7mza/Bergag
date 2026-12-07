@@ -1946,7 +1946,11 @@ class IngestionBatchManager:
                 "missed": missed_count
             },
             "batches": batches_list[:20],
-            "active_batch": self.active_batch.to_dict() if self.active_batch else None,
+            "active_batch": (
+                self.active_batch.to_dict()
+                if (self.active_batch and self.active_batch.status in ("in_progress", "resuming", "running"))
+                else None
+            ),
             "latest_database_records": latest_database_records,
             "pending_backfill_count": len(self.pending_backfill_queue),
             "pending_backfill_items": self.pending_backfill_queue[:15],

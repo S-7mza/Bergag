@@ -4766,7 +4766,11 @@
 
                         if (res.ok) {
 
-                            this.ingestionData = await res.json();
+                            const dashData = await res.json();
+                            if (dashData?.active_batch?.status && !['in_progress', 'resuming', 'running'].includes(String(dashData.active_batch.status).toLowerCase())) {
+                                dashData.active_batch = null;
+                            }
+                            this.ingestionData = dashData;
 
                             if (this.ingestionData.date_audit && !this.dateAudit) {
 
@@ -4825,6 +4829,10 @@
                             if (res.ok) {
 
                                 const data = await res.json();
+
+                                if (data?.active_batch?.status && !['in_progress', 'resuming', 'running'].includes(String(data.active_batch.status).toLowerCase())) {
+                                    data.active_batch = null;
+                                }
 
                                 this.ingestionData = data;
 

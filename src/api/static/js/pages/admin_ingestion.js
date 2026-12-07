@@ -529,8 +529,9 @@ function adminIngestionPage() {
         },
 
         get primaryLiveRun() {
+            const isLiveStatus = (st) => !st || ['in_progress', 'resuming', 'running'].includes(String(st).toLowerCase());
             const bdc = this.ingestionData?.active_batch;
-            if (bdc) {
+            if (bdc && isLiveStatus(bdc.status)) {
                 const loaded = Number(bdc.tenders_ingested || bdc.total_loaded || 0);
                 const queued = Number(bdc.total_queued || 0);
                 const total = loaded + queued + (bdc.current_loading_item ? 1 : 0);
@@ -552,7 +553,7 @@ function adminIngestionPage() {
                 };
             }
             const aoRun = (this.aoStatus?.is_running && this.aoStatus?.current_run) ? this.aoStatus.current_run : this.ingestionData?.live_pipelines?.ao;
-            if (aoRun) {
+            if (aoRun && isLiveStatus(aoRun.status)) {
                 return {
                     domain: 'ao',
                     domain_label: aoRun.missing_only ? 'AO • Rattrapage 100%' : 'AO (Atexo)',
@@ -575,7 +576,7 @@ function adminIngestionPage() {
                 };
             }
             const awRun = (this.awardsSyncState?.is_running && this.awardsSyncState?.active_job) ? this.awardsSyncState.active_job : this.ingestionData?.live_pipelines?.awards;
-            if (awRun) {
+            if (awRun && isLiveStatus(awRun.status)) {
                 return {
                     domain: 'awards',
                     domain_label: 'Attributions',

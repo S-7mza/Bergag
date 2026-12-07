@@ -568,3 +568,44 @@ async def test_trigger_ao_catchup_missing_endpoint_queues_job(monkeypatch):
     assert enqueued[0][1]["full_backfill"] is True
 
 
+@pytest.mark.asyncio
+async def test_dashboard_excludes_completed_active_batch_from_live_banner(monkeypatch):
+    from src.api.routes import batches as batches_route
+    from src.core import redis_bus
+    from src.ingestion.coordinator import IngestionCoordinator
+
+    monkeypatch.setattr(
+        batches_route.batch_manager,
+        "get_dashboard_state",
+        AsyncMock(return_value={
+            "active_batch": {
+                "batch_id": "BATCH-DONE-1",
+                "status": "completed",
+                "progress_pct": 100,
+                "current_step": "Phase 4 : Lot terminé avec succès ! 250 BDC intégrés",
+            },
+            "batches": [],
+        }),
+    )
+    monkeypatch.setattr(
+        redis_bus,
+        "get_live_ingestion_state",
+        AsyncMock(side_effect=lambda dom: {
+            "batch_id": "BATCH-DONE-1",
+            "status": "completed",
+            "progress_pct": 100,
+        } if dom == "bdc" else None),
+    )
+    monkeypatch.setattr(redis_bus, "get_ingestion_lock", AsyncMock(return_value=None))
+    monkeypatch.setattr(redis_bus, "list_deferred_jobs", AsyncMock(return_value=[]))
+    monkeypatch.setattr(IngestionCoordinator, "get_retry_queue_summary", AsyncMock(return_value={"pending_count": 0, "dead_letter_count": 0, "resolved_count": 0, "due_now_count": 0, "items": []}))
+    monkeypatch.setattr(IngestionCoordinator, "list_resumable_batches", AsyncMock(return_value=[]))
+
+    res = await batches_route.get_ingestion_dashboard(
+        user=SimpleNamespace(email="admin@bergag.ma"),
+        session=AsyncMock(),
+    )
+    assert res["active_batch"] is None
+    assert res["live_pipelines"]["bdc"] is None
+
+

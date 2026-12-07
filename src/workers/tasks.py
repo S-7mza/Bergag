@@ -202,8 +202,12 @@ async def _mirror_bdc_progress(
                         logger.info(f"[ARQ BDC] Remote PAUSE received for {active_bid or ctrl_bid}.")
                     batch_manager._pause_requested = True
 
-        if active is not None and not getattr(batch_manager, "_abort_requested", False):
-            await publish_live_ingestion_state("bdc", active.to_dict(), ttl_seconds=120)
+        if active is not None:
+            active_status = str(getattr(active, "status", "in_progress") or "in_progress").lower()
+            if active_status in ("in_progress", "resuming", "running") and not getattr(batch_manager, "_abort_requested", False):
+                await publish_live_ingestion_state("bdc", active.to_dict(), ttl_seconds=120)
+            else:
+                await publish_live_ingestion_state("bdc", None)
         await asyncio.sleep(1.5)
 
 
@@ -223,8 +227,12 @@ async def _mirror_ao_progress(stop_event: asyncio.Event, ao_manager: Any) -> Non
                     ao_manager.request_pause()
         except Exception:
             pass
-        if getattr(ao_manager, "is_running", False) and getattr(ao_manager, "current_run", None):
-            await publish_live_ingestion_state("ao", dict(ao_manager.current_run), ttl_seconds=120)
+        cur_run = getattr(ao_manager, "current_run", None)
+        cur_status = str(cur_run.get("status") or "in_progress").lower() if isinstance(cur_run, dict) else ""
+        if getattr(ao_manager, "is_running", False) and cur_run and cur_status in ("in_progress", "resuming", "running"):
+            await publish_live_ingestion_state("ao", dict(cur_run), ttl_seconds=120)
+        else:
+            await publish_live_ingestion_state("ao", None)
         await asyncio.sleep(1.5)
 
 

@@ -55,10 +55,19 @@ async def get_ingestion_dashboard(
     from src.core.redis_bus import get_ingestion_lock, get_live_ingestion_state, list_deferred_jobs
     from src.ingestion.coordinator import IngestionCoordinator
 
+    def _is_live(payload: Optional[Dict[str, Any]]) -> bool:
+        if not isinstance(payload, dict):
+            return False
+        st = str(payload.get("status") or "in_progress").lower()
+        return st in ("in_progress", "resuming", "running")
+
     state = await batch_manager.get_dashboard_state()
+    if state.get("active_batch") and not _is_live(state.get("active_batch")):
+        state = dict(state)
+        state["active_batch"] = None
     if not state.get("active_batch"):
         live_bdc = await get_live_ingestion_state("bdc")
-        if live_bdc:
+        if _is_live(live_bdc):
             state = dict(state)
             state["active_batch"] = live_bdc
     try:
@@ -75,6 +84,10 @@ async def get_ingestion_dashboard(
         queued_jobs = []
     live_ao = await get_live_ingestion_state("ao")
     live_awards = await get_live_ingestion_state("awards")
+    if not _is_live(live_ao):
+        live_ao = None
+    if not _is_live(live_awards):
+        live_awards = None
     lock_info = await get_ingestion_lock("bdc")
     state = dict(state)
     state["retry_queue"] = retry_summary

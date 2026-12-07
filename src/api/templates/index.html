@@ -956,7 +956,7 @@
 
             <!-- GLOBAL LIVE INGESTION ACTIVITY BANNER (Always visible across all tabs when a batch is active) -->
 
-            <div x-show="ingestionData?.active_batch || remediating || reconcilingMissing" x-cloak
+            <div x-show="(ingestionData?.active_batch && ['in_progress', 'resuming', 'running'].includes(ingestionData.active_batch.status || 'in_progress')) || remediating || reconcilingMissing" x-cloak
 
                  class="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-2 border-indigo-500/60 p-4 sm:p-5 shadow-2xl shadow-indigo-500/20 animate-in fade-in duration-300 space-y-4 overflow-hidden">
 
