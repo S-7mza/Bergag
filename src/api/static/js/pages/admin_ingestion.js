@@ -117,7 +117,8 @@ function adminIngestionPage() {
         },
 
         get filteredBatches() {
-            const bdcBatches = (this.ingestionData?.batches || []).map((b) => ({
+            const rawBdc = this.ingestionData?.batches || this.ingestionData?.recent_batches || [];
+            const bdcBatches = rawBdc.map((b) => ({
                 ...b,
                 source_kind: 'bdc',
                 display_id: b.batch_id || b.id,
@@ -127,7 +128,10 @@ function adminIngestionPage() {
                 display_errors: b.errors_count || 0,
             }));
 
-            const aoRuns = (this.aoStatus?.history || []).map((h, idx) => {
+            const rawAoHistory = (Array.isArray(this.aoStatus?.history) && this.aoStatus.history.length > 0)
+                ? this.aoStatus.history
+                : (this.aoStatus?.last_run ? [this.aoStatus.last_run] : []);
+            const aoRuns = rawAoHistory.map((h, idx) => {
                 const isJal = h.type === 'jal_backfill' || (!h.max_pages && (h.scanned !== undefined || h.updated_winners !== undefined));
                 const aoCount = Number(h.ingested || 0);
                 const awCount = Number(h.awards_ingested || 0);

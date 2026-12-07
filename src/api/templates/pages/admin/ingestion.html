@@ -500,94 +500,6 @@
                 </template>
             </div>
         </div>
-
-        <!-- BDC Batches History (Mobile Cards + Desktop Table) -->
-        <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
-            <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                <h2 class="text-sm font-bold text-white">Historique des Lots BDC &amp; AO (<span x-text="filteredBatches.length"></span>)</h2>
-                <div class="flex flex-wrap items-center gap-2 text-xs">
-                    <div class="inline-flex bg-slate-950 p-0.5 rounded-lg border border-slate-800">
-                        <button type="button" @click="batchSourceFilter = 'all'" :class="batchSourceFilter === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md">Tous</button>
-                        <button type="button" @click="batchSourceFilter = 'bdc'" :class="batchSourceFilter === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md">BDC</button>
-                        <button type="button" @click="batchSourceFilter = 'ao'" :class="batchSourceFilter === 'ao' ? 'bg-cyan-500/20 text-cyan-300 font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md">AO</button>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-1">
-                        <button type="button" @click="batchFilter = 'all'" :class="batchFilter === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Tous</button>
-                        <button type="button" @click="batchFilter = 'completed'" :class="batchFilter === 'completed' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Terminés</button>
-                        <button type="button" @click="batchFilter = 'historical'" :class="batchFilter === 'historical' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Historique</button>
-                        <button type="button" @click="batchFilter = 'errors'" :class="batchFilter === 'errors' ? 'bg-rose-500/20 text-rose-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Incidents</button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="md:hidden p-3 space-y-2 min-w-0">
-                <template x-if="filteredBatches.length === 0">
-                    <div class="py-6 text-center text-xs text-slate-500">Aucun lot enregistré.</div>
-                </template>
-                <template x-for="b in filteredBatches" :key="'mob-b-' + b.source_kind + '-' + b.display_id">
-                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-1.5 text-xs min-w-0 overflow-hidden">
-                        <div class="flex items-start justify-between gap-2 min-w-0">
-                            <div class="flex items-center gap-1.5 min-w-0">
-                                <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase shrink-0"
-                                      :class="b.source_kind === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'"
-                                      x-text="b.source_kind === 'ao' ? 'AO' : 'BDC'"></span>
-                                <span class="font-mono font-bold text-slate-200 break-all leading-snug min-w-0" x-text="'#' + b.display_id + ' · ' + b.display_type"></span>
-                            </div>
-                            <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0"
-                                  :class="b.status === 'completed' ? 'bg-emerald-500/20 text-emerald-300' : (b.status === 'failed' || b.status === 'interrupted' ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300')"
-                                  x-text="b.status"></span>
-                        </div>
-                        <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono text-slate-400">
-                            <span x-text="b.source_kind === 'ao' ? ('+' + b.display_ingested + ' AO/attr. · ' + b.display_errors + ' err.') : (b.display_fetched + ' trouvés / +' + b.display_ingested + ' nouveaux')"></span>
-                            <span x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></span>
-                        </div>
-                        <div x-show="b.error_message" class="text-[10px] text-rose-300 font-mono truncate" x-text="b.error_message"></div>
-                    </div>
-                </template>
-            </div>
-
-            <div class="hidden md:block overflow-x-auto">
-                <table class="w-full text-left text-xs">
-                    <thead class="bg-slate-950/80 text-slate-400 uppercase text-[10px]">
-                        <tr>
-                            <th class="py-3 px-4">Source / Lot ID</th>
-                            <th class="py-3 px-4">Type</th>
-                            <th class="py-3 px-4">Statut</th>
-                            <th class="py-3 px-4">Trouvés / Nouveaux</th>
-                            <th class="py-3 px-4">Erreurs</th>
-                            <th class="py-3 px-4">Démarré</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-800/60">
-                        <template x-if="filteredBatches.length === 0">
-                            <tr><td colspan="6" class="py-8 text-center text-slate-500">Aucun lot enregistré.</td></tr>
-                        </template>
-                        <template x-for="b in filteredBatches" :key="b.source_kind + '-' + b.display_id">
-                            <tr class="hover:bg-slate-800/40">
-                                <td class="py-3 px-4 font-mono text-slate-300">
-                                    <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase mr-1.5"
-                                          :class="b.source_kind === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'"
-                                          x-text="b.source_kind === 'ao' ? 'AO' : 'BDC'"></span>
-                                    <span x-text="b.display_id"></span>
-                                </td>
-                                <td class="py-3 px-4 text-slate-300">
-                                    <div x-text="b.display_type"></div>
-                                    <div x-show="b.error_message" class="text-[10px] text-rose-300 font-mono truncate max-w-xs" x-text="b.error_message"></div>
-                                </td>
-                                <td class="py-3 px-4">
-                                    <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
-                                          :class="b.status === 'completed' ? 'bg-emerald-500/20 text-emerald-300' : (b.status === 'failed' || b.status === 'interrupted' ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300')"
-                                          x-text="b.status"></span>
-                                </td>
-                                <td class="py-3 px-4 font-mono tabular-nums text-slate-300" x-text="b.source_kind === 'ao' ? ('+' + b.display_ingested + ' AO/attr.') : (b.display_fetched + ' / +' + b.display_ingested)"></td>
-                                <td class="py-3 px-4 font-mono tabular-nums" :class="b.display_errors > 0 ? 'text-rose-300 font-bold' : 'text-slate-500'" x-text="b.display_errors"></td>
-                                <td class="py-3 px-4 font-mono text-slate-400" x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></td>
-                            </tr>
-                        </template>
-                    </tbody>
-                </table>
-            </div>
-        </div>
     </div>
 
     <!-- ====================================================================== -->
@@ -771,6 +683,98 @@
                         <span class="text-slate-400" x-text="(h.finished_at || h.started_at || '').slice(0, 16).replace('T', ' ')"></span>
                     </div>
                 </template>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- SHARED LOT HISTORY (Visible in both BDC and AO tabs)                   -->
+    <!-- ====================================================================== -->
+    <div x-show="ingestionDomain === 'bdc' || ingestionDomain === 'ao'" x-cloak class="space-y-4 min-w-0">
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+            <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <h2 class="text-sm font-bold text-white">Historique des Lots BDC &amp; AO (<span x-text="filteredBatches.length"></span>)</h2>
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <div class="inline-flex bg-slate-950 p-0.5 rounded-lg border border-slate-800">
+                        <button type="button" @click="batchSourceFilter = 'all'" :class="batchSourceFilter === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md">Tous</button>
+                        <button type="button" @click="batchSourceFilter = 'bdc'" :class="batchSourceFilter === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md">BDC</button>
+                        <button type="button" @click="batchSourceFilter = 'ao'" :class="batchSourceFilter === 'ao' ? 'bg-cyan-500/20 text-cyan-300 font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md">AO</button>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1">
+                        <button type="button" @click="batchFilter = 'all'" :class="batchFilter === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Tous</button>
+                        <button type="button" @click="batchFilter = 'completed'" :class="batchFilter === 'completed' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Terminés</button>
+                        <button type="button" @click="batchFilter = 'historical'" :class="batchFilter === 'historical' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Historique</button>
+                        <button type="button" @click="batchFilter = 'errors'" :class="batchFilter === 'errors' ? 'bg-rose-500/20 text-rose-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Incidents</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="md:hidden p-3 space-y-2 min-w-0">
+                <template x-if="filteredBatches.length === 0">
+                    <div class="py-6 text-center text-xs text-slate-500">Aucun lot enregistré.</div>
+                </template>
+                <template x-for="b in filteredBatches" :key="'mob-b-' + b.source_kind + '-' + b.display_id">
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-1.5 text-xs min-w-0 overflow-hidden">
+                        <div class="flex items-start justify-between gap-2 min-w-0">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                                <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase shrink-0"
+                                      :class="b.source_kind === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'"
+                                      x-text="b.source_kind === 'ao' ? 'AO' : 'BDC'"></span>
+                                <span class="font-mono font-bold text-slate-200 break-all leading-snug min-w-0" x-text="'#' + b.display_id + ' · ' + b.display_type"></span>
+                            </div>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0"
+                                  :class="b.status === 'completed' ? 'bg-emerald-500/20 text-emerald-300' : (b.status === 'failed' || b.status === 'interrupted' ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300')"
+                                  x-text="b.status"></span>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono text-slate-400">
+                            <span x-text="b.source_kind === 'ao' ? ('+' + b.display_ingested + ' AO/attr. · ' + b.display_errors + ' err.') : (b.display_fetched + ' trouvés / +' + b.display_ingested + ' nouveaux')"></span>
+                            <span x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></span>
+                        </div>
+                        <div x-show="b.error_message" class="text-[10px] text-rose-300 font-mono truncate" x-text="b.error_message"></div>
+                    </div>
+                </template>
+            </div>
+
+            <div class="hidden md:block overflow-x-auto">
+                <table class="w-full text-left text-xs">
+                    <thead class="bg-slate-950/80 text-slate-400 uppercase text-[10px]">
+                        <tr>
+                            <th class="py-3 px-4">Source / Lot ID</th>
+                            <th class="py-3 px-4">Type</th>
+                            <th class="py-3 px-4">Statut</th>
+                            <th class="py-3 px-4">Trouvés / Nouveaux</th>
+                            <th class="py-3 px-4">Erreurs</th>
+                            <th class="py-3 px-4">Démarré</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-800/60">
+                        <template x-if="filteredBatches.length === 0">
+                            <tr><td colspan="6" class="py-8 text-center text-slate-500">Aucun lot enregistré.</td></tr>
+                        </template>
+                        <template x-for="b in filteredBatches" :key="b.source_kind + '-' + b.display_id">
+                            <tr class="hover:bg-slate-800/40">
+                                <td class="py-3 px-4 font-mono text-slate-300">
+                                    <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase mr-1.5"
+                                          :class="b.source_kind === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'"
+                                          x-text="b.source_kind === 'ao' ? 'AO' : 'BDC'"></span>
+                                    <span x-text="b.display_id"></span>
+                                </td>
+                                <td class="py-3 px-4 text-slate-300">
+                                    <div x-text="b.display_type"></div>
+                                    <div x-show="b.error_message" class="text-[10px] text-rose-300 font-mono truncate max-w-xs" x-text="b.error_message"></div>
+                                </td>
+                                <td class="py-3 px-4">
+                                    <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
+                                          :class="b.status === 'completed' ? 'bg-emerald-500/20 text-emerald-300' : (b.status === 'failed' || b.status === 'interrupted' ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300')"
+                                          x-text="b.status"></span>
+                                </td>
+                                <td class="py-3 px-4 font-mono tabular-nums text-slate-300" x-text="b.source_kind === 'ao' ? ('+' + b.display_ingested + ' AO/attr.') : (b.display_fetched + ' / +' + b.display_ingested)"></td>
+                                <td class="py-3 px-4 font-mono tabular-nums" :class="b.display_errors > 0 ? 'text-rose-300 font-bold' : 'text-slate-500'" x-text="b.display_errors"></td>
+                                <td class="py-3 px-4 font-mono text-slate-400" x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
             </div>
         </div>
     </div>
