@@ -798,6 +798,18 @@
                                 this.selectedProfile = this.currentUser.default_profile;
                                 if (window.BergagPWA) window.BergagPWA.setActiveProfile(this.selectedProfile);
                             }
+                            try {
+                                const urlParams = new URLSearchParams(window.location.search);
+                                const urlSrc = urlParams.get('source_type');
+                                if (urlSrc && ['bdc', 'ao', 'all'].includes(urlSrc)) {
+                                    this.sourceType = urlSrc;
+                                } else {
+                                    const lastSrc = sessionStorage.getItem('bergag_last_source_type');
+                                    if (lastSrc && ['bdc', 'ao', 'all'].includes(lastSrc)) {
+                                        this.sourceType = lastSrc;
+                                    }
+                                }
+                            } catch (e) {}
                             this.verifyStoredSession();
                         } catch(e) {
                             this.isAuthenticated = false;
@@ -2063,6 +2075,9 @@
                     if (window.BergagPWA && this.selectedProfile) {
                         window.BergagPWA.setActiveProfile(this.selectedProfile);
                     }
+                    try {
+                        sessionStorage.setItem('bergag_last_source_type', this.sourceType || 'bdc');
+                    } catch (e) {}
                     if (this._feedAbortController) {
                         try { this._feedAbortController.abort(); } catch (e) {}
                     }
@@ -2084,23 +2099,53 @@
                     const basePoolKey = `${this.selectedProfile || 'it_hardware'}__${this.sourceType || 'bdc'}`;
                     const initialLimit = window.innerWidth < 768 ? 30 : 60;
                     const url = this.buildFeedUrl(initialLimit, 0);
+                    const navCacheKey = `bergag_feed_nav_v1_${url}`;
 
-                    // 1. Instant client-side URL cache hit (0ms filter toggling)
-                    const memCached = this._feedUrlCache.get(url);
-                    if (memCached && (Date.now() - memCached.ts) < 300000) {
+                    let postUpdateReload = false;
+                    try {
+                        postUpdateReload = Boolean(sessionStorage.getItem('bergag_post_update_sync'));
+                        if (postUpdateReload) sessionStorage.removeItem('bergag_post_update_sync');
+                    } catch (e) {}
+
+                    // 1. Instant client-side URL cache hit (0ms tab & filter toggling)
+                    const memCached = (!postUpdateReload) ? this._feedUrlCache.get(url) : null;
+                    if (memCached && (Date.now() - memCached.ts) < 900000) {
                         this.items = memCached.items;
                         if (memCached.stats) this.feedStats = { ...this.feedStats, ...memCached.stats };
                         this.displayLimit = window.innerWidth < 768 ? 30 : 50;
                         this.selectedIndex = 0;
                         this.loading = false;
-                        if ((Date.now() - memCached.ts) < 30000) {
+                        if ((Date.now() - memCached.ts) < 120000) {
                             this.refreshing = false;
                             return;
                         }
                     }
 
+                    // 1b. Instant Back-navigation snapshot from sessionStorage (works even with active filters)
                     let hydratedInstant = Boolean(memCached);
-                    if (!hydratedInstant && isDefaultFeed) {
+                    if (!hydratedInstant && !postUpdateReload) {
+                        try {
+                            const navRaw = sessionStorage.getItem(navCacheKey);
+                            if (navRaw) {
+                                const navCached = JSON.parse(navRaw);
+                                if (navCached && Array.isArray(navCached.items) && (Date.now() - (navCached.ts || 0)) < 600000) {
+                                    this.items = navCached.items;
+                                    if (navCached.stats) this.feedStats = { ...this.feedStats, ...navCached.stats };
+                                    this.displayLimit = window.innerWidth < 768 ? 30 : 50;
+                                    this.selectedIndex = 0;
+                                    this.loading = false;
+                                    this._feedUrlCache.set(url, { ts: navCached.ts, items: navCached.items, stats: navCached.stats });
+                                    hydratedInstant = true;
+                                    if ((Date.now() - (navCached.ts || 0)) < 120000) {
+                                        this.refreshing = false;
+                                        return;
+                                    }
+                                }
+                            }
+                        } catch (e) {}
+                    }
+
+                    if (!hydratedInstant && isDefaultFeed && !postUpdateReload) {
                         try {
                             const raw = localStorage.getItem(swrKey);
                             if (raw) {
@@ -2130,13 +2175,8 @@
                     this.loading = !hydratedInstant;
                     this.refreshing = hydratedInstant;
 
-                    let postUpdateReload = false;
-                    try {
-                        postUpdateReload = Boolean(sessionStorage.getItem('bergag_post_update_sync'));
-                        if (postUpdateReload) sessionStorage.removeItem('bergag_post_update_sync');
-                    } catch (e) {}
-
-                    const useProgressiveSteps = (!hydratedInstant || postUpdateReload);
+                    // ONLY show the 3-step progressive loader right after "Mettre à jour l'app (vider le cache)"
+                    const useProgressiveSteps = postUpdateReload;
                     if (useProgressiveSteps) {
                         this._startFeedProgress();
                     }
@@ -2248,15 +2288,24 @@
                             stats: { ...this.feedStats },
                         });
 
+                        try {
+                            sessionStorage.setItem(navCacheKey, JSON.stringify({
+                                ts: Date.now(),
+                                items: this.items.slice(0, 40),
+                                stats: { ...this.feedStats },
+                            }));
+                        } catch (e) {}
+
                         if (isDefaultFeed && Array.isArray(this.items) && this.items.length > 0) {
                             this._basePoolByKey.set(basePoolKey, this.items);
                             try {
                                 localStorage.setItem(swrKey, JSON.stringify({
                                     ts: Date.now(),
-                                    items: this.items.slice(0, 30),
+                                    items: this.items.slice(0, 40),
                                     stats: this.feedStats,
                                 }));
                             } catch (e) {}
+                            this._prewarmOppositeSourceType(hdrs, initialLimit);
                         }
 
                         if (useProgressiveSteps) {
@@ -2289,6 +2338,44 @@
 
                     }
 
+                },
+
+                _prewarmOppositeSourceType(hdrs, limitVal = 50) {
+                    const curSrc = this.sourceType || 'bdc';
+                    if (curSrc === 'all') return;
+                    const otherSrc = curSrc === 'bdc' ? 'ao' : 'bdc';
+                    const prof = this.selectedProfile || 'it_hardware';
+                    const role = this.currentUser?.role || 'admin';
+                    const otherUrl = `/api/feed?profile_name=${prof}&min_score=${this.minScore || 0}&role=${role}&sort_by=${this.sortBy || 'score_desc'}&source_type=${otherSrc}&limit=${limitVal}&offset=0`;
+                    const existing = this._feedUrlCache.get(otherUrl);
+                    if (existing && (Date.now() - existing.ts) < 120000) return;
+
+                    setTimeout(async () => {
+                        try {
+                            const r = await fetch(otherUrl, { credentials: 'same-origin', headers: hdrs || {} });
+                            if (!r.ok) return;
+                            const data = await r.json();
+                            if (!Array.isArray(data) || data.length === 0) return;
+                            const stats = {
+                                total: parseInt(r.headers.get('x-total-count') || String(data.length), 10),
+                                ge80: parseInt(r.headers.get('x-count-ge-80') || '0', 10),
+                                ge50: parseInt(r.headers.get('x-count-ge-50') || '0', 10),
+                                aligned: parseInt(r.headers.get('x-count-aligned') || '0', 10),
+                                studioStudied: parseInt(r.headers.get('x-count-studio-studied') || '0', 10),
+                                studioGo: parseInt(r.headers.get('x-count-studio-go') || '0', 10),
+                            };
+                            this._feedUrlCache.set(otherUrl, { ts: Date.now(), items: data, stats });
+                            this._basePoolByKey.set(`${prof}__${otherSrc}`, data);
+                            try {
+                                const swrOther = `bergag_feed_swr_${prof}_${otherSrc}_${this.statusFilter || 'all'}`;
+                                localStorage.setItem(swrOther, JSON.stringify({
+                                    ts: Date.now(),
+                                    items: data.slice(0, 40),
+                                    stats,
+                                }));
+                            } catch (e) {}
+                        } catch (e) {}
+                    }, 700);
                 },
 
                 sortLocalItems() {

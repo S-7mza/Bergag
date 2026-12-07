@@ -883,10 +883,15 @@ async def get_tender_feed(
                             if interval_conditions:
                                 stmt = stmt.where(or_(*interval_conditions))
 
-                if fast_preview and status_filter != "closed":
-                    stmt = stmt.where(Tender.deadline_at >= datetime.now(timezone.utc))
+                if (fast_preview or source_type == "ao") and status_filter != "closed" and not has_search:
+                    cutoff_dt = datetime.now(timezone.utc) if fast_preview else (datetime.now(timezone.utc) - timedelta(days=14))
+                    stmt = stmt.where(Tender.deadline_at >= cutoff_dt)
 
-                pool_limit = min(max(limit * 5, 90), 160) if fast_preview else 5000
+                pool_limit = (
+                    min(max(limit * 5, 90), 160)
+                    if fast_preview
+                    else (1200 if source_type == "ao" else 3500)
+                )
                 stmt = stmt.order_by(Tender.deadline_at.asc()).limit(pool_limit)
 
                 res = await session.execute(stmt)
