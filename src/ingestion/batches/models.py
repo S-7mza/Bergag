@@ -18,7 +18,20 @@ class AwardsSyncRecord:
     portal_total_archive: int = 0
     current_step: str = "En attente"
     progress_pct: int = 0
+    skipped_count: int = 0
     recent_awards: List[Dict[str, Any]] = field(default_factory=list)
+    events_log: List[Dict[str, Any]] = field(default_factory=list)
+
+    def push_event(self, stage: str, message: str, level: str = "info") -> None:
+        if not message:
+            return
+        self.events_log.insert(0, {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "level": level,
+            "stage": stage or "info",
+            "message": str(message)[:280],
+        })
+        self.events_log = self.events_log[:50]
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -37,5 +50,7 @@ class AwardsSyncRecord:
             "portal_total_archive": self.portal_total_archive,
             "current_step": self.current_step,
             "progress_pct": self.progress_pct,
-            "recent_awards": self.recent_awards[:15]
+            "skipped_count": self.skipped_count,
+            "recent_awards": self.recent_awards[:15],
+            "events_log": self.events_log[:50],
         }

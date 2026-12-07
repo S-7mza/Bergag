@@ -88,8 +88,13 @@ class AwardsBatchManager:
                 self.active_job.current_step = desc
             
             phase = data.get("phase")
+            ev_msg = data.get("event_message")
+            ev_lvl = data.get("event_level", "info")
+            if data.get("skipped_count") is not None:
+                self.active_job.skipped_count = int(data["skipped_count"])
             if phase == "plan":
                 self.active_job.progress_pct = 10
+                self.active_job.push_event("plan", ev_msg or desc or "Plan Awards initialisé", level="info")
             elif phase == "discovery":
                 page = data.get("page", 1)
                 max_p = data.get("max_pages", pages)
@@ -97,13 +102,21 @@ class AwardsBatchManager:
                 self.active_job.progress_pct = min(90, int(15 + (page / max_p) * 75))
                 if data.get("portal_total"):
                     self.active_job.portal_total_archive = data["portal_total"]
+                if ev_msg or desc:
+                    self.active_job.push_event("discovery", ev_msg or desc, level=ev_lvl)
             elif phase == "award_item":
                 self.active_job.awards_ingested = data.get("processed_count", self.active_job.awards_ingested + 1)
                 if data.get("award"):
                     self.active_job.recent_awards.insert(0, data["award"])
                     self.active_job.recent_awards = self.active_job.recent_awards[:15]
+                if ev_msg:
+                    self.active_job.push_event("ingested", ev_msg, level=ev_lvl)
+            elif phase == "error":
+                if ev_msg:
+                    self.active_job.push_event("error", ev_msg, level="error")
             elif phase == "completed":
                 self.active_job.progress_pct = 100
+                self.active_job.push_event("completed", ev_msg or desc or "Sync Attributions terminée", level="success")
 
         def is_aborted() -> bool:
             return self._abort_requested
@@ -131,6 +144,7 @@ class AwardsBatchManager:
             record.errors_count = summary.get("errors_count", 0)
             record.error_details = summary.get("error_details")
             record.portal_total_archive = summary.get("portal_total_archive", 0)
+            record.events_log = list(summary.get("events_log") or record.events_log or [])[:50]
             record.current_step = f"Terminé : {record.awards_ingested} attributions ingérées"
             record.progress_pct = 100
             self.history.insert(0, record)

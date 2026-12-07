@@ -1,7 +1,7 @@
 import hashlib
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, Optional
 
@@ -35,7 +35,7 @@ class AoIngestionService:
         return buyer
 
     @staticmethod
-    def _coerce_utc_dt(val: Any, fallback: datetime) -> datetime:
+    def _coerce_utc_dt(val: Any, fallback: Optional[datetime]) -> Optional[datetime]:
         if isinstance(val, datetime):
             return val.astimezone(timezone.utc) if val.tzinfo else val.replace(tzinfo=timezone.utc)
         if isinstance(val, str) and val.strip():
@@ -50,8 +50,23 @@ class AoIngestionService:
         portal_id = int(ao_data["portal_id"])
         buyer = await self._get_or_create_buyer(ao_data.get("buyer_name") or "Organisme Public")
         now_utc = datetime.now(timezone.utc)
-        published_at = self._coerce_utc_dt(ao_data.get("published_at"), now_utc)
-        deadline_at = self._coerce_utc_dt(ao_data.get("deadline_at"), now_utc)
+
+        res = await self.session.execute(select(Tender).where(Tender.portal_id == portal_id))
+        tender = res.scalar_one_or_none()
+
+        published_at = self._coerce_utc_dt(ao_data.get("published_at"), now_utc) or now_utc
+        parsed_deadline = self._coerce_utc_dt(ao_data.get("deadline_at"), None)
+        if parsed_deadline is not None:
+            deadline_at = parsed_deadline
+        elif tender is not None and tender.deadline_at is not None:
+            deadline_at = self._coerce_utc_dt(tender.deadline_at, now_utc + timedelta(days=15)) or (now_utc + timedelta(days=15))
+        else:
+            # Never default a missing deadline to already-expired now_utc; use +15d sentinel
+            deadline_at = now_utc + timedelta(days=15)
+            logger.warning(
+                f"[AoIngestionService] Missing/unparseable deadline_at for AO #{portal_id}; using +15d fallback."
+            )
+
         pub_verified = bool(ao_data.get("published_at_verified", ao_data.get("published_at") is not None))
         ref = (ao_data.get("reference") or f"AO-{portal_id}")[:64]
         compound_key = f"{buyer.slug}:{ref}:{published_at.year}"
@@ -77,9 +92,6 @@ class AoIngestionService:
                     )
                 )
 
-        res = await self.session.execute(select(Tender).where(Tender.portal_id == portal_id))
-        tender = res.scalar_one_or_none()
-
         if tender is None:
             tender = Tender(
                 portal_id=portal_id,
@@ -104,7 +116,11 @@ class AoIngestionService:
             await self.session.flush()
         else:
             new_status = ao_data.get("status") or tender.status or "active"
-            if tender.status == "closed" and deadline_at > now_utc and new_status not in ("awarded", "cancelled", "annule", "annulé"):
+            if (
+                tender.status in ("closed", "withdrawn", "missing")
+                and deadline_at > now_utc
+                and new_status not in ("awarded", "cancelled", "annule", "annulé")
+            ):
                 new_status = "active"
             await IngestionCoordinator.record_tender_changes(
                 self.session,

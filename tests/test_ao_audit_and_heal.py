@@ -1,0 +1,199 @@
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from fastapi.testclient import TestClient
+import pytest
+
+from src.api.auth import create_session_token
+from src.api.main import app
+from src.ingestion.ao.pipeline import AoIngestionPipeline, ao_ingestion_manager
+from src.ingestion.ao.service import AoIngestionService
+from src.models.tender import Buyer, Tender
+
+
+@pytest.mark.asyncio
+async def test_upsert_ao_missing_deadline_future_and_reactivates_withdrawn():
+    now = datetime.now(timezone.utc)
+    future_dl = now + timedelta(days=15)
+    buyer = MagicMock(spec=Buyer, id="buyer-uuid-1", slug="commune-test", official_name="Commune Test")
+
+    # 1) Create path with missing deadline_at=None -> must default to ~now+15d, NOT now_utc
+    mock_session_create = AsyncMock()
+    added_objs = []
+    mock_session_create.add = MagicMock(side_effect=added_objs.append)
+
+    buyer_res = MagicMock()
+    buyer_res.scalar_one_or_none.return_value = buyer
+    no_tender_res = MagicMock()
+    no_tender_res.scalar_one_or_none.return_value = None
+    empty_li_res = MagicMock()
+    empty_li_res.scalars.return_value.all.return_value = []
+    no_det_res = MagicMock()
+    no_det_res.scalar_one_or_none.return_value = None
+    mock_session_create.execute.side_effect = [buyer_res, no_tender_res, empty_li_res, no_det_res]
+
+    with patch("src.ingestion.ao.service.save_ao_extra_cache"):
+        svc_create = AoIngestionService(mock_session_create)
+        created = await svc_create.upsert_ao(
+            {
+                "portal_id": 990001,
+                "title": "Test AO sans date limite",
+                "buyer_name": "Commune Test",
+                "deadline_at": None,
+            },
+            batch_id="AO-TEST-1",
+        )
+    assert created.status == "active"
+    assert created.deadline_at > now + timedelta(days=10)
+
+    # 2) Update path: existing Tender stuck in 'withdrawn' with future deadline & missing incoming status/deadline
+    existing_tender = SimpleNamespace(
+        portal_id=990001,
+        reference="AO-990001",
+        title="Test AO sans date limite",
+        deadline_at=future_dl,
+        published_at=now - timedelta(days=2),
+        published_at_verified=True,
+        status="withdrawn",
+        missing_scan_strikes=2,
+        attachment_url=None,
+        attachment_available=False,
+        last_seen_on_portal_at=now - timedelta(days=1),
+    )
+    mock_session_upd = AsyncMock()
+    mock_session_upd.add = MagicMock()
+    buyer_res2 = MagicMock()
+    buyer_res2.scalar_one_or_none.return_value = buyer
+    existing_res = MagicMock()
+    existing_res.scalar_one_or_none.return_value = existing_tender
+    empty_li_res2 = MagicMock()
+    empty_li_res2.scalars.return_value.all.return_value = []
+    no_det_res2 = MagicMock()
+    no_det_res2.scalar_one_or_none.return_value = None
+    mock_session_upd.execute.side_effect = [buyer_res2, existing_res, empty_li_res2, no_det_res2]
+
+    with patch("src.ingestion.ao.service.IngestionCoordinator.record_tender_changes", new=AsyncMock()), \
+         patch("src.ingestion.ao.service.save_ao_extra_cache"):
+        svc_upd = AoIngestionService(mock_session_upd)
+        reup = await svc_upd.upsert_ao(
+            {
+                "portal_id": 990001,
+                "title": "Test AO sans date limite",
+                "buyer_name": "Commune Test",
+                "deadline_at": None,
+                "status": None,
+            },
+            batch_id="AO-TEST-2",
+        )
+    assert reup.status == "active"
+    assert reup.missing_scan_strikes == 0
+    assert reup.deadline_at == future_dl
+
+
+def test_deadlines_materially_differ_ignores_tz_and_sub_hour_noise():
+    naive = datetime(2026, 12, 20, 10, 0, 0)
+    aware_same = datetime(2026, 12, 20, 10, 0, 0, tzinfo=timezone.utc)
+    aware_1h = datetime(2026, 12, 20, 11, 0, 0, tzinfo=timezone.utc)
+    aware_prorogated = datetime(2026, 12, 27, 10, 0, 0, tzinfo=timezone.utc)
+
+    assert AoIngestionPipeline._deadlines_materially_differ(naive, aware_same) is False
+    assert AoIngestionPipeline._deadlines_materially_differ(naive, aware_1h) is False
+    assert AoIngestionPipeline._deadlines_materially_differ(naive, aware_prorogated) is True
+
+
+@pytest.mark.asyncio
+async def test_heal_and_diagnose_ao_status_recovers_withdrawn_and_fallback_deadlines():
+    now = datetime.now(timezone.utc)
+    yesterday = now - timedelta(days=1)
+
+    t1001 = SimpleNamespace(portal_id=1001, status="withdrawn", deadline_at=now + timedelta(days=12), last_seen_on_portal_at=yesterday, missing_scan_strikes=2)
+    t1002 = SimpleNamespace(portal_id=1002, status="active", deadline_at=yesterday, last_seen_on_portal_at=yesterday, missing_scan_strikes=0)
+    t1003 = SimpleNamespace(portal_id=1003, status="awarded", deadline_at=now + timedelta(days=5), last_seen_on_portal_at=None, missing_scan_strikes=0)
+    t1004 = SimpleNamespace(portal_id=1004, status="active", deadline_at=now - timedelta(days=30), last_seen_on_portal_at=now - timedelta(days=40), missing_scan_strikes=0)
+
+    def _current_rows():
+        return [
+            (t.portal_id, t.status, t.deadline_at, t.last_seen_on_portal_at)
+            for t in (t1001, t1002, t1003, t1004)
+        ]
+
+    class _FakeSession:
+        def __init__(self):
+            self._call = 0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def execute(self, stmt):
+            self._call += 1
+            res = MagicMock()
+            if self._call == 1:
+                res.scalars.return_value.all.return_value = [1003]
+            elif self._call == 2:
+                res.all.return_value = _current_rows()
+            elif self._call == 3:
+                res.scalars.return_value.all.return_value = [t1001, t1002]
+            else:
+                res.all.return_value = _current_rows()
+            return res
+
+        async def commit(self):
+            return None
+
+    with patch("src.ingestion.ao.pipeline.async_session_factory", side_effect=lambda: _FakeSession()), \
+         patch.object(AoIngestionPipeline, "_invalidate_audit_cache", new=AsyncMock()) as mock_inv:
+        diag = await ao_ingestion_manager.heal_and_diagnose_ao_status(apply_heal=False)
+        assert diag["db_active_ao_before"] == 0
+        assert diag["healable_now"] == 2
+        mock_inv.assert_not_awaited()
+
+        healed = await ao_ingestion_manager.heal_and_diagnose_ao_status(apply_heal=True)
+        assert healed["healed_withdrawn"] == 1
+        assert healed["healed_fallback_deadlines"] == 1
+        assert healed["total_healed"] == 2
+        assert healed["db_active_ao_before"] == 0
+        assert healed["db_active_ao_after"] == 2
+        assert t1001.status == "active"
+        assert t1001.missing_scan_strikes == 0
+        assert t1002.deadline_at > now + timedelta(days=10)
+        assert healed["breakdown_after"]["awarded"] == 1
+        assert healed["breakdown_after"]["active_expired"] == 1
+        mock_inv.assert_awaited_once()
+
+
+def test_ao_heal_endpoint_and_audit_response_shape():
+    client = TestClient(app)
+    token = create_session_token("admin@bergag.ma", "admin")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    mock_heal = {
+        "success": True,
+        "applied": True,
+        "healed_withdrawn": 300,
+        "healed_fallback_deadlines": 422,
+        "total_healed": 722,
+        "healable_now": 0,
+        "db_active_ao_before": 500,
+        "db_active_ao_after": 1222,
+        "breakdown_before": {"active_unexpired": 500, "withdrawn": 300, "active_expired": 422},
+        "breakdown_after": {"active_unexpired": 1222, "withdrawn": 0, "active_expired": 0},
+    }
+    with patch("src.ingestion.ao.pipeline.ao_ingestion_manager.heal_and_diagnose_ao_status", new=AsyncMock(return_value=mock_heal)):
+        res = client.post("/api/admin/ao/heal-active", headers=headers)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["total_healed"] == 722
+        assert body["db_active_ao_after"] == 1222
+
+    with patch("src.ingestion.ao.pipeline.ao_ingestion_manager.heal_and_diagnose_ao_status", new=AsyncMock(return_value=mock_heal)), \
+         patch("src.core.redis_bus.get_cached_json", new=AsyncMock(return_value={"ts": 9999999999.0, "portal_total_active": 1222})), \
+         patch("src.api.routes.batches._AO_AUDIT_CACHE", {"ts": 9999999999.0, "portal_total_active": 1222}):
+        res_audit = client.get("/api/admin/ao/audit?force=false", headers=headers)
+        assert res_audit.status_code == 200
+        a_body = res_audit.json()
+        assert "db_status_breakdown" in a_body
+        assert "healable_now" in a_body

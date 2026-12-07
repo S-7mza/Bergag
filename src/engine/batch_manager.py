@@ -100,6 +100,28 @@ class IngestionBatchRecord:
         self.loaded_items: List[Dict[str, Any]] = []
         self.current_loading_item: Optional[Dict[str, Any]] = None
         self.queued_items: List[Dict[str, Any]] = []
+        self.skipped_count: int = 0
+
+    def push_event(
+        self,
+        stage: str,
+        message: str,
+        level: str = "info",
+        portal_id: Optional[int] = None,
+    ) -> None:
+        if not message:
+            return
+        entry: Dict[str, Any] = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "level": level,
+            "stage": stage or "info",
+            "message": str(message)[:280],
+        }
+        if portal_id:
+            entry["portal_id"] = int(portal_id)
+            entry["url"] = f"/avis/{int(portal_id)}"
+        self.events_log.insert(0, entry)
+        self.events_log = self.events_log[:50]
 
     def to_dict(self) -> Dict[str, Any]:
         min_id = min(self.first_bdc_id, self.last_bdc_id) if (self.first_bdc_id and self.last_bdc_id) else (self.first_bdc_id or self.last_bdc_id)
@@ -156,7 +178,8 @@ class IngestionBatchRecord:
             "throughput_per_min": self.throughput_per_min,
             "eta_seconds": self.eta_seconds,
             "last_checkpoint_at": self.last_checkpoint_at,
-            "events_log": self.events_log[:20],
+            "skipped_count": self.skipped_count,
+            "events_log": self.events_log[:50],
         }
 
     def to_storage_dict(self) -> Dict[str, Any]:
@@ -2382,12 +2405,15 @@ class IngestionBatchManager:
 
             if phase == "plan":
                 record.progress_pct = 10
+                record.push_event("plan", data.get("step_description") or f"Plan validé ({pages} pages)", level="info")
             elif phase == "discovery":
                 record.progress_pct = 20
                 if "cards_count" in data:
                     record.cards_scraped += data["cards_count"]
                 if "cards" in data:
                     record.queued_items = data["cards"]
+                if data.get("step_description"):
+                    record.push_event("discovery", data["step_description"], level="info")
             elif event_type == "bdc_loading":
                 p_id = data.get("portal_id")
                 record.current_loading_item = {
@@ -2432,6 +2458,14 @@ class IngestionBatchManager:
 
                 est_total = max(1, data.get("estimated_total", pages * 50))
                 record.progress_pct = min(98, 20 + int((data["processed_count"] / est_total) * 78))
+                if data.get("processed_count") in (1, 5, 10, 25, 50) or (data.get("score", 0) or 0) >= 70:
+                    sc_txt = f" · Score {round(float(data.get('score') or 0))}%" if data.get("score") else ""
+                    record.push_event(
+                        "ingested",
+                        f"✓ #{p_id} {data.get('reference') or ''} — {str(data.get('title') or '')[:70]}{sc_txt}",
+                        level="success" if (data.get("score") or 0) >= 70 else "info",
+                        portal_id=p_id,
+                    )
             elif phase == "completed":
                 record.progress_pct = 100
                 record.status = "completed"
@@ -2441,6 +2475,7 @@ class IngestionBatchManager:
                     record.first_bdc_id = data["first_bdc_id"]
                 if data.get("last_bdc_id"):
                     record.last_bdc_id = data["last_bdc_id"]
+                record.push_event("completed", f"Lot BDC terminé : +{record.tenders_ingested} ingérés", level="success")
 
         try:
             logger.info(f"[BatchManager] Starting batch {batch_id} for {pages} pages with live BDC callback...")
@@ -2739,12 +2774,15 @@ class IngestionBatchManager:
 
             if phase == "plan":
                 record.progress_pct = 10
+                record.push_event("plan", data.get("step_description") or f"Plan validé ({pages} pages)", level="info")
             elif phase == "discovery":
                 record.progress_pct = 20
                 if "cards_count" in data:
                     record.cards_scraped += data["cards_count"]
                 if "cards" in data:
                     record.queued_items = data["cards"]
+                if data.get("step_description"):
+                    record.push_event("discovery", data["step_description"], level="info")
             elif event_type == "bdc_loading":
                 p_id = data.get("portal_id")
                 record.current_loading_item = {
@@ -3185,7 +3223,13 @@ class IngestionBatchManager:
                 }
                 for pid in missing_pids
             ]
+            record.skipped_count = max(0, len(portal_all_ids) - len(missing_pids))
             record.current_step = f"Phase 2 terminée : {len(missing_pids)} avis ciblés (dont {len(amendment_pids)} prorogations/modifications)."
+            record.push_event(
+                "analysis",
+                f"Analyse portail : {len(portal_all_ids)} ouverts → {len(missing_pids)} à importer/MAJ ({len(amendment_pids)} prorogés), {record.skipped_count} déjà à jour",
+                level="info",
+            )
 
             # --- Phase 3: Unit-by-Unit Deep Ingestion ---
             record.stage_step = 2
@@ -3293,8 +3337,15 @@ class IngestionBatchManager:
                                 "score": 85.0,
                                 "verdict": "GO",
                                 "in_database": True,
-                                "loaded_at": datetime.now().strftime("%H:%M:%S")
+                                "loaded_at": datetime.now().strftime("%H:%M:%S"),
                             }
+                            if imported_count <= 3 or imported_count % 5 == 0:
+                                record.push_event(
+                                    "ingested",
+                                    f"✓ #{pid} {loaded_obj['reference']} — {str(loaded_obj['title'])[:65]} ({loaded_obj['line_items_count']} lignes)",
+                                    level="success",
+                                    portal_id=pid,
+                                )
                             record.loaded_items.insert(0, loaded_obj)
                             record.loaded_items = record.loaded_items[:25]
                             record.recent_ingested_bdcs.insert(0, loaded_obj)

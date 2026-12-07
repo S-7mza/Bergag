@@ -131,6 +131,19 @@ class AwardsIngestionPipeline:
         portal_total_archive = 0
         recent_awards: List[Dict[str, Any]] = []
         error_samples: List[str] = []
+        events_log: List[Dict[str, Any]] = []
+
+        def _push_aw_event(stage: str, msg: str, level: str = "info") -> None:
+            if not msg:
+                return
+            events_log.insert(0, {
+                "ts": datetime.now(timezone.utc).isoformat(),
+                "level": level,
+                "stage": stage,
+                "message": str(msg)[:280],
+            })
+            if len(events_log) > 50:
+                del events_log[50:]
         was_paused = False
         was_cancelled = False
         pause_reason = "paused_by_user"
@@ -267,6 +280,23 @@ class AwardsIngestionPipeline:
                         page_skipped = len(awards) - len(new_awards)
                         total_skipped += page_skipped
 
+                        pg_ev = f"Page {page}/{max_pages} : {len(awards)} cartes → {len(new_awards)} nouvelles, {page_skipped} déjà en base"
+                        _push_aw_event("discovery", pg_ev, level="info")
+                        if progress_callback:
+                            try:
+                                await progress_callback("page_stats", {
+                                    "domain": "awards",
+                                    "batch_id": batch_id,
+                                    "phase": "discovery",
+                                    "page": page,
+                                    "max_pages": max_pages,
+                                    "skipped_count": total_skipped,
+                                    "event_message": pg_ev,
+                                    "event_level": "info",
+                                })
+                            except Exception:
+                                pass
+
                         if not new_awards:
                             consecutive_known_pages += 1
                             if (
@@ -274,6 +304,7 @@ class AwardsIngestionPipeline:
                                 and not any([date_start, date_end, keyword, category])
                                 and consecutive_known_pages >= 2
                             ):
+                                _push_aw_event("discovery", f"⏹ Arrêt anticipé p.{page} : 2 pages déjà à jour ({total_skipped} ignorées)", level="info")
                                 logger.info(
                                     f"[{batch_id}] Awards early-stop at page {page}/{max_pages}: "
                                     f"2 consecutive pages already in DB ({total_skipped} skipped)."
@@ -304,6 +335,13 @@ class AwardsIngestionPipeline:
 
                                 if progress_callback:
                                     try:
+                                        ev_msg = (
+                                            f"✓ {award_obj.reference} → {award_obj.winner_name} ({float(award_obj.amount_ttc):,.0f} MAD)"
+                                            if (total_ingested <= 3 or total_ingested % 5 == 0)
+                                            else None
+                                        )
+                                        if ev_msg:
+                                            _push_aw_event("ingested", ev_msg, level="success")
                                         await progress_callback("award_ingested", {
                                             "domain": "awards",
                                             "batch_id": batch_id,
@@ -311,6 +349,8 @@ class AwardsIngestionPipeline:
                                             "processed_count": total_ingested,
                                             "estimated_total": max_pages * page_size,
                                             "award": award_summary,
+                                            "event_message": ev_msg,
+                                            "event_level": "success",
                                             "step_description": f"Phase 3 : Ingestion attribution « {award_obj.reference} » → {award_obj.winner_name} ({float(award_obj.amount_ttc):,.0f} MAD)"
                                         })
                                     except Exception:
@@ -319,8 +359,21 @@ class AwardsIngestionPipeline:
                             except Exception as item_err:
                                 total_errors += 1
                                 ref_label = a.get("reference") or a.get("title") or "?"
+                                err_txt = f"{str(ref_label)[:30]}: {type(item_err).__name__}: {str(item_err)[:120]}"
                                 if len(error_samples) < 5:
-                                    error_samples.append(f"{str(ref_label)[:30]}: {type(item_err).__name__}: {str(item_err)[:120]}")
+                                    error_samples.append(err_txt)
+                                _push_aw_event("error", f"✕ {err_txt}", level="error")
+                                if progress_callback:
+                                    try:
+                                        await progress_callback("award_error", {
+                                            "domain": "awards",
+                                            "batch_id": batch_id,
+                                            "phase": "error",
+                                            "event_message": f"✕ {err_txt}",
+                                            "event_level": "error",
+                                        })
+                                    except Exception:
+                                        pass
                                 logger.error(f"Failed to ingest award card {a.get('reference')}: {item_err}")
                                 await session.rollback()
                                 service._buyer_cache.clear()
@@ -396,7 +449,9 @@ class AwardsIngestionPipeline:
             "errors_count": total_errors,
             "error_details": " | ".join(error_samples) if error_samples else None,
             "portal_total_archive": portal_total_archive,
-            "recent_awards": recent_awards[:15]
+            "skipped_count": total_skipped,
+            "recent_awards": recent_awards[:15],
+            "events_log": events_log[:50],
         }
 
         self._persist_to_ledger(summary)
