@@ -192,42 +192,44 @@
         html.light input::placeholder,
         html.light textarea::placeholder { color: #94a3b8 !important; }
 
-        /* Preserve White Text on Solid & Gradient Accent Buttons */
+        /* Preserve White Text on Dark-600 Solid & Gradient Accent Buttons */
         html.light .bg-emerald-600,
-        html.light .bg-emerald-500,
         html.light .bg-indigo-600,
         html.light .bg-indigo-500,
         html.light .bg-cyan-600,
-        html.light .bg-cyan-500,
         html.light .bg-rose-600,
         html.light .bg-amber-600,
         html.light [class*="bg-gradient-to-"][class*="from-indigo-5"],
         html.light [class*="bg-gradient-to-"][class*="from-indigo-6"],
-        html.light [class*="bg-gradient-to-"][class*="from-emerald-5"],
         html.light [class*="bg-gradient-to-"][class*="from-emerald-6"],
-        html.light [class*="bg-gradient-to-"][class*="from-cyan-5"],
         html.light [class*="bg-gradient-to-"][class*="from-cyan-6"],
         html.light [class*="bg-gradient-to-"][class*="from-purple-"],
         html.light [class*="bg-gradient-to-"][class*="from-rose-"] {
             color: #ffffff !important;
         }
         html.light .bg-emerald-600 *,
-        html.light .bg-emerald-500 *,
         html.light .bg-indigo-600 *,
         html.light .bg-indigo-500 *,
         html.light .bg-cyan-600 *,
-        html.light .bg-cyan-500 *,
         html.light .bg-rose-600 *,
         html.light .bg-amber-600 *,
         html.light [class*="bg-gradient-to-"][class*="from-indigo-5"] *,
         html.light [class*="bg-gradient-to-"][class*="from-indigo-6"] *,
-        html.light [class*="bg-gradient-to-"][class*="from-emerald-5"] *,
         html.light [class*="bg-gradient-to-"][class*="from-emerald-6"] *,
-        html.light [class*="bg-gradient-to-"][class*="from-cyan-5"] *,
         html.light [class*="bg-gradient-to-"][class*="from-cyan-6"] *,
         html.light [class*="bg-gradient-to-"][class*="from-purple-"] *,
         html.light [class*="bg-gradient-to-"][class*="from-rose-"] * {
             color: #ffffff !important;
+        }
+        html.light .bg-emerald-500,
+        html.light .bg-emerald-500 *,
+        html.light .bg-cyan-500,
+        html.light .bg-cyan-500 *,
+        html.light .bg-amber-500,
+        html.light .bg-amber-500 *,
+        html.light [class*="bg-gradient-to-"][class*="from-emerald-5"],
+        html.light [class*="bg-gradient-to-"][class*="from-emerald-5"] * {
+            color: #0f172a !important;
         }
 
         /* Semantic Pastel Badges & Readable Accent Text (including -100/-200/-300/-400) */
@@ -1909,21 +1911,22 @@
                     </div>
 
                     <!-- Row 1: Mutually Exclusive View Switcher (Pick 1) -->
-                    <div class="grid grid-cols-3 gap-1 bg-[#11141b] p-1 rounded-xl border border-white/[0.08] text-xs">
+                    <div class="grid grid-cols-3 gap-1.5 bg-[#0e121a] p-1.5 rounded-xl border border-slate-700/70 text-xs shadow-sm">
                         <button type="button" @click="minScore = 0; alignmentFilter = 'all'; fetchFeed()"
-                                :class="minScore === 0 && alignmentFilter === 'all' ? 'bg-white text-slate-950 font-bold shadow-sm' : 'text-slate-300 hover:text-white'"
-                                class="py-1.5 px-2 rounded-lg text-center truncate tap-scale transition-colors">
+                                :class="minScore === 0 && alignmentFilter === 'all' ? 'bg-white text-slate-950 font-extrabold shadow-sm' : 'bg-slate-800/70 border border-slate-700/60 text-slate-200 hover:bg-slate-800'"
+                                class="py-2 px-2 rounded-lg text-center truncate tap-scale transition-all">
                             Toutes (<span x-text="feedStats.total || items.length"></span>)
                         </button>
                         <button type="button" @click="minScore = 80; alignmentFilter = 'all'; fetchFeed()"
-                                :class="minScore === 80 && alignmentFilter === 'all' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-emerald-300 hover:bg-white/[0.04]'"
-                                class="py-1.5 px-2 rounded-lg text-center truncate tap-scale transition-colors">
+                                :class="minScore === 80 && alignmentFilter === 'all' ? 'bg-emerald-500 text-slate-950 font-extrabold shadow-sm' : 'bg-slate-800/70 border border-slate-700/60 text-emerald-300 hover:bg-slate-800'"
+                                class="py-2 px-2 rounded-lg text-center truncate tap-scale transition-all">
                             ⭐ Top <span x-show="feedStats.ge80 > 0" x-text="'(' + feedStats.ge80 + ')'"></span>
                         </button>
                         <button type="button" @click="alignmentFilter = (alignmentFilter === 'aligned' ? 'all' : 'aligned'); minScore = 0; fetchFeed()"
-                                :class="alignmentFilter === 'aligned' ? 'bg-teal-400 text-slate-950 font-bold shadow-sm' : 'text-teal-300 hover:bg-white/[0.04]'"
-                                class="py-1.5 px-2 rounded-lg text-center truncate tap-scale transition-colors">
-                            ✓ Suivies <span x-show="feedStats.aligned > 0" x-text="'(' + feedStats.aligned + ')'"></span>
+                                title="Offres confirmées manuellement par vous"
+                                :class="alignmentFilter === 'aligned' ? 'bg-teal-400 text-slate-950 font-extrabold shadow-sm' : 'bg-slate-800/70 border border-slate-700/60 text-teal-300 hover:bg-slate-800'"
+                                class="py-2 px-2 rounded-lg text-center truncate tap-scale transition-all">
+                            👍 Confirmées <span x-show="feedStats.aligned > 0" x-text="'(' + feedStats.aligned + ')'"></span>
                         </button>
                     </div>
 
@@ -1931,20 +1934,20 @@
                     <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-3.5 px-3.5">
                         <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 shrink-0">+ Filtres :</span>
                         <button type="button" @click="statusFilter = (statusFilter === 'open' ? 'all' : 'open'); fetchFeed()"
-                                :class="statusFilter === 'open' ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/50 font-semibold' : 'bg-[#11141b] text-slate-400 border-white/[0.08]'"
-                                class="px-3 py-1.5 rounded-lg border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5 transition-colors">
+                                :class="statusFilter === 'open' ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/60 font-bold ring-1 ring-emerald-500/25' : 'bergag-chip'"
+                                class="px-3.5 py-2 min-h-[36px] rounded-xl border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5 transition-all">
                             <span x-text="statusFilter === 'open' ? '✓' : '+'"></span>
                             <span>Actives</span>
                         </button>
                         <button type="button" @click="publishedWithin = (publishedWithin === '24h' ? 'all' : '24h'); fetchFeed()"
-                                :class="publishedWithin === '24h' ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/50 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
-                                class="px-3 py-1.5 rounded-lg border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5 transition-colors">
+                                :class="publishedWithin === '24h' ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/60 font-bold ring-1 ring-cyan-500/25' : 'bergag-chip'"
+                                class="px-3.5 py-2 min-h-[36px] rounded-xl border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5 transition-all">
                             <span x-text="publishedWithin === '24h' ? '✓' : '+'"></span>
                             <span>🆕 24h</span>
                         </button>
                         <button type="button" @click="selectedUrgency = (selectedUrgency === '1d,2d' ? 'all' : '1d,2d'); fetchFeed()"
-                                :class="selectedUrgency === '1d,2d' ? 'bg-rose-500/20 text-rose-200 border-rose-500/50 font-semibold' : 'bg-[#11141b] text-slate-300 border-white/[0.08]'"
-                                class="px-3 py-1.5 rounded-lg border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5 transition-colors">
+                                :class="selectedUrgency === '1d,2d' ? 'bg-rose-500/20 text-rose-200 border-rose-500/60 font-bold ring-1 ring-rose-500/25' : 'bergag-chip'"
+                                class="px-3.5 py-2 min-h-[36px] rounded-xl border text-xs whitespace-nowrap shrink-0 tap-scale flex items-center gap-1.5 transition-all">
                             <span x-text="selectedUrgency === '1d,2d' ? '✓' : '+'"></span>
                             <span>🔥 &lt;48h</span>
                         </button>
@@ -2007,8 +2010,8 @@
                             <button @click="minScore = 80; alignmentFilter = 'all'; fetchFeed()" :class="minScore === 80 && alignmentFilter === 'all' ? 'bg-emerald-500/15 text-emerald-300 font-medium' : 'text-slate-400 hover:text-slate-200'" class="px-2.5 py-1 rounded-md transition-colors whitespace-nowrap">
                                 ⭐ Recommandées <span x-show="feedStats.ge80 > 0" class="opacity-75" x-text="'(' + feedStats.ge80 + ')'"></span>
                             </button>
-                            <button @click="alignmentFilter = (alignmentFilter === 'aligned' ? 'all' : 'aligned'); minScore = 0; fetchFeed()" :class="alignmentFilter === 'aligned' ? 'bg-teal-500/15 text-teal-300 font-medium' : 'text-slate-400 hover:text-slate-200'" class="px-2.5 py-1 rounded-md transition-colors whitespace-nowrap flex items-center gap-1.5">
-                                <span>Suivies</span>
+                            <button @click="alignmentFilter = (alignmentFilter === 'aligned' ? 'all' : 'aligned'); minScore = 0; fetchFeed()" title="Offres confirmées manuellement par vous" :class="alignmentFilter === 'aligned' ? 'bg-teal-500/15 text-teal-300 font-medium' : 'text-slate-400 hover:text-slate-200'" class="px-2.5 py-1 rounded-md transition-colors whitespace-nowrap flex items-center gap-1.5">
+                                <span>👍 Confirmées</span>
                                 <span x-show="feedStats.aligned > 0" class="px-1.5 py-0.2 text-[10px] rounded bg-teal-500/20 text-teal-300 font-mono" x-text="feedStats.aligned"></span>
                             </button>
                         </div>
@@ -2560,7 +2563,7 @@
                                     :data-title-meta="(item.reference || '') + (item.buyer_name ? ' • ' + item.buyer_name : '')"
                                     x-text="item.title"></h3>
                                 <button type="button" data-title-expand x-show="(item.title || '').length > 65" @click.stop
-                                        class="mt-0.5 text-[11px] font-semibold text-emerald-400/90 hover:text-emerald-300 inline-flex items-center gap-1 py-0.5">Voir tout ▾</button>
+                                        class="mt-1.5 bergag-btn-ghost-pill text-[11px] tap-scale">Voir tout ▾</button>
                                 <div class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400 truncate">
                                     <span class="truncate font-medium text-slate-300" x-text="item.buyer_name"></span>
                                     <span>&bull;</span>
@@ -2580,24 +2583,24 @@
 
                                 <div class="flex items-center gap-1.5 shrink-0">
                                     <template x-if="!item.alignment_feedback">
-                                        <div class="inline-flex items-center gap-1">
+                                        <div class="inline-flex items-center gap-1.5">
                                             <button type="button" @click="submitAlignment(item, true)"
-                                                    class="w-7 h-7 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 flex items-center justify-center text-xs tap-scale" title="Aligné">👍</button>
+                                                    class="w-9 h-9 rounded-xl bergag-btn-secondary flex items-center justify-center text-sm tap-scale" title="Aligné">👍</button>
                                             <button type="button" @click="submitAlignment(item, false)"
-                                                    class="w-7 h-7 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 flex items-center justify-center text-xs tap-scale" title="Hors profil">👎</button>
+                                                    class="w-9 h-9 rounded-xl bergag-btn-secondary flex items-center justify-center text-sm tap-scale" title="Hors profil">👎</button>
                                         </div>
                                     </template>
                                     <template x-if="item.alignment_feedback === 'aligned'">
                                         <button type="button" @click="toggleAlignment(item)"
-                                                class="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold tap-scale">✓ Aligné</button>
+                                                class="px-2.5 py-1.5 min-h-[36px] rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold tap-scale">✓ Aligné</button>
                                     </template>
                                     <template x-if="item.alignment_feedback === 'misaligned'">
                                         <button type="button" @click="toggleAlignment(item)"
-                                                class="px-2 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[10px] font-bold tap-scale">✕ Hors profil</button>
+                                                class="px-2.5 py-1.5 min-h-[36px] rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/40 text-[11px] font-bold tap-scale">✕ Hors profil</button>
                                     </template>
 
                                     <button type="button" @click="openModal(item.portal_id)"
-                                            class="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-bold text-[11px] tap-scale">
+                                            class="px-3.5 py-2 min-h-[36px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs shadow-sm shadow-emerald-500/20 tap-scale">
                                         Ouvrir &rsaquo;
                                     </button>
                                 </div>

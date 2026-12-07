@@ -122,8 +122,9 @@
                                 <span x-text="Math.round(c.avg_contract_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
                             </div>
                         </div>
-                        <div class="text-right shrink-0">
+                        <div class="text-right shrink-0 flex items-center gap-2">
                             <div class="text-xs font-mono font-bold text-emerald-400" x-text="Math.round(c.total_awarded_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
+                            <span class="px-2 py-0.5 rounded-md bergag-btn-ghost-pill text-[10px]">Dossier &rarr;</span>
                         </div>
                     </button>
                 </template>
@@ -158,7 +159,7 @@
                                 <span x-show="b.ao_count > 0" class="text-cyan-300 font-semibold" x-text="' · ' + b.ao_count + ' AO'"></span>
                                 <span x-text="' · ' + Math.round(b.total_spent_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
                             </span>
-                            <span x-text="b.competition_verdict === 'monopoly' ? '🔒 Captif (1 sté)' : ((b.distinct_winners_count || 0) + ' sté(s) · Lignes →')"></span>
+                            <span class="bergag-btn-ghost-pill text-[10px] py-0.5 px-2" x-text="b.competition_verdict === 'monopoly' ? '🔒 Captif · Dossier →' : ((b.distinct_winners_count || 0) + ' sté(s) · Dossier →')"></span>
                         </div>
                     </button>
                 </template>

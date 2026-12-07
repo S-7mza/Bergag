@@ -158,6 +158,8 @@ class AoIngestionPipeline:
         awards_ingested = 0
         errors = 0
         err_msg = None
+        was_cancelled = False
+        error_samples: List[str] = []
         try:
             from sqlalchemy import select
             from src.models.tender import AoDetail, Award
@@ -223,6 +225,8 @@ class AoIngestionPipeline:
                             except Exception as e:
                                 await session.rollback()
                                 errors += 1
+                                if len(error_samples) < 3:
+                                    error_samples.append(f"AO #{card.get('portal_id')}: {str(e)[:120]}")
                                 logger.warning(f"AO upsert failed for #{card.get('portal_id')}: {e}")
                             if self.current_run:
                                 self.current_run.update({
@@ -265,6 +269,8 @@ class AoIngestionPipeline:
                         except Exception as e_aw:
                             await aw_session.rollback()
                             errors += 1
+                            if len(error_samples) < 3:
+                                error_samples.append(f"Award #{aw_card.get('portal_id')}: {str(e_aw)[:120]}")
                             logger.warning(f"AO award upsert failed for #{aw_card.get('portal_id')}: {e_aw}")
                         if self.current_run:
                             pct_base = 90.0 if include_active else 85.0
@@ -298,6 +304,10 @@ class AoIngestionPipeline:
                         )
                 except Exception as e_sc:
                     logger.debug(f"Post-AO AI scoring deferred: {e_sc}")
+        except asyncio.CancelledError:
+            was_cancelled = True
+            err_msg = "Cycle AO interrompu avant la fin (redémarrage ou timeout worker)."
+            logger.warning("[AoIngestionPipeline] Run cancelled mid-flight.")
         except Exception as e_fatal:
             err_msg = str(e_fatal)
             logger.error(f"[AoIngestionPipeline] Fatal error: {e_fatal}", exc_info=True)
@@ -305,29 +315,44 @@ class AoIngestionPipeline:
             await client.close()
             self.is_running = False
 
-        try:
-            from src.api.routes.feed import invalidate_feed_cache
-            invalidate_feed_cache()
-        except Exception:
-            pass
+            try:
+                from src.api.routes.feed import invalidate_feed_cache
+                invalidate_feed_cache()
+            except Exception:
+                pass
 
-        run_summary = {
-            "started_at": started_at,
-            "finished_at": datetime.now(timezone.utc).isoformat(),
-            "max_pages": max_pages,
-            "include_awards": include_awards,
-            "triggered_by": triggered_by,
-            "status": "failed" if err_msg else "completed",
-            "ingested": ingested,
-            "awards_ingested": awards_ingested,
-            "errors": errors,
-            "error_message": err_msg,
-        }
-        self.current_run = None
-        self.history.insert(0, run_summary)
-        self._persist_history()
+            if was_cancelled or self.abort_requested:
+                run_status = "interrupted"
+                if not err_msg:
+                    err_msg = "Cycle AO arrêté manuellement avant la fin."
+            elif err_msg or (errors > 0 and ingested == 0 and awards_ingested == 0):
+                run_status = "failed"
+            elif errors > 0:
+                run_status = "partial"
+            else:
+                run_status = "completed"
 
-        logger.info(f"[AoIngestionPipeline] Completed: ingested={ingested}, awards={awards_ingested}, errors={errors}")
+            combined_err = err_msg or (" | ".join(error_samples) if error_samples else None)
+            run_summary = {
+                "started_at": started_at,
+                "finished_at": datetime.now(timezone.utc).isoformat(),
+                "max_pages": max_pages,
+                "include_awards": include_awards,
+                "triggered_by": triggered_by,
+                "status": run_status,
+                "ingested": ingested,
+                "awards_ingested": awards_ingested,
+                "errors": errors,
+                "error_message": combined_err,
+            }
+            self.current_run = None
+            self.history.insert(0, run_summary)
+            self._persist_history()
+
+        if was_cancelled:
+            raise asyncio.CancelledError()
+
+        logger.info(f"[AoIngestionPipeline] Finished ({run_status}): ingested={ingested}, awards={awards_ingested}, errors={errors}")
         return run_summary
 
     async def backfill_ao_awards(

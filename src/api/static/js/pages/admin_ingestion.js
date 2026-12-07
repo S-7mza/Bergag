@@ -152,7 +152,37 @@ function adminIngestionPage() {
                 };
             });
 
-            let combined = [...bdcBatches, ...aoRuns];
+            let combined = [...bdcBatches, ...aoRuns].map((item) => {
+                const rawStatus = item.status || 'completed';
+                const errCount = Number(item.display_errors || 0);
+                const displayStatus = (rawStatus === 'completed' && errCount > 0) ? 'partial' : rawStatus;
+
+                let issueSummary = '';
+                const detailMsg = item.error_message
+                    || (Array.isArray(item.error_details) && item.error_details.length
+                        ? item.error_details.slice(0, 2).map((d) => (typeof d === 'string' ? d : (d?.error || d?.message || JSON.stringify(d)))).join(' | ')
+                        : '');
+
+                if (detailMsg) {
+                    issueSummary = errCount > 0 ? `${errCount} erreur(s) — ${detailMsg}` : detailMsg;
+                } else if (displayStatus === 'interrupted' || displayStatus === 'aborted') {
+                    issueSummary = 'Lot interrompu avant la fin (redémarrage worker, timeout ou arrêt manuel).';
+                } else if (displayStatus === 'failed') {
+                    issueSummary = 'Échec du lot (erreur réseau, blocage WAF portail ou erreur base de données).';
+                } else if (displayStatus === 'in_progress') {
+                    issueSummary = 'Lot encore en cours (ou bloqué si démarré depuis longtemps).';
+                } else if (errCount > 0) {
+                    issueSummary = `${errCount} erreur(s) pendant l'ingestion : certains éléments n'ont pas pu être importés.`;
+                } else if (item.source_kind === 'ao' && Number(item.display_ingested || 0) === 0 && Number(item.display_fetched || 0) === 0) {
+                    issueSummary = 'Aucun nouvel AO importé sur ce cycle (déjà à jour, ou portail Atexo indisponible).';
+                }
+
+                return {
+                    ...item,
+                    display_status: displayStatus,
+                    issue_summary: issueSummary,
+                };
+            });
             combined.sort((a, b) => String(b.started_at || b.finished_at || '').localeCompare(String(a.started_at || a.finished_at || '')));
 
             if (this.batchSourceFilter === 'bdc') {
@@ -166,9 +196,9 @@ function adminIngestionPage() {
                 return combined.filter((b) => b.trigger_type === 'historical');
             }
             if (this.batchFilter === 'errors') {
-                return combined.filter((b) => (b.display_errors || 0) > 0 || b.status === 'failed' || b.status === 'interrupted');
+                return combined.filter((b) => Boolean(b.issue_summary) || (b.display_errors || 0) > 0 || ['failed', 'interrupted', 'aborted', 'partial'].includes(b.display_status));
             }
-            return combined.filter((b) => b.status === this.batchFilter);
+            return combined.filter((b) => b.status === this.batchFilter || b.display_status === this.batchFilter);
         },
 
         async fetchIngestionDashboard() {
