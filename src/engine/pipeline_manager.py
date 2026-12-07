@@ -94,6 +94,9 @@ class PipelineManager:
             for key in ["reference", "title", "buyer_name", "execution_location", "deadline_at", "main_category", "source_type", "match_score"]:
                 if key in existing:
                     entry[key] = existing[key]
+            if user_notes is None and existing.get("user_notes"):
+                entry["user_notes"] = existing["user_notes"]
+        entry["deleted"] = False
 
         if session and not entry.get("title"):
             try:
@@ -123,17 +126,29 @@ class PipelineManager:
         if session:
             try:
                 prof_uuid = uuid.UUID(entry["profile_id"])
-                # Look up existing action in DB
-                stmt = select(UserTenderAction).where(
-                    UserTenderAction.tender_id == portal_id
+                stmt = (
+                    select(UserTenderAction)
+                    .where(UserTenderAction.tender_id == portal_id)
+                    .order_by(desc(UserTenderAction.actioned_at))
                 )
                 res = await session.execute(stmt)
-                db_action = res.scalar_one_or_none()
+                existing_rows = list(res.scalars().all())
+                now_dt = datetime.now(timezone.utc)
 
-                if db_action:
-                    db_action.action = action
-                    db_action.user_notes = user_notes
-                    db_action.actioned_at = datetime.now(timezone.utc)
+                if existing_rows:
+                    # Prefer row already matching target (profile_id, action) to avoid uq_user_action collision
+                    keeper = next(
+                        (r for r in existing_rows if r.profile_id == prof_uuid and r.action == action),
+                        existing_rows[0],
+                    )
+                    for r in existing_rows:
+                        if r is not keeper:
+                            await session.delete(r)
+                    await session.flush()
+                    keeper.action = action
+                    if user_notes is not None:
+                        keeper.user_notes = user_notes
+                    keeper.actioned_at = now_dt
                 else:
                     new_action = UserTenderAction(
                         id=uuid.UUID(action_id),
@@ -141,12 +156,13 @@ class PipelineManager:
                         tender_id=portal_id,
                         action=action,
                         user_notes=user_notes,
-                        actioned_at=datetime.now(timezone.utc)
+                        actioned_at=now_dt,
                     )
                     session.add(new_action)
                 await session.commit()
             except Exception as e:
-                logger.debug(f"DB sync skipped for pipeline action: {e}")
+                await session.rollback()
+                logger.warning(f"DB sync error for pipeline action #{portal_id}: {e}")
 
         logger.info(f"Pipeline updated: tender #{portal_id} set to '{action}'")
         return entry
@@ -168,6 +184,7 @@ class PipelineManager:
                     select(UserTenderAction, Tender)
                     .join(Tender, UserTenderAction.tender_id == Tender.portal_id)
                     .options(selectinload(Tender.buyer))
+                    .where(UserTenderAction.action != "deleted")
                     .order_by(desc(UserTenderAction.actioned_at))
                 )
                 if action_filter and action_filter != "all":
@@ -175,9 +192,15 @@ class PipelineManager:
 
                 res = await session.execute(stmt)
                 rows = res.all()
+                seen_db_ids = set()
 
                 for act, t in rows:
+                    if t.portal_id in seen_db_ids:
+                        continue
+                    seen_db_ids.add(t.portal_id)
                     mem_data = self._memory_pipeline.get(t.portal_id, {})
+                    if mem_data.get("deleted") or mem_data.get("action") == "deleted":
+                        continue
                     items.append({
                         "action_id": str(act.id),
                         "portal_id": t.portal_id,
@@ -205,6 +228,8 @@ class PipelineManager:
             reverse=True,
         ):
             if int(p_id) in seen_ids:
+                continue
+            if item.get("deleted") or item.get("action") == "deleted":
                 continue
             if action_filter and action_filter != "all" and item.get("action") != action_filter:
                 continue
@@ -257,21 +282,37 @@ class PipelineManager:
         return items
 
     async def remove_item(self, portal_id: int, session: Optional[AsyncSession] = None) -> bool:
-        """Removes a tender from the pipeline"""
-        if portal_id in self._memory_pipeline:
-            del self._memory_pipeline[portal_id]
-            self._save_to_storage()
+        """Soft-deletes a tender from active pipeline tracking while preserving audit history."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        existing = dict(self._memory_pipeline.get(portal_id) or {"portal_id": portal_id})
+        existing["action"] = "deleted"
+        existing["deleted"] = True
+        existing["deleted_at"] = now_iso
+        existing["actioned_at"] = now_iso
+        self._memory_pipeline[portal_id] = existing
+        self._save_to_storage()
 
         if session:
             try:
-                stmt = select(UserTenderAction).where(UserTenderAction.tender_id == portal_id)
+                stmt = (
+                    select(UserTenderAction)
+                    .where(UserTenderAction.tender_id == portal_id)
+                    .order_by(desc(UserTenderAction.actioned_at))
+                )
                 res = await session.execute(stmt)
-                db_action = res.scalar_one_or_none()
-                if db_action:
-                    await session.delete(db_action)
+                rows = list(res.scalars().all())
+                if rows:
+                    keeper = next((r for r in rows if r.action == "deleted"), rows[0])
+                    for r in rows:
+                        if r is not keeper:
+                            await session.delete(r)
+                    await session.flush()
+                    keeper.action = "deleted"
+                    keeper.actioned_at = datetime.now(timezone.utc)
                     await session.commit()
             except Exception as e:
-                logger.debug(f"DB pipeline deletion error: {e}")
+                await session.rollback()
+                logger.warning(f"DB pipeline soft-delete error #{portal_id}: {e}")
 
         return True
 

@@ -3,7 +3,7 @@
 {% block title %}Mes Dossiers &amp; Pipeline &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/pipeline.js"></script>
+<script src="/static/js/pages/pipeline.js?v=20261207a"></script>
 {% endblock %}
 
 {% block content %}
@@ -101,6 +101,7 @@
                         <option value="in_preparation">📝 En chiffrage</option>
                         <option value="bidded">🚀 Offre soumise</option>
                         <option value="won">🏆 Gagné</option>
+                        <option value="lost">💔 Perdu</option>
                         <option value="rejected">❌ Ignoré</option>
                     </select>
 
@@ -113,6 +114,11 @@
                            class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition-colors">
                             Fiche &rarr;
                         </a>
+                        <button type="button" @click="deletePipelineItem(item.portal_id, item.title)"
+                                class="px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-semibold rounded-xl transition-colors"
+                                title="Supprimer ce dossier de la liste">
+                            🗑️
+                        </button>
                     </div>
                 </div>
             </div>

@@ -51,7 +51,7 @@ async def remove_from_pipeline(
     portal_id: int,
     session: AsyncSession = Depends(get_db_session)
 ):
-    """Removes a tender from the pipeline tracking"""
+    """Soft-deletes a tender from active pipeline tracking while preserving history."""
     await pipeline_manager.remove_item(portal_id, session=session)
-    return {"success": True, "message": f"Dossier #{portal_id} retiré du suivi."}
+    return {"success": True, "soft_deleted": True, "message": f"Dossier #{portal_id} supprimé."}
 
