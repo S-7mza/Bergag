@@ -157,10 +157,25 @@ class AwardsBatchManager:
         return {"status": "aborted", "message": f"Demande d'interruption transmise par {user_name}."}
 
     def get_dashboard_state(self) -> Dict[str, Any]:
+        import json
+        from src.ingestion.awards.pipeline import AWARDS_LEDGER_FILE
+        hist_dicts = [r.to_dict() for r in self.history[:20]]
+        seen_ids = {h.get("batch_id") for h in hist_dicts if h.get("batch_id")}
+        if AWARDS_LEDGER_FILE.exists():
+            try:
+                disk = json.loads(AWARDS_LEDGER_FILE.read_text(encoding="utf-8"))
+                if isinstance(disk, list):
+                    for item in disk[:20]:
+                        if isinstance(item, dict) and item.get("batch_id") not in seen_ids:
+                            hist_dicts.append(item)
+                            seen_ids.add(item.get("batch_id"))
+            except Exception:
+                pass
+        hist_dicts.sort(key=lambda x: str(x.get("started_at") or x.get("completed_at") or ""), reverse=True)
         return {
             "is_running": self.is_sync_running(),
             "active_job": self.active_job.to_dict() if self.active_job else None,
-            "history": [r.to_dict() for r in self.history[:20]]
+            "history": hist_dicts[:20],
         }
 
 # Global singleton for awards ingestion management

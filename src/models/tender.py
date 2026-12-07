@@ -56,6 +56,10 @@ class Tender(Base, TimestampMixin):
     attachment_available: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     attachment_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     line_item_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_seen_on_portal_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    missing_scan_strikes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    published_at_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    content_fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     buyer: Mapped["Buyer"] = relationship("Buyer", back_populates="tenders")
     line_items: Mapped[List["LineItem"]] = relationship(
@@ -149,6 +153,8 @@ class DailyAlertLog(Base):
         server_default=func.now(),
         nullable=False,
     )
+    last_alerted_deadline_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_alert_reason: Mapped[str] = mapped_column(String(32), default="new", nullable=False)
 
 
 class EmailDispatchLog(Base):
@@ -198,6 +204,11 @@ class AoDetail(Base):
     references_requises: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
     dce_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     portal_detail_url: Mapped[str] = mapped_column(Text, nullable=False)
+    dce_status: Mapped[str] = mapped_column(String(32), default="none", nullable=False)
+    dce_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    dce_file_size: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    dce_last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    dce_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -206,6 +217,33 @@ class AoDetail(Base):
     )
 
     tender: Mapped["Tender"] = relationship("Tender")
+
+
+class TenderChangeLog(Base):
+    """Immutable field-level audit trail for tender updates (extensions, lot/caution/DCE changes, withdrawals)."""
+    __tablename__ = "tender_change_log"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    portal_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("tenders.portal_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    batch_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    field_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    old_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    new_value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    detected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        index=True,
+    )
 
 
 class TenderOutcome(Base):

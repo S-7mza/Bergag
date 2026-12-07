@@ -247,7 +247,21 @@ class AwardsIngestionPipeline:
                         total_errors += 1
                         if len(error_samples) < 5:
                             error_samples.append(f"Page {page}: {type(page_err).__name__}: {str(page_err)[:120]}")
-                        break
+                        try:
+                            from src.ingestion.coordinator import IngestionCoordinator
+                            await IngestionCoordinator.enqueue_retry_unit(
+                                session,
+                                source_type="awards",
+                                unit_type="page",
+                                unit_key=f"awards_p{page}",
+                                params={"page": page, "page_size": page_size, "date_start": date_start, "date_end": date_end},
+                                reason="awards_page_failed",
+                                last_error=str(page_err)[:400],
+                            )
+                            await session.commit()
+                        except Exception:
+                            await session.rollback()
+                        continue
 
         finally:
             if should_close_client:
@@ -274,6 +288,38 @@ class AwardsIngestionPipeline:
         }
 
         self._persist_to_ledger(summary)
+        try:
+            from src.models.batch import IngestionBatch
+            async with async_session_factory() as db_sess:
+                db_sess.add(
+                    IngestionBatch(
+                        batch_id=batch_id,
+                        domain="awards",
+                        trigger_type="awards",
+                        status=status,
+                        started_at=start_time,
+                        completed_at=datetime.now(timezone.utc),
+                        duration_seconds=round(duration, 1),
+                        pages_requested=max_pages,
+                        pages_completed=pages_completed,
+                        cards_scraped=total_ingested + total_skipped,
+                        tenders_ingested=total_ingested,
+                        errors_count=total_errors,
+                        error_details=summary["error_details"],
+                        created_by=triggered_by[:128],
+                        current_phase="completed",
+                        progress_pct=100,
+                    )
+                )
+                await db_sess.commit()
+        except Exception as e_db:
+            logger.debug(f"[{batch_id}] Awards DB batch persist skipped: {e_db}")
+
+        if total_ingested > 0:
+            try:
+                await reconcile_orphan_awards(limit=150)
+            except Exception as e_orp:
+                logger.debug(f"[{batch_id}] Orphan award linker skipped: {e_orp}")
 
         if progress_callback:
             try:
@@ -291,3 +337,34 @@ class AwardsIngestionPipeline:
 
         logger.info(f"[{batch_id}] Finished awards sync: {total_ingested} awards ingested in {duration:.1f}s.")
         return summary
+
+
+async def reconcile_orphan_awards(limit: int = 150) -> int:
+    """Links orphaned Award rows (tender_id IS NULL) to matching Tender rows."""
+    from src.ingestion.awards.matcher import AwardMatcher
+    linked = 0
+    async with async_session_factory() as session:
+        orphans = (
+            await session.execute(
+                select(Award).where(Award.tender_id.is_(None)).order_by(Award.scraped_at.desc()).limit(limit)
+            )
+        ).scalars().all()
+        if not orphans:
+            return 0
+        matcher = AwardMatcher(session)
+        for aw in orphans:
+            try:
+                tid = await matcher.find_matching_tender(
+                    buyer_name=aw.buyer_name_raw,
+                    reference=aw.reference,
+                    title=aw.title_raw,
+                    published_at=aw.published_at,
+                )
+                if tid:
+                    aw.tender_id = tid
+                    linked += 1
+            except Exception:
+                continue
+        if linked:
+            await session.commit()
+    return linked

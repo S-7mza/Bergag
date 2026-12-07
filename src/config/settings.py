@@ -15,6 +15,10 @@ class Settings(BaseSettings):
         default=True,
         alias="ENABLE_IN_WEB_BACKGROUND_TASKS",
     )
+    use_unified_arq_scheduler: bool = Field(
+        default=True,
+        alias="USE_UNIFIED_ARQ_SCHEDULER",
+    )
 
     # Application Base URL (for deep-linking Fiche 60s from alerts)
     app_url: str = Field(default="https://bergag.nexenflow.com", alias="APP_URL")

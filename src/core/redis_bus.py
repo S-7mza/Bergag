@@ -278,6 +278,43 @@ async def enqueue_job(
     return meta
 
 
+_FENCE_COUNTERS: Dict[str, int] = {}
+
+_LUA_RELEASE_LOCK = """
+local cur = redis.call('get', KEYS[1])
+if not cur then return 0 end
+if ARGV[1] == '' or string.find(cur, ARGV[1], 1, true) then
+    return redis.call('del', KEYS[1])
+end
+return 0
+"""
+
+_LUA_RENEW_LOCK = """
+local cur = redis.call('get', KEYS[1])
+if not cur then return 0 end
+if string.find(cur, ARGV[1], 1, true) then
+    return redis.call('expire', KEYS[1], tonumber(ARGV[2]))
+end
+return 0
+"""
+
+
+async def next_fencing_token(domain: str) -> int:
+    """Monotonic per-domain fencing token (Redis INCR with in-memory fallback)."""
+    key = f"bergag:fence:ingestion:{domain}"
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            return int(await r.incr(key))
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+    nxt = _FENCE_COUNTERS.get(domain, 0) + 1
+    _FENCE_COUNTERS[domain] = nxt
+    return nxt
+
+
 async def acquire_ingestion_lock(domain: str, owner: str, ttl_seconds: int = 1800) -> bool:
     """Single-flight distributed lock across Gunicorn web workers and ARQ/daemon workers."""
     key = f"bergag:lock:ingestion:{domain}"
@@ -291,23 +328,59 @@ async def acquire_ingestion_lock(domain: str, owner: str, ttl_seconds: int = 180
             pass
         finally:
             await r.aclose()
-    if key in _LOCAL_LOCKS and (_time_now := time.monotonic()) < _LOCAL_LOCKS[key]["exp"]:
+    if key in _LOCAL_LOCKS and time.monotonic() < _LOCAL_LOCKS[key]["exp"]:
         return False
     _LOCAL_LOCKS[key] = {"owner": owner, "acquired_at": _now_iso(), "exp": time.monotonic() + ttl_seconds}
     return True
 
 
-async def release_ingestion_lock(domain: str) -> None:
+async def renew_ingestion_lock(domain: str, owner: str, ttl_seconds: int = 1800) -> bool:
+    """Extends TTL only if the caller still owns the lock (heartbeat for long crawls)."""
     key = f"bergag:lock:ingestion:{domain}"
-    _LOCAL_LOCKS.pop(key, None)
+    owner_needle = f'"owner": "{owner}"'
     r = await get_redis_client()
     if r is not None:
         try:
-            await r.delete(key)
+            res = await r.eval(_LUA_RENEW_LOCK, 1, key, owner_needle, str(int(ttl_seconds)))
+            return bool(res)
         except Exception:
             pass
         finally:
             await r.aclose()
+    entry = _LOCAL_LOCKS.get(key)
+    if entry and entry.get("owner") == owner and time.monotonic() < entry["exp"]:
+        entry["exp"] = time.monotonic() + ttl_seconds
+        return True
+    return False
+
+
+async def release_ingestion_lock(domain: str, owner: Optional[str] = None) -> None:
+    key = f"bergag:lock:ingestion:{domain}"
+    if owner is None or (_LOCAL_LOCKS.get(key, {}).get("owner") == owner):
+        _LOCAL_LOCKS.pop(key, None)
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            if owner:
+                await r.eval(_LUA_RELEASE_LOCK, 1, key, f'"owner": "{owner}"')
+            else:
+                await r.delete(key)
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+
+
+async def set_waf_cooldown(domain: str, seconds: int = 180, reason: str = "waf_403") -> None:
+    key = f"bergag:waf:cooldown:{domain}"
+    await set_cached_json(key, {"domain": domain, "reason": reason, "until_ts": time.time() + seconds}, ttl_seconds=seconds)
+
+
+async def get_waf_cooldown(domain: str) -> Optional[Dict[str, Any]]:
+    data = await get_cached_json(f"bergag:waf:cooldown:{domain}")
+    if isinstance(data, dict) and float(data.get("until_ts") or 0) > time.time():
+        return data
+    return None
 
 
 async def get_ingestion_lock(domain: str) -> Optional[Dict[str, Any]]:

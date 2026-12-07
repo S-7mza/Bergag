@@ -1103,6 +1103,10 @@ async def trigger_ao_sync(
     if ao_ingestion_manager.is_running or await get_ingestion_lock("ao"):
         return {"success": True, "status": "already_running", "message": "Une synchronisation AO est déjà en cours."}
 
+    # Any catch-up request spanning >= 20 pages (e.g. 50p, 117p, 300p) must not stop
+    # early on page 2 when the first 100 newest/furthest-deadline AOs are already in DB.
+    effective_full_backfill = bool(full_backfill or max_pages >= 20)
+
     async def _local(job_id: str):
         from src.workers.tasks import task_run_ao_sync
         return await task_run_ao_sync(
@@ -1112,7 +1116,7 @@ async def trigger_ao_sync(
             year=2026,
             triggered_by=user.full_name,
             include_active=include_active,
-            full_backfill=full_backfill,
+            full_backfill=effective_full_backfill,
         )
 
     global _AO_STATUS_CACHE
@@ -1125,7 +1129,7 @@ async def trigger_ao_sync(
         year=2026,
         triggered_by=user.full_name,
         include_active=include_active,
-        full_backfill=full_backfill,
+        full_backfill=effective_full_backfill,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )

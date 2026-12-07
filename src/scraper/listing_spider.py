@@ -15,6 +15,7 @@ class ListingSpider:
     """
     def __init__(self, client: PortalHttpClient):
         self.client = client
+        self.last_active_stats: dict = {}
 
     async def fetch_page(self, page: int = 1, page_size: int = 50) -> Tuple[RawIngestionLog, list[dict]]:
         url = f"/bdc/entreprise/consultation/?search_consultation_entreprise[pageSize]={page_size}&page={page}"
@@ -78,29 +79,54 @@ class ListingSpider:
         """
         raw_log, first_page_cards, total_count = await self.fetch_active(page=1, page_size=50)
         all_cards = list(first_page_cards)
+        self.last_active_stats = {
+            "pages_requested": 1,
+            "pages_succeeded": 1,
+            "failed_pages": [],
+            "portal_total": total_count,
+            "cards_discovered": len(all_cards),
+            "raw_logs": [raw_log] if raw_log else [],
+        }
         if total_count <= 50:
             return total_count, all_cards
 
         pages_needed = min(max_pages, (total_count + 49) // 50)
         remaining_pages = list(range(2, pages_needed + 1))
+        failed_pages: list[int] = []
+        raw_logs: list[RawIngestionLog] = [raw_log] if raw_log else []
+        pages_succeeded = 1
 
         # Fetch in concurrent chunks to be polite to the WAF while fast
         for i in range(0, len(remaining_pages), concurrency):
             chunk = remaining_pages[i:i + concurrency]
             async def _fetch_one(p: int):
                 try:
-                    _, cards, _ = await self.fetch_active(page=p, page_size=50)
-                    return cards
+                    p_log, cards, _ = await self.fetch_active(page=p, page_size=50)
+                    return p, p_log, cards, None
                 except Exception as e:
                     logger.warning(f"ListingSpider: Failed to fetch active page {p}: {e}")
-                    return []
+                    return p, None, [], str(e)
             chunk_results = await asyncio.gather(*[_fetch_one(p) for p in chunk])
-            for res_cards in chunk_results:
-                all_cards.extend(res_cards)
+            for p_num, p_log, res_cards, p_err in chunk_results:
+                if p_err:
+                    failed_pages.append(p_num)
+                else:
+                    pages_succeeded += 1
+                    if p_log is not None:
+                        raw_logs.append(p_log)
+                    all_cards.extend(res_cards)
             if i + concurrency < len(remaining_pages):
                 await asyncio.sleep(0.3)
 
-        logger.info(f"ListingSpider: Exhaustive active crawl completed: {len(all_cards)}/{total_count} cards gathered across {pages_needed} pages.")
+        self.last_active_stats = {
+            "pages_requested": pages_needed,
+            "pages_succeeded": pages_succeeded,
+            "failed_pages": failed_pages,
+            "portal_total": total_count,
+            "cards_discovered": len(all_cards),
+            "raw_logs": raw_logs,
+        }
+        logger.info(f"ListingSpider: Exhaustive active crawl completed: {len(all_cards)}/{total_count} cards gathered across {pages_succeeded}/{pages_needed} pages (failed={failed_pages}).")
         return total_count, all_cards
 
     @staticmethod

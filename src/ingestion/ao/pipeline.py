@@ -86,6 +86,48 @@ class AoIngestionPipeline:
             "history": self.history[:15],
         }
 
+    async def _save_ao_batch_to_db(self, summary: Dict[str, Any]) -> None:
+        try:
+            from src.models.batch import IngestionBatch
+            bid = str(summary.get("batch_id") or "")
+            if not bid:
+                return
+            st_at = datetime.fromisoformat(str(summary["started_at"]).replace("Z", "+00:00"))
+            fn_at = datetime.fromisoformat(str(summary["finished_at"]).replace("Z", "+00:00")) if summary.get("finished_at") else None
+            dur = (fn_at - st_at).total_seconds() if (st_at and fn_at) else 0.0
+            async with async_session_factory() as sess:
+                from sqlalchemy import select as sql_select
+                existing = (
+                    await sess.execute(sql_select(IngestionBatch).where(IngestionBatch.batch_id == bid))
+                ).scalar_one_or_none()
+                if existing is None:
+                    sess.add(
+                        IngestionBatch(
+                            batch_id=bid,
+                            domain="ao",
+                            trigger_type="ao",
+                            status=str(summary.get("status") or "completed")[:32],
+                            started_at=st_at,
+                            completed_at=fn_at,
+                            duration_seconds=max(0.0, float(dur)),
+                            pages_requested=int(summary.get("max_pages") or 0),
+                            pages_completed=int(summary.get("pages_fetched") or 0),
+                            cards_scraped=int(summary.get("cards_discovered") or 0),
+                            tenders_ingested=int(summary.get("ingested") or 0) + int(summary.get("awards_ingested") or 0),
+                            errors_count=int(summary.get("errors") or 0),
+                            error_details=summary.get("error_message"),
+                            created_by=str(summary.get("triggered_by") or "Système")[:128],
+                            current_phase=str(summary.get("status") or "completed")[:32],
+                            progress_pct=100,
+                            crawl_stop_reason=summary.get("crawl_stop_reason"),
+                            completeness_ratio=summary.get("completeness_ratio"),
+                            reconciliation_summary=summary.get("reconciliation_summary"),
+                        )
+                    )
+                    await sess.commit()
+        except Exception as e_db:
+            logger.debug(f"[AoIngestionPipeline] DB batch persist skipped: {e_db}")
+
     async def run(
         self,
         max_pages: int = 5,
@@ -94,6 +136,7 @@ class AoIngestionPipeline:
         triggered_by: str = "System",
         include_active: bool = True,
         full_backfill: bool = False,
+        pub_window_days: Optional[int] = None,
     ) -> Dict[str, Any]:
         if self.is_running:
             return {"status": "already_running", "ingested": 0, "awards_ingested": 0, "errors": 0}
@@ -223,26 +266,82 @@ class AoIngestionPipeline:
             except Exception as e:
                 logger.debug(f"Could not preload existing AO ids: {e}")
 
-            early_stop_pages = 0 if full_backfill else 2
+            early_stop_pages = 0 if (full_backfill or pub_window_days is not None) else 2
             spider = AoIngestionSpider(client)
             active_crawl_stats: Dict[str, Any] = {}
             awards_crawl_stats: Dict[str, Any] = {}
+            ao_cards: List[Dict[str, Any]] = []
+            total_aw_cards = 0
+            failed_ao_pids: List[int] = []
+            qa_null_dl = 0
+            qa_null_buyer = 0
             if include_active:
-                ao_cards = await spider.fetch_active_ao(
-                    max_pages=max_pages,
-                    progress_cb=_on_spider_progress,
-                    skip_detail_ids=existing_ids,
-                    abort_check=lambda: self.abort_requested,
-                    early_stop_pages=early_stop_pages,
-                )
+                if pub_window_days is not None:
+                    ao_cards = await spider.fetch_ao_by_pub_window(
+                        days_back=pub_window_days,
+                        max_pages=max_pages,
+                        progress_cb=_on_spider_progress,
+                        skip_detail_ids=existing_ids,
+                        abort_check=lambda: self.abort_requested,
+                    )
+                else:
+                    ao_cards = await spider.fetch_active_ao(
+                        max_pages=max_pages,
+                        progress_cb=_on_spider_progress,
+                        skip_detail_ids=existing_ids,
+                        abort_check=lambda: self.abort_requested,
+                        early_stop_pages=early_stop_pages,
+                    )
                 active_crawl_stats = dict(getattr(spider, "last_active_stats", None) or {})
-                if active_crawl_stats.get("stop_reason") in ("initial_get_failed", "postback_failed", "duplicate_page"):
+                if active_crawl_stats.get("stop_reason") in ("initial_get_failed", "initial_post_failed", "postback_failed", "duplicate_page"):
                     errors += 1
                     pf = active_crawl_stats.get("pages_fetched", 0)
                     reason = active_crawl_stats.get("stop_reason")
                     detail = active_crawl_stats.get("detail") or ""
                     if len(error_samples) < 3:
                         error_samples.append(f"Pagination AO arrêtée p.{pf}/{max_pages} ({reason}: {detail})"[:140])
+                    try:
+                        from src.ingestion.coordinator import IngestionCoordinator
+                        async with async_session_factory() as rq_sess:
+                            await IngestionCoordinator.enqueue_retry_unit(
+                                rq_sess,
+                                source_type="ao",
+                                unit_type="page",
+                                unit_key=f"ao_active_p{pf + 1}",
+                                params={"page": pf + 1, "max_pages": max_pages, "pub_window_days": pub_window_days},
+                                reason=str(reason),
+                                last_error=detail[:400],
+                            )
+                            await rq_sess.commit()
+                    except Exception:
+                        pass
+
+                # Persist deduplicated listing RawIngestionLog snapshots (G4)
+                if active_crawl_stats.get("raw_logs"):
+                    try:
+                        from src.models.raw import RawIngestionLog
+                        async with async_session_factory() as rl_sess:
+                            for r_meta in active_crawl_stats["raw_logs"]:
+                                dup = (
+                                    await rl_sess.execute(
+                                        select(RawIngestionLog.id).where(RawIngestionLog.content_hash == r_meta["content_hash"]).limit(1)
+                                    )
+                                ).scalar_one_or_none()
+                                if dup is None:
+                                    rl_sess.add(
+                                        RawIngestionLog(
+                                            source_url=str(r_meta.get("source_url") or "")[:1000],
+                                            portal_id=None,
+                                            page_type=str(r_meta.get("page_type") or "ao_listing")[:32],
+                                            http_status=200,
+                                            html_content=str(r_meta.get("html_content") or ""),
+                                            content_hash=str(r_meta["content_hash"]),
+                                            scraper_version="2.0.0",
+                                        )
+                                    )
+                            await rl_sess.commit()
+                    except Exception as e_rl:
+                        logger.debug(f"[AoIngestionPipeline] Listing raw log skipped: {e_rl}")
 
                 def _needs_ao_upsert(card: Dict[str, Any]) -> bool:
                     pid = int(card.get("portal_id", 0))
@@ -279,7 +378,11 @@ class AoIngestionPipeline:
                                     else (f"Collecte Awards {year}..." if include_awards else "Finalisation...")
                                 )
                             try:
-                                await svc.upsert_ao(card)
+                                if not card.get("deadline_at"):
+                                    qa_null_dl += 1
+                                if not card.get("buyer_name"):
+                                    qa_null_buyer += 1
+                                await svc.upsert_ao(card, batch_id=batch_id)
                                 await session.commit()
                                 ingested += 1
                                 if self.current_run:
@@ -290,6 +393,9 @@ class AoIngestionPipeline:
                             except Exception as e:
                                 await session.rollback()
                                 errors += 1
+                                pid_fail = int(card.get("portal_id") or 0)
+                                if pid_fail:
+                                    failed_ao_pids.append(pid_fail)
                                 if len(error_samples) < 3:
                                     error_samples.append(f"AO #{card.get('portal_id')}: {str(e)[:120]}")
                                 logger.warning(f"AO upsert failed for #{card.get('portal_id')}: {e}")
@@ -407,15 +513,94 @@ class AoIngestionPipeline:
                 run_status = "completed"
 
             combined_err = err_msg or (" | ".join(error_samples) if error_samples else None)
-            pages_fetched = active_crawl_stats.get("pages_fetched") if include_active else awards_crawl_stats.get("pages_fetched")
+            pages_fetched = int((active_crawl_stats.get("pages_fetched") if include_active else awards_crawl_stats.get("pages_fetched")) or 0)
             crawl_stop_reason = active_crawl_stats.get("stop_reason") if include_active else awards_crawl_stats.get("stop_reason")
+            portal_tot_ao = int(active_crawl_stats.get("portal_total") or 0)
+            cards_discovered = len({int(c.get("portal_id", 0)) for c in ao_cards if c.get("portal_id")}) if include_active else total_aw_cards if include_awards else 0
+
+            from src.ingestion.coordinator import IngestionCoordinator
+            if failed_ao_pids:
+                try:
+                    async with async_session_factory() as rq_sess:
+                        await IngestionCoordinator.enqueue_retry_items(
+                            rq_sess, failed_ao_pids, source_type="ao", reason="ao_upsert_error", last_error=combined_err
+                        )
+                        await rq_sess.commit()
+                except Exception:
+                    pass
+
+            is_full_ao_scan = bool(include_active and full_backfill and pub_window_days is None)
+            gate = IngestionCoordinator.evaluate_completeness_gate(
+                portal_total=portal_tot_ao,
+                unique_discovered=cards_discovered,
+                pages_requested=int(active_crawl_stats.get("pages_requested") or max_pages) if include_active else max_pages,
+                pages_succeeded=pages_fetched,
+                failed_items_queued=len(failed_ao_pids),
+                failed_pages_queued=len(active_crawl_stats.get("failed_pages") or []),
+                is_full_scan=is_full_ao_scan,
+            )
+            if is_full_ao_scan and gate["passed"] and ao_cards:
+                try:
+                    from sqlalchemy import update as sql_update
+                    from src.models.tender import Tender
+                    seen_ao_ids = list({int(c["portal_id"]) for c in ao_cards if c.get("portal_id")})
+                    now_ao_utc = datetime.now(timezone.utc)
+                    async with async_session_factory() as rec_sess:
+                        db_ao_active = set(
+                            (
+                                await rec_sess.execute(
+                                    select(Tender.portal_id).where(
+                                        Tender.source_type == "ao",
+                                        Tender.status == "active",
+                                        Tender.deadline_at > now_ao_utc,
+                                    )
+                                )
+                            ).scalars().all()
+                        )
+                        disappeared_ao = sorted(db_ao_active - set(seen_ao_ids))
+                        if seen_ao_ids:
+                            await rec_sess.execute(
+                                sql_update(Tender)
+                                .where(Tender.portal_id.in_(seen_ao_ids))
+                                .values(last_seen_on_portal_at=now_ao_utc, missing_scan_strikes=0)
+                            )
+                        if disappeared_ao:
+                            await rec_sess.execute(
+                                sql_update(Tender)
+                                .where(Tender.portal_id.in_(disappeared_ao))
+                                .values(missing_scan_strikes=Tender.missing_scan_strikes + 1)
+                            )
+                            await rec_sess.execute(
+                                sql_update(Tender)
+                                .where(
+                                    Tender.portal_id.in_(disappeared_ao),
+                                    Tender.status == "active",
+                                    Tender.missing_scan_strikes >= 2,
+                                )
+                                .values(status="withdrawn")
+                            )
+                        await rec_sess.commit()
+                except Exception as e_ao_disp:
+                    logger.debug(f"[AoIngestionPipeline] Disappearance reconciliation deferred: {e_ao_disp}")
+
+            if run_status == "completed" and is_full_ao_scan and not gate["passed"]:
+                run_status = "incomplete"
+
             run_summary = {
                 "batch_id": batch_id,
+                "domain": "ao",
                 "started_at": started_at,
                 "finished_at": datetime.now(timezone.utc).isoformat(),
                 "max_pages": max_pages,
                 "pages_fetched": pages_fetched,
+                "cards_discovered": cards_discovered,
                 "crawl_stop_reason": crawl_stop_reason,
+                "completeness_ratio": gate["completeness_ratio"],
+                "reconciliation_summary": {
+                    **gate,
+                    "qa_null_deadlines": qa_null_dl,
+                    "qa_null_buyers": qa_null_buyer,
+                },
                 "include_awards": include_awards,
                 "triggered_by": triggered_by,
                 "status": run_status,
@@ -426,6 +611,7 @@ class AoIngestionPipeline:
             }
             self.current_run = None
             self._persist_history(new_entry=run_summary)
+            await self._save_ao_batch_to_db(run_summary)
 
         if was_cancelled:
             raise asyncio.CancelledError()

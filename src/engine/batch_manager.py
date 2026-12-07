@@ -49,9 +49,17 @@ class IngestionBatchRecord:
         last_bdc_id: Optional[int] = None,
         current_step: str = "En attente",
         current_phase: str = "plan",
-        progress_pct: int = 0
+        progress_pct: int = 0,
+        domain: str = "bdc",
+        crawl_stop_reason: Optional[str] = None,
+        completeness_ratio: Optional[float] = None,
+        reconciliation_summary: Optional[Dict[str, Any]] = None,
     ):
         self.batch_id = batch_id
+        self.domain = domain
+        self.crawl_stop_reason = crawl_stop_reason
+        self.completeness_ratio = completeness_ratio
+        self.reconciliation_summary = reconciliation_summary
         self.trigger_type = trigger_type
         self.status = status
         if started_at and started_at.tzinfo is None:
@@ -126,7 +134,11 @@ class IngestionBatchRecord:
             "current_loading_item": self.current_loading_item,
             "queued_items": self.queued_items[:20],
             "total_loaded": len(self.loaded_items),
-            "total_queued": len(self.queued_items)
+            "total_queued": len(self.queued_items),
+            "domain": self.domain,
+            "crawl_stop_reason": self.crawl_stop_reason,
+            "completeness_ratio": self.completeness_ratio,
+            "reconciliation_summary": self.reconciliation_summary,
         }
 
     def to_storage_dict(self) -> Dict[str, Any]:
@@ -205,7 +217,11 @@ class IngestionBatchRecord:
             last_bdc_id=m.last_bdc_id,
             current_step=m.current_step,
             current_phase=m.current_phase,
-            progress_pct=m.progress_pct
+            progress_pct=m.progress_pct,
+            domain=getattr(m, "domain", "bdc") or "bdc",
+            crawl_stop_reason=getattr(m, "crawl_stop_reason", None),
+            completeness_ratio=getattr(m, "completeness_ratio", None),
+            reconciliation_summary=getattr(m, "reconciliation_summary", None),
         )
 
 class IngestionBatchManager:
@@ -381,7 +397,12 @@ class IngestionBatchManager:
         """
         try:
             async with async_session_factory() as session:
-                stmt = select(IngestionBatch).order_by(desc(IngestionBatch.started_at)).limit(50)
+                stmt = (
+                    select(IngestionBatch)
+                    .where(IngestionBatch.domain == "bdc")
+                    .order_by(desc(IngestionBatch.started_at))
+                    .limit(50)
+                )
                 res = await session.execute(stmt)
                 db_batches = res.scalars().all()
                 if db_batches:
@@ -472,9 +493,14 @@ class IngestionBatchManager:
                     existing.current_step = record.current_step
                     existing.current_phase = record.current_phase
                     existing.progress_pct = record.progress_pct
+                    existing.domain = getattr(record, "domain", "bdc")
+                    existing.crawl_stop_reason = getattr(record, "crawl_stop_reason", None)
+                    existing.completeness_ratio = getattr(record, "completeness_ratio", None)
+                    existing.reconciliation_summary = getattr(record, "reconciliation_summary", None)
                 else:
                     db_item = IngestionBatch(
                         batch_id=record.batch_id,
+                        domain=getattr(record, "domain", "bdc"),
                         trigger_type=record.trigger_type,
                         status=record.status,
                         started_at=st_at,
@@ -494,7 +520,10 @@ class IngestionBatchManager:
                         last_bdc_id=record.last_bdc_id,
                         current_step=record.current_step,
                         current_phase=record.current_phase,
-                        progress_pct=record.progress_pct
+                        progress_pct=record.progress_pct,
+                        crawl_stop_reason=getattr(record, "crawl_stop_reason", None),
+                        completeness_ratio=getattr(record, "completeness_ratio", None),
+                        reconciliation_summary=getattr(record, "reconciliation_summary", None),
                     )
                     session.add(db_item)
                 await session.commit()
@@ -2703,42 +2732,86 @@ class IngestionBatchManager:
                 await client.close()
                 return record
 
-            # --- Phase 2: Gap Detection against PostgreSQL ---
+            # --- Phase 1B: Persist listing raw snapshots & queue failed discovery pages (G1, G4) ---
+            active_stats = dict(getattr(spider, "last_active_stats", None) or {})
+            failed_disc_pages = list(active_stats.get("failed_pages") or [])
+            pages_req = int(active_stats.get("pages_requested") or (1 if portal_cards else 0))
+            pages_ok = int(active_stats.get("pages_succeeded") or (1 if portal_cards else 0))
+            record.pages_requested = pages_req
+            record.pages_completed = pages_ok
+
+            if not target_portal_ids:
+                from src.ingestion.coordinator import IngestionCoordinator
+                try:
+                    async with async_session_factory() as log_sess:
+                        for rlog in (active_stats.get("raw_logs") or []):
+                            dup = (
+                                await log_sess.execute(
+                                    select(RawIngestionLog.id).where(RawIngestionLog.content_hash == rlog.content_hash).limit(1)
+                                )
+                            ).scalar_one_or_none()
+                            if dup is None:
+                                log_sess.add(rlog)
+                        for fp in failed_disc_pages:
+                            await IngestionCoordinator.enqueue_retry_unit(
+                                log_sess,
+                                source_type="bdc",
+                                unit_type="page",
+                                unit_key=f"bdc_active_p{fp}",
+                                params={"page": fp, "page_size": 50},
+                                reason="listing_page_failed",
+                                last_error=disc_error,
+                            )
+                        await log_sess.commit()
+                except Exception as e_log:
+                    logger.debug(f"[BatchManager] Listing snapshot/retry enqueue skipped: {e_log}")
+
+            # --- Phase 2: Gap & Drift Detection against PostgreSQL (E1, G7) ---
             record.current_phase = "analysis"
             record.progress_pct = 25
             record.current_step = "Phase 2 : Comparaison avec la base de données locale (rapprochement des avis actifs)..."
 
             missing_pids = []
+            amendment_pids = []
             portal_id_card_map = {int(c["portal_id"]): c for c in portal_cards if c.get("portal_id")}
             portal_all_ids = set(portal_id_card_map.keys())
+            db_active_ids: set[int] = set()
 
             if target_portal_ids:
                 missing_pids = clean_target_pids
             else:
                 async with async_session_factory() as sess:
                     stmt_active = (
-                        select(Tender.portal_id)
+                        select(Tender.portal_id, Tender.deadline_at, Tender.title)
                         .where(Tender.deadline_at > now_utc, Tender.status == "active", Tender.source_type == "bdc")
                     )
                     res_active = await sess.execute(stmt_active)
-                    db_active_ids = set(res_active.scalars().all())
+                    db_active_map = {int(r[0]): (r[1], r[2]) for r in res_active.all()}
+                    db_active_ids = set(db_active_map.keys())
 
-                # Find any portal active ID that is missing from active DB
-                missing_pids = [pid for pid in portal_all_ids if pid not in db_active_ids]
-                missing_pids.sort(reverse=True)
+                # Detect missing IDs AND deadline/cancellation drift on existing active BDCs
+                for pid, card in portal_id_card_map.items():
+                    if pid not in db_active_ids:
+                        missing_pids.append(pid)
+                    else:
+                        db_dl, _db_title = db_active_map[pid]
+                        card_dl_raw = card.get("deadline_at")
+                        if card_dl_raw and db_dl:
+                            try:
+                                c_dl = datetime.fromisoformat(str(card_dl_raw).replace("Z", "+00:00"))
+                                if c_dl.tzinfo is None:
+                                    c_dl = c_dl.replace(tzinfo=timezone.utc)
+                                d_dl = db_dl if db_dl.tzinfo else db_dl.replace(tzinfo=timezone.utc)
+                                if abs((c_dl.astimezone(timezone.utc) - d_dl.astimezone(timezone.utc)).total_seconds()) > 60:
+                                    amendment_pids.append(pid)
+                            except Exception:
+                                pass
+                missing_pids = sorted(set(missing_pids + amendment_pids), reverse=True)
 
-            logger.info(f"[BatchManager] Gap analysis complete: {len(missing_pids)} missing active tenders identified out of {len(portal_all_ids)}.")
-
-            if not missing_pids:
-                record.status = "completed"
-                record.progress_pct = 100
-                record.quality_score = 100.0
-                record.current_step = f"Phase 4 : 100% Conforme ! Tous les {len(portal_all_ids)} avis ouverts sont déjà présents et actifs en base."
-                record.completed_at = datetime.now()
-                record.duration_seconds = (datetime.now() - start_time).total_seconds()
-                self._save_to_storage()
-                await client.close()
-                return record
+            logger.info(
+                f"[BatchManager] Gap analysis complete: {len(missing_pids)} target active tenders "
+                f"(amendments={len(amendment_pids)}) out of {len(portal_all_ids)}."
+            )
 
             # Queue missing items for UI stepper
             record.queued_items = [
@@ -2750,85 +2823,174 @@ class IngestionBatchManager:
                 }
                 for pid in missing_pids
             ]
-            record.current_step = f"Phase 2 terminée : {len(missing_pids)} avis manquants ciblés. Début de l'importation unitaire..."
+            record.current_step = f"Phase 2 terminée : {len(missing_pids)} avis ciblés (dont {len(amendment_pids)} prorogations/modifications)."
 
             # --- Phase 3: Unit-by-Unit Deep Ingestion ---
             record.current_phase = "bdc_item"
             imported_count = 0
+            failed_item_pids: list[int] = []
+            qa_null_deadlines = 0
+            qa_null_buyers = 0
+            qa_null_titles = 0
             total_missing = len(missing_pids)
 
-            async with async_session_factory() as ingest_session:
-                from src.scraper.ingestion_service import IngestionService
-                service = IngestionService(ingest_session, client)
+            if total_missing > 0:
+                async with async_session_factory() as ingest_session:
+                    from src.ingestion.coordinator import IngestionCoordinator
+                    from src.scraper.ingestion_service import IngestionService
+                    service = IngestionService(ingest_session, client)
 
-                for idx, pid in enumerate(missing_pids):
-                    if self._abort_requested:
-                        logger.info("[BatchManager] Active sync batch aborted during unit ingestion.")
-                        break
+                    for idx, pid in enumerate(missing_pids):
+                        if self._abort_requested:
+                            logger.info("[BatchManager] Active sync batch aborted during unit ingestion.")
+                            break
 
-                    card_meta = portal_id_card_map.get(pid, {})
-                    record.current_loading_item = {
-                        "portal_id": pid,
-                        "reference": card_meta.get("reference", f"#{pid}"),
-                        "title": card_meta.get("title", f"Consultation BDC #{pid}"),
-                        "buyer": card_meta.get("buyer_name", "Portail TGR"),
-                        "status": f"Extraction devis ({idx + 1}/{total_missing})..."
-                    }
-                    record.queued_items = [q for q in record.queued_items if q.get("portal_id") != pid]
-
-                    try:
-                        raw_detail, detail_data = await service.detail_spider.fetch_detail(pid)
-                        if not detail_data.get("deadline_at") and card_meta.get("deadline_at"):
-                            detail_data["deadline_at"] = card_meta["deadline_at"]
-                        if not detail_data.get("title") and card_meta.get("title"):
-                            detail_data["title"] = card_meta["title"]
-                        tender = await service.ingest_tender_detail(detail_data, raw_log=raw_detail, skip_if_exists=False)
-                        await ingest_session.commit()
-
-                        imported_count += 1
-                        record.tenders_ingested += 1
-                        if imported_count % 15 == 0:
-                            self._save_to_storage()
-                            try:
-                                await self._save_batch_to_db(record)
-                            except Exception:
-                                pass
-                        record.line_items_extracted += len(detail_data.get("line_items", []))
-                        if record.first_bdc_id is None:
-                            record.first_bdc_id = pid
-                        record.last_bdc_id = pid
-
-                        loaded_obj = {
+                        card_meta = portal_id_card_map.get(pid, {})
+                        record.current_loading_item = {
                             "portal_id": pid,
-                            "reference": detail_data.get("reference", f"#{pid}"),
-                            "title": detail_data.get("title", f"Consultation BDC #{pid}"),
-                            "buyer": detail_data.get("buyer_name", "Acheteur Public"),
-                            "line_items_count": len(detail_data.get("line_items", [])),
-                            "score": 85.0,
-                            "verdict": "GO",
-                            "in_database": True,
-                            "loaded_at": datetime.now().strftime("%H:%M:%S")
+                            "reference": card_meta.get("reference", f"#{pid}"),
+                            "title": card_meta.get("title", f"Consultation BDC #{pid}"),
+                            "buyer": card_meta.get("buyer_name", "Portail TGR"),
+                            "status": f"Extraction devis ({idx + 1}/{total_missing})..."
                         }
-                        record.loaded_items.insert(0, loaded_obj)
-                        record.loaded_items = record.loaded_items[:25]
-                        record.recent_ingested_bdcs.insert(0, loaded_obj)
-                        record.recent_ingested_bdcs = record.recent_ingested_bdcs[:8]
-                        record.current_bdc = loaded_obj
+                        record.queued_items = [q for q in record.queued_items if q.get("portal_id") != pid]
 
-                    except Exception as e_ingest:
-                        logger.warning(f"[BatchManager] Error ingesting missing active tender #{pid}: {e_ingest}")
-                        await ingest_session.rollback()
-                        record.errors_count += 1
+                        try:
+                            raw_detail, detail_data = await service.detail_spider.fetch_detail(pid)
+                            if not detail_data.get("deadline_at") and card_meta.get("deadline_at"):
+                                detail_data["deadline_at"] = card_meta["deadline_at"]
+                            if not detail_data.get("title") and card_meta.get("title"):
+                                detail_data["title"] = card_meta["title"]
+                            if not detail_data.get("deadline_at"):
+                                qa_null_deadlines += 1
+                            if not detail_data.get("buyer_name"):
+                                qa_null_buyers += 1
+                            if not detail_data.get("title"):
+                                qa_null_titles += 1
 
-                    # Update progressive percentage (from 25% to 95%)
-                    pct = 25 + int(((idx + 1) / total_missing) * 70)
-                    record.progress_pct = min(96, pct)
-                    record.current_step = f"Phase 3 : Ingestion unitaire {idx + 1}/{total_missing} (BDC #{pid} importé avec succès)..."
+                            tender = await service.ingest_tender_detail(
+                                detail_data, raw_log=raw_detail, skip_if_exists=False, batch_id=batch_id
+                            )
+                            await IngestionCoordinator.mark_retry_result(
+                                ingest_session, source_type="bdc", portal_id=pid, success=True
+                            )
+                            await ingest_session.commit()
+
+                            imported_count += 1
+                            record.tenders_ingested += 1
+                            if imported_count % 15 == 0:
+                                self._save_to_storage()
+                                try:
+                                    await self._save_batch_to_db(record)
+                                except Exception:
+                                    pass
+                            record.line_items_extracted += len(detail_data.get("line_items", []))
+                            if record.first_bdc_id is None:
+                                record.first_bdc_id = pid
+                            record.last_bdc_id = pid
+
+                            loaded_obj = {
+                                "portal_id": pid,
+                                "reference": detail_data.get("reference", f"#{pid}"),
+                                "title": detail_data.get("title", f"Consultation BDC #{pid}"),
+                                "buyer": detail_data.get("buyer_name", "Acheteur Public"),
+                                "line_items_count": len(detail_data.get("line_items", [])),
+                                "score": 85.0,
+                                "verdict": "GO",
+                                "in_database": True,
+                                "loaded_at": datetime.now().strftime("%H:%M:%S")
+                            }
+                            record.loaded_items.insert(0, loaded_obj)
+                            record.loaded_items = record.loaded_items[:25]
+                            record.recent_ingested_bdcs.insert(0, loaded_obj)
+                            record.recent_ingested_bdcs = record.recent_ingested_bdcs[:8]
+                            record.current_bdc = loaded_obj
+
+                        except Exception as e_ingest:
+                            logger.warning(f"[BatchManager] Error ingesting missing active tender #{pid}: {e_ingest}")
+                            await ingest_session.rollback()
+                            record.errors_count += 1
+                            failed_item_pids.append(pid)
+                            try:
+                                await IngestionCoordinator.enqueue_retry_items(
+                                    ingest_session,
+                                    [pid],
+                                    source_type="bdc",
+                                    reason="active_sync_error",
+                                    last_error=str(e_ingest)[:400],
+                                )
+                                await ingest_session.commit()
+                            except Exception:
+                                await ingest_session.rollback()
+
+                        # Update progressive percentage (from 25% to 95%)
+                        pct = 25 + int(((idx + 1) / total_missing) * 70)
+                        record.progress_pct = min(96, pct)
+                        record.current_step = f"Phase 3 : Ingestion unitaire {idx + 1}/{total_missing} (BDC #{pid} importé)..."
 
             await client.close()
-            await self._run_post_ingestion_scoring()
+            if imported_count > 0:
+                await self._run_post_ingestion_scoring()
 
-            # --- Phase 4: Final Consolidation & 100% Certification ---
+            # --- Phase 3B: Completeness Gate & 2-Strike Disappearance Reconciliation (E1, G3, G5) ---
+            from src.ingestion.coordinator import IngestionCoordinator
+            is_full_bdc_scan = not target_portal_ids
+            gate = IngestionCoordinator.evaluate_completeness_gate(
+                portal_total=portal_total,
+                unique_discovered=len(portal_all_ids),
+                pages_requested=pages_req,
+                pages_succeeded=pages_ok,
+                failed_items_queued=len(failed_item_pids),
+                failed_pages_queued=len(failed_disc_pages),
+                is_full_scan=is_full_bdc_scan,
+            )
+            disappeared_ids: list[int] = []
+            withdrawn_count = 0
+            if is_full_bdc_scan and gate["passed"] and db_active_ids:
+                disappeared_ids = sorted(db_active_ids - portal_all_ids)
+                try:
+                    from sqlalchemy import update as sql_update
+                    async with async_session_factory() as rec_sess:
+                        if portal_all_ids:
+                            await rec_sess.execute(
+                                sql_update(Tender)
+                                .where(Tender.portal_id.in_(list(portal_all_ids)))
+                                .values(last_seen_on_portal_at=now_utc, missing_scan_strikes=0)
+                            )
+                        if disappeared_ids:
+                            await rec_sess.execute(
+                                sql_update(Tender)
+                                .where(Tender.portal_id.in_(disappeared_ids))
+                                .values(missing_scan_strikes=Tender.missing_scan_strikes + 1)
+                            )
+                            res_w = await rec_sess.execute(
+                                sql_update(Tender)
+                                .where(
+                                    Tender.portal_id.in_(disappeared_ids),
+                                    Tender.status == "active",
+                                    Tender.missing_scan_strikes >= 2,
+                                )
+                                .values(status="withdrawn")
+                            )
+                            withdrawn_count = int(res_w.rowcount or 0)
+                        await rec_sess.commit()
+                except Exception as e_disp:
+                    logger.debug(f"[BatchManager] Disappearance reconciliation deferred: {e_disp}")
+
+            record.completeness_ratio = gate["completeness_ratio"]
+            record.crawl_stop_reason = "aborted" if self._abort_requested else ("gate_failed" if not gate["passed"] else "completed")
+            record.reconciliation_summary = {
+                **gate,
+                "missing_count": len(missing_pids),
+                "amendments_count": len(amendment_pids),
+                "disappeared_count": len(disappeared_ids),
+                "withdrawn_marked": withdrawn_count,
+                "qa_null_deadlines": qa_null_deadlines,
+                "qa_null_buyers": qa_null_buyers,
+                "qa_null_titles": qa_null_titles,
+            }
+
+            # --- Phase 4: Final Consolidation & Gate Status ---
             record.current_phase = "completed"
             record.current_loading_item = None
             record.queued_items = []
@@ -2840,10 +3002,13 @@ class IngestionBatchManager:
                 record.progress_pct = 100
                 record.current_step = f"Synchronisation interrompue par l'opérateur après {imported_count} avis importés."
             else:
-                record.status = "completed"
+                record.status = gate["status"]
                 record.progress_pct = 100
-                record.quality_score = 100.0 if record.errors_count == 0 else 98.5
-                record.current_step = f"Phase 4 : 100% Atteint ! Les {len(portal_all_ids) or portal_total} avis ouverts du portail TGR sont désormais 100% synchronisés en base locale (+{imported_count} avis importés)."
+                record.quality_score = round(gate["completeness_ratio"] * 100.0, 1) if gate["passed"] else 75.0
+                record.current_step = (
+                    f"Phase 4 ({gate['status']}) : {len(portal_all_ids)}/{portal_total} avis découverts · "
+                    f"+{imported_count} importés · {len(failed_item_pids)} en retry · {len(disappeared_ids)} disparus."
+                )
 
             # Invalidate all active audit cache entries
             for k in list(self._audit_cache.keys()):

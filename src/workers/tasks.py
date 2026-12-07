@@ -9,6 +9,7 @@ from src.core.redis_bus import (
     enqueue_job,
     publish_live_ingestion_state,
     release_ingestion_lock,
+    renew_ingestion_lock,
     update_job_state,
 )
 
@@ -232,11 +233,13 @@ async def task_run_bdc_active_sync(
     from src.engine.batch_manager import batch_manager
 
     job_id = str(ctx.get("job_id") or "")
-    if not await acquire_ingestion_lock("bdc", f"arq-sync:{job_id}", ttl_seconds=3600):
+    lock_owner = f"arq-sync:{job_id}"
+    if not await acquire_ingestion_lock("bdc", lock_owner, ttl_seconds=3600):
         return {"status": "locked", "message": "Un lot BDC est déjà en cours."}
 
     stop_evt = asyncio.Event()
     mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager))
+    hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "bdc", lock_owner, ttl_seconds=3600))
     try:
         if job_id:
             await update_job_state(job_id, status="in_progress", progress=10, message="Sync 100% Marché Actif BDC...")
@@ -245,9 +248,30 @@ async def task_run_bdc_active_sync(
             target_portal_ids=target_portal_ids,
         )
         await _post_ingestion_sync_and_cache(None)
+        b_status = getattr(batch, "status", "completed")
+        if target_portal_ids is None and b_status in ("completed", "completed_with_retries"):
+            try:
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                from src.config.settings import settings
+                from src.database.session import async_session_factory
+                from src.ingestion.coordinator import IngestionCoordinator
+
+                today_str = datetime.now(ZoneInfo(settings.digest_timezone)).strftime("%Y-%m-%d")
+                async with async_session_factory() as session:
+                    await IngestionCoordinator.set_watermark(
+                        session,
+                        "bdc_daily_sync",
+                        last_run_date=today_str,
+                        last_status=b_status,
+                        last_batch_id=str(getattr(batch, "batch_id", "")) or None,
+                    )
+                    await session.commit()
+            except Exception as wm_err:
+                logger.debug(f"[ARQ BDC] Watermark save skipped: {wm_err}")
         res = {
             "batch_id": str(getattr(batch, "batch_id", "")),
-            "status": getattr(batch, "status", "completed"),
+            "status": b_status,
             "tenders_ingested": getattr(batch, "tenders_ingested", 0),
         }
         if job_id:
@@ -256,8 +280,9 @@ async def task_run_bdc_active_sync(
     finally:
         stop_evt.set()
         mirror_task.cancel()
+        hb_task.cancel()
         await publish_live_ingestion_state("bdc", None)
-        await release_ingestion_lock("bdc")
+        await release_ingestion_lock("bdc", owner=lock_owner)
 
 
 async def task_run_bdc_historical(
@@ -302,6 +327,17 @@ async def task_run_bdc_historical(
         await release_ingestion_lock("bdc")
 
 
+async def _lock_heartbeat(stop_evt: asyncio.Event, domain: str, owner: str, ttl_seconds: int = 1800) -> None:
+    while not stop_evt.is_set():
+        await asyncio.sleep(60)
+        if stop_evt.is_set():
+            break
+        try:
+            await renew_ingestion_lock(domain, owner, ttl_seconds=ttl_seconds)
+        except Exception:
+            pass
+
+
 async def task_run_ao_sync(
     ctx: Dict[str, Any],
     max_pages: int = 5,
@@ -310,16 +346,20 @@ async def task_run_ao_sync(
     triggered_by: str = "Admin (ARQ)",
     include_active: bool = True,
     full_backfill: bool = False,
+    pub_window_days: Optional[int] = None,
 ) -> Dict[str, Any]:
     """ARQ crawl-queue task for Appels d'Offres (AO) sync."""
     from src.ingestion.ao.pipeline import ao_ingestion_manager
 
     job_id = str(ctx.get("job_id") or "")
-    if not await acquire_ingestion_lock("ao", f"arq-ao:{job_id}", ttl_seconds=3600):
+    lock_domain = "ao:awards" if not include_active else "ao"
+    lock_owner = f"arq-ao:{job_id}"
+    if not await acquire_ingestion_lock(lock_domain, lock_owner, ttl_seconds=3600):
         return {"status": "locked", "message": "Une synchronisation AO est déjà en cours."}
 
     stop_evt = asyncio.Event()
     mirror_task = asyncio.create_task(_mirror_ao_progress(stop_evt, ao_ingestion_manager))
+    hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, lock_domain, lock_owner, ttl_seconds=3600))
     try:
         if job_id:
             await update_job_state(job_id, status="in_progress", progress=10, message=f"Sync AO ({max_pages} pages)...")
@@ -330,16 +370,38 @@ async def task_run_ao_sync(
             triggered_by=triggered_by,
             include_active=include_active,
             full_backfill=full_backfill,
+            pub_window_days=pub_window_days,
         )
         await _post_ingestion_sync_and_cache(None)
+        if include_active and full_backfill and res.get("status") in ("completed", "completed_with_retries"):
+            try:
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                from src.config.settings import settings
+                from src.database.session import async_session_factory
+                from src.ingestion.coordinator import IngestionCoordinator
+
+                today_str = datetime.now(ZoneInfo(settings.digest_timezone)).strftime("%Y-%m-%d")
+                async with async_session_factory() as session:
+                    await IngestionCoordinator.set_watermark(
+                        session,
+                        "ao_daily_sync",
+                        last_run_date=today_str,
+                        last_status=str(res.get("status") or "completed"),
+                        last_batch_id=str(res.get("batch_id") or "") or None,
+                    )
+                    await session.commit()
+            except Exception as wm_err:
+                logger.debug(f"[ARQ AO] Watermark save skipped: {wm_err}")
         if job_id:
             await update_job_state(job_id, status="complete", progress=100, message="Synchronisation AO terminée", result=res)
         return res
     finally:
         stop_evt.set()
         mirror_task.cancel()
+        hb_task.cancel()
         await publish_live_ingestion_state("ao", None)
-        await release_ingestion_lock("ao")
+        await release_ingestion_lock(lock_domain, owner=lock_owner)
 
 
 async def task_backfill_ao_awards(
@@ -381,7 +443,7 @@ async def task_drain_retry_queue(
     limit: int = 40,
     user_name: str = "Zero-Loss Retry (ARQ)",
 ) -> Dict[str, Any]:
-    """Drains due items from PostgreSQL `ingestion_retry_queue` using target_portal_ids reconciliation."""
+    """Drains due items AND failed page/partition units from PostgreSQL `ingestion_retry_queue` (G1)."""
     from src.database.session import async_session_factory
     from src.engine.batch_manager import batch_manager
     from src.ingestion.coordinator import IngestionCoordinator
@@ -389,55 +451,191 @@ async def task_drain_retry_queue(
     job_id = str(ctx.get("job_id") or "")
     async with async_session_factory() as session:
         due_ids = await IngestionCoordinator.get_due_retry_ids(session, source_type=source_type, limit=limit)
+        due_units = await IngestionCoordinator.get_due_retry_units(session, source_type=source_type, limit=10)
 
-    if not due_ids:
-        res = {"drained": 0, "resolved": 0, "failed": 0, "message": "File Zero-Perte vide."}
+    if not due_ids and not due_units:
+        res = {"drained": 0, "resolved": 0, "failed": 0, "units_recovered": 0, "message": "File Zero-Perte vide."}
         if job_id:
             await update_job_state(job_id, status="complete", progress=100, message=res["message"], result=res)
         return res
 
-    if not await acquire_ingestion_lock("bdc", f"arq-retry:{job_id}", ttl_seconds=1800):
-        return {"status": "locked", "message": "Un lot BDC est déjà en cours."}
+    lock_owner = f"arq-retry:{source_type}:{job_id}"
+    lock_dom = "ao" if source_type == "ao" else ("awards:bdc" if source_type == "awards" else "bdc")
+    if not await acquire_ingestion_lock(lock_dom, lock_owner, ttl_seconds=1800):
+        return {"status": "locked", "message": f"Un lot {source_type} est déjà en cours."}
 
     try:
-        if job_id:
-            await update_job_state(job_id, status="in_progress", progress=25, message=f"Rattrapage de {len(due_ids)} avis...")
-        batch = await batch_manager.execute_active_sync_batch(
-            user_name=user_name,
-            target_portal_ids=due_ids,
-        )
-        # Mark resolved for any IDs now present in DB
-        from sqlalchemy import select
-        from src.models.tender import Tender
         resolved_cnt = 0
         failed_cnt = 0
-        async with async_session_factory() as session:
-            existing = {
-                int(pid)
-                for pid in (await session.execute(select(Tender.portal_id).where(Tender.portal_id.in_(due_ids)))).scalars().all()
-            }
-            for pid in due_ids:
-                ok = pid in existing
-                await IngestionCoordinator.mark_retry_result(
-                    session,
-                    source_type=source_type,
-                    portal_id=pid,
-                    success=ok,
-                    error=None if ok else "Non trouvé ou erreur portail lors du rattrapage",
-                )
-                if ok:
-                    resolved_cnt += 1
-                else:
-                    failed_cnt += 1
-            await session.commit()
+        units_recovered = 0
+        recovered_pids: List[int] = list(due_ids)
+
+        # 1. Recover due failed listing pages/partitions into target portal_ids (G1)
+        if due_units and source_type == "bdc":
+            from src.scraper.client import PortalHttpClient
+            from src.scraper.listing_spider import ListingSpider
+            client = PortalHttpClient()
+            spider = ListingSpider(client)
+            try:
+                async with async_session_factory() as u_sess:
+                    for unit in due_units:
+                        params = unit.params or {}
+                        pg = int(params.get("page") or 1)
+                        ps = int(params.get("page_size") or 50)
+                        try:
+                            _, cards, _ = await spider.fetch_active(page=pg, page_size=ps)
+                            for c in cards:
+                                if c.get("portal_id"):
+                                    recovered_pids.append(int(c["portal_id"]))
+                            await IngestionCoordinator.mark_retry_result(
+                                u_sess, source_type=source_type, unit_type=unit.unit_type, unit_key=unit.unit_key, success=True
+                            )
+                            units_recovered += 1
+                        except Exception as e_u:
+                            await IngestionCoordinator.mark_retry_result(
+                                u_sess, source_type=source_type, unit_type=unit.unit_type, unit_key=unit.unit_key, success=False, error=str(e_u)
+                            )
+                    await u_sess.commit()
+            finally:
+                await client.close()
+
+        recovered_pids = sorted(set(recovered_pids), reverse=True)
+        batch = None
+        if recovered_pids and source_type == "bdc":
+            if job_id:
+                await update_job_state(job_id, status="in_progress", progress=35, message=f"Rattrapage de {len(recovered_pids)} avis...")
+            batch = await batch_manager.execute_active_sync_batch(
+                user_name=user_name,
+                target_portal_ids=recovered_pids[:limit],
+            )
+        elif recovered_pids and source_type == "ao":
+            from src.ingestion.ao.pipeline import ao_ingestion_manager
+            await ao_ingestion_manager.run(max_pages=10, include_awards=False, triggered_by=user_name, full_backfill=True)
+
+        # 2. Mark resolved/failed for due_ids
+        if due_ids:
+            from sqlalchemy import select
+            from src.models.tender import Tender
+            async with async_session_factory() as session:
+                existing = {
+                    int(pid)
+                    for pid in (await session.execute(select(Tender.portal_id).where(Tender.portal_id.in_(due_ids)))).scalars().all()
+                }
+                for pid in due_ids:
+                    ok = pid in existing
+                    await IngestionCoordinator.mark_retry_result(
+                        session,
+                        source_type=source_type,
+                        portal_id=pid,
+                        success=ok,
+                        error=None if ok else "Non trouvé ou erreur portail lors du rattrapage",
+                    )
+                    if ok:
+                        resolved_cnt += 1
+                    else:
+                        failed_cnt += 1
+                await session.commit()
 
         await _post_ingestion_sync_and_cache(None)
-        res = {"drained": len(due_ids), "resolved": resolved_cnt, "failed": failed_cnt, "batch_status": getattr(batch, "status", "completed")}
+        res = {
+            "drained": len(due_ids),
+            "resolved": resolved_cnt,
+            "failed": failed_cnt,
+            "units_recovered": units_recovered,
+            "batch_status": getattr(batch, "status", "completed") if batch else "completed",
+        }
         if job_id:
-            await update_job_state(job_id, status="complete", progress=100, message=f"Rattrapage terminé ({resolved_cnt}/{len(due_ids)} résolus)", result=res)
+            await update_job_state(job_id, status="complete", progress=100, message=f"Rattrapage terminé ({resolved_cnt}/{len(due_ids)} items · {units_recovered} pages)", result=res)
         return res
     finally:
-        await release_ingestion_lock("bdc")
+        await release_ingestion_lock(lock_dom, owner=lock_owner)
+
+
+async def task_run_awards_sync(
+    ctx: Dict[str, Any],
+    pages: int = 10,
+    full_backfill: bool = False,
+    triggered_by: str = "Daemon Worker (Awards ARQ)",
+) -> Dict[str, Any]:
+    """ARQ crawl-queue task for scheduled BDC Awards synchronization (using lock:awards:bdc)."""
+    from src.ingestion.batches.manager import awards_batch_manager
+
+    job_id = str(ctx.get("job_id") or "")
+    lock_owner = f"arq-awards:{job_id}"
+    if not await acquire_ingestion_lock("awards:bdc", lock_owner, ttl_seconds=1800):
+        return {"status": "locked", "message": "Sync Awards BDC déjà en cours."}
+    try:
+        return await awards_batch_manager.execute_sync(
+            pages=pages,
+            page_size=50,
+            user_name=triggered_by,
+            full_backfill=full_backfill,
+        )
+    finally:
+        await release_ingestion_lock("awards:bdc", owner=lock_owner)
+
+
+async def task_run_dce_acquisition(
+    ctx: Dict[str, Any],
+    limit: int = 10,
+    min_score: float = 65.0,
+) -> Dict[str, Any]:
+    """ARQ crawl-queue task for decoupled Playwright DCE acquisition (G8)."""
+    from sqlalchemy import select
+    from src.database.session import async_session_factory
+    from src.ingestion.ao.dce_downloader import download_ao_dce_zip
+    from src.models.tender import AoDetail, Tender
+
+    job_id = str(ctx.get("job_id") or "")
+    async with async_session_factory() as sess:
+        rows = (
+            await sess.execute(
+                select(AoDetail.tender_id, AoDetail.dce_url)
+                .join(Tender, Tender.portal_id == AoDetail.tender_id)
+                .where(
+                    Tender.status == "active",
+                    AoDetail.dce_url.isnot(None),
+                    AoDetail.dce_status.in_(["pending_auto", "none"]),
+                )
+                .order_by(Tender.deadline_at.asc())
+                .limit(limit)
+            )
+        ).all()
+
+    downloaded = 0
+    manual = 0
+    for pid, d_url in rows:
+        res = await download_ao_dce_zip(int(pid), str(d_url), interactive_fallback=False)
+        if res.status in ("downloaded", "already_cached"):
+            downloaded += 1
+        elif res.status in ("blocked", "captcha", "missing_profile"):
+            manual += 1
+    out = {"processed": len(rows), "downloaded": downloaded, "manual_required": manual}
+    if job_id:
+        await update_job_state(job_id, status="complete", progress=100, message=f"DCE batch: {downloaded} téléchargés", result=out)
+    return out
+
+
+async def task_run_lifecycle_housekeeping(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Runs E7 status hygiene, orphan Award linker, and 30-day RawIngestionLog pruning."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import delete
+    from src.database.session import async_session_factory
+    from src.ingestion.awards.pipeline import reconcile_orphan_awards
+    from src.ingestion.coordinator import IngestionCoordinator
+    from src.models.raw import RawIngestionLog
+
+    async with async_session_factory() as sess:
+        e7 = await IngestionCoordinator.apply_e7_lifecycle_transitions(sess, grace_hours=1.0)
+        cutoff_raw = datetime.now(timezone.utc) - timedelta(days=30)
+        res_prune = await sess.execute(delete(RawIngestionLog).where(RawIngestionLog.fetched_at < cutoff_raw))
+        await sess.commit()
+    orphans_linked = await reconcile_orphan_awards(limit=150)
+    return {
+        **e7,
+        "orphans_linked": orphans_linked,
+        "raw_logs_pruned": int(res_prune.rowcount or 0),
+    }
 
 
 async def task_send_daily_digest(ctx: Dict[str, Any]) -> Dict[str, Any]:

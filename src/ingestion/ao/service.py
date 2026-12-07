@@ -1,14 +1,17 @@
+import hashlib
 import logging
 import re
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ingestion.utils import slugify
 from src.ingestion.ao.dce_inbox import save_ao_extra_cache
+from src.ingestion.coordinator import IngestionCoordinator
+from src.models.raw import RawIngestionLog
 from src.models.tender import AoDetail, Award, Buyer, LineItem, Tender
 
 logger = logging.getLogger(__name__)
@@ -43,14 +46,36 @@ class AoIngestionService:
                 pass
         return fallback
 
-    async def upsert_ao(self, ao_data: Dict[str, Any]) -> Tender:
+    async def upsert_ao(self, ao_data: Dict[str, Any], batch_id: Optional[str] = None) -> Tender:
         portal_id = int(ao_data["portal_id"])
         buyer = await self._get_or_create_buyer(ao_data.get("buyer_name") or "Organisme Public")
         now_utc = datetime.now(timezone.utc)
         published_at = self._coerce_utc_dt(ao_data.get("published_at"), now_utc)
         deadline_at = self._coerce_utc_dt(ao_data.get("deadline_at"), now_utc)
+        pub_verified = bool(ao_data.get("published_at_verified", ao_data.get("published_at") is not None))
         ref = (ao_data.get("reference") or f"AO-{portal_id}")[:64]
         compound_key = f"{buyer.slug}:{ref}:{published_at.year}"
+
+        raw_html = ao_data.get("_raw_html")
+        if raw_html and isinstance(raw_html, str):
+            chash = hashlib.sha256(raw_html.encode("utf-8", errors="ignore")).hexdigest()
+            dup = (
+                await self.session.execute(
+                    select(RawIngestionLog.id).where(RawIngestionLog.content_hash == chash).limit(1)
+                )
+            ).scalar_one_or_none()
+            if dup is None:
+                self.session.add(
+                    RawIngestionLog(
+                        source_url=str(ao_data.get("_raw_url") or ao_data.get("portal_detail_url") or "")[:1000],
+                        portal_id=portal_id,
+                        page_type="ao_detail",
+                        http_status=200,
+                        html_content=raw_html,
+                        content_hash=chash,
+                        scraper_version="2.0.0",
+                    )
+                )
 
         res = await self.session.execute(select(Tender).where(Tender.portal_id == portal_id))
         tender = res.scalar_one_or_none()
@@ -71,13 +96,35 @@ class AoIngestionService:
                 status=ao_data.get("status") or "active",
                 attachment_available=bool(ao_data.get("dce_url")),
                 attachment_url=ao_data.get("dce_url"),
+                last_seen_on_portal_at=now_utc,
+                missing_scan_strikes=0,
+                published_at_verified=pub_verified,
             )
             self.session.add(tender)
             await self.session.flush()
         else:
+            new_status = ao_data.get("status") or tender.status or "active"
+            if tender.status == "closed" and deadline_at > now_utc and new_status not in ("awarded", "cancelled", "annule", "annulé"):
+                new_status = "active"
+            await IngestionCoordinator.record_tender_changes(
+                self.session,
+                portal_id=portal_id,
+                batch_id=batch_id,
+                changes={
+                    "deadline_at": (tender.deadline_at.isoformat() if tender.deadline_at else None, deadline_at.isoformat()),
+                    "status": (tender.status, new_status),
+                    "title": (tender.title, ao_data.get("title") or tender.title),
+                    "dce_url": (tender.attachment_url, ao_data.get("dce_url") or tender.attachment_url),
+                },
+            )
             tender.title = ao_data.get("title") or tender.title
             tender.deadline_at = deadline_at
-            tender.status = ao_data.get("status") or tender.status
+            tender.status = new_status
+            if pub_verified:
+                tender.published_at = published_at
+                tender.published_at_verified = True
+            tender.last_seen_on_portal_at = now_utc
+            tender.missing_scan_strikes = 0
             if ao_data.get("dce_url"):
                 tender.attachment_available = True
                 tender.attachment_url = ao_data["dce_url"]
@@ -131,9 +178,20 @@ class AoIngestionService:
                 references_requises=ao_data.get("references_requises") or [],
                 dce_url=ao_data.get("dce_url"),
                 portal_detail_url=ao_data.get("portal_detail_url") or "",
+                dce_status="pending_auto" if ao_data.get("dce_url") else "none",
+                dce_updated_at=now_utc if ao_data.get("dce_url") else None,
             )
             self.session.add(ao_det)
         else:
+            await IngestionCoordinator.record_tender_changes(
+                self.session,
+                portal_id=portal_id,
+                batch_id=batch_id,
+                changes={
+                    "estimation_mad": (str(ao_det.estimation_mad) if ao_det.estimation_mad is not None else None, str(est) if est is not None else None),
+                    "caution_provisoire_mad": (str(ao_det.caution_provisoire_mad) if ao_det.caution_provisoire_mad is not None else None, str(caut) if caut is not None else None),
+                },
+            )
             ao_det.attribution_mode = ao_data.get("attribution_mode") or ao_det.attribution_mode
             if est is not None:
                 ao_det.estimation_mad = est
@@ -144,6 +202,9 @@ class AoIngestionService:
             ao_det.visite_obligatoire = bool(ao_data.get("visite_obligatoire"))
             if ao_data.get("dce_url"):
                 ao_det.dce_url = ao_data["dce_url"]
+                if getattr(ao_det, "dce_status", "none") == "none":
+                    ao_det.dce_status = "pending_auto"
+                    ao_det.dce_updated_at = now_utc
 
         save_ao_extra_cache(portal_id, ao_data)
         await self.session.flush()

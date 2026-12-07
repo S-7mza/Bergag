@@ -13,8 +13,9 @@ class IngestionBatch(Base):
     __tablename__ = "ingestion_batches"
 
     batch_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    domain: Mapped[str] = mapped_column(String(16), default="bdc", nullable=False, index=True)  # 'bdc' | 'ao' | 'awards' | 'dce'
     trigger_type: Mapped[str] = mapped_column(String(32), nullable=False) # 'scheduled', 'manual', 'diagnostic_remediation'
-    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True) # 'completed', 'in_progress', 'missed', 'failed', 'pending'
+    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True) # 'completed', 'completed_with_retries', 'incomplete', 'in_progress', 'missed', 'failed', 'pending'
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_seconds: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
@@ -33,18 +34,25 @@ class IngestionBatch(Base):
     current_step: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     current_phase: Mapped[str] = mapped_column(String(32), default="completed", nullable=False)
     progress_pct: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    crawl_stop_reason: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    completeness_ratio: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    reconciliation_summary: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
+    fencing_token: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
 
 
 class IngestionRetryItem(Base):
-    """Persistent PostgreSQL Zero-Loss retry & dead-letter queue for missed or failed BDC/AO portal IDs."""
+    """Persistent PostgreSQL Zero-Loss retry & dead-letter queue for BDC/AO/Awards items, pages, and partitions."""
     __tablename__ = "ingestion_retry_queue"
     __table_args__ = (
-        UniqueConstraint("source_type", "portal_id", name="uq_ingestion_retry_source_portal"),
+        UniqueConstraint("source_type", "unit_type", "unit_key", name="uq_ingestion_retry_unit"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     source_type: Mapped[str] = mapped_column(String(16), default="bdc", nullable=False, index=True)
-    portal_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    unit_type: Mapped[str] = mapped_column(String(16), default="item", nullable=False, index=True)  # 'item' | 'page' | 'partition'
+    unit_key: Mapped[str] = mapped_column(String(128), default="", nullable=False, index=True)
+    portal_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True, index=True)
+    params: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
     reason: Mapped[str] = mapped_column(String(64), default="audit_missing", nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False, index=True)  # pending, in_progress, resolved, dead_letter
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

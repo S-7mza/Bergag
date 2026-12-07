@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.redis_bus import release_ingestion_lock
 from src.models.batch import IngestionBatch, IngestionRetryItem, IngestionWatermark
+from src.models.tender import Tender, TenderChangeLog
 
 logger = logging.getLogger(__name__)
 
@@ -39,17 +40,21 @@ class IngestionCoordinator:
         existing_res = await session.execute(
             select(IngestionRetryItem).where(
                 IngestionRetryItem.source_type == source_type,
-                IngestionRetryItem.portal_id.in_(clean_ids),
+                IngestionRetryItem.unit_type == "item",
+                IngestionRetryItem.unit_key.in_([str(pid) for pid in clean_ids]),
             )
         )
-        existing_map = {int(row.portal_id): row for row in existing_res.scalars().all()}
+        existing_map = {str(row.unit_key): row for row in existing_res.scalars().all()}
 
         for pid in clean_ids:
-            row = existing_map.get(pid)
+            ukey = str(pid)
+            row = existing_map.get(ukey)
             if row is None:
                 session.add(
                     IngestionRetryItem(
                         source_type=source_type,
+                        unit_type="item",
+                        unit_key=ukey,
                         portal_id=pid,
                         reason=reason,
                         status="pending",
@@ -72,20 +77,75 @@ class IngestionCoordinator:
         return added
 
     @staticmethod
-    async def mark_retry_result(
+    async def enqueue_retry_unit(
         session: AsyncSession,
         *,
-        source_type: str = "bdc",
-        portal_id: int,
-        success: bool,
-        error: Optional[str] = None,
-    ) -> Optional[str]:
+        source_type: str,
+        unit_type: str,
+        unit_key: str,
+        params: Optional[Dict[str, Any]] = None,
+        reason: str = "page_failed",
+        last_error: Optional[str] = None,
+    ) -> int:
+        """Persists a failed listing page or search partition into ingestion_retry_queue (G1)."""
         now = datetime.now(timezone.utc)
         row = (
             await session.execute(
                 select(IngestionRetryItem).where(
                     IngestionRetryItem.source_type == source_type,
-                    IngestionRetryItem.portal_id == int(portal_id),
+                    IngestionRetryItem.unit_type == unit_type,
+                    IngestionRetryItem.unit_key == str(unit_key),
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            session.add(
+                IngestionRetryItem(
+                    source_type=source_type,
+                    unit_type=unit_type,
+                    unit_key=str(unit_key),
+                    portal_id=None,
+                    params=params,
+                    reason=reason,
+                    status="pending",
+                    retry_count=0,
+                    max_retries=5,
+                    next_retry_at=now,
+                    last_error=(last_error or "")[:500] or None,
+                )
+            )
+            await session.flush()
+            return 1
+        row.params = params or row.params
+        if row.status != "pending":
+            row.status = "pending"
+            row.reason = reason
+            row.next_retry_at = now
+            if last_error:
+                row.last_error = last_error[:500]
+            await session.flush()
+            return 1
+        return 0
+
+    @staticmethod
+    async def mark_retry_result(
+        session: AsyncSession,
+        *,
+        source_type: str = "bdc",
+        portal_id: Optional[int] = None,
+        unit_type: str = "item",
+        unit_key: Optional[str] = None,
+        success: bool,
+        error: Optional[str] = None,
+    ) -> Optional[str]:
+        now = datetime.now(timezone.utc)
+        resolved_key = str(unit_key if unit_key is not None else portal_id)
+        row = (
+            await session.execute(
+                select(IngestionRetryItem).where(
+                    IngestionRetryItem.source_type == source_type,
+                    IngestionRetryItem.unit_type == unit_type,
+                    IngestionRetryItem.unit_key == resolved_key,
                 )
             )
         ).scalar_one_or_none()
@@ -94,7 +154,9 @@ class IngestionCoordinator:
                 return None
             row = IngestionRetryItem(
                 source_type=source_type,
-                portal_id=int(portal_id),
+                unit_type=unit_type,
+                unit_key=resolved_key,
+                portal_id=int(portal_id) if portal_id is not None else None,
                 reason="crawl_error",
                 status="pending",
                 retry_count=0,
@@ -133,13 +195,37 @@ class IngestionCoordinator:
             select(IngestionRetryItem.portal_id)
             .where(
                 IngestionRetryItem.source_type == source_type,
+                IngestionRetryItem.unit_type == "item",
+                IngestionRetryItem.portal_id.isnot(None),
                 IngestionRetryItem.status == "pending",
                 IngestionRetryItem.next_retry_at <= now,
             )
             .order_by(IngestionRetryItem.next_retry_at.asc(), IngestionRetryItem.portal_id.desc())
             .limit(limit)
         )
-        return [int(pid) for pid in (await session.execute(stmt)).scalars().all()]
+        return [int(pid) for pid in (await session.execute(stmt)).scalars().all() if pid is not None]
+
+    @staticmethod
+    async def get_due_retry_units(
+        session: AsyncSession,
+        *,
+        source_type: str = "bdc",
+        unit_types: tuple[str, ...] = ("page", "partition"),
+        limit: int = 20,
+    ) -> List[IngestionRetryItem]:
+        now = datetime.now(timezone.utc)
+        stmt = (
+            select(IngestionRetryItem)
+            .where(
+                IngestionRetryItem.source_type == source_type,
+                IngestionRetryItem.unit_type.in_(list(unit_types)),
+                IngestionRetryItem.status == "pending",
+                IngestionRetryItem.next_retry_at <= now,
+            )
+            .order_by(IngestionRetryItem.next_retry_at.asc(), IngestionRetryItem.id.asc())
+            .limit(limit)
+        )
+        return list((await session.execute(stmt)).scalars().all())
 
     @staticmethod
     async def get_retry_queue_summary(session: AsyncSession, limit: int = 40) -> Dict[str, Any]:
@@ -168,6 +254,8 @@ class IngestionCoordinator:
             {
                 "id": it.id,
                 "source_type": it.source_type,
+                "unit_type": it.unit_type,
+                "unit_key": it.unit_key,
                 "portal_id": it.portal_id,
                 "reason": it.reason,
                 "status": it.status,
@@ -216,9 +304,111 @@ class IngestionCoordinator:
         batches_recovered = int(stale_res.rowcount or 0)
         retries_reset = int(retry_res.rowcount or 0)
         if batches_recovered > 0:
-            for dom in ("bdc", "ao", "awards"):
+            for dom in ("bdc", "bdc:active", "ao", "ao:active", "awards", "awards:bdc", "awards:ao", "dce:playwright"):
                 await release_ingestion_lock(dom)
         return {"batches_recovered": batches_recovered, "retries_reset": retries_reset}
+
+    @staticmethod
+    def evaluate_completeness_gate(
+        *,
+        portal_total: int,
+        unique_discovered: int,
+        pages_requested: int,
+        pages_succeeded: int,
+        failed_items_queued: int = 0,
+        failed_pages_queued: int = 0,
+        is_full_scan: bool = True,
+        min_coverage_ratio: float = 0.98,
+    ) -> Dict[str, Any]:
+        """Run-level completeness gate (G3): blocks watermark advancement on drift or page loss."""
+        ratio = 1.0
+        if is_full_scan and portal_total > 0:
+            ratio = min(1.0, round(unique_discovered / max(1, portal_total), 4))
+        elif pages_requested > 0:
+            ratio = min(1.0, round(pages_succeeded / max(1, pages_requested), 4))
+
+        pages_ok = (pages_requested <= 0) or (pages_succeeded >= pages_requested and failed_pages_queued == 0)
+        coverage_ok = (not is_full_scan) or (portal_total <= 0) or (ratio >= min_coverage_ratio)
+        passed = bool(pages_ok and coverage_ok)
+
+        if not passed:
+            status = "incomplete"
+        elif failed_items_queued > 0 or failed_pages_queued > 0:
+            status = "completed_with_retries"
+        else:
+            status = "completed"
+
+        return {
+            "status": status,
+            "passed": passed,
+            "completeness_ratio": ratio,
+            "pages_requested": pages_requested,
+            "pages_succeeded": pages_succeeded,
+            "portal_total": portal_total,
+            "unique_discovered": unique_discovered,
+            "failed_items_queued": failed_items_queued,
+            "failed_pages_queued": failed_pages_queued,
+        }
+
+    @staticmethod
+    async def apply_e7_lifecycle_transitions(session: AsyncSession, grace_hours: float = 1.0) -> Dict[str, int]:
+        """
+        Strict E7 lifecycle hygiene:
+        - Never touches terminal 'awarded', 'cancelled', or 'withdrawn' rows.
+        - Transitions 'active' -> 'closed' only after deadline_at + grace_hours.
+        - Reopens 'closed' -> 'active' if an amendment pushed deadline_at back into the future.
+        """
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(hours=grace_hours)
+        res_close = await session.execute(
+            update(Tender)
+            .where(
+                Tender.status == "active",
+                Tender.deadline_at < cutoff,
+            )
+            .values(status="closed")
+        )
+        res_reopen = await session.execute(
+            update(Tender)
+            .where(
+                Tender.status == "closed",
+                Tender.deadline_at > now,
+            )
+            .values(status="active")
+        )
+        return {
+            "closed_count": int(res_close.rowcount or 0),
+            "reopened_count": int(res_reopen.rowcount or 0),
+        }
+
+    @staticmethod
+    async def record_tender_changes(
+        session: AsyncSession,
+        *,
+        portal_id: int,
+        batch_id: Optional[str],
+        changes: Dict[str, tuple[Any, Any]],
+    ) -> int:
+        """Writes immutable field diffs to tender_change_log (G7)."""
+        written = 0
+        for field_name, (old_val, new_val) in changes.items():
+            old_s = None if old_val is None else str(old_val)[:2000]
+            new_s = None if new_val is None else str(new_val)[:2000]
+            if old_s == new_s:
+                continue
+            session.add(
+                TenderChangeLog(
+                    portal_id=int(portal_id),
+                    batch_id=batch_id,
+                    field_name=str(field_name)[:64],
+                    old_value=old_s,
+                    new_value=new_s,
+                )
+            )
+            written += 1
+        if written:
+            await session.flush()
+        return written
 
     @staticmethod
     async def get_watermark(session: AsyncSession, job_key: str) -> Optional[IngestionWatermark]:

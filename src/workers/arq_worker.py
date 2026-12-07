@@ -8,9 +8,12 @@ from src.workers.tasks import (
     task_drain_retry_queue,
     task_recalculate_scores,
     task_run_ao_sync,
+    task_run_awards_sync,
     task_run_bdc_active_sync,
     task_run_bdc_historical,
+    task_run_dce_acquisition,
     task_run_ingestion_batch,
+    task_run_lifecycle_housekeeping,
     task_send_daily_digest,
     task_sync_ai_db,
     task_sync_all_profiles,
@@ -43,6 +46,9 @@ class CrawlWorkerSettings:
         task_backfill_ao_awards,
         task_drain_retry_queue,
         task_attachment_fetch_and_extract,
+        task_run_awards_sync,
+        task_run_dce_acquisition,
+        task_run_lifecycle_housekeeping,
     ]
     queue_name = QUEUE_CRAWL
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

@@ -652,10 +652,21 @@ async def run_daily_digest_job(
     scoring_engine = ScoringCascadeEngine()
     digest_items = []
 
+    def _norm_utc(dt_val: Optional[datetime]) -> Optional[datetime]:
+        if dt_val is None:
+            return None
+        if dt_val.tzinfo is None:
+            return dt_val.replace(tzinfo=timezone.utc)
+        return dt_val.astimezone(timezone.utc)
+
     async with sf() as session:
-        # 1. Fetch already-notified portal_ids
-        sent_res = await session.execute(select(DailyAlertLog.portal_id))
-        already_sent_ids = {int(pid) for pid in sent_res.scalars().all() if pid is not None}
+        # 1. Fetch already-notified logs (G6: also inspect last_alerted_deadline_at for amendment re-alerts)
+        sent_res = await session.execute(select(DailyAlertLog))
+        sent_logs_map = {
+            int(row.portal_id): row
+            for row in sent_res.scalars().all()
+            if row.portal_id is not None
+        }
 
         # 2. Fetch active tenders with deadline in the future
         stmt = (
@@ -684,8 +695,14 @@ async def run_daily_digest_job(
         from src.engine.ao_scorer import evaluate_ao_lots
 
         for t in active_tenders:
-            if t.portal_id in already_sent_ids:
-                continue
+            existing_log = sent_logs_map.get(int(t.portal_id))
+            alert_reason = "new"
+            if existing_log is not None:
+                prev_dl = _norm_utc(getattr(existing_log, "last_alerted_deadline_at", None))
+                curr_dl = _norm_utc(t.deadline_at)
+                if prev_dl is None or curr_dl is None or prev_dl == curr_dl:
+                    continue
+                alert_reason = "deadline_extended"
 
             tender_dict = {
                 "portal_id": t.portal_id,
@@ -752,6 +769,8 @@ async def run_daily_digest_job(
                 "ai_domain": diag.primary_domain,
                 "art91_headroom_mad": headroom,
                 "red_flags": red_flags,
+                "deadline_dt": t.deadline_at,
+                "alert_reason": alert_reason,
             })
 
         # Sort highest score first, then earliest deadline
@@ -766,15 +785,36 @@ async def run_daily_digest_job(
         sent_ok = await dispatcher.send_daily_digest(digest_items, digest_date=today_str, min_score=threshold)
         if sent_ok:
             for item in digest_items:
-                session.add(DailyAlertLog(
-                    portal_id=int(item["portal_id"]),
-                    ai_score=round(float(item["ai_score"]), 2),
-                    cascade_score=round(float(item["cascade_score"]), 2),
-                    digest_date=today_str,
-                    recipient_email=dispatcher.recipient,
-                ))
+                pid = int(item["portal_id"])
+                existing = sent_logs_map.get(pid)
+                if existing is not None:
+                    existing.ai_score = round(float(item["ai_score"]), 2)
+                    existing.cascade_score = round(float(item["cascade_score"]), 2)
+                    existing.digest_date = today_str
+                    existing.recipient_email = dispatcher.recipient
+                    existing.sent_at = now_utc
+                    existing.last_alerted_deadline_at = item.get("deadline_dt")
+                    existing.last_alert_reason = item.get("alert_reason", "deadline_extended")
+                else:
+                    session.add(DailyAlertLog(
+                        portal_id=pid,
+                        ai_score=round(float(item["ai_score"]), 2),
+                        cascade_score=round(float(item["cascade_score"]), 2),
+                        digest_date=today_str,
+                        recipient_email=dispatcher.recipient,
+                        last_alerted_deadline_at=item.get("deadline_dt"),
+                        last_alert_reason=item.get("alert_reason", "new"),
+                    ))
             await session.commit()
-            logger.info(f"[DailyDigest] Dispatched {len(digest_items)} new offers >= {threshold:.0f}% for {today_str}.")
+            try:
+                from src.ingestion.coordinator import IngestionCoordinator
+                await IngestionCoordinator.set_watermark(
+                    session, "daily_digest", last_run_date=today_str, last_status="completed",
+                )
+                await session.commit()
+            except Exception:
+                await session.rollback()
+            logger.info(f"[DailyDigest] Dispatched {len(digest_items)} offers >= {threshold:.0f}% for {today_str}.")
         return {"sent": bool(sent_ok), "count": len(digest_items), "digest_date": today_str}
 
 
@@ -782,6 +822,7 @@ async def run_ao_crawl_cycle(
     max_pages: int = 130,
     include_awards: bool = True,
     triggered_by: str = "System",
+    full_backfill: bool = False,
 ) -> dict:
     """Executes an isolated Appels d'Offres (AO) ingestion & scoring cycle."""
     from src.ingestion.ao.pipeline import ao_ingestion_manager
@@ -789,24 +830,172 @@ async def run_ao_crawl_cycle(
         max_pages=max_pages,
         include_awards=include_awards,
         triggered_by=triggered_by,
+        full_backfill=bool(full_backfill or max_pages >= 20),
     )
+
+
+async def dispatch_unified_arq_tick(
+    now_local: datetime,
+    dispatched_slots: set[str],
+    *,
+    pages: int = 5,
+    watermarks: Optional[dict[str, Optional[str]]] = None,
+    enqueue_fn=None,
+) -> list[str]:
+    """
+    Phase 4 Thin Dispatcher: evaluates conflict-free schedule windows in Africa/Casablanca
+    and dispatches non-blocking ARQ jobs instead of crawling inline.
+    Returns list of newly dispatched slot keys.
+    """
+    from src.core.redis_bus import QUEUE_CRAWL, QUEUE_FAST, enqueue_job
+
+    enq = enqueue_fn or enqueue_job
+    today_str = now_local.strftime("%Y-%m-%d")
+    hhmm = (now_local.hour, now_local.minute)
+    wm = watermarks or {}
+    dispatched_now: list[str] = []
+
+    # 1. 06:45 AM: Daily 100% active BDC market sync
+    bdc_slot = f"bdc_daily:{today_str}"
+    if hhmm >= (6, 45) and bdc_slot not in dispatched_slots:
+        if wm.get("bdc_daily_sync") != today_str:
+            await enq(
+                "task_run_bdc_active_sync",
+                queue_name=QUEUE_CRAWL,
+                user_name="Daemon ARQ (Sync Quotidien 100%)",
+            )
+            dispatched_now.append(bdc_slot)
+        dispatched_slots.add(bdc_slot)
+
+    # 2. 07:30 AM: Daily 100% active AO market sync
+    ao_slot = f"ao_daily:{today_str}"
+    if hhmm >= (7, 30) and ao_slot not in dispatched_slots:
+        ao_wm = wm.get("ao_daily_sync") or ""
+        if ao_wm != today_str and ao_wm != f"{today_str}-am":
+            await enq(
+                "task_run_ao_sync",
+                queue_name=QUEUE_CRAWL,
+                max_pages=130,
+                include_awards=False,
+                include_active=True,
+                full_backfill=True,
+                triggered_by="Daemon ARQ (AO Quotidien 100%)",
+            )
+            dispatched_now.append(ao_slot)
+        dispatched_slots.add(ao_slot)
+
+    # 3. 09:00 AM: Consolidated digest gated on daily sync completion (09:15 soft fallback)
+    dig_slot = f"digest:{today_str}"
+    if hhmm >= (9, 0) and dig_slot not in dispatched_slots:
+        bdc_done = wm.get("bdc_daily_sync") == today_str
+        ao_wm = wm.get("ao_daily_sync") or ""
+        ao_done = ao_wm in (today_str, f"{today_str}-am")
+        if (bdc_done and ao_done) or hhmm >= (9, 15):
+            if wm.get("daily_digest") != today_str:
+                await enq("task_sync_all_profiles", queue_name=QUEUE_FAST)
+                if settings.alert_enable_email:
+                    await enq("task_send_daily_digest", queue_name=QUEUE_FAST)
+                dispatched_now.append(dig_slot)
+            dispatched_slots.add(dig_slot)
+
+    # 4. Hourly :15 (08:15-23:15): Fast BDC delta + AO pub-window delta (2-day window, ~4 pages)
+    delta_slot = f"hourly_delta:{today_str}-{now_local.hour:02d}"
+    if now_local.hour >= 8 and now_local.minute >= 15 and delta_slot not in dispatched_slots:
+        await enq(
+            "task_run_ingestion_batch",
+            queue_name=QUEUE_CRAWL,
+            pages=pages,
+            trigger_type="scheduled",
+            user_name="Daemon ARQ (BDC Delta)",
+        )
+        await enq(
+            "task_run_ao_sync",
+            queue_name=QUEUE_CRAWL,
+            max_pages=10,
+            include_awards=False,
+            include_active=True,
+            pub_window_days=2,
+            triggered_by="Daemon ARQ (AO Pub-Window 48h)",
+        )
+        dispatched_slots.add(delta_slot)
+        dispatched_now.append(delta_slot)
+
+    # 5. Hourly :45 (07:45-23:45): Drain zero-loss retry queues + E7 lifecycle housekeeping
+    maint_slot = f"hourly_maint:{today_str}-{now_local.hour:02d}"
+    if now_local.hour >= 7 and now_local.minute >= 45 and maint_slot not in dispatched_slots:
+        for src_type in ("bdc", "ao", "awards"):
+            await enq(
+                "task_drain_retry_queue",
+                queue_name=QUEUE_CRAWL,
+                source_type=src_type,
+                limit=40,
+            )
+        await enq("task_run_lifecycle_housekeeping", queue_name=QUEUE_CRAWL)
+        dispatched_slots.add(maint_slot)
+        dispatched_now.append(maint_slot)
+
+    # 6. Every 4h at :30 (10:30, 14:30, 18:30, 22:30): BDC Awards delta
+    awards_slot = f"awards_delta:{today_str}-{now_local.hour:02d}"
+    if now_local.hour in (10, 14, 18, 22) and now_local.minute >= 30 and awards_slot not in dispatched_slots:
+        await enq(
+            "task_run_awards_sync",
+            queue_name=QUEUE_CRAWL,
+            pages=10,
+            full_backfill=False,
+            triggered_by="Daemon ARQ (Awards 4h)",
+        )
+        dispatched_slots.add(awards_slot)
+        dispatched_now.append(awards_slot)
+
+    # 7. 20:30: Bounded AO Awards enrichment (uses separate lock:ingestion:ao:awards)
+    ao_awards_slot = f"ao_awards:{today_str}"
+    if hhmm >= (20, 30) and ao_awards_slot not in dispatched_slots:
+        await enq(
+            "task_run_ao_sync",
+            queue_name=QUEUE_CRAWL,
+            max_pages=100,
+            include_awards=True,
+            include_active=False,
+            full_backfill=True,
+            triggered_by="Daemon ARQ (AO Awards 20:30)",
+        )
+        dispatched_slots.add(ao_awards_slot)
+        dispatched_now.append(ao_awards_slot)
+
+    # 8. 21:30: Auto-acquire DCE ZIPs for high-fit GO AO tenders
+    dce_slot = f"dce_batch:{today_str}"
+    if hhmm >= (21, 30) and dce_slot not in dispatched_slots:
+        await enq(
+            "task_run_dce_acquisition",
+            queue_name=QUEUE_CRAWL,
+            limit=10,
+            min_score=65.0,
+        )
+        dispatched_slots.add(dce_slot)
+        dispatched_now.append(dce_slot)
+
+    return dispatched_now
 
 
 async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_emails: bool = False):
     """
-    Runs the autonomous ingestion, AI scoring, and daily digest loop (Africa/Casablanca):
-    - 08:10 AM (1st morning sync): 100% active BDC market sync + AI scoring (retries every 15m if portal 5xx).
-    - 08:40 AM (2nd morning sync): Full AO sync (130 pages + 2026 awards) + AI scoring (retries every 15m if 0/5xx).
-    - 09:00 AM: Consolidated daily email digest for NEW offers >= 70%.
-    - 14:00 PM: Fast AO delta refresh (5 pages).
-    - Hourly (08:00–23:59): Incremental BDC crawl + AI scoring.
+    Runs the autonomous ingestion scheduler loop (Africa/Casablanca).
+    When USE_UNIFIED_ARQ_SCHEDULER=True (default), acts as a thin non-blocking ARQ dispatcher:
+    - 06:45 AM: 100% BDC active sync
+    - 07:30 AM: 100% AO active sync
+    - 09:00 AM: Profile scoring & daily digest (gated on daily syncs or 09:15 fallback)
+    - Hourly :15 (08:15-23:15): BDC delta + 48h AO pub-window delta
+    - Hourly :45 (07:45-23:45): Retry queue drain + E7 lifecycle housekeeping
+    - 10:30/14:30/18:30/22:30: Awards delta
+    - 20:30: AO Awards archive sync (isolated lock)
+    - 21:30: Automated Playwright DCE acquisition
+    Falls back to legacy inline loop when USE_UNIFIED_ARQ_SCHEDULER=False.
     """
     from src.engine.batch_manager import batch_manager
 
     logger.info(
-        f"Starting Bergag Crawler Daemon loop (interval: {interval_seconds}s, pages: {pages}, "
-        f"BDC sync: {settings.daily_sync_hour:02d}:{settings.daily_sync_minute:02d}, "
-        f"AO sync: {settings.ao_sync_hour:02d}:{settings.ao_sync_minute:02d})..."
+        f"Starting Bergag Crawler Daemon loop (unified_arq={settings.use_unified_arq_scheduler}, "
+        f"interval={interval_seconds}s, pages={pages})..."
     )
     await wait_for_database_ready()
 
@@ -819,6 +1008,7 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
     last_digest_date: Optional[str] = None
     last_ao_sync_slot: Optional[str] = None
     last_ao_attempt_at: Optional[datetime] = None
+    dispatched_slots: set[str] = set()
 
     # Recover stale batches & restore persistent DB watermarks on daemon startup
     try:
@@ -827,19 +1017,19 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
             if rec.get("batches_recovered"):
                 logger.info(f"[Daemon Watchdog] Recovered {rec['batches_recovered']} interrupted batch(es).")
             wm_bdc = await IngestionCoordinator.get_watermark(session, "bdc_daily_sync")
-            if wm_bdc and wm_bdc.last_status == "completed":
+            if wm_bdc and wm_bdc.last_status in ("completed", "completed_with_retries"):
                 last_full_sync_date = wm_bdc.last_run_date
             wm_ao = await IngestionCoordinator.get_watermark(session, "ao_daily_sync")
-            if wm_ao and wm_ao.last_status == "completed":
+            if wm_ao and wm_ao.last_status in ("completed", "completed_with_retries"):
                 last_ao_sync_slot = wm_ao.last_run_date
             wm_dig = await IngestionCoordinator.get_watermark(session, "daily_digest")
-            if wm_dig and wm_dig.last_status == "completed":
+            if wm_dig and wm_dig.last_status in ("completed", "completed_with_retries"):
                 last_digest_date = wm_dig.last_run_date
             await session.commit()
     except Exception as e:
         logger.debug(f"[Daemon] Watchdog/watermark init deferred: {e}")
 
-    sleep_step = min(300, interval_seconds)  # Wake every 5 min to hit 08:10 / 08:40 / 09:00 accurately
+    sleep_step = min(60 if settings.use_unified_arq_scheduler else 300, interval_seconds)
     last_incremental_at: Optional[datetime] = None
     last_ao_incremental_at: Optional[datetime] = None
 
@@ -847,6 +1037,34 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
         now_local = datetime.now(tz)
         now_utc = datetime.now(timezone.utc)
         today_str = now_local.strftime("%Y-%m-%d")
+
+        if settings.use_unified_arq_scheduler:
+            try:
+                watermarks_map: dict[str, Optional[str]] = {}
+                try:
+                    async with async_session_factory() as session:
+                        for jname in ("bdc_daily_sync", "ao_daily_sync", "daily_digest"):
+                            wm_row = await IngestionCoordinator.get_watermark(session, jname)
+                            if wm_row and wm_row.last_status in ("completed", "completed_with_retries"):
+                                watermarks_map[jname] = wm_row.last_run_date
+                except Exception:
+                    pass
+
+                # Keep memory clean across midnight transitions
+                dispatched_slots = {s for s in dispatched_slots if today_str in s}
+                fired = await dispatch_unified_arq_tick(
+                    now_local,
+                    dispatched_slots,
+                    pages=pages,
+                    watermarks=watermarks_map,
+                )
+                if fired:
+                    logger.info(f"[Daemon ARQ] Dispatched slots: {', '.join(fired)}")
+            except Exception as e:
+                logger.error(f"Error during ARQ scheduler tick: {e}", exc_info=True)
+
+            await asyncio.sleep(sleep_step)
+            continue
 
         try:
             # 1. 1st Morning Sync (08:10 AM): 100% active BDC market sync + automatic AI scoring
@@ -897,28 +1115,36 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
 
             ao_retry_ok = last_ao_attempt_at is None or (now_utc - last_ao_attempt_at).total_seconds() >= 900
             if ao_slot and last_ao_sync_slot != ao_slot and ao_retry_ok:
-                logger.info(f"[Daemon] Running Appels d'Offres (AO) sync ({ao_slot}, max_pages={ao_pages})...")
-                last_ao_attempt_at = now_utc
-                ao_res = await run_ao_crawl_cycle(
-                    max_pages=ao_pages,
-                    include_awards=True,
-                    triggered_by=f"Daemon Worker (AO {ao_slot})",
-                )
-                if ao_res.get("status") == "completed" and (ao_res.get("ingested", 0) > 0 or ao_res.get("awards_ingested", 0) > 0):
-                    last_ao_sync_slot = ao_slot
-                    last_ao_incremental_at = datetime.now(timezone.utc)
+                from src.core.redis_bus import acquire_ingestion_lock, release_ingestion_lock
+                if await acquire_ingestion_lock("ao", f"daemon:{ao_slot}", ttl_seconds=3600):
                     try:
-                        async with async_session_factory() as session:
-                            await IngestionCoordinator.set_watermark(
-                                session, "ao_daily_sync",
-                                last_run_date=ao_slot, last_status="completed",
-                                last_batch_id=ao_res.get("batch_id"),
-                            )
-                            await session.commit()
-                    except Exception:
-                        pass
+                        logger.info(f"[Daemon] Running Appels d'Offres (AO) sync ({ao_slot}, max_pages={ao_pages})...")
+                        last_ao_attempt_at = now_utc
+                        ao_res = await run_ao_crawl_cycle(
+                            max_pages=ao_pages,
+                            include_awards=True,
+                            triggered_by=f"Daemon Worker (AO {ao_slot})",
+                            full_backfill=(ao_pages >= 20),
+                        )
+                        if ao_res.get("status") == "completed" and (ao_res.get("ingested", 0) > 0 or ao_res.get("awards_ingested", 0) > 0):
+                            last_ao_sync_slot = ao_slot
+                            last_ao_incremental_at = datetime.now(timezone.utc)
+                            try:
+                                async with async_session_factory() as session:
+                                    await IngestionCoordinator.set_watermark(
+                                        session, "ao_daily_sync",
+                                        last_run_date=ao_slot, last_status="completed",
+                                        last_batch_id=ao_res.get("batch_id"),
+                                    )
+                                    await session.commit()
+                            except Exception:
+                                pass
+                        else:
+                            logger.warning(f"[Daemon] AO sync ({ao_slot}) returned {ao_res.get('ingested', 0)} ingested; will retry in 15 min.")
+                    finally:
+                        await release_ingestion_lock("ao")
                 else:
-                    logger.warning(f"[Daemon] AO sync ({ao_slot}) returned {ao_res.get('ingested', 0)} ingested; will retry in 15 min.")
+                    logger.info(f"[Daemon] AO sync ({ao_slot}) deferred: Redis AO lock held by another worker.")
 
             # 3. Daily 09:00 AM consolidated digest email for NEW offers >= 70%
             digest_due = (
@@ -968,14 +1194,21 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                 and not ao_ingestion_manager.is_running
                 and (last_ao_incremental_at is None or (now_utc - last_ao_incremental_at).total_seconds() >= interval_seconds)
             ):
-                logger.info(f"[Daemon] Running hourly incremental Appels d'Offres (AO) crawl (max_pages={pages})...")
-                ao_inc_res = await run_ao_crawl_cycle(
-                    max_pages=pages,
-                    include_awards=False,
-                    triggered_by="Daemon Worker (AO Horaire)",
-                )
-                if ao_inc_res.get("status") in ("completed", "already_running"):
-                    last_ao_incremental_at = datetime.now(timezone.utc)
+                from src.core.redis_bus import acquire_ingestion_lock, release_ingestion_lock
+                if await acquire_ingestion_lock("ao", "daemon:hourly", ttl_seconds=1800):
+                    try:
+                        logger.info(f"[Daemon] Running hourly incremental Appels d'Offres (AO) crawl (max_pages={pages})...")
+                        ao_inc_res = await run_ao_crawl_cycle(
+                            max_pages=pages,
+                            include_awards=False,
+                            triggered_by="Daemon Worker (AO Horaire)",
+                        )
+                        if ao_inc_res.get("status") in ("completed", "already_running"):
+                            last_ao_incremental_at = datetime.now(timezone.utc)
+                    finally:
+                        await release_ingestion_lock("ao")
+                else:
+                    logger.info("[Daemon] Hourly incremental AO crawl skipped: Redis AO lock held by another worker.")
         except Exception as e:
             logger.error(f"Error during daemon loop: {e}", exc_info=True)
 

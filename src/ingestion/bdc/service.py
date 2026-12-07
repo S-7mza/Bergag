@@ -9,6 +9,7 @@ from src.scraper.listing_spider import ListingSpider
 from src.scraper.detail_spider import DetailSpider
 from src.ingestion.utils import slugify
 from src.ingestion.awards.matcher import compute_compound_ref_key
+from src.ingestion.coordinator import IngestionCoordinator
 from src.models.raw import RawIngestionLog
 from src.models.tender import Buyer, Tender, LineItem
 
@@ -73,24 +74,34 @@ class BdcIngestionService:
         self,
         detail_data: dict,
         raw_log: Optional[RawIngestionLog] = None,
-        skip_if_exists: bool = True
+        skip_if_exists: bool = True,
+        batch_id: Optional[str] = None,
     ) -> Tender:
-        """Atomically saves raw snapshot and inserts/updates Tender + LineItems into DB"""
+        """Atomically saves raw snapshot and inserts/updates Tender + LineItems into DB with change-log diffs."""
         portal_id = int(detail_data["portal_id"])
         reference = (detail_data.get("reference") or "").strip()[:64]
         buyer_name = (detail_data.get("buyer_name") or "Acheteur Inconnu").strip()
+        now_utc = datetime.now(timezone.utc)
 
-        # Check 1st: if tender is already in DB and skip_if_exists is True, return immediately
+        # Check 1st: if tender is already in DB and skip_if_exists is True, touch portal heartbeat and return
         stmt = select(Tender).where(Tender.portal_id == portal_id)
         res = await self.session.execute(stmt)
         tender = res.scalar_one_or_none()
 
         if tender and skip_if_exists:
+            tender.last_seen_on_portal_at = now_utc
+            tender.missing_scan_strikes = 0
             logger.info(f"Tender #{portal_id} already exists in database. Skipping duplicate ingestion.")
             return tender
 
         if raw_log:
-            self.session.add(raw_log)
+            dup_hash = (
+                await self.session.execute(
+                    select(RawIngestionLog.id).where(RawIngestionLog.content_hash == raw_log.content_hash).limit(1)
+                )
+            ).scalar_one_or_none()
+            if dup_hash is None:
+                self.session.add(raw_log)
 
         # Resolve Buyer
         buyer = await self.get_or_create_buyer(buyer_name, detail_data.get("execution_location"))
@@ -125,12 +136,31 @@ class BdcIngestionService:
 
         raw_line_items = detail_data.get("line_items", [])
         if tender:
-            # Explicit update requested (skip_if_exists=False)
+            # Explicit update requested (skip_if_exists=False): record field diffs (G7) + E7 reopen
+            new_status = (detail_data.get("status") or tender.status or "active")[:32]
+            if new_status == "closed" and deadline_dt > now_utc:
+                new_status = "active"
+            elif tender.status == "closed" and deadline_dt > now_utc and new_status not in ("awarded", "cancelled", "annule", "annulé"):
+                new_status = "active"
+
+            await IngestionCoordinator.record_tender_changes(
+                self.session,
+                portal_id=portal_id,
+                batch_id=batch_id,
+                changes={
+                    "deadline_at": (tender.deadline_at.isoformat() if tender.deadline_at else None, deadline_dt.isoformat()),
+                    "status": (tender.status, new_status),
+                    "title": (tender.title, detail_data.get("title", "")),
+                    "attachment_url": (tender.attachment_url, detail_data.get("attachment_url")),
+                    "line_item_count": (tender.line_item_count, len(raw_line_items)),
+                },
+            )
             if raw_deadline:
                 tender.deadline_at = deadline_dt
             if detail_data.get("published_at"):
                 tender.published_at = published_dt
-            tender.status = (detail_data.get("status") or "active")[:32]
+                tender.published_at_verified = True
+            tender.status = new_status
             tender.title = detail_data.get("title", "")
             tender.main_category = main_category
             tender.prestation_type = detail_data.get("prestation_type")
@@ -139,7 +169,9 @@ class BdcIngestionService:
             tender.attachment_url = detail_data.get("attachment_url")
             tender.compound_natural_key = compound_key
             tender.line_item_count = len(raw_line_items)
-            
+            tender.last_seen_on_portal_at = now_utc
+            tender.missing_scan_strikes = 0
+
             # Clear old line items and replace
             stmt_delete = select(LineItem).where(LineItem.tender_id == portal_id)
             old_items = (await self.session.execute(stmt_delete)).scalars().all()
@@ -163,6 +195,9 @@ class BdcIngestionService:
                 attachment_available=detail_data.get("attachment_available", False),
                 attachment_url=detail_data.get("attachment_url"),
                 line_item_count=len(raw_line_items),
+                last_seen_on_portal_at=now_utc,
+                missing_scan_strikes=0,
+                published_at_verified=bool(detail_data.get("published_at")),
             )
             self.session.add(tender)
 

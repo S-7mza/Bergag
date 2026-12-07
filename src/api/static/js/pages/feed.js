@@ -2899,13 +2899,14 @@
                     }
                 },
 
-                async triggerAoSync(pages = 5, fullBackfill = false) {
+                async triggerAoSync(pages = 5, fullBackfill = false, includeAwardsOverride = null) {
                     this.aoSyncing = true;
                     try {
                         const tok = localStorage.getItem('bergag_token') || '';
-                        const incAw = this.aoIncludeAwards !== false;
+                        const incAw = includeAwardsOverride !== null ? !!includeAwardsOverride : (this.aoIncludeAwards !== false);
                         const maxP = pages || this.aoMaxPages || 5;
-                        const res = await fetch(`/api/admin/ao/sync?max_pages=${maxP}&include_awards=${incAw}&full_backfill=${!!fullBackfill}`, {
+                        const effectiveBackfill = Boolean(fullBackfill || Number(maxP) >= 20);
+                        const res = await fetch(`/api/admin/ao/sync?max_pages=${maxP}&include_awards=${incAw}&full_backfill=${effectiveBackfill}`, {
                             method: 'POST',
                             headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
                         });

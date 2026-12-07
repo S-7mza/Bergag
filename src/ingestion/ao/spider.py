@@ -1,7 +1,8 @@
 import asyncio
+import hashlib
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
@@ -341,6 +342,7 @@ class AoIngestionSpider:
                     "awarded_amount_mad": inline_award_amt,
                     "deadline_at": _parse_ao_deadline(deadline_raw),
                     "published_at": parsed_pub or datetime.now(morocco_tz),
+                    "published_at_verified": bool(parsed_pub),
                     "portal_detail_url": detail_url,
                     "status": "active",
                 })
@@ -412,6 +414,7 @@ class AoIngestionSpider:
                 "procedure_type": proc_type,
                 "deadline_at": _parse_ao_deadline(deadline_raw),
                 "published_at": datetime.now(timezone.utc),
+                "published_at_verified": False,
                 "portal_detail_url": detail_url,
                 "status": "active",
             })
@@ -659,19 +662,26 @@ class AoIngestionSpider:
         abort_check: Optional[Callable[[], bool]] = None,
         known_ids: Optional[set[int]] = None,
         early_stop_pages: int = 0,
+        initial_post_fields: Optional[Dict[str, str]] = None,
     ) -> List[Dict[str, Any]]:
         all_cards: List[Dict[str, Any]] = []
         seen_ids = set()
         pages_fetched = 0
         page_size_active = 10
         consecutive_known_pages = 0
+        portal_total = 0
+        raw_page_logs: List[Dict[str, Any]] = []
+        failed_pages: List[int] = []
         stop_reason = "completed"
         stop_detail = ""
         self.last_prado_stats = {
             "pages_requested": max_pages,
             "pages_fetched": 0,
             "cards_found": 0,
+            "portal_total": 0,
             "page_size_active": page_size_active,
+            "failed_pages": [],
+            "raw_logs": [],
             "stop_reason": "in_progress",
             "detail": "",
         }
@@ -688,6 +698,26 @@ class AoIngestionSpider:
         hc = await self.client._get_client()
         full_url = f"{self.client.base_url}{search_url}"
         post_headers = {"Referer": full_url, "Origin": self.client.base_url}
+
+        if initial_post_fields:
+            form_init = self._extract_prado_form(html)
+            if form_init:
+                form_init.update(initial_post_fields)
+                try:
+                    resp = await hc.post(full_url, data=form_init, headers=post_headers, timeout=90.0)
+                    if resp.status_code == 200 and (
+                        len(resp.text) > 5000
+                        or "table-results" in resp.text
+                        or "nombreElement" in resp.text
+                    ):
+                        html = resp.text
+                except Exception as e_init_post:
+                    logger.warning(f"AoIngestionSpider initial POST search failed: {e_init_post}")
+                    self.last_prado_stats.update({
+                        "stop_reason": "initial_post_failed",
+                        "detail": str(e_init_post)[:120],
+                    })
+                    return []
 
         # Switch PRADO pageSize to 50 on page 1 (1.2MB response needs extended read timeout)
         form_data = self._extract_prado_form(html)
@@ -708,10 +738,25 @@ class AoIngestionSpider:
             except Exception as e:
                 logger.warning(f"AoIngestionSpider pageSize={page_size} switch failed: {e}")
 
+        # Parse portal reported total from #ctl0_CONTENU_PAGE_resultSearch_nombreElement
+        try:
+            cnt_el = BeautifulSoup(html, "html.parser").select_one("#ctl0_CONTENU_PAGE_resultSearch_nombreElement")
+            if cnt_el and cnt_el.get_text(strip=True).isdigit():
+                portal_total = int(cnt_el.get_text(strip=True))
+        except Exception:
+            pass
+
         for page in range(1, max_pages + 1):
             if abort_check and abort_check():
                 stop_reason = "aborted"
                 break
+            if len(raw_page_logs) < 12:
+                raw_page_logs.append({
+                    "source_url": f"{search_url}&page={page}",
+                    "page_type": "ao_listing",
+                    "html_content": html,
+                    "content_hash": hashlib.sha256(html.encode("utf-8", errors="ignore")).hexdigest(),
+                })
             cards = self.parse_ao_listing(html)
             if not cards:
                 stop_reason = "empty_page"
@@ -753,20 +798,24 @@ class AoIngestionSpider:
             if page >= max_pages:
                 stop_reason = "reached_max_pages"
                 break
+            if portal_total > 0 and len(all_cards) >= portal_total:
+                stop_reason = "completed"
+                break
 
-            # Advance to next page via PRADO postback (with retry & extended timeout for 50-row pages)
+            # Advance to next page via PRADO postback (with 3-attempt backoff for 50-row pages)
             form_data = self._extract_prado_form(html)
             if not form_data:
                 stop_reason = "missing_form"
                 stop_detail = f"Formulaire PRADO absent à la page {page}"
+                failed_pages.append(page + 1)
                 break
             form_data["PRADO_POSTBACK_TARGET"] = "ctl0$CONTENU_PAGE$resultSearch$PagerTop$ctl2"
             form_data["PRADO_POSTBACK_PARAMETER"] = ""
             next_html = None
             last_err = ""
-            for attempt in range(1, 3):
+            for attempt in range(1, 4):
                 try:
-                    await asyncio.sleep(self.client.rate_limit_seconds)
+                    await asyncio.sleep(self.client.rate_limit_seconds * attempt)
                     resp = await hc.post(full_url, data=form_data, headers=post_headers, timeout=90.0)
                     if resp.status_code == 200 and len(resp.text) > 5000:
                         next_html = resp.text
@@ -779,6 +828,7 @@ class AoIngestionSpider:
             if not next_html:
                 stop_reason = "postback_failed"
                 stop_detail = last_err or f"Echec transition vers page {page + 1}"
+                failed_pages.append(page + 1)
                 break
             html = next_html
 
@@ -786,11 +836,102 @@ class AoIngestionSpider:
             "pages_requested": max_pages,
             "pages_fetched": pages_fetched,
             "cards_found": len(all_cards),
+            "portal_total": portal_total,
             "page_size_active": page_size_active,
+            "failed_pages": failed_pages,
+            "raw_logs": raw_page_logs,
             "stop_reason": stop_reason,
             "detail": stop_detail,
         }
         return all_cards
+
+    async def fetch_ao_by_pub_window(
+        self,
+        days_back: int = 2,
+        max_pages: int = 10,
+        progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        skip_detail_ids: Optional[set[int]] = None,
+        abort_check: Optional[Callable[[], bool]] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Fast drift-resistant AO delta query filtered by Atexo publication date window
+        (`dateMiseEnLigneCalculeStart..End`) so newly published urgent AOs are never buried
+        on page 50+ behind distant deadlines.
+        """
+        now_ma = datetime.now(ZoneInfo("Africa/Casablanca"))
+        pub_start = (now_ma - timedelta(days=max(1, days_back))).strftime("%d/%m/%Y")
+        pub_end = now_ma.strftime("%d/%m/%Y")
+        dl_start = now_ma.strftime("%d/%m/%Y")
+        dl_end = (now_ma + timedelta(days=185)).strftime("%d/%m/%Y")
+        adv_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&searchAnnCons"
+        post_fields = {
+            "PRADO_POSTBACK_TARGET": "ctl0$CONTENU_PAGE$AdvancedSearch$lancerRecherche",
+            "PRADO_POSTBACK_PARAMETER": "",
+            "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneStart": dl_start,
+            "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneEnd": dl_end,
+            "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneCalculeStart": pub_start,
+            "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneCalculeEnd": pub_end,
+        }
+        all_cards = await self._fetch_prado_pages(
+            adv_url,
+            max_pages=max_pages,
+            page_size=50,
+            progress_cb=(
+                (lambda info: progress_cb({"stage": "listing_ao", **info}))
+                if progress_cb
+                else None
+            ),
+            abort_check=abort_check,
+            known_ids=None,
+            early_stop_pages=0,
+            initial_post_fields=post_fields,
+        )
+        self.last_active_stats = dict(self.last_prado_stats)
+        if not all_cards:
+            return []
+        skip_set = skip_detail_ids or set()
+        cards_to_enrich = [c for c in all_cards if int(c.get("portal_id", 0)) not in skip_set]
+        if not cards_to_enrich:
+            return all_cards
+
+        sem = asyncio.Semaphore(2)
+        enriched_count = 0
+        total_cards = len(cards_to_enrich)
+
+        async def _enrich_pub(card: Dict[str, Any]) -> Dict[str, Any]:
+            nonlocal enriched_count
+            if abort_check and abort_check():
+                return card
+            async with sem:
+                try:
+                    detail_html = await self.client.get(card["portal_detail_url"])
+                    res = self.parse_ao_detail(
+                        detail_html,
+                        ref_consultation=card["ref_consultation"],
+                        org_acronyme=card.get("org_acronyme", ""),
+                        base_card=card,
+                    )
+                    res["_raw_html"] = detail_html
+                    res["_raw_url"] = card["portal_detail_url"]
+                except Exception as e:
+                    logger.debug(f"AO detail fetch failed for #{card['ref_consultation']}: {e}")
+                    res = card
+                enriched_count += 1
+                if progress_cb:
+                    try:
+                        progress_cb({
+                            "stage": "enrich_details",
+                            "processed": enriched_count,
+                            "total": total_cards,
+                            "current_item": f"{res.get('reference', '')} — {str(res.get('title', ''))[:70]}",
+                        })
+                    except Exception:
+                        pass
+                return res
+
+        enriched_list = list(await asyncio.gather(*[_enrich_pub(c) for c in cards_to_enrich]))
+        enriched_by_id = {int(c["portal_id"]): c for c in enriched_list}
+        return [enriched_by_id.get(int(c["portal_id"]), c) for c in all_cards]
 
     async def fetch_active_ao(
         self,
@@ -842,6 +983,8 @@ class AoIngestionSpider:
                         org_acronyme=card.get("org_acronyme", ""),
                         base_card=card,
                     )
+                    res["_raw_html"] = detail_html
+                    res["_raw_url"] = card["portal_detail_url"]
                 except Exception as e:
                     logger.debug(f"AO detail fetch failed for #{card['ref_consultation']}: {e}")
                     res = card
