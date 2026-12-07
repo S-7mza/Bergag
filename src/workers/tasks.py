@@ -1,15 +1,19 @@
 import asyncio
 import logging
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
 from src.core.redis_bus import (
+    QUEUE_CRAWL,
     QUEUE_FAST,
     acquire_ingestion_lock,
     bump_feed_cache_epoch,
     enqueue_job,
     publish_live_ingestion_state,
+    register_deferred_job,
     release_ingestion_lock,
     renew_ingestion_lock,
+    unregister_deferred_job,
     update_job_state,
 )
 
@@ -189,21 +193,80 @@ async def _post_ingestion_sync_and_cache(profile_name: Optional[str] = None) -> 
     )
 
 
+async def _acquire_or_defer(
+    *,
+    domain: str,
+    lock_owner: str,
+    task_name: str,
+    label: str,
+    ttl_seconds: int = 3600,
+    defer_attempt: int = 0,
+    max_defer_attempts: int = 4,
+    defer_seconds: int = 90,
+    task_kwargs: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Acquires distributed lock for `domain`, or defers the job onto ARQ (up to `max_defer_attempts`)
+    and records it in Redis so overlapping scheduled runs wait politely instead of silently dropping.
+    Returns None when lock is acquired, or the deferred status dict when lock is busy.
+    """
+    job_key = f"{task_name}:{domain}"
+    if await acquire_ingestion_lock(domain, lock_owner, ttl_seconds=ttl_seconds):
+        await unregister_deferred_job(domain, job_key)
+        return None
+    if defer_attempt < max_defer_attempts:
+        await register_deferred_job(
+            domain,
+            job_key,
+            task_name=task_name,
+            label=label,
+            defer_seconds=defer_seconds,
+        )
+        kw = dict(task_kwargs or {})
+        kw["defer_attempt"] = defer_attempt + 1
+        await enqueue_job(
+            task_name,
+            queue_name=QUEUE_CRAWL,
+            _defer_by=timedelta(seconds=defer_seconds),
+            **kw,
+        )
+        return {
+            "status": "deferred",
+            "domain": domain,
+            "attempt": defer_attempt + 1,
+            "message": f"Verrou {domain} occupé — tâche reportée automatiquement de {defer_seconds}s ({label}).",
+        }
+    await unregister_deferred_job(domain, job_key)
+    return {"status": "locked", "domain": domain, "message": f"Verrou {domain} toujours occupé après {max_defer_attempts} reports."}
+
+
 async def task_run_ingestion_batch(
     ctx: Dict[str, Any],
     pages: int = 5,
     trigger_type: str = "scheduled",
     user_name: str = "Système (ARQ)",
+    defer_attempt: int = 0,
 ) -> Dict[str, Any]:
-    """ARQ crawl-queue task executing a BDC ingestion batch with distributed lock & Redis telemetry."""
+    """ARQ crawl-queue task executing a BDC ingestion batch with distributed lock, deferral & Redis telemetry."""
     from src.engine.batch_manager import batch_manager
 
     job_id = str(ctx.get("job_id") or "")
-    if not await acquire_ingestion_lock("bdc", f"arq:{job_id or trigger_type}", ttl_seconds=1800):
-        return {"status": "locked", "message": "Un lot BDC est déjà en cours."}
+    lock_owner = f"arq:{job_id or trigger_type}"
+    deferred = await _acquire_or_defer(
+        domain="bdc",
+        lock_owner=lock_owner,
+        task_name="task_run_ingestion_batch",
+        label=f"BDC Delta ({pages}p)",
+        ttl_seconds=1800,
+        defer_attempt=defer_attempt,
+        task_kwargs={"pages": pages, "trigger_type": trigger_type, "user_name": user_name},
+    )
+    if deferred is not None:
+        return deferred
 
     stop_evt = asyncio.Event()
     mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager))
+    hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "bdc", lock_owner, ttl_seconds=1800))
     try:
         if job_id:
             await update_job_state(job_id, status="in_progress", progress=10, message=f"Ingestion BDC ({pages} pages)...")
@@ -220,22 +283,34 @@ async def task_run_ingestion_batch(
     finally:
         stop_evt.set()
         mirror_task.cancel()
+        hb_task.cancel()
         await publish_live_ingestion_state("bdc", None)
-        await release_ingestion_lock("bdc")
+        await release_ingestion_lock("bdc", owner=lock_owner)
 
 
 async def task_run_bdc_active_sync(
     ctx: Dict[str, Any],
     user_name: str = "Admin (ARQ)",
     target_portal_ids: Optional[List[int]] = None,
+    resume_batch_id: Optional[str] = None,
+    defer_attempt: int = 0,
 ) -> Dict[str, Any]:
-    """ARQ crawl-queue task for 100% active BDC market synchronization."""
+    """ARQ crawl-queue task for 100% active BDC market synchronization (supports checkpoint resume & lock deferral)."""
     from src.engine.batch_manager import batch_manager
 
     job_id = str(ctx.get("job_id") or "")
     lock_owner = f"arq-sync:{job_id}"
-    if not await acquire_ingestion_lock("bdc", lock_owner, ttl_seconds=3600):
-        return {"status": "locked", "message": "Un lot BDC est déjà en cours."}
+    deferred = await _acquire_or_defer(
+        domain="bdc",
+        lock_owner=lock_owner,
+        task_name="task_run_bdc_active_sync",
+        label="BDC Sync 100%",
+        ttl_seconds=3600,
+        defer_attempt=defer_attempt,
+        task_kwargs={"user_name": user_name, "target_portal_ids": target_portal_ids, "resume_batch_id": resume_batch_id},
+    )
+    if deferred is not None:
+        return deferred
 
     stop_evt = asyncio.Event()
     mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager))
@@ -246,6 +321,7 @@ async def task_run_bdc_active_sync(
         batch = await batch_manager.execute_active_sync_batch(
             user_name=user_name,
             target_portal_ids=target_portal_ids,
+            resume_batch_id=resume_batch_id,
         )
         await _post_ingestion_sync_and_cache(None)
         b_status = getattr(batch, "status", "completed")
@@ -347,15 +423,35 @@ async def task_run_ao_sync(
     include_active: bool = True,
     full_backfill: bool = False,
     pub_window_days: Optional[int] = None,
+    resume_batch_id: Optional[str] = None,
+    defer_attempt: int = 0,
 ) -> Dict[str, Any]:
-    """ARQ crawl-queue task for Appels d'Offres (AO) sync."""
+    """ARQ crawl-queue task for Appels d'Offres (AO) sync (supports checkpoint resume & lock deferral)."""
     from src.ingestion.ao.pipeline import ao_ingestion_manager
 
     job_id = str(ctx.get("job_id") or "")
     lock_domain = "ao:awards" if not include_active else "ao"
     lock_owner = f"arq-ao:{job_id}"
-    if not await acquire_ingestion_lock(lock_domain, lock_owner, ttl_seconds=3600):
-        return {"status": "locked", "message": "Une synchronisation AO est déjà en cours."}
+    deferred = await _acquire_or_defer(
+        domain=lock_domain,
+        lock_owner=lock_owner,
+        task_name="task_run_ao_sync",
+        label=f"AO Sync ({'Awards' if not include_active else f'{max_pages}p'})",
+        ttl_seconds=3600,
+        defer_attempt=defer_attempt,
+        task_kwargs={
+            "max_pages": max_pages,
+            "include_awards": include_awards,
+            "year": year,
+            "triggered_by": triggered_by,
+            "include_active": include_active,
+            "full_backfill": full_backfill,
+            "pub_window_days": pub_window_days,
+            "resume_batch_id": resume_batch_id,
+        },
+    )
+    if deferred is not None:
+        return deferred
 
     stop_evt = asyncio.Event()
     mirror_task = asyncio.create_task(_mirror_ao_progress(stop_evt, ao_ingestion_manager))
@@ -371,6 +467,7 @@ async def task_run_ao_sync(
             include_active=include_active,
             full_backfill=full_backfill,
             pub_window_days=pub_window_days,
+            resume_batch_id=resume_batch_id,
         )
         await _post_ingestion_sync_and_cache(None)
         if include_active and full_backfill and res.get("status") in ("completed", "completed_with_retries"):
@@ -556,15 +653,34 @@ async def task_run_awards_sync(
     pages: int = 10,
     full_backfill: bool = False,
     triggered_by: str = "Daemon Worker (Awards ARQ)",
+    resume_batch_id: Optional[str] = None,
+    defer_attempt: int = 0,
 ) -> Dict[str, Any]:
-    """ARQ crawl-queue task for scheduled BDC Awards synchronization (using lock:awards:bdc)."""
+    """ARQ crawl-queue task for scheduled BDC Awards synchronization (using lock:awards:bdc + deferral)."""
     from src.ingestion.batches.manager import awards_batch_manager
+    from src.ingestion.awards.pipeline import AwardsIngestionPipeline
 
     job_id = str(ctx.get("job_id") or "")
     lock_owner = f"arq-awards:{job_id}"
-    if not await acquire_ingestion_lock("awards:bdc", lock_owner, ttl_seconds=1800):
-        return {"status": "locked", "message": "Sync Awards BDC déjà en cours."}
+    deferred = await _acquire_or_defer(
+        domain="awards:bdc",
+        lock_owner=lock_owner,
+        task_name="task_run_awards_sync",
+        label=f"Attributions ({pages}p)",
+        ttl_seconds=1800,
+        defer_attempt=defer_attempt,
+        task_kwargs={"pages": pages, "full_backfill": full_backfill, "triggered_by": triggered_by, "resume_batch_id": resume_batch_id},
+    )
+    if deferred is not None:
+        return deferred
     try:
+        if resume_batch_id:
+            return await AwardsIngestionPipeline().run(
+                max_pages=pages,
+                triggered_by=triggered_by,
+                full_backfill=full_backfill,
+                resume_batch_id=resume_batch_id,
+            )
         return await awards_batch_manager.execute_sync(
             pages=pages,
             page_size=50,
@@ -573,6 +689,150 @@ async def task_run_awards_sync(
         )
     finally:
         await release_ingestion_lock("awards:bdc", owner=lock_owner)
+
+
+async def task_resume_batch(
+    ctx: Dict[str, Any],
+    batch_id: str,
+    triggered_by: str = "Admin / Auto-Resume",
+) -> Dict[str, Any]:
+    """Resumes a paused/interrupted/incomplete ingestion batch from its saved PostgreSQL checkpoint."""
+    from sqlalchemy import select
+    from src.database.session import async_session_factory
+    from src.engine.batch_manager import batch_manager
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+    from src.ingestion.awards.pipeline import AwardsIngestionPipeline
+    from src.models.batch import IngestionBatch
+
+    job_id = str(ctx.get("job_id") or "")
+    async with async_session_factory() as sess:
+        row = (
+            await sess.execute(select(IngestionBatch).where(IngestionBatch.batch_id == batch_id))
+        ).scalar_one_or_none()
+        if row is None:
+            return {"status": "not_found", "batch_id": batch_id}
+        domain = getattr(row, "domain", "bdc") or "bdc"
+        cp = dict(getattr(row, "checkpoint_data", None) or {})
+        row.pause_requested = False
+        await sess.commit()
+
+    if domain == "ao":
+        lock_domain = "ao:awards" if cp.get("params", {}).get("include_active") is False else "ao"
+        lock_owner = f"arq-resume-ao:{job_id}"
+        deferred = await _acquire_or_defer(
+            domain=lock_domain,
+            lock_owner=lock_owner,
+            task_name="task_resume_batch",
+            label=f"Reprise {batch_id}",
+            ttl_seconds=3600,
+            task_kwargs={"batch_id": batch_id, "triggered_by": triggered_by},
+        )
+        if deferred is not None:
+            return deferred
+        stop_evt = asyncio.Event()
+        mirror_task = asyncio.create_task(_mirror_ao_progress(stop_evt, ao_ingestion_manager))
+        hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, lock_domain, lock_owner, ttl_seconds=3600))
+        try:
+            res = await ao_ingestion_manager.run(triggered_by=triggered_by, resume_batch_id=batch_id)
+            await _post_ingestion_sync_and_cache(None)
+            return res
+        finally:
+            stop_evt.set()
+            mirror_task.cancel()
+            hb_task.cancel()
+            await publish_live_ingestion_state("ao", None)
+            await release_ingestion_lock(lock_domain, owner=lock_owner)
+
+    if domain == "awards":
+        lock_owner = f"arq-resume-awards:{job_id}"
+        deferred = await _acquire_or_defer(
+            domain="awards:bdc",
+            lock_owner=lock_owner,
+            task_name="task_resume_batch",
+            label=f"Reprise {batch_id}",
+            ttl_seconds=1800,
+            task_kwargs={"batch_id": batch_id, "triggered_by": triggered_by},
+        )
+        if deferred is not None:
+            return deferred
+        try:
+            return await AwardsIngestionPipeline().run(triggered_by=triggered_by, resume_batch_id=batch_id)
+        finally:
+            await release_ingestion_lock("awards:bdc", owner=lock_owner)
+
+    # Default: BDC domain
+    lock_owner = f"arq-resume-bdc:{job_id}"
+    deferred = await _acquire_or_defer(
+        domain="bdc",
+        lock_owner=lock_owner,
+        task_name="task_resume_batch",
+        label=f"Reprise {batch_id}",
+        ttl_seconds=3600,
+        task_kwargs={"batch_id": batch_id, "triggered_by": triggered_by},
+    )
+    if deferred is not None:
+        return deferred
+    stop_evt = asyncio.Event()
+    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager))
+    hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "bdc", lock_owner, ttl_seconds=3600))
+    try:
+        mode = cp.get("mode", "active_sync")
+        if mode == "incremental":
+            params = dict(cp.get("params") or {})
+            batch = await batch_manager.execute_batch(
+                pages=int(params.get("pages") or 5),
+                trigger_type=str(params.get("trigger_type") or "manual"),
+                user_name=triggered_by,
+                send_emails=bool(params.get("send_emails", False)),
+            )
+        else:
+            batch = await batch_manager.execute_active_sync_batch(
+                user_name=triggered_by,
+                resume_batch_id=batch_id,
+            )
+        await _post_ingestion_sync_and_cache(None)
+        return {
+            "batch_id": str(getattr(batch, "batch_id", batch_id)),
+            "status": getattr(batch, "status", "completed"),
+            "tenders_ingested": getattr(batch, "tenders_ingested", 0),
+        }
+    finally:
+        stop_evt.set()
+        mirror_task.cancel()
+        hb_task.cancel()
+        await publish_live_ingestion_state("bdc", None)
+        await release_ingestion_lock("bdc", owner=lock_owner)
+
+
+async def crawl_worker_on_startup(ctx: Dict[str, Any]) -> None:
+    """
+    Runs immediately when CrawlWorker starts after a container build/restart:
+    1. Recovers any orphaned in_progress batches older than 2 min (preserving checkpoints as 'paused').
+    2. Re-enqueues any checkpointed auto_resume=True batches so full syncs never stop incomplete.
+    """
+    try:
+        from src.database.session import async_session_factory
+        from src.ingestion.coordinator import IngestionCoordinator
+
+        async with async_session_factory() as sess:
+            rec = await IngestionCoordinator.recover_stale_batches(sess, stale_minutes=2)
+            await sess.commit()
+            auto_ids = list(rec.get("auto_resume_batch_ids") or [])
+            if rec.get("batches_recovered"):
+                logger.info(
+                    f"[CrawlWorker Boot] Recovered {rec['batches_recovered']} orphaned batch(es); "
+                    f"auto_resume_queue={auto_ids}"
+                )
+            for bid in auto_ids:
+                await enqueue_job(
+                    "task_resume_batch",
+                    batch_id=bid,
+                    triggered_by="Auto-Resume (Post-Redémarrage)",
+                    queue_name=QUEUE_CRAWL,
+                    _defer_by=timedelta(seconds=5),
+                )
+    except Exception as e_boot:
+        logger.debug(f"[CrawlWorker Boot] Startup recovery deferred: {e_boot}")
 
 
 async def task_run_dce_acquisition(

@@ -3,7 +3,7 @@
 {% block title %}Ingestion &amp; Couverture Zéro-Perte &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_ingestion.js?v=20261207b"></script>
+<script src="/static/js/pages/admin_ingestion.js?v=20261207c"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -53,9 +53,18 @@
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
                 <span>✨</span> <span>Nouveautés</span>
             </button>
+
+            <button type="button" @click="ingestionDomain = 'plan'; fetchDailyPlan()"
+                    :class="ingestionDomain === 'plan' ? 'bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
+                    class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
+                <span>📅</span> <span>Plan &amp; Calendrier</span>
+                <span x-show="(dailyPlan?.summary?.issues_count || 0) > 0"
+                      class="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500/25 text-rose-300 font-mono font-bold"
+                      x-text="dailyPlan?.summary?.issues_count"></span>
+            </button>
         </div>
 
-        <button type="button" @click="fetchDailyVolume(dailyDays); fetchIngestionDashboard(); fetchAoStatus()"
+        <button type="button" @click="fetchDailyVolume(dailyDays); fetchDailyPlan(); fetchIngestionDashboard(); fetchAoStatus()"
                 class="w-9 h-9 sm:w-auto sm:px-3 sm:py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 text-xs font-medium border border-slate-800 flex items-center justify-center gap-1.5 shrink-0 tap-scale"
                 title="Actualiser">
             <span>↻</span> <span class="hidden sm:inline">Actualiser</span>
@@ -742,6 +751,25 @@
     <!-- SHARED LOT HISTORY (Visible in BDC, AO, and Awards tabs)               -->
     <!-- ====================================================================== -->
     <div x-show="ingestionDomain === 'bdc' || ingestionDomain === 'ao' || ingestionDomain === 'awards'" x-cloak class="space-y-4 min-w-0">
+        <!-- Complementary Daily Auto-Plan Strip -->
+        <div x-show="dailyPlan" class="bg-slate-900 rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+             :class="(dailyPlan?.summary?.issues_count || 0) > 0 ? 'border-rose-500/35 bg-rose-950/15' : 'border-emerald-500/30 bg-emerald-950/10'">
+            <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <span class="font-bold text-white">📅 Plan Auto (<span x-text="dailyPlan?.selected_date || 'Aujourd’hui'"></span>) :</span>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono font-bold"
+                      x-text="'✓ ' + (dailyPlan?.summary?.completed_count || 0) + ' exécutés'"></span>
+                <span x-show="(dailyPlan?.summary?.issues_count || 0) > 0"
+                      class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 font-mono font-bold"
+                      x-text="'⚠ ' + (dailyPlan?.summary?.issues_count || 0) + ' incident(s) / manqué(s)'"></span>
+                <span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono"
+                      x-text="'⏳ ' + (dailyPlan?.summary?.upcoming_count || 0) + ' à venir'"></span>
+            </div>
+            <button type="button" @click="ingestionDomain = 'plan'; fetchDailyPlan()"
+                    class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-emerald-300 font-semibold shrink-0 tap-scale">
+                Voir calendrier heure/heure &rarr;
+            </button>
+        </div>
+
         <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
             <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
                 <h2 class="text-sm font-bold text-white">Historique des Lots (BDC &middot; AO &middot; Awards) (<span x-text="filteredBatches.length"></span>)</h2>
@@ -754,6 +782,7 @@
                     </div>
                     <div class="flex flex-wrap items-center gap-1">
                         <button type="button" @click="batchFilter = 'all'" :class="batchFilter === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Tous</button>
+                        <button type="button" @click="batchFilter = 'auto'" :class="batchFilter === 'auto' ? 'bg-emerald-500/20 text-emerald-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">🤖 Auto</button>
                         <button type="button" @click="batchFilter = 'completed'" :class="batchFilter === 'completed' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Terminés</button>
                         <button type="button" @click="batchFilter = 'historical'" :class="batchFilter === 'historical' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Historique</button>
                         <button type="button" @click="batchFilter = 'errors'" :class="batchFilter === 'errors' ? 'bg-rose-500/20 text-rose-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Incidents</button>
@@ -776,11 +805,15 @@
                                 <span class="font-mono font-bold text-slate-200 break-all leading-snug min-w-0" x-text="'#' + b.display_id + ' · ' + b.display_type"></span>
                             </div>
                             <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0"
-                                  :class="b.display_status === 'completed' ? 'bg-emerald-500/20 text-emerald-300' : (['failed', 'interrupted', 'aborted'].includes(b.display_status) ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300')"
+                                  :class="b.display_status === 'completed' || b.display_status === 'completed_with_retries' ? 'bg-emerald-500/20 text-emerald-300' : (b.display_status === 'paused' ? 'bg-amber-500/25 text-amber-200 border border-amber-500/40' : (['failed', 'interrupted', 'aborted', 'incomplete'].includes(b.display_status) ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300'))"
                                   x-text="b.display_status"></span>
                         </div>
                         <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono text-slate-400">
                             <span x-text="b.source_kind === 'ao' ? ((b.display_summary || ('+' + b.display_ingested + ' AO')) + ' · ' + b.display_errors + ' err.') : (b.source_kind === 'awards' ? ('+' + b.display_ingested + ' Awards · ' + b.display_fetched + 'p') : (b.display_fetched + ' trouvés / +' + b.display_ingested + ' nouveaux'))"></span>
+                            <button x-show="b.can_resume && b.display_id" type="button" @click="resumeBatch(b.display_id)"
+                                    class="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold">
+                                ▶ Continuer
+                            </button>
                             <span x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></span>
                         </div>
                         <div x-show="b.issue_summary"
@@ -797,14 +830,15 @@
                             <th class="py-3 px-4">Source / Lot ID</th>
                             <th class="py-3 px-4">Type</th>
                             <th class="py-3 px-4">Statut</th>
+                            <th class="py-3 px-4">Complétude</th>
                             <th class="py-3 px-4">Trouvés / Nouveaux</th>
                             <th class="py-3 px-4">Erreurs</th>
-                            <th class="py-3 px-4">Démarré</th>
+                            <th class="py-3 px-4">Démarré / Action</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-800/60">
                         <template x-if="filteredBatches.length === 0">
-                            <tr><td colspan="6" class="py-8 text-center text-slate-500">Aucun lot enregistré.</td></tr>
+                            <tr><td colspan="7" class="py-8 text-center text-slate-500">Aucun lot enregistré.</td></tr>
                         </template>
                         <template x-for="b in filteredBatches" :key="b.source_kind + '-' + b.display_id">
                             <tr class="group hover:bg-slate-800/40" :title="b.issue_summary || ''">
@@ -816,22 +850,165 @@
                                 </td>
                                 <td class="py-3 px-4 text-slate-300">
                                     <div x-text="b.display_type"></div>
+                                    <div x-show="b.crawl_stop_reason && b.crawl_stop_reason !== 'completed'" class="text-[10px] font-mono text-slate-500" x-text="stopReasonLabel(b.crawl_stop_reason)"></div>
                                 </td>
                                 <td class="py-3 px-4 relative">
                                     <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase inline-flex items-center gap-1"
-                                          :class="b.display_status === 'completed' ? 'bg-emerald-500/20 text-emerald-300' : (['failed', 'interrupted', 'aborted'].includes(b.display_status) ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300')"
+                                          :class="b.display_status === 'completed' || b.display_status === 'completed_with_retries' ? 'bg-emerald-500/20 text-emerald-300' : (b.display_status === 'paused' ? 'bg-amber-500/25 text-amber-200 border border-amber-500/40' : (['failed', 'interrupted', 'aborted', 'incomplete'].includes(b.display_status) ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300'))"
                                           x-text="b.display_status"></span>
                                     <div x-show="b.issue_summary"
                                          class="opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity duration-150 absolute left-4 top-full mt-1 z-30 w-72 max-w-xs bg-slate-950 border border-rose-500/40 text-rose-200 text-[11px] leading-snug rounded-xl px-3 py-2 shadow-2xl whitespace-normal break-words"
                                          x-text="b.issue_summary"></div>
                                 </td>
+                                <td class="py-3 px-4 font-mono tabular-nums text-[11px]">
+                                    <span x-show="b.completeness_ratio != null"
+                                          :class="Number(b.completeness_ratio) >= 0.98 ? 'text-emerald-400 font-bold' : 'text-amber-300 font-bold'"
+                                          x-text="(Number(b.completeness_ratio) * 100).toFixed(1) + '%'"></span>
+                                    <span x-show="b.completeness_ratio == null" class="text-slate-500">—</span>
+                                </td>
                                 <td class="py-3 px-4 font-mono tabular-nums text-slate-300" x-text="b.source_kind === 'ao' ? (b.display_summary || ('+' + b.display_ingested + ' AO')) : (b.source_kind === 'awards' ? ('+' + b.display_ingested + ' Awards (' + b.display_fetched + 'p)') : (b.display_fetched + ' / +' + b.display_ingested))"></td>
                                 <td class="py-3 px-4 font-mono tabular-nums" :class="b.display_errors > 0 ? 'text-rose-300 font-bold' : 'text-slate-500'" x-text="b.display_errors"></td>
-                                <td class="py-3 px-4 font-mono text-slate-400" x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></td>
+                                <td class="py-3 px-4 font-mono text-slate-400">
+                                    <div class="flex items-center gap-2">
+                                        <span x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></span>
+                                        <button x-show="b.can_resume && b.display_id" type="button" @click="resumeBatch(b.display_id)"
+                                                :disabled="resumingBatchId === b.display_id"
+                                                class="px-2 py-0.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold">
+                                            ▶ Continuer
+                                        </button>
+                                    </div>
+                                </td>
                             </tr>
                         </template>
                     </tbody>
                 </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- TAB 6: PLAN DU JOUR HEURE PAR HEURE & CALENDRIER AUTO                  -->
+    <!-- ====================================================================== -->
+    <div x-show="ingestionDomain === 'plan'" x-cloak class="space-y-4 min-w-0">
+        <!-- Header & Date Picker -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-base font-bold text-white">📅 Plan Quotidien Heure par Heure &amp; Suivi Automatique</h2>
+                    <p class="text-xs text-slate-400 mt-0.5">
+                        Mode : <span class="font-mono text-slate-200" x-text="dailyPlan?.scheduler_mode === 'arq' ? 'ARQ Unifié' : 'Daemon Interne'"></span>
+                        &middot; Fuseau : <span class="font-mono text-slate-300" x-text="dailyPlan?.timezone || 'Africa/Casablanca'"></span>
+                        &middot; Heure locale : <span class="font-mono text-emerald-300 font-bold" x-text="dailyPlan?.now_local || '—'"></span>
+                    </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <input type="date" x-model="planDate" @change="fetchDailyPlan(planDate)"
+                           class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-200 font-mono">
+                    <button type="button" @click="fetchDailyPlan(planDate)" :disabled="loadingDailyPlan"
+                            class="px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 tap-scale">
+                        <span x-text="loadingDailyPlan ? 'Chargement...' : '↻ Actualiser'"></span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 14-Day Interactive Calendar Strip -->
+            <div class="grid grid-cols-7 sm:grid-cols-14 gap-1.5">
+                <template x-for="d in (dailyPlan?.calendar_days || [])" :key="'cal-' + d.date">
+                    <button type="button" @click="planDate = d.date; fetchDailyPlan(d.date)"
+                            class="rounded-xl p-2 text-center border transition-all tap-scale flex flex-col items-center gap-0.5"
+                            :class="[
+                                d.is_selected ? 'ring-2 ring-emerald-400 border-emerald-400 bg-slate-800' : 'border-slate-800 bg-slate-950/80 hover:bg-slate-800/70',
+                                d.status === 'failed' ? 'border-rose-500/40' : (d.status === 'partial' ? 'border-amber-500/40' : (d.status === 'completed' ? 'border-emerald-500/35' : ''))
+                            ]">
+                        <span class="text-[9px] uppercase font-mono text-slate-400" x-text="d.weekday_short"></span>
+                        <span class="text-xs font-bold font-mono" :class="d.is_today ? 'text-emerald-300' : 'text-white'" x-text="d.day_num"></span>
+                        <span class="w-2 h-2 rounded-full"
+                              :class="d.status === 'completed' ? 'bg-emerald-400' : (d.status === 'partial' ? 'bg-amber-400' : (d.status === 'failed' ? 'bg-rose-400' : (d.status === 'running' ? 'bg-cyan-400 animate-pulse' : 'bg-slate-700')))"></span>
+                    </button>
+                </template>
+            </div>
+
+            <!-- Day Summary KPIs -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div class="bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-3">
+                    <div class="text-[10px] uppercase font-mono text-emerald-300">Terminés (OK)</div>
+                    <div class="text-xl font-black text-emerald-300 font-mono tabular-nums mt-0.5" x-text="(dailyPlan?.summary?.completed_count || 0) + ' / ' + (dailyPlan?.summary?.planned_total || 0)"></div>
+                </div>
+                <div class="rounded-xl p-3 border" :class="(dailyPlan?.summary?.issues_count || 0) > 0 ? 'bg-rose-950/25 border-rose-500/40' : 'bg-slate-950/60 border-slate-800'">
+                    <div class="text-[10px] uppercase font-mono" :class="(dailyPlan?.summary?.issues_count || 0) > 0 ? 'text-rose-300' : 'text-slate-400'">Incidents / Manqués</div>
+                    <div class="text-xl font-black font-mono tabular-nums mt-0.5" :class="(dailyPlan?.summary?.issues_count || 0) > 0 ? 'text-rose-300' : 'text-slate-300'" x-text="dailyPlan?.summary?.issues_count || 0"></div>
+                </div>
+                <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+                    <div class="text-[10px] uppercase font-mono text-slate-400">Exécutions Auto</div>
+                    <div class="text-xl font-black text-white font-mono tabular-nums mt-0.5" x-text="dailyPlan?.summary?.auto_runs_count || 0"></div>
+                </div>
+                <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+                    <div class="text-[10px] uppercase font-mono text-slate-400">À venir</div>
+                    <div class="text-xl font-black text-slate-300 font-mono tabular-nums mt-0.5" x-text="dailyPlan?.summary?.upcoming_count || 0"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Hour-by-Hour Timeline -->
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+            <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-sm font-bold text-white">⏱️ Programme Heure par Heure (<span x-text="filteredPlanSlots.length"></span> créneaux)</h3>
+                <div class="flex items-center gap-1 text-xs">
+                    <button type="button" @click="planFilter = 'all'" :class="planFilter === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Tous</button>
+                    <button type="button" @click="planFilter = 'completed'" :class="planFilter === 'completed' ? 'bg-emerald-500/20 text-emerald-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">✓ Vert (OK)</button>
+                    <button type="button" @click="planFilter = 'issues'" :class="planFilter === 'issues' ? 'bg-rose-500/20 text-rose-300 font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">⚠ Incidents</button>
+                </div>
+            </div>
+
+            <div class="divide-y divide-slate-800/70">
+                <template x-if="filteredPlanSlots.length === 0">
+                    <div class="py-8 text-center text-xs text-slate-500">Aucun créneau pour ce filtre.</div>
+                </template>
+                <template x-for="s in filteredPlanSlots" :key="s.slot_id">
+                    <div class="px-4 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                         :class="s.status === 'completed' ? 'bg-emerald-950/10' : (['failed', 'missed'].includes(s.status) ? 'bg-rose-950/15' : (s.status === 'partial' ? 'bg-amber-950/15' : ''))">
+                        <div class="flex items-start sm:items-center gap-3 min-w-0">
+                            <span class="font-mono font-black text-sm tabular-nums shrink-0 px-2 py-1 rounded-lg border"
+                                  :class="s.status === 'completed' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : (['failed', 'missed'].includes(s.status) ? 'bg-rose-500/15 border-rose-500/40 text-rose-300' : (s.status === 'partial' ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : (s.status === 'running' ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300' : 'bg-slate-950 border-slate-800 text-slate-400')))"
+                                  x-text="s.planned_time"></span>
+                            <div class="min-w-0 space-y-0.5">
+                                <div class="font-semibold text-white" x-text="s.title"></div>
+                                <div x-show="s.issue_summary" class="text-[11px] font-mono text-rose-300 break-words" x-text="'⚠ ' + s.issue_summary"></div>
+                                <div x-show="!s.issue_summary && s.actual_time" class="text-[11px] font-mono text-slate-400"
+                                     x-text="'Exécuté à ' + s.actual_time + (s.ingested > 0 ? (' · +' + s.ingested + ' ingéré(s)') : '')"></div>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                            <span x-show="s.ingested > 0" class="font-mono text-[11px] text-emerald-300 font-bold" x-text="'+' + s.ingested"></span>
+                            <span class="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase border"
+                                  :class="s.status === 'completed' ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : (s.status === 'partial' ? 'bg-amber-500/20 border-amber-500/40 text-amber-300' : (['failed', 'missed'].includes(s.status) ? 'bg-rose-500/20 border-rose-500/40 text-rose-300' : (s.status === 'running' ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300 animate-pulse' : 'bg-slate-800 border-slate-700 text-slate-400')))"
+                                  x-text="s.status === 'completed' ? '✓ Terminé' : (s.status === 'partial' ? '⚠ Partiel' : (s.status === 'failed' ? '✕ Échec' : (s.status === 'missed' ? '✕ Manqué' : (s.status === 'running' ? '⏳ En cours' : '○ Planifié'))))"></span>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+
+        <!-- Extra / Manual / Awards Runs on Selected Date -->
+        <div x-show="(dailyPlan?.extra_runs || []).length > 0" class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+            <h3 class="text-xs font-bold uppercase font-mono text-slate-400">Autres exécutions du jour (Manuelles / Awards / Spécifiques)</h3>
+            <div class="space-y-1.5">
+                <template x-for="r in (dailyPlan?.extra_runs || [])" :key="'extra-' + r.source_kind + '-' + r.batch_id">
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="text-slate-400" x-text="r.started_hhmm"></span>
+                            <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-slate-800 text-slate-300" x-text="r.source_kind"></span>
+                            <span class="text-slate-200 truncate" x-text="r.batch_id + (r.triggered_by ? ' · ' + r.triggered_by : '')"></span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-emerald-300" x-text="'+' + (r.ingested || 0)"></span>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
+                                  :class="r.status === 'completed' ? 'bg-emerald-500/20 text-emerald-300' : (['failed', 'interrupted', 'aborted'].includes(r.status) ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300')"
+                                  x-text="r.status"></span>
+                        </div>
+                    </div>
+                </template>
             </div>
         </div>
     </div>

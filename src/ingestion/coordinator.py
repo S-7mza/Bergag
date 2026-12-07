@@ -277,36 +277,229 @@ class IngestionCoordinator:
         }
 
     @staticmethod
-    async def recover_stale_batches(session: AsyncSession, stale_minutes: int = 30) -> Dict[str, int]:
-        """Auto-heals batches left stuck in `in_progress` after a worker crash or deploy."""
-        cutoff = datetime.now(timezone.utc) - timedelta(minutes=stale_minutes)
-        stale_res = await session.execute(
-            update(IngestionBatch)
-            .where(
-                IngestionBatch.status == "in_progress",
-                IngestionBatch.started_at < cutoff,
+    async def recover_stale_batches(session: AsyncSession, stale_minutes: int = 30) -> Dict[str, Any]:
+        """
+        Auto-heals batches left stuck in `in_progress` after a worker crash, SIGTERM, or deploy.
+        If checkpoint_data exists, transitions cleanly to `paused` with `resume_eligible=True`
+        so the batch can continue without restarting from scratch.
+        """
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(minutes=stale_minutes)
+        heartbeat_col = func.coalesce(IngestionBatch.checkpoint_updated_at, IngestionBatch.started_at)
+
+        stale_rows = list(
+            (
+                await session.execute(
+                    select(IngestionBatch).where(
+                        IngestionBatch.status == "in_progress",
+                        heartbeat_col < cutoff,
+                    )
+                )
             )
-            .values(
-                status="interrupted",
-                completed_at=datetime.now(timezone.utc),
-                current_phase="interrupted",
-                current_step="Récupéré automatiquement par Watchdog (>30m sans heartbeat)",
-            )
+            .scalars()
+            .all()
         )
+
+        auto_resume_ids: List[str] = []
+        batches_recovered = 0
+        for b in stale_rows:
+            has_cp = bool(getattr(b, "checkpoint_data", None))
+            b.status = "paused" if has_cp else "interrupted"
+            b.completed_at = now
+            b.crawl_stop_reason = "server_restart"
+            b.resume_eligible = bool(has_cp)
+            b.current_phase = b.status
+            b.current_step = (
+                f"Mis en pause automatique (redémarrage serveur) — Checkpoint sauvegardé, prêt à continuer"
+                if has_cp
+                else f"Interrompu automatiquement par Watchdog (>{stale_minutes}m sans heartbeat)"
+            )
+            ev_log = list(getattr(b, "events_log", None) or [])
+            ev_log.insert(
+                0,
+                {
+                    "ts": now.isoformat(),
+                    "level": "warning",
+                    "stage": "watchdog",
+                    "message": b.current_step,
+                },
+            )
+            b.events_log = ev_log[:30]
+            if has_cp and getattr(b, "auto_resume", False):
+                auto_resume_ids.append(str(b.batch_id))
+            batches_recovered += 1
+
         retry_res = await session.execute(
             update(IngestionRetryItem)
             .where(
                 IngestionRetryItem.status == "in_progress",
                 IngestionRetryItem.updated_at < cutoff,
             )
-            .values(status="pending", next_retry_at=datetime.now(timezone.utc))
+            .values(status="pending", next_retry_at=now)
         )
-        batches_recovered = int(stale_res.rowcount or 0)
         retries_reset = int(retry_res.rowcount or 0)
         if batches_recovered > 0:
             for dom in ("bdc", "bdc:active", "ao", "ao:active", "awards", "awards:bdc", "awards:ao", "dce:playwright"):
                 await release_ingestion_lock(dom)
-        return {"batches_recovered": batches_recovered, "retries_reset": retries_reset}
+        return {
+            "batches_recovered": batches_recovered,
+            "retries_reset": retries_reset,
+            "auto_resume_batch_ids": auto_resume_ids,
+        }
+
+    @staticmethod
+    async def save_batch_checkpoint(
+        session: AsyncSession,
+        batch_id: str,
+        checkpoint_data: Dict[str, Any],
+        *,
+        status: Optional[str] = None,
+        progress_pct: Optional[int] = None,
+        current_phase: Optional[str] = None,
+        current_step: Optional[str] = None,
+        tenders_ingested: Optional[int] = None,
+        pages_completed: Optional[int] = None,
+        cards_scraped: Optional[int] = None,
+        errors_count: Optional[int] = None,
+        resume_eligible: Optional[bool] = None,
+        auto_resume: Optional[bool] = None,
+        crawl_stop_reason: Optional[str] = None,
+        event_message: Optional[str] = None,
+        event_level: str = "info",
+    ) -> None:
+        now = datetime.now(timezone.utc)
+        row = (
+            await session.execute(select(IngestionBatch).where(IngestionBatch.batch_id == batch_id))
+        ).scalar_one_or_none()
+        if row is None:
+            return
+        cp_copy = dict(checkpoint_data or {})
+        cp_copy["last_saved_at"] = now.isoformat()
+        row.checkpoint_data = cp_copy
+        row.checkpoint_updated_at = now
+        if status is not None:
+            row.status = status
+        if progress_pct is not None:
+            row.progress_pct = int(max(0, min(100, progress_pct)))
+        if current_phase is not None:
+            row.current_phase = str(current_phase)[:32]
+        if current_step is not None:
+            row.current_step = current_step
+        if tenders_ingested is not None:
+            row.tenders_ingested = int(tenders_ingested)
+        if pages_completed is not None:
+            row.pages_completed = int(pages_completed)
+        if cards_scraped is not None:
+            row.cards_scraped = int(cards_scraped)
+        if errors_count is not None:
+            row.errors_count = int(errors_count)
+        if resume_eligible is not None:
+            row.resume_eligible = bool(resume_eligible)
+        if auto_resume is not None:
+            row.auto_resume = bool(auto_resume)
+        if crawl_stop_reason is not None:
+            row.crawl_stop_reason = str(crawl_stop_reason)[:64]
+        if event_message:
+            ev_log = list(getattr(row, "events_log", None) or [])
+            ev_log.insert(
+                0,
+                {
+                    "ts": now.isoformat(),
+                    "level": event_level,
+                    "stage": current_phase or row.current_phase,
+                    "message": event_message[:280],
+                },
+            )
+            row.events_log = ev_log[:30]
+        await session.flush()
+
+    @staticmethod
+    async def mark_batch_paused(
+        session: AsyncSession,
+        batch_id: str,
+        *,
+        checkpoint_data: Optional[Dict[str, Any]] = None,
+        reason: str = "paused_by_user",
+        step_message: Optional[str] = None,
+        auto_resume: Optional[bool] = None,
+    ) -> None:
+        now = datetime.now(timezone.utc)
+        row = (
+            await session.execute(select(IngestionBatch).where(IngestionBatch.batch_id == batch_id))
+        ).scalar_one_or_none()
+        if row is None:
+            return
+        if checkpoint_data is not None:
+            cp_copy = dict(checkpoint_data)
+            cp_copy["last_saved_at"] = now.isoformat()
+            row.checkpoint_data = cp_copy
+        row.checkpoint_updated_at = now
+        row.status = "paused"
+        row.completed_at = now
+        row.pause_requested = False
+        row.resume_eligible = True
+        if auto_resume is not None:
+            row.auto_resume = bool(auto_resume)
+        row.crawl_stop_reason = reason[:64]
+        row.current_phase = "paused"
+        row.current_step = step_message or f"Lot mis en pause ({reason}) — prêt à continuer depuis le checkpoint."
+        ev_log = list(getattr(row, "events_log", None) or [])
+        ev_log.insert(
+            0,
+            {
+                "ts": now.isoformat(),
+                "level": "warning",
+                "stage": "paused",
+                "message": row.current_step[:280],
+            },
+        )
+        row.events_log = ev_log[:30]
+        await session.flush()
+
+    @staticmethod
+    async def list_resumable_batches(session: AsyncSession, limit: int = 10) -> List[Dict[str, Any]]:
+        rows = list(
+            (
+                await session.execute(
+                    select(IngestionBatch)
+                    .where(
+                        IngestionBatch.status.in_(["paused", "interrupted", "incomplete"]),
+                        IngestionBatch.resume_eligible.is_(True),
+                    )
+                    .order_by(desc(func.coalesce(IngestionBatch.checkpoint_updated_at, IngestionBatch.started_at)))
+                    .limit(limit)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        out: List[Dict[str, Any]] = []
+        for b in rows:
+            cp = dict(getattr(b, "checkpoint_data", None) or {})
+            discovered = cp.get("discovered_ids") or []
+            processed = cp.get("processed_ids") or []
+            total_items = int(cp.get("total_items") or len(discovered) or b.cards_scraped or 0)
+            done_items = int(len(processed) if processed else b.tenders_ingested or 0)
+            remaining = max(0, total_items - done_items) if total_items > 0 else 0
+            out.append({
+                "batch_id": b.batch_id,
+                "domain": getattr(b, "domain", "bdc") or "bdc",
+                "trigger_type": b.trigger_type,
+                "status": b.status,
+                "crawl_stop_reason": b.crawl_stop_reason,
+                "phase": cp.get("phase") or b.current_phase,
+                "progress_pct": int(b.progress_pct or 0),
+                "processed_count": done_items,
+                "total_count": total_items,
+                "remaining_count": remaining,
+                "pages_completed": int(b.pages_completed or 0),
+                "pages_requested": int(b.pages_requested or 0),
+                "checkpoint_updated_at": b.checkpoint_updated_at.isoformat() if b.checkpoint_updated_at else (b.started_at.isoformat() if b.started_at else None),
+                "created_by": b.created_by,
+                "auto_resume": bool(getattr(b, "auto_resume", False)),
+                "current_step": b.current_step,
+            })
+        return out
 
     @staticmethod
     def evaluate_completeness_gate(

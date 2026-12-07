@@ -1,5 +1,7 @@
+import asyncio
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -14,6 +16,42 @@ logger = logging.getLogger(__name__)
 AO_LEDGER_PATH = Path("data/ao_ingestion_ledger.json")
 
 
+def _serialize_ao_card(card: Dict[str, Any]) -> Dict[str, Any]:
+    dl = card.get("deadline_at")
+    pub = card.get("published_at")
+    return {
+        "portal_id": int(card.get("portal_id") or 0),
+        "ref_consultation": card.get("ref_consultation"),
+        "org_acronyme": card.get("org_acronyme", ""),
+        "source_type": "ao",
+        "reference": str(card.get("reference") or "")[:64],
+        "title": str(card.get("title") or "")[:300],
+        "buyer_name": str(card.get("buyer_name") or "")[:200],
+        "main_category": card.get("main_category"),
+        "procedure_type": card.get("procedure_type"),
+        "deadline_at": dl.isoformat() if isinstance(dl, datetime) else (str(dl) if dl else None),
+        "published_at": pub.isoformat() if isinstance(pub, datetime) else (str(pub) if pub else None),
+        "published_at_verified": bool(card.get("published_at_verified", False)),
+        "portal_detail_url": card.get("portal_detail_url"),
+        "status": card.get("status", "active"),
+    }
+
+
+def _deserialize_ao_card(raw: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(raw)
+    for k in ("deadline_at", "published_at"):
+        val = out.get(k)
+        if isinstance(val, str) and val:
+            try:
+                dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                out[k] = dt
+            except Exception:
+                out[k] = None
+    return out
+
+
 class AoIngestionPipeline:
     """End-to-end Appels d'Offres (AO) ingestion & post-ingestion AI scoring, isolated from BDC BatchManager."""
 
@@ -21,12 +59,16 @@ class AoIngestionPipeline:
         self.ledger_path = ledger_path or AO_LEDGER_PATH
         self.is_running: bool = False
         self.abort_requested: bool = False
+        self.pause_requested: bool = False
         self.current_run: Optional[Dict[str, Any]] = None
         self._ledger_mtime: float = 0.0
         self.history: List[Dict[str, Any]] = self._load_history()
 
     def request_abort(self) -> None:
         self.abort_requested = True
+
+    def request_pause(self) -> None:
+        self.pause_requested = True
 
     def _load_history(self) -> List[Dict[str, Any]]:
         if not self.ledger_path.exists():
@@ -88,45 +130,97 @@ class AoIngestionPipeline:
 
     async def _save_ao_batch_to_db(self, summary: Dict[str, Any]) -> None:
         try:
+            from sqlalchemy import select as sql_select
             from src.models.batch import IngestionBatch
+
             bid = str(summary.get("batch_id") or "")
             if not bid:
                 return
             st_at = datetime.fromisoformat(str(summary["started_at"]).replace("Z", "+00:00"))
-            fn_at = datetime.fromisoformat(str(summary["finished_at"]).replace("Z", "+00:00")) if summary.get("finished_at") else None
-            dur = (fn_at - st_at).total_seconds() if (st_at and fn_at) else 0.0
+            fn_at = (
+                datetime.fromisoformat(str(summary["finished_at"]).replace("Z", "+00:00"))
+                if summary.get("finished_at")
+                else None
+            )
+            dur = (fn_at - st_at).total_seconds() if (st_at and fn_at) else float(summary.get("duration_seconds") or 0.0)
+            b_status = str(summary.get("status") or "completed")[:32]
             async with async_session_factory() as sess:
-                from sqlalchemy import select as sql_select
                 existing = (
                     await sess.execute(sql_select(IngestionBatch).where(IngestionBatch.batch_id == bid))
                 ).scalar_one_or_none()
                 if existing is None:
-                    sess.add(
-                        IngestionBatch(
-                            batch_id=bid,
-                            domain="ao",
-                            trigger_type="ao",
-                            status=str(summary.get("status") or "completed")[:32],
-                            started_at=st_at,
-                            completed_at=fn_at,
-                            duration_seconds=max(0.0, float(dur)),
-                            pages_requested=int(summary.get("max_pages") or 0),
-                            pages_completed=int(summary.get("pages_fetched") or 0),
-                            cards_scraped=int(summary.get("cards_discovered") or 0),
-                            tenders_ingested=int(summary.get("ingested") or 0) + int(summary.get("awards_ingested") or 0),
-                            errors_count=int(summary.get("errors") or 0),
-                            error_details=summary.get("error_message"),
-                            created_by=str(summary.get("triggered_by") or "Système")[:128],
-                            current_phase=str(summary.get("status") or "completed")[:32],
-                            progress_pct=100,
-                            crawl_stop_reason=summary.get("crawl_stop_reason"),
-                            completeness_ratio=summary.get("completeness_ratio"),
-                            reconciliation_summary=summary.get("reconciliation_summary"),
-                        )
+                    existing = IngestionBatch(
+                        batch_id=bid,
+                        domain="ao",
+                        trigger_type="ao",
+                        status=b_status,
+                        started_at=st_at,
+                        created_by=str(summary.get("triggered_by") or "Système")[:128],
                     )
-                    await sess.commit()
+                    sess.add(existing)
+                existing.status = b_status
+                existing.completed_at = fn_at
+                existing.duration_seconds = max(0.0, float(dur))
+                existing.pages_requested = int(summary.get("max_pages") or 0)
+                existing.pages_completed = int(summary.get("pages_fetched") or 0)
+                existing.cards_scraped = int(summary.get("cards_discovered") or 0)
+                existing.tenders_ingested = int(summary.get("ingested") or 0) + int(summary.get("awards_ingested") or 0)
+                existing.errors_count = int(summary.get("errors") or 0)
+                existing.error_details = summary.get("error_message")
+                existing.current_phase = str(summary.get("phase") or b_status)[:32]
+                existing.current_step = summary.get("phase_label") or existing.current_step
+                existing.progress_pct = int(summary.get("progress_pct") or (100 if fn_at and b_status != "paused" else 5))
+                if "crawl_stop_reason" in summary:
+                    existing.crawl_stop_reason = summary.get("crawl_stop_reason")
+                if "completeness_ratio" in summary:
+                    existing.completeness_ratio = summary.get("completeness_ratio")
+                if "reconciliation_summary" in summary:
+                    existing.reconciliation_summary = summary.get("reconciliation_summary")
+                if "resume_eligible" in summary:
+                    existing.resume_eligible = bool(summary["resume_eligible"])
+                if "auto_resume" in summary:
+                    existing.auto_resume = bool(summary["auto_resume"])
+                if b_status in ("completed", "completed_with_retries"):
+                    existing.resume_eligible = False
+                    existing.pause_requested = False
+                await sess.commit()
         except Exception as e_db:
             logger.debug(f"[AoIngestionPipeline] DB batch persist skipped: {e_db}")
+
+    async def _check_control(self, batch_id: str) -> Optional[str]:
+        """Returns 'abort', 'pause', or None by checking local flags, Redis control, and DB pause_requested."""
+        if self.abort_requested:
+            return "abort"
+        if self.pause_requested:
+            return "pause"
+        try:
+            from src.core.redis_bus import get_batch_control
+            ctrl = await get_batch_control("ao")
+            if isinstance(ctrl, dict) and (not ctrl.get("batch_id") or ctrl.get("batch_id") == batch_id):
+                mode = str(ctrl.get("mode") or "")
+                if mode == "abort":
+                    self.abort_requested = True
+                    return "abort"
+                if mode == "pause":
+                    self.pause_requested = True
+                    return "pause"
+        except Exception:
+            pass
+        try:
+            from sqlalchemy import select as sql_select
+            from src.models.batch import IngestionBatch
+            async with async_session_factory() as s_chk:
+                paused = (
+                    await s_chk.execute(
+                        sql_select(IngestionBatch.pause_requested).where(IngestionBatch.batch_id == batch_id)
+                    )
+                ).scalar_one_or_none()
+                if paused:
+                    self.pause_requested = True
+                    return "pause"
+        except Exception:
+            pass
+        return None
 
     async def run(
         self,
@@ -137,41 +231,112 @@ class AoIngestionPipeline:
         include_active: bool = True,
         full_backfill: bool = False,
         pub_window_days: Optional[int] = None,
+        resume_batch_id: Optional[str] = None,
+        auto_resume: Optional[bool] = None,
     ) -> Dict[str, Any]:
         if self.is_running:
             return {"status": "already_running", "ingested": 0, "awards_ingested": 0, "errors": 0}
 
+        from src.core.redis_bus import clear_batch_control
+        from src.ingestion.coordinator import IngestionCoordinator
+
         self.is_running = True
         self.abort_requested = False
+        self.pause_requested = False
+        await clear_batch_control("ao")
+
+        cp_loaded: Dict[str, Any] = {}
+        processed_ids_set: set[int] = set()
+        batch_id = resume_batch_id or f"BATCH-AO-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
         started_at = datetime.now(timezone.utc).isoformat()
-        batch_id = f"BATCH-AO-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
+        ingested = 0
+        awards_ingested = 0
+        errors = 0
+        effective_auto_resume = bool(auto_resume if auto_resume is not None else (full_backfill and include_active))
+
+        if resume_batch_id:
+            try:
+                from sqlalchemy import select as sql_select
+                from src.models.batch import IngestionBatch
+                async with async_session_factory() as rs:
+                    b_row = (
+                        await rs.execute(sql_select(IngestionBatch).where(IngestionBatch.batch_id == resume_batch_id))
+                    ).scalar_one_or_none()
+                    if b_row is not None:
+                        started_at = b_row.started_at.isoformat() if b_row.started_at else started_at
+                        cp_loaded = dict(getattr(b_row, "checkpoint_data", None) or {})
+                        params = dict(cp_loaded.get("params") or {})
+                        if "max_pages" in params:
+                            max_pages = int(params["max_pages"])
+                        if "include_awards" in params:
+                            include_awards = bool(params["include_awards"])
+                        if "year" in params:
+                            year = int(params["year"])
+                        if "include_active" in params:
+                            include_active = bool(params["include_active"])
+                        if "full_backfill" in params:
+                            full_backfill = bool(params["full_backfill"])
+                        if "pub_window_days" in params:
+                            pub_window_days = params["pub_window_days"]
+                        processed_ids_set = {int(pid) for pid in (cp_loaded.get("processed_ids") or [])}
+                        ingested = int(cp_loaded.get("ingested") or b_row.tenders_ingested or 0)
+                        errors = int(cp_loaded.get("errors") or b_row.errors_count or 0)
+                        effective_auto_resume = bool(getattr(b_row, "auto_resume", effective_auto_resume))
+            except Exception as e_res:
+                logger.warning(f"[AoIngestionPipeline] Could not load resume checkpoint {resume_batch_id}: {e_res}")
+
+        run_mono_start = time.monotonic()
         self.current_run = {
             "batch_id": batch_id,
+            "domain": "ao",
             "started_at": started_at,
             "max_pages": max_pages,
             "include_awards": include_awards,
             "include_active": include_active,
             "triggered_by": triggered_by,
             "status": "in_progress",
+            "stage_step": 1,
             "phase": "listing_ao" if include_active else "listing_awards",
             "phase_label": (
-                "Phase 1 : Scan des pages AO ouvertes (Atexo)"
-                if include_active
-                else f"Collecte Awards AO {year} ({max_pages}p)..."
+                f"Reprise depuis checkpoint ({len(processed_ids_set)} déjà traités)..."
+                if resume_batch_id
+                else (
+                    "Phase 1 : Scan des pages AO ouvertes (Atexo)"
+                    if include_active
+                    else f"Collecte Awards AO {year} ({max_pages}p)..."
+                )
             ),
-            "progress_pct": 1.0,
+            "progress_pct": 5.0 if resume_batch_id else 1.0,
             "current_page": 0,
             "total_pages": max_pages,
-            "processed": 0,
-            "total": 0,
+            "processed": len(processed_ids_set),
+            "total": int(cp_loaded.get("total_items") or 0),
             "remaining_count": 0,
+            "throughput_per_min": 0.0,
+            "eta_seconds": None,
+            "last_checkpoint_at": None,
             "current_item": "Connexion au portail Atexo PRADO...",
             "last_loaded_summary": "En attente 1er AO...",
             "next_waiting_summary": "Découverte des pages en cours...",
-            "ingested": 0,
-            "awards_ingested": 0,
-            "errors": 0,
+            "ingested": ingested,
+            "awards_ingested": awards_ingested,
+            "errors": errors,
         }
+        await self._save_ao_batch_to_db({
+            "batch_id": batch_id,
+            "started_at": started_at,
+            "max_pages": max_pages,
+            "include_awards": include_awards,
+            "triggered_by": triggered_by,
+            "status": "in_progress",
+            "phase": self.current_run["phase"],
+            "phase_label": self.current_run["phase_label"],
+            "progress_pct": int(self.current_run["progress_pct"]),
+            "ingested": ingested,
+            "errors": errors,
+            "auto_resume": effective_auto_resume,
+            "resume_eligible": True,
+        })
 
         def _on_spider_progress(info: Dict[str, Any]) -> None:
             if not self.current_run:
@@ -181,8 +346,9 @@ class AoIngestionPipeline:
                 pg = max(1, int(info.get("page") or 1))
                 tot_pg = max(1, int(info.get("total_pages") or max_pages))
                 self.current_run.update({
+                    "stage_step": 1,
                     "phase": "listing_ao",
-                    "phase_label": f"Collecte pages AO ({pg}/{tot_pg})",
+                    "phase_label": f"Phase 1 : Découverte pages AO ({pg}/{tot_pg})",
                     "current_page": pg,
                     "total_pages": tot_pg,
                     "processed": int(info.get("cards_found") or 0),
@@ -190,23 +356,13 @@ class AoIngestionPipeline:
                     "current_item": info.get("current_item") or "",
                     "progress_pct": round(min(25.0, (pg / tot_pg) * 25.0), 1),
                 })
-            elif stage == "enrich_details":
-                proc = int(info.get("processed") or 0)
-                tot = max(1, int(info.get("total") or 1))
-                self.current_run.update({
-                    "phase": "enrich_details",
-                    "phase_label": f"Extraction détails & lots ({proc}/{tot})",
-                    "processed": proc,
-                    "total": tot,
-                    "current_item": info.get("current_item") or "",
-                    "progress_pct": round(25.0 + (proc / tot) * 35.0, 1),
-                })
             elif stage == "listing_awards":
                 pg = max(1, int(info.get("page") or 1))
                 tot_pg = max(1, int(info.get("total_pages") or max_pages))
                 pct_base = 80.0 if include_active else 2.0
                 pct_span = 10.0 if include_active else 55.0
                 self.current_run.update({
+                    "stage_step": 3 if include_active else 1,
                     "phase": "listing_awards",
                     "phase_label": f"Collecte Awards {year} ({pg}/{tot_pg})",
                     "current_page": pg,
@@ -222,6 +378,7 @@ class AoIngestionPipeline:
                 pct_base = 85.0 if include_active else 58.0
                 pct_span = 5.0 if include_active else 27.0
                 self.current_run.update({
+                    "stage_step": 3 if include_active else 2,
                     "phase": "enrich_ao_awards",
                     "phase_label": f"OCR JAL & Détails Awards ({proc}/{tot})",
                     "processed": proc,
@@ -231,12 +388,31 @@ class AoIngestionPipeline:
                 })
 
         client = PortalHttpClient()
-        ingested = 0
-        awards_ingested = 0
-        errors = 0
         err_msg = None
         was_cancelled = False
+        was_paused = False
+        pause_reason = "paused_by_user"
         error_samples: List[str] = []
+        checkpoint_state: Dict[str, Any] = dict(cp_loaded)
+        checkpoint_state.setdefault(
+            "params",
+            {
+                "max_pages": max_pages,
+                "include_awards": include_awards,
+                "year": year,
+                "include_active": include_active,
+                "full_backfill": full_backfill,
+                "pub_window_days": pub_window_days,
+            },
+        )
+        active_crawl_stats: Dict[str, Any] = dict(cp_loaded.get("active_crawl_stats") or {})
+        awards_crawl_stats: Dict[str, Any] = {}
+        ao_cards: List[Dict[str, Any]] = []
+        total_aw_cards = 0
+        failed_ao_pids: List[int] = list(cp_loaded.get("failed_ids") or [])
+        qa_null_dl = 0
+        qa_null_buyer = 0
+
         try:
             from sqlalchemy import select
             from src.models.tender import AoDetail, Award, Tender
@@ -268,31 +444,56 @@ class AoIngestionPipeline:
 
             early_stop_pages = 0 if (full_backfill or pub_window_days is not None) else 2
             spider = AoIngestionSpider(client)
-            active_crawl_stats: Dict[str, Any] = {}
-            awards_crawl_stats: Dict[str, Any] = {}
-            ao_cards: List[Dict[str, Any]] = []
-            total_aw_cards = 0
-            failed_ao_pids: List[int] = []
-            qa_null_dl = 0
-            qa_null_buyer = 0
+
             if include_active:
-                if pub_window_days is not None:
-                    ao_cards = await spider.fetch_ao_by_pub_window(
-                        days_back=pub_window_days,
-                        max_pages=max_pages,
-                        progress_cb=_on_spider_progress,
-                        skip_detail_ids=existing_ids,
-                        abort_check=lambda: self.abort_requested,
+                # Phase 1: Discovery (skip if resuming with saved discovered_cards)
+                saved_cards_raw = cp_loaded.get("discovered_cards")
+                if resume_batch_id and isinstance(saved_cards_raw, list) and len(saved_cards_raw) > 0:
+                    ao_cards = [_deserialize_ao_card(c) for c in saved_cards_raw]
+                    logger.info(
+                        f"[AoIngestionPipeline] Resumed {batch_id}: skipped discovery, loaded "
+                        f"{len(ao_cards)} discovered AO cards ({len(processed_ids_set)} already processed)."
                     )
                 else:
-                    ao_cards = await spider.fetch_active_ao(
+                    ao_cards = await spider.discover_active_ao_cards(
                         max_pages=max_pages,
                         progress_cb=_on_spider_progress,
-                        skip_detail_ids=existing_ids,
-                        abort_check=lambda: self.abort_requested,
+                        known_ids=existing_ids,
+                        abort_check=lambda: self.abort_requested or self.pause_requested,
                         early_stop_pages=early_stop_pages,
+                        pub_window_days=pub_window_days,
                     )
-                active_crawl_stats = dict(getattr(spider, "last_active_stats", None) or {})
+                    active_crawl_stats = dict(getattr(spider, "last_active_stats", None) or {})
+                    # Strip heavy raw HTML logs before JSONB checkpoint serialization
+                    stats_compact = {k: v for k, v in active_crawl_stats.items() if k != "raw_logs"}
+                    checkpoint_state.update({
+                        "phase": "enrich_details",
+                        "active_crawl_stats": stats_compact,
+                        "discovered_cards": [_serialize_ao_card(c) for c in ao_cards],
+                        "discovered_ids": [int(c["portal_id"]) for c in ao_cards if c.get("portal_id")],
+                        "processed_ids": sorted(processed_ids_set),
+                        "failed_ids": failed_ao_pids,
+                        "total_items": len(ao_cards),
+                        "ingested": ingested,
+                        "errors": errors,
+                    })
+                    try:
+                        async with async_session_factory() as cp_sess:
+                            await IngestionCoordinator.save_batch_checkpoint(
+                                cp_sess,
+                                batch_id,
+                                checkpoint_state,
+                                progress_pct=25,
+                                current_phase="enrich_details",
+                                current_step=f"Phase 1 terminée : {len(ao_cards)} AO découverts",
+                                pages_completed=int(stats_compact.get("pages_fetched") or 0),
+                                cards_scraped=len(ao_cards),
+                                event_message=f"Découverte terminée : {len(ao_cards)} AO recensés ({stats_compact.get('pages_fetched', 0)} pages)",
+                            )
+                            await cp_sess.commit()
+                    except Exception as e_cp:
+                        logger.debug(f"[AoIngestionPipeline] Post-discovery checkpoint skipped: {e_cp}")
+
                 if active_crawl_stats.get("stop_reason") in ("initial_get_failed", "initial_post_failed", "postback_failed", "duplicate_page"):
                     errors += 1
                     pf = active_crawl_stats.get("pages_fetched", 0)
@@ -301,7 +502,6 @@ class AoIngestionPipeline:
                     if len(error_samples) < 3:
                         error_samples.append(f"Pagination AO arrêtée p.{pf}/{max_pages} ({reason}: {detail})"[:140])
                     try:
-                        from src.ingestion.coordinator import IngestionCoordinator
                         async with async_session_factory() as rq_sess:
                             await IngestionCoordinator.enqueue_retry_unit(
                                 rq_sess,
@@ -345,6 +545,8 @@ class AoIngestionPipeline:
 
                 def _needs_ao_upsert(card: Dict[str, Any]) -> bool:
                     pid = int(card.get("portal_id", 0))
+                    if pid in processed_ids_set:
+                        return False
                     if pid not in existing_ids:
                         return True
                     old_dl = existing_deadlines.get(pid)
@@ -353,29 +555,55 @@ class AoIngestionPipeline:
                         return True
                     return False
 
-                new_ao_cards = [c for c in ao_cards if _needs_ao_upsert(c)]
-                skipped_existing = len(ao_cards) - len(new_ao_cards)
+                pending_cards = [c for c in ao_cards if _needs_ao_upsert(c)]
+                skipped_existing = len(ao_cards) - len(pending_cards)
                 if skipped_existing > 0:
                     logger.info(
-                        f"[AoIngestionPipeline] Fast-skipped {skipped_existing} existing AO(s); "
-                        f"upserting {len(new_ao_cards)} new AO(s)."
+                        f"[AoIngestionPipeline] Skipped {skipped_existing} existing/checkpointed AO(s); "
+                        f"enriching & upserting {len(pending_cards)} AO(s) in committed chunks."
                     )
-                total_ao_cards = len(new_ao_cards)
+
+                total_pending = len(pending_cards)
                 upsert_end_pct = 80.0 if include_awards else 95.0
-                if new_ao_cards:
+                chunk_size = 10
+                sem_detail = asyncio.Semaphore(2)
+                chunk_start_mono = time.monotonic()
+                session_done = 0
+
+                for offset in range(0, total_pending, chunk_size):
+                    ctrl = await self._check_control(batch_id)
+                    if ctrl == "abort":
+                        break
+                    if ctrl == "pause":
+                        was_paused = True
+                        pause_reason = "paused_by_user"
+                        break
+
+                    chunk = pending_cards[offset : offset + chunk_size]
+
+                    async def _fetch_one(c: Dict[str, Any]) -> Dict[str, Any]:
+                        async with sem_detail:
+                            return await spider.fetch_ao_card_detail(c)
+
+                    enriched_chunk = list(await asyncio.gather(*[_fetch_one(c) for c in chunk]))
+
                     async with async_session_factory() as session:
                         svc = AoIngestionService(session)
-                        for idx, card in enumerate(new_ao_cards, start=1):
-                            if self.abort_requested:
-                                break
-                            next_card = new_ao_cards[idx] if idx < total_ao_cards else None
+                        for idx_in_chunk, card in enumerate(enriched_chunk):
+                            global_idx = offset + idx_in_chunk + 1
+                            next_card = (
+                                pending_cards[offset + idx_in_chunk + 1]
+                                if (offset + idx_in_chunk + 1) < total_pending
+                                else None
+                            )
                             if self.current_run:
+                                self.current_run["stage_step"] = 2
                                 self.current_run["current_item"] = f"#{card.get('portal_id')} • {str(card.get('title', ''))[:70]}"
-                                self.current_run["remaining_count"] = max(0, total_ao_cards - idx)
+                                self.current_run["remaining_count"] = max(0, total_pending - global_idx)
                                 self.current_run["next_waiting_summary"] = (
                                     f"#{next_card.get('portal_id')} (Prochain) • {next_card.get('buyer_name', '')}"
                                     if next_card
-                                    else (f"Collecte Awards {year}..." if include_awards else "Finalisation...")
+                                    else (f"Collecte Awards {year}..." if include_awards else "Réconciliation & Scoring...")
                                 )
                             try:
                                 if not card.get("deadline_at"):
@@ -385,6 +613,9 @@ class AoIngestionPipeline:
                                 await svc.upsert_ao(card, batch_id=batch_id)
                                 await session.commit()
                                 ingested += 1
+                                pid_ok = int(card.get("portal_id") or 0)
+                                if pid_ok:
+                                    processed_ids_set.add(pid_ok)
                                 if self.current_run:
                                     lots_n = len(card.get("lots") or []) or 1
                                     self.current_run["last_loaded_summary"] = (
@@ -394,31 +625,70 @@ class AoIngestionPipeline:
                                 await session.rollback()
                                 errors += 1
                                 pid_fail = int(card.get("portal_id") or 0)
-                                if pid_fail:
+                                if pid_fail and pid_fail not in failed_ao_pids:
                                     failed_ao_pids.append(pid_fail)
                                 if len(error_samples) < 3:
                                     error_samples.append(f"AO #{card.get('portal_id')}: {str(e)[:120]}")
                                 logger.warning(f"AO upsert failed for #{card.get('portal_id')}: {e}")
+
+                            session_done += 1
+                            elapsed_min = max(0.05, (time.monotonic() - chunk_start_mono) / 60.0)
+                            rate_per_min = round(session_done / elapsed_min, 1)
+                            rem_items = max(0, total_pending - global_idx)
+                            eta_sec = int((rem_items / rate_per_min) * 60) if rate_per_min > 0 and rem_items > 0 else 0
+                            pct_now = round(25.0 + (global_idx / max(1, total_pending)) * (upsert_end_pct - 25.0), 1)
                             if self.current_run:
                                 self.current_run.update({
+                                    "stage_step": 2,
                                     "phase": "upsert_ao",
-                                    "phase_label": f"Phase 3 : Enregistrement AO {idx}/{max(1, total_ao_cards)} ({skipped_existing} ignorés)",
-                                    "processed": idx,
-                                    "total": total_ao_cards,
+                                    "phase_label": f"Phase 2 : Détails & Enregistrement AO {global_idx}/{max(1, total_pending)} ({skipped_existing} déjà OK)",
+                                    "processed": global_idx,
+                                    "total": total_pending,
                                     "ingested": ingested,
                                     "errors": errors,
-                                    "progress_pct": round(60.0 + (idx / max(1, total_ao_cards)) * (upsert_end_pct - 60.0), 1),
+                                    "throughput_per_min": rate_per_min,
+                                    "eta_seconds": eta_sec,
+                                    "progress_pct": pct_now,
                                 })
-                elif self.current_run:
+
+                        # Flush durable checkpoint after each committed 10-card chunk
+                        checkpoint_state.update({
+                            "phase": "upsert_ao",
+                            "processed_ids": sorted(processed_ids_set),
+                            "failed_ids": failed_ao_pids,
+                            "total_items": total_pending + skipped_existing,
+                            "ingested": ingested,
+                            "errors": errors,
+                        })
+                        try:
+                            await IngestionCoordinator.save_batch_checkpoint(
+                                session,
+                                batch_id,
+                                checkpoint_state,
+                                progress_pct=int(self.current_run["progress_pct"]) if self.current_run else 50,
+                                current_phase="upsert_ao",
+                                current_step=self.current_run["phase_label"] if self.current_run else None,
+                                tenders_ingested=ingested,
+                                errors_count=errors,
+                                event_message=f"Checkpoint chunk : {ingested} AO enregistrés ({max(0, total_pending - (offset + len(chunk)))} restants)",
+                            )
+                            await session.commit()
+                            if self.current_run:
+                                self.current_run["last_checkpoint_at"] = datetime.now(timezone.utc).isoformat()
+                        except Exception:
+                            await session.rollback()
+
+                if total_pending == 0 and self.current_run:
                     self.current_run.update({
+                        "stage_step": 2,
                         "phase": "upsert_ao",
-                        "phase_label": f"Phase 3 : 0 nouvel AO ({skipped_existing} déjà en base)",
+                        "phase_label": f"Phase 2 : 0 nouvel AO ({skipped_existing} déjà en base)",
                         "processed": 0,
                         "total": 0,
                         "progress_pct": upsert_end_pct,
                     })
 
-            if include_awards and not self.abort_requested:
+            if include_awards and not self.abort_requested and not was_paused:
                 aw_cards = await spider.fetch_ao_awards(
                     max_pages=max_pages,
                     year=year,
@@ -486,14 +756,17 @@ class AoIngestionPipeline:
                     logger.debug(f"Post-AO AI scoring deferred: {e_sc}")
         except asyncio.CancelledError:
             was_cancelled = True
-            err_msg = "Cycle AO interrompu avant la fin (redémarrage ou timeout worker)."
-            logger.warning("[AoIngestionPipeline] Run cancelled mid-flight.")
+            was_paused = True
+            pause_reason = "server_restart"
+            err_msg = "Cycle AO mis en pause automatiquement (redémarrage ou arrêt worker) — prêt à continuer."
+            logger.warning("[AoIngestionPipeline] Run cancelled mid-flight; checkpoint preserved.")
         except Exception as e_fatal:
             err_msg = str(e_fatal)
             logger.error(f"[AoIngestionPipeline] Fatal error: {e_fatal}", exc_info=True)
         finally:
             await client.close()
             self.is_running = False
+            await clear_batch_control("ao")
 
             try:
                 from src.api.routes.feed import invalidate_feed_cache
@@ -501,8 +774,23 @@ class AoIngestionPipeline:
             except Exception:
                 pass
 
-            if was_cancelled or self.abort_requested:
-                run_status = "interrupted"
+            if was_paused or was_cancelled:
+                run_status = "paused"
+                try:
+                    async with async_session_factory() as p_sess:
+                        await IngestionCoordinator.mark_batch_paused(
+                            p_sess,
+                            batch_id,
+                            checkpoint_data=checkpoint_state if checkpoint_state.get("discovered_cards") else None,
+                            reason=pause_reason,
+                            auto_resume=effective_auto_resume,
+                            step_message=err_msg or f"Lot AO mis en pause ({ingested} AO enregistrés)",
+                        )
+                        await p_sess.commit()
+                except Exception:
+                    pass
+            elif self.abort_requested:
+                run_status = "aborted"
                 if not err_msg:
                     err_msg = "Cycle AO arrêté manuellement avant la fin."
             elif err_msg or (errors > 0 and ingested == 0 and awards_ingested == 0):
@@ -539,7 +827,7 @@ class AoIngestionPipeline:
                 failed_pages_queued=len(active_crawl_stats.get("failed_pages") or []),
                 is_full_scan=is_full_ao_scan,
             )
-            if is_full_ao_scan and gate["passed"] and ao_cards:
+            if run_status not in ("paused", "aborted", "failed") and is_full_ao_scan and gate["passed"] and ao_cards:
                 try:
                     from sqlalchemy import update as sql_update
                     from src.models.tender import Tender
@@ -594,13 +882,15 @@ class AoIngestionPipeline:
                 "max_pages": max_pages,
                 "pages_fetched": pages_fetched,
                 "cards_discovered": cards_discovered,
-                "crawl_stop_reason": crawl_stop_reason,
+                "crawl_stop_reason": pause_reason if run_status == "paused" else crawl_stop_reason,
                 "completeness_ratio": gate["completeness_ratio"],
                 "reconciliation_summary": {
                     **gate,
                     "qa_null_deadlines": qa_null_dl,
                     "qa_null_buyers": qa_null_buyer,
                 },
+                "resume_eligible": bool(run_status in ("paused", "incomplete") and checkpoint_state.get("discovered_cards")),
+                "auto_resume": effective_auto_resume,
                 "include_awards": include_awards,
                 "triggered_by": triggered_by,
                 "status": run_status,
@@ -611,7 +901,8 @@ class AoIngestionPipeline:
             }
             self.current_run = None
             self._persist_history(new_entry=run_summary)
-            await self._save_ao_batch_to_db(run_summary)
+            if run_status != "paused":
+                await self._save_ao_batch_to_db(run_summary)
 
         if was_cancelled:
             raise asyncio.CancelledError()

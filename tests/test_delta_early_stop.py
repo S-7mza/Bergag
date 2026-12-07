@@ -86,11 +86,10 @@ async def test_awards_pipeline_bulk_skips_known_and_early_stops():
     ]
 
     mock_session = AsyncMock()
-    res_known_1 = MagicMock()
-    res_known_1.all.return_value = [(key1, "SARL A")]
-    res_known_2 = MagicMock()
-    res_known_2.all.return_value = [(key2, "SARL B")]
-    mock_session.execute.side_effect = [res_known_1, res_known_2]
+    res_known = MagicMock()
+    res_known.all.return_value = [(key1, "SARL A"), (key2, "SARL B")]
+    res_known.scalar_one_or_none.return_value = None
+    mock_session.execute.return_value = res_known
 
     session_ctx = AsyncMock()
     session_ctx.__aenter__ = AsyncMock(return_value=mock_session)

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import Any, Optional
-from sqlalchemy import String, Integer, Float, BigInteger, Text, DateTime, UniqueConstraint, func
+from sqlalchemy import Boolean, String, Integer, Float, BigInteger, Text, DateTime, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from src.models.base import Base
@@ -38,6 +38,13 @@ class IngestionBatch(Base):
     completeness_ratio: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     reconciliation_summary: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
     fencing_token: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    checkpoint_data: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
+    checkpoint_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    resume_eligible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    auto_resume: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    pause_requested: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    resumed_from_batch_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    events_log: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
 
 
 class IngestionRetryItem(Base):

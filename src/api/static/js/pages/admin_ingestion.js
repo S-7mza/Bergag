@@ -9,10 +9,16 @@ function adminIngestionPage() {
         ingestionData: {
             active_batch: null,
             batches: [],
+            resumable_batches: [],
+            queued_jobs: [],
+            live_pipelines: {},
             freshness: { last_sync_formatted: '—' },
             gap_analysis: { missing_rows: 0 },
             retry_queue: { pending_count: 0, dead_letter_count: 0, resolved_count: 0, due_now_count: 0, items: [] },
         },
+        showLiveEvents: false,
+        resumingBatchId: null,
+        pausingBatchId: null,
         activeAudit: null,
         awardsStats: null,
         awardsSyncState: null,
@@ -52,6 +58,10 @@ function adminIngestionPage() {
         dailyDays: 14,
         loadingDaily: false,
         selectedDay: null,
+        dailyPlan: null,
+        planDate: '',
+        loadingDailyPlan: false,
+        planFilter: 'all',
         pollTimer: null,
 
         async init() {
@@ -64,6 +74,7 @@ function adminIngestionPage() {
 
                 await Promise.all([
                     this.fetchDailyVolume(this.dailyDays),
+                    this.fetchDailyPlan(),
                     this.fetchIngestionDashboard(),
                     this.fetchAoStatus(),
                     this.auditAoCoverage(false),
@@ -77,6 +88,7 @@ function adminIngestionPage() {
                         this.ingestionData?.active_batch ||
                         this.aoStatus?.is_running ||
                         this.awardsSyncState?.is_running ||
+                        (this.ingestionData?.queued_jobs?.length || 0) > 0 ||
                         Date.now() < this.forcePollUntil
                     ) {
                         this.fetchIngestionDashboard();
@@ -210,6 +222,10 @@ function adminIngestionPage() {
 
                 if (detailMsg) {
                     issueSummary = errCount > 0 ? `${errCount} erreur(s) — ${detailMsg}` : detailMsg;
+                } else if (displayStatus === 'paused') {
+                    issueSummary = `Mis en pause (${this.stopReasonLabel(item.crawl_stop_reason)}) — checkpoint sauvegardé, prêt à continuer.`;
+                } else if (displayStatus === 'incomplete') {
+                    issueSummary = 'Lot incomplet (< 98% de couverture) — reprise ou audit recommandé.';
                 } else if (displayStatus === 'interrupted' || displayStatus === 'aborted') {
                     issueSummary = 'Lot interrompu avant la fin (redémarrage worker, timeout ou arrêt manuel).';
                 } else if (displayStatus === 'failed') {
@@ -222,9 +238,11 @@ function adminIngestionPage() {
                     issueSummary = 'Aucun nouvel AO importé sur ce cycle (déjà à jour, ou portail Atexo indisponible).';
                 }
 
+                const canResume = Boolean(item.resume_eligible) || ['paused', 'incomplete', 'interrupted'].includes(displayStatus);
                 return {
                     ...item,
                     display_status: displayStatus,
+                    can_resume: canResume,
                     issue_summary: issueSummary,
                 };
             });
@@ -244,6 +262,14 @@ function adminIngestionPage() {
             }
 
             if (this.batchFilter === 'all') return combined;
+            if (this.batchFilter === 'auto') {
+                return combined.filter((b) => {
+                    const tt = String(b.trigger_type || '').toLowerCase();
+                    const tb = String(b.triggered_by || b.display_type || '').toLowerCase();
+                    return ['scheduled', 'active_sync_100_pct', 'auto'].includes(tt)
+                        || ['daemon', 'arq', 'système', 'system', 'auto', 'scheduler'].some((k) => tb.includes(k));
+                });
+            }
             if (this.batchFilter === 'historical') {
                 return combined.filter((b) => b.trigger_type === 'historical');
             }
@@ -251,6 +277,37 @@ function adminIngestionPage() {
                 return combined.filter((b) => Boolean(b.issue_summary) || (b.display_errors || 0) > 0 || ['failed', 'interrupted', 'aborted', 'partial'].includes(b.display_status));
             }
             return combined.filter((b) => b.status === this.batchFilter || b.display_status === this.batchFilter);
+        },
+
+        get filteredPlanSlots() {
+            const slots = this.dailyPlan?.slots || [];
+            if (this.planFilter === 'issues') {
+                return slots.filter((s) => ['partial', 'failed', 'missed'].includes(s.status));
+            }
+            if (this.planFilter === 'completed') {
+                return slots.filter((s) => s.status === 'completed');
+            }
+            return slots;
+        },
+
+        async fetchDailyPlan(dateOverride = null) {
+            this.loadingDailyPlan = true;
+            try {
+                const targetDate = dateOverride || this.planDate || '';
+                const qs = new URLSearchParams({ days: '14' });
+                if (targetDate) qs.set('date', targetDate);
+                const res = await window.BergagAPI.get(`/api/admin/ingestion/daily-plan?${qs.toString()}`);
+                if (res.ok) {
+                    this.dailyPlan = await res.json();
+                    if (this.dailyPlan?.selected_date) {
+                        this.planDate = this.dailyPlan.selected_date;
+                    }
+                }
+            } catch (e) {
+                console.error('Error fetching daily plan:', e);
+            } finally {
+                this.loadingDailyPlan = false;
+            }
         },
 
         async fetchIngestionDashboard() {
@@ -327,6 +384,156 @@ function adminIngestionPage() {
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
+            }
+        },
+
+        get primaryLiveRun() {
+            const bdc = this.ingestionData?.active_batch;
+            if (bdc) {
+                const loaded = Number(bdc.tenders_ingested || bdc.total_loaded || 0);
+                const queued = Number(bdc.total_queued || 0);
+                const total = loaded + queued + (bdc.current_loading_item ? 1 : 0);
+                return {
+                    domain: 'bdc',
+                    domain_label: 'BDC (TGR)',
+                    batch_id: bdc.batch_id,
+                    stage_step: Number(bdc.stage_step || (bdc.current_phase === 'discovery' ? 1 : (bdc.current_phase === 'completed' ? 4 : 2))),
+                    progress_pct: Number(bdc.progress_pct || 5),
+                    phase_label: bdc.current_step || 'Collecte BDC en cours...',
+                    processed: loaded,
+                    total: total || Number(bdc.cards_scraped || 0),
+                    remaining: queued,
+                    throughput_per_min: Number(bdc.throughput_per_min || 0),
+                    eta_seconds: bdc.eta_seconds ?? null,
+                    last_checkpoint_at: bdc.last_checkpoint_at || null,
+                    current_item: bdc.current_loading_item ? (`#${bdc.current_loading_item.portal_id} · ${bdc.current_loading_item.title || ''}`) : (bdc.current_step || '—'),
+                    events_log: bdc.events_log || [],
+                };
+            }
+            const aoRun = (this.aoStatus?.is_running && this.aoStatus?.current_run) ? this.aoStatus.current_run : this.ingestionData?.live_pipelines?.ao;
+            if (aoRun) {
+                return {
+                    domain: 'ao',
+                    domain_label: 'AO (Atexo)',
+                    batch_id: aoRun.batch_id,
+                    stage_step: Number(aoRun.stage_step || (aoRun.phase === 'listing_ao' ? 1 : (aoRun.phase === 'ai_scoring' ? 4 : 2))),
+                    progress_pct: Number(aoRun.progress_pct || 5),
+                    phase_label: aoRun.phase_label || 'Collecte AO en cours...',
+                    processed: Number(aoRun.processed || 0),
+                    total: Number(aoRun.total || 0),
+                    remaining: Number(aoRun.remaining_count || 0),
+                    throughput_per_min: Number(aoRun.throughput_per_min || 0),
+                    eta_seconds: aoRun.eta_seconds ?? null,
+                    last_checkpoint_at: aoRun.last_checkpoint_at || null,
+                    current_item: aoRun.current_item || '—',
+                    events_log: aoRun.events_log || [],
+                };
+            }
+            const awRun = (this.awardsSyncState?.is_running && this.awardsSyncState?.active_job) ? this.awardsSyncState.active_job : this.ingestionData?.live_pipelines?.awards;
+            if (awRun) {
+                return {
+                    domain: 'awards',
+                    domain_label: 'Attributions',
+                    batch_id: awRun.batch_id,
+                    stage_step: 2,
+                    progress_pct: Number(awRun.progress_pct || 10),
+                    phase_label: awRun.step_description || 'Collecte Attributions...',
+                    processed: Number(awRun.pages_completed || 0),
+                    total: Number(awRun.pages_requested || 0),
+                    remaining: Math.max(0, Number(awRun.pages_requested || 0) - Number(awRun.pages_completed || 0)),
+                    throughput_per_min: 0,
+                    eta_seconds: null,
+                    last_checkpoint_at: null,
+                    current_item: awRun.batch_id || 'Awards',
+                    events_log: [],
+                };
+            }
+            return null;
+        },
+
+        stopReasonLabel(reason) {
+            const map = {
+                server_restart: 'Redémarrage serveur / Build Docker',
+                paused_by_user: 'Pause opérateur',
+                gate_failed: 'Couverture < 98%',
+                postback_failed: 'Erreur pagination PRADO',
+                duplicate_page: 'Dérive pagination',
+                aborted: 'Arrêt manuel',
+                completed: 'Terminé',
+            };
+            return map[reason] || reason || 'Interrompu';
+        },
+
+        formatEta(seconds) {
+            if (seconds === null || seconds === undefined || seconds <= 0) return '—';
+            const s = Math.round(seconds);
+            if (s < 60) return `~${s}s`;
+            const m = Math.floor(s / 60);
+            const r = s % 60;
+            return r > 0 ? `~${m}m ${r}s` : `~${m}m`;
+        },
+
+        timeAgoIso(iso) {
+            if (!iso) return '—';
+            const ms = Date.parse(iso);
+            if (!Number.isFinite(ms)) return '—';
+            const sec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+            if (sec < 60) return `il y a ${sec}s`;
+            const min = Math.floor(sec / 60);
+            return min < 60 ? `il y a ${min}m` : `il y a ${Math.floor(min / 60)}h`;
+        },
+
+        async pauseBatch(batchId) {
+            if (!batchId) return;
+            this.pausingBatchId = batchId;
+            try {
+                const res = await window.BergagAPI.post(`/api/admin/ingestion/batches/${encodeURIComponent(batchId)}/pause`);
+                const data = await res.json();
+                if (res.ok) {
+                    this.forcePollUntil = Date.now() + 20000;
+                    Alpine.store('app').showToast(data.message || 'Pause propre demandée — sauvegarde du checkpoint...', 'warning');
+                    await Promise.all([this.fetchIngestionDashboard(), this.fetchAoStatus()]);
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur mise en pause.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.pausingBatchId = null;
+            }
+        },
+
+        async resumeBatch(batchId) {
+            if (!batchId) return;
+            this.resumingBatchId = batchId;
+            try {
+                const res = await window.BergagAPI.post(`/api/admin/ingestion/batches/${encodeURIComponent(batchId)}/resume`);
+                const data = await res.json();
+                if (res.ok) {
+                    this.forcePollUntil = Date.now() + 45000;
+                    this._registerInJobsCenter(data, { title: `Reprise ${batchId}`, icon: '▶️', message: 'Reprise depuis checkpoint...' });
+                    Alpine.store('app').showToast(data.message || `Reprise du lot ${batchId} lancée.`, 'success');
+                    await Promise.all([this.fetchIngestionDashboard(), this.fetchAoStatus()]);
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Impossible de reprendre ce lot.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.resumingBatchId = null;
+            }
+        },
+
+        async dismissResumableBatch(batchId) {
+            if (!batchId) return;
+            try {
+                const res = await window.BergagAPI.post(`/api/admin/ingestion/batches/${encodeURIComponent(batchId)}/dismiss`);
+                if (res.ok) {
+                    Alpine.store('app').showToast(`Lot ${batchId} archivé.`, 'success');
+                    await this.fetchIngestionDashboard();
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur archivage.', 'error');
             }
         },
 

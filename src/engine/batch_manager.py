@@ -54,12 +54,22 @@ class IngestionBatchRecord:
         crawl_stop_reason: Optional[str] = None,
         completeness_ratio: Optional[float] = None,
         reconciliation_summary: Optional[Dict[str, Any]] = None,
+        resume_eligible: bool = False,
+        auto_resume: bool = False,
+        events_log: Optional[List[Dict[str, Any]]] = None,
     ):
         self.batch_id = batch_id
         self.domain = domain
         self.crawl_stop_reason = crawl_stop_reason
         self.completeness_ratio = completeness_ratio
         self.reconciliation_summary = reconciliation_summary
+        self.resume_eligible = resume_eligible
+        self.auto_resume = auto_resume
+        self.events_log: List[Dict[str, Any]] = list(events_log or [])
+        self.stage_step: int = 1
+        self.throughput_per_min: float = 0.0
+        self.eta_seconds: Optional[int] = None
+        self.last_checkpoint_at: Optional[str] = None
         self.trigger_type = trigger_type
         self.status = status
         if started_at and started_at.tzinfo is None:
@@ -139,6 +149,13 @@ class IngestionBatchRecord:
             "crawl_stop_reason": self.crawl_stop_reason,
             "completeness_ratio": self.completeness_ratio,
             "reconciliation_summary": self.reconciliation_summary,
+            "resume_eligible": self.resume_eligible,
+            "auto_resume": self.auto_resume,
+            "stage_step": self.stage_step,
+            "throughput_per_min": self.throughput_per_min,
+            "eta_seconds": self.eta_seconds,
+            "last_checkpoint_at": self.last_checkpoint_at,
+            "events_log": self.events_log[:20],
         }
 
     def to_storage_dict(self) -> Dict[str, Any]:
@@ -222,6 +239,9 @@ class IngestionBatchRecord:
             crawl_stop_reason=getattr(m, "crawl_stop_reason", None),
             completeness_ratio=getattr(m, "completeness_ratio", None),
             reconciliation_summary=getattr(m, "reconciliation_summary", None),
+            resume_eligible=bool(getattr(m, "resume_eligible", False)),
+            auto_resume=bool(getattr(m, "auto_resume", False)),
+            events_log=getattr(m, "events_log", None),
         )
 
 class IngestionBatchManager:
@@ -243,6 +263,7 @@ class IngestionBatchManager:
         self.batches: List[IngestionBatchRecord] = []
         self.active_batch: Optional[IngestionBatchRecord] = None
         self._abort_requested: bool = False
+        self._pause_requested: bool = False
         self._last_gap_probe: Optional[Dict[str, Any]] = None
         self._last_gap_probe_time: Optional[datetime] = None
         self._audit_cache: Dict[str, Dict[str, Any]] = {}
@@ -497,6 +518,8 @@ class IngestionBatchManager:
                     existing.crawl_stop_reason = getattr(record, "crawl_stop_reason", None)
                     existing.completeness_ratio = getattr(record, "completeness_ratio", None)
                     existing.reconciliation_summary = getattr(record, "reconciliation_summary", None)
+                    existing.resume_eligible = bool(getattr(record, "resume_eligible", False))
+                    existing.auto_resume = bool(getattr(record, "auto_resume", False))
                 else:
                     db_item = IngestionBatch(
                         batch_id=record.batch_id,
@@ -524,6 +547,8 @@ class IngestionBatchManager:
                         crawl_stop_reason=getattr(record, "crawl_stop_reason", None),
                         completeness_ratio=getattr(record, "completeness_ratio", None),
                         reconciliation_summary=getattr(record, "reconciliation_summary", None),
+                        resume_eligible=bool(getattr(record, "resume_eligible", False)),
+                        auto_resume=bool(getattr(record, "auto_resume", False)),
                     )
                     session.add(db_item)
                 await session.commit()
@@ -2396,11 +2421,36 @@ class IngestionBatchManager:
                 fn_to_check = getattr(run_active_crawl_cycle, "side_effect", None) or run_active_crawl_cycle
                 sig = inspect.signature(fn_to_check)
                 if "is_aborted_callback" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
-                    crawl_kwargs["is_aborted_callback"] = lambda: self._abort_requested
+                    crawl_kwargs["is_aborted_callback"] = lambda: self._abort_requested or self._pause_requested
             except Exception:
                 pass
 
             await run_active_crawl_cycle(**crawl_kwargs)
+
+            ctrl_after = await self._check_bdc_control(batch_id)
+            if self._pause_requested or ctrl_after == "pause":
+                from src.ingestion.coordinator import IngestionCoordinator
+                cp_inc = {
+                    "mode": "incremental",
+                    "phase": record.current_phase,
+                    "params": {"pages": pages, "send_emails": send_emails, "trigger_type": trigger_type},
+                    "total_items": pages * 50,
+                }
+                record.status = "paused"
+                record.resume_eligible = True
+                record.crawl_stop_reason = "paused_by_user"
+                record.completed_at = datetime.now()
+                record.duration_seconds = (datetime.now() - start_time).total_seconds()
+                record.current_step = f"Lot mis en pause après {record.tenders_ingested} avis ingérés."
+                try:
+                    async with async_session_factory() as p_sess:
+                        await IngestionCoordinator.mark_batch_paused(
+                            p_sess, batch_id, checkpoint_data=cp_inc, reason="paused_by_user", step_message=record.current_step
+                        )
+                        await p_sess.commit()
+                except Exception:
+                    pass
+                return record
 
             # Guarantee 100% active BDC coverage: if pages < full market and missing active IDs remain,
             # auto-reconcile only the truly missing ones (skipping anything already active in DB).
@@ -2452,6 +2502,29 @@ class IngestionBatchManager:
                 record.current_step = f"Phase 4 : Lot terminé avec succès. {record.tenders_ingested} BDC ingérés (#{min_id} → #{max_id}) en {duration:.1f}s"
             
             logger.info(f"[BatchManager] Batch {batch_id} successfully finalized in {duration:.1f}s.")
+        except asyncio.CancelledError:
+            from src.ingestion.coordinator import IngestionCoordinator
+            cp_inc = {
+                "mode": "incremental",
+                "phase": record.current_phase,
+                "params": {"pages": pages, "send_emails": send_emails, "trigger_type": trigger_type},
+                "total_items": pages * 50,
+            }
+            record.status = "paused"
+            record.resume_eligible = True
+            record.crawl_stop_reason = "server_restart"
+            record.completed_at = datetime.now()
+            record.duration_seconds = (datetime.now() - start_time).total_seconds()
+            record.current_step = "Mis en pause automatique (redémarrage serveur) — prêt à continuer."
+            try:
+                async with async_session_factory() as p_sess:
+                    await IngestionCoordinator.mark_batch_paused(
+                        p_sess, batch_id, checkpoint_data=cp_inc, reason="server_restart", step_message=record.current_step
+                    )
+                    await p_sess.commit()
+            except Exception:
+                pass
+            raise
         except Exception as e:
             logger.error(f"[BatchManager] Batch {batch_id} failed: {e}", exc_info=True)
             record.status = "failed"
@@ -2462,15 +2535,18 @@ class IngestionBatchManager:
             record.current_step = f"Échec du lot : {e}"
         finally:
             self.active_batch = None
+            from src.core.redis_bus import clear_batch_control
+            await clear_batch_control("bdc")
             if "active_coverage_audit" in self._audit_cache:
                 del self._audit_cache["active_coverage_audit"]
             if "active_coverage_audit" in self._audit_cache_times:
                 del self._audit_cache_times["active_coverage_audit"]
             self._save_to_storage()
-            try:
-                await self._save_batch_to_db(record)
-            except Exception:
-                pass
+            if record.status != "paused":
+                try:
+                    await self._save_batch_to_db(record)
+                except Exception:
+                    pass
 
         return record
 
@@ -2639,31 +2715,103 @@ class IngestionBatchManager:
 
         return record
 
+    async def _check_bdc_control(self, batch_id: str) -> Optional[str]:
+        if self._abort_requested:
+            return "abort"
+        if self._pause_requested:
+            return "pause"
+        try:
+            from src.core.redis_bus import get_batch_control
+            ctrl = await get_batch_control("bdc")
+            if isinstance(ctrl, dict) and (not ctrl.get("batch_id") or ctrl.get("batch_id") == batch_id):
+                mode = str(ctrl.get("mode") or "")
+                if mode == "abort":
+                    self._abort_requested = True
+                    return "abort"
+                if mode == "pause":
+                    self._pause_requested = True
+                    return "pause"
+        except Exception:
+            pass
+        try:
+            async with async_session_factory() as s_chk:
+                paused = (
+                    await s_chk.execute(
+                        select(IngestionBatch.pause_requested).where(IngestionBatch.batch_id == batch_id)
+                    )
+                ).scalar_one_or_none()
+                if paused:
+                    self._pause_requested = True
+                    return "pause"
+        except Exception:
+            pass
+        return None
+
     async def execute_active_sync_batch(
         self,
         user_name: str = "Admin",
-        target_portal_ids: Optional[List[int]] = None
+        target_portal_ids: Optional[List[int]] = None,
+        resume_batch_id: Optional[str] = None,
+        auto_resume: bool = True,
     ) -> IngestionBatchRecord:
         """
-        Autonomous 100% active consultations reconciliation batch:
-        1. Exhaustively gathers all active tender cards from the public portal across all active pages (pages 1..N).
-        2. Detects the exact set of missing tenders not active in PostgreSQL.
-        3. Fetches each missing consultation detail & line items and ingests them into the DB.
-        4. Validates 100% active alignment and refreshes all caches.
+        Autonomous 100% active consultations reconciliation batch with durable checkpoints:
+        1. Exhaustively gathers all active tender cards from the public portal across all active pages.
+        2. Detects missing & amended tenders not aligned in PostgreSQL and persists checkpoint_data.
+        3. Fetches & commits each consultation unit-by-unit with 15-item checkpoints & graceful pause/SIGTERM handling.
+        4. Validates 100% active alignment and triggers 2-strike disappearance & scoring.
         """
+        from src.core.redis_bus import clear_batch_control
+        from src.ingestion.coordinator import IngestionCoordinator
+
         self._abort_requested = False
-        batch_id = f"BATCH-ACTIF-100-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        self._pause_requested = False
+        await clear_batch_control("bdc")
+
+        cp_loaded: Dict[str, Any] = {}
+        processed_ids_set: set[int] = set()
+        batch_id = resume_batch_id or f"BATCH-ACTIF-100-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        prior_tenders_ingested = 0
+        prior_errors = 0
+        started_dt = datetime.now()
+
+        if resume_batch_id:
+            try:
+                async with async_session_factory() as rs:
+                    b_row = (
+                        await rs.execute(select(IngestionBatch).where(IngestionBatch.batch_id == resume_batch_id))
+                    ).scalar_one_or_none()
+                    if b_row is not None:
+                        cp_loaded = dict(getattr(b_row, "checkpoint_data", None) or {})
+                        processed_ids_set = {int(pid) for pid in (cp_loaded.get("processed_ids") or [])}
+                        prior_tenders_ingested = int(b_row.tenders_ingested or 0)
+                        prior_errors = int(b_row.errors_count or 0)
+                        auto_resume = bool(getattr(b_row, "auto_resume", auto_resume))
+            except Exception as e_res:
+                logger.warning(f"[BatchManager] Could not load checkpoint for {resume_batch_id}: {e_res}")
+
         record = IngestionBatchRecord(
             batch_id=batch_id,
             trigger_type="active_sync_100_pct",
             status="in_progress",
-            started_at=datetime.now(),
-            pages_requested=35,
+            started_at=started_dt,
+            pages_requested=int(cp_loaded.get("pages_req") or 35),
+            pages_completed=int(cp_loaded.get("pages_ok") or 0),
+            tenders_ingested=prior_tenders_ingested,
+            errors_count=prior_errors,
             created_by=f"{user_name} (Sync 100% Marché Actif)",
-            current_phase="discovery",
-            current_step="Phase 1 : Balayage exhaustif des avis ouverts sur le portail TGR...",
-            progress_pct=5
+            current_phase="discovery" if not cp_loaded.get("discovered_ids") else "bdc_item",
+            current_step=(
+                f"Reprise depuis checkpoint : {len(processed_ids_set)} déjà traités..."
+                if resume_batch_id
+                else "Phase 1 : Balayage exhaustif des avis ouverts sur le portail TGR..."
+            ),
+            progress_pct=25 if cp_loaded.get("discovered_ids") else 5,
+            resume_eligible=True,
+            auto_resume=bool(auto_resume and not target_portal_ids),
         )
+        record.stage_step = 2 if cp_loaded.get("discovered_ids") else 1
+        self.batches = [b for b in self.batches if b.batch_id != batch_id]
         self.batches.append(record)
         self.active_batch = record
         self._save_to_storage()
@@ -2674,139 +2822,215 @@ class IngestionBatchManager:
 
         start_time = datetime.now()
         now_utc = datetime.now(timezone.utc)
+        checkpoint_state: Dict[str, Any] = dict(cp_loaded)
+        checkpoint_state.setdefault("mode", "active_sync")
+        was_paused = False
+        was_cancelled = False
+        pause_reason = "paused_by_user"
+        client = PortalHttpClient()
 
         try:
-            logger.info(f"[BatchManager] Starting 100% Active Sync batch {batch_id} by {user_name}...")
-            client = PortalHttpClient()
+            logger.info(f"[BatchManager] Starting 100% Active Sync batch {batch_id} (resume={bool(resume_batch_id)}) by {user_name}...")
             spider = ListingSpider(client)
 
-            # --- Phase 1: Exhaustive Discovery across all active pages ---
-            portal_total = 0
-            portal_cards = []
+            portal_total = int(cp_loaded.get("portal_total") or 0)
+            portal_cards: List[Dict[str, Any]] = []
+            failed_disc_pages: List[int] = list(cp_loaded.get("failed_disc_pages") or [])
+            pages_req = int(cp_loaded.get("pages_req") or 0)
+            pages_ok = int(cp_loaded.get("pages_ok") or 0)
+            portal_all_ids: set[int] = {int(x) for x in (cp_loaded.get("portal_all_ids") or [])}
+            db_active_ids: set[int] = {int(x) for x in (cp_loaded.get("db_active_ids") or [])}
+            amendment_pids: List[int] = list(cp_loaded.get("amendment_pids") or [])
+            portal_id_card_map: Dict[int, Dict[str, Any]] = {
+                int(k): v for k, v in (cp_loaded.get("card_meta_map") or {}).items()
+            }
+            missing_pids: List[int] = []
 
-            if target_portal_ids:
-                clean_target_pids = [int(p) for p in target_portal_ids if p is not None]
-                record.cards_scraped = len(clean_target_pids)
-                record.current_step = f"Phase 1 : {len(clean_target_pids)} identifiants ciblés reçus pour rattrapage."
-                record.progress_pct = 20
+            if resume_batch_id and cp_loaded.get("discovered_ids") is not None:
+                # Skip Discovery & Gap Analysis completely when resuming from saved checkpoint
+                saved_target_pids = [int(pid) for pid in cp_loaded.get("discovered_ids", [])]
+                missing_pids = [pid for pid in saved_target_pids if pid not in processed_ids_set]
+                record.cards_scraped = len(portal_all_ids) or len(saved_target_pids)
+                record.current_step = (
+                    f"Reprise Phase 2 : {len(missing_pids)} BDC restants sur {len(saved_target_pids)} "
+                    f"({len(processed_ids_set)} déjà enregistrés)."
+                )
+                record.progress_pct = 25
             else:
-                record.current_step = "Phase 1 : Balayage exhaustif de toutes les pages d'avis ouverts sur le portail TGR..."
-                disc_error = None
-                try:
-                    portal_total, portal_cards = await asyncio.wait_for(
-                        spider.fetch_all_active_cards(max_pages=80, concurrency=3),
-                        timeout=300.0
-                    )
-                except Exception as e_disc:
-                    disc_error = str(e_disc) or type(e_disc).__name__
-                    logger.warning(f"[BatchManager] Active discovery error: {disc_error}")
-                    if not portal_cards:
-                        try:
-                            _, cards_p1, total_p1 = await spider.fetch_active(page=1, page_size=50)
-                            portal_cards = cards_p1
-                            portal_total = total_p1
-                        except Exception as e_p1:
-                            disc_error = f"{disc_error}; p1 fallback: {e_p1}"
+                # --- Phase 1: Exhaustive Discovery across all active pages ---
+                if target_portal_ids:
+                    clean_target_pids = [int(p) for p in target_portal_ids if p is not None]
+                    record.cards_scraped = len(clean_target_pids)
+                    record.current_step = f"Phase 1 : {len(clean_target_pids)} identifiants ciblés reçus pour rattrapage."
+                    record.progress_pct = 20
+                else:
+                    record.stage_step = 1
+                    record.current_step = "Phase 1 : Balayage exhaustif de toutes les pages d'avis ouverts sur le portail TGR..."
+                    disc_error = None
+                    try:
+                        portal_total, portal_cards = await asyncio.wait_for(
+                            spider.fetch_all_active_cards(max_pages=80, concurrency=3),
+                            timeout=300.0
+                        )
+                    except Exception as e_disc:
+                        disc_error = str(e_disc) or type(e_disc).__name__
+                        logger.warning(f"[BatchManager] Active discovery error: {disc_error}")
+                        if not portal_cards:
+                            try:
+                                _, cards_p1, total_p1 = await spider.fetch_active(page=1, page_size=50)
+                                portal_cards = cards_p1
+                                portal_total = total_p1
+                            except Exception as e_p1:
+                                disc_error = f"{disc_error}; p1 fallback: {e_p1}"
 
-                record.cards_scraped = len(portal_cards)
-                record.progress_pct = 20
-                if disc_error and portal_total > max(50, len(portal_cards) * 2):
-                    record.status = "failed"
-                    record.errors_count += 1
-                    record.error_details = f"Balayage actif incomplet ({len(portal_cards)}/{portal_total}) : {disc_error}"
-                    record.current_step = f"Échec balayage complet : seulement {len(portal_cards)}/{portal_total} avis récupérés ({disc_error})"
-                    record.completed_at = datetime.now()
-                    record.duration_seconds = (datetime.now() - start_time).total_seconds()
+                    record.cards_scraped = len(portal_cards)
+                    record.progress_pct = 20
+                    if disc_error and portal_total > max(50, len(portal_cards) * 2):
+                        record.status = "failed"
+                        record.errors_count += 1
+                        record.error_details = f"Balayage actif incomplet ({len(portal_cards)}/{portal_total}) : {disc_error}"
+                        record.current_step = f"Échec balayage complet : seulement {len(portal_cards)}/{portal_total} avis récupérés ({disc_error})"
+                        record.completed_at = datetime.now()
+                        record.duration_seconds = (datetime.now() - start_time).total_seconds()
+                        await client.close()
+                        return record
+                    record.current_step = f"Phase 1 terminée : {len(portal_cards)} avis ouverts recensés sur le portail TGR ({portal_total} au total)."
+                    try:
+                        await self._save_batch_to_db(record)
+                    except Exception:
+                        pass
+
+                ctrl0 = await self._check_bdc_control(batch_id)
+                if ctrl0 == "abort":
+                    self._abort_requested = True
+                    record.status = "aborted"
+                    record.current_step = "Synchronisation interrompue par l'opérateur."
+                    record.progress_pct = 100
                     await client.close()
                     return record
-                record.current_step = f"Phase 1 terminée : {len(portal_cards)} avis ouverts recensés sur le portail TGR ({portal_total} au total)."
-                try:
-                    await self._save_batch_to_db(record)
-                except Exception:
-                    pass
+                if ctrl0 == "pause":
+                    was_paused = True
+                    pause_reason = "paused_by_user"
+                    await client.close()
+                    return record
 
-            if self._abort_requested:
-                record.status = "aborted"
-                record.current_step = "Synchronisation interrompue par l'opérateur."
-                record.progress_pct = 100
-                await client.close()
-                return record
+                # --- Phase 1B: Persist listing raw snapshots & queue failed discovery pages (G1, G4) ---
+                active_stats = dict(getattr(spider, "last_active_stats", None) or {})
+                failed_disc_pages = list(active_stats.get("failed_pages") or [])
+                pages_req = int(active_stats.get("pages_requested") or (1 if portal_cards else 0))
+                pages_ok = int(active_stats.get("pages_succeeded") or (1 if portal_cards else 0))
+                record.pages_requested = pages_req
+                record.pages_completed = pages_ok
 
-            # --- Phase 1B: Persist listing raw snapshots & queue failed discovery pages (G1, G4) ---
-            active_stats = dict(getattr(spider, "last_active_stats", None) or {})
-            failed_disc_pages = list(active_stats.get("failed_pages") or [])
-            pages_req = int(active_stats.get("pages_requested") or (1 if portal_cards else 0))
-            pages_ok = int(active_stats.get("pages_succeeded") or (1 if portal_cards else 0))
-            record.pages_requested = pages_req
-            record.pages_completed = pages_ok
-
-            if not target_portal_ids:
-                from src.ingestion.coordinator import IngestionCoordinator
-                try:
-                    async with async_session_factory() as log_sess:
-                        for rlog in (active_stats.get("raw_logs") or []):
-                            dup = (
-                                await log_sess.execute(
-                                    select(RawIngestionLog.id).where(RawIngestionLog.content_hash == rlog.content_hash).limit(1)
+                if not target_portal_ids:
+                    try:
+                        async with async_session_factory() as log_sess:
+                            for rlog in (active_stats.get("raw_logs") or []):
+                                dup = (
+                                    await log_sess.execute(
+                                        select(RawIngestionLog.id).where(RawIngestionLog.content_hash == rlog.content_hash).limit(1)
+                                    )
+                                ).scalar_one_or_none()
+                                if dup is None:
+                                    log_sess.add(rlog)
+                            for fp in failed_disc_pages:
+                                await IngestionCoordinator.enqueue_retry_unit(
+                                    log_sess,
+                                    source_type="bdc",
+                                    unit_type="page",
+                                    unit_key=f"bdc_active_p{fp}",
+                                    params={"page": fp, "page_size": 50},
+                                    reason="listing_page_failed",
+                                    last_error=disc_error,
                                 )
-                            ).scalar_one_or_none()
-                            if dup is None:
-                                log_sess.add(rlog)
-                        for fp in failed_disc_pages:
-                            await IngestionCoordinator.enqueue_retry_unit(
-                                log_sess,
-                                source_type="bdc",
-                                unit_type="page",
-                                unit_key=f"bdc_active_p{fp}",
-                                params={"page": fp, "page_size": 50},
-                                reason="listing_page_failed",
-                                last_error=disc_error,
-                            )
-                        await log_sess.commit()
-                except Exception as e_log:
-                    logger.debug(f"[BatchManager] Listing snapshot/retry enqueue skipped: {e_log}")
+                            await log_sess.commit()
+                    except Exception as e_log:
+                        logger.debug(f"[BatchManager] Listing snapshot/retry enqueue skipped: {e_log}")
 
-            # --- Phase 2: Gap & Drift Detection against PostgreSQL (E1, G7) ---
-            record.current_phase = "analysis"
-            record.progress_pct = 25
-            record.current_step = "Phase 2 : Comparaison avec la base de données locale (rapprochement des avis actifs)..."
+                # --- Phase 2: Gap & Drift Detection against PostgreSQL (E1, G7) ---
+                record.current_phase = "analysis"
+                record.progress_pct = 25
+                record.current_step = "Phase 2 : Comparaison avec la base de données locale (rapprochement des avis actifs)..."
 
-            missing_pids = []
-            amendment_pids = []
-            portal_id_card_map = {int(c["portal_id"]): c for c in portal_cards if c.get("portal_id")}
-            portal_all_ids = set(portal_id_card_map.keys())
-            db_active_ids: set[int] = set()
+                portal_id_card_map = {int(c["portal_id"]): c for c in portal_cards if c.get("portal_id")}
+                portal_all_ids = set(portal_id_card_map.keys())
 
-            if target_portal_ids:
-                missing_pids = clean_target_pids
-            else:
-                async with async_session_factory() as sess:
-                    stmt_active = (
-                        select(Tender.portal_id, Tender.deadline_at, Tender.title)
-                        .where(Tender.deadline_at > now_utc, Tender.status == "active", Tender.source_type == "bdc")
-                    )
-                    res_active = await sess.execute(stmt_active)
-                    db_active_map = {int(r[0]): (r[1], r[2]) for r in res_active.all()}
-                    db_active_ids = set(db_active_map.keys())
+                if target_portal_ids:
+                    missing_pids = clean_target_pids
+                else:
+                    async with async_session_factory() as sess:
+                        stmt_active = (
+                            select(Tender.portal_id, Tender.deadline_at, Tender.title)
+                            .where(Tender.deadline_at > now_utc, Tender.status == "active", Tender.source_type == "bdc")
+                        )
+                        res_active = await sess.execute(stmt_active)
+                        db_active_map = {int(r[0]): (r[1], r[2]) for r in res_active.all()}
+                        db_active_ids = set(db_active_map.keys())
 
-                # Detect missing IDs AND deadline/cancellation drift on existing active BDCs
-                for pid, card in portal_id_card_map.items():
-                    if pid not in db_active_ids:
-                        missing_pids.append(pid)
-                    else:
-                        db_dl, _db_title = db_active_map[pid]
-                        card_dl_raw = card.get("deadline_at")
-                        if card_dl_raw and db_dl:
-                            try:
-                                c_dl = datetime.fromisoformat(str(card_dl_raw).replace("Z", "+00:00"))
-                                if c_dl.tzinfo is None:
-                                    c_dl = c_dl.replace(tzinfo=timezone.utc)
-                                d_dl = db_dl if db_dl.tzinfo else db_dl.replace(tzinfo=timezone.utc)
-                                if abs((c_dl.astimezone(timezone.utc) - d_dl.astimezone(timezone.utc)).total_seconds()) > 60:
-                                    amendment_pids.append(pid)
-                            except Exception:
-                                pass
-                missing_pids = sorted(set(missing_pids + amendment_pids), reverse=True)
+                    for pid, card in portal_id_card_map.items():
+                        if pid not in db_active_ids:
+                            missing_pids.append(pid)
+                        else:
+                            db_dl, _db_title = db_active_map[pid]
+                            card_dl_raw = card.get("deadline_at")
+                            if card_dl_raw and db_dl:
+                                try:
+                                    c_dl = datetime.fromisoformat(str(card_dl_raw).replace("Z", "+00:00"))
+                                    if c_dl.tzinfo is None:
+                                        c_dl = c_dl.replace(tzinfo=timezone.utc)
+                                    d_dl = db_dl if db_dl.tzinfo else db_dl.replace(tzinfo=timezone.utc)
+                                    if abs((c_dl.astimezone(timezone.utc) - d_dl.astimezone(timezone.utc)).total_seconds()) > 60:
+                                        amendment_pids.append(pid)
+                                except Exception:
+                                    pass
+                    missing_pids = sorted(set(missing_pids + amendment_pids), reverse=True)
+
+                # Save checkpoint right after gap analysis
+                compact_meta = {
+                    str(pid): {
+                        "reference": portal_id_card_map.get(pid, {}).get("reference", f"#{pid}"),
+                        "title": str(portal_id_card_map.get(pid, {}).get("title", ""))[:120],
+                        "buyer_name": str(portal_id_card_map.get(pid, {}).get("buyer_name", ""))[:80],
+                        "deadline_at": (
+                            portal_id_card_map[pid]["deadline_at"].isoformat()
+                            if isinstance(portal_id_card_map.get(pid, {}).get("deadline_at"), datetime)
+                            else portal_id_card_map.get(pid, {}).get("deadline_at")
+                        ),
+                    }
+                    for pid in missing_pids
+                }
+                checkpoint_state.update({
+                    "mode": "active_sync",
+                    "phase": "bdc_item",
+                    "discovered_ids": list(missing_pids),
+                    "total_items": len(missing_pids),
+                    "portal_all_ids": sorted(portal_all_ids),
+                    "db_active_ids": sorted(db_active_ids),
+                    "amendment_pids": amendment_pids,
+                    "portal_total": portal_total,
+                    "pages_req": pages_req,
+                    "pages_ok": pages_ok,
+                    "failed_disc_pages": failed_disc_pages,
+                    "card_meta_map": compact_meta,
+                    "processed_ids": [],
+                })
+                try:
+                    async with async_session_factory() as cp_sess:
+                        await IngestionCoordinator.save_batch_checkpoint(
+                            cp_sess,
+                            batch_id,
+                            checkpoint_state,
+                            progress_pct=25,
+                            current_phase="bdc_item",
+                            pages_completed=pages_ok,
+                            cards_scraped=len(portal_all_ids),
+                            auto_resume=record.auto_resume,
+                            resume_eligible=True,
+                            event_message=f"Gap analysé : {len(missing_pids)} BDC à importer/mettre à jour",
+                        )
+                        await cp_sess.commit()
+                except Exception as e_cp:
+                    logger.debug(f"[BatchManager] Post-gap checkpoint skipped: {e_cp}")
 
             logger.info(
                 f"[BatchManager] Gap analysis complete: {len(missing_pids)} target active tenders "
@@ -2826,23 +3050,32 @@ class IngestionBatchManager:
             record.current_step = f"Phase 2 terminée : {len(missing_pids)} avis ciblés (dont {len(amendment_pids)} prorogations/modifications)."
 
             # --- Phase 3: Unit-by-Unit Deep Ingestion ---
+            record.stage_step = 2
             record.current_phase = "bdc_item"
             imported_count = 0
-            failed_item_pids: list[int] = []
+            failed_item_pids: list[int] = list(cp_loaded.get("failed_ids") or [])
             qa_null_deadlines = 0
             qa_null_buyers = 0
             qa_null_titles = 0
             total_missing = len(missing_pids)
 
-            if total_missing > 0:
+            if total_missing > 0 and not was_paused:
                 async with async_session_factory() as ingest_session:
                     from src.ingestion.coordinator import IngestionCoordinator
                     from src.scraper.ingestion_service import IngestionService
                     service = IngestionService(ingest_session, client)
+                    unit_start_ts = datetime.now()
 
                     for idx, pid in enumerate(missing_pids):
-                        if self._abort_requested:
+                        ctrl = await self._check_bdc_control(batch_id)
+                        if ctrl == "abort":
+                            self._abort_requested = True
                             logger.info("[BatchManager] Active sync batch aborted during unit ingestion.")
+                            break
+                        if ctrl == "pause":
+                            was_paused = True
+                            pause_reason = "paused_by_user"
+                            logger.info("[BatchManager] Active sync batch paused cleanly during unit ingestion.")
                             break
 
                         card_meta = portal_id_card_map.get(pid, {})
@@ -2878,16 +3111,40 @@ class IngestionBatchManager:
 
                             imported_count += 1
                             record.tenders_ingested += 1
-                            if imported_count % 15 == 0:
-                                self._save_to_storage()
-                                try:
-                                    await self._save_batch_to_db(record)
-                                except Exception:
-                                    pass
+                            processed_ids_set.add(int(pid))
                             record.line_items_extracted += len(detail_data.get("line_items", []))
                             if record.first_bdc_id is None:
                                 record.first_bdc_id = pid
                             record.last_bdc_id = pid
+
+                            elapsed_min = max(0.05, (datetime.now() - unit_start_ts).total_seconds() / 60.0)
+                            rate_min = round(imported_count / elapsed_min, 1)
+                            record.throughput_per_min = rate_min
+                            rem = max(0, total_missing - (idx + 1))
+                            record.eta_seconds = int((rem / rate_min) * 60) if rate_min > 0 and rem > 0 else 0
+
+                            if imported_count % 15 == 0 or (idx + 1) == total_missing:
+                                checkpoint_state.update({
+                                    "processed_ids": sorted(processed_ids_set),
+                                    "failed_ids": failed_item_pids,
+                                })
+                                try:
+                                    await IngestionCoordinator.save_batch_checkpoint(
+                                        ingest_session,
+                                        batch_id,
+                                        checkpoint_state,
+                                        progress_pct=record.progress_pct,
+                                        current_phase="bdc_item",
+                                        current_step=record.current_step,
+                                        tenders_ingested=record.tenders_ingested,
+                                        errors_count=record.errors_count,
+                                        event_message=f"Checkpoint BDC : {len(processed_ids_set)}/{checkpoint_state.get('total_items', total_missing)} traités",
+                                    )
+                                    await ingest_session.commit()
+                                    record.last_checkpoint_at = datetime.now(timezone.utc).isoformat()
+                                except Exception:
+                                    await ingest_session.rollback()
+                                self._save_to_storage()
 
                             loaded_obj = {
                                 "portal_id": pid,
@@ -2928,7 +3185,39 @@ class IngestionBatchManager:
                         record.progress_pct = min(96, pct)
                         record.current_step = f"Phase 3 : Ingestion unitaire {idx + 1}/{total_missing} (BDC #{pid} importé)..."
 
+            if was_paused:
+                checkpoint_state.update({
+                    "processed_ids": sorted(processed_ids_set),
+                    "failed_ids": failed_item_pids,
+                })
+                record.status = "paused"
+                record.resume_eligible = True
+                record.crawl_stop_reason = pause_reason
+                record.current_phase = "paused"
+                record.completed_at = datetime.now()
+                record.duration_seconds = (datetime.now() - start_time).total_seconds()
+                record.current_step = (
+                    f"Mis en pause ({len(processed_ids_set)}/{checkpoint_state.get('total_items', total_missing)} traités) "
+                    "— prêt à continuer depuis le checkpoint."
+                )
+                try:
+                    async with async_session_factory() as p_sess:
+                        await IngestionCoordinator.mark_batch_paused(
+                            p_sess,
+                            batch_id,
+                            checkpoint_data=checkpoint_state,
+                            reason=pause_reason,
+                            step_message=record.current_step,
+                            auto_resume=record.auto_resume,
+                        )
+                        await p_sess.commit()
+                except Exception:
+                    pass
+                await client.close()
+                return record
+
             await client.close()
+            record.stage_step = 4
             if imported_count > 0:
                 await self._run_post_ingestion_scoring()
 
@@ -3030,17 +3319,49 @@ class IngestionBatchManager:
             # Refresh audit cache with deep scan
             await self.audit_active_tenders_coverage(force_refresh=True, deep_scan=True)
 
+        except asyncio.CancelledError:
+            was_cancelled = True
+            checkpoint_state.update({
+                "processed_ids": sorted(processed_ids_set),
+            })
+            record.status = "paused"
+            record.resume_eligible = bool(checkpoint_state.get("discovered_ids"))
+            record.crawl_stop_reason = "server_restart"
+            record.current_phase = "paused"
+            record.completed_at = datetime.now()
+            record.duration_seconds = (datetime.now() - start_time).total_seconds()
+            record.current_step = "Mis en pause automatique (redémarrage serveur) — checkpoint sauvegardé."
+            try:
+                async with async_session_factory() as p_sess:
+                    await IngestionCoordinator.mark_batch_paused(
+                        p_sess,
+                        batch_id,
+                        checkpoint_data=checkpoint_state,
+                        reason="server_restart",
+                        step_message=record.current_step,
+                        auto_resume=record.auto_resume,
+                    )
+                    await p_sess.commit()
+            except Exception:
+                pass
+            raise
         except Exception as e_full:
             logger.error(f"[BatchManager] Fatal error during 100% Active Sync batch: {e_full}", exc_info=True)
             record.status = "failed"
             record.error_details = str(e_full)
             record.current_step = f"Erreur critique lors de la synchronisation 100% : {e_full}"
         finally:
-            self._save_to_storage()
             try:
-                await self._save_batch_to_db(record)
+                await client.close()
             except Exception:
                 pass
+            await clear_batch_control("bdc")
+            self._save_to_storage()
+            if not was_paused and not was_cancelled:
+                try:
+                    await self._save_batch_to_db(record)
+                except Exception:
+                    pass
             self.active_batch = None
 
         return record
@@ -3106,6 +3427,29 @@ class IngestionBatchManager:
             "batch_id": aborted_ids[0],
             "aborted_ids": aborted_ids,
             "message": f"⚡ Lot {aborted_ids[0]} interrompu avec succès par {user_name}.",
+        }
+
+    async def pause_batch_async(self, user_name: str = "Admin", batch_id: Optional[str] = None) -> Dict[str, Any]:
+        """Requests graceful checkpointed pause across in-memory and distributed ARQ workers."""
+        from src.core.redis_bus import request_batch_control
+        self._pause_requested = True
+        target_id = batch_id or (self.active_batch.batch_id if self.active_batch else None)
+        await request_batch_control("bdc", target_id, mode="pause", requested_by=user_name)
+        await request_batch_control("ao", target_id, mode="pause", requested_by=user_name)
+        try:
+            from sqlalchemy import update as sql_update
+            async with async_session_factory() as session:
+                stmt = sql_update(IngestionBatch).where(IngestionBatch.status == "in_progress")
+                if target_id:
+                    stmt = stmt.where(IngestionBatch.batch_id == target_id)
+                await session.execute(stmt.values(pause_requested=True))
+                await session.commit()
+        except Exception as e:
+            logger.debug(f"[BatchManager] DB pause flag failed: {e}")
+        return {
+            "status": "pause_requested",
+            "batch_id": target_id,
+            "message": f"⏸ Pause propre demandée par {user_name}. Sauvegarde du checkpoint en cours...",
         }
 
     async def abort_batch_async(self, user_name: str = "Admin", batch_id: Optional[str] = None) -> Dict[str, Any]:

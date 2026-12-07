@@ -91,6 +91,7 @@ services:
       dockerfile: Dockerfile.worker
     container_name: mp_worker
     restart: unless-stopped
+    stop_grace_period: 30s
     depends_on:
       db:
         condition: service_healthy
@@ -113,6 +114,7 @@ services:
       dockerfile: Dockerfile.web
     container_name: mp_worker_fast
     restart: unless-stopped
+    stop_grace_period: 30s
     depends_on:
       db:
         condition: service_healthy
@@ -135,6 +137,7 @@ services:
       dockerfile: Dockerfile.worker
     container_name: mp_worker_crawl
     restart: unless-stopped
+    stop_grace_period: 30s
     depends_on:
       db:
         condition: service_healthy

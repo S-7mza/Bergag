@@ -845,105 +845,56 @@ class AoIngestionSpider:
         }
         return all_cards
 
-    async def fetch_ao_by_pub_window(
-        self,
-        days_back: int = 2,
-        max_pages: int = 10,
-        progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-        skip_detail_ids: Optional[set[int]] = None,
-        abort_check: Optional[Callable[[], bool]] = None,
-    ) -> List[Dict[str, Any]]:
-        """
-        Fast drift-resistant AO delta query filtered by Atexo publication date window
-        (`dateMiseEnLigneCalculeStart..End`) so newly published urgent AOs are never buried
-        on page 50+ behind distant deadlines.
-        """
-        now_ma = datetime.now(ZoneInfo("Africa/Casablanca"))
-        pub_start = (now_ma - timedelta(days=max(1, days_back))).strftime("%d/%m/%Y")
-        pub_end = now_ma.strftime("%d/%m/%Y")
-        dl_start = now_ma.strftime("%d/%m/%Y")
-        dl_end = (now_ma + timedelta(days=185)).strftime("%d/%m/%Y")
-        adv_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&searchAnnCons"
-        post_fields = {
-            "PRADO_POSTBACK_TARGET": "ctl0$CONTENU_PAGE$AdvancedSearch$lancerRecherche",
-            "PRADO_POSTBACK_PARAMETER": "",
-            "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneStart": dl_start,
-            "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneEnd": dl_end,
-            "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneCalculeStart": pub_start,
-            "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneCalculeEnd": pub_end,
-        }
-        all_cards = await self._fetch_prado_pages(
-            adv_url,
-            max_pages=max_pages,
-            page_size=50,
-            progress_cb=(
-                (lambda info: progress_cb({"stage": "listing_ao", **info}))
-                if progress_cb
-                else None
-            ),
-            abort_check=abort_check,
-            known_ids=None,
-            early_stop_pages=0,
-            initial_post_fields=post_fields,
-        )
-        self.last_active_stats = dict(self.last_prado_stats)
-        if not all_cards:
-            return []
-        skip_set = skip_detail_ids or set()
-        cards_to_enrich = [c for c in all_cards if int(c.get("portal_id", 0)) not in skip_set]
-        if not cards_to_enrich:
-            return all_cards
+    async def fetch_ao_card_detail(self, card: Dict[str, Any]) -> Dict[str, Any]:
+        """Fetches and parses the detail page for a single discovered AO card."""
+        try:
+            detail_html = await self.client.get(card["portal_detail_url"])
+            res = self.parse_ao_detail(
+                detail_html,
+                ref_consultation=card["ref_consultation"],
+                org_acronyme=card.get("org_acronyme", ""),
+                base_card=card,
+            )
+            res["_raw_html"] = detail_html
+            res["_raw_url"] = card["portal_detail_url"]
+            return res
+        except Exception as e:
+            logger.debug(f"AO detail fetch failed for #{card.get('ref_consultation')}: {e}")
+            return card
 
-        sem = asyncio.Semaphore(2)
-        enriched_count = 0
-        total_cards = len(cards_to_enrich)
-
-        async def _enrich_pub(card: Dict[str, Any]) -> Dict[str, Any]:
-            nonlocal enriched_count
-            if abort_check and abort_check():
-                return card
-            async with sem:
-                try:
-                    detail_html = await self.client.get(card["portal_detail_url"])
-                    res = self.parse_ao_detail(
-                        detail_html,
-                        ref_consultation=card["ref_consultation"],
-                        org_acronyme=card.get("org_acronyme", ""),
-                        base_card=card,
-                    )
-                    res["_raw_html"] = detail_html
-                    res["_raw_url"] = card["portal_detail_url"]
-                except Exception as e:
-                    logger.debug(f"AO detail fetch failed for #{card['ref_consultation']}: {e}")
-                    res = card
-                enriched_count += 1
-                if progress_cb:
-                    try:
-                        progress_cb({
-                            "stage": "enrich_details",
-                            "processed": enriched_count,
-                            "total": total_cards,
-                            "current_item": f"{res.get('reference', '')} — {str(res.get('title', ''))[:70]}",
-                        })
-                    except Exception:
-                        pass
-                return res
-
-        enriched_list = list(await asyncio.gather(*[_enrich_pub(c) for c in cards_to_enrich]))
-        enriched_by_id = {int(c["portal_id"]): c for c in enriched_list}
-        return [enriched_by_id.get(int(c["portal_id"]), c) for c in all_cards]
-
-    async def fetch_active_ao(
+    async def discover_active_ao_cards(
         self,
         max_pages: int = 5,
         progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-        skip_detail_ids: Optional[set[int]] = None,
+        known_ids: Optional[set[int]] = None,
         abort_check: Optional[Callable[[], bool]] = None,
         early_stop_pages: int = 0,
+        pub_window_days: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        """Fetches active AO cards (50/page via PRADO) and enriches new/missing cards with detail page metadata."""
+        """Runs listing discovery only (either full PRADO AllCons or AdvancedSearch pub-window) without fetching detail pages."""
+        if pub_window_days is not None:
+            now_ma = datetime.now(ZoneInfo("Africa/Casablanca"))
+            pub_start = (now_ma - timedelta(days=max(1, pub_window_days))).strftime("%d/%m/%Y")
+            pub_end = now_ma.strftime("%d/%m/%Y")
+            dl_start = now_ma.strftime("%d/%m/%Y")
+            dl_end = (now_ma + timedelta(days=185)).strftime("%d/%m/%Y")
+            target_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&searchAnnCons"
+            post_fields: Optional[Dict[str, str]] = {
+                "PRADO_POSTBACK_TARGET": "ctl0$CONTENU_PAGE$AdvancedSearch$lancerRecherche",
+                "PRADO_POSTBACK_PARAMETER": "",
+                "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneStart": dl_start,
+                "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneEnd": dl_end,
+                "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneCalculeStart": pub_start,
+                "ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneCalculeEnd": pub_end,
+            }
+            eff_early_stop = 0
+        else:
+            target_url = self.search_url
+            post_fields = None
+            eff_early_stop = early_stop_pages
+
         all_cards = await self._fetch_prado_pages(
-            self.search_url,
+            target_url,
             max_pages=max_pages,
             page_size=50,
             progress_cb=(
@@ -952,13 +903,23 @@ class AoIngestionSpider:
                 else None
             ),
             abort_check=abort_check,
-            known_ids=skip_detail_ids,
-            early_stop_pages=early_stop_pages,
+            known_ids=known_ids,
+            early_stop_pages=eff_early_stop,
+            initial_post_fields=post_fields,
         )
         self.last_active_stats = dict(self.last_prado_stats)
+        return all_cards
+
+    async def _enrich_cards_concurrently(
+        self,
+        all_cards: List[Dict[str, Any]],
+        *,
+        skip_detail_ids: Optional[set[int]] = None,
+        progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        abort_check: Optional[Callable[[], bool]] = None,
+    ) -> List[Dict[str, Any]]:
         if not all_cards:
             return []
-
         skip_set = skip_detail_ids or set()
         cards_to_enrich = [c for c in all_cards if int(c.get("portal_id", 0)) not in skip_set]
         if not cards_to_enrich:
@@ -975,19 +936,7 @@ class AoIngestionSpider:
             async with sem:
                 if abort_check and abort_check():
                     return card
-                try:
-                    detail_html = await self.client.get(card["portal_detail_url"])
-                    res = self.parse_ao_detail(
-                        detail_html,
-                        ref_consultation=card["ref_consultation"],
-                        org_acronyme=card.get("org_acronyme", ""),
-                        base_card=card,
-                    )
-                    res["_raw_html"] = detail_html
-                    res["_raw_url"] = card["portal_detail_url"]
-                except Exception as e:
-                    logger.debug(f"AO detail fetch failed for #{card['ref_consultation']}: {e}")
-                    res = card
+                res = await self.fetch_ao_card_detail(card)
                 enriched_count += 1
                 if progress_cb:
                     try:
@@ -1004,6 +953,58 @@ class AoIngestionSpider:
         enriched_list = list(await asyncio.gather(*[_enrich(c) for c in cards_to_enrich]))
         enriched_by_id = {int(c["portal_id"]): c for c in enriched_list}
         return [enriched_by_id.get(int(c["portal_id"]), c) for c in all_cards]
+
+    async def fetch_ao_by_pub_window(
+        self,
+        days_back: int = 2,
+        max_pages: int = 10,
+        progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        skip_detail_ids: Optional[set[int]] = None,
+        abort_check: Optional[Callable[[], bool]] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Fast drift-resistant AO delta query filtered by Atexo publication date window
+        (`dateMiseEnLigneCalculeStart..End`) so newly published urgent AOs are never buried
+        on page 50+ behind distant deadlines.
+        """
+        all_cards = await self.discover_active_ao_cards(
+            max_pages=max_pages,
+            progress_cb=progress_cb,
+            known_ids=None,
+            abort_check=abort_check,
+            early_stop_pages=0,
+            pub_window_days=days_back,
+        )
+        return await self._enrich_cards_concurrently(
+            all_cards,
+            skip_detail_ids=skip_detail_ids,
+            progress_cb=progress_cb,
+            abort_check=abort_check,
+        )
+
+    async def fetch_active_ao(
+        self,
+        max_pages: int = 5,
+        progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        skip_detail_ids: Optional[set[int]] = None,
+        abort_check: Optional[Callable[[], bool]] = None,
+        early_stop_pages: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """Fetches active AO cards (50/page via PRADO) and enriches new/missing cards with detail page metadata."""
+        all_cards = await self.discover_active_ao_cards(
+            max_pages=max_pages,
+            progress_cb=progress_cb,
+            known_ids=skip_detail_ids,
+            abort_check=abort_check,
+            early_stop_pages=early_stop_pages,
+            pub_window_days=None,
+        )
+        return await self._enrich_cards_concurrently(
+            all_cards,
+            skip_detail_ids=skip_detail_ids,
+            progress_cb=progress_cb,
+            abort_check=abort_check,
+        )
 
     async def fetch_ao_awards(
         self,

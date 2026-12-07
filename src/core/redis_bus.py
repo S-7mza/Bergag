@@ -16,6 +16,8 @@ _LOCAL_JOBS: Dict[str, Dict[str, Any]] = {}
 _LOCAL_FEED_EPOCHS: Dict[str, str] = {}
 _LOCAL_LOCKS: Dict[str, Dict[str, Any]] = {}
 _LOCAL_LIVE_STATES: Dict[str, Dict[str, Any]] = {}
+_LOCAL_CONTROLS: Dict[str, Dict[str, Any]] = {}
+_LOCAL_PENDING_JOBS: Dict[str, Dict[str, Dict[str, Any]]] = {}
 
 QUEUE_FAST = "arq:queue:fast"
 QUEUE_CRAWL = "arq:queue:crawl"
@@ -219,10 +221,11 @@ async def enqueue_job(
     *args: Any,
     queue_name: str = QUEUE_FAST,
     local_coro_factory: Optional[Callable[[str], Awaitable[Any]]] = None,
+    _defer_by: Optional[Any] = None,
     **kwargs: Any,
 ) -> Dict[str, Any]:
     """
-    Enqueues an async job onto Redis/ARQ.
+    Enqueues an async job onto Redis/ARQ (optionally deferred by timedelta).
     If Redis/ARQ is unavailable (e.g., pytest or single-process dev), executes cleanly in local background asyncio.
     """
     job_id = uuid.uuid4().hex
@@ -244,13 +247,14 @@ async def enqueue_job(
 
             pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
             try:
-                await pool.enqueue_job(
-                    task_name,
-                    *args,
-                    _job_id=job_id,
-                    _queue_name=queue_name,
+                enq_kwargs: Dict[str, Any] = {
+                    "_job_id": job_id,
+                    "_queue_name": queue_name,
                     **kwargs,
-                )
+                }
+                if _defer_by is not None:
+                    enq_kwargs["_defer_by"] = _defer_by
+                await pool.enqueue_job(task_name, *args, **enq_kwargs)
                 meta["backend"] = "arq"
                 await update_job_state(job_id, status="queued", progress=5, message=f"En file ARQ ({queue_name})")
                 return meta
@@ -426,3 +430,92 @@ async def get_live_ingestion_state(domain: str) -> Optional[Dict[str, Any]]:
     if cached is not None:
         return cached
     return _LOCAL_LIVE_STATES.get(key)
+
+
+async def request_batch_control(
+    domain: str,
+    batch_id: Optional[str],
+    mode: str = "pause",
+    requested_by: str = "Admin",
+) -> None:
+    """Broadcasts an instant pause/abort control signal across web & worker processes."""
+    key = f"bergag:control:ingestion:{domain}"
+    payload = {
+        "domain": domain,
+        "batch_id": batch_id,
+        "mode": mode,
+        "requested_by": requested_by,
+        "requested_at": _now_iso(),
+    }
+    _LOCAL_CONTROLS[domain] = payload
+    await set_cached_json(key, payload, ttl_seconds=3600)
+
+
+async def get_batch_control(domain: str) -> Optional[Dict[str, Any]]:
+    key = f"bergag:control:ingestion:{domain}"
+    cached = await get_cached_json(key)
+    if isinstance(cached, dict):
+        return cached
+    return _LOCAL_CONTROLS.get(domain)
+
+
+async def clear_batch_control(domain: str) -> None:
+    key = f"bergag:control:ingestion:{domain}"
+    _LOCAL_CONTROLS.pop(domain, None)
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            await r.delete(key)
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+
+
+async def register_deferred_job(
+    domain: str,
+    job_key: str,
+    *,
+    task_name: str,
+    label: str,
+    defer_seconds: int = 90,
+) -> None:
+    """Tracks a scheduled/manual job waiting for an active domain lock."""
+    redis_key = f"bergag:pending:ingestion:{domain}"
+    current = await get_cached_json(redis_key)
+    if not isinstance(current, dict):
+        current = dict(_LOCAL_PENDING_JOBS.get(domain) or {})
+    entry = {
+        "domain": domain,
+        "job_key": job_key,
+        "task_name": task_name,
+        "label": label,
+        "queued_at": _now_iso(),
+        "retry_in_seconds": defer_seconds,
+    }
+    current[job_key] = entry
+    _LOCAL_PENDING_JOBS[domain] = current
+    await set_cached_json(redis_key, current, ttl_seconds=max(300, defer_seconds * 4))
+
+
+async def unregister_deferred_job(domain: str, job_key: str) -> None:
+    redis_key = f"bergag:pending:ingestion:{domain}"
+    current = await get_cached_json(redis_key)
+    if not isinstance(current, dict):
+        current = dict(_LOCAL_PENDING_JOBS.get(domain) or {})
+    if job_key in current:
+        current.pop(job_key, None)
+        _LOCAL_PENDING_JOBS[domain] = current
+        await set_cached_json(redis_key, current, ttl_seconds=600)
+
+
+async def list_deferred_jobs(domains: tuple[str, ...] = ("bdc", "ao", "ao:awards", "awards")) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    for dom in domains:
+        current = await get_cached_json(f"bergag:pending:ingestion:{dom}")
+        if not isinstance(current, dict):
+            current = _LOCAL_PENDING_JOBS.get(dom) or {}
+        for _, entry in current.items():
+            if isinstance(entry, dict):
+                items.append(entry)
+    return items

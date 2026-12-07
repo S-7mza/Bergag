@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import uuid
@@ -57,20 +58,51 @@ class AwardsIngestionPipeline:
         batch_id: Optional[str] = None,
         triggered_by: str = "Opérateur (Manuel)",
         full_backfill: bool = False,
+        resume_batch_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Executes an autonomous awards synchronization cycle:
-        1. Emits execution plan event.
-        2. Crawls results archive pages at pageSize=50.
-        3. Parses awards, winners, amounts TTC, and devis counts.
-        4. Ingests into 'awards' table with per-card transaction safety.
-        5. Cross-links matching Tenders and updates their status.
-        6. Logs execution to dual-persistence JSON ledger.
+        Executes an autonomous awards synchronization cycle with page-level checkpoints:
+        1. Emits execution plan event and seeds DB row.
+        2. Crawls results archive pages at pageSize=50 (or resumes from last_completed_page + 1).
+        3. Parses awards, winners, amounts TTC, and devis counts; flushes checkpoints every 2 pages.
+        4. Supports clean pause / SIGTERM resume and cross-links matching Tenders.
         """
-        start_time = datetime.now(timezone.utc)
-        batch_id = batch_id or f"AW-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+        from src.core.redis_bus import clear_batch_control, get_batch_control
+        from src.ingestion.coordinator import IngestionCoordinator
+        from src.models.batch import IngestionBatch
 
-        logger.info(f"[{batch_id}] Starting Awards Ingestion Pipeline (max_pages={max_pages}, size={page_size})...")
+        start_time = datetime.now(timezone.utc)
+        batch_id = resume_batch_id or batch_id or f"AW-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+        start_page = 1
+        total_ingested = 0
+        total_errors = 0
+        pages_completed = 0
+
+        await clear_batch_control("awards")
+        if resume_batch_id:
+            try:
+                async with async_session_factory() as rs:
+                    b_row = (
+                        await rs.execute(select(IngestionBatch).where(IngestionBatch.batch_id == resume_batch_id))
+                    ).scalar_one_or_none()
+                    if b_row is not None:
+                        cp = dict(getattr(b_row, "checkpoint_data", None) or {})
+                        params = dict(cp.get("params") or {})
+                        max_pages = int(params.get("max_pages") or b_row.pages_requested or max_pages)
+                        page_size = int(params.get("page_size") or page_size)
+                        date_start = params.get("date_start", date_start)
+                        date_end = params.get("date_end", date_end)
+                        keyword = params.get("keyword", keyword)
+                        category = params.get("category", category)
+                        full_backfill = bool(params.get("full_backfill", full_backfill))
+                        pages_completed = int(cp.get("last_completed_page") or b_row.pages_completed or 0)
+                        start_page = max(1, pages_completed + 1)
+                        total_ingested = int(b_row.tenders_ingested or 0)
+                        total_errors = int(b_row.errors_count or 0)
+            except Exception as e_res:
+                logger.warning(f"[{batch_id}] Could not load awards resume checkpoint: {e_res}")
+
+        logger.info(f"[{batch_id}] Starting Awards Ingestion Pipeline (start_page={start_page}, max_pages={max_pages}, size={page_size})...")
 
         if progress_callback:
             try:
@@ -82,7 +114,7 @@ class AwardsIngestionPipeline:
                     "page_size": page_size,
                     "estimated_awards": max_pages * page_size,
                     "target_url": "https://www.marchespublics.gov.ma/bdc/entreprise/consultation/resultat",
-                    "step_description": f"Phase 1 : Plan validé. Scan de {max_pages} pages (~{max_pages * page_size} attributions TGR)"
+                    "step_description": f"Phase 1 : Plan validé. Scan pages {start_page}..{max_pages} (~{max_pages * page_size} attributions TGR)"
                 })
             except Exception as e:
                 logger.warning(f"Progress callback error: {e}")
@@ -94,23 +126,74 @@ class AwardsIngestionPipeline:
             should_close_client = True
 
         spider = ResultsSpider(client)
-        total_ingested = 0
         total_skipped = 0
-        total_errors = 0
-        pages_completed = 0
         consecutive_known_pages = 0
         portal_total_archive = 0
         recent_awards: List[Dict[str, Any]] = []
         error_samples: List[str] = []
+        was_paused = False
+        was_cancelled = False
+        pause_reason = "paused_by_user"
+        checkpoint_state: Dict[str, Any] = {
+            "mode": "awards",
+            "phase": "discovery",
+            "last_completed_page": pages_completed,
+            "total_items": max_pages,
+            "params": {
+                "max_pages": max_pages,
+                "page_size": page_size,
+                "date_start": date_start,
+                "date_end": date_end,
+                "keyword": keyword,
+                "category": category,
+                "full_backfill": full_backfill,
+            },
+        }
+
+        try:
+            async with async_session_factory() as db_init:
+                ex = (await db_init.execute(select(IngestionBatch).where(IngestionBatch.batch_id == batch_id))).scalar_one_or_none()
+                if ex is None:
+                    db_init.add(
+                        IngestionBatch(
+                            batch_id=batch_id,
+                            domain="awards",
+                            trigger_type="awards",
+                            status="in_progress",
+                            started_at=start_time,
+                            pages_requested=max_pages,
+                            pages_completed=pages_completed,
+                            created_by=triggered_by[:128],
+                            current_phase="discovery",
+                            progress_pct=5,
+                            resume_eligible=True,
+                            auto_resume=bool(full_backfill),
+                            checkpoint_data=checkpoint_state,
+                        )
+                    )
+                else:
+                    ex.status = "in_progress"
+                    ex.pause_requested = False
+                await db_init.commit()
+        except Exception:
+            pass
 
         try:
             async with async_session_factory() as session:
                 service = AwardsIngestionService(session, client)
 
-                for page in range(1, max_pages + 1):
+                for page in range(start_page, max_pages + 1):
                     if is_aborted_callback and is_aborted_callback():
                         logger.info(f"[{batch_id}] Awards crawl cycle aborted by operator at page loop.")
                         break
+                    ctrl = await get_batch_control("awards")
+                    if isinstance(ctrl, dict) and (not ctrl.get("batch_id") or ctrl.get("batch_id") == batch_id):
+                        if ctrl.get("mode") == "pause":
+                            was_paused = True
+                            pause_reason = "paused_by_user"
+                            break
+                        if ctrl.get("mode") == "abort":
+                            break
 
                     if progress_callback:
                         try:
@@ -242,6 +325,24 @@ class AwardsIngestionPipeline:
                                 await session.rollback()
                                 service._buyer_cache.clear()
 
+                        checkpoint_state["last_completed_page"] = page
+                        if page % 2 == 0 or page == max_pages:
+                            try:
+                                await IngestionCoordinator.save_batch_checkpoint(
+                                    session,
+                                    batch_id,
+                                    checkpoint_state,
+                                    progress_pct=min(95, int((page / max(1, max_pages)) * 95)),
+                                    current_phase="discovery",
+                                    pages_completed=pages_completed,
+                                    tenders_ingested=total_ingested,
+                                    errors_count=total_errors,
+                                    event_message=f"Page Awards {page}/{max_pages} enregistrée (+{total_ingested} attr.)",
+                                )
+                                await session.commit()
+                            except Exception:
+                                await session.rollback()
+
                     except Exception as page_err:
                         logger.error(f"Failed to crawl results page {page}: {page_err}")
                         total_errors += 1
@@ -263,12 +364,23 @@ class AwardsIngestionPipeline:
                             await session.rollback()
                         continue
 
+        except asyncio.CancelledError:
+            was_cancelled = True
+            was_paused = True
+            pause_reason = "server_restart"
+            logger.warning(f"[{batch_id}] Awards pipeline cancelled mid-flight; checkpoint preserved at page {pages_completed}.")
         finally:
+            await clear_batch_control("awards")
             if should_close_client:
                 await client.close()
 
         duration = (datetime.now(timezone.utc) - start_time).total_seconds()
-        status = "aborted" if (is_aborted_callback and is_aborted_callback()) else ("completed" if total_errors == 0 else "completed_with_errors")
+        if was_paused or was_cancelled:
+            status = "paused"
+        elif is_aborted_callback and is_aborted_callback():
+            status = "aborted"
+        else:
+            status = "completed" if total_errors == 0 else "completed_with_errors"
 
         summary = {
             "batch_id": batch_id,
@@ -289,33 +401,50 @@ class AwardsIngestionPipeline:
 
         self._persist_to_ledger(summary)
         try:
-            from src.models.batch import IngestionBatch
             async with async_session_factory() as db_sess:
-                db_sess.add(
-                    IngestionBatch(
-                        batch_id=batch_id,
-                        domain="awards",
-                        trigger_type="awards",
-                        status=status,
-                        started_at=start_time,
-                        completed_at=datetime.now(timezone.utc),
-                        duration_seconds=round(duration, 1),
-                        pages_requested=max_pages,
-                        pages_completed=pages_completed,
-                        cards_scraped=total_ingested + total_skipped,
-                        tenders_ingested=total_ingested,
-                        errors_count=total_errors,
-                        error_details=summary["error_details"],
-                        created_by=triggered_by[:128],
-                        current_phase="completed",
-                        progress_pct=100,
+                if status == "paused":
+                    await IngestionCoordinator.mark_batch_paused(
+                        db_sess,
+                        batch_id,
+                        checkpoint_data=checkpoint_state,
+                        reason=pause_reason,
+                        auto_resume=bool(full_backfill),
+                        step_message=f"Attributions en pause p.{pages_completed}/{max_pages} — prêt à continuer",
                     )
-                )
+                else:
+                    existing_aw = (
+                        await db_sess.execute(select(IngestionBatch).where(IngestionBatch.batch_id == batch_id))
+                    ).scalar_one_or_none()
+                    if existing_aw is None:
+                        existing_aw = IngestionBatch(
+                            batch_id=batch_id,
+                            domain="awards",
+                            trigger_type="awards",
+                            status=status,
+                            started_at=start_time,
+                            created_by=triggered_by[:128],
+                        )
+                        db_sess.add(existing_aw)
+                    existing_aw.status = status
+                    existing_aw.completed_at = datetime.now(timezone.utc)
+                    existing_aw.duration_seconds = round(duration, 1)
+                    existing_aw.pages_requested = max_pages
+                    existing_aw.pages_completed = pages_completed
+                    existing_aw.cards_scraped = total_ingested + total_skipped
+                    existing_aw.tenders_ingested = total_ingested
+                    existing_aw.errors_count = total_errors
+                    existing_aw.error_details = summary["error_details"]
+                    existing_aw.current_phase = "completed"
+                    existing_aw.progress_pct = 100
+                    existing_aw.resume_eligible = False
+                    existing_aw.crawl_stop_reason = status
                 await db_sess.commit()
         except Exception as e_db:
             logger.debug(f"[{batch_id}] Awards DB batch persist skipped: {e_db}")
+        if was_cancelled:
+            raise asyncio.CancelledError()
 
-        if total_ingested > 0:
+        if total_ingested > 0 and status != "paused":
             try:
                 await reconcile_orphan_awards(limit=150)
             except Exception as e_orp:

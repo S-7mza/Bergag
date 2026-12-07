@@ -49,9 +49,9 @@ async def get_ingestion_dashboard(
 ):
     """
     Returns complete Ingestion Control Center state, enriched with cross-worker Redis live
-    progress and the PostgreSQL Zero-Loss retry queue summary.
+    progress, resumable checkpointed batches, deferred queue visibility, and Zero-Loss retry queue summary.
     """
-    from src.core.redis_bus import get_ingestion_lock, get_live_ingestion_state
+    from src.core.redis_bus import get_ingestion_lock, get_live_ingestion_state, list_deferred_jobs
     from src.ingestion.coordinator import IngestionCoordinator
 
     state = await batch_manager.get_dashboard_state()
@@ -64,10 +64,27 @@ async def get_ingestion_dashboard(
         retry_summary = await IngestionCoordinator.get_retry_queue_summary(session, limit=40)
     except Exception:
         retry_summary = {"pending_count": 0, "dead_letter_count": 0, "resolved_count": 0, "due_now_count": 0, "items": []}
+    try:
+        resumable = await IngestionCoordinator.list_resumable_batches(session, limit=10)
+    except Exception:
+        resumable = []
+    try:
+        queued_jobs = await list_deferred_jobs()
+    except Exception:
+        queued_jobs = []
+    live_ao = await get_live_ingestion_state("ao")
+    live_awards = await get_live_ingestion_state("awards")
     lock_info = await get_ingestion_lock("bdc")
     state = dict(state)
     state["retry_queue"] = retry_summary
     state["distributed_lock"] = lock_info
+    state["resumable_batches"] = resumable
+    state["queued_jobs"] = queued_jobs
+    state["live_pipelines"] = {
+        "bdc": state.get("active_batch"),
+        "ao": live_ao,
+        "awards": live_awards,
+    }
     return state
 
 
@@ -187,6 +204,447 @@ async def get_daily_ingestion_volume(
         "last_14d": {"bdc": last_14d_bdc, "ao": last_14d_ao, "total": last_14d_total, "avg_bdc": avg_14d_bdc, "avg_ao": avg_14d_ao, "avg_total": avg_14d_total},
         "period": {"days": days, "bdc": period_bdc, "ao": period_ao, "total": period_bdc + period_ao, "avg_bdc": avg_period_bdc, "avg_ao": avg_period_ao},
         "daily_series": daily_series,
+    }
+
+
+@router.get("/daily-plan")
+async def get_daily_ingestion_plan(
+    date: Optional[str] = Query(None, description="Date cible YYYY-MM-DD (défaut: aujourd'hui Africa/Casablanca)"),
+    days: int = Query(14, ge=7, le=31, description="Nombre de jours pour le mini-calendrier"),
+    user: User = Depends(require_role(["admin", "analyst"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """
+    Returns an hour-by-hour automatic ingestion plan & execution status for a given date,
+    plus a multi-day status calendar and automatic-run issue diagnostics.
+    Complements the raw Historique des Lots table.
+    """
+    from zoneinfo import ZoneInfo
+    from src.config.settings import settings
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+    from src.ingestion.batches.manager import awards_batch_manager
+    from src.models.tender import EmailDispatchLog
+
+    try:
+        tz = ZoneInfo(settings.digest_timezone)
+    except Exception:
+        tz = timezone.utc
+
+    now_local = datetime.now(tz)
+    today_local = now_local.date()
+    try:
+        selected_date = datetime.strptime(date, "%Y-%m-%d").date() if date else today_local
+    except ValueError:
+        selected_date = today_local
+
+    selected_str = selected_date.isoformat()
+    is_today = selected_date == today_local
+    is_past = selected_date < today_local
+    now_mins = now_local.hour * 60 + now_local.minute
+
+    def _parse_local_dt(raw: Any) -> Optional[datetime]:
+        if not raw:
+            return None
+        try:
+            if isinstance(raw, datetime):
+                dt = raw
+            else:
+                s = str(raw).strip().replace(" ", "T")
+                if s.endswith("Z"):
+                    s = s[:-1] + "+00:00"
+                dt = datetime.fromisoformat(s)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(tz)
+        except Exception:
+            return None
+
+    def _is_auto_trigger(trigger_type: str, triggered_by: str) -> bool:
+        tt = (trigger_type or "").lower()
+        tb = (triggered_by or "").lower()
+        if tt in ("scheduled", "active_sync_100_pct", "auto"):
+            return True
+        return any(k in tb for k in ("daemon", "arq", "système", "system", "auto", "scheduler", "cron"))
+
+    # 1. Gather all BDC, AO, and Awards runs across memory/ledgers
+    all_runs: List[Dict[str, Any]] = []
+
+    try:
+        bdc_state = await batch_manager.get_dashboard_state()
+        bdc_list = list(bdc_state.get("recent_batches") or bdc_state.get("batches") or [])
+        if bdc_state.get("active_batch"):
+            ab = bdc_state["active_batch"]
+            if not any(x.get("batch_id") == ab.get("batch_id") for x in bdc_list):
+                bdc_list.insert(0, ab)
+        for b in bdc_list:
+            dt_start = _parse_local_dt(b.get("started_at"))
+            if not dt_start:
+                continue
+            dt_end = _parse_local_dt(b.get("completed_at") or b.get("finished_at"))
+            err_cnt = int(b.get("errors_count") or 0)
+            raw_st = str(b.get("status") or "completed")
+            st = "partial" if (raw_st == "completed" and err_cnt > 0) else raw_st
+            trig_type = str(b.get("trigger_type") or "")
+            trig_by = str(b.get("triggered_by") or b.get("trigger_label") or "")
+            all_runs.append({
+                "source_kind": "bdc",
+                "batch_id": b.get("batch_id") or b.get("id") or "BDC",
+                "date": dt_start.date().isoformat(),
+                "hour": dt_start.hour,
+                "minute": dt_start.minute,
+                "started_hhmm": dt_start.strftime("%H:%M"),
+                "ended_hhmm": dt_end.strftime("%H:%M") if dt_end else None,
+                "duration_seconds": round((dt_end - dt_start).total_seconds(), 1) if dt_end else None,
+                "trigger_type": trig_type,
+                "triggered_by": trig_by,
+                "is_auto": _is_auto_trigger(trig_type, trig_by),
+                "is_daily_full": trig_type == "active_sync_100_pct" or "100%" in trig_by,
+                "status": st,
+                "ingested": int(b.get("tenders_ingested") or b.get("new_tenders") or 0),
+                "fetched": int(b.get("cards_scraped") or b.get("total_fetched") or 0),
+                "errors": err_cnt,
+                "issue_summary": b.get("error_message") or (f"{err_cnt} erreur(s) pendant la collecte BDC" if err_cnt > 0 else None),
+            })
+    except Exception as e:
+        logger.debug(f"[DailyPlan] BDC gather failed: {e}")
+
+    try:
+        ao_state = ao_ingestion_manager.get_state()
+        ao_list = list(ao_state.get("history") or [])
+        if ao_state.get("is_running") and ao_state.get("current_run"):
+            cr = ao_state["current_run"]
+            if not any(x.get("batch_id") == cr.get("batch_id") for x in ao_list):
+                ao_list.insert(0, cr)
+        for h in ao_list:
+            dt_start = _parse_local_dt(h.get("started_at") or h.get("finished_at"))
+            if not dt_start:
+                continue
+            dt_end = _parse_local_dt(h.get("finished_at"))
+            err_cnt = int(h.get("errors") or 0)
+            raw_st = str(h.get("status") or "completed")
+            st = "partial" if (raw_st == "completed" and err_cnt > 0) else raw_st
+            trig_by = str(h.get("triggered_by") or "")
+            max_p = int(h.get("max_pages") or 0)
+            all_runs.append({
+                "source_kind": "ao",
+                "batch_id": h.get("batch_id") or "AO",
+                "date": dt_start.date().isoformat(),
+                "hour": dt_start.hour,
+                "minute": dt_start.minute,
+                "started_hhmm": dt_start.strftime("%H:%M"),
+                "ended_hhmm": dt_end.strftime("%H:%M") if dt_end else None,
+                "duration_seconds": round((dt_end - dt_start).total_seconds(), 1) if dt_end else None,
+                "trigger_type": str(h.get("type") or "ao"),
+                "triggered_by": trig_by,
+                "is_auto": _is_auto_trigger("", trig_by),
+                "is_daily_full": max_p >= 20 or "100%" in trig_by or "-am" in trig_by.lower(),
+                "status": st,
+                "ingested": int(h.get("ingested") or 0) + int(h.get("awards_ingested") or 0),
+                "fetched": int(h.get("pages_fetched") or max_p),
+                "errors": err_cnt,
+                "issue_summary": h.get("error_message") or (f"{err_cnt} erreur(s) AO" if err_cnt > 0 else None),
+            })
+    except Exception as e:
+        logger.debug(f"[DailyPlan] AO gather failed: {e}")
+
+    try:
+        aw_state = awards_batch_manager.get_dashboard_state()
+        aw_list = list(aw_state.get("history") or [])
+        if aw_state.get("is_running") and aw_state.get("active_job"):
+            aj = aw_state["active_job"]
+            if not any(x.get("batch_id") == aj.get("batch_id") for x in aw_list):
+                aw_list.insert(0, aj)
+        for a in aw_list:
+            dt_start = _parse_local_dt(a.get("started_at"))
+            if not dt_start:
+                continue
+            dt_end = _parse_local_dt(a.get("completed_at"))
+            err_cnt = int(a.get("errors_count") or 0)
+            raw_st = str(a.get("status") or "completed")
+            st = "partial" if (raw_st in ("completed", "completed_with_errors") and err_cnt > 0) else raw_st
+            trig_by = str(a.get("triggered_by") or "")
+            all_runs.append({
+                "source_kind": "awards",
+                "batch_id": a.get("batch_id") or "AW",
+                "date": dt_start.date().isoformat(),
+                "hour": dt_start.hour,
+                "minute": dt_start.minute,
+                "started_hhmm": dt_start.strftime("%H:%M"),
+                "ended_hhmm": dt_end.strftime("%H:%M") if dt_end else None,
+                "duration_seconds": round(float(a.get("duration_seconds") or 0), 1),
+                "trigger_type": "awards",
+                "triggered_by": trig_by,
+                "is_auto": _is_auto_trigger("", trig_by),
+                "is_daily_full": False,
+                "status": st,
+                "ingested": int(a.get("awards_ingested") or 0),
+                "fetched": int(a.get("pages_completed") or a.get("pages_requested") or 0),
+                "errors": err_cnt,
+                "issue_summary": a.get("error_details") or (f"{err_cnt} erreur(s) Awards" if err_cnt > 0 else None),
+            })
+    except Exception as e:
+        logger.debug(f"[DailyPlan] Awards gather failed: {e}")
+
+    # 2. Check Daily Digest email logs & watermarks for selected_date
+    digest_logs_for_day: List[Dict[str, Any]] = []
+    watermarks_map: Dict[str, Optional[str]] = {}
+    try:
+        day_start_utc = datetime.combine(selected_date, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
+        day_end_utc = datetime.combine(selected_date, datetime.max.time(), tzinfo=tz).astimezone(timezone.utc)
+        res_em = await session.execute(
+            select(EmailDispatchLog)
+            .where(EmailDispatchLog.email_type == "daily_digest")
+            .where(EmailDispatchLog.sent_at >= day_start_utc)
+            .where(EmailDispatchLog.sent_at <= day_end_utc)
+        )
+        for em in res_em.scalars().all():
+            dt_em = _parse_local_dt(em.sent_at)
+            digest_logs_for_day.append({
+                "source_kind": "digest",
+                "batch_id": f"DIGEST-{dt_em.strftime('%H%M') if dt_em else '0900'}",
+                "date": selected_str,
+                "hour": dt_em.hour if dt_em else settings.daily_digest_hour,
+                "minute": dt_em.minute if dt_em else settings.daily_digest_minute,
+                "started_hhmm": dt_em.strftime("%H:%M") if dt_em else f"{settings.daily_digest_hour:02d}:{settings.daily_digest_minute:02d}",
+                "ended_hhmm": dt_em.strftime("%H:%M") if dt_em else None,
+                "duration_seconds": None,
+                "trigger_type": "daily_digest",
+                "triggered_by": "Daemon Digest",
+                "is_auto": True,
+                "is_daily_full": True,
+                "status": "completed" if em.status == "sent" else "failed",
+                "ingested": int(em.offers_count or 0),
+                "fetched": int(em.offers_count or 0),
+                "errors": 0 if em.status == "sent" else 1,
+                "issue_summary": em.error_message,
+            })
+    except Exception as e:
+        logger.debug(f"[DailyPlan] EmailDispatchLog check skipped: {e}")
+
+    try:
+        from src.ingestion.coordinator import IngestionCoordinator
+        for jkey in ("bdc_daily_sync", "ao_daily_sync", "daily_digest"):
+            wm = await IngestionCoordinator.get_watermark(session, jkey)
+            if wm:
+                watermarks_map[jkey] = wm.last_run_date
+    except Exception:
+        pass
+
+    # 3. Build calendar strip (last `days` days ending max(today_local, selected_date))
+    cal_end = max(today_local, selected_date)
+    runs_by_date: Dict[str, List[Dict[str, Any]]] = {}
+    for r in all_runs:
+        runs_by_date.setdefault(r["date"], []).append(r)
+
+    calendar_days: List[Dict[str, Any]] = []
+    for offset in range(days - 1, -1, -1):
+        d = cal_end - timedelta(days=offset)
+        d_str = d.isoformat()
+        d_runs = runs_by_date.get(d_str, [])
+        auto_runs = [r for r in d_runs if r["is_auto"]]
+        err_total = sum(int(r.get("errors") or 0) for r in d_runs)
+        has_fail = any(r["status"] in ("failed", "interrupted", "aborted") for r in d_runs)
+        has_partial = err_total > 0 or any(r["status"] in ("partial", "completed_with_errors") for r in d_runs)
+        has_running = any(r["status"] == "in_progress" for r in d_runs)
+        if has_running:
+            day_status = "running"
+        elif has_fail:
+            day_status = "failed"
+        elif has_partial:
+            day_status = "partial"
+        elif d_runs:
+            day_status = "completed"
+        else:
+            day_status = "empty"
+
+        calendar_days.append({
+            "date": d_str,
+            "day_num": d.day,
+            "weekday_short": ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"][d.weekday()],
+            "is_today": d == today_local,
+            "is_selected": d == selected_date,
+            "status": day_status,
+            "total_runs": len(d_runs),
+            "auto_runs": len(auto_runs),
+            "errors_total": err_total,
+            "ingested_total": sum(int(r.get("ingested") or 0) for r in d_runs),
+        })
+
+    # 4. Build Hour-by-Hour Planned Schedule for selected_date
+    day_runs = list(runs_by_date.get(selected_str, []))
+    use_arq = bool(getattr(settings, "use_unified_arq_scheduler", False))
+
+    planned_defs: List[Dict[str, Any]] = []
+    if use_arq:
+        planned_defs.append({
+            "slot_id": "bdc_daily",
+            "hour": 6,
+            "minute": 45,
+            "title": "Sync Quotidien 100% BDC",
+            "domain": "bdc",
+            "match_kind": "bdc_daily",
+        })
+        planned_defs.append({
+            "slot_id": "ao_daily",
+            "hour": 7,
+            "minute": 30,
+            "title": "Sync Quotidien 100% AO",
+            "domain": "ao",
+            "match_kind": "ao_daily",
+        })
+    else:
+        planned_defs.append({
+            "slot_id": "bdc_daily",
+            "hour": settings.daily_sync_hour,
+            "minute": settings.daily_sync_minute,
+            "title": "Sync Quotidien 100% BDC",
+            "domain": "bdc",
+            "match_kind": "bdc_daily",
+        })
+        planned_defs.append({
+            "slot_id": "ao_daily_am",
+            "hour": settings.ao_sync_hour,
+            "minute": settings.ao_sync_minute,
+            "title": "Sync Quotidien 100% AO (Matin)",
+            "domain": "ao",
+            "match_kind": "ao_daily",
+        })
+
+    if settings.alert_enable_email:
+        planned_defs.append({
+            "slot_id": "daily_digest",
+            "hour": settings.daily_digest_hour,
+            "minute": settings.daily_digest_minute,
+            "title": "Digest Email Quotidien",
+            "domain": "digest",
+            "match_kind": "digest",
+        })
+
+    if not use_arq:
+        planned_defs.append({
+            "slot_id": "ao_daily_pm",
+            "hour": 14,
+            "minute": 0,
+            "title": "Refresh AO Après-midi",
+            "domain": "ao",
+            "match_kind": "ao_pm",
+        })
+
+    hourly_minute = 15 if use_arq else 0
+    for h in range(8, 24):
+        planned_defs.append({
+            "slot_id": f"hourly_{h:02d}",
+            "hour": h,
+            "minute": hourly_minute,
+            "title": "Collecte Horaire Auto (BDC + AO Delta)",
+            "domain": "delta",
+            "match_kind": "hourly",
+        })
+
+    planned_defs.sort(key=lambda x: (x["hour"], x["minute"], x["slot_id"]))
+
+    matched_run_ids: set[str] = set()
+    slots: List[Dict[str, Any]] = []
+
+    for pdef in planned_defs:
+        mk = pdef["match_kind"]
+        sh, sm = pdef["hour"], pdef["minute"]
+        slot_mins = sh * 60 + sm
+        matched: List[Dict[str, Any]] = []
+
+        if mk == "bdc_daily":
+            matched = [r for r in day_runs if r["source_kind"] == "bdc" and r["is_daily_full"]]
+        elif mk == "ao_daily":
+            matched = [r for r in day_runs if r["source_kind"] == "ao" and r["is_daily_full"]]
+        elif mk == "ao_pm":
+            matched = [
+                r for r in day_runs
+                if r["source_kind"] == "ao" and r["is_auto"] and not r["is_daily_full"] and r["hour"] == 14
+            ]
+        elif mk == "digest":
+            matched = list(digest_logs_for_day)
+        elif mk == "hourly":
+            matched = [
+                r for r in day_runs
+                if r["is_auto"]
+                and not r["is_daily_full"]
+                and r["source_kind"] in ("bdc", "ao")
+                and r["hour"] == sh
+                and f"{r['source_kind']}:{r['batch_id']}" not in matched_run_ids
+            ]
+
+        for m in matched:
+            matched_run_ids.add(f"{m['source_kind']}:{m['batch_id']}")
+
+        # Determine slot status
+        issue_msgs = [m["issue_summary"] for m in matched if m.get("issue_summary")]
+        total_err = sum(int(m.get("errors") or 0) for m in matched)
+        total_ing = sum(int(m.get("ingested") or 0) for m in matched)
+
+        if any(m["status"] == "in_progress" for m in matched):
+            slot_status = "running"
+        elif any(m["status"] in ("failed", "interrupted", "aborted") for m in matched):
+            slot_status = "failed"
+        elif total_err > 0 or any(m["status"] in ("partial", "completed_with_errors") for m in matched):
+            slot_status = "partial"
+        elif matched:
+            slot_status = "completed"
+        elif mk == "bdc_daily" and watermarks_map.get("bdc_daily_sync") == selected_str:
+            slot_status = "completed"
+        elif mk == "ao_daily" and watermarks_map.get("ao_daily_sync") in (selected_str, f"{selected_str}-am"):
+            slot_status = "completed"
+        elif mk == "digest" and watermarks_map.get("daily_digest") == selected_str:
+            slot_status = "completed"
+        elif is_past or (is_today and now_mins > slot_mins + 35):
+            slot_status = "missed"
+            issue_msgs.append("Créneau non exécuté à l'heure prévue (worker inactif ou verrou en cours).")
+        else:
+            slot_status = "planned"
+
+        slots.append({
+            "slot_id": pdef["slot_id"],
+            "planned_time": f"{sh:02d}:{sm:02d}",
+            "hour": sh,
+            "title": pdef["title"],
+            "domain": pdef["domain"],
+            "status": slot_status,
+            "actual_time": matched[0]["started_hhmm"] if matched else None,
+            "ingested": total_ing,
+            "errors": total_err,
+            "issue_summary": " | ".join(issue_msgs) if issue_msgs else None,
+            "runs": matched,
+        })
+
+    extra_runs = [
+        r for r in day_runs
+        if f"{r['source_kind']}:{r['batch_id']}" not in matched_run_ids
+    ]
+    extra_runs.sort(key=lambda x: (x["hour"], x["minute"]), reverse=True)
+
+    summary = {
+        "planned_total": len(slots),
+        "completed_count": sum(1 for s in slots if s["status"] == "completed"),
+        "partial_count": sum(1 for s in slots if s["status"] == "partial"),
+        "failed_count": sum(1 for s in slots if s["status"] == "failed"),
+        "missed_count": sum(1 for s in slots if s["status"] == "missed"),
+        "running_count": sum(1 for s in slots if s["status"] == "running"),
+        "upcoming_count": sum(1 for s in slots if s["status"] == "planned"),
+        "issues_count": sum(1 for s in slots if s["status"] in ("partial", "failed", "missed")),
+        "auto_runs_count": sum(1 for r in day_runs if r["is_auto"]),
+        "manual_runs_count": sum(1 for r in day_runs if not r["is_auto"]),
+    }
+
+    return {
+        "selected_date": selected_str,
+        "today_date": today_local.isoformat(),
+        "now_local": now_local.strftime("%H:%M"),
+        "timezone": settings.digest_timezone,
+        "scheduler_mode": "arq" if use_arq else "legacy_daemon",
+        "is_today": is_today,
+        "summary": summary,
+        "calendar_days": calendar_days,
+        "slots": slots,
+        "extra_runs": extra_runs,
     }
 
 @router.get("/audit-date")
@@ -573,6 +1031,94 @@ async def retry_missed_or_failed_batch(
         "status": "retry_started",
         "message": f"Relance du lot {batch_id} enclenchée par {user.full_name}."
     }
+
+@router.post("/batches/{batch_id}/pause")
+async def pause_ingestion_batch(
+    batch_id: str,
+    user: User = Depends(require_role(["admin"])),
+):
+    """
+    Gracefully pauses a running BDC, AO, or Awards batch after saving its checkpoint so it can
+    be resumed cleanly from the exact item/page without restarting from scratch.
+    """
+    from src.core.redis_bus import request_batch_control
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+
+    ao_ingestion_manager.request_pause()
+    await request_batch_control("awards", batch_id, mode="pause", requested_by=user.full_name)
+    res = await batch_manager.pause_batch_async(user_name=user.full_name, batch_id=batch_id)
+    return res
+
+
+@router.post("/batches/{batch_id}/resume", status_code=202)
+async def resume_ingestion_batch(
+    batch_id: str,
+    user: User = Depends(require_role(["admin"])),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """
+    Resumes a paused, interrupted, or incomplete batch (BDC, AO, or Awards) from its saved
+    PostgreSQL checkpoint without re-crawling already completed items/pages.
+    """
+    from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
+    from src.models.batch import IngestionBatch
+
+    row = (
+        await session.execute(select(IngestionBatch).where(IngestionBatch.batch_id == batch_id))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Lot '{batch_id}' introuvable.")
+
+    domain = getattr(row, "domain", "bdc") or "bdc"
+    lock_dom = "ao" if domain == "ao" else ("awards:bdc" if domain == "awards" else "bdc")
+    if await get_ingestion_lock(lock_dom):
+        raise HTTPException(status_code=409, detail=f"Un autre lot '{domain}' est déjà en cours d'exécution.")
+
+    row.pause_requested = False
+    await session.commit()
+
+    async def _local(job_id: str):
+        from src.workers.tasks import task_resume_batch
+        return await task_resume_batch({"job_id": job_id}, batch_id=batch_id, triggered_by=user.full_name)
+
+    meta = await enqueue_job(
+        "task_resume_batch",
+        batch_id=batch_id,
+        triggered_by=user.full_name,
+        queue_name=QUEUE_CRAWL,
+        local_coro_factory=_local,
+    )
+    return {
+        "status": "resume_started",
+        "batch_id": batch_id,
+        "domain": domain,
+        "job_id": meta["job_id"],
+        "message": f"▶ Reprise du lot {batch_id} ({domain.upper()}) depuis le checkpoint lancée par {user.full_name}.",
+    }
+
+
+@router.post("/batches/{batch_id}/dismiss")
+async def dismiss_resumable_batch(
+    batch_id: str,
+    user: User = Depends(require_role(["admin"])),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Marks a paused/interrupted batch as closed so it is removed from the recovery banner."""
+    from src.models.batch import IngestionBatch
+
+    row = (
+        await session.execute(select(IngestionBatch).where(IngestionBatch.batch_id == batch_id))
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Lot '{batch_id}' introuvable.")
+    row.resume_eligible = False
+    row.auto_resume = False
+    if row.status == "paused":
+        row.status = "aborted"
+        row.crawl_stop_reason = f"dismissed_by_{user.full_name}"[:64]
+    await session.commit()
+    return {"status": "dismissed", "batch_id": batch_id, "message": f"Lot {batch_id} archivé."}
+
 
 @router.post("/batches/abort")
 async def abort_active_batch(
