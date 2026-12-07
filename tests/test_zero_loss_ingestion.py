@@ -267,3 +267,90 @@ async def test_sync_batches_with_db_does_not_revert_completed_to_stale_in_progre
     assert bm.batches[0].cards_scraped == 250
     assert bm.batches[0].tenders_ingested == 14
 
+
+@pytest.mark.asyncio
+async def test_mirror_bdc_progress_propagates_abort_and_cancels_task(monkeypatch):
+    import asyncio
+    from src.core import redis_bus
+    from src.workers import tasks as workers_tasks
+
+    monkeypatch.setattr(redis_bus, "get_batch_control", AsyncMock(return_value={"mode": "abort", "batch_id": "BATCH-STUCK"}))
+    monkeypatch.setattr(redis_bus, "clear_batch_control", AsyncMock())
+    monkeypatch.setattr(workers_tasks, "publish_live_ingestion_state", AsyncMock())
+
+    bm = SimpleNamespace(
+        active_batch=SimpleNamespace(batch_id="BATCH-STUCK", to_dict=lambda: {"batch_id": "BATCH-STUCK"}),
+        _abort_requested=False,
+        _pause_requested=False,
+    )
+
+    async def slow_worker():
+        await asyncio.sleep(30)
+
+    target_task = asyncio.create_task(slow_worker())
+    stop_evt = asyncio.Event()
+    await workers_tasks._mirror_bdc_progress(stop_evt, bm, target_task=target_task)
+    await asyncio.sleep(0)
+
+    assert bm._abort_requested is True
+    assert target_task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_restart_ingestion_service_clears_locks_and_requeues(monkeypatch):
+    from src.api.routes import batches as batches_route
+    from src.core import redis_bus
+
+    ctrl_calls = []
+    released_locks = []
+    cleared_states = []
+    enqueued = []
+
+    async def fake_ctrl(domain, batch_id="", mode="abort", requested_by="admin"):
+        ctrl_calls.append((domain, mode))
+        return True
+
+    async def fake_release(domain, owner=None):
+        released_locks.append(domain)
+        return True
+
+    async def fake_publish(domain, payload, ttl_seconds=120):
+        cleared_states.append((domain, payload))
+        return True
+
+    async def fake_enqueue(task_name, *args, **kwargs):
+        enqueued.append(task_name)
+        return f"job-{task_name}"
+
+    monkeypatch.setattr(redis_bus, "request_batch_control", fake_ctrl)
+    monkeypatch.setattr(redis_bus, "release_ingestion_lock", fake_release)
+    monkeypatch.setattr(redis_bus, "publish_live_ingestion_state", fake_publish)
+    monkeypatch.setattr(redis_bus, "clear_batch_control", AsyncMock())
+    monkeypatch.setattr(redis_bus, "clear_all_deferred_jobs", AsyncMock(return_value=2))
+    monkeypatch.setattr(redis_bus, "set_cached_json", AsyncMock())
+    monkeypatch.setattr(redis_bus, "enqueue_job", fake_enqueue)
+    monkeypatch.setattr(batches_route.batch_manager, "abort_batch_async", AsyncMock())
+    monkeypatch.setattr(batches_route.batch_manager, "_reconcile_stale_batches", MagicMock())
+    monkeypatch.setattr(batches_route.batch_manager, "_save_to_storage", MagicMock())
+
+    mock_session = AsyncMock()
+    mock_session.execute = AsyncMock(side_effect=[SimpleNamespace(rowcount=2), SimpleNamespace(rowcount=3)])
+    mock_session.commit = AsyncMock()
+
+    res = await batches_route.restart_ingestion_service(
+        payload=batches_route.RestartIngestionServiceRequest(requeue_bdc=True, requeue_ao=True, reason="unit_test"),
+        user=SimpleNamespace(email="admin@bergag.ma"),
+        session=mock_session,
+    )
+
+    assert res["status"] == "restarted"
+    assert res["batches_closed"] == 2
+    assert res["retries_reset"] == 3
+    assert res["deferred_cleared"] == 2
+    assert ("bdc", "abort") in ctrl_calls
+    assert "bdc" in released_locks
+    assert ("bdc", None) in cleared_states
+    assert res["requeued_jobs"]["bdc"] == "job-task_run_bdc_active_sync"
+    assert res["requeued_jobs"]["ao"] == "job-task_run_ao_sync"
+
+

@@ -1539,7 +1539,8 @@ class IngestionBatchManager:
         self,
         portal_ids: Optional[List[int]] = None,
         user_name: str = "Admin",
-        sync_all: bool = False
+        sync_all: bool = False,
+        skip_final_audit: bool = False,
     ) -> Dict[str, Any]:
         """
         Directly targets and ingests missing active tenders so the database is 100% aligned
@@ -1586,6 +1587,9 @@ class IngestionBatchManager:
                 from src.scraper.ingestion_service import IngestionService
                 service = IngestionService(session, client)
                 for pid in portal_ids:
+                    if self._abort_requested or self._pause_requested:
+                        logger.info("[BatchManager] Reconcile missing active tenders interrupted by operator.")
+                        break
                     try:
                         raw_detail, detail_data = await service.detail_spider.fetch_detail(pid)
                         await service.ingest_tender_detail(detail_data, raw_log=raw_detail, skip_if_exists=False)
@@ -1604,6 +1608,13 @@ class IngestionBatchManager:
         for k in list(self._audit_cache_times.keys()):
             if "active" in k:
                 del self._audit_cache_times[k]
+
+        if skip_final_audit or self._abort_requested or self._pause_requested:
+            return {
+                "status": "reconciled",
+                "imported_count": imported_count,
+                "message": f"⚡ {imported_count} avis actif(s) importé(s) avec succès dans votre base.",
+            }
 
         if imported_count > 0:
             await self._run_post_ingestion_scoring()
@@ -2456,26 +2467,34 @@ class IngestionBatchManager:
             # Guarantee 100% active BDC coverage: if pages < full market and missing active IDs remain,
             # auto-reconcile only the truly missing ones (skipping anything already active in DB).
             import os as _os_bm
-            if not self._abort_requested and not _os_bm.environ.get("PYTEST_CURRENT_TEST"):
+            if not self._abort_requested and not self._pause_requested and not _os_bm.environ.get("PYTEST_CURRENT_TEST"):
                 try:
-                    gap_audit = await self.audit_active_tenders_coverage(force_refresh=True, deep_scan=False)
-                    if (gap_audit.get("total_unimported_count", 0) or 0) > 0:
+                    gap_audit = await asyncio.wait_for(
+                        self.audit_active_tenders_coverage(force_refresh=True, deep_scan=False),
+                        timeout=30.0,
+                    )
+                    if (gap_audit.get("total_unimported_count", 0) or 0) > 0 and not (self._abort_requested or self._pause_requested):
                         record.current_step = (
                             f"Phase 3b : Rattrapage automatique de {gap_audit.get('total_unimported_count')} "
                             f"avis actif(s) manquant(s)..."
                         )
-                        deep_audit = await self.audit_active_tenders_coverage(force_refresh=True, deep_scan=True)
+                        deep_audit = await asyncio.wait_for(
+                            self.audit_active_tenders_coverage(force_refresh=True, deep_scan=True),
+                            timeout=90.0,
+                        )
                         missing_pids = deep_audit.get("missing_portal_ids", [])
-                        if missing_pids:
+                        if missing_pids and not (self._abort_requested or self._pause_requested):
                             rec_res = await self.reconcile_missing_active_tenders(
                                 portal_ids=missing_pids,
                                 user_name=user_name,
+                                skip_final_audit=True,
                             )
                             record.tenders_ingested += int(rec_res.get("imported_count", 0) or 0)
                 except Exception as e_gap:
                     logger.debug(f"[BatchManager] Post-crawl active gap check skipped: {e_gap}")
 
-            await self._run_post_ingestion_scoring()
+            if not self._abort_requested and not self._pause_requested:
+                await self._run_post_ingestion_scoring()
             
             duration = (datetime.now() - start_time).total_seconds()
             record.completed_at = datetime.now()
@@ -2504,27 +2523,36 @@ class IngestionBatchManager:
             
             logger.info(f"[BatchManager] Batch {batch_id} successfully finalized in {duration:.1f}s.")
         except asyncio.CancelledError:
-            from src.ingestion.coordinator import IngestionCoordinator
-            cp_inc = {
-                "mode": "incremental",
-                "phase": record.current_phase,
-                "params": {"pages": pages, "send_emails": send_emails, "trigger_type": trigger_type},
-                "total_items": pages * 50,
-            }
-            record.status = "paused"
-            record.resume_eligible = True
-            record.crawl_stop_reason = "server_restart"
-            record.completed_at = datetime.now()
-            record.duration_seconds = (datetime.now() - start_time).total_seconds()
-            record.current_step = "Mis en pause automatique (redémarrage serveur) — prêt à continuer."
-            try:
-                async with async_session_factory() as p_sess:
-                    await IngestionCoordinator.mark_batch_paused(
-                        p_sess, batch_id, checkpoint_data=cp_inc, reason="server_restart", step_message=record.current_step
-                    )
-                    await p_sess.commit()
-            except Exception:
-                pass
+            if self._abort_requested:
+                record.status = "aborted"
+                record.resume_eligible = False
+                record.crawl_stop_reason = "aborted"
+                record.completed_at = datetime.now()
+                record.duration_seconds = (datetime.now() - start_time).total_seconds()
+                record.progress_pct = 100
+                record.current_step = f"Lot interrompu manuellement après {record.tenders_ingested} avis ingérés."
+            else:
+                from src.ingestion.coordinator import IngestionCoordinator
+                cp_inc = {
+                    "mode": "incremental",
+                    "phase": record.current_phase,
+                    "params": {"pages": pages, "send_emails": send_emails, "trigger_type": trigger_type},
+                    "total_items": pages * 50,
+                }
+                record.status = "paused"
+                record.resume_eligible = True
+                record.crawl_stop_reason = "server_restart"
+                record.completed_at = datetime.now()
+                record.duration_seconds = (datetime.now() - start_time).total_seconds()
+                record.current_step = "Mis en pause automatique (redémarrage serveur) — prêt à continuer."
+                try:
+                    async with async_session_factory() as p_sess:
+                        await IngestionCoordinator.mark_batch_paused(
+                            p_sess, batch_id, checkpoint_data=cp_inc, reason="server_restart", step_message=record.current_step
+                        )
+                        await p_sess.commit()
+                except Exception:
+                    pass
             raise
         except Exception as e:
             logger.error(f"[BatchManager] Batch {batch_id} failed: {e}", exc_info=True)

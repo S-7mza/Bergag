@@ -519,3 +519,23 @@ async def list_deferred_jobs(domains: tuple[str, ...] = ("bdc", "ao", "ao:awards
             if isinstance(entry, dict):
                 items.append(entry)
     return items
+
+
+async def clear_all_deferred_jobs(domains: tuple[str, ...] = ("bdc", "ao", "ao:awards", "awards")) -> int:
+    """Clears all deferred job entries across Redis and local fallback."""
+    cleared = 0
+    r = await get_redis_client()
+    try:
+        for dom in domains:
+            if dom in _LOCAL_PENDING_JOBS:
+                cleared += len(_LOCAL_PENDING_JOBS.pop(dom, {}) or {})
+            if r is not None:
+                try:
+                    res = await r.delete(f"bergag:pending:ingestion:{dom}")
+                    cleared += int(res or 0)
+                except Exception:
+                    pass
+    finally:
+        if r is not None:
+            await r.aclose()
+    return cleared

@@ -921,6 +921,169 @@ async def run_watchdog_recovery(
     return {"status": "ok", **rep}
 
 
+class RestartIngestionServiceRequest(BaseModel):
+    requeue_bdc: bool = True
+    requeue_ao: bool = False
+    reason: Optional[str] = None
+
+
+@router.post("/service/restart")
+async def restart_ingestion_service(
+    payload: Optional[RestartIngestionServiceRequest] = None,
+    user: User = Depends(require_role(["admin"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """
+    Full ingestion service reset & restart:
+    1. Broadcasts immediate abort signals to BDC, AO, and Awards workers via Redis.
+    2. Marks all in_progress/paused DB batches as 'aborted' (clearing auto_resume) and resets orphaned retry items.
+    3. Releases all distributed ingestion locks, live progress snapshots, control flags, and deferred queues.
+    4. Optionally re-enqueues fresh active sync jobs on QUEUE_CRAWL.
+    """
+    from datetime import datetime, timezone
+    from sqlalchemy import update
+    from src.core.redis_bus import (
+        publish_live_ingestion_state,
+        release_ingestion_lock,
+        request_batch_control,
+        clear_batch_control,
+        clear_all_deferred_jobs,
+        set_cached_json,
+        enqueue_job,
+        QUEUE_CRAWL,
+    )
+    from src.models.batch import IngestionBatch, IngestionRetryItem
+
+    req = payload or RestartIngestionServiceRequest()
+    actor = getattr(user, "email", None) or "admin"
+    reason = (req.reason or "manual_service_restart").strip() or "manual_service_restart"
+
+    # 1. Broadcast abort signals to running workers before clearing state
+    for domain in ("bdc", "ao", "awards"):
+        try:
+            await request_batch_control(domain, batch_id="", mode="abort", requested_by=actor)
+        except Exception:
+            pass
+    try:
+        await set_cached_json("bergag:abort:ao", {"requested": True, "by": actor}, ttl_seconds=300)
+    except Exception:
+        pass
+
+    # 2. Abort in-memory managers in this web process
+    try:
+        batch_manager._abort_requested = True
+        await batch_manager.abort_batch_async()
+    except Exception:
+        pass
+    try:
+        from src.engine.awards_batch_manager import awards_batch_manager
+
+        if awards_batch_manager:
+            awards_batch_manager._abort_requested = True
+            awards_batch_manager._running = False
+    except Exception:
+        pass
+
+    # 3. Close all active/paused DB batches cleanly & reset orphaned retry locks
+    now_utc = datetime.now(timezone.utc)
+    res = await session.execute(
+        update(IngestionBatch)
+        .where(IngestionBatch.status.in_(["in_progress", "paused"]))
+        .values(
+            status="aborted",
+            completed_at=now_utc,
+            resume_eligible=False,
+            auto_resume=False,
+            crawl_stop_reason=reason,
+        )
+    )
+    batches_closed = int(getattr(res, "rowcount", 0) or 0)
+
+    retry_res = await session.execute(
+        update(IngestionRetryItem)
+        .where(IngestionRetryItem.status == "in_progress")
+        .values(status="pending", next_retry_at=now_utc)
+    )
+    retries_reset = int(getattr(retry_res, "rowcount", 0) or 0)
+    await session.commit()
+
+    # 4. Sync in-memory batch ledger
+    try:
+        batch_manager._reconcile_stale_batches(max_age_minutes=0)
+        batch_manager._save_to_storage()
+        batch_manager._dashboard_cache = None
+    except Exception:
+        pass
+
+    # 5. Release all distributed locks, live state, and deferred queues
+    locks_cleared = []
+    for lock_domain in ("bdc", "ao", "awards", "awards:bdc", "ao:awards"):
+        try:
+            await release_ingestion_lock(lock_domain)
+            locks_cleared.append(lock_domain)
+        except Exception:
+            pass
+
+    for state_domain in ("bdc", "ao", "awards"):
+        try:
+            await publish_live_ingestion_state(state_domain, None)
+        except Exception:
+            pass
+
+    deferred_cleared = 0
+    try:
+        deferred_cleared = await clear_all_deferred_jobs()
+    except Exception:
+        deferred_cleared = 0
+
+    # Clear control flags shortly after workers notice abort (or if none were running)
+    for ctrl_domain in ("ao", "awards"):
+        try:
+            await clear_batch_control(ctrl_domain)
+        except Exception:
+            pass
+
+    # 6. Optionally re-enqueue fresh active sync jobs
+    requeued_jobs: Dict[str, Any] = {}
+    if req.requeue_bdc:
+        try:
+            jid = await enqueue_job(
+                "task_run_bdc_active_sync",
+                user_name=f"{actor} (Restart)",
+                queue_name=QUEUE_CRAWL,
+            )
+            requeued_jobs["bdc"] = jid
+        except Exception as err:
+            requeued_jobs["bdc_error"] = str(err)
+
+    if req.requeue_ao:
+        try:
+            jid = await enqueue_job(
+                "task_run_ao_sync",
+                max_pages=5,
+                include_awards=True,
+                triggered_by=f"{actor} (Restart)",
+                include_active=True,
+                queue_name=QUEUE_CRAWL,
+            )
+            requeued_jobs["ao"] = jid
+        except Exception as err:
+            requeued_jobs["ao_error"] = str(err)
+
+    logger.warning(
+        f"[Service Restart] by={actor} batches_closed={batches_closed} "
+        f"retries_reset={retries_reset} deferred_cleared={deferred_cleared} requeued={requeued_jobs}"
+    )
+    return {
+        "status": "restarted",
+        "batches_closed": batches_closed,
+        "retries_reset": retries_reset,
+        "locks_cleared": locks_cleared,
+        "deferred_cleared": deferred_cleared,
+        "requeued_jobs": requeued_jobs,
+    }
+
+
 @router.post("/audit-active/sync-all", status_code=202)
 async def sync_all_active_tenders_endpoint(
     req: Optional[SyncAllActiveRequest] = None,

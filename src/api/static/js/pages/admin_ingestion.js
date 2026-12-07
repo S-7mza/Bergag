@@ -25,6 +25,10 @@ function adminIngestionPage() {
         expandedBatchKey: null,
         batchConflictModal: null,
         conflictActionBusy: false,
+        showRestartModal: false,
+        restartingService: false,
+        restartRequeueBdc: true,
+        restartRequeueAo: false,
         resumingBatchId: null,
         pausingBatchId: null,
         activeAudit: null,
@@ -910,6 +914,44 @@ function adminIngestionPage() {
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur arrêt AO.', 'error');
+            }
+        },
+
+        async restartIngestionService() {
+            this.restartingService = true;
+            try {
+                const res = await window.BergagAPI.post('/api/admin/ingestion/service/restart', {
+                    requeue_bdc: !!this.restartRequeueBdc,
+                    requeue_ao: !!this.restartRequeueAo,
+                    reason: 'admin_ui_restart',
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    this.showRestartModal = false;
+                    this.batchConflictModal = null;
+                    this.forcePollUntil = Date.now() + 20000;
+                    const closed = data.batches_closed || 0;
+                    const locks = (data.locks_cleared || []).length;
+                    const rq = Object.entries(data.requeued_jobs || {})
+                        .filter(([k, v]) => v && !k.endsWith('_error'))
+                        .map(([k]) => k.toUpperCase())
+                        .join(' + ');
+                    Alpine.store('app').showToast(
+                        `Service réinitialisé (${closed} lot(s) clos, ${locks} verrous libérés)${rq ? ' · Relance : ' + rq : ''}`,
+                        'success'
+                    );
+                    await Promise.all([
+                        this.fetchIngestionDashboard(),
+                        this.fetchAoStatus(),
+                        this.fetchAwardsData(),
+                    ]);
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur lors du redémarrage du service.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau lors du redémarrage du service.', 'error');
+            } finally {
+                this.restartingService = false;
             }
         },
 

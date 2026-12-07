@@ -162,10 +162,47 @@ async def task_attachment_fetch_and_extract(ctx: Dict[str, Any], portal_id: int)
     return result
 
 
-async def _mirror_bdc_progress(stop_event: asyncio.Event, batch_manager: Any) -> None:
+async def _mirror_bdc_progress(
+    stop_event: asyncio.Event,
+    batch_manager: Any,
+    target_task: Optional[asyncio.Task] = None,
+) -> None:
+    """
+    Mirrors in-memory BatchManager progress to Redis and bridges cross-process
+    Pause/Abort control signals written by the web process into worker-crawl.
+    """
+    from src.core.redis_bus import get_batch_control, clear_batch_control
+
     while not stop_event.is_set():
         active = getattr(batch_manager, "active_batch", None)
-        if active is not None:
+        try:
+            ctrl = await get_batch_control("bdc")
+        except Exception:
+            ctrl = None
+
+        if isinstance(ctrl, dict) and ctrl.get("mode") in ("pause", "abort"):
+            ctrl_mode = ctrl.get("mode")
+            ctrl_bid = str(ctrl.get("batch_id") or "").strip()
+            active_bid = str(getattr(active, "batch_id", "") or "").strip()
+            if not ctrl_bid or not active_bid or ctrl_bid == active_bid:
+                if ctrl_mode == "abort":
+                    batch_manager._abort_requested = True
+                    batch_manager._pause_requested = False
+                    logger.warning(f"[ARQ BDC] Remote ABORT received for {active_bid or ctrl_bid}; interrupting task.")
+                    try:
+                        await clear_batch_control("bdc")
+                        await publish_live_ingestion_state("bdc", None)
+                    except Exception:
+                        pass
+                    if target_task is not None and not target_task.done():
+                        target_task.cancel()
+                    break
+                elif ctrl_mode == "pause":
+                    if not getattr(batch_manager, "_pause_requested", False):
+                        logger.info(f"[ARQ BDC] Remote PAUSE received for {active_bid or ctrl_bid}.")
+                    batch_manager._pause_requested = True
+
+        if active is not None and not getattr(batch_manager, "_abort_requested", False):
             await publish_live_ingestion_state("bdc", active.to_dict(), ttl_seconds=120)
         await asyncio.sleep(1.5)
 
@@ -265,12 +302,15 @@ async def task_run_ingestion_batch(
         return deferred
 
     stop_evt = asyncio.Event()
-    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager))
+    batch_task = asyncio.create_task(
+        batch_manager.execute_batch(pages=pages, trigger_type=trigger_type, user_name=user_name)
+    )
+    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager, target_task=batch_task))
     hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "bdc", lock_owner, ttl_seconds=1800))
     try:
         if job_id:
             await update_job_state(job_id, status="in_progress", progress=10, message=f"Ingestion BDC ({pages} pages)...")
-        batch = await batch_manager.execute_batch(pages=pages, trigger_type=trigger_type, user_name=user_name)
+        batch = await batch_task
         await _post_ingestion_sync_and_cache(None)
         res = {
             "batch_id": str(getattr(batch, "batch_id", "")),
@@ -280,8 +320,19 @@ async def task_run_ingestion_batch(
         if job_id:
             await update_job_state(job_id, status="complete", progress=100, message="Lot BDC terminé", result=res)
         return res
+    except asyncio.CancelledError:
+        res = {
+            "batch_id": str(getattr(getattr(batch_manager, "active_batch", None), "batch_id", "")),
+            "status": "aborted",
+            "tenders_ingested": int(getattr(getattr(batch_manager, "active_batch", None), "tenders_ingested", 0) or 0),
+        }
+        if job_id:
+            await update_job_state(job_id, status="aborted", progress=100, message="Lot BDC arrêté par l'utilisateur", result=res)
+        return res
     finally:
         stop_evt.set()
+        if not batch_task.done():
+            batch_task.cancel()
         mirror_task.cancel()
         hb_task.cancel()
         await publish_live_ingestion_state("bdc", None)
@@ -313,16 +364,19 @@ async def task_run_bdc_active_sync(
         return deferred
 
     stop_evt = asyncio.Event()
-    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager))
-    hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "bdc", lock_owner, ttl_seconds=3600))
-    try:
-        if job_id:
-            await update_job_state(job_id, status="in_progress", progress=10, message="Sync 100% Marché Actif BDC...")
-        batch = await batch_manager.execute_active_sync_batch(
+    batch_task = asyncio.create_task(
+        batch_manager.execute_active_sync_batch(
             user_name=user_name,
             target_portal_ids=target_portal_ids,
             resume_batch_id=resume_batch_id,
         )
+    )
+    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager, target_task=batch_task))
+    hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "bdc", lock_owner, ttl_seconds=3600))
+    try:
+        if job_id:
+            await update_job_state(job_id, status="in_progress", progress=10, message="Sync 100% Marché Actif BDC...")
+        batch = await batch_task
         await _post_ingestion_sync_and_cache(None)
         b_status = getattr(batch, "status", "completed")
         if target_portal_ids is None and b_status in ("completed", "completed_with_retries"):
@@ -353,8 +407,19 @@ async def task_run_bdc_active_sync(
         if job_id:
             await update_job_state(job_id, status="complete", progress=100, message="Sync 100% BDC terminée", result=res)
         return res
+    except asyncio.CancelledError:
+        res = {
+            "batch_id": str(getattr(getattr(batch_manager, "active_batch", None), "batch_id", "")),
+            "status": "aborted",
+            "tenders_ingested": int(getattr(getattr(batch_manager, "active_batch", None), "tenders_ingested", 0) or 0),
+        }
+        if job_id:
+            await update_job_state(job_id, status="aborted", progress=100, message="Sync 100% BDC arrêtée par l'utilisateur", result=res)
+        return res
     finally:
         stop_evt.set()
+        if not batch_task.done():
+            batch_task.cancel()
         mirror_task.cancel()
         hb_task.cancel()
         await publish_live_ingestion_state("bdc", None)
@@ -378,11 +443,8 @@ async def task_run_bdc_historical(
         return {"status": "locked", "message": "Un lot BDC est déjà en cours."}
 
     stop_evt = asyncio.Event()
-    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager))
-    try:
-        if job_id:
-            await update_job_state(job_id, status="in_progress", progress=10, message=f"Rattrapage historique {start_date}...")
-        batch = await batch_manager.execute_historical_batch(
+    batch_task = asyncio.create_task(
+        batch_manager.execute_historical_batch(
             start_date=start_date,
             end_date=end_date,
             max_pages=max_pages,
@@ -391,13 +453,29 @@ async def task_run_bdc_historical(
             user_name=user_name,
             send_emails=send_emails,
         )
+    )
+    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager, target_task=batch_task))
+    try:
+        if job_id:
+            await update_job_state(job_id, status="in_progress", progress=10, message=f"Rattrapage historique {start_date}...")
+        batch = await batch_task
         await _post_ingestion_sync_and_cache(None)
         res = {"batch_id": str(getattr(batch, "batch_id", "")), "status": getattr(batch, "status", "completed")}
         if job_id:
             await update_job_state(job_id, status="complete", progress=100, message="Lot historique terminé", result=res)
         return res
+    except asyncio.CancelledError:
+        res = {
+            "batch_id": str(getattr(getattr(batch_manager, "active_batch", None), "batch_id", "")),
+            "status": "aborted",
+        }
+        if job_id:
+            await update_job_state(job_id, status="aborted", progress=100, message="Lot historique arrêté par l'utilisateur", result=res)
+        return res
     finally:
         stop_evt.set()
+        if not batch_task.done():
+            batch_task.cancel()
         mirror_task.cancel()
         await publish_live_ingestion_state("bdc", None)
         await release_ingestion_lock("bdc")
@@ -776,31 +854,41 @@ async def task_resume_batch(
     if deferred is not None:
         return deferred
     stop_evt = asyncio.Event()
-    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager))
+    mode = cp.get("mode", "active_sync")
+    if mode == "incremental":
+        params = dict(cp.get("params") or {})
+        batch_coro = batch_manager.execute_batch(
+            pages=int(params.get("pages") or 5),
+            trigger_type=str(params.get("trigger_type") or "manual"),
+            user_name=triggered_by,
+            send_emails=bool(params.get("send_emails", False)),
+        )
+    else:
+        batch_coro = batch_manager.execute_active_sync_batch(
+            user_name=triggered_by,
+            resume_batch_id=batch_id,
+        )
+    batch_task = asyncio.create_task(batch_coro)
+    mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager, target_task=batch_task))
     hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "bdc", lock_owner, ttl_seconds=3600))
     try:
-        mode = cp.get("mode", "active_sync")
-        if mode == "incremental":
-            params = dict(cp.get("params") or {})
-            batch = await batch_manager.execute_batch(
-                pages=int(params.get("pages") or 5),
-                trigger_type=str(params.get("trigger_type") or "manual"),
-                user_name=triggered_by,
-                send_emails=bool(params.get("send_emails", False)),
-            )
-        else:
-            batch = await batch_manager.execute_active_sync_batch(
-                user_name=triggered_by,
-                resume_batch_id=batch_id,
-            )
+        batch = await batch_task
         await _post_ingestion_sync_and_cache(None)
         return {
             "batch_id": str(getattr(batch, "batch_id", batch_id)),
             "status": getattr(batch, "status", "completed"),
             "tenders_ingested": getattr(batch, "tenders_ingested", 0),
         }
+    except asyncio.CancelledError:
+        return {
+            "batch_id": str(getattr(getattr(batch_manager, "active_batch", None), "batch_id", batch_id)),
+            "status": "aborted",
+            "tenders_ingested": int(getattr(getattr(batch_manager, "active_batch", None), "tenders_ingested", 0) or 0),
+        }
     finally:
         stop_evt.set()
+        if not batch_task.done():
+            batch_task.cancel()
         mirror_task.cancel()
         hb_task.cancel()
         await publish_live_ingestion_state("bdc", None)
