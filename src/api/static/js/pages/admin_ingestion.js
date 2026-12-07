@@ -23,6 +23,8 @@ function adminIngestionPage() {
         showAoAdvancedTools: false,
         showPlanTimeline: false,
         expandedBatchKey: null,
+        batchConflictModal: null,
+        conflictActionBusy: false,
         resumingBatchId: null,
         pausingBatchId: null,
         activeAudit: null,
@@ -380,12 +382,83 @@ function adminIngestionPage() {
             }
         },
 
+        _handleBatchConflict(res, data, requestedLabel, retryFn) {
+            if (res.status === 409 || data?.status === 'conflict' || data?.status === 'already_running') {
+                const rawConflict = data?.conflict || {};
+                this.batchConflictModal = {
+                    message: data?.detail || data?.message || 'Un autre lot est déjà en cours d’exécution.',
+                    requestedLabel: requestedLabel || 'Nouveau lot',
+                    retryFn: retryFn || null,
+                    conflict: {
+                        domain: rawConflict.domain || 'bdc',
+                        batch_id: rawConflict.batch_id || null,
+                        trigger_type: rawConflict.trigger_type || rawConflict.domain || 'bdc',
+                        progress_pct: rawConflict.progress_pct ?? null,
+                        current_step: rawConflict.current_step || data?.detail || data?.message || 'Lot en cours d’exécution',
+                        started_at: rawConflict.started_at || null,
+                        created_by: rawConflict.created_by || null,
+                        lock_owner: rawConflict.lock_owner || null,
+                        lock_acquired_at: rawConflict.lock_acquired_at || null,
+                        can_pause: Boolean(rawConflict.can_pause && rawConflict.batch_id),
+                        can_abort: rawConflict.can_abort !== false,
+                    },
+                };
+                return true;
+            }
+            return false;
+        },
+
+        async resolveConflictAndStart(mode = 'abort') {
+            if (!this.batchConflictModal || this.conflictActionBusy) return;
+            const modal = this.batchConflictModal;
+            const c = modal.conflict || {};
+            const dom = c.domain || 'bdc';
+            const bid = c.batch_id;
+            const retryFn = modal.retryFn;
+            this.conflictActionBusy = true;
+            try {
+                let actRes;
+                if (mode === 'pause' && bid) {
+                    actRes = await window.BergagAPI.post(`/api/admin/ingestion/batches/${encodeURIComponent(bid)}/pause`);
+                } else if (dom === 'ao') {
+                    actRes = await window.BergagAPI.post('/api/admin/ao/abort');
+                } else if (dom === 'awards') {
+                    actRes = await window.BergagAPI.post('/api/admin/ingestion/awards/abort');
+                } else {
+                    const qs = bid ? `?batch_id=${encodeURIComponent(bid)}` : '';
+                    actRes = await window.BergagAPI.post(`/api/admin/ingestion/batches/abort${qs}`);
+                }
+                if (actRes && !actRes.ok) {
+                    const errData = await actRes.json().catch(() => ({}));
+                    Alpine.store('app').showToast(errData.detail || 'Impossible d’interrompre le lot en cours.', 'error');
+                    return;
+                }
+                Alpine.store('app').showToast(
+                    mode === 'pause' ? 'Lot mis en pause — lancement du nouveau lot...' : 'Lot actuel annulé — lancement du nouveau lot...',
+                    'info'
+                );
+                this.batchConflictModal = null;
+                await new Promise((r) => setTimeout(r, mode === 'pause' ? 700 : 350));
+                await Promise.all([this.fetchIngestionDashboard(), this.fetchAoStatus(), this.fetchAwardsData()]);
+                if (typeof retryFn === 'function') {
+                    await retryFn();
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau lors de l’interruption.', 'error');
+            } finally {
+                this.conflictActionBusy = false;
+            }
+        },
+
         async triggerIncrementalBatch() {
             try {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/batches/trigger', {
                     pages: parseInt(this.batchPages, 10),
                 });
                 const data = await res.json();
+                if (this._handleBatchConflict(res, data, `Lot manuel BDC (${this.batchPages} pages)`, () => this.triggerIncrementalBatch())) {
+                    return;
+                }
                 if (res.ok) {
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Ingestion BDC Actifs', icon: '📥', message: 'Lot BDC en cours...' });
@@ -413,6 +486,9 @@ function adminIngestionPage() {
                     send_emails: false,
                 });
                 const data = await res.json();
+                if (this._handleBatchConflict(res, data, `Rattrapage historique (${this.histStartDate} → ${this.histEndDate || this.histStartDate})`, () => this.triggerHistoricalBatch())) {
+                    return;
+                }
                 if (res.ok) {
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Ingestion Historique BDC', icon: '📜', message: 'Rattrapage historique...' });
@@ -529,6 +605,9 @@ function adminIngestionPage() {
             try {
                 const res = await window.BergagAPI.post(`/api/admin/ingestion/batches/${encodeURIComponent(batchId)}/pause`);
                 const data = await res.json();
+                if (this._handleBatchConflict(res, data, `Synchronisation AO (${pages}p)`, () => this.triggerAoSync(pagesOverride, includeActive, fullBackfill))) {
+                    return;
+                }
                 if (res.ok) {
                     this.forcePollUntil = Date.now() + 20000;
                     Alpine.store('app').showToast(data.message || 'Pause propre demandée — sauvegarde du checkpoint...', 'warning');
@@ -549,6 +628,9 @@ function adminIngestionPage() {
             try {
                 const res = await window.BergagAPI.post(`/api/admin/ingestion/batches/${encodeURIComponent(batchId)}/resume`);
                 const data = await res.json();
+                if (this._handleBatchConflict(res, data, `Reprise du lot ${batchId}`, () => this.resumeBatch(batchId))) {
+                    return;
+                }
                 if (res.ok) {
                     this.forcePollUntil = Date.now() + 45000;
                     this._registerInJobsCenter(data, { title: `Reprise ${batchId}`, icon: '▶️', message: 'Reprise depuis checkpoint...' });
@@ -613,6 +695,9 @@ function adminIngestionPage() {
             try {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/audit-active/sync-all', {});
                 const data = await res.json();
+                if (this._handleBatchConflict(res, data, 'Synchronisation 100% Marché Actif BDC', () => this.syncAllActiveMarket())) {
+                    return;
+                }
                 if (res.ok) {
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Synchronisation 100% BDC', icon: '📥', message: 'Sync complète BDC...' });
@@ -633,6 +718,9 @@ function adminIngestionPage() {
             try {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/retry-queue/drain?source_type=bdc&limit=40');
                 const data = await res.json();
+                if (this._handleBatchConflict(res, data, 'Rattrapage File Zéro-Perte', () => this.drainRetryQueue())) {
+                    return;
+                }
                 if (res.ok) {
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Rattrapage File Zero-Perte', icon: '🔁', message: 'Drainage de la file...' });
@@ -684,6 +772,9 @@ function adminIngestionPage() {
             try {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/awards/sync', { pages });
                 const data = await res.json();
+                if (this._handleBatchConflict(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages))) {
+                    return;
+                }
                 if (res.ok) {
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Synchronisation Attributions', icon: '🏆', message: 'Collecte des attributions...' });
@@ -747,6 +838,9 @@ function adminIngestionPage() {
                     `/api/admin/ao/sync?max_pages=${pages}&include_awards=${incAw}&include_active=${!!includeActive}&full_backfill=${!!fullBackfill}`
                 );
                 const data = await res.json();
+                if (this._handleBatchConflict(res, data, `Synchronisation AO (${pages}p)`, () => this.triggerAoSync(pagesOverride, includeActive, fullBackfill))) {
+                    return;
+                }
                 if (res.ok) {
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, {
@@ -789,6 +883,9 @@ function adminIngestionPage() {
             try {
                 const res = await window.BergagAPI.post(`/api/admin/ao/backfill-awards?${qs.toString()}`);
                 const data = await res.json();
+                if (this._handleBatchConflict(res, data, `Enrichissement JAL AO (${lim})`, () => this.triggerAoBackfill())) {
+                    return;
+                }
                 if (res.ok) {
                     this._registerInJobsCenter(data, { title: 'Enrichissement JAL AO', icon: '📰', message: 'OCR JAL des attributions AO...' });
                     Alpine.store('app').showToast(data.message || 'Enrichissement JAL lancé.', 'success');

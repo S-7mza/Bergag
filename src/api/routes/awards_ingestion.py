@@ -105,9 +105,10 @@ async def trigger_awards_sync(
     Crawls historical results from /bdc/entreprise/consultation/resultat at pageSize=50.
     """
     if awards_batch_manager.is_sync_running():
-        raise HTTPException(
-            status_code=409,
-            detail="Une synchronisation des attributions est déjà en cours. Veuillez patienter ou l'interrompre."
+        from src.api.routes.batches import build_running_batch_conflict_response
+        return await build_running_batch_conflict_response(
+            "awards",
+            "Une synchronisation des attributions est déjà en cours.",
         )
 
     bg_tasks.add_task(

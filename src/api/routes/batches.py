@@ -2,6 +2,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, Optional, List
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -728,6 +729,112 @@ async def list_retry_queue(
     return await IngestionCoordinator.get_retry_queue_summary(session, limit=limit)
 
 
+async def build_running_batch_conflict_response(
+    domain: str,
+    message: str,
+    session: Optional[AsyncSession] = None,
+) -> JSONResponse:
+    """
+    Returns an HTTP 409 JSONResponse enriched with full metadata about the currently
+    running batch/lock so the Admin UI can display what is running and offer Pause / Abort + Retry.
+    """
+    from src.core.redis_bus import get_ingestion_lock, get_live_ingestion_state
+    from src.models.batch import IngestionBatch
+
+    norm_dom = "awards" if domain in ("awards", "awards:bdc") else ("ao" if domain == "ao" else "bdc")
+    lock_dom = "ao" if norm_dom == "ao" else ("awards:bdc" if norm_dom == "awards" else "bdc")
+
+    lock_info = await get_ingestion_lock(lock_dom)
+    live_state = await get_live_ingestion_state(norm_dom)
+
+    batch_id = None
+    trigger_type = None
+    progress_pct = None
+    current_step = None
+    started_at = None
+    created_by = None
+
+    if isinstance(live_state, dict):
+        batch_id = live_state.get("batch_id") or batch_id
+        trigger_type = live_state.get("trigger_type") or trigger_type
+        progress_pct = live_state.get("progress_pct") if live_state.get("progress_pct") is not None else progress_pct
+        current_step = live_state.get("current_step") or live_state.get("phase_label") or current_step
+        started_at = live_state.get("started_at") or started_at
+        created_by = live_state.get("created_by") or created_by
+
+    if norm_dom == "bdc" and batch_manager.active_batch is not None:
+        ab = batch_manager.active_batch
+        batch_id = ab.batch_id or batch_id
+        trigger_type = ab.trigger_type or trigger_type
+        progress_pct = ab.progress_pct if progress_pct is None else progress_pct
+        current_step = ab.current_step or current_step
+        started_at = ab.started_at.isoformat() if ab.started_at else started_at
+        created_by = ab.created_by or created_by
+    elif norm_dom == "ao":
+        from src.ingestion.ao.pipeline import ao_ingestion_manager
+        if ao_ingestion_manager.is_running and ao_ingestion_manager.current_run:
+            cr = ao_ingestion_manager.current_run
+            batch_id = cr.get("batch_id") or batch_id
+            progress_pct = cr.get("progress_pct") if progress_pct is None else progress_pct
+            current_step = cr.get("phase_label") or current_step
+            started_at = cr.get("started_at") or started_at
+            created_by = cr.get("triggered_by") or created_by
+    elif norm_dom == "awards":
+        from src.ingestion.batches.manager import awards_batch_manager
+        if awards_batch_manager.is_sync_running() and awards_batch_manager.active_job:
+            aj = awards_batch_manager.active_job
+            batch_id = aj.batch_id or batch_id
+            progress_pct = aj.progress_pct if progress_pct is None else progress_pct
+            current_step = aj.current_step or current_step
+            started_at = aj.started_at.isoformat() if aj.started_at else started_at
+            created_by = aj.triggered_by or created_by
+
+    if (not batch_id or str(batch_id).startswith("queued_")) and session is not None:
+        try:
+            row = (
+                await session.execute(
+                    select(IngestionBatch)
+                    .where(IngestionBatch.status == "in_progress")
+                    .order_by(IngestionBatch.started_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if row is not None:
+                batch_id = row.batch_id
+                trigger_type = row.trigger_type or trigger_type
+                progress_pct = row.progress_pct if progress_pct is None else progress_pct
+                current_step = row.current_step or current_step
+                started_at = row.started_at.isoformat() if row.started_at else started_at
+                created_by = row.created_by or created_by
+        except Exception:
+            pass
+
+    if not current_step and lock_info:
+        current_step = f"Verrou actif détenu par {lock_info.get('owner') or 'worker'}"
+
+    return JSONResponse(
+        status_code=409,
+        content={
+            "status": "conflict",
+            "detail": message,
+            "conflict": {
+                "domain": norm_dom,
+                "batch_id": batch_id,
+                "trigger_type": trigger_type or norm_dom,
+                "status": "in_progress",
+                "progress_pct": progress_pct,
+                "current_step": current_step or "Lot en cours d'exécution",
+                "started_at": started_at,
+                "created_by": created_by,
+                "lock_owner": lock_info.get("owner") if isinstance(lock_info, dict) else None,
+                "lock_acquired_at": lock_info.get("acquired_at") if isinstance(lock_info, dict) else None,
+                "can_pause": bool(batch_id and not str(batch_id).startswith("queued_")),
+                "can_abort": True,
+            },
+        },
+    )
+
+
 async def _seed_queued_bdc_live_state(
     job_id: str,
     trigger_type: str,
@@ -772,7 +879,7 @@ async def drain_retry_queue_endpoint(
     from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
 
     if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
-        raise HTTPException(status_code=409, detail="Un lot d'ingestion BDC est déjà en cours d'exécution.")
+        return await build_running_batch_conflict_response("bdc", "Un lot d'ingestion BDC est déjà en cours d'exécution.")
 
     async def _local(job_id: str):
         from src.workers.tasks import task_drain_retry_queue
@@ -825,9 +932,9 @@ async def sync_all_active_tenders_endpoint(
     from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
 
     if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
-        raise HTTPException(
-            status_code=409,
-            detail="Un lot d'ingestion ou de synchronisation est déjà en cours d'exécution. Veuillez patienter."
+        return await build_running_batch_conflict_response(
+            "bdc",
+            "Un lot d'ingestion ou de synchronisation est déjà en cours d'exécution.",
         )
 
     p_ids = req.portal_ids if req else None
@@ -916,9 +1023,9 @@ async def trigger_custom_batch(
     from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
 
     if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
-        raise HTTPException(
-            status_code=409,
-            detail="Un lot d'ingestion est déjà en cours d'exécution."
+        return await build_running_batch_conflict_response(
+            "bdc",
+            "Un lot d'ingestion est déjà en cours d'exécution.",
         )
 
     async def _local(job_id: str):
@@ -961,9 +1068,9 @@ async def trigger_historical_batch_endpoint(
     from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
 
     if batch_manager.active_batch is not None or await get_ingestion_lock("bdc"):
-        raise HTTPException(
-            status_code=409,
-            detail="Un lot d'ingestion est déjà en cours d'exécution. Veuillez patienter ou interrompre le lot actuel."
+        return await build_running_batch_conflict_response(
+            "bdc",
+            "Un lot d'ingestion est déjà en cours d'exécution. Vous pouvez l'interrompre ou le mettre en pause.",
         )
 
     end_d = req.end_date or req.start_date
@@ -1076,7 +1183,11 @@ async def resume_ingestion_batch(
     domain = getattr(row, "domain", "bdc") or "bdc"
     lock_dom = "ao" if domain == "ao" else ("awards:bdc" if domain == "awards" else "bdc")
     if await get_ingestion_lock(lock_dom):
-        raise HTTPException(status_code=409, detail=f"Un autre lot '{domain}' est déjà en cours d'exécution.")
+        return await build_running_batch_conflict_response(
+            domain,
+            f"Un autre lot '{domain}' est déjà en cours d'exécution.",
+            session=session,
+        )
 
     row.pause_requested = False
     await session.commit()
@@ -1130,9 +1241,24 @@ async def abort_active_batch(
     user: User = Depends(require_role(["admin"]))
 ):
     """
-    Aborts the currently running ingestion batch (or a stalled in_progress batch) across DB and workers.
+    Aborts the currently running ingestion batch (or a stalled in_progress batch) across DB, Redis, and workers.
     """
-    return await batch_manager.abort_batch_async(user_name=user.full_name, batch_id=batch_id)
+    from src.core.redis_bus import publish_live_ingestion_state, release_ingestion_lock, request_batch_control
+
+    res = await batch_manager.abort_batch_async(user_name=user.full_name, batch_id=batch_id)
+    try:
+        await request_batch_control("bdc", batch_id or "active", mode="abort", requested_by=user.full_name)
+    except Exception:
+        pass
+    await publish_live_ingestion_state("bdc", None)
+    await release_ingestion_lock("bdc")
+    if res.get("status") == "noop":
+        res = {
+            "status": "aborted",
+            "batch_id": batch_id or "lock_released",
+            "message": f"⚡ Verrou BDC libéré et arrêt transmis par {user.full_name}.",
+        }
+    return res
 
 
 def _summarize_recent_tenders(
@@ -1652,7 +1778,7 @@ async def trigger_ao_sync(
     from src.ingestion.ao.pipeline import ao_ingestion_manager
 
     if ao_ingestion_manager.is_running or await get_ingestion_lock("ao"):
-        return {"success": True, "status": "already_running", "message": "Une synchronisation AO est déjà en cours."}
+        return await build_running_batch_conflict_response("ao", "Une synchronisation AO est déjà en cours.")
 
     # Any catch-up request spanning >= 20 pages (e.g. 50p, 117p, 300p) must not stop
     # early on page 2 when the first 100 newest/furthest-deadline AOs are already in DB.
@@ -1762,7 +1888,7 @@ async def backfill_ao_awards_endpoint(
     from src.ingestion.ao.pipeline import ao_ingestion_manager
 
     if ao_ingestion_manager.is_running or await get_ingestion_lock("ao"):
-        return {"success": True, "status": "already_running", "message": "Une tâche AO est déjà en cours."}
+        return await build_running_batch_conflict_response("ao", "Une tâche AO est déjà en cours.")
 
     clean_kw = keyword.strip() if keyword and keyword.strip() else None
 

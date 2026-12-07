@@ -213,10 +213,26 @@ html.light [class*="bg-gradient-to-"][class*="from-slate-8"],
 html.light [class*="bg-gradient-to-"][class*="from-indigo-9"],
 html.light [class*="bg-gradient-to-"][class*="from-emerald-9"],
 html.light [class*="bg-gradient-to-"][class*="from-cyan-9"],
+html.light [class*="bg-gradient-to-"][class*="from-amber-9"],
+html.light [class*="bg-gradient-to-"][class*="from-rose-9"],
 html.light [class*="bg-gradient-to-"][class*="from-\[\#0"],
 html.light [class*="bg-gradient-to-"][class*="from-\[\#1"] {
     background-image: none !important;
     background-color: #ffffff !important;
+}
+
+/* Resumable Interrupted Batch Card (Dark + Light Mode Parity) */
+.bergag-resumable-card {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.09) 0%, #111622 42%, #11141b 100%);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    border-left: 4px solid #f59e0b;
+    box-shadow: 0 10px 25px -10px rgba(0, 0, 0, 0.45);
+}
+html.light .bergag-resumable-card {
+    background: linear-gradient(135deg, #fffbeb 0%, #ffffff 38%, #ffffff 100%) !important;
+    border: 1px solid #fcd34d !important;
+    border-left: 4px solid #d97706 !important;
+    box-shadow: 0 6px 18px -6px rgba(15, 23, 42, 0.08) !important;
 }
 html.light [class*="border-slate-8"],
 html.light [class*="border-slate-7"],

@@ -59,6 +59,11 @@ async def test_distributed_lock_prevents_duplicate_batch_trigger():
             headers={"Authorization": f"Bearer {token}"},
         )
         assert res.status_code == 409
+        body = res.json()
+        assert body["status"] == "conflict"
+        assert body["conflict"]["domain"] == "bdc"
+        assert body["conflict"]["lock_owner"] == "test-worker-1"
+        assert body["conflict"]["can_abort"] is True
     finally:
         await release_ingestion_lock("bdc")
 
