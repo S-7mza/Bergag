@@ -16,7 +16,7 @@ ROLE_PERMISSIONS = {
     ],
     "analyst": [
         "feed:view", "feed:export", "tender:action", "tender:pricing_calculator",
-        "radar:view_competitors", "profiles:view", "crawler:telemetry"
+        "radar:view_all", "radar:view_competitors", "profiles:view", "crawler:telemetry"
     ],
     "viewer": [
         "feed:view_curated", "tender:view_summary"

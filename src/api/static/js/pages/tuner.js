@@ -18,7 +18,7 @@ function tunerPage() {
         tunerIsDragging: false,
 
         async init() {
-            const ok = await Alpine.store('app').initAuth({ requireAuth: true });
+            const ok = await Alpine.store('app').initAuth({ requireAuth: true, allowedRoles: ['admin', 'analyst'] });
             if (!ok) return;
 
             const params = new URLSearchParams(window.location.search);

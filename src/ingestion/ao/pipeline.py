@@ -22,6 +22,7 @@ class AoIngestionPipeline:
         self.is_running: bool = False
         self.abort_requested: bool = False
         self.current_run: Optional[Dict[str, Any]] = None
+        self._ledger_mtime: float = 0.0
         self.history: List[Dict[str, Any]] = self._load_history()
 
     def request_abort(self) -> None:
@@ -31,21 +32,53 @@ class AoIngestionPipeline:
         if not self.ledger_path.exists():
             return []
         try:
+            self._ledger_mtime = self.ledger_path.stat().st_mtime
             raw = json.loads(self.ledger_path.read_text(encoding="utf-8"))
             return raw if isinstance(raw, list) else []
         except Exception:
             return []
 
-    def _persist_history(self) -> None:
+    def _refresh_history_from_disk(self) -> None:
+        if not self.ledger_path.exists():
+            return
+        try:
+            mtime = self.ledger_path.stat().st_mtime
+            if mtime != self._ledger_mtime:
+                disk_items = self._load_history()
+                if disk_items:
+                    self.history = disk_items
+        except Exception:
+            pass
+
+    def _persist_history(self, new_entry: Optional[Dict[str, Any]] = None) -> None:
         try:
             self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+            disk_items = self._load_history()
+            merged: List[Dict[str, Any]] = []
+            seen_keys: set[str] = set()
+            candidates = ([new_entry] if new_entry else []) + self.history + disk_items
+            for item in candidates:
+                if not isinstance(item, dict):
+                    continue
+                dedupe_key = str(
+                    item.get("batch_id")
+                    or f"{item.get('started_at', '')}|{item.get('triggered_by', '')}|{item.get('max_pages', '')}"
+                )
+                if dedupe_key in seen_keys:
+                    continue
+                seen_keys.add(dedupe_key)
+                merged.append(item)
+            merged.sort(key=lambda x: str(x.get("started_at") or x.get("finished_at") or ""), reverse=True)
+            self.history = merged[:30]
             tmp = self.ledger_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.history[:30], ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.write_text(json.dumps(self.history, ensure_ascii=False, indent=2), encoding="utf-8")
             tmp.replace(self.ledger_path)
+            self._ledger_mtime = self.ledger_path.stat().st_mtime
         except Exception as e:
             logger.warning(f"Could not persist AO ingestion ledger: {e}")
 
     def get_state(self) -> Dict[str, Any]:
+        self._refresh_history_from_disk()
         return {
             "is_running": self.is_running,
             "current_run": self.current_run,
@@ -334,6 +367,7 @@ class AoIngestionPipeline:
 
             combined_err = err_msg or (" | ".join(error_samples) if error_samples else None)
             run_summary = {
+                "batch_id": batch_id,
                 "started_at": started_at,
                 "finished_at": datetime.now(timezone.utc).isoformat(),
                 "max_pages": max_pages,
@@ -346,8 +380,7 @@ class AoIngestionPipeline:
                 "error_message": combined_err,
             }
             self.current_run = None
-            self.history.insert(0, run_summary)
-            self._persist_history()
+            self._persist_history(new_entry=run_summary)
 
         if was_cancelled:
             raise asyncio.CancelledError()

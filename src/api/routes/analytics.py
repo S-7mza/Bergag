@@ -5,6 +5,7 @@ import time
 from typing import Optional, List, Dict, Any, Tuple
 from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from src.api.auth import User, get_current_user, require_role
 from src.database.session import get_db_session
 from src.engine.competitor_radar import CompetitorRadar
 from src.engine.buyer_radar import BuyerRadar
@@ -109,7 +110,8 @@ async def get_top_competitors(
     sort_by: str = Query("amount", description="Sort by: amount, wins, avg_amount, competition"),
     nature: Optional[str] = Query(None, description="Filter by procurement nature/section tag"),
     source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> List[Dict[str, Any]]:
     """
     Returns top-performing suppliers based on historical award volume,
@@ -151,6 +153,7 @@ async def get_ao_awards_radar(
     nature: Optional[str] = Query(None, description="Filter by procurement nature/section tag"),
     limit: int = Query(50, ge=1, le=200),
     session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
     Lists Appels d'Offres (AO) award records for the Market Radar, including
@@ -175,7 +178,8 @@ async def get_supplier_awards(
     year: Optional[int] = Query(None, description="Filter by award year"),
     months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
     limit: int = Query(200, ge=1, le=500),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
     Returns all awarded avis for a searched Prestataire Attributaire.
@@ -198,7 +202,8 @@ async def get_competitor_profile(
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
     buyer: Optional[str] = Query(None, description="Filter by public buyer or city"),
     source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
     Retrieves full intelligence dossier for a specific winning contractor.
@@ -219,7 +224,8 @@ async def get_competitor_profile(
 @router.get("/awards/{award_id}")
 async def get_closed_award_detail(
     award_id: str,
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
     Retrieves full detail for a closed award (resolving to linked Tender portal_id
@@ -239,7 +245,8 @@ async def get_buyer_spending_velocity(
     winner: Optional[str] = Query(None, description="Filter by winning supplier name"),
     alert: str = Query("all", description="Alert filter: all, ao_imminent, warning, available"),
     limit: int = Query(30, ge=1, le=100),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> List[Dict[str, Any]]:
     """
     Tracks annual BDC spending per public buyer against the 500,000 MAD Article 91
@@ -271,7 +278,8 @@ async def get_buyer_dossier(
     buyer_name: str,
     year: Optional[int] = Query(None, description="Fiscal year (0 = all years, omit = current year)"),
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
     Retrieves full Article 91 intelligence dossier for a public buyer:
@@ -290,7 +298,8 @@ async def get_buyer_dossier(
 
 @router.get("/seasonality")
 async def get_seasonality_radar(
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
     Returns monthly award volume distribution and Q4 budget acceleration metrics.

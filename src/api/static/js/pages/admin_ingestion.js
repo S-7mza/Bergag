@@ -129,8 +129,14 @@ function adminIngestionPage() {
             }));
 
             const rawAoHistory = (Array.isArray(this.aoStatus?.history) && this.aoStatus.history.length > 0)
-                ? this.aoStatus.history
+                ? [...this.aoStatus.history]
                 : (this.aoStatus?.last_run ? [this.aoStatus.last_run] : []);
+            if (this.aoStatus?.is_running && this.aoStatus?.current_run) {
+                const curBid = this.aoStatus.current_run.batch_id;
+                if (!curBid || !rawAoHistory.some((x) => x.batch_id === curBid)) {
+                    rawAoHistory.unshift(this.aoStatus.current_run);
+                }
+            }
             const aoRuns = rawAoHistory.map((h, idx) => {
                 const isJal = h.type === 'jal_backfill' || (!h.max_pages && (h.scanned !== undefined || h.updated_winners !== undefined));
                 const aoCount = Number(h.ingested || 0);
@@ -152,7 +158,38 @@ function adminIngestionPage() {
                 };
             });
 
-            let combined = [...bdcBatches, ...aoRuns].map((item) => {
+            const rawAwardsHistory = Array.isArray(this.awardsSyncState?.history)
+                ? [...this.awardsSyncState.history]
+                : [];
+            if (this.awardsSyncState?.is_running && this.awardsSyncState?.active_job) {
+                const curAwId = this.awardsSyncState.active_job.batch_id;
+                if (!curAwId || !rawAwardsHistory.some((x) => x.batch_id === curAwId)) {
+                    rawAwardsHistory.unshift(this.awardsSyncState.active_job);
+                }
+            }
+            const awardsRuns = rawAwardsHistory.map((a, idx) => ({
+                ...a,
+                source_kind: 'awards',
+                display_id: a.batch_id || `AW-${idx}`,
+                display_type: `Awards BDC (${a.pages_completed || a.pages_requested || '?'}p)`,
+                status: a.status || 'completed',
+                trigger_type: 'awards',
+                display_fetched: Number(a.pages_completed || a.pages_requested || 0),
+                display_ingested: Number(a.awards_ingested || 0),
+                display_errors: Number(a.errors_count || 0),
+                error_message: a.error_details || a.error_message || null,
+            }));
+
+            const toEpochMs = (ts) => {
+                if (!ts) return 0;
+                let s = String(ts).trim();
+                if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)) s = s.replace(' ', 'T');
+                if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(s)) s += 'Z';
+                const ms = Date.parse(s);
+                return Number.isFinite(ms) ? ms : 0;
+            };
+
+            let combined = [...bdcBatches, ...aoRuns, ...awardsRuns].map((item) => {
                 const rawStatus = item.status || 'completed';
                 const errCount = Number(item.display_errors || 0);
                 const displayStatus = (rawStatus === 'completed' && errCount > 0) ? 'partial' : rawStatus;
@@ -183,12 +220,19 @@ function adminIngestionPage() {
                     issue_summary: issueSummary,
                 };
             });
-            combined.sort((a, b) => String(b.started_at || b.finished_at || '').localeCompare(String(a.started_at || a.finished_at || '')));
+            combined.sort((a, b) => {
+                const ta = toEpochMs(a.started_at || a.completed_at || a.finished_at);
+                const tb = toEpochMs(b.started_at || b.completed_at || b.finished_at);
+                if (tb !== ta) return tb - ta;
+                return String(b.display_id || '').localeCompare(String(a.display_id || ''));
+            });
 
             if (this.batchSourceFilter === 'bdc') {
                 combined = combined.filter((b) => b.source_kind === 'bdc');
             } else if (this.batchSourceFilter === 'ao') {
                 combined = combined.filter((b) => b.source_kind === 'ao');
+            } else if (this.batchSourceFilter === 'awards') {
+                combined = combined.filter((b) => b.source_kind === 'awards');
             }
 
             if (this.batchFilter === 'all') return combined;

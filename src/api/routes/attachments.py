@@ -12,7 +12,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.auth import User, require_role
+from src.api.auth import User, get_current_user, require_role
 from src.database.session import get_db_session
 from src.models.tender import AoDetail, Tender
 from src.scraper.attachment_worker import AttachmentWorker
@@ -112,7 +112,8 @@ def _build_attachment_files_payload(cache_file: Path, portal_id: int, portal_dir
 @router.get("/tenders/{portal_id}/attachment/download")
 async def download_tender_attachment(
     portal_id: int,
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
 ):
     """
     Direct 1-click download of the complete consultation archive (.ZIP containing CPS, Bordereau, etc.).
@@ -563,7 +564,8 @@ async def fetch_single_tender_attachment_on_server(
 @router.get("/tenders/{portal_id}/attachment/files")
 async def get_tender_attachment_files(
     portal_id: int,
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
     Inspects the consultation archive and lists all documents (CPS PDF, Bordereau, RC, Avis).
@@ -662,7 +664,8 @@ async def stream_tender_attachment_single_file(
     portal_id: int,
     path: str = Query(..., description="Internal path of the document inside the ZIP archive"),
     inline: bool = Query(True, description="Whether to view file in browser (inline) or download as attachment"),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
 ):
     """
     Extracts and streams a single file (e.g. CPS PDF, Word docx) directly from the archive.
@@ -736,7 +739,8 @@ async def stream_tender_attachment_single_file(
 async def get_attachment_document_text_preview(
     portal_id: int,
     path: str = Query(..., description="Document path inside the ZIP archive"),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
     Extracts text and tabular specifications from documents (.docx, .doc, .pdf, .txt)

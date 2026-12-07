@@ -12,7 +12,7 @@ function pricingPage() {
         studioGrossMargin: 0,
 
         async init() {
-            await Alpine.store('app').initAuth({ requireAuth: true });
+            await Alpine.store('app').initAuth({ requireAuth: true, allowedRoles: ['admin', 'analyst'] });
             this.recalcStudioPricing();
         },
 

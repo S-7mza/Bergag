@@ -35,7 +35,7 @@ document.addEventListener('alpine:init', () => {
             this.toasts = this.toasts.filter((t) => t.id !== id);
         },
 
-        async initAuth({ requireAdmin = false, requireAuth = false } = {}) {
+        async initAuth({ requireAdmin = false, requireAuth = false, allowedRoles = null } = {}) {
             // Hydrate immediately from SSR HttpOnly cookie context if available (zero flicker)
             const ssrUser = window.__BERGAG_SSR_USER__;
             if (ssrUser && ssrUser.email) {
@@ -52,6 +52,11 @@ document.addEventListener('alpine:init', () => {
                 this.authLoading = false;
                 if (requireAdmin && this.currentUser.role !== 'admin') {
                     this.showToast('Accès réservé aux administrateurs.', 'error');
+                    window.location.href = '/';
+                    return false;
+                }
+                if (Array.isArray(allowedRoles) && !allowedRoles.includes(this.currentUser.role)) {
+                    this.showToast('Accès non autorisé pour votre rôle.', 'error');
                     window.location.href = '/';
                     return false;
                 }
@@ -76,6 +81,11 @@ document.addEventListener('alpine:init', () => {
 
                     if (requireAdmin && this.currentUser.role !== 'admin') {
                         this.showToast('Accès réservé aux administrateurs.', 'error');
+                        window.location.href = '/';
+                        return false;
+                    }
+                    if (Array.isArray(allowedRoles) && !allowedRoles.includes(this.currentUser.role)) {
+                        this.showToast('Accès non autorisé pour votre rôle.', 'error');
                         window.location.href = '/';
                         return false;
                     }

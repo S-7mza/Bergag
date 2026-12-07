@@ -3,7 +3,7 @@
 {% block title %}Ingestion &amp; Couverture Zéro-Perte &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_ingestion.js?v=20261207a"></script>
+<script src="/static/js/pages/admin_ingestion.js?v=20261207b"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -123,6 +123,38 @@
                     <div class="bg-slate-950/70 border border-slate-700 rounded-lg px-2.5 py-1.5 min-w-0">
                         <div class="font-mono font-bold text-slate-400" x-text="'⏳ ' + (ingestionData?.active_batch?.total_queued || 0) + ' En attente'"></div>
                         <div class="text-slate-400 truncate" x-text="ingestionData?.active_batch?.queued_items?.[0] ? ('#' + ingestionData.active_batch.queued_items[0].portal_id + ' · ' + (ingestionData.active_batch.queued_items[0].title || '')) : '—'"></div>
+                    </div>
+                </div>
+            </div>
+            <div x-show="aoStatus?.is_running && aoStatus?.current_run" x-cloak class="rounded-xl bg-cyan-950/35 border border-cyan-500/40 p-3 text-xs space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="font-mono font-bold text-cyan-300 break-words"
+                          x-text="'🏛️ AO En Direct : ' + (aoStatus?.current_run?.batch_id || '') + ' · ' + (aoStatus?.current_run?.phase_label || 'Sync AO...')"></span>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span x-show="(aoStatus?.current_run?.total_pages || 0) > 0 && (aoStatus?.current_run?.current_page || 0) > 0"
+                              class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-500/30"
+                              x-text="'Page ' + (aoStatus?.current_run?.current_page || 0) + '/' + (aoStatus?.current_run?.total_pages || 0)"></span>
+                        <span class="font-mono font-black text-white" x-text="((aoStatus?.current_run?.progress_pct || 0).toFixed(0)) + '%'"></span>
+                    </div>
+                </div>
+                <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
+                    <div class="bg-cyan-400 h-full transition-all duration-300" :style="'width: ' + Math.min(100, aoStatus?.current_run?.progress_pct || 5) + '%'"></div>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-[11px]">
+                    <div class="bg-slate-950/70 border border-emerald-500/30 rounded-lg px-2.5 py-1.5 min-w-0">
+                        <div class="font-mono font-bold text-emerald-400"
+                             x-text="'✓ +' + (aoStatus?.current_run?.ingested || 0) + ' AO · +' + (aoStatus?.current_run?.awards_ingested || 0) + ' attr.' + ((aoStatus?.current_run?.errors || 0) > 0 ? (' · ' + aoStatus.current_run.errors + ' err.') : '')"></div>
+                        <div class="text-slate-300 truncate" x-text="aoStatus?.current_run?.last_loaded_summary || 'En attente 1er AO...'"></div>
+                    </div>
+                    <div class="bg-slate-950/70 border border-cyan-500/40 rounded-lg px-2.5 py-1.5 min-w-0">
+                        <div class="font-mono font-bold text-cyan-300"
+                             x-text="'⚡ En cours' + ((aoStatus?.current_run?.total || 0) > 0 ? (' (' + (aoStatus?.current_run?.processed || 0) + '/' + aoStatus.current_run.total + ')') : '')"></div>
+                        <div class="text-white truncate" x-text="aoStatus?.current_run?.current_item || 'Préparation...'"></div>
+                    </div>
+                    <div class="bg-slate-950/70 border border-slate-700 rounded-lg px-2.5 py-1.5 min-w-0">
+                        <div class="font-mono font-bold text-slate-400"
+                             x-text="'⏳ ' + (aoStatus?.current_run?.remaining_count || 0) + ' Restant(s)'"></div>
+                        <div class="text-slate-400 truncate" x-text="aoStatus?.current_run?.next_waiting_summary || '—'"></div>
                     </div>
                 </div>
             </div>
@@ -638,9 +670,12 @@
             </div>
         </div>
 
-        <div x-show="aoStatus?.is_running && aoStatus?.current_run" x-cloak class="bg-cyan-950/30 border border-cyan-500/40 rounded-xl p-3.5 space-y-2 text-xs">
+        <div x-show="aoStatus?.is_running && aoStatus?.current_run" x-cloak class="bg-cyan-950/30 border border-cyan-500/40 rounded-xl p-3.5 space-y-2.5 text-xs">
             <div class="flex items-center justify-between gap-2">
-                <span class="font-mono font-bold text-cyan-300 break-words" x-text="aoStatus?.current_run?.phase_label || 'Synchronisation AO...'"></span>
+                <div class="min-w-0">
+                    <span class="font-mono text-[10px] text-cyan-400 uppercase block" x-text="aoStatus?.current_run?.batch_id || 'LOT AO'"></span>
+                    <span class="font-mono font-bold text-cyan-300 break-words" x-text="aoStatus?.current_run?.phase_label || 'Synchronisation AO...'"></span>
+                </div>
                 <div class="flex items-center gap-2 shrink-0">
                     <span x-show="(aoStatus?.current_run?.total_pages || 0) > 0 && (aoStatus?.current_run?.current_page || 0) > 0"
                           class="font-mono text-[11px] px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-500/30"
@@ -651,7 +686,23 @@
             <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden border border-slate-800">
                 <div class="bg-cyan-500 h-full transition-all duration-300" :style="'width: ' + Math.min(100, aoStatus?.current_run?.progress_pct || 5) + '%'"></div>
             </div>
-            <div x-show="aoStatus?.current_run?.current_item" class="text-[11px] font-mono text-slate-300 truncate" x-text="aoStatus?.current_run?.current_item"></div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-[11px]">
+                <div class="bg-slate-950/80 border border-emerald-500/25 rounded-lg p-2 min-w-0">
+                    <div class="font-mono font-bold text-emerald-400"
+                         x-text="'✓ +' + (aoStatus?.current_run?.ingested || 0) + ' AO · +' + (aoStatus?.current_run?.awards_ingested || 0) + ' attr.' + ((aoStatus?.current_run?.errors || 0) > 0 ? (' · ' + aoStatus.current_run.errors + ' err.') : '')"></div>
+                    <div class="text-slate-300 truncate mt-0.5" x-text="aoStatus?.current_run?.last_loaded_summary || 'En attente 1er AO...'"></div>
+                </div>
+                <div class="bg-slate-950/80 border border-cyan-500/35 rounded-lg p-2 min-w-0">
+                    <div class="font-mono font-bold text-cyan-300"
+                         x-text="'⚡ En cours' + ((aoStatus?.current_run?.total || 0) > 0 ? (' (' + (aoStatus?.current_run?.processed || 0) + '/' + aoStatus.current_run.total + ')') : '')"></div>
+                    <div class="text-white truncate mt-0.5" x-text="aoStatus?.current_run?.current_item || 'Préparation...'"></div>
+                </div>
+                <div class="bg-slate-950/80 border border-slate-800 rounded-lg p-2 min-w-0">
+                    <div class="font-mono font-bold text-slate-400"
+                         x-text="'⏳ ' + (aoStatus?.current_run?.remaining_count || 0) + ' Restant(s)'"></div>
+                    <div class="text-slate-400 truncate mt-0.5" x-text="aoStatus?.current_run?.next_waiting_summary || '—'"></div>
+                </div>
+            </div>
         </div>
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -688,17 +739,18 @@
     </div>
 
     <!-- ====================================================================== -->
-    <!-- SHARED LOT HISTORY (Visible in both BDC and AO tabs)                   -->
+    <!-- SHARED LOT HISTORY (Visible in BDC, AO, and Awards tabs)               -->
     <!-- ====================================================================== -->
-    <div x-show="ingestionDomain === 'bdc' || ingestionDomain === 'ao'" x-cloak class="space-y-4 min-w-0">
+    <div x-show="ingestionDomain === 'bdc' || ingestionDomain === 'ao' || ingestionDomain === 'awards'" x-cloak class="space-y-4 min-w-0">
         <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
             <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                <h2 class="text-sm font-bold text-white">Historique des Lots BDC &amp; AO (<span x-text="filteredBatches.length"></span>)</h2>
+                <h2 class="text-sm font-bold text-white">Historique des Lots (BDC &middot; AO &middot; Awards) (<span x-text="filteredBatches.length"></span>)</h2>
                 <div class="flex flex-wrap items-center gap-2 text-xs">
                     <div class="inline-flex bg-slate-950 p-0.5 rounded-lg border border-slate-800">
                         <button type="button" @click="batchSourceFilter = 'all'" :class="batchSourceFilter === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md">Tous</button>
                         <button type="button" @click="batchSourceFilter = 'bdc'" :class="batchSourceFilter === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md">BDC</button>
                         <button type="button" @click="batchSourceFilter = 'ao'" :class="batchSourceFilter === 'ao' ? 'bg-cyan-500/20 text-cyan-300 font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md">AO</button>
+                        <button type="button" @click="batchSourceFilter = 'awards'" :class="batchSourceFilter === 'awards' ? 'bg-purple-500/20 text-purple-300 font-semibold' : 'text-slate-400'" class="px-2 py-1 rounded-md">Awards</button>
                     </div>
                     <div class="flex flex-wrap items-center gap-1">
                         <button type="button" @click="batchFilter = 'all'" :class="batchFilter === 'all' ? 'bg-white/10 text-white font-semibold' : 'text-slate-400'" class="px-2.5 py-1 rounded-lg">Tous</button>
@@ -719,8 +771,8 @@
                         <div class="flex items-start justify-between gap-2 min-w-0">
                             <div class="flex items-center gap-1.5 min-w-0">
                                 <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase shrink-0"
-                                      :class="b.source_kind === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'"
-                                      x-text="b.source_kind === 'ao' ? 'AO' : 'BDC'"></span>
+                                      :class="b.source_kind === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30' : (b.source_kind === 'awards' ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30')"
+                                      x-text="b.source_kind === 'ao' ? 'AO' : (b.source_kind === 'awards' ? 'AWARDS' : 'BDC')"></span>
                                 <span class="font-mono font-bold text-slate-200 break-all leading-snug min-w-0" x-text="'#' + b.display_id + ' · ' + b.display_type"></span>
                             </div>
                             <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0"
@@ -728,7 +780,7 @@
                                   x-text="b.display_status"></span>
                         </div>
                         <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono text-slate-400">
-                            <span x-text="b.source_kind === 'ao' ? ('+' + b.display_ingested + ' AO/attr. · ' + b.display_errors + ' err.') : (b.display_fetched + ' trouvés / +' + b.display_ingested + ' nouveaux')"></span>
+                            <span x-text="b.source_kind === 'ao' ? ('+' + b.display_ingested + ' AO/attr. · ' + b.display_errors + ' err.') : (b.source_kind === 'awards' ? ('+' + b.display_ingested + ' attr. · ' + b.display_fetched + 'p') : (b.display_fetched + ' trouvés / +' + b.display_ingested + ' nouveaux'))"></span>
                             <span x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></span>
                         </div>
                         <div x-show="b.issue_summary"
@@ -758,8 +810,8 @@
                             <tr class="group hover:bg-slate-800/40" :title="b.issue_summary || ''">
                                 <td class="py-3 px-4 font-mono text-slate-300">
                                     <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase mr-1.5"
-                                          :class="b.source_kind === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'"
-                                          x-text="b.source_kind === 'ao' ? 'AO' : 'BDC'"></span>
+                                          :class="b.source_kind === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30' : (b.source_kind === 'awards' ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30')"
+                                          x-text="b.source_kind === 'ao' ? 'AO' : (b.source_kind === 'awards' ? 'AWARDS' : 'BDC')"></span>
                                     <span x-text="b.display_id"></span>
                                 </td>
                                 <td class="py-3 px-4 text-slate-300">
@@ -773,7 +825,7 @@
                                          class="opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity duration-150 absolute left-4 top-full mt-1 z-30 w-72 max-w-xs bg-slate-950 border border-rose-500/40 text-rose-200 text-[11px] leading-snug rounded-xl px-3 py-2 shadow-2xl whitespace-normal break-words"
                                          x-text="b.issue_summary"></div>
                                 </td>
-                                <td class="py-3 px-4 font-mono tabular-nums text-slate-300" x-text="b.source_kind === 'ao' ? ('+' + b.display_ingested + ' AO/attr.') : (b.display_fetched + ' / +' + b.display_ingested)"></td>
+                                <td class="py-3 px-4 font-mono tabular-nums text-slate-300" x-text="b.source_kind === 'ao' ? ('+' + b.display_ingested + ' AO/attr.') : (b.source_kind === 'awards' ? ('+' + b.display_ingested + ' attr. (' + b.display_fetched + 'p)') : (b.display_fetched + ' / +' + b.display_ingested))"></td>
                                 <td class="py-3 px-4 font-mono tabular-nums" :class="b.display_errors > 0 ? 'text-rose-300 font-bold' : 'text-slate-500'" x-text="b.display_errors"></td>
                                 <td class="py-3 px-4 font-mono text-slate-400" x-text="b.started_at ? b.started_at.slice(0, 16).replace('T', ' ') : '—'"></td>
                             </tr>

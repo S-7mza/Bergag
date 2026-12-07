@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.api.auth import User, require_role
 from src.api.schemas import UserActionRequest, UserActionResponse
 from src.database.session import get_db_session
 from src.engine.dossier_followup import DossierFollowupService
@@ -13,7 +14,8 @@ router = APIRouter(prefix="/api", tags=["CRM Pipeline"])
 @router.get("/pipeline")
 async def get_team_pipeline(
     action: Optional[str] = Query(None, description="Filter by stage: shortlisted, in_preparation, bidded, won, lost, rejected"),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> List[Dict[str, Any]]:
     """
     Returns all opportunities tracked by the team in the procurement pipeline
@@ -24,7 +26,8 @@ async def get_team_pipeline(
 @router.post("/actions", response_model=UserActionResponse)
 async def record_user_action(
     req: UserActionRequest,
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """
     Records or updates a tender's stage in the team pipeline
@@ -50,7 +53,8 @@ async def record_user_action(
 @router.delete("/pipeline/{portal_id}")
 async def remove_from_pipeline(
     portal_id: int,
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Soft-deletes a tender from active pipeline tracking while preserving history."""
     await pipeline_manager.remove_item(portal_id, session=session)
@@ -62,6 +66,7 @@ async def check_single_dossier_followup(
     portal_id: int,
     force_live: bool = Query(True, description="Probe live portal if result not yet in local DB"),
     session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """Resolves award price, winner, or cancellation provenance for a single tracked dossier."""
     items = await pipeline_manager.get_pipeline_items(session=session)
@@ -80,6 +85,7 @@ async def check_single_dossier_followup(
 async def check_all_dossiers_followup(
     force_live: bool = Query(True, description="Probe live portal for unresolved dossiers"),
     session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """Refreshes follow-up outcomes (awards, prices, cancellations) for all tracked dossiers."""
     items = await pipeline_manager.get_pipeline_items(session=session)

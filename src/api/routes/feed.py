@@ -909,6 +909,9 @@ async def get_tender_feed(
             slim=slim,
         )
         if precomputed_items is not None:
+            if effective_role == "viewer":
+                for it in precomputed_items:
+                    it.dedicated_risk = None
             return precomputed_items
 
     scored_items: Optional[List[TenderFeedItem]] = None
@@ -1572,7 +1575,8 @@ async def get_tender_feed(
         return feed_items[offset : offset + limit]
 
     paged_items = feed_items[offset : offset + limit]
-    await attach_dedicated_risk_to_items(session, paged_items)
+    if effective_role != "viewer":
+        await attach_dedicated_risk_to_items(session, paged_items)
     return paged_items
 
 @router.post("/reconcile-cancellations")
@@ -2313,7 +2317,8 @@ async def export_bordereau_csv(
 @router.post("/feed/feedback", response_model=AlignmentFeedbackResponse)
 async def submit_alignment_feedback(
     req: AlignmentFeedbackRequest,
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """
     Records domain expert alignment feedback on whether an avis fits a business sector/profile.
@@ -2321,6 +2326,8 @@ async def submit_alignment_feedback(
     - Demotes false positive misalignments (caps at 20%, NO-GO)
     - Automatically mines vocabulary to train the active learning model for future searches
     """
+    if not user_can_access_profile(user, req.profile_name):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{req.profile_name}'.")
     stmt = (
         select(Tender)
         .options(selectinload(Tender.line_items), selectinload(Tender.buyer))
@@ -2402,9 +2409,12 @@ async def submit_alignment_feedback(
 @router.delete("/feed/feedback/{portal_id}")
 async def delete_alignment_feedback(
     portal_id: int,
-    profile_name: str = Query(..., description="Profile name to reset feedback for")
+    profile_name: str = Query(..., description="Profile name to reset feedback for"),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Resets human feedback for a tender back to neutral AI evaluation"""
+    if not user_can_access_profile(user, profile_name):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{profile_name}'.")
     success = feedback_manager.delete_feedback(portal_id, profile_name)
     ai_matching_agent.invalidate_diagnosis(portal_id=portal_id, profile_id=profile_name)
     ai_matching_agent._persist_ledger()

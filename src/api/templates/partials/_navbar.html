@@ -74,7 +74,8 @@
                 <span>Offres</span>
             </a>
 
-            <a href="/pipeline"
+            <a x-show="$store.app.currentUser.role !== 'viewer'" x-cloak
+               href="/pipeline"
                class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-white/[0.08] text-white' if active_nav == 'pipeline' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
                 <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h6M8 17h4"/></svg>
                 <span>Mes Dossiers</span>
@@ -208,7 +209,8 @@
             <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Offres</span>
         </a>
 
-        <a href="/pipeline" class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale {{ 'text-emerald-400' if active_nav == 'pipeline' else 'text-slate-400 hover:text-slate-200' }}">
+        <a x-show="$store.app.currentUser.role !== 'viewer'" x-cloak
+           href="/pipeline" class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale {{ 'text-emerald-400' if active_nav == 'pipeline' else 'text-slate-400 hover:text-slate-200' }}">
             <span class="px-3 py-1 rounded-full {{ 'bg-emerald-500/15' if active_nav == 'pipeline' else '' }}">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h6M8 17h4"/></svg>
             </span>

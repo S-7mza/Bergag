@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-title" content="Bergag">
     <link rel="manifest" href="/static/manifest.json">
     <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
-    <link rel="stylesheet" href="/static/css/app.css?v=20261204c">
+    <link rel="stylesheet" href="/static/css/app.css?v=20261207a">
     <title>Bergag &bull; Veille Marchés Publics Maroc</title>
     <!-- OG_META_PLACEHOLDER -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -36,6 +36,7 @@
 
     <!-- Core PWA, Jobs Center & Title Preview -->
     <script src="/static/js/core/pwa.js?v=20261204b"></script>
+    <script src="/static/js/core/ux_feedback.js?v=20261207a" defer></script>
     <script src="/static/js/core/jobs_center.js?v=20261204d"></script>
 
     <!-- Alpine.js CDN -->
@@ -139,10 +140,14 @@
         html.light [class*="bg-\[\#0a0c10\]"],
         html.light [class*="bg-\[\#0b0e14\]"],
         html.light [class*="bg-\[\#0d1117\]"],
-        html.light [class*="bg-slate-950"],
-        html.light [class*="bg-slate-800"],
+        html.light [class*="bg-\[\#0e121a\]"],
+        html.light [class*="bg-slate-950"]:not([class*="fixed"]),
+        html.light [class*="bg-slate-800"] {
+            background-color: #eef2f7 !important;
+        }
         html.light [class*="bg-white\/\[0\.0"] {
-            background-color: #f1f5f9 !important;
+            background-color: #ffffff !important;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
         }
         html.light table tbody tr {
             background-color: #ffffff !important;
@@ -1931,7 +1936,7 @@
                     </div>
 
                     <!-- Row 2: Combinable Multi-Select Toggles (Mix 1, 2, or all 3) -->
-                    <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-3.5 px-3.5">
+                    <div class="flex items-center gap-2 overflow-x-auto no-scrollbar py-1.5 -mx-3.5 px-3.5">
                         <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 shrink-0">+ Filtres :</span>
                         <button type="button" @click="statusFilter = (statusFilter === 'open' ? 'all' : 'open'); fetchFeed()"
                                 :class="statusFilter === 'open' ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/60 font-bold ring-1 ring-emerald-500/25' : 'bergag-chip'"
@@ -2582,7 +2587,7 @@
                                 </div>
 
                                 <div class="flex items-center gap-1.5 shrink-0">
-                                    <template x-if="!item.alignment_feedback">
+                                    <template x-if="!item.alignment_feedback && currentUser?.role !== 'viewer'">
                                         <div class="inline-flex items-center gap-1.5">
                                             <button type="button" @click="submitAlignment(item, true)"
                                                     class="w-9 h-9 rounded-xl bergag-btn-secondary flex items-center justify-center text-sm tap-scale" title="Aligné">👍</button>

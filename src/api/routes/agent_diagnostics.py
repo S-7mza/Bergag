@@ -25,7 +25,8 @@ router = APIRouter(prefix="/api/agent", tags=["AI Matching Agent"])
 async def diagnose_single_avis_endpoint(
     portal_id: int,
     force_refresh: bool = Query(False, description="Re-run deep diagnostic even if cached"),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """
     Agent Deep Inspection: Examines an avis notice deeply (title, category,
@@ -79,7 +80,8 @@ async def diagnose_batch_avis_endpoint(
 async def get_diagnostics_report(
     limit: int = Query(250, ge=1, le=1000),
     open_only: bool = Query(False),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """
     Returns the comprehensive diagnostic report of all evaluated avis,

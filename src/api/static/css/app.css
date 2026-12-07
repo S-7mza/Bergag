@@ -27,11 +27,43 @@ body {
 }
 
 /* Native Mobile Press & Safe Area Helpers */
-.tap-scale {
-    transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.14s ease;
+.tap-scale,
+button:not(:disabled),
+[role="button"],
+a[class*="rounded-"],
+a[class*="px-"] {
+    transition: transform 0.1s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.1s ease, background-color 0.15s ease, border-color 0.15s ease;
 }
-.tap-scale:active {
-    transform: scale(0.97);
+.tap-scale:active,
+button:not(:disabled):active,
+[role="button"]:active,
+a[class*="rounded-"]:active,
+a[class*="px-"]:active {
+    transform: scale(0.965);
+    opacity: 0.88;
+}
+
+.is-navigating {
+    opacity: 0.72 !important;
+    transform: scale(0.965);
+    pointer-events: none;
+}
+
+#bergag-nav-bar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    height: 2.5px;
+    width: 0%;
+    z-index: 9999;
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(90deg, #10b981, #22d3ee);
+    box-shadow: 0 0 10px rgba(16, 185, 129, 0.65);
+    transition: width 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.15s ease;
+}
+#bergag-nav-bar.is-active {
+    opacity: 1;
 }
 
 .pb-safe {
@@ -142,6 +174,10 @@ select option:hover {
 /* Light Mode Parity for MPA Pages */
 html.light { color-scheme: light; background-color: #f1f5f9 !important; }
 html.light body { background-color: #f1f5f9 !important; color: #0f172a !important; }
+html.light select { color-scheme: light; }
+html.light select option { background-color: #ffffff !important; color: #0f172a !important; }
+html.light select option:checked,
+html.light select option:hover { background-color: #ecfdf5 !important; color: #047857 !important; }
 ::selection { background-color: rgba(16, 185, 129, 0.3); color: #a7f3d0; }
 ::-moz-selection { background-color: rgba(16, 185, 129, 0.3); color: #a7f3d0; }
 html.light ::selection,
@@ -153,12 +189,24 @@ html.light .bg-\[\#0e1117\],
 html.light .bg-\[\#0e1117\]\/95,
 html.light .bg-\[\#0f1623\],
 html.light .bg-\[\#11141b\],
+html.light .bg-\[\#111622\],
 html.light [class*="bg-slate-900"],
-html.light [class*="bg-slate-950"],
+html.light [class*="bg-zinc-900"] {
+    background-color: #ffffff !important;
+}
+html.light [class*="bg-\[\#0a"],
+html.light [class*="bg-\[\#0b"],
+html.light [class*="bg-\[\#0d"],
+html.light [class*="bg-\[\#0e12"],
+html.light [class*="bg-\[\#15"],
+html.light [class*="bg-slate-950"]:not([class*="fixed"]),
 html.light [class*="bg-slate-800"],
-html.light [class*="bg-slate-700"],
+html.light [class*="bg-slate-700"] {
+    background-color: #eef2f7 !important;
+}
 html.light [class*="bg-white\/\[0\.0"] {
     background-color: #ffffff !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 html.light [class*="bg-gradient-to-"][class*="from-slate-9"],
 html.light [class*="bg-gradient-to-"][class*="from-slate-8"],

@@ -14,7 +14,7 @@
     </div>
     <div x-show="!loading && error" x-cloak class="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-6 text-xs text-rose-300 space-y-3">
         <p x-text="error"></p>
-        <a href="/pipeline" class="inline-flex items-center gap-1.5 text-slate-200 underline">&larr; Retour à Mes Dossiers</a>
+        <a href="/pipeline" data-smart-back class="inline-flex items-center gap-1.5 text-slate-200 underline">&larr; Retour à Mes Dossiers</a>
     </div>
 
     <template x-if="!loading && tender">
