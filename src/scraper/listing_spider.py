@@ -184,3 +184,56 @@ class ListingSpider:
         logger.info(f"ListingSpider: For date {date_str}, found {total_results} total results on portal ({len(cards)} cards on page {page})")
         return raw_log, cards, total_results
 
+    async def probe_pub_window_with_ids(self, start_date, end_date) -> Tuple[int, list[int]]:
+        """Single-request BDC date probe returning `(portal_total_count, page1_portal_ids)`."""
+        s_str = start_date.strftime("%Y-%m-%d")
+        e_str = end_date.strftime("%Y-%m-%d")
+        _, cards, total_count = await self.fetch_by_date(s_str, end_date_str=e_str, page=1, page_size=50)
+        pids = [int(c["portal_id"]) for c in cards if c.get("portal_id")]
+        return int(total_count or len(pids)), pids
+
+    async def binary_locate_first_missing_bdc(
+        self,
+        db_active_ids: set[int],
+        *,
+        page_size: int = 50,
+        max_pages: int = 80,
+    ) -> dict:
+        """
+        O(log P) binary search across stateless TGR BDC listing pages to pinpoint
+        the first page containing a consultation not present in `db_active_ids`.
+        """
+        from src.ingestion.window_reconciler import binary_locate_first_missing_page
+
+        _, p1_cards, portal_total = await self.fetch_active(page=1, page_size=page_size)
+        p1_ids = [int(c["portal_id"]) for c in p1_cards if c.get("portal_id")]
+        total_pages = min(max_pages, max(1, (int(portal_total or 0) + page_size - 1) // page_size))
+
+        p1_missing = [pid for pid in p1_ids if pid not in db_active_ids]
+        if p1_missing:
+            return {
+                "found": True,
+                "method": "page_1_hit",
+                "first_missing_page": 1,
+                "missing_ids_sample": p1_missing[:25],
+                "portal_total": portal_total,
+                "total_pages": total_pages,
+                "probes": 1,
+                "trace": [{"page": 1, "decision": "hit_page_1", "missing_on_page": len(p1_missing)}],
+            }
+
+        async def _fetch_page_ids(p_num: int) -> list[int]:
+            _, p_cards, _ = await self.fetch_active(page=p_num, page_size=page_size)
+            return [int(c["portal_id"]) for c in p_cards if c.get("portal_id")]
+
+        loc = await binary_locate_first_missing_page(
+            total_pages,
+            _fetch_page_ids,
+            db_active_ids,
+            page_size=page_size,
+        )
+        loc["method"] = "binary_page_search"
+        loc["portal_total"] = portal_total
+        loc["probes"] = int(loc.get("probes") or 0) + 1
+        return loc
+

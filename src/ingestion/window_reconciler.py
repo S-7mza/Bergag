@@ -77,18 +77,22 @@ def build_pub_day_horizons(today: date, days_back: int = 30) -> List[Tuple[date,
 
 async def probe_and_bisect_windows(
     buckets: List[Tuple[date, date]],
-    probe_portal_count: Callable[[date, date], Awaitable[int]],
+    probe_portal_count: Optional[Callable[[date, date], Awaitable[int]]],
     count_db_in_window: Callable[[date, date], Awaitable[int]],
     *,
     leaf_threshold: int = 200,
-    max_depth: int = 5,
+    max_depth: int = 7,
     strict_recheck: bool = False,
+    probe_portal_with_ids: Optional[Callable[[date, date], Awaitable[Tuple[int, List[int]]]]] = None,
+    db_active_ids: Optional[set[int]] = None,
+    stop_on_first_leaf: bool = False,
 ) -> Dict[str, Any]:
     """
     Recursively probes bounded date buckets `[start_date, end_date]` against PostgreSQL:
-    - Clean buckets (`portal_count <= db_count` unless `strict_recheck`) are skipped in 1 probe.
-    - Incomplete buckets (`portal_count > db_count`) larger than `leaf_threshold` (default 200 = 4 pages)
-      are bisected in half by date until each leaf window is small enough to crawl reliably.
+    - Clean buckets (`portal_count <= db_count` AND no page-1 ID mismatch unless `strict_recheck`)
+      are pruned in 1 probe (skipping entire subtrees in O(log N)).
+    - Incomplete buckets larger than `leaf_threshold` are bisected at midpoint (split left/right)
+      until each leaf window is small enough to crawl reliably.
     """
     incomplete_windows: List[Dict[str, Any]] = []
     clean_windows: List[Dict[str, Any]] = []
@@ -97,9 +101,19 @@ async def probe_and_bisect_windows(
 
     async def _inspect(w_start: date, w_end: date, depth: int) -> None:
         nonlocal windows_probed
+        if stop_on_first_leaf and incomplete_windows:
+            return
         windows_probed += 1
+        sample_ids: List[int] = []
         try:
-            portal_cnt = int(await probe_portal_count(w_start, w_end) or 0)
+            if probe_portal_with_ids is not None:
+                raw_cnt, raw_ids = await probe_portal_with_ids(w_start, w_end)
+                portal_cnt = int(raw_cnt or 0)
+                sample_ids = [int(x) for x in (raw_ids or []) if x]
+            elif probe_portal_count is not None:
+                portal_cnt = int(await probe_portal_count(w_start, w_end) or 0)
+            else:
+                portal_cnt = 0
         except Exception as e:
             logger.warning(f"[WindowReconciler] Portal probe failed for {w_start}..{w_end}: {e}")
             failed_probes.append({
@@ -111,8 +125,14 @@ async def probe_and_bisect_windows(
 
         db_cnt = int(await count_db_in_window(w_start, w_end) or 0)
         deficit = max(0, portal_cnt - db_cnt)
+        missing_sample = (
+            [pid for pid in sample_ids if pid not in db_active_ids]
+            if (db_active_ids is not None and sample_ids)
+            else []
+        )
+        has_id_swap = len(missing_sample) > 0
 
-        if portal_cnt == 0 or (deficit == 0 and not strict_recheck):
+        if portal_cnt == 0 or (deficit == 0 and not has_id_swap and not strict_recheck):
             clean_windows.append({
                 "start_date": w_start.isoformat(),
                 "end_date": w_end.isoformat(),
@@ -125,6 +145,8 @@ async def probe_and_bisect_windows(
         if portal_cnt > leaf_threshold and span_days >= 1 and depth < max_depth:
             mid = w_start + timedelta(days=span_days // 2)
             await _inspect(w_start, mid, depth + 1)
+            if stop_on_first_leaf and incomplete_windows:
+                return
             await _inspect(mid + timedelta(days=1), w_end, depth + 1)
             return
 
@@ -133,11 +155,15 @@ async def probe_and_bisect_windows(
             "end_date": w_end.isoformat(),
             "portal_count": portal_cnt,
             "db_count": db_cnt,
-            "deficit": deficit,
+            "deficit": max(deficit, len(missing_sample)),
+            "missing_sample_ids": missing_sample[:25],
+            "has_id_swap": has_id_swap,
             "pages_needed": max(1, (portal_cnt + 49) // 50),
         })
 
     for s_date, e_date in buckets:
+        if stop_on_first_leaf and incomplete_windows:
+            break
         if s_date > e_date:
             s_date, e_date = e_date, s_date
         await _inspect(s_date, e_date, 0)
@@ -159,4 +185,100 @@ async def probe_and_bisect_windows(
         "total_deficit": total_deficit,
         "total_portal_in_incomplete": total_portal_in_incomplete,
         "pages_to_crawl": pages_to_crawl,
+    }
+
+
+async def binary_locate_first_missing_page(
+    total_pages: int,
+    fetch_page_ids: Callable[[int], Awaitable[List[int]]],
+    db_active_ids: set[int],
+    *,
+    page_size: int = 50,
+    abort_check: Optional[Callable[[], bool]] = None,
+) -> Dict[str, Any]:
+    """
+    O(log P) binary search over stateless paginated listings sorted descending by portal_id:
+    Probes the midpoint page (`mid = (low + high) // 2`), detects direct missing IDs on `mid`,
+    or compares DB count strictly above `max(page_ids)` against `(mid - 1) * page_size` to decide
+    whether to split left (`[low .. mid-1]`) or right (`[mid+1 .. high]`).
+    """
+    if total_pages <= 0:
+        return {"found": False, "first_missing_page": None, "missing_ids_sample": [], "probes": 0, "trace": []}
+
+    low = 1
+    high = total_pages
+    best_page: Optional[int] = None
+    best_missing_ids: List[int] = []
+    visited: Dict[int, List[int]] = {}
+    trace: List[Dict[str, Any]] = []
+
+    while low <= high:
+        if abort_check and abort_check():
+            break
+        mid = (low + high) // 2
+        if mid in visited:
+            break
+        page_ids = [int(x) for x in (await fetch_page_ids(mid) or []) if x]
+        visited[mid] = page_ids
+        missing_here = [pid for pid in page_ids if pid not in db_active_ids]
+
+        if missing_here:
+            best_page = mid
+            best_missing_ids = missing_here
+            trace.append({
+                "page": mid,
+                "decision": "hit_split_left",
+                "missing_on_page": len(missing_here),
+            })
+            # Keep splitting left to locate the very first missing page
+            high = mid - 1
+            continue
+
+        if not page_ids:
+            trace.append({"page": mid, "decision": "empty_split_left", "missing_on_page": 0})
+            high = mid - 1
+            continue
+
+        max_id_on_page = max(page_ids)
+        db_above_count = sum(1 for pid in db_active_ids if pid > max_id_on_page)
+        expected_above = (mid - 1) * page_size
+
+        if db_above_count < expected_above:
+            trace.append({
+                "page": mid,
+                "decision": "split_left_rank_deficit",
+                "db_above": db_above_count,
+                "expected_above": expected_above,
+            })
+            high = mid - 1
+        else:
+            trace.append({
+                "page": mid,
+                "decision": "split_right",
+                "db_above": db_above_count,
+                "expected_above": expected_above,
+            })
+            low = mid + 1
+
+    # Fallback probe if monotonic rank assumption shifted due to non-sequential holes
+    if best_page is None and total_pages >= 1 and not (abort_check and abort_check()):
+        for fallback_p in (1, total_pages // 2 or 1, total_pages):
+            if fallback_p in visited:
+                continue
+            p_ids = [int(x) for x in (await fetch_page_ids(fallback_p) or []) if x]
+            visited[fallback_p] = p_ids
+            m_here = [pid for pid in p_ids if pid not in db_active_ids]
+            trace.append({"page": fallback_p, "decision": "fallback_probe", "missing_on_page": len(m_here)})
+            if m_here:
+                best_page = fallback_p
+                best_missing_ids = m_here
+                break
+
+    return {
+        "found": best_page is not None,
+        "first_missing_page": best_page,
+        "missing_ids_sample": best_missing_ids[:25],
+        "probes": len(visited),
+        "total_pages": total_pages,
+        "trace": trace,
     }

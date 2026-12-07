@@ -2306,6 +2306,24 @@ async def audit_ao_windows_endpoint(
     return await ao_ingestion_manager.audit_ao_windows(max_days=max_days)
 
 
+@ao_router.get("/locate-first-missing")
+async def locate_first_missing_ao_endpoint(
+    max_days: int = Query(365, ge=30, le=365),
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """O(log N) binary search locator to find the very first missing AO window & IDs."""
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+    return await ao_ingestion_manager.locate_first_missing_ao(max_days=max_days)
+
+
+@router.get("/bdc/locate-first-missing")
+async def locate_first_missing_bdc_endpoint(
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """O(log P) binary search locator over TGR pages (with date-bisection fallback) for the 1st missing BDC."""
+    return await batch_manager.locate_first_missing_bdc()
+
+
 @router.get("/bdc/audit-windows")
 async def audit_bdc_windows_endpoint(
     days_back: int = Query(30, ge=1, le=90),

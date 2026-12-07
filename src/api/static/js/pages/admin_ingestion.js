@@ -38,6 +38,10 @@ function adminIngestionPage() {
         aoAudit: null,
         auditingActive: false,
         auditingAo: false,
+        locatingBdc: false,
+        bdcLocateResult: null,
+        locatingAo: false,
+        aoLocateResult: null,
         syncingAllActive: false,
         aoSyncing: false,
         aoBackfilling: false,
@@ -864,6 +868,58 @@ function adminIngestionPage() {
                 if (force) Alpine.store('app').showToast('Erreur lors de l’audit AO.', 'error');
             } finally {
                 this.auditingAo = false;
+            }
+        },
+
+        async locateFirstMissingBdc() {
+            this.locatingBdc = true;
+            this.bdcLocateResult = null;
+            try {
+                const res = await window.BergagAPI.get('/api/admin/ingestion/bdc/locate-first-missing');
+                const data = await res.json();
+                if (res.ok) {
+                    this.bdcLocateResult = data;
+                    if (data.found) {
+                        const loc = data.first_missing_page
+                            ? `Page ${data.first_missing_page}/${data.total_pages || '?'}`
+                            : `${data.first_missing_window?.start_date || ''} → ${data.first_missing_window?.end_date || ''}`;
+                        Alpine.store('app').showToast(`1er BDC manquant localisé (${loc}, ${data.probes || 0} sondes).`, 'success');
+                    } else {
+                        Alpine.store('app').showToast(`Aucun BDC manquant détecté (${data.probes || 0} sondes).`, 'info');
+                    }
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur localisation BDC.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.locatingBdc = false;
+            }
+        },
+
+        async locateFirstMissingAo() {
+            this.locatingAo = true;
+            this.aoLocateResult = null;
+            try {
+                const res = await window.BergagAPI.get('/api/admin/ao/locate-first-missing');
+                const data = await res.json();
+                if (res.ok) {
+                    this.aoLocateResult = data;
+                    if (data.found && data.first_missing_window) {
+                        Alpine.store('app').showToast(
+                            `1er AO manquant : ${data.first_missing_window.start_date} → ${data.first_missing_window.end_date} (${data.probes || 0} sondes).`,
+                            'success'
+                        );
+                    } else {
+                        Alpine.store('app').showToast(`Aucun AO manquant localisé (${data.probes || 0} sondes).`, 'info');
+                    }
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur localisation AO.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.locatingAo = false;
             }
         },
 

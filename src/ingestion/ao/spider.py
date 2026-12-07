@@ -985,6 +985,36 @@ class AoIngestionSpider:
             logger.debug(f"AoIngestionSpider probe_portal_total_active failed: {e}")
         return None
 
+    async def probe_ao_window_with_ids(
+        self,
+        start_date: date,
+        end_date: date,
+        mode: str = "deadline",
+    ) -> tuple[int, List[int]]:
+        """
+        Single-request Atexo probe returning `(portal_total_count, page1_portal_ids)`.
+        Allows binary interval search to verify both count AND ID membership with zero extra calls.
+        """
+        search_path = "/index.php?page=entreprise.EntrepriseAdvancedSearch&searchAnnCons"
+        html = await self.client.get(search_path)
+        hc = await self.client._get_client()
+        full_url = f"{self.client.base_url}{search_path}"
+        post_headers = {"Referer": full_url, "Origin": self.client.base_url}
+        form_init = self._extract_prado_form(html)
+        if not form_init:
+            return 0, []
+        form_init.update(self.build_window_post_fields(start_date, end_date, mode=mode))
+        await asyncio.sleep(min(0.4, float(getattr(self.client, "rate_limit_seconds", 0.5) or 0.3)))
+        resp = await hc.post(full_url, data=form_init, headers=post_headers, timeout=45.0)
+        if resp.status_code != 200:
+            raise RuntimeError(f"Atexo probe HTTP {resp.status_code} for {start_date}..{end_date}")
+        cards = self.parse_ao_listing(resp.text)
+        p1_ids = [int(c["portal_id"]) for c in cards if c.get("portal_id")]
+        cnt_el = BeautifulSoup(resp.text, "html.parser").select_one("#ctl0_CONTENU_PAGE_resultSearch_nombreElement")
+        if cnt_el and cnt_el.get_text(strip=True).isdigit():
+            return int(cnt_el.get_text(strip=True)), p1_ids
+        return len(cards), p1_ids
+
     async def probe_ao_window_count(
         self,
         start_date: date,
@@ -995,23 +1025,8 @@ class AoIngestionSpider:
         Lightweight 1-probe count of active AOs on Atexo within `[start_date, end_date]`
         without switching pageSize or paginating.
         """
-        search_path = "/index.php?page=entreprise.EntrepriseAdvancedSearch&searchAnnCons"
-        html = await self.client.get(search_path)
-        hc = await self.client._get_client()
-        full_url = f"{self.client.base_url}{search_path}"
-        post_headers = {"Referer": full_url, "Origin": self.client.base_url}
-        form_init = self._extract_prado_form(html)
-        if not form_init:
-            return 0
-        form_init.update(self.build_window_post_fields(start_date, end_date, mode=mode))
-        await asyncio.sleep(min(0.4, float(getattr(self.client, "rate_limit_seconds", 0.5) or 0.3)))
-        resp = await hc.post(full_url, data=form_init, headers=post_headers, timeout=45.0)
-        if resp.status_code != 200:
-            raise RuntimeError(f"Atexo probe HTTP {resp.status_code} for {start_date}..{end_date}")
-        cnt_el = BeautifulSoup(resp.text, "html.parser").select_one("#ctl0_CONTENU_PAGE_resultSearch_nombreElement")
-        if cnt_el and cnt_el.get_text(strip=True).isdigit():
-            return int(cnt_el.get_text(strip=True))
-        return len(self.parse_ao_listing(resp.text))
+        cnt, _ = await self.probe_ao_window_with_ids(start_date, end_date, mode=mode)
+        return cnt
 
     async def fetch_ao_window_cards(
         self,

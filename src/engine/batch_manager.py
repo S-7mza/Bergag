@@ -1628,6 +1628,85 @@ class IngestionBatchManager:
             "active_audit": fresh_audit
         }
 
+    async def locate_first_missing_bdc(self) -> Dict[str, Any]:
+        """
+        Fast O(log P) binary locator for BDC:
+        1. Runs binary search across stateless TGR listing pages (`mid = total_pages // 2`, split left/right).
+        2. If page binary search hits no hole yet DB still trails portal, falls back to root date-range
+           binary bisection (`[today-60..today]`) pairing portal counts + page-1 ID signatures.
+        """
+        from datetime import date as dt_date, timedelta as dt_td
+        from zoneinfo import ZoneInfo
+        from sqlalchemy import func, select
+        from src.ingestion.window_reconciler import probe_and_bisect_windows
+
+        now_utc = datetime.now(timezone.utc)
+        async with async_session_factory() as sess:
+            rows = (
+                await sess.execute(
+                    select(Tender.portal_id).where(
+                        Tender.source_type == "bdc",
+                        Tender.status == "active",
+                        Tender.deadline_at > now_utc,
+                    )
+                )
+            ).scalars().all()
+            db_active_ids = {int(r) for r in rows}
+
+        client = PortalHttpClient()
+        spider = ListingSpider(client)
+        try:
+            loc = await spider.binary_locate_first_missing_bdc(db_active_ids)
+            if loc.get("found"):
+                return {"success": True, "domain": "bdc", **loc}
+
+            # Fallback: root date-interval binary split with page-1 ID signature check
+            tz = ZoneInfo("Africa/Casablanca")
+            today_ma = datetime.now(tz).date()
+            root_bucket = [(today_ma - dt_td(days=60), today_ma)]
+
+            async def _count_db_pub(ws: dt_date, we: dt_date) -> int:
+                s_dt = datetime.combine(ws, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
+                e_dt = datetime.combine(we, datetime.max.time(), tzinfo=tz).astimezone(timezone.utc)
+                async with async_session_factory() as ds:
+                    val = (
+                        await ds.execute(
+                            select(func.count(Tender.portal_id)).where(
+                                Tender.source_type == "bdc",
+                                Tender.status == "active",
+                                Tender.published_at >= s_dt,
+                                Tender.published_at <= e_dt,
+                            )
+                        )
+                    ).scalar()
+                    return int(val or 0)
+
+            win_res = await probe_and_bisect_windows(
+                root_bucket,
+                None,
+                _count_db_pub,
+                leaf_threshold=150,
+                max_depth=6,
+                probe_portal_with_ids=spider.probe_pub_window_with_ids,
+                db_active_ids=db_active_ids,
+                stop_on_first_leaf=True,
+            )
+            first_win = (win_res.get("incomplete_windows") or [None])[0]
+            return {
+                "success": True,
+                "domain": "bdc",
+                "found": bool(first_win),
+                "method": "binary_date_window_fallback",
+                "portal_total": loc.get("portal_total"),
+                "db_active_count": len(db_active_ids),
+                "first_missing_window": first_win,
+                "missing_ids_sample": (first_win or {}).get("missing_sample_ids", []),
+                "probes": int(loc.get("probes") or 0) + int(win_res.get("windows_probed") or 0),
+                "trace": loc.get("trace") or [],
+            }
+        finally:
+            await client.close()
+
     async def get_dashboard_state(self) -> Dict[str, Any]:
         """
         Computes full ingestion status with single-flight locking and a short TTL cache

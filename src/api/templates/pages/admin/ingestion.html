@@ -3,7 +3,7 @@
 {% block title %}Ingestion &amp; Couverture Zéro-Perte &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_ingestion.js?v=20261207h"></script>
+<script src="/static/js/pages/admin_ingestion.js?v=20261207i"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -534,6 +534,16 @@
                             ⏪ Rattraper Période
                         </button>
                     </div>
+                    <div class="pt-2.5 border-t border-slate-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <button type="button" @click="locateFirstMissingBdc()" :disabled="locatingBdc"
+                                class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 text-indigo-300 font-semibold inline-flex items-center gap-1.5 tap-scale">
+                            <span>🧭</span>
+                            <span x-text="locatingBdc ? 'Recherche dichotomique...' : 'Localiser le 1er BDC manquant (Dichotomie)'"></span>
+                        </button>
+                        <div x-show="bdcLocateResult" x-cloak class="font-mono text-[11px]"
+                             :class="bdcLocateResult?.found ? 'text-amber-300' : 'text-emerald-300'"
+                             x-text="bdcLocateResult?.found ? (bdcLocateResult.first_missing_page ? ('Page ' + bdcLocateResult.first_missing_page + '/' + (bdcLocateResult.total_pages || '?') + ' · ' + bdcLocateResult.probes + ' sondes · IDs #' + (bdcLocateResult.missing_ids_sample || []).slice(0, 3).join(', #')) : ('Fenêtre ' + bdcLocateResult.first_missing_window?.start_date + ' → ' + bdcLocateResult.first_missing_window?.end_date + ' (' + bdcLocateResult.probes + ' sondes)')) : ('Couvert ✓ (' + (bdcLocateResult?.probes || 0) + ' sondes)')"></div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -704,6 +714,19 @@
                     <button type="button" @click="scanAoDceInbox()" :disabled="scanningDceInbox"
                             class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-emerald-300 font-semibold inline-flex items-center gap-1.5">
                         <span x-text="scanningDceInbox ? 'Scan DCE...' : '📂 Scanner Boîte DCE'"></span>
+                    </button>
+                    <button type="button" @click="locateFirstMissingAo()" :disabled="locatingAo"
+                            class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 border border-slate-700 text-xs text-amber-300 font-semibold inline-flex items-center gap-1.5">
+                        <span>🧭</span>
+                        <span x-text="locatingAo ? 'Dichotomie AO...' : 'Localiser le 1er AO manquant'"></span>
+                    </button>
+                </div>
+                <div x-show="aoLocateResult" x-cloak class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2 text-[11px] font-mono flex flex-wrap items-center justify-between gap-2"
+                     :class="aoLocateResult?.found ? 'text-amber-300' : 'text-emerald-300'">
+                    <span x-text="aoLocateResult?.found && aoLocateResult.first_missing_window ? ('🎯 1er bloc manquant : ' + aoLocateResult.first_missing_window.start_date + ' → ' + aoLocateResult.first_missing_window.end_date + ' (-' + (aoLocateResult.first_missing_window.deficit || 0) + ' AO, ' + aoLocateResult.probes + ' sondes)') : ('Couvert ✓ (' + (aoLocateResult?.probes || 0) + ' sondes)')"></span>
+                    <button x-show="aoLocateResult?.found" type="button" @click="triggerAoMissingCatchup()"
+                            class="px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-[10px]">
+                        ▶ Rattraper maintenant
                     </button>
                 </div>
 

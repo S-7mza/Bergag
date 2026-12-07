@@ -73,3 +73,92 @@ def test_pull_to_refresh_syncs_jobs_and_ingestion_state():
     assert "pwaState.checkActiveBatchProgress" in pwa_js
     assert "window.__bergagPullRefreshHandler" in admin_js
     assert "fetchIngestionDashboard" in feed_js.split("window.__bergagPullRefreshHandler")[1].split("if (!window.__bergagFetchWrapped)")[0]
+
+
+@pytest.mark.asyncio
+async def test_binary_locate_first_missing_page_finds_middle_gap_in_log_p():
+    from src.ingestion.window_reconciler import binary_locate_first_missing_page
+
+    # 16 pages x 50 descending IDs: 800 down to 1.
+    # Page 10 (IDs 350..301) is missing 345 & 344 in DB.
+    pages = {
+        p: list(range(800 - (p - 1) * 50, 800 - p * 50, -1))
+        for p in range(1, 17)
+    }
+    db_ids = set(range(1, 801)) - {345, 344}
+    probed = []
+
+    async def fetch_ids(p: int):
+        probed.append(p)
+        return pages[p]
+
+    res = await binary_locate_first_missing_page(16, fetch_ids, db_ids, page_size=50)
+    assert res["found"] is True
+    assert res["first_missing_page"] == 10
+    assert 345 in res["missing_ids_sample"]
+    assert 344 in res["missing_ids_sample"]
+    # O(log2(16)) <= 5 probes (started at midpoint page 8!)
+    assert res["probes"] <= 5
+    assert probed[0] == 8
+
+
+@pytest.mark.asyncio
+async def test_probe_and_bisect_windows_detects_id_swap_in_equal_count_bucket():
+    buckets = [(date(2026, 12, 8), date(2026, 12, 15))]
+    db_active_ids = set(range(100, 150))  # 50 items
+
+    async def probe_with_ids(s: date, e: date):
+        # Portal count == 50 == DB count, yet ID 999999 is missing from DB!
+        if (e - s).days > 3:
+            return 250, [999999, 100, 101]
+        return 50, [999999, 100, 101]
+
+    async def count_db(s: date, e: date) -> int:
+        return 50 if (e - s).days <= 3 else 250
+
+    report = await probe_and_bisect_windows(
+        buckets,
+        None,
+        count_db,
+        leaf_threshold=150,
+        probe_portal_with_ids=probe_with_ids,
+        db_active_ids=db_active_ids,
+        stop_on_first_leaf=True,
+    )
+    assert report["incomplete_count"] == 1
+    first_w = report["incomplete_windows"][0]
+    assert first_w["has_id_swap"] is True
+    assert 999999 in first_w["missing_sample_ids"]
+
+
+@pytest.mark.asyncio
+async def test_locate_first_missing_ao_uses_root_split_and_stops_on_first_leaf(monkeypatch):
+    from src.ingestion.ao.pipeline import AoIngestionPipeline
+
+    calls = []
+
+    async def fake_audit_windows(**kwargs):
+        calls.append(kwargs)
+        return {
+            "success": True,
+            "windows_probed": 5,
+            "incomplete_windows": [
+                {
+                    "start_date": "2027-01-10",
+                    "end_date": "2027-01-17",
+                    "deficit": 12,
+                    "missing_sample_ids": [10000123456],
+                }
+            ],
+        }
+
+    p = AoIngestionPipeline()
+    monkeypatch.setattr(p, "audit_ao_windows", fake_audit_windows)
+
+    res = await p.locate_first_missing_ao(max_days=365)
+    assert res["found"] is True
+    assert res["method"] == "binary_deadline_split"
+    assert res["first_missing_window"]["start_date"] == "2027-01-10"
+    assert res["probes"] == 5
+    assert calls[0]["root_split"] is True
+    assert calls[0]["stop_on_first_leaf"] is True

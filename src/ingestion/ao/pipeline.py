@@ -228,11 +228,13 @@ class AoIngestionPipeline:
         leaf_threshold: int = 150,
         strict_recheck: bool = False,
         mode: str = "deadline",
+        root_split: bool = False,
+        stop_on_first_leaf: bool = False,
     ) -> Dict[str, Any]:
         """
-        Probes bounded deadline or publication horizons on Atexo vs PostgreSQL active AOs
-        and auto-bisects any bucket > `leaf_threshold` so exact `[start_date, end_date]`
-        windows are crawled cleanly under Atexo's pagination limit.
+        Probes bounded deadline or publication horizons on Atexo vs PostgreSQL active AOs,
+        comparing BOTH counts AND page-1 portal IDs (free signature check) and bisecting
+        at the date midpoint (split left / split right) down to `leaf_threshold`.
         """
         from zoneinfo import ZoneInfo
         from sqlalchemy import func, select
@@ -245,11 +247,33 @@ class AoIngestionPipeline:
 
         tz = ZoneInfo("Africa/Casablanca")
         today_ma = datetime.now(tz).date()
-        horizons = (
-            build_pub_backfill_horizons(today_ma, max_days=min(180, max_days))
-            if mode == "pub"
-            else build_deadline_horizons(today_ma, max_days=max_days)
-        )
+        if root_split:
+            horizons = (
+                [(today_ma - timedelta(days=min(180, max_days)), today_ma)]
+                if mode == "pub"
+                else [(today_ma, today_ma + timedelta(days=max_days))]
+            )
+        elif mode == "pub":
+            horizons = build_pub_backfill_horizons(today_ma, max_days=min(180, max_days))
+        else:
+            horizons = build_deadline_horizons(today_ma, max_days=max_days)
+
+        now_utc = datetime.now(timezone.utc)
+        db_active_ids: set[int] = set()
+        try:
+            async with async_session_factory() as id_sess:
+                rows_ids = (
+                    await id_sess.execute(
+                        select(Tender.portal_id).where(
+                            Tender.source_type == "ao",
+                            Tender.status == "active",
+                            Tender.deadline_at > now_utc,
+                        )
+                    )
+                ).scalars().all()
+                db_active_ids = {int(r) for r in rows_ids}
+        except Exception:
+            pass
 
         async def _count_db_window(w_start, w_end) -> int:
             s_dt = datetime.combine(w_start, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
@@ -274,7 +298,11 @@ class AoIngestionPipeline:
                 lambda s, e: spider.probe_ao_window_count(s, e, mode=mode),
                 _count_db_window,
                 leaf_threshold=leaf_threshold,
+                max_depth=8 if root_split else 6,
                 strict_recheck=strict_recheck,
+                probe_portal_with_ids=lambda s, e: spider.probe_ao_window_with_ids(s, e, mode=mode),
+                db_active_ids=db_active_ids if db_active_ids else None,
+                stop_on_first_leaf=stop_on_first_leaf,
             )
             return {"success": True, "domain": "ao", "mode": f"{mode}_windows", **report}
         finally:
@@ -282,6 +310,49 @@ class AoIngestionPipeline:
                 await client.close()
             except Exception:
                 pass
+
+    async def locate_first_missing_ao(self, max_days: int = 365) -> Dict[str, Any]:
+        """
+        O(log N) binary locator for AO: splits root horizon `[today .. today+max_days]`
+        at the midpoint (left/right) pairing count + page-1 ID signature to isolate the
+        very first missing `[start_date..end_date]` window; falls back to publication root.
+        """
+        dl_rep = await self.audit_ao_windows(
+            max_days=max_days,
+            leaf_threshold=150,
+            mode="deadline",
+            root_split=True,
+            stop_on_first_leaf=True,
+        )
+        first_win = (dl_rep.get("incomplete_windows") or [None])[0]
+        if first_win:
+            return {
+                "success": True,
+                "domain": "ao",
+                "found": True,
+                "method": "binary_deadline_split",
+                "first_missing_window": first_win,
+                "missing_ids_sample": first_win.get("missing_sample_ids", []),
+                "probes": dl_rep.get("windows_probed", 0),
+            }
+
+        pub_rep = await self.audit_ao_windows(
+            max_days=120,
+            leaf_threshold=150,
+            mode="pub",
+            root_split=True,
+            stop_on_first_leaf=True,
+        )
+        first_pub = (pub_rep.get("incomplete_windows") or [None])[0]
+        return {
+            "success": True,
+            "domain": "ao",
+            "found": bool(first_pub),
+            "method": "binary_pub_split" if first_pub else "binary_clean",
+            "first_missing_window": first_pub,
+            "missing_ids_sample": (first_pub or {}).get("missing_sample_ids", []),
+            "probes": int(dl_rep.get("windows_probed") or 0) + int(pub_rep.get("windows_probed") or 0),
+        }
 
     async def run(
         self,
@@ -877,6 +948,40 @@ class AoIngestionPipeline:
                         "total": 0,
                         "progress_pct": upsert_end_pct,
                     })
+
+                # Automatic binary-search escalation: if normal full scan couldn't find new items
+                # while portal reports more active AOs than DB holds, locate & catch up automatically.
+                portal_tot_seen = int(active_crawl_stats.get("portal_total") or 0)
+                if (
+                    full_backfill
+                    and pub_window_days is None
+                    and not resume_batch_id
+                    and total_pending == 0
+                    and portal_tot_seen > len(existing_ids)
+                    and not self.abort_requested
+                    and not was_paused
+                ):
+                    logger.info(
+                        f"[AoIngestionPipeline] Auto-escalating to binary catch-up: "
+                        f"portal_total={portal_tot_seen} > db_active={len(existing_ids)}"
+                    )
+                    cu_res = await self._run_catchup_missing_ao(
+                        batch_id=batch_id,
+                        spider=spider,
+                        checkpoint_state=checkpoint_state,
+                        processed_ids_set=processed_ids_set,
+                        existing_ids=existing_ids,
+                        failed_ao_pids=failed_ao_pids,
+                        error_samples=error_samples,
+                        ingested_start=ingested,
+                        errors_start=errors,
+                        run_mono_start=run_mono_start,
+                    )
+                    ao_cards = cu_res["ao_cards"] or ao_cards
+                    ingested = cu_res["ingested"]
+                    errors = cu_res["errors"]
+                    was_paused = cu_res["was_paused"]
+                    pause_reason = cu_res.get("pause_reason", pause_reason)
 
             if include_awards and not self.abort_requested and not was_paused:
                 aw_cards = await spider.fetch_ao_awards(
