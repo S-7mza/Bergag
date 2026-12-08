@@ -557,7 +557,6 @@
                 const unseen = matches.filter((item) => !ledger[`${item.source_type || 'bdc'}:${item.portal_id}`]);
 
                 if (forceTest || notifyOnEnable) {
-                    await this.checkActiveBatchProgress({ forceNotify: true });
                     if (matches.length > 0) {
                         const top = matches[0];
                         const src = String(top.source_type || 'bdc').toUpperCase();
@@ -680,8 +679,9 @@
                     lastBatchSnapshot = null;
                     lastNotifiedBatchSig = '';
                     this.activeBatchSummary = null;
-                    const isAdminPageDone = typeof window !== 'undefined' && String(window.location?.pathname || '').startsWith('/admin');
-                    if (isAdminPageDone && this.notifEnabled && this.batchProgressEnabled && prevId && this._lastCompletedBatchId !== prevId) {
+                    const curPathDone = typeof window !== 'undefined' ? String(window.location?.pathname || '') : '';
+                    const allowPopupDone = curPathDone.startsWith('/admin') && !curPathDone.startsWith('/admin/ingestion');
+                    if (allowPopupDone && this.notifEnabled && this.batchProgressEnabled && prevId && this._lastCompletedBatchId !== prevId) {
                         this._lastCompletedBatchId = prevId;
                         const domLabel = String(prev.domain || resolution.domain || 'bdc').toUpperCase();
                         const finalCount = Number(
@@ -732,8 +732,9 @@
             };
             lastBatchSnapshot = this.activeBatchSummary;
 
-            const isAdminPage = typeof window !== 'undefined' && String(window.location?.pathname || '').startsWith('/admin');
-            if (!isAdminPage && !forceNotify) return false;
+            const curPathNow = typeof window !== 'undefined' ? String(window.location?.pathname || '') : '';
+            // Never show batch progress popups on the offers home page (/) or inside /admin/ingestion (dedicated per-tab bars handle progress)
+            if (!forceNotify || !curPathNow.startsWith('/admin') || curPathNow.startsWith('/admin/ingestion')) return false;
             if (!this.notifEnabled || !this.batchProgressEnabled) return false;
 
             const sig = `${batch.batch_id}:${pct}:${missingReached}:${step.slice(0, 48)}`;

@@ -19,6 +19,10 @@
             return parsed
                 .filter((j) => {
                     if (!j || !j.id || !j.title || j.title === 'undefined') return false;
+                    // Never surface background ingestion batches inside the floating popup dock
+                    if (String(j.actionUrl || '').startsWith('/admin/ingestion') || String(j.id || '').startsWith('live_')) {
+                        return false;
+                    }
                     const active = !['complete', 'failed'].includes(j.status);
                     if (active && j.createdAt && (now - j.createdAt) > STALE_CLIENT_MS) {
                         return false;
@@ -123,6 +127,9 @@
                     const activeIds = new Set();
 
                     serverJobs.slice(0, 6).forEach((sj) => {
+                        if (String(sj?.action_url || '').startsWith('/admin/ingestion') || String(sj?.id || '').startsWith('live_')) {
+                            return;
+                        }
                         activeIds.add(sj.id);
                         const existing = this.jobs.find((j) => j.id === sj.id);
                         this._upsert({
