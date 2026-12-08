@@ -653,22 +653,47 @@
             return `[${'█'.repeat(filled)}${'░'.repeat(10 - filled)}] ${p}%`;
         },
 
-        async updateBatchProgressNotification(batch, { forceNotify = false } = {}) {
+        async updateBatchProgressNotification(batch, { forceNotify = false, allowFinalize = true, resolution = null } = {}) {
             const incomingBatchId = String(batch?.batch_id || '').trim();
             if (!batch || typeof batch !== 'object' || !incomingBatchId || !['in_progress', 'resuming', 'running'].includes(batch.status)) {
+                if (!allowFinalize) {
+                    // Caller (e.g., cached /dashboard) must never falsely mark a live batch complete
+                    return false;
+                }
                 if (lastBatchSnapshot) {
                     const prev = lastBatchSnapshot;
+                    const prevId = String(prev.batch_id || '').trim();
+                    const resStatus = String(resolution?.status || '').toLowerCase();
+                    // If server confirms the batch is still running (transient Redis/network gap), keep snapshot alive
+                    if (resolution && ['in_progress', 'resuming', 'running'].includes(resStatus)) {
+                        return false;
+                    }
+                    // Never fire a fake completion notification without authoritative DB confirmation
+                    if (!resolution || !['completed', 'completed_with_retries'].includes(resStatus)) {
+                        if (resolution && ['paused', 'aborted', 'failed', 'interrupted', 'incomplete'].includes(resStatus)) {
+                            lastBatchSnapshot = null;
+                            lastNotifiedBatchSig = '';
+                            this.activeBatchSummary = null;
+                        }
+                        return false;
+                    }
                     lastBatchSnapshot = null;
                     lastNotifiedBatchSig = '';
                     this.activeBatchSummary = null;
-                    const prevId = String(prev.batch_id || '').trim();
-                    const hadMeaningfulWork = Boolean(prevId) && (Number(prev.tenders_ingested || 0) > 0 || Number(prev.progress_pct || 0) >= 5);
-                    if (this.notifEnabled && this.batchProgressEnabled && hadMeaningfulWork && this._lastCompletedBatchId !== prevId) {
+                    if (this.notifEnabled && this.batchProgressEnabled && prevId && this._lastCompletedBatchId !== prevId) {
                         this._lastCompletedBatchId = prevId;
-                        const domLabel = String(prev.domain || 'bdc').toUpperCase();
+                        const domLabel = String(prev.domain || resolution.domain || 'bdc').toUpperCase();
+                        const finalCount = Number(
+                            resolution.tenders_ingested
+                            ?? prev.tenders_ingested
+                            ?? 0
+                        );
+                        const updNote = Number(resolution.updated_count || 0) > 0
+                            ? ` (+${resolution.updated_count} MàJ)`
+                            : '';
                         await this.deliverNotification({
                             title: `✅ Lot ${domLabel} terminé (${prevId})`,
-                            body: `${prev.tenders_ingested || 0} avis traités · Cliquez pour voir le bilan.`,
+                            body: `${finalCount} avis traités${updNote} · Cliquez pour voir le bilan.`,
                             url: '/admin/ingestion',
                             tag: 'bergag-active-batch-progress',
                             renotify: true,
@@ -685,8 +710,8 @@
             const domain = String(batch.domain || (incomingBatchId.includes('-AO-') ? 'ao' : 'bdc')).toLowerCase();
             const domLabel = domain === 'ao' ? 'AO' : (domain === 'awards' ? 'Attributions' : 'BDC');
             const pct = Math.max(0, Math.min(100, Math.round(Number(batch.progress_pct || 0))));
-            const step = String(batch.current_step || batch.current_phase || 'En cours...').trim();
-            const ingested = Number(batch.tenders_ingested || 0);
+            const step = String(batch.current_step || batch.phase_label || batch.current_phase || 'En cours...').trim();
+            const ingested = Number(batch.tenders_ingested ?? batch.ingested ?? 0);
             const rate = Number(batch.items_per_min || 0);
             const isMissingMode = Boolean(batch.missing_only);
             const missingTarget = Number(batch.missing_target || 0);
@@ -756,9 +781,14 @@
 
             batchCheckInFlight = true;
             try {
-                const res = await fetch('/api/admin/ingestion/live-progress', {
+                const trackedId = lastBatchSnapshot?.batch_id ? String(lastBatchSnapshot.batch_id) : '';
+                const url = trackedId
+                    ? `/api/admin/ingestion/live-progress?last_batch_id=${encodeURIComponent(trackedId)}`
+                    : '/api/admin/ingestion/live-progress';
+                const res = await fetch(url, {
                     method: 'GET',
                     credentials: 'same-origin',
+                    cache: 'no-store',
                     headers,
                 });
                 if (res.status === 401 || res.status === 403) {
@@ -768,7 +798,11 @@
                 }
                 if (!res.ok) return false;
                 const data = await res.json();
-                await this.updateBatchProgressNotification(data?.primary || null, { forceNotify });
+                await this.updateBatchProgressNotification(data?.primary || null, {
+                    forceNotify,
+                    allowFinalize: true,
+                    resolution: data?.last_batch_resolution || null,
+                });
                 return Boolean(data?.has_active);
             } catch (e) {
                 return false;

@@ -74,10 +74,15 @@ function adminIngestionPage() {
         loadingDailyPlan: false,
         planFilter: 'all',
         pollTimer: null,
+        refreshingLive: false,
+        liveProgressData: null,
+        lastLiveSyncAt: null,
+        _pollInFlight: false,
 
         async init() {
             window.__bergagPullRefreshHandler = async () => {
                 const tasks = [
+                    this.fetchLiveProgress(),
                     this.fetchIngestionDashboard(),
                     this.fetchAoStatus(),
                     this.fetchAwardsData(),
@@ -100,24 +105,36 @@ function adminIngestionPage() {
                 await Promise.all([
                     this.fetchDailyVolume(this.dailyDays),
                     this.fetchDailyPlan(),
+                    this.fetchLiveProgress(),
                     this.fetchIngestionDashboard(),
                     this.fetchAoStatus(),
                     this.auditAoCoverage(false),
                     this.fetchAwardsData(),
                 ]);
 
-                // Live polling when a crawl batch is active or recently triggered
-                this.pollTimer = setInterval(() => {
+                // Live polling when a crawl batch is active or recently triggered (non-overlapping)
+                this.pollTimer = setInterval(async () => {
+                    if (this._pollInFlight) return;
                     if (
                         this.ingestionData?.active_batch ||
                         this.aoStatus?.is_running ||
                         this.awardsSyncState?.is_running ||
+                        this.liveProgressData?.has_active ||
+                        this.primaryLiveRun ||
                         (this.ingestionData?.queued_jobs?.length || 0) > 0 ||
                         Date.now() < this.forcePollUntil
                     ) {
-                        this.fetchIngestionDashboard();
-                        this.fetchAoStatus();
-                        this.fetchAwardsData();
+                        this._pollInFlight = true;
+                        try {
+                            await Promise.allSettled([
+                                this.fetchLiveProgress(),
+                                this.fetchIngestionDashboard(),
+                                this.fetchAoStatus(),
+                                this.fetchAwardsData(),
+                            ]);
+                        } finally {
+                            this._pollInFlight = false;
+                        }
                     }
                 }, 2000);
             }
@@ -219,6 +236,31 @@ function adminIngestionPage() {
                     ? `+${aoVal} JAL`
                     : `+${aoCount} manquant(s)${updCount > 0 ? ` · ~${updCount} MàJ (exclus)` : ''}${awCount > 0 ? ` · +${awCount} Awards` : ''}`;
                 const recSum = h.reconciliation_summary || {};
+                const missingIds = Array.isArray(recSum.missing_ao_ids) ? recSum.missing_ao_ids : [];
+                const exclIds = Array.isArray(recSum.excluded_existing_ao_ids) ? recSum.excluded_existing_ao_ids : [];
+                const auditLog = Array.isArray(recSum.ao_ingest_log) ? recSum.ao_ingest_log : [];
+                const rawConsidered = Array.isArray(recSum.considered_ao_ids) && recSum.considered_ao_ids.length > 0
+                    ? recSum.considered_ao_ids
+                    : [...new Set([...missingIds, ...exclIds, ...auditLog.map((x) => x.portal_id).filter(Boolean)])];
+                const consideredCount = Number(recSum.considered_ao_ids_count || rawConsidered.length || 0);
+                const firstAoId = recSum.first_ao_id ?? h.first_ao_id ?? h.first_bdc_id ?? (rawConsidered.length ? rawConsidered[0] : null);
+                const lastAoId = recSum.last_ao_id ?? h.last_ao_id ?? h.last_bdc_id ?? (rawConsidered.length ? rawConsidered[rawConsidered.length - 1] : null);
+                let aoIdsRangeLabel = '';
+                if (firstAoId && lastAoId && firstAoId !== lastAoId) {
+                    aoIdsRangeLabel = `${consideredCount > 0 ? consideredCount + ' IDs · ' : ''}#${firstAoId} … #${lastAoId}`;
+                } else if (firstAoId) {
+                    aoIdsRangeLabel = `#${firstAoId}`;
+                } else if (consideredCount > 0) {
+                    aoIdsRangeLabel = `${consideredCount} ID(s) AO`;
+                }
+                const effectiveAuditIds = auditLog.length > 0
+                    ? auditLog
+                    : rawConsidered.map((pid) => ({
+                        portal_id: pid,
+                        reference: '',
+                        reason: missingIds.includes(pid) ? 'new_missing' : (exclIds.includes(pid) ? 'existing_refresh' : 'considered'),
+                        counted_in_missing: missingIds.includes(pid),
+                    }));
                 return {
                     ...h,
                     source_kind: 'ao',
@@ -233,9 +275,14 @@ function adminIngestionPage() {
                     display_summary: aoSummary,
                     display_errors: errCount,
                     excludedCount: updCount,
-                    missingAoIds: Array.isArray(recSum.missing_ao_ids) ? recSum.missing_ao_ids : [],
-                    excludedExistingAoIds: Array.isArray(recSum.excluded_existing_ao_ids) ? recSum.excluded_existing_ao_ids : [],
-                    aoAuditIds: Array.isArray(recSum.ao_ingest_log) ? recSum.ao_ingest_log : [],
+                    firstAoId,
+                    lastAoId,
+                    consideredAoIds: rawConsidered,
+                    consideredAoIdsCount: consideredCount,
+                    aoIdsRangeLabel,
+                    missingAoIds: missingIds,
+                    excludedExistingAoIds: exclIds,
+                    aoAuditIds: effectiveAuditIds,
                 };
             });
 
@@ -380,6 +427,34 @@ function adminIngestionPage() {
             }
         },
 
+        async fetchLiveProgress() {
+            try {
+                const res = await window.BergagAPI.get('/api/admin/ingestion/live-progress');
+                if (res.ok) {
+                    this.liveProgressData = await res.json();
+                    this.lastLiveSyncAt = new Date().toISOString();
+                }
+            } catch (e) {
+                console.debug('Live progress poll skipped:', e);
+            }
+        },
+
+        async refreshLiveBanner() {
+            if (this.refreshingLive) return;
+            this.refreshingLive = true;
+            try {
+                await Promise.allSettled([
+                    this.fetchLiveProgress(),
+                    this.fetchAoStatus(),
+                    this.fetchIngestionDashboard(),
+                    this.fetchAwardsData(),
+                ]);
+                this.lastLiveSyncAt = new Date().toISOString();
+            } finally {
+                this.refreshingLive = false;
+            }
+        },
+
         async fetchIngestionDashboard() {
             try {
                 const res = await window.BergagAPI.get('/api/admin/ingestion/dashboard');
@@ -396,8 +471,8 @@ function adminIngestionPage() {
                         || this.ingestionData?.live_pipelines?.ao
                         || this.ingestionData?.live_pipelines?.awards
                         || null;
-                    if (window.BergagPWA && typeof window.BergagPWA.updateBatchProgressNotification === 'function') {
-                        window.BergagPWA.updateBatchProgressNotification(liveBatch);
+                    if (liveBatch && window.BergagPWA && typeof window.BergagPWA.updateBatchProgressNotification === 'function') {
+                        window.BergagPWA.updateBatchProgressNotification(liveBatch, { allowFinalize: false });
                     }
                 }
             } catch (e) {
@@ -589,11 +664,23 @@ function adminIngestionPage() {
 
         get primaryLiveRun() {
             const isLiveStatus = (st) => !st || ['in_progress', 'resuming', 'running'].includes(String(st).toLowerCase());
+            const isAliveHb = (iso) => {
+                if (!iso) return false;
+                const ts = new Date(iso).getTime();
+                return !Number.isNaN(ts) && (Date.now() - ts) <= 30000;
+            };
+            const liveByDom = {};
+            const liveArr = Array.isArray(this.liveProgressData?.active_batches) ? this.liveProgressData.active_batches : [];
+            liveArr.forEach((it) => { if (it && it.domain) liveByDom[it.domain] = it; });
+
             const bdc = this.ingestionData?.active_batch;
             if (bdc && isLiveStatus(bdc.status)) {
                 const loaded = Number(bdc.tenders_ingested || bdc.total_loaded || 0);
                 const queued = Number(bdc.total_queued || 0);
                 const total = loaded + queued + (bdc.current_loading_item ? 1 : 0);
+                const curPg = Number(bdc.pages_completed || 0);
+                const totPg = Number(bdc.pages_requested || 0);
+                const hb = bdc.heartbeat_at || bdc.updated_at || bdc.last_checkpoint_at || this.lastLiveSyncAt || null;
                 return {
                     domain: 'bdc',
                     domain_label: 'BDC (TGR)',
@@ -607,15 +694,31 @@ function adminIngestionPage() {
                     throughput_per_min: Number(bdc.throughput_per_min || 0),
                     eta_seconds: bdc.eta_seconds ?? null,
                     last_checkpoint_at: bdc.last_checkpoint_at || null,
-                    pages_text: bdc.pages_requested ? `${bdc.pages_completed || 0}/${bdc.pages_requested}p` : null,
+                    heartbeat_at: hb,
+                    is_worker_alive: isAliveHb(hb),
+                    current_page: curPg,
+                    total_pages: totPg,
+                    pages_scanned: curPg,
+                    pages_text: totPg ? `${curPg}/${totPg}p` : null,
+                    pages_detail_text: totPg ? `Page ${curPg} / ${totPg}` : 'Initialisation...',
+                    active_window: null,
                     skipped_count: Number(bdc.skipped_count || 0),
                     errors_count: Number(bdc.errors_count || 0),
                     current_item: bdc.current_loading_item ? (`#${bdc.current_loading_item.portal_id} · ${bdc.current_loading_item.title || ''}`) : (bdc.current_step || '—'),
                     events_log: bdc.events_log || [],
                 };
             }
-            const aoRun = (this.aoStatus?.is_running && this.aoStatus?.current_run) ? this.aoStatus.current_run : this.ingestionData?.live_pipelines?.ao;
+            const aoBase = (this.aoStatus?.is_running && this.aoStatus?.current_run) ? this.aoStatus.current_run : this.ingestionData?.live_pipelines?.ao;
+            const aoRedis = liveByDom.ao || null;
+            let aoRun = aoBase;
+            if (aoRedis && (!aoRun || (aoRedis.updated_at && (!aoRun.updated_at || aoRedis.updated_at >= aoRun.updated_at)))) {
+                aoRun = aoRun ? { ...aoRun, ...aoRedis } : aoRedis;
+            }
             if (aoRun && isLiveStatus(aoRun.status)) {
+                const curPg = Number(aoRun.current_page || 0);
+                const totPg = Number(aoRun.total_pages || 0);
+                const pgScanned = Number(aoRun.pages_scanned || curPg || 0);
+                const hb = aoRun.heartbeat_at || aoRun.updated_at || aoRun.last_checkpoint_at || null;
                 return {
                     domain: 'ao',
                     domain_label: aoRun.missing_only ? 'AO • Rattrapage 100%' : 'AO (Atexo)',
@@ -633,15 +736,27 @@ function adminIngestionPage() {
                     throughput_per_min: Number(aoRun.throughput_per_min || 0),
                     eta_seconds: aoRun.eta_seconds ?? null,
                     last_checkpoint_at: aoRun.last_checkpoint_at || null,
-                    pages_text: aoRun.total_pages ? `${aoRun.current_page || 0}/${aoRun.total_pages}p` : null,
+                    heartbeat_at: hb,
+                    is_worker_alive: isAliveHb(hb),
+                    current_page: curPg,
+                    total_pages: totPg,
+                    pages_scanned: pgScanned,
+                    pages_text: totPg ? `${curPg}/${totPg}p` : (pgScanned ? `${pgScanned}p` : null),
+                    pages_detail_text: totPg
+                        ? `Page ${curPg} / ${totPg}`
+                        : (pgScanned > 0 ? `${pgScanned} page(s) lue(s)` : 'Sondage fenêtres Atexo...'),
+                    active_window: aoRun.active_window || null,
                     skipped_count: Number(aoRun.skipped_existing || 0),
                     errors_count: Number(aoRun.errors || 0),
                     current_item: aoRun.current_item || '—',
                     events_log: aoRun.events_log || [],
                 };
             }
-            const awRun = (this.awardsSyncState?.is_running && this.awardsSyncState?.active_job) ? this.awardsSyncState.active_job : this.ingestionData?.live_pipelines?.awards;
+            const awRun = (this.awardsSyncState?.is_running && this.awardsSyncState?.active_job) ? this.awardsSyncState.active_job : (liveByDom.awards || this.ingestionData?.live_pipelines?.awards);
             if (awRun && isLiveStatus(awRun.status)) {
+                const curPg = Number(awRun.pages_completed || 0);
+                const totPg = Number(awRun.pages_requested || 0);
+                const hb = awRun.heartbeat_at || awRun.updated_at || this.lastLiveSyncAt || null;
                 return {
                     domain: 'awards',
                     domain_label: 'Attributions',
@@ -650,12 +765,19 @@ function adminIngestionPage() {
                     progress_pct: Number(awRun.progress_pct || 10),
                     phase_label: awRun.current_step || awRun.step_description || 'Collecte Attributions...',
                     processed: Number(awRun.awards_ingested || awRun.pages_completed || 0),
-                    total: Number(awRun.pages_requested || 0),
-                    remaining: Math.max(0, Number(awRun.pages_requested || 0) - Number(awRun.pages_completed || 0)),
+                    total: totPg,
+                    remaining: Math.max(0, totPg - curPg),
                     throughput_per_min: 0,
                     eta_seconds: null,
                     last_checkpoint_at: null,
-                    pages_text: awRun.pages_requested ? `${awRun.pages_completed || 0}/${awRun.pages_requested}p` : null,
+                    heartbeat_at: hb,
+                    is_worker_alive: isAliveHb(hb),
+                    current_page: curPg,
+                    total_pages: totPg,
+                    pages_scanned: curPg,
+                    pages_text: totPg ? `${curPg}/${totPg}p` : null,
+                    pages_detail_text: totPg ? `Page ${curPg} / ${totPg}` : 'Initialisation...',
+                    active_window: null,
                     skipped_count: Number(awRun.skipped_count || 0),
                     errors_count: Number(awRun.errors_count || 0),
                     current_item: awRun.current_step || awRun.batch_id || 'Awards',
@@ -681,10 +803,28 @@ function adminIngestionPage() {
             try {
                 const d = new Date(ts);
                 if (!Number.isNaN(d.getTime())) {
-                    return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                    return d.toLocaleTimeString('fr-FR', { timeZone: 'Africa/Casablanca', hour: '2-digit', minute: '2-digit', second: '2-digit' });
                 }
             } catch (e) {}
             return String(ts).slice(11, 19);
+        },
+
+        eventUrl(ev, domainHint = null) {
+            if (!ev) return null;
+            const rawUrl = ev.url ? String(ev.url).trim() : '';
+            const pid = ev.portal_id;
+            const dom = String(domainHint || ev.domain || ev.source_type || this.primaryLiveRun?.domain || '').toLowerCase();
+            const isAo = dom === 'ao'
+                || rawUrl.startsWith('/ao/')
+                || /\bAO\s*#/i.test(String(ev.message || ''))
+                || ['missing_found', 'existing_sync'].includes(String(ev.stage || ''));
+            if (isAo && pid) return `/ao/${pid}`;
+            if (rawUrl) {
+                if (isAo && rawUrl.startsWith('/avis/')) return rawUrl.replace('/avis/', '/ao/');
+                return rawUrl;
+            }
+            if (pid) return isAo ? `/ao/${pid}` : `/avis/${pid}`;
+            return null;
         },
 
         async copyLiveJournal() {
@@ -1125,16 +1265,21 @@ function adminIngestionPage() {
             return this.triggerAoSync(pages, false, true);
         },
 
-        async triggerAoMissingCatchup() {
+        async triggerAoMissingCatchup(forceStart = false) {
             this.aoSyncing = true;
             try {
-                const res = await window.BergagAPI.post('/api/admin/ao/catchup-missing?include_awards=false');
+                const res = await window.BergagAPI.post(`/api/admin/ao/catchup-missing?include_awards=false&queue_if_running=${!forceStart}&force=${!!forceStart}`);
                 const data = await this._safeJson(res);
-                if (this._handleBatchConflict(res, data, 'Rattrapage Garanti 100% AO Manquants', () => this.triggerAoMissingCatchup())) {
+                if (this._handleBatchConflict(res, data, 'Rattrapage Garanti 100% AO Manquants', () => this.triggerAoMissingCatchup(true))) {
+                    return;
+                }
+                if (this._handleQueuedAfterActive(res, data, 'Rattrapage Garanti 100% AO Manquants', () => this.triggerAoMissingCatchup(true))) {
+                    await this.fetchIngestionDashboard();
                     return;
                 }
                 if (res.ok) {
-                    this.forcePollUntil = Date.now() + 60000;
+                    this.queuedNotice = null;
+                    this.forcePollUntil = Date.now() + 180000;
                     this._registerInJobsCenter(data, {
                         title: 'Rattrapage 100% AO manquants',
                         icon: '🎯',
@@ -1143,19 +1288,23 @@ function adminIngestionPage() {
                     Alpine.store('app').showToast(data.message || 'Rattrapage garanti 100% AO manquants lancé.', 'success');
                     if (!this.aoStatus) this.aoStatus = {};
                     this.aoStatus.is_running = true;
-                    if (!this.aoStatus.current_run) {
-                        this.aoStatus.current_run = {
-                            missing_only: true,
-                            missing_target: Number(this.aoAudit?.missing_ao_count || 0),
-                            missing_reached: 0,
-                            missing_achievement_pct: 0,
-                            phase_label: '🎯 Sondage et rattrapage garanti 100% AO manquants...',
-                            progress_pct: 0,
-                            current_item: 'Découpage intelligent par fenêtres Atexo...',
-                        };
-                    }
-                    await this.fetchAoStatus();
-                    setTimeout(() => this.fetchAoStatus(), 1500);
+                    const nowIso = new Date().toISOString();
+                    this.aoStatus.current_run = {
+                        batch_id: data.batch_id || this.aoStatus?.current_run?.batch_id || `AO-${nowIso.slice(0, 10)}`,
+                        status: 'in_progress',
+                        stage_step: 1,
+                        missing_only: true,
+                        missing_target: Number(this.aoAudit?.missing_ao_count || 0),
+                        missing_reached: 0,
+                        missing_achievement_pct: 0,
+                        phase_label: '🎯 Sondage et rattrapage garanti 100% AO manquants...',
+                        progress_pct: 0,
+                        current_item: 'Découpage intelligent par fenêtres Atexo...',
+                        heartbeat_at: nowIso,
+                        updated_at: nowIso,
+                    };
+                    await this.refreshLiveBanner();
+                    setTimeout(() => this.refreshLiveBanner(), 1200);
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur rattrapage AO.', 'error');
                 }

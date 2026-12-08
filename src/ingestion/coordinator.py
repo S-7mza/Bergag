@@ -296,6 +296,41 @@ class IngestionCoordinator:
         if not on_boot:
             stmt_stale = stmt_stale.where(heartbeat_col < cutoff)
         stale_rows = list((await session.execute(stmt_stale)).scalars().all())
+        if not on_boot and stale_rows:
+            # Never mark a batch stale while its worker still reports a fresh Redis heartbeat or active lock
+            from src.core.redis_bus import get_ingestion_lock, get_live_ingestion_state
+            active_live_domains: set[str] = set()
+            for dom_chk in ("bdc", "ao", "awards"):
+                try:
+                    live_st = await get_live_ingestion_state(dom_chk)
+                    if isinstance(live_st, dict) and live_st.get("status") in ("in_progress", "resuming", "running"):
+                        upd_s = live_st.get("updated_at") or live_st.get("heartbeat_at")
+                        if upd_s:
+                            upd_dt = datetime.fromisoformat(str(upd_s).replace("Z", "+00:00"))
+                            if upd_dt.tzinfo is None:
+                                upd_dt = upd_dt.replace(tzinfo=timezone.utc)
+                            if (now - upd_dt).total_seconds() <= 300:
+                                active_live_domains.add(dom_chk)
+                    lock_dom = "awards:bdc" if dom_chk == "awards" else dom_chk
+                    if dom_chk not in active_live_domains and await get_ingestion_lock(lock_dom):
+                        # Still check if batch started/updated within 2 hours while lock held
+                        active_live_domains.add(f"lock:{dom_chk}")
+                except Exception:
+                    pass
+            filtered_stale = []
+            for b in stale_rows:
+                b_dom = str(getattr(b, "domain", "bdc") or "bdc").lower()
+                if b_dom in active_live_domains:
+                    continue
+                if f"lock:{b_dom}" in active_live_domains:
+                    ref_ts = getattr(b, "checkpoint_updated_at", None) or getattr(b, "started_at", None)
+                    if ref_ts is not None:
+                        if ref_ts.tzinfo is None:
+                            ref_ts = ref_ts.replace(tzinfo=timezone.utc)
+                        if (now - ref_ts).total_seconds() <= 7200:
+                            continue
+                filtered_stale.append(b)
+            stale_rows = filtered_stale
 
         auto_resume_ids: List[str] = []
         seen_ids: set[str] = set()

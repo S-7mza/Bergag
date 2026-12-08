@@ -3,7 +3,7 @@
 {% block title %}Ingestion &amp; Couverture Zéro-Perte &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_ingestion.js?v=20261207j"></script>
+<script src="/static/js/pages/admin_ingestion.js?v=20261208a"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -158,6 +158,12 @@
                 <div class="text-xs text-slate-300 break-words" x-text="primaryLiveRun?.phase_label"></div>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <button type="button" @click="refreshLiveBanner()" :disabled="refreshingLive"
+                        title="Actualiser le statut en direct sans bloquer"
+                        class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-60 border border-slate-700 text-cyan-300 text-xs font-bold inline-flex items-center gap-1.5 tap-scale">
+                    <span :class="refreshingLive ? 'animate-spin inline-block' : ''">↻</span>
+                    <span x-text="refreshingLive ? 'Synchro...' : 'Actualiser'"></span>
+                </button>
                 <button type="button" @click="pauseBatch(primaryLiveRun?.batch_id)" :disabled="pausingBatchId === primaryLiveRun?.batch_id"
                         class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-bold tap-scale">
                     <span x-text="pausingBatchId === primaryLiveRun?.batch_id ? '⏳ Pause...' : '⏸ Pause propre'"></span>
@@ -191,6 +197,31 @@
         <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden border border-slate-800">
             <div class="bg-gradient-to-r from-indigo-500 via-cyan-400 to-emerald-400 h-full transition-all duration-300"
                  :style="'width: ' + Math.min(100, Math.max(3, primaryLiveRun?.progress_pct || 3)) + '%'"></div>
+        </div>
+
+        <!-- Dedicated Non-Intrusive Page Position & Worker Heartbeat Slot -->
+        <div class="rounded-xl bg-slate-950/75 border border-slate-800/90 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+            <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <span class="px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 text-cyan-200 font-bold inline-flex items-center gap-1">
+                    <span>📄</span>
+                    <span x-text="primaryLiveRun?.pages_detail_text || 'Initialisation...'"></span>
+                </span>
+                <span x-show="primaryLiveRun?.active_window"
+                      class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-300 truncate max-w-[220px]"
+                      x-text="'Fenêtre : ' + primaryLiveRun.active_window"></span>
+                <span x-show="(primaryLiveRun?.pages_scanned || 0) > 0"
+                      class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-400"
+                      x-text="primaryLiveRun.pages_scanned + ' p. scannée(s)'"></span>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0 text-[10px]">
+                <span class="inline-flex items-center gap-1.5"
+                      :class="primaryLiveRun?.is_worker_alive ? 'text-emerald-300' : 'text-amber-300'">
+                    <span class="w-2 h-2 rounded-full"
+                          :class="primaryLiveRun?.is_worker_alive ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'"></span>
+                    <span x-text="(primaryLiveRun?.is_worker_alive ? 'Worker actif · ' : 'Dernier signal · ') + timeAgoIso(primaryLiveRun?.heartbeat_at || primaryLiveRun?.last_checkpoint_at)"></span>
+                </span>
+                <span x-show="lastLiveSyncAt" class="text-slate-500" x-text="'UI : ' + timeAgoIso(lastLiveSyncAt)"></span>
+            </div>
         </div>
 
         <!-- Telemetry Strip + Expandable Live Event Log -->
@@ -257,7 +288,7 @@
                         <span class="break-words min-w-0 flex-1"
                               :class="ev.level === 'error' ? 'text-rose-200' : (ev.level === 'warning' ? 'text-amber-200' : 'text-slate-300')"
                               x-text="ev.message"></span>
-                        <a x-show="ev.url || ev.portal_id" :href="ev.url || ('/avis/' + ev.portal_id)" target="_blank"
+                        <a x-show="eventUrl(ev)" :href="eventUrl(ev)" target="_blank"
                            class="shrink-0 text-cyan-300 hover:text-cyan-200 underline text-[10px]">Ouvrir &rarr;</a>
                     </div>
                 </template>
@@ -879,18 +910,27 @@
                             </button>
                             <span x-text="formatBatchDate(b.started_at)"></span>
                         </div>
+                        <div x-show="b.source_kind === 'ao' && b.aoIdsRangeLabel" class="text-[10px] font-mono text-cyan-300/90 break-all"
+                             x-text="'IDs AO : ' + b.aoIdsRangeLabel"></div>
                         <div x-show="expandedBatchKey === (b.source_kind + '-' + b.display_id)" x-cloak
                              class="pt-2 mt-1 border-t border-slate-800/80 text-[11px] space-y-1.5">
                             <div x-show="b.issue_summary" class="text-rose-300 break-words" x-text="'⚠ ' + b.issue_summary"></div>
                             <div x-show="b.current_step" class="text-slate-300 break-words" x-text="b.current_step"></div>
-                            <div x-show="b.source_kind === 'ao' && ((b.missingAoIds?.length || 0) > 0 || (b.excludedExistingAoIds?.length || 0) > 0 || (b.aoAuditIds?.length || 0) > 0)"
+                            <div x-show="b.source_kind === 'ao' && ((b.consideredAoIdsCount || 0) > 0 || (b.missingAoIds?.length || 0) > 0 || (b.excludedExistingAoIds?.length || 0) > 0 || (b.aoAuditIds?.length || 0) > 0)"
                                  class="bg-slate-900/90 border border-slate-800 rounded-lg p-2 space-y-1 font-mono text-[10px]">
                                 <div class="text-slate-300 font-bold"
-                                     x-text="'Audit IDs AO : +' + (b.missingAoIds?.length || 0) + ' manquant(s) compté(s) · ' + (b.excludedExistingAoIds?.length || 0) + ' déjà en DB (exclus du décompte)'"></div>
+                                     x-text="'IDs AO considérés (' + (b.consideredAoIdsCount || b.consideredAoIds?.length || b.aoAuditIds?.length || 0) + ') : +' + (b.missingAoIds?.length || 0) + ' manquant(s) · ' + (b.excludedExistingAoIds?.length || 0) + ' déjà en DB'"></div>
+                                <div x-show="(b.consideredAoIds?.length || 0) > 0" class="flex flex-wrap gap-1 py-0.5 max-h-20 overflow-y-auto">
+                                    <template x-for="pid in (b.consideredAoIds || []).slice(-40)" :key="'mob-cid-' + pid">
+                                        <a :href="'/ao/' + pid" target="_blank" @click.stop
+                                           class="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/25 hover:underline"
+                                           x-text="'#' + pid"></a>
+                                    </template>
+                                </div>
                                 <div class="max-h-28 overflow-y-auto space-y-0.5">
                                     <template x-for="(item, aIdx) in (b.aoAuditIds || []).slice(-30).reverse()" :key="'mob-aid-' + aIdx">
                                         <div class="flex items-center justify-between gap-1.5">
-                                            <a :href="'/avis/' + item.portal_id" target="_blank" @click.stop class="text-cyan-300 underline" x-text="'#' + item.portal_id"></a>
+                                            <a :href="'/ao/' + item.portal_id" target="_blank" @click.stop class="text-cyan-300 underline" x-text="'#' + item.portal_id"></a>
                                             <span class="truncate text-slate-400" x-text="item.reason + (item.counted_in_missing ? ' [+1]' : ' [exclu]')"></span>
                                         </div>
                                     </template>
@@ -927,6 +967,9 @@
                                           :class="b.source_kind === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30' : (b.source_kind === 'awards' ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30')"
                                           x-text="b.source_kind === 'ao' ? 'AO' : (b.source_kind === 'awards' ? 'AWARDS' : 'BDC')"></span>
                                     <span x-text="b.display_id"></span>
+                                    <div x-show="b.source_kind === 'ao' && b.aoIdsRangeLabel"
+                                         class="text-[10px] font-mono text-cyan-300/90 mt-0.5"
+                                         x-text="'IDs AO : ' + b.aoIdsRangeLabel"></div>
                                     <div x-show="expandedBatchKey === (b.source_kind + '-' + b.display_id) && b.current_step" x-cloak
                                          class="text-[11px] font-sans text-slate-400 mt-1 max-w-md whitespace-normal break-words" x-text="b.current_step"></div>
                                     <div x-show="expandedBatchKey === (b.source_kind + '-' + b.display_id) && (b.events_log?.length || 0) > 0" x-cloak
@@ -941,13 +984,20 @@
                                             </div>
                                         </template>
                                     </div>
-                                    <div x-show="expandedBatchKey === (b.source_kind + '-' + b.display_id) && b.source_kind === 'ao' && ((b.missingAoIds?.length || 0) > 0 || (b.excludedExistingAoIds?.length || 0) > 0 || (b.aoAuditIds?.length || 0) > 0)" x-cloak
-                                         class="mt-2 bg-slate-950/90 border border-slate-800 rounded-lg p-2 max-h-36 overflow-y-auto space-y-1 text-[10px] font-mono max-w-lg">
+                                    <div x-show="expandedBatchKey === (b.source_kind + '-' + b.display_id) && b.source_kind === 'ao' && ((b.consideredAoIdsCount || 0) > 0 || (b.missingAoIds?.length || 0) > 0 || (b.excludedExistingAoIds?.length || 0) > 0 || (b.aoAuditIds?.length || 0) > 0)" x-cloak
+                                         class="mt-2 bg-slate-950/90 border border-slate-800 rounded-lg p-2 max-h-48 overflow-y-auto space-y-1.5 text-[10px] font-mono max-w-lg">
                                         <div class="text-slate-300 font-bold"
-                                             x-text="'Audit AO IDs : +' + (b.missingAoIds?.length || 0) + ' manquant(s) compté(s) · ' + (b.excludedExistingAoIds?.length || 0) + ' déjà en base (exclus du décompte)'"></div>
+                                             x-text="'IDs AO considérés (' + (b.consideredAoIdsCount || b.consideredAoIds?.length || b.aoAuditIds?.length || 0) + ') : +' + (b.missingAoIds?.length || 0) + ' manquant(s) · ' + (b.excludedExistingAoIds?.length || 0) + ' déjà en base'"></div>
+                                        <div x-show="(b.consideredAoIds?.length || 0) > 0" class="flex flex-wrap gap-1 pb-1 border-b border-slate-800/80">
+                                            <template x-for="pid in (b.consideredAoIds || []).slice(-60)" :key="'dcid-' + pid">
+                                                <a :href="'/ao/' + pid" target="_blank" @click.stop
+                                                   class="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/25 hover:underline"
+                                                   x-text="'#' + pid"></a>
+                                            </template>
+                                        </div>
                                         <template x-for="(item, dIdx) in (b.aoAuditIds || []).slice(-40).reverse()" :key="'daid-' + dIdx">
                                             <div class="flex items-center justify-between gap-2">
-                                                <a :href="'/avis/' + item.portal_id" target="_blank" @click.stop class="text-cyan-300 hover:underline shrink-0" x-text="'#' + item.portal_id"></a>
+                                                <a :href="'/ao/' + item.portal_id" target="_blank" @click.stop class="text-cyan-300 hover:underline shrink-0" x-text="'#' + item.portal_id"></a>
                                                 <span class="text-slate-400 truncate" x-text="item.reference || ''"></span>
                                                 <span class="shrink-0 px-1.5 py-0.2 rounded"
                                                       :class="item.counted_in_missing ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-300'"

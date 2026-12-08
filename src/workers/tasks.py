@@ -230,7 +230,15 @@ async def _mirror_ao_progress(stop_event: asyncio.Event, ao_manager: Any) -> Non
         cur_run = getattr(ao_manager, "current_run", None)
         cur_status = str(cur_run.get("status") or "in_progress").lower() if isinstance(cur_run, dict) else ""
         if getattr(ao_manager, "is_running", False) and cur_run and cur_status in ("in_progress", "resuming", "running"):
-            await publish_live_ingestion_state("ao", dict(cur_run), ttl_seconds=120)
+            now_iso = datetime.now(timezone.utc).isoformat()
+            snap = dict(cur_run)
+            snap["updated_at"] = now_iso
+            snap.setdefault("heartbeat_at", now_iso)
+            snap["tenders_ingested"] = int(
+                snap.get("tenders_ingested")
+                or (int(snap.get("ingested") or 0) + int(snap.get("awards_ingested") or 0))
+            )
+            await publish_live_ingestion_state("ao", snap, ttl_seconds=120)
         else:
             await publish_live_ingestion_state("ao", None)
         await asyncio.sleep(1.5)
@@ -255,8 +263,8 @@ async def _acquire_or_defer(
     label: str,
     ttl_seconds: int = 3600,
     defer_attempt: int = 0,
-    max_defer_attempts: int = 60,
-    defer_seconds: int = 20,
+    max_defer_attempts: int = 360,
+    defer_seconds: int = 30,
     task_kwargs: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
@@ -311,7 +319,7 @@ async def task_run_ingestion_batch(
         lock_owner=lock_owner,
         task_name="task_run_ingestion_batch",
         label=f"BDC Delta ({pages}p)",
-        ttl_seconds=1800,
+        ttl_seconds=3600,
         defer_attempt=defer_attempt,
         task_kwargs={"pages": pages, "trigger_type": trigger_type, "user_name": user_name},
     )
@@ -323,7 +331,7 @@ async def task_run_ingestion_batch(
         batch_manager.execute_batch(pages=pages, trigger_type=trigger_type, user_name=user_name)
     )
     mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager, target_task=batch_task))
-    hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "bdc", lock_owner, ttl_seconds=1800))
+    hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "bdc", lock_owner, ttl_seconds=3600))
     try:
         if job_id:
             await update_job_state(job_id, status="in_progress", progress=10, message=f"Ingestion BDC ({pages} pages)...")
@@ -451,13 +459,31 @@ async def task_run_bdc_historical(
     period_mode: str = "range",
     user_name: str = "Admin (ARQ)",
     send_emails: bool = False,
+    defer_attempt: int = 0,
 ) -> Dict[str, Any]:
-    """ARQ crawl-queue task for date-range/historical BDC ingestion."""
+    """ARQ crawl-queue task for date-range/historical BDC ingestion (waits cleanly if BDC lock is busy)."""
     from src.engine.batch_manager import batch_manager
 
     job_id = str(ctx.get("job_id") or "")
-    if not await acquire_ingestion_lock("bdc", f"arq-hist:{job_id}", ttl_seconds=3600):
-        return {"status": "locked", "message": "Un lot BDC est déjà en cours."}
+    lock_owner = f"arq-hist:{job_id}"
+    deferred = await _acquire_or_defer(
+        domain="bdc",
+        lock_owner=lock_owner,
+        task_name="task_run_bdc_historical",
+        label=f"BDC Historique ({start_date})",
+        ttl_seconds=3600,
+        defer_attempt=defer_attempt,
+        task_kwargs={
+            "start_date": start_date,
+            "end_date": end_date,
+            "max_pages": max_pages,
+            "period_mode": period_mode,
+            "user_name": user_name,
+            "send_emails": send_emails,
+        },
+    )
+    if deferred is not None:
+        return deferred
 
     stop_evt = asyncio.Event()
     batch_task = asyncio.create_task(
@@ -472,6 +498,7 @@ async def task_run_bdc_historical(
         )
     )
     mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager, target_task=batch_task))
+    hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "bdc", lock_owner, ttl_seconds=3600))
     try:
         if job_id:
             await update_job_state(job_id, status="in_progress", progress=10, message=f"Rattrapage historique {start_date}...")
@@ -494,8 +521,9 @@ async def task_run_bdc_historical(
         if not batch_task.done():
             batch_task.cancel()
         mirror_task.cancel()
+        hb_task.cancel()
         await publish_live_ingestion_state("bdc", None)
-        await release_ingestion_lock("bdc")
+        await release_ingestion_lock("bdc", owner=lock_owner)
 
 
 async def _lock_heartbeat(stop_evt: asyncio.Event, domain: str, owner: str, ttl_seconds: int = 1800) -> None:
@@ -527,7 +555,8 @@ async def task_run_ao_sync(
     from src.ingestion.ao.pipeline import ao_ingestion_manager
 
     job_id = str(ctx.get("job_id") or "")
-    lock_domain = "ao:awards" if not include_active else "ao"
+    # Serialize all AO pipeline executions under the single 'ao' domain lock; BDC & Awards stay parallel
+    lock_domain = "ao"
     lock_owner = f"arq-ao:{job_id}"
     deferred = await _acquire_or_defer(
         domain=lock_domain,
@@ -559,6 +588,7 @@ async def task_run_ao_sync(
     stop_evt = asyncio.Event()
     mirror_task = asyncio.create_task(_mirror_ao_progress(stop_evt, ao_ingestion_manager))
     hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, lock_domain, lock_owner, ttl_seconds=3600))
+    ao_run_result: Optional[Dict[str, Any]] = None
     try:
         if job_id:
             msg_init = "🎯 Rattrapage garanti 100% AO manquants..." if catchup_missing else f"Sync AO ({max_pages} pages)..."
@@ -575,6 +605,7 @@ async def task_run_ao_sync(
             catchup_missing=catchup_missing,
             resume_batch_id=resume_batch_id,
         )
+        ao_run_result = res
         await _post_ingestion_sync_and_cache(None)
         if include_active and full_backfill and res.get("status") in ("completed", "completed_with_retries"):
             try:
@@ -603,7 +634,8 @@ async def task_run_ao_sync(
         stop_evt.set()
         mirror_task.cancel()
         hb_task.cancel()
-        await publish_live_ingestion_state("ao", None)
+        if not (isinstance(ao_run_result, dict) and ao_run_result.get("status") == "already_running"):
+            await publish_live_ingestion_state("ao", None)
         await release_ingestion_lock(lock_domain, owner=lock_owner)
 
 
@@ -645,6 +677,7 @@ async def task_drain_retry_queue(
     source_type: str = "bdc",
     limit: int = 40,
     user_name: str = "Zero-Loss Retry (ARQ)",
+    defer_attempt: int = 0,
 ) -> Dict[str, Any]:
     """Drains due items AND failed page/partition units from PostgreSQL `ingestion_retry_queue` (G1)."""
     from src.database.session import async_session_factory
@@ -664,9 +697,20 @@ async def task_drain_retry_queue(
 
     lock_owner = f"arq-retry:{source_type}:{job_id}"
     lock_dom = "ao" if source_type == "ao" else ("awards:bdc" if source_type == "awards" else "bdc")
-    if not await acquire_ingestion_lock(lock_dom, lock_owner, ttl_seconds=1800):
-        return {"status": "locked", "message": f"Un lot {source_type} est déjà en cours."}
+    deferred = await _acquire_or_defer(
+        domain=lock_dom,
+        lock_owner=lock_owner,
+        task_name="task_drain_retry_queue",
+        label=f"Retry {source_type.upper()}",
+        ttl_seconds=3600,
+        defer_attempt=defer_attempt,
+        task_kwargs={"source_type": source_type, "limit": limit, "user_name": user_name},
+    )
+    if deferred is not None:
+        return deferred
 
+    stop_evt = asyncio.Event()
+    hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, lock_dom, lock_owner, ttl_seconds=3600))
     try:
         resolved_cnt = 0
         failed_cnt = 0
@@ -751,6 +795,8 @@ async def task_drain_retry_queue(
             await update_job_state(job_id, status="complete", progress=100, message=f"Rattrapage terminé ({resolved_cnt}/{len(due_ids)} items · {units_recovered} pages)", result=res)
         return res
     finally:
+        stop_evt.set()
+        hb_task.cancel()
         await release_ingestion_lock(lock_dom, owner=lock_owner)
 
 
@@ -778,7 +824,7 @@ async def task_run_awards_sync(
         lock_owner=lock_owner,
         task_name="task_run_awards_sync",
         label=f"Attributions ({pages}p)",
-        ttl_seconds=1800,
+        ttl_seconds=3600,
         defer_attempt=defer_attempt,
         task_kwargs={
             "pages": pages,
@@ -794,6 +840,8 @@ async def task_run_awards_sync(
     )
     if deferred is not None:
         return deferred
+    stop_evt = asyncio.Event()
+    hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "awards:bdc", lock_owner, ttl_seconds=3600))
     try:
         if resume_batch_id:
             return await AwardsIngestionPipeline().run(
@@ -818,6 +866,8 @@ async def task_run_awards_sync(
             full_backfill=full_backfill,
         )
     finally:
+        stop_evt.set()
+        hb_task.cancel()
         await release_ingestion_lock("awards:bdc", owner=lock_owner)
 
 
@@ -825,6 +875,7 @@ async def task_resume_batch(
     ctx: Dict[str, Any],
     batch_id: str,
     triggered_by: str = "Admin / Auto-Resume",
+    defer_attempt: int = 0,
 ) -> Dict[str, Any]:
     """Resumes a paused/interrupted/incomplete ingestion batch from its saved PostgreSQL checkpoint."""
     from sqlalchemy import select
@@ -845,11 +896,30 @@ async def task_resume_batch(
             return {"status": "not_found", "batch_id": batch_id}
         domain = getattr(row, "domain", "bdc") or "bdc"
         cp = dict(getattr(row, "checkpoint_data", None) or {})
-        row.pause_requested = False
-        row.status = "in_progress"
-        await sess.commit()
 
-    # Clear any leftover pause/abort flags in Redis so the resumed batch doesn't immediately exit
+    lock_domain = "ao" if domain == "ao" else ("awards:bdc" if domain == "awards" else "bdc")
+    lock_owner = f"arq-resume-{domain}:{job_id}"
+    deferred = await _acquire_or_defer(
+        domain=lock_domain,
+        lock_owner=lock_owner,
+        task_name="task_resume_batch",
+        label=f"Reprise {batch_id}",
+        ttl_seconds=3600,
+        defer_attempt=defer_attempt,
+        task_kwargs={"batch_id": batch_id, "triggered_by": triggered_by},
+    )
+    if deferred is not None:
+        return deferred
+
+    # Mark resuming & clear control flags ONLY AFTER acquiring this domain's lock
+    async with async_session_factory() as sess_mark:
+        row_m = (
+            await sess_mark.execute(select(IngestionBatch).where(IngestionBatch.batch_id == batch_id))
+        ).scalar_one_or_none()
+        if row_m is not None:
+            row_m.pause_requested = False
+            row_m.status = "in_progress"
+            await sess_mark.commit()
     try:
         await clear_batch_control(domain)
         if domain == "ao":
@@ -858,61 +928,31 @@ async def task_resume_batch(
         pass
 
     if domain == "ao":
-        lock_domain = "ao:awards" if cp.get("params", {}).get("include_active") is False else "ao"
-        lock_owner = f"arq-resume-ao:{job_id}"
-        deferred = await _acquire_or_defer(
-            domain=lock_domain,
-            lock_owner=lock_owner,
-            task_name="task_resume_batch",
-            label=f"Reprise {batch_id}",
-            ttl_seconds=3600,
-            task_kwargs={"batch_id": batch_id, "triggered_by": triggered_by},
-        )
-        if deferred is not None:
-            return deferred
         stop_evt = asyncio.Event()
         mirror_task = asyncio.create_task(_mirror_ao_progress(stop_evt, ao_ingestion_manager))
         hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, lock_domain, lock_owner, ttl_seconds=3600))
+        res_ao = None
         try:
-            res = await ao_ingestion_manager.run(triggered_by=triggered_by, resume_batch_id=batch_id)
+            res_ao = await ao_ingestion_manager.run(triggered_by=triggered_by, resume_batch_id=batch_id)
             await _post_ingestion_sync_and_cache(None)
-            return res
+            return res_ao
         finally:
             stop_evt.set()
             mirror_task.cancel()
             hb_task.cancel()
-            await publish_live_ingestion_state("ao", None)
+            if not (isinstance(res_ao, dict) and res_ao.get("status") == "already_running"):
+                await publish_live_ingestion_state("ao", None)
             await release_ingestion_lock(lock_domain, owner=lock_owner)
 
     if domain == "awards":
-        lock_owner = f"arq-resume-awards:{job_id}"
-        deferred = await _acquire_or_defer(
-            domain="awards:bdc",
-            lock_owner=lock_owner,
-            task_name="task_resume_batch",
-            label=f"Reprise {batch_id}",
-            ttl_seconds=1800,
-            task_kwargs={"batch_id": batch_id, "triggered_by": triggered_by},
-        )
-        if deferred is not None:
-            return deferred
+        hb_task = asyncio.create_task(_lock_heartbeat(asyncio.Event(), "awards:bdc", lock_owner, ttl_seconds=3600))
         try:
             return await AwardsIngestionPipeline().run(triggered_by=triggered_by, resume_batch_id=batch_id)
         finally:
+            hb_task.cancel()
             await release_ingestion_lock("awards:bdc", owner=lock_owner)
 
     # Default: BDC domain
-    lock_owner = f"arq-resume-bdc:{job_id}"
-    deferred = await _acquire_or_defer(
-        domain="bdc",
-        lock_owner=lock_owner,
-        task_name="task_resume_batch",
-        label=f"Reprise {batch_id}",
-        ttl_seconds=3600,
-        task_kwargs={"batch_id": batch_id, "triggered_by": triggered_by},
-    )
-    if deferred is not None:
-        return deferred
     stop_evt = asyncio.Event()
     mode = cp.get("mode", "active_sync")
     if mode == "incremental":

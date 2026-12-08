@@ -376,10 +376,11 @@ def test_admin_ingestion_resumable_api_and_ui():
         assert dash["resumable_batches"][0]["remaining_count"] == 80
 
         # 3. Pause / Resume / Dismiss endpoints work cleanly
-        with patch("src.engine.batch_manager.batch_manager.pause_batch_async", AsyncMock(return_value={"status": "pause_requested"})):
+        with patch("src.core.redis_bus.request_batch_control", AsyncMock()):
             p_resp = client.post("/api/admin/ingestion/batches/BATCH-AO-PAUSED-99/pause")
             assert p_resp.status_code == 200
-            assert p_resp.json()["status"] == "pause_requested"
+            assert p_resp.json()["status"] == "pausing"
+            assert p_resp.json()["domain"] == "ao"
 
         with patch("src.core.redis_bus.get_ingestion_lock", AsyncMock(return_value=None)), \
              patch("src.core.redis_bus.enqueue_job", AsyncMock(return_value={"job_id": "res-99"})):
@@ -394,3 +395,226 @@ def test_admin_ingestion_resumable_api_and_ui():
         assert fake_paused.resume_eligible is False
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_ao_catchup_pause_preserves_checkpoint_and_considered_ids(tmp_path):
+    pipeline = AoIngestionPipeline(ledger_path=tmp_path / "ao_cu_pause_ledger.json")
+    now_iso = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+
+    win1_cards = [
+        {
+            "portal_id": 10001090001,
+            "source_type": "ao",
+            "reference": "AO-1/2026",
+            "title": "AO Window 1 Item 1",
+            "buyer_name": "Org 1",
+            "procedure_type": "AOO",
+            "deadline_at": now_iso,
+        },
+        {
+            "portal_id": 10001090002,
+            "source_type": "ao",
+            "reference": "AO-2/2026",
+            "title": "AO Window 1 Item 2",
+            "buyer_name": "Org 2",
+            "procedure_type": "AOO",
+            "deadline_at": now_iso,
+        },
+    ]
+    win2_cards = [
+        {
+            "portal_id": 10001090003,
+            "source_type": "ao",
+            "reference": "AO-3/2026",
+            "title": "AO Window 2 Item 1",
+            "buyer_name": "Org 3",
+            "procedure_type": "AOO",
+            "deadline_at": now_iso,
+        },
+        {
+            "portal_id": 10001090004,
+            "source_type": "ao",
+            "reference": "AO-4/2026",
+            "title": "AO Window 2 Item 2",
+            "buyer_name": "Org 4",
+            "procedure_type": "AOO",
+            "deadline_at": now_iso,
+        },
+    ]
+
+    def _exec_run1(stmt):
+        res = MagicMock()
+        s = str(stmt).lower()
+        if "count(" in s:
+            res.scalar.return_value = 0
+        else:
+            res.scalar_one_or_none.return_value = None
+            res.scalars.return_value.all.return_value = []
+            res.all.return_value = []
+        return res
+
+    factory1, _ = _make_fake_session_factory(_exec_run1)
+    paused_calls = []
+    crawled_windows_r1 = []
+
+    async def fake_audit_windows(**kwargs):
+        return {
+            "pages_to_crawl": 2,
+            "incomplete_windows": [
+                {"start_date": "2026-12-08", "end_date": "2026-12-10", "deficit": 2, "pages_needed": 1},
+                {"start_date": "2026-12-11", "end_date": "2026-12-13", "deficit": 2, "pages_needed": 1},
+            ],
+        }
+
+    async def fake_fetch_win_r1(ws, we, **kwargs):
+        key = f"{ws.isoformat()}..{we.isoformat()}"
+        crawled_windows_r1.append(key)
+        if ws.isoformat() == "2026-12-08":
+            return list(win1_cards)
+        return []
+
+    async def fake_upsert_pause(card, batch_id=None):
+        if int(card.get("portal_id") or 0) == 10001090002:
+            pipeline.request_pause()
+
+    async def fake_mark_paused(sess, batch_id, **kwargs):
+        paused_calls.append((batch_id, dict(kwargs)))
+
+    with patch("src.ingestion.ao.pipeline.async_session_factory", factory1), \
+         patch.object(pipeline, "heal_and_diagnose_ao_status", AsyncMock(return_value={"total_healed": 0})), \
+         patch.object(pipeline, "audit_ao_windows", side_effect=fake_audit_windows), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.probe_portal_total_active", AsyncMock(return_value=4)), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.fetch_ao_window_cards", side_effect=fake_fetch_win_r1), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.fetch_ao_card_detail", AsyncMock(side_effect=lambda c: c)), \
+         patch("src.ingestion.ao.service.AoIngestionService.upsert_ao", side_effect=fake_upsert_pause), \
+         patch("src.ingestion.coordinator.IngestionCoordinator.save_batch_checkpoint", AsyncMock()), \
+         patch("src.ingestion.coordinator.IngestionCoordinator.mark_batch_paused", side_effect=fake_mark_paused), \
+         patch("src.core.redis_bus.get_batch_control", AsyncMock(return_value=None)), \
+         patch("src.core.redis_bus.clear_batch_control", AsyncMock()):
+        res1 = await pipeline.run(catchup_missing=True, include_awards=False, triggered_by="Test Catchup Pause")
+
+    assert res1["status"] == "paused"
+    assert res1["resume_eligible"] is True
+    assert crawled_windows_r1 == ["2026-12-08..2026-12-10"]
+    assert len(paused_calls) == 1
+    cp_paused = paused_calls[0][1]["checkpoint_data"]
+    assert cp_paused is not None
+    assert cp_paused["done_windows"] == ["deadline:2026-12-08..2026-12-10"]
+    assert sorted(cp_paused["processed_ids"]) == [10001090001, 10001090002]
+    assert cp_paused["missing_target"] == 4
+    assert cp_paused["missing_reached"] == 2
+    assert res1["first_ao_id"] == 10001090001
+    assert res1["last_ao_id"] == 10001090002
+    assert sorted(res1["reconciliation_summary"]["considered_ao_ids"]) == [10001090001, 10001090002]
+
+    # Resume and ensure window 1 is NOT re-crawled and counts continue from 2 -> 4
+    paused_row = IngestionBatch(
+        batch_id=res1["batch_id"],
+        domain="ao",
+        trigger_type="ao",
+        status="paused",
+        started_at=datetime.now(timezone.utc),
+        tenders_ingested=2,
+        errors_count=0,
+        resume_eligible=True,
+        auto_resume=True,
+        checkpoint_data=cp_paused,
+    )
+
+    upserted_r2 = []
+
+    async def fake_upsert_r2(self, card, batch_id=None):
+        upserted_r2.append(int(card.get("portal_id") or 0))
+
+    def _exec_run2(stmt):
+        res = MagicMock()
+        s = str(stmt)
+        if "count(" in s.lower():
+            res.scalar.return_value = 2 + len(set(upserted_r2))
+        elif "SELECT ingestion_batches.pause_requested" in s and "checkpoint_data" not in s:
+            res.scalar_one_or_none.return_value = False
+        elif "FROM ingestion_batches" in s:
+            res.scalar_one_or_none.return_value = paused_row
+        elif "portal_id" in s and "FROM tenders" in s:
+            res.scalars.return_value.all.return_value = [10001090001, 10001090002]
+            res.all.return_value = [(10001090001, None, "active"), (10001090002, None, "active")]
+        else:
+            res.scalar_one_or_none.return_value = None
+            res.scalars.return_value.all.return_value = []
+            res.all.return_value = []
+        return res
+
+    crawled_windows_r2 = []
+
+    async def fake_fetch_win_r2(ws, we, **kwargs):
+        crawled_windows_r2.append(f"{ws.isoformat()}..{we.isoformat()}")
+        return list(win2_cards)
+
+    factory2, _ = _make_fake_session_factory(_exec_run2)
+    with patch("src.ingestion.ao.pipeline.async_session_factory", factory2), \
+         patch.object(pipeline, "heal_and_diagnose_ao_status", AsyncMock(return_value={"total_healed": 0})), \
+         patch.object(pipeline, "audit_ao_windows", side_effect=fake_audit_windows), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.probe_portal_total_active", AsyncMock(return_value=4)), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.fetch_ao_window_cards", side_effect=fake_fetch_win_r2), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.fetch_ao_card_detail", AsyncMock(side_effect=lambda c: c)), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.discover_active_ao_cards", AsyncMock(return_value=[])), \
+         patch("src.ingestion.ao.service.AoIngestionService.upsert_ao", side_effect=fake_upsert_r2, autospec=True), \
+         patch("src.ingestion.coordinator.IngestionCoordinator.save_batch_checkpoint", AsyncMock()), \
+         patch("src.core.redis_bus.get_batch_control", AsyncMock(return_value=None)), \
+         patch("src.core.redis_bus.clear_batch_control", AsyncMock()):
+        res2 = await pipeline.run(resume_batch_id=res1["batch_id"], include_awards=False, triggered_by="Resume Catchup")
+
+    assert res2["status"] == "completed"
+    assert crawled_windows_r2 == ["2026-12-11..2026-12-13"]
+    assert res2["ingested"] == 4
+    assert res2["missing_reached"] == 4
+    assert sorted(res2["reconciliation_summary"]["considered_ao_ids"]) == [10001090001, 10001090002, 10001090003, 10001090004]
+
+
+@pytest.mark.asyncio
+async def test_ao_mid_discovery_pause_saves_partial_cards_and_status_paused(tmp_path):
+    pipeline = AoIngestionPipeline(ledger_path=tmp_path / "ao_disc_pause.json")
+    now_iso = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
+    partial_cards = [
+        {"portal_id": 10001091001 + i, "source_type": "ao", "reference": f"D-{i}/2026", "title": f"Disc {i}", "deadline_at": now_iso}
+        for i in range(3)
+    ]
+
+    async def fake_discover_partial(**kwargs):
+        pipeline.request_pause()
+        return list(partial_cards)
+
+    def _exec(stmt):
+        res = MagicMock()
+        res.scalar_one_or_none.return_value = None
+        res.scalars.return_value.all.return_value = []
+        res.all.return_value = []
+        return res
+
+    factory, _ = _make_fake_session_factory(_exec)
+    paused_calls = []
+
+    async def fake_mark_paused(sess, batch_id, **kwargs):
+        paused_calls.append((batch_id, dict(kwargs)))
+
+    with patch("src.ingestion.ao.pipeline.async_session_factory", factory), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.discover_active_ao_cards", side_effect=fake_discover_partial), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.fetch_ao_card_detail", AsyncMock()) as mock_det, \
+         patch("src.ingestion.coordinator.IngestionCoordinator.save_batch_checkpoint", AsyncMock()), \
+         patch("src.ingestion.coordinator.IngestionCoordinator.mark_batch_paused", side_effect=fake_mark_paused), \
+         patch("src.core.redis_bus.get_batch_control", AsyncMock(return_value=None)), \
+         patch("src.core.redis_bus.clear_batch_control", AsyncMock()):
+        res = await pipeline.run(max_pages=20, include_awards=False, triggered_by="Mid-Discovery Pause")
+
+    assert res["status"] == "paused"
+    mock_det.assert_not_awaited()
+    assert len(paused_calls) == 1
+    cp = paused_calls[0][1]["checkpoint_data"]
+    assert cp is not None
+    assert cp["discovery_completed"] is False
+    assert len(cp["discovered_cards"]) == 3
+    assert cp["considered_ao_ids"] == [10001091001, 10001091002, 10001091003]
+    assert res["first_ao_id"] == 10001091001
+    assert res["last_ao_id"] == 10001091003
+

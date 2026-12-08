@@ -169,7 +169,14 @@ class AoIngestionPipeline:
                 existing.error_details = summary.get("error_message")
                 existing.current_phase = str(summary.get("phase") or b_status)[:32]
                 existing.current_step = summary.get("phase_label") or existing.current_step
-                existing.progress_pct = int(summary.get("progress_pct") or (100 if fn_at and b_status != "paused" else 5))
+                raw_pct = summary.get("progress_pct")
+                existing.progress_pct = int(raw_pct) if raw_pct is not None else (100 if fn_at and b_status != "paused" else 5)
+                if summary.get("first_ao_id") is not None:
+                    existing.first_bdc_id = int(summary["first_ao_id"])
+                if summary.get("last_ao_id") is not None:
+                    existing.last_bdc_id = int(summary["last_ao_id"])
+                if "events_log" in summary and isinstance(summary.get("events_log"), list):
+                    existing.events_log = summary["events_log"][:50]
                 if "crawl_stop_reason" in summary:
                     existing.crawl_stop_reason = summary.get("crawl_stop_reason")
                 if "completeness_ratio" in summary:
@@ -230,6 +237,8 @@ class AoIngestionPipeline:
         mode: str = "deadline",
         root_split: bool = False,
         stop_on_first_leaf: bool = False,
+        on_probe: Optional[Any] = None,
+        abort_check: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Probes bounded deadline or publication horizons on Atexo vs PostgreSQL active AOs,
@@ -305,6 +314,8 @@ class AoIngestionPipeline:
                 probe_portal_with_ids=lambda s, e: spider.probe_ao_window_with_ids(s, e, mode=mode),
                 db_active_ids=db_active_ids if db_active_ids else None,
                 stop_on_first_leaf=stop_on_first_leaf,
+                on_probe=on_probe,
+                abort_check=abort_check,
             )
             return {"success": True, "domain": "ao", "mode": f"{mode}_windows", **report}
         finally:
@@ -439,7 +450,7 @@ class AoIngestionPipeline:
             }
             if portal_id:
                 entry["portal_id"] = int(portal_id)
-                entry["url"] = f"/avis/{int(portal_id)}"
+                entry["url"] = f"/ao/{int(portal_id)}"
             ev_list = list(self.current_run.get("events_log") or [])
             ev_list.insert(0, entry)
             self.current_run["events_log"] = ev_list[:50]
@@ -508,10 +519,39 @@ class AoIngestionPipeline:
         })
 
         _push_ao_event("plan", self.current_run["phase_label"], level="info")
+        try:
+            await self._save_ao_batch_to_db(dict(self.current_run))
+        except Exception:
+            pass
+        _last_db_hb_mono = time.monotonic()
+
+        async def _maybe_touch_db_heartbeat() -> None:
+            nonlocal _last_db_hb_mono
+            if (time.monotonic() - _last_db_hb_mono) < 120.0:
+                return
+            _last_db_hb_mono = time.monotonic()
+            try:
+                from sqlalchemy import update as sql_update
+                from src.models.batch import IngestionBatch
+                async with async_session_factory() as hb_sess:
+                    await hb_sess.execute(
+                        sql_update(IngestionBatch)
+                        .where(IngestionBatch.batch_id == batch_id)
+                        .values(
+                            checkpoint_updated_at=datetime.now(timezone.utc),
+                            current_step=str((self.current_run or {}).get("phase_label") or "")[:500] or None,
+                        )
+                    )
+                    await hb_sess.commit()
+            except Exception:
+                pass
 
         def _on_spider_progress(info: Dict[str, Any]) -> None:
             if not self.current_run:
                 return
+            now_hb = datetime.now(timezone.utc).isoformat()
+            self.current_run["heartbeat_at"] = now_hb
+            self.current_run["updated_at"] = now_hb
             stage = info.get("stage")
             if stage == "listing_ao":
                 pg = max(1, int(info.get("page") or 1))
@@ -522,6 +562,7 @@ class AoIngestionPipeline:
                     "phase_label": f"Phase 1 : Découverte pages AO ({pg}/{tot_pg})",
                     "current_page": pg,
                     "total_pages": tot_pg,
+                    "pages_scanned": pg,
                     "processed": int(info.get("cards_found") or 0),
                     "total": tot_pg * 50,
                     "current_item": info.get("current_item") or "",
@@ -601,6 +642,17 @@ class AoIngestionPipeline:
             missing_ao_ids: List[int] = list(cp_loaded.get("missing_ao_ids") or [])
             excluded_existing_ao_ids: List[int] = list(cp_loaded.get("excluded_existing_ao_ids") or [])
             reason_breakdown: Dict[str, int] = dict(cp_loaded.get("reason_breakdown") or {})
+            considered_ao_id_set: set[int] = {
+                int(x)
+                for x in (
+                    list(cp_loaded.get("considered_ao_ids") or [])
+                    + list(cp_loaded.get("discovered_ids") or [])
+                    + missing_ao_ids
+                    + excluded_existing_ao_ids
+                    + list(processed_ids_set)
+                )
+                if x
+            }
             batch_ingested_id_set: set[int] = {
                 int(x) for x in (missing_ao_ids + excluded_existing_ao_ids) if x
             }
@@ -652,6 +704,7 @@ class AoIngestionPipeline:
                 pid_r = int(card.get("portal_id") or 0)
                 if not pid_r:
                     return
+                considered_ao_id_set.add(pid_r)
                 reason_breakdown[reason] = int(reason_breakdown.get(reason) or 0) + 1
                 if pid_r not in batch_ingested_id_set:
                     batch_ingested_id_set.add(pid_r)
@@ -671,6 +724,10 @@ class AoIngestionPipeline:
                 })
                 if len(ao_ingest_log) > 2000:
                     del ao_ingest_log[:-2000]
+                sorted_considered = sorted(considered_ao_id_set)
+                checkpoint_state["considered_ao_ids"] = sorted_considered[-1000:]
+                checkpoint_state["first_ao_id"] = sorted_considered[0] if sorted_considered else None
+                checkpoint_state["last_ao_id"] = sorted_considered[-1] if sorted_considered else None
                 checkpoint_state["missing_ao_ids"] = missing_ao_ids[-500:]
                 checkpoint_state["excluded_existing_ao_ids"] = excluded_existing_ao_ids[-500:]
                 checkpoint_state["reason_breakdown"] = dict(reason_breakdown)
@@ -680,6 +737,9 @@ class AoIngestionPipeline:
                     self.current_run["updated_count"] = updated_ao_count
                     self.current_run["missing_ao_ids_count"] = len(missing_ao_ids)
                     self.current_run["excluded_existing_count"] = len(excluded_existing_ao_ids)
+                    self.current_run["considered_ao_ids_count"] = len(considered_ao_id_set)
+                    self.current_run["first_ao_id"] = sorted_considered[0] if sorted_considered else None
+                    self.current_run["last_ao_id"] = sorted_considered[-1] if sorted_considered else None
                     self.current_run["reason_breakdown"] = dict(reason_breakdown)
 
             early_stop_pages = 0 if (full_backfill or pub_window_days is not None or windowed or catchup_missing) else 2
@@ -698,7 +758,9 @@ class AoIngestionPipeline:
                     existing_deadlines=existing_deadlines,
                     has_detail_ids=has_detail_ids,
                     batch_ingested_id_set=batch_ingested_id_set,
+                    considered_ao_id_set=considered_ao_id_set,
                     record_ao_ingest=_record_ao_ingest,
+                    touch_heartbeat=_maybe_touch_db_heartbeat,
                     failed_ao_pids=failed_ao_pids,
                     error_samples=error_samples,
                     ingested_start=ingested,
@@ -715,35 +777,54 @@ class AoIngestionPipeline:
                 catchup_handled = True
 
             if include_active and not catchup_handled:
-                # Phase 1: Discovery (skip if resuming with saved discovered_cards)
+                # Phase 1: Discovery (skip if resuming from a completed discovery phase)
                 saved_cards_raw = cp_loaded.get("discovered_cards")
-                if resume_batch_id and isinstance(saved_cards_raw, list) and len(saved_cards_raw) > 0:
+                discovery_completed_cp = cp_loaded.get("discovery_completed", True)
+                if resume_batch_id and isinstance(saved_cards_raw, list) and len(saved_cards_raw) > 0 and discovery_completed_cp:
                     ao_cards = [_deserialize_ao_card(c) for c in saved_cards_raw]
+                    for c in ao_cards:
+                        if c.get("portal_id"):
+                            considered_ao_id_set.add(int(c["portal_id"]))
                     logger.info(
                         f"[AoIngestionPipeline] Resumed {batch_id}: skipped discovery, loaded "
                         f"{len(ao_cards)} discovered AO cards ({len(processed_ids_set)} already processed)."
                     )
                 elif windowed and pub_window_days is None:
+                    done_windows_w = set(checkpoint_state.get("done_windows") or [])
                     if self.current_run:
                         self.current_run.update({
                             "phase": "window_probe",
                             "phase_label": "Sondage & bisection des fenêtres de dates Atexo...",
                             "progress_pct": 4.0,
                         })
-                    window_audit_report = await self.audit_ao_windows()
+                    window_audit_report = await self.audit_ao_windows(
+                        abort_check=lambda: self.abort_requested or self.pause_requested,
+                    )
                     inc_wins = list(window_audit_report.get("incomplete_windows") or [])
                     seen_pids: set[int] = set()
-                    ao_cards = []
+                    ao_cards = [_deserialize_ao_card(c) for c in (saved_cards_raw or [])] if (resume_batch_id and isinstance(saved_cards_raw, list)) else []
+                    for c in ao_cards:
+                        if c.get("portal_id"):
+                            seen_pids.add(int(c["portal_id"]))
+                            considered_ao_id_set.add(int(c["portal_id"]))
                     total_w = max(1, len(inc_wins))
-                    pages_sum = 0
+                    pages_sum = int((checkpoint_state.get("active_crawl_stats") or {}).get("pages_fetched") or 0)
                     failed_w_pages: List[str] = []
                     for w_idx, w in enumerate(inc_wins, start=1):
-                        if self.abort_requested or self.pause_requested:
+                        w_key = f"deadline:{w['start_date']}..{w['end_date']}"
+                        if w_key in done_windows_w:
+                            continue
+                        ctrl_w = await self._check_control(batch_id)
+                        if ctrl_w == "abort":
+                            break
+                        if ctrl_w == "pause" or self.pause_requested:
+                            was_paused = True
+                            pause_reason = "paused_by_user"
                             break
                         from datetime import date as dt_date
                         ws = dt_date.fromisoformat(w["start_date"])
                         we = dt_date.fromisoformat(w["end_date"])
-                        w_pages = max(1, min(12, int(w.get("pages_needed") or 4)))
+                        w_pages = max(1, min(15, int(w.get("pages_needed") or 4)))
                         if self.current_run:
                             self.current_run.update({
                                 "phase": "listing_ao",
@@ -763,25 +844,37 @@ class AoIngestionPipeline:
                         pages_sum += int(w_stats.get("pages_fetched") or 0)
                         if w_stats.get("failed_pages"):
                             failed_w_pages.append(f"{w['start_date']}..{w['end_date']}")
+                        elif not self.pause_requested and not self.abort_requested:
+                            done_windows_w.add(w_key)
                         for c in w_cards:
                             pid = int(c.get("portal_id") or 0)
+                            if pid:
+                                considered_ao_id_set.add(pid)
                             if pid and pid not in seen_pids:
                                 seen_pids.add(pid)
                                 ao_cards.append(c)
+                        ctrl_w_post = await self._check_control(batch_id)
+                        if ctrl_w_post == "pause" or self.pause_requested:
+                            was_paused = True
+                            pause_reason = "paused_by_user"
+                            break
                     active_crawl_stats = {
                         "pages_requested": int(window_audit_report.get("pages_to_crawl") or 0),
                         "pages_fetched": pages_sum,
                         "cards_found": len(ao_cards),
                         "portal_total": int(window_audit_report.get("total_portal_in_incomplete") or len(ao_cards)),
                         "failed_pages": failed_w_pages,
-                        "stop_reason": "windowed_completed",
+                        "stop_reason": "paused_by_user" if was_paused else "windowed_completed",
                     }
                     checkpoint_state.update({
-                        "phase": "enrich_details",
+                        "phase": "listing_ao" if was_paused else "enrich_details",
+                        "discovery_completed": not was_paused and not self.abort_requested,
+                        "done_windows": sorted(done_windows_w),
                         "active_crawl_stats": active_crawl_stats,
                         "window_audit": window_audit_report,
                         "discovered_cards": [_serialize_ao_card(c) for c in ao_cards],
                         "discovered_ids": [int(c["portal_id"]) for c in ao_cards if c.get("portal_id")],
+                        "considered_ao_ids": sorted(considered_ao_id_set)[-1000:],
                         "processed_ids": sorted(processed_ids_set),
                         "failed_ids": failed_ao_pids,
                         "total_items": len(ao_cards),
@@ -795,7 +888,7 @@ class AoIngestionPipeline:
                                 batch_id,
                                 checkpoint_state,
                                 progress_pct=25,
-                                current_phase="enrich_details",
+                                current_phase="listing_ao" if was_paused else "enrich_details",
                                 current_step=f"Phase 1 fenêtrée : {len(ao_cards)} AO découverts ({len(inc_wins)} plage(s))",
                                 pages_completed=pages_sum,
                             )
@@ -803,7 +896,13 @@ class AoIngestionPipeline:
                     except Exception:
                         pass
                 else:
-                    ao_cards = await spider.discover_active_ao_cards(
+                    prior_cards: List[Dict[str, Any]] = []
+                    prior_seen: set[int] = set()
+                    if resume_batch_id and isinstance(saved_cards_raw, list) and saved_cards_raw:
+                        prior_cards = [_deserialize_ao_card(c) for c in saved_cards_raw]
+                        prior_seen = {int(c["portal_id"]) for c in prior_cards if c.get("portal_id")}
+                        considered_ao_id_set.update(prior_seen)
+                    fresh_cards = await spider.discover_active_ao_cards(
                         max_pages=max_pages,
                         progress_cb=_on_spider_progress,
                         known_ids=existing_ids,
@@ -811,14 +910,33 @@ class AoIngestionPipeline:
                         early_stop_pages=early_stop_pages,
                         pub_window_days=pub_window_days,
                     )
+                    if prior_cards:
+                        ao_cards = list(prior_cards)
+                        for c in fresh_cards:
+                            pid_f = int(c.get("portal_id") or 0)
+                            if pid_f and pid_f not in prior_seen:
+                                prior_seen.add(pid_f)
+                                ao_cards.append(c)
+                    else:
+                        ao_cards = fresh_cards
+                    for c in ao_cards:
+                        if c.get("portal_id"):
+                            considered_ao_id_set.add(int(c["portal_id"]))
                     active_crawl_stats = dict(getattr(spider, "last_active_stats", None) or {})
+                    ctrl_disc = await self._check_control(batch_id)
+                    if ctrl_disc == "pause" or self.pause_requested:
+                        was_paused = True
+                        pause_reason = "paused_by_user"
                     # Strip heavy raw HTML logs before JSONB checkpoint serialization
                     stats_compact = {k: v for k, v in active_crawl_stats.items() if k != "raw_logs"}
                     checkpoint_state.update({
-                        "phase": "enrich_details",
+                        "phase": "listing_ao" if was_paused else "enrich_details",
+                        "discovery_completed": not was_paused and not self.abort_requested,
+                        "resume_page": int(stats_compact.get("pages_fetched") or 0) + 1,
                         "active_crawl_stats": stats_compact,
                         "discovered_cards": [_serialize_ao_card(c) for c in ao_cards],
                         "discovered_ids": [int(c["portal_id"]) for c in ao_cards if c.get("portal_id")],
+                        "considered_ao_ids": sorted(considered_ao_id_set)[-1000:],
                         "processed_ids": sorted(processed_ids_set),
                         "failed_ids": failed_ao_pids,
                         "total_items": len(ao_cards),
@@ -832,7 +950,7 @@ class AoIngestionPipeline:
                                 batch_id,
                                 checkpoint_state,
                                 progress_pct=25,
-                                current_phase="enrich_details",
+                                current_phase="listing_ao" if was_paused else "enrich_details",
                                 current_step=f"Phase 1 terminée : {len(ao_cards)} AO découverts",
                                 pages_completed=int(stats_compact.get("pages_fetched") or 0),
                                 cards_scraped=len(ao_cards),
@@ -924,7 +1042,13 @@ class AoIngestionPipeline:
                 chunk_start_mono = time.monotonic()
                 session_done = 0
 
-                for offset in range(0, total_pending, chunk_size):
+                if not was_paused and not self.abort_requested:
+                    _offsets = range(0, total_pending, chunk_size)
+                else:
+                    _offsets = range(0)
+                if False:
+                    pass
+                for offset in _offsets:
                     ctrl = await self._check_control(batch_id)
                     if ctrl == "abort":
                         break
@@ -1098,7 +1222,6 @@ class AoIngestionPipeline:
                 if (
                     full_backfill
                     and pub_window_days is None
-                    and not resume_batch_id
                     and total_pending == 0
                     and portal_tot_seen > len(existing_ids)
                     and not self.abort_requested
@@ -1108,12 +1231,26 @@ class AoIngestionPipeline:
                         f"[AoIngestionPipeline] Auto-escalating to binary catch-up: "
                         f"portal_total={portal_tot_seen} > db_active={len(existing_ids)}"
                     )
+                    catchup_missing = True
+                    if isinstance(checkpoint_state.get("params"), dict):
+                        checkpoint_state["params"]["catchup_missing"] = True
+                    checkpoint_state["missing_only"] = True
+                    if self.current_run:
+                        self.current_run["catchup_missing"] = True
+                        self.current_run["missing_only"] = True
                     cu_res = await self._run_catchup_missing_ao(
                         batch_id=batch_id,
                         spider=spider,
                         checkpoint_state=checkpoint_state,
                         processed_ids_set=processed_ids_set,
                         existing_ids=existing_ids,
+                        existing_statuses=existing_statuses,
+                        existing_deadlines=existing_deadlines,
+                        has_detail_ids=has_detail_ids,
+                        batch_ingested_id_set=batch_ingested_id_set,
+                        considered_ao_id_set=considered_ao_id_set,
+                        record_ao_ingest=_record_ao_ingest,
+                        touch_heartbeat=_maybe_touch_db_heartbeat,
                         failed_ao_pids=failed_ao_pids,
                         error_samples=error_samples,
                         ingested_start=ingested,
@@ -1212,6 +1349,41 @@ class AoIngestionPipeline:
             except Exception:
                 pass
 
+            for _c_seen in ao_cards:
+                if _c_seen.get("portal_id"):
+                    considered_ao_id_set.add(int(_c_seen["portal_id"]))
+            all_considered_ao_ids = sorted(
+                pid_c
+                for pid_c in (
+                    considered_ao_id_set
+                    | processed_ids_set
+                    | {int(x) for x in (missing_ao_ids + excluded_existing_ao_ids) if x}
+                )
+                if pid_c > 0
+            )
+            first_ao_id = all_considered_ao_ids[0] if all_considered_ao_ids else None
+            last_ao_id = all_considered_ao_ids[-1] if all_considered_ao_ids else None
+            checkpoint_state.update({
+                "phase": str((self.current_run or {}).get("phase") or checkpoint_state.get("phase") or ("catchup_missing" if catchup_missing else "listing_ao")),
+                "processed_ids": sorted(processed_ids_set),
+                "failed_ids": failed_ao_pids,
+                "considered_ao_ids": all_considered_ao_ids[-1000:],
+                "first_ao_id": first_ao_id,
+                "last_ao_id": last_ao_id,
+                "ingested": ingested,
+                "errors": errors,
+                "missing_only": bool(catchup_missing),
+                "missing_target": int((self.current_run or {}).get("missing_target") or checkpoint_state.get("missing_target") or 0),
+                "missing_reached": int((self.current_run or {}).get("missing_reached") or checkpoint_state.get("missing_reached") or 0),
+                "missing_achievement_pct": float((self.current_run or {}).get("missing_achievement_pct") or checkpoint_state.get("missing_achievement_pct") or 0.0),
+                "progress_pct": float((self.current_run or {}).get("progress_pct") or checkpoint_state.get("progress_pct") or 0.0),
+                "missing_ao_ids": missing_ao_ids[-500:],
+                "excluded_existing_ao_ids": excluded_existing_ao_ids[-500:],
+                "reason_breakdown": dict(reason_breakdown),
+                "ao_ingest_log": ao_ingest_log[-250:],
+                "events_log": list((self.current_run or {}).get("events_log") or [])[:50],
+            })
+
             if was_paused or was_cancelled:
                 run_status = "paused"
                 try:
@@ -1219,7 +1391,7 @@ class AoIngestionPipeline:
                         await IngestionCoordinator.mark_batch_paused(
                             p_sess,
                             batch_id,
-                            checkpoint_data=checkpoint_state if checkpoint_state.get("discovered_cards") else None,
+                            checkpoint_data=checkpoint_state,
                             reason=pause_reason,
                             auto_resume=effective_auto_resume,
                             step_message=err_msg or f"Lot AO mis en pause ({ingested} AO enregistrés)",
@@ -1329,16 +1501,32 @@ class AoIngestionPipeline:
                 "batch_id": batch_id,
                 "domain": "ao",
                 "started_at": started_at,
-                "finished_at": datetime.now(timezone.utc).isoformat(),
+                "finished_at": None if run_status == "paused" else datetime.now(timezone.utc).isoformat(),
+                "paused_at": datetime.now(timezone.utc).isoformat() if run_status == "paused" else None,
                 "max_pages": max_pages,
                 "pages_fetched": pages_fetched,
-                "cards_discovered": cards_discovered,
+                "cards_discovered": cards_discovered or len(all_considered_ao_ids),
+                "first_ao_id": first_ao_id,
+                "last_ao_id": last_ao_id,
+                "first_bdc_id": first_ao_id,
+                "last_bdc_id": last_ao_id,
+                "phase": str((self.current_run or {}).get("phase") or run_status),
+                "phase_label": (self.current_run or {}).get("phase_label") or (err_msg if run_status == "paused" else None),
+                "progress_pct": (
+                    float((self.current_run or {}).get("progress_pct") or checkpoint_state.get("progress_pct") or 0.0)
+                    if run_status == "paused"
+                    else 100.0
+                ),
                 "crawl_stop_reason": pause_reason if run_status == "paused" else crawl_stop_reason,
                 "completeness_ratio": gate["completeness_ratio"],
                 "reconciliation_summary": {
                     **gate,
                     "qa_null_deadlines": qa_null_dl,
                     "qa_null_buyers": qa_null_buyer,
+                    "first_ao_id": first_ao_id,
+                    "last_ao_id": last_ao_id,
+                    "considered_ao_ids": all_considered_ao_ids[-500:],
+                    "considered_ao_ids_count": len(all_considered_ao_ids),
                     "missing_ao_ids": missing_ao_ids[:500],
                     "excluded_existing_ao_ids": excluded_existing_ao_ids[:500],
                     "missing_ao_ids_count": len(missing_ao_ids),
@@ -1346,7 +1534,16 @@ class AoIngestionPipeline:
                     "reason_breakdown": reason_breakdown,
                     "ao_ingest_log": ao_ingest_log[-250:],
                 },
-                "resume_eligible": bool(run_status in ("paused", "incomplete") and (checkpoint_state.get("discovered_cards") or catchup_missing)),
+                "resume_eligible": bool(
+                    run_status in ("paused", "incomplete")
+                    and (
+                        checkpoint_state.get("discovered_cards")
+                        or checkpoint_state.get("done_windows")
+                        or checkpoint_state.get("processed_ids")
+                        or catchup_missing
+                        or run_status == "paused"
+                    )
+                ),
                 "auto_resume": effective_auto_resume,
                 "include_awards": include_awards,
                 "windowed": windowed or catchup_missing,
@@ -1368,8 +1565,7 @@ class AoIngestionPipeline:
             }
             self.current_run = None
             self._persist_history(new_entry=run_summary)
-            if run_status != "paused":
-                await self._save_ao_batch_to_db(run_summary)
+            await self._save_ao_batch_to_db(run_summary)
             await self._invalidate_audit_cache()
 
         if was_cancelled:
@@ -1390,7 +1586,9 @@ class AoIngestionPipeline:
         existing_deadlines: Optional[Dict[int, Any]] = None,
         has_detail_ids: Optional[set[int]] = None,
         batch_ingested_id_set: Optional[set[int]] = None,
+        considered_ao_id_set: Optional[set[int]] = None,
         record_ao_ingest: Optional[Any] = None,
+        touch_heartbeat: Optional[Any] = None,
         failed_ao_pids: List[int],
         error_samples: List[str],
         ingested_start: int,
@@ -1420,6 +1618,11 @@ class AoIngestionPipeline:
         local_deadlines = existing_deadlines if existing_deadlines is not None else {}
         local_details = has_detail_ids if has_detail_ids is not None else set()
         local_batch_seen = batch_ingested_id_set if batch_ingested_id_set is not None else set()
+        local_considered = (
+            considered_ao_id_set
+            if considered_ao_id_set is not None
+            else {int(x) for x in (checkpoint_state.get("considered_ao_ids") or []) if x}
+        )
 
         async def _count_db_active_ao() -> int:
             try:
@@ -1474,15 +1677,24 @@ class AoIngestionPipeline:
         )
         missing_reached = int(checkpoint_state.get("missing_reached") or 0)
 
-        def _sync_progress_ui(phase_text: str, current_item: str = "", force_full: bool = False) -> float:
+        def _sync_progress_ui(
+            phase_text: str,
+            current_item: str = "",
+            force_full: bool = False,
+            *,
+            stage_step: Optional[int] = None,
+            current_page: Optional[int] = None,
+            total_pages: Optional[int] = None,
+            active_window: Optional[str] = None,
+        ) -> float:
             pct = 100.0 if force_full else round(min(100.0, (missing_reached / max(1, missing_target)) * 100.0), 1)
             elapsed_min = max(0.05, (time.monotonic() - run_mono_start) / 60.0)
             rate_per_min = round(missing_reached / elapsed_min, 1)
             rem = max(0, missing_target - missing_reached)
             eta_sec = int((rem / rate_per_min) * 60) if rate_per_min > 0 and rem > 0 else 0
+            now_hb = datetime.now(timezone.utc).isoformat()
             if self.current_run:
-                self.current_run.update({
-                    "stage_step": 2,
+                upd: Dict[str, Any] = {
                     "phase": "catchup_missing",
                     "missing_only": True,
                     "missing_target": missing_target,
@@ -1496,17 +1708,108 @@ class AoIngestionPipeline:
                     "errors": errors,
                     "throughput_per_min": rate_per_min,
                     "eta_seconds": eta_sec,
+                    "heartbeat_at": now_hb,
+                    "updated_at": now_hb,
+                    "pages_scanned": int(pages_sum) + (int(current_page) if current_page else 0),
                     "phase_label": f"🎯 {missing_reached}/{missing_target} AO manquants atteints ({pct}%) · {phase_text}",
                     "current_item": current_item or self.current_run.get("current_item") or "",
-                })
+                }
+                if stage_step is not None:
+                    upd["stage_step"] = stage_step
+                else:
+                    upd.setdefault("stage_step", 2)
+                if current_page is not None:
+                    upd["current_page"] = int(current_page)
+                if total_pages is not None:
+                    upd["total_pages"] = int(total_pages)
+                if active_window is not None:
+                    upd["active_window"] = active_window
+                self.current_run.update(upd)
             return pct
 
-        _sync_progress_ui("Analyse des fenêtres manquantes", "Sondage Atexo en cours...")
+        _sync_progress_ui("Analyse des fenêtres manquantes", "Sondage Atexo en cours...", stage_step=1, active_window="Atexo 365j")
+
+        async def _flush_catchup_checkpoint(
+            label_text: str,
+            *,
+            sess: Optional[Any] = None,
+            event_message: Optional[str] = None,
+        ) -> None:
+            sorted_cons = sorted(pid_c for pid_c in local_considered if pid_c > 0)
+            checkpoint_state.update({
+                "phase": "catchup_missing",
+                "missing_only": True,
+                "missing_target": missing_target,
+                "missing_reached": missing_reached,
+                "missing_achievement_pct": _sync_progress_ui(label_text),
+                "done_windows": sorted(done_windows),
+                "processed_ids": sorted(processed_ids_set),
+                "considered_ao_ids": sorted_cons[-1000:],
+                "first_ao_id": sorted_cons[0] if sorted_cons else None,
+                "last_ao_id": sorted_cons[-1] if sorted_cons else None,
+                "failed_ids": failed_ao_pids,
+                "ingested": ingested,
+                "errors": errors,
+                "active_crawl_stats": {
+                    "pages_fetched": pages_sum,
+                    "portal_total": portal_total or len(ao_cards),
+                },
+                "missing_ao_ids": list(checkpoint_state.get("missing_ao_ids") or [])[-500:],
+                "excluded_existing_ao_ids": list(checkpoint_state.get("excluded_existing_ao_ids") or [])[-500:],
+                "reason_breakdown": dict((self.current_run or {}).get("reason_breakdown") or checkpoint_state.get("reason_breakdown") or {}),
+            })
+            if sess is not None:
+                try:
+                    await IngestionCoordinator.save_batch_checkpoint(
+                        sess,
+                        batch_id,
+                        checkpoint_state,
+                        progress_pct=int(self.current_run["progress_pct"]) if self.current_run else 0,
+                        current_phase="catchup_missing",
+                        current_step=self.current_run["phase_label"] if self.current_run else None,
+                        pages_completed=pages_sum,
+                        cards_scraped=len(ao_cards) or len(local_considered),
+                        tenders_ingested=ingested,
+                        errors_count=errors,
+                        event_message=event_message,
+                    )
+                    await sess.commit()
+                except Exception:
+                    try:
+                        await sess.rollback()
+                    except Exception:
+                        pass
+            else:
+                try:
+                    async with async_session_factory() as cp_sess:
+                        await IngestionCoordinator.save_batch_checkpoint(
+                            cp_sess,
+                            batch_id,
+                            checkpoint_state,
+                            progress_pct=int(self.current_run["progress_pct"]) if self.current_run else 0,
+                            current_phase="catchup_missing",
+                            current_step=self.current_run["phase_label"] if self.current_run else None,
+                            pages_completed=pages_sum,
+                            cards_scraped=len(ao_cards) or len(local_considered),
+                            tenders_ingested=ingested,
+                            errors_count=errors,
+                            event_message=event_message,
+                        )
+                        await cp_sess.commit()
+                except Exception:
+                    pass
+
+        await _flush_catchup_checkpoint(
+            "Analyse des fenêtres manquantes",
+            event_message=f"🎯 Rattrapage AO initialisé ({len(done_windows)} fenêtre(s) déjà effectuée(s))",
+        )
 
         async def _stream_ingest_cards(raw_cards: List[Dict[str, Any]], label: str) -> None:
             nonlocal ingested, errors, missing_reached, was_paused, pause_reason
             for c in raw_cards:
                 pid = int(c.get("portal_id") or 0)
+                if pid:
+                    local_considered.add(pid)
                 if pid and pid not in seen_card_pids:
                     seen_card_pids.add(pid)
                     ao_cards.append(c)
@@ -1529,6 +1832,11 @@ class AoIngestionPipeline:
                     was_paused = True
                     pause_reason = "paused_by_user"
                     return
+                if callable(touch_heartbeat):
+                    try:
+                        await touch_heartbeat()
+                    except Exception:
+                        pass
 
                 chunk = pending[offset : offset + chunk_size]
 
@@ -1573,7 +1881,7 @@ class AoIngestionPipeline:
                                     "level": "success" if counts_as_new else "info",
                                     "stage": ev_tag,
                                     "portal_id": pid,
-                                    "url": f"/avis/{pid}" if pid else None,
+                                    "url": f"/ao/{pid}" if pid else None,
                                     "message": f"✓ AO #{pid} [{r_lbl}] {card.get('reference') or ''} — {str(card.get('title') or '')[:48]}",
                                 })
                                 self.current_run["events_log"] = ev_l[:50]
@@ -1592,36 +1900,31 @@ class AoIngestionPipeline:
                             if len(error_samples) < 3:
                                 error_samples.append(f"AO #{pid}: {str(e_up)[:120]}")
 
-                    checkpoint_state.update({
-                        "phase": "catchup_missing",
-                        "missing_only": True,
-                        "missing_target": missing_target,
-                        "missing_reached": missing_reached,
-                        "missing_achievement_pct": _sync_progress_ui(label),
-                        "done_windows": sorted(done_windows),
-                        "processed_ids": sorted(processed_ids_set),
-                        "failed_ids": failed_ao_pids,
-                        "ingested": ingested,
-                        "errors": errors,
-                        "missing_ao_ids": list(checkpoint_state.get("missing_ao_ids") or [])[-500:],
-                        "excluded_existing_ao_ids": list(checkpoint_state.get("excluded_existing_ao_ids") or [])[-500:],
-                        "reason_breakdown": dict((self.current_run or {}).get("reason_breakdown") or checkpoint_state.get("reason_breakdown") or {}),
-                    })
-                    try:
-                        await IngestionCoordinator.save_batch_checkpoint(
-                            sess,
-                            batch_id,
-                            checkpoint_state,
-                            progress_pct=int(self.current_run["progress_pct"]) if self.current_run else 0,
-                            current_phase="catchup_missing",
-                            current_step=self.current_run["phase_label"] if self.current_run else None,
-                            tenders_ingested=ingested,
-                            errors_count=errors,
-                            event_message=f"🎯 {missing_reached}/{missing_target} AO manquants ({label})",
-                        )
-                        await sess.commit()
-                    except Exception:
-                        await sess.rollback()
+                    await _flush_catchup_checkpoint(
+                        label,
+                        sess=sess,
+                        event_message=f"🎯 {missing_reached}/{missing_target} AO manquants ({label})",
+                    )
+
+        def _on_probe_progress(tag: str) -> Any:
+            def _cb(info: Dict[str, Any]) -> None:
+                s_d = info.get("start_date") or ""
+                e_d = info.get("end_date") or ""
+                n_p = int(info.get("windows_probed") or 1)
+                win_lbl = f"{s_d} → {e_d}" if (s_d and e_d) else ""
+                if info.get("phase") == "probed":
+                    p_cnt = int(info.get("portal_count") or 0)
+                    d_cnt = int(info.get("db_count") or 0)
+                    msg = f"Sonde #{n_p} · {win_lbl} : portail={p_cnt}, DB={d_cnt}"
+                else:
+                    msg = f"Sonde #{n_p} · {win_lbl}..."
+                _sync_progress_ui(
+                    f"{tag} (sonde #{n_p})",
+                    msg,
+                    stage_step=1,
+                    active_window=win_lbl or tag,
+                )
+            return _cb
 
         async def _crawl_window_list(windows: List[Dict[str, Any]], mode: str, stage_tag: str, use_spider: AoIngestionSpider) -> None:
             nonlocal pages_sum, was_paused, pause_reason
@@ -1639,36 +1942,94 @@ class AoIngestionPipeline:
                 ws = dt_date.fromisoformat(w["start_date"])
                 we = dt_date.fromisoformat(w["end_date"])
                 w_pages = max(1, min(15, int(w.get("pages_needed") or 3)))
-                _sync_progress_ui(f"{stage_tag} {idx_w}/{total_w}", f"Fenêtre {w['start_date']} → {w['end_date']}")
+                win_lbl = f"{w['start_date']} → {w['end_date']}"
+                _sync_progress_ui(
+                    f"{stage_tag} {idx_w}/{total_w}",
+                    f"Fenêtre {win_lbl} (page 1/{w_pages})",
+                    stage_step=1,
+                    current_page=1,
+                    total_pages=w_pages,
+                    active_window=win_lbl,
+                )
+
+                def _on_win_page(p_info: Dict[str, Any], _idx=idx_w, _tot=total_w, _win=win_lbl, _wp=w_pages) -> None:
+                    pg = max(1, int(p_info.get("page") or 1))
+                    tot_pg = max(1, int(p_info.get("total_pages") or _wp))
+                    found_n = int(p_info.get("cards_found") or 0)
+                    _sync_progress_ui(
+                        f"{stage_tag} {_idx}/{_tot} · p.{pg}/{tot_pg}",
+                        p_info.get("current_item") or f"Fenêtre {_win} · Page {pg}/{tot_pg} ({found_n} cartes)",
+                        stage_step=1,
+                        current_page=pg,
+                        total_pages=tot_pg,
+                        active_window=_win,
+                    )
+
                 w_cards = await use_spider.fetch_ao_window_cards(
                     ws,
                     we,
                     mode=mode,
                     max_pages=w_pages,
+                    progress_cb=_on_win_page,
                     known_ids=existing_ids,
                     abort_check=lambda: self.abort_requested or self.pause_requested,
                 )
                 w_stats = dict(getattr(use_spider, "last_prado_stats", None) or {})
                 pages_sum += int(w_stats.get("pages_fetched") or 0)
+                ctrl_win = await self._check_control(batch_id)
+                aborted_mid_win = bool(
+                    self.abort_requested
+                    or self.pause_requested
+                    or ctrl_win in ("abort", "pause")
+                    or w_stats.get("stop_reason") == "aborted"
+                )
+                await _stream_ingest_cards(w_cards, f"{stage_tag} ({w['start_date']})")
+                # Note: `was_paused` becomes True during `_stream_ingest_cards` only if a pause interrupted mid-window.
+                # If `_stream_ingest_cards` finished the whole window cleanly, mark it done before pausing!
                 if w_stats.get("failed_pages"):
                     failed_windows.append(w_key)
-                else:
+                elif not aborted_mid_win and not was_paused:
                     done_windows.add(w_key)
-                await _stream_ingest_cards(w_cards, f"{stage_tag} ({w['start_date']})")
+                ctrl_post_win = await self._check_control(batch_id)
+                if self.pause_requested or ctrl_post_win == "pause":
+                    was_paused = True
+                    pause_reason = "paused_by_user"
+                await _flush_catchup_checkpoint(f"{stage_tag} ({w['start_date']})")
                 if self.abort_requested or was_paused:
                     return
 
         # Stage 1: Bisected incomplete deadline windows (up to 365 days, <=150 items per leaf)
-        win_report = await self.audit_ao_windows(max_days=365, leaf_threshold=150, strict_recheck=False, mode="deadline")
+        win_report = await self.audit_ao_windows(
+            max_days=365,
+            leaf_threshold=150,
+            strict_recheck=False,
+            mode="deadline",
+            on_probe=_on_probe_progress("Analyse fenêtres échéance"),
+            abort_check=lambda: self.abort_requested or self.pause_requested,
+        )
+        if await self._check_control(batch_id) == "pause" or self.pause_requested:
+            was_paused = True
+            pause_reason = "paused_by_user"
         inc_wins = sorted(list(win_report.get("incomplete_windows") or []), key=lambda x: int(x.get("deficit") or 0), reverse=True)
-        await _crawl_window_list(inc_wins, "deadline", "Fenêtres incomplètes", spider)
+        if not self.abort_requested and not was_paused:
+            await _crawl_window_list(inc_wins, "deadline", "Fenêtres incomplètes", spider)
 
         # Stage 2: Strict sweep of equal-count deadline buckets if any missing AOs remain (ID drift guard)
         db_after_s1 = await _count_db_active_ao()
         if (portal_total is None or db_after_s1 < portal_total) and not self.abort_requested and not was_paused:
-            strict_report = await self.audit_ao_windows(max_days=365, leaf_threshold=150, strict_recheck=True, mode="deadline")
+            strict_report = await self.audit_ao_windows(
+                max_days=365,
+                leaf_threshold=150,
+                strict_recheck=True,
+                mode="deadline",
+                on_probe=_on_probe_progress("Vérification stricte IDs"),
+                abort_check=lambda: self.abort_requested or self.pause_requested,
+            )
+            if await self._check_control(batch_id) == "pause" or self.pause_requested:
+                was_paused = True
+                pause_reason = "paused_by_user"
             strict_wins = [w for w in (strict_report.get("incomplete_windows") or []) if f"deadline:{w['start_date']}..{w['end_date']}" not in done_windows]
-            if strict_wins:
+            if strict_wins and not self.abort_requested and not was_paused:
                 await _crawl_window_list(strict_wins, "deadline", "Vérification stricte", spider)
 
         # Stage 3: Publication-date bisected sweep (past 120d) with a fresh HTTP client if missing remains
@@ -1677,9 +2038,19 @@ class AoIngestionPipeline:
             fresh_client = PortalHttpClient()
             fresh_spider = AoIngestionSpider(fresh_client)
             try:
-                pub_report = await self.audit_ao_windows(max_days=120, leaf_threshold=150, strict_recheck=True, mode="pub")
+                pub_report = await self.audit_ao_windows(
+                    max_days=120,
+                    leaf_threshold=150,
+                    strict_recheck=True,
+                    mode="pub",
+                    on_probe=_on_probe_progress("Balayage publication 120j"),
+                    abort_check=lambda: self.abort_requested or self.pause_requested,
+                )
+                if await self._check_control(batch_id) == "pause" or self.pause_requested:
+                    was_paused = True
+                    pause_reason = "paused_by_user"
                 pub_wins = list(pub_report.get("incomplete_windows") or [])
-                if pub_wins:
+                if pub_wins and not self.abort_requested and not was_paused:
                     await _crawl_window_list(pub_wins, "pub", "Balayage publication", fresh_spider)
             finally:
                 try:
@@ -1693,15 +2064,34 @@ class AoIngestionPipeline:
             backstop_client = PortalHttpClient()
             backstop_spider = AoIngestionSpider(backstop_client)
             try:
-                _sync_progress_ui("Balayage complet portail", "Collecte profonde AllCons&EnCours...")
+                _sync_progress_ui("Balayage complet portail", "Collecte profonde AllCons&EnCours...", stage_step=1, current_page=1, total_pages=60, active_window="AllCons&EnCours")
+
+                def _on_deep_page(p_info: Dict[str, Any]) -> None:
+                    pg = max(1, int(p_info.get("page") or 1))
+                    tot_pg = max(1, int(p_info.get("total_pages") or 60))
+                    found_n = int(p_info.get("cards_found") or 0)
+                    _sync_progress_ui(
+                        f"Balayage portail p.{pg}/{tot_pg}",
+                        p_info.get("current_item") or f"AllCons&EnCours · Page {pg}/{tot_pg} ({found_n} cartes)",
+                        stage_step=1,
+                        current_page=pg,
+                        total_pages=tot_pg,
+                        active_window="AllCons&EnCours",
+                    )
+
                 deep_cards = await backstop_spider.discover_active_ao_cards(
                     max_pages=60,
+                    progress_cb=_on_deep_page,
                     known_ids=existing_ids,
                     abort_check=lambda: self.abort_requested or self.pause_requested,
                     early_stop_pages=0,
                     pub_window_days=None,
                 )
+                if await self._check_control(batch_id) == "pause" or self.pause_requested:
+                    was_paused = True
+                    pause_reason = "paused_by_user"
                 await _stream_ingest_cards(deep_cards, "Balayage complet")
+                await _flush_catchup_checkpoint("Balayage complet")
             finally:
                 try:
                     await backstop_client.close()
@@ -1711,9 +2101,9 @@ class AoIngestionPipeline:
         db_final = await _count_db_active_ao()
         still_missing = max(0, (portal_total - db_final)) if portal_total is not None else max(0, missing_target - missing_reached)
         if portal_total is not None and db_final >= portal_total:
-            _sync_progress_ui("100% couverture AO atteinte", "Tous les AO manquants sont en base", force_full=True)
+            _sync_progress_ui("100% couverture AO atteinte", "Tous les AO manquants sont en base", force_full=True, stage_step=4)
         else:
-            _sync_progress_ui("Rattrapage terminé", f"{still_missing} écart(s) résiduel(s)")
+            _sync_progress_ui("Rattrapage terminé", f"{still_missing} écart(s) résiduel(s)", stage_step=3)
         if self.current_run:
             self.current_run["still_missing_after"] = still_missing
 

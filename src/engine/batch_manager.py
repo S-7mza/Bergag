@@ -1175,6 +1175,15 @@ class IngestionBatchManager:
                 "message": "Tous les identifiants ciblés sont déjà présents en base de données : aucun nouvel avis à importer."
             }
         
+        if self.active_batch is not None:
+            logger.warning(
+                f"[BatchManager] Ignoring overlapping remediate call while {self.active_batch.batch_id} is active."
+            )
+            return {
+                "status": "already_running",
+                "imported_count": 0,
+                "message": f"Un lot BDC ({self.active_batch.batch_id}) est déjà en cours.",
+            }
         imported_count = 0
         batch_id = f"RECONCILE-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
         record = IngestionBatchRecord(
@@ -2348,6 +2357,11 @@ class IngestionBatchManager:
         Phase 3: BDC-by-BDC deep ingestion with item details and scoring
         Phase 4: Consolidation & Completion
         """
+        if self.active_batch is not None:
+            logger.warning(
+                f"[BatchManager] Ignoring overlapping execute_batch call while {self.active_batch.batch_id} is active."
+            )
+            return self.active_batch
         self._abort_requested = False
         self._pause_requested = False
         batch_id = resume_batch_id or f"BATCH-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
@@ -2738,6 +2752,11 @@ class IngestionBatchManager:
         - Provides real-time stepper callbacks (plan -> discovery -> bdc_loading -> bdc_item -> completed).
         - Invalidates audit cache upon completion so exhaustion check updates to 100%.
         """
+        if self.active_batch is not None:
+            logger.warning(
+                f"[BatchManager] Ignoring overlapping execute_historical_batch call while {self.active_batch.batch_id} is active."
+            )
+            return self.active_batch
         self._abort_requested = False
         end_d = end_date or start_date
         batch_id = f"BATCH-HIST-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
@@ -2937,6 +2956,11 @@ class IngestionBatchManager:
         from src.core.redis_bus import clear_batch_control
         from src.ingestion.coordinator import IngestionCoordinator
 
+        if self.active_batch is not None:
+            logger.warning(
+                f"[BatchManager] Ignoring overlapping execute_batch call while {self.active_batch.batch_id} is active."
+            )
+            return self.active_batch
         self._abort_requested = False
         self._pause_requested = False
         await clear_batch_control("bdc")

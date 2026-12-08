@@ -1099,7 +1099,7 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                         else:
                             logger.warning("[Daemon] Daily 100% BDC sync failed (portal 5xx?); will retry in 15 min.")
                     finally:
-                        await release_ingestion_lock("bdc")
+                        await release_ingestion_lock("bdc", owner="daemon:daily_sync")
                 else:
                     logger.info("[Daemon] Daily 100% BDC sync deferred: Redis BDC ingestion lock held by another worker.")
 
@@ -1142,7 +1142,7 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                         else:
                             logger.warning(f"[Daemon] AO sync ({ao_slot}) returned {ao_res.get('ingested', 0)} ingested; will retry in 15 min.")
                     finally:
-                        await release_ingestion_lock("ao")
+                        await release_ingestion_lock("ao", owner=f"daemon:{ao_slot}")
                 else:
                     logger.info(f"[Daemon] AO sync ({ao_slot}) deferred: Redis AO lock held by another worker.")
 
@@ -1183,7 +1183,7 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                         )
                         last_incremental_at = datetime.now(timezone.utc)
                     finally:
-                        await release_ingestion_lock("bdc")
+                        await release_ingestion_lock("bdc", owner="daemon:hourly")
                 else:
                     logger.info("[Daemon] Hourly incremental BDC crawl skipped: BDC lock held by another worker.")
 
@@ -1206,7 +1206,7 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                         if ao_inc_res.get("status") in ("completed", "already_running"):
                             last_ao_incremental_at = datetime.now(timezone.utc)
                     finally:
-                        await release_ingestion_lock("ao")
+                        await release_ingestion_lock("ao", owner="daemon:hourly")
                 else:
                     logger.info("[Daemon] Hourly incremental AO crawl skipped: Redis AO lock held by another worker.")
         except Exception as e:

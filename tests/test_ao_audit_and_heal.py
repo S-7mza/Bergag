@@ -299,3 +299,94 @@ def test_classify_ao_ingest_reason_marks_missing_and_excludes_existing_and_dupli
     assert (r5, c5) == ("deadline_amended", False)
 
 
+@pytest.mark.asyncio
+async def test_probe_and_bisect_windows_emits_on_probe_telemetry():
+    from datetime import date
+    from src.ingestion.window_reconciler import probe_and_bisect_windows
+
+    events = []
+
+    async def _probe(s, e):
+        return (10, [101, 102])
+
+    async def _db(s, e):
+        return 8
+
+    rep = await probe_and_bisect_windows(
+        [(date(2026, 12, 8), date(2026, 12, 15))],
+        None,
+        _db,
+        leaf_threshold=150,
+        probe_portal_with_ids=_probe,
+        on_probe=events.append,
+    )
+    assert len(rep["incomplete_windows"]) == 1
+    assert any(ev.get("phase") == "probing" for ev in events)
+    assert any(ev.get("phase") == "probed" and ev.get("portal_count") == 10 for ev in events)
+
+
+def test_live_progress_normalizes_ao_count_and_verifies_last_batch_id():
+    client = TestClient(app)
+    token = create_session_token("admin@bergag.ma", "admin")
+    headers = {"Authorization": f"Bearer {token}"}
+    fresh_ts = datetime.now(timezone.utc).isoformat()
+
+    # 1) Live AO snapshot in Redis with `ingested=14` but missing `tenders_ingested`
+    async def _fake_live_running(dom: str):
+        if dom == "ao":
+            return {
+                "batch_id": "AO-2026-LIVE-1",
+                "status": "in_progress",
+                "ingested": 14,
+                "updated_at": fresh_ts,
+            }
+        return None
+
+    with patch("src.core.redis_bus.get_live_ingestion_state", side_effect=_fake_live_running):
+        res = client.get("/api/admin/ingestion/live-progress", headers=headers)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["has_active"] is True
+        assert body["primary"]["tenders_ingested"] == 14
+
+    # 2) Redis empty while `last_batch_id` is passed -> must return authoritative DB resolution
+    fake_batch_row = SimpleNamespace(
+        batch_id="AO-2026-LIVE-1",
+        domain="ao",
+        status="in_progress",
+        tenders_ingested=14,
+        errors_count=0,
+        reconciliation_summary={"missing_ao_ids_count": 14, "excluded_existing_count": 3},
+    )
+
+    class _FakeSess:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def execute(self, stmt):
+            res = MagicMock()
+            s = str(stmt).lower()
+            res.scalar_one_or_none.return_value = fake_batch_row if "ingestion_batches" in s else None
+            return res
+
+        async def commit(self):
+            return None
+
+        async def rollback(self):
+            return None
+
+    with patch("src.core.redis_bus.get_live_ingestion_state", new=AsyncMock(return_value=None)), \
+         patch("src.database.session.async_session_factory", side_effect=lambda: _FakeSess()):
+        res2 = client.get("/api/admin/ingestion/live-progress?last_batch_id=AO-2026-LIVE-1", headers=headers)
+        assert res2.status_code == 200
+        b2 = res2.json()
+        assert b2["has_active"] is False
+        assert b2["last_batch_resolution"]["status"] == "in_progress"
+        assert b2["last_batch_resolution"]["tenders_ingested"] == 14
+
+
+
+

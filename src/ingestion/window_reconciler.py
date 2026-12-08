@@ -86,6 +86,8 @@ async def probe_and_bisect_windows(
     probe_portal_with_ids: Optional[Callable[[date, date], Awaitable[Tuple[int, List[int]]]]] = None,
     db_active_ids: Optional[set[int]] = None,
     stop_on_first_leaf: bool = False,
+    on_probe: Optional[Callable[[Dict[str, Any]], None]] = None,
+    abort_check: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """
     Recursively probes bounded date buckets `[start_date, end_date]` against PostgreSQL:
@@ -101,9 +103,22 @@ async def probe_and_bisect_windows(
 
     async def _inspect(w_start: date, w_end: date, depth: int) -> None:
         nonlocal windows_probed
+        if callable(abort_check) and abort_check():
+            return
         if stop_on_first_leaf and incomplete_windows:
             return
         windows_probed += 1
+        if callable(on_probe):
+            try:
+                on_probe({
+                    "phase": "probing",
+                    "start_date": w_start.isoformat(),
+                    "end_date": w_end.isoformat(),
+                    "depth": depth,
+                    "windows_probed": windows_probed,
+                })
+            except Exception:
+                pass
         sample_ids: List[int] = []
         try:
             if probe_portal_with_ids is not None:
@@ -125,6 +140,20 @@ async def probe_and_bisect_windows(
 
         db_cnt = int(await count_db_in_window(w_start, w_end) or 0)
         deficit = max(0, portal_cnt - db_cnt)
+        if callable(on_probe):
+            try:
+                on_probe({
+                    "phase": "probed",
+                    "start_date": w_start.isoformat(),
+                    "end_date": w_end.isoformat(),
+                    "depth": depth,
+                    "windows_probed": windows_probed,
+                    "portal_count": portal_cnt,
+                    "db_count": db_cnt,
+                    "deficit": deficit,
+                })
+            except Exception:
+                pass
         missing_sample = (
             [pid for pid in sample_ids if pid not in db_active_ids]
             if (db_active_ids is not None and sample_ids)

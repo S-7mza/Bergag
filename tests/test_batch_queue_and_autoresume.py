@@ -99,3 +99,130 @@ async def test_recover_stale_batches_on_boot_resumes_recent_and_paused_restart_b
     assert recent_running.status == "paused"
     assert recent_running.crawl_stop_reason == "server_restart"
     assert rep["auto_resume_batch_ids"] == ["BATCH-ACTIVE-DEPLOY", "BATCH-AO-SHUTDOWN"]
+
+
+@pytest.mark.asyncio
+async def test_recover_stale_batches_skips_live_batch_with_fresh_redis_heartbeat():
+    from datetime import timedelta
+
+    now = datetime.now(timezone.utc)
+    running_35m = SimpleNamespace(
+        batch_id="BATCH-AO-LONG-RUN",
+        domain="ao",
+        status="in_progress",
+        checkpoint_data={"mode": "ao"},
+        checkpoint_updated_at=now - timedelta(minutes=35),
+        started_at=now - timedelta(minutes=35),
+        completed_at=None,
+        crawl_stop_reason=None,
+        resume_eligible=True,
+        auto_resume=True,
+        current_phase="catchup_missing",
+        current_step="Running 90%",
+        events_log=[],
+    )
+    res_stale = MagicMock()
+    res_stale.scalars.return_value.all.return_value = [running_35m]
+    res_retry = MagicMock(rowcount=0)
+
+    mock_session = AsyncMock()
+    mock_session.execute.side_effect = [res_stale, res_retry]
+
+    async def _fake_live(dom: str):
+        if dom == "ao":
+            return {"batch_id": "BATCH-AO-LONG-RUN", "status": "in_progress", "updated_at": now.isoformat()}
+        return None
+
+    with patch("src.core.redis_bus.get_live_ingestion_state", side_effect=_fake_live), \
+         patch("src.core.redis_bus.get_ingestion_lock", new=AsyncMock(return_value=None)), \
+         patch("src.ingestion.coordinator.release_ingestion_lock", new=AsyncMock()) as mock_rel:
+        rep = await IngestionCoordinator.recover_stale_batches(mock_session, stale_minutes=30, on_boot=False)
+        assert rep["batches_recovered"] == 0
+        assert running_35m.status == "in_progress"
+        mock_rel.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_different_domains_run_in_parallel_while_same_domain_waits():
+    await release_ingestion_lock("bdc")
+    await release_ingestion_lock("ao")
+    await acquire_ingestion_lock("bdc", "active-bdc-worker", ttl_seconds=60)
+
+    client = TestClient(app)
+    token = create_session_token("admin@bergag.ma", "admin")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    try:
+        # 1) BDC lock held -> AO catchup MUST still start immediately in parallel!
+        with patch("src.core.redis_bus.enqueue_job", new=AsyncMock(return_value={"job_id": "ao-parallel-1", "backend": "arq"})), \
+             patch("src.core.redis_bus.publish_live_ingestion_state", new=AsyncMock()):
+            res_ao = client.post(
+                "/api/admin/ao/catchup-missing?include_awards=false&queue_if_running=true",
+                headers=headers,
+            )
+        assert res_ao.status_code == 202
+        assert res_ao.json()["status"] == "started"
+
+        # 2) Once AO lock is ALSO held -> a second AO batch queues behind instead of stopping the 90% one!
+        await acquire_ingestion_lock("ao", "active-ao-worker", ttl_seconds=60)
+        with patch("src.core.redis_bus.enqueue_job", new=AsyncMock(return_value={"job_id": "ao-queued-2", "backend": "arq"})), \
+             patch("src.core.redis_bus.register_deferred_job", new=AsyncMock()):
+            res_ao2 = client.post(
+                "/api/admin/ao/catchup-missing?include_awards=false&queue_if_running=true",
+                headers=headers,
+            )
+        assert res_ao2.status_code == 202
+        assert res_ao2.json()["status"] == "queued_after_active"
+        assert (await get_ingestion_lock("ao"))["owner"] == "active-ao-worker"
+    finally:
+        await release_ingestion_lock("bdc")
+        await release_ingestion_lock("ao")
+
+
+@pytest.mark.asyncio
+async def test_pause_bdc_does_not_pause_ao_and_inprocess_overlap_is_blocked():
+    from src.engine.batch_manager import IngestionBatchManager
+    from src.ingestion.ao.pipeline import ao_ingestion_manager
+
+    bm = IngestionBatchManager()
+    orig_active = bm.active_batch
+    orig_ao_pause = ao_ingestion_manager.pause_requested
+    try:
+        existing_rec = SimpleNamespace(batch_id="BATCH-ACTIVE-90", status="in_progress")
+        bm.active_batch = existing_rec
+        ret = await bm.execute_batch(pages=5, user_name="Test")
+        assert ret is existing_rec
+
+        client = TestClient(app)
+        token = create_session_token("admin@bergag.ma", "admin")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        ao_ingestion_manager.pause_requested = False
+
+        class _FakeSess:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            async def execute(self, *args, **kwargs):
+                r = MagicMock()
+                r.scalar_one_or_none.return_value = None
+                return r
+
+            async def commit(self):
+                return None
+
+            async def rollback(self):
+                return None
+
+        with patch("src.api.routes.batches.batch_manager.pause_batch_async", new=AsyncMock(return_value={"status": "pausing"})), \
+             patch("src.database.session.async_session_factory", side_effect=lambda: _FakeSess()):
+            res = client.post("/api/admin/ingestion/batches/BATCH-ACTIVE-90/pause", headers=headers)
+            assert res.status_code == 200
+            assert ao_ingestion_manager.pause_requested is False
+    finally:
+        bm.active_batch = orig_active
+        ao_ingestion_manager.pause_requested = orig_ao_pause
+

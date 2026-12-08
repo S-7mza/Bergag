@@ -110,11 +110,13 @@ async def get_ingestion_dashboard(
 
 @router.get("/live-progress")
 async def get_live_ingestion_progress(
+    last_batch_id: Optional[str] = Query(None, description="Optional previously tracked batch_id to verify final DB status"),
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
     Ultra-lightweight Redis-only endpoint for PWA OS notifications & live polling.
-    Returns active BDC, AO, and Awards ingestion batch progress with zero DB queries.
+    Returns active BDC, AO, and Awards ingestion batch progress with zero DB queries
+    unless `last_batch_id` disappeared from active Redis state and needs authoritative verification.
     """
     from src.core.redis_bus import get_live_ingestion_state
 
@@ -136,7 +138,6 @@ async def get_live_ingestion_progress(
                     st = dict(ao_ingestion_manager.current_run)
                     st.setdefault("status", "in_progress")
                     st.setdefault("current_step", st.get("phase_label") or st.get("current_item") or "Sync AO en cours...")
-                    st.setdefault("tenders_ingested", int(st.get("ingested") or 0) + int(st.get("awards_ingested") or 0))
             except Exception:
                 pass
         elif st is None and dom == "awards":
@@ -163,13 +164,44 @@ async def get_live_ingestion_progress(
             if is_fresh:
                 item = dict(st)
                 item.setdefault("domain", dom)
+                if dom == "ao":
+                    item["tenders_ingested"] = int(
+                        item.get("tenders_ingested")
+                        or (int(item.get("ingested") or 0) + int(item.get("awards_ingested") or 0))
+                    )
+                    item.setdefault("current_step", item.get("phase_label") or item.get("current_item") or "Sync AO en cours...")
                 active_batches.append(item)
 
     primary = active_batches[0] if active_batches else None
+    last_batch_resolution: Optional[Dict[str, Any]] = None
+    if last_batch_id and not any(str(b.get("batch_id") or "") == str(last_batch_id) for b in active_batches):
+        try:
+            from sqlalchemy import select
+            from src.database.session import async_session_factory
+            from src.models.batch import IngestionBatch
+            async with async_session_factory() as r_sess:
+                b_row = (
+                    await r_sess.execute(select(IngestionBatch).where(IngestionBatch.batch_id == str(last_batch_id)))
+                ).scalar_one_or_none()
+                if b_row is not None:
+                    rec_sum = dict(b_row.reconciliation_summary or {}) if isinstance(b_row.reconciliation_summary, dict) else {}
+                    last_batch_resolution = {
+                        "batch_id": b_row.batch_id,
+                        "domain": b_row.domain,
+                        "status": b_row.status,
+                        "tenders_ingested": int(b_row.tenders_ingested or 0),
+                        "errors_count": int(b_row.errors_count or 0),
+                        "missing_reached": int(rec_sum.get("missing_ao_ids_count") or b_row.tenders_ingested or 0),
+                        "updated_count": int(rec_sum.get("excluded_existing_count") or 0),
+                    }
+        except Exception:
+            pass
+
     return {
         "has_active": bool(active_batches),
         "primary": primary,
         "active_batches": active_batches,
+        "last_batch_resolution": last_batch_resolution,
     }
 
 
@@ -764,7 +796,17 @@ async def reconcile_missing_date_items(
 ):
     """
     Directly pulls and ingests the specific missing BDC IDs for the audited date, range, or month.
+    Never interrupts an active same-type BDC batch (AO & Awards can run in parallel).
     """
+    pol = await handle_active_batch_policy(
+        "bdc",
+        force=False,
+        queue_if_running=False,
+        user_name=user.full_name,
+        conflict_message="Un lot BDC est déjà en cours — attendez la fin avant de réconcilier.",
+    )
+    if isinstance(pol, JSONResponse):
+        return pol
     return await batch_manager.remediate_missing_portal_ids(
         portal_ids=req.portal_ids,
         target_date_str=req.date,
@@ -792,7 +834,17 @@ async def reconcile_missing_active_items(
 ):
     """
     Directly targets and ingests missing active consultations so no business opportunity is lost.
+    Never interrupts an active same-type BDC batch.
     """
+    pol = await handle_active_batch_policy(
+        "bdc",
+        force=False,
+        queue_if_running=False,
+        user_name=user.full_name,
+        conflict_message="Un lot BDC est déjà en cours — attendez la fin avant de réconcilier.",
+    )
+    if isinstance(pol, JSONResponse):
+        return pol
     p_ids = req.portal_ids if req else []
     sync_all = req.sync_all if req else False
     return await batch_manager.reconcile_missing_active_tenders(
@@ -848,12 +900,13 @@ async def build_running_batch_conflict_response(
 
     if norm_dom == "bdc" and batch_manager.active_batch is not None:
         ab = batch_manager.active_batch
-        batch_id = ab.batch_id or batch_id
-        trigger_type = ab.trigger_type or trigger_type
-        progress_pct = ab.progress_pct if progress_pct is None else progress_pct
-        current_step = ab.current_step or current_step
-        started_at = ab.started_at.isoformat() if ab.started_at else started_at
-        created_by = ab.created_by or created_by
+        batch_id = getattr(ab, "batch_id", None) or batch_id
+        trigger_type = getattr(ab, "trigger_type", None) or trigger_type
+        progress_pct = getattr(ab, "progress_pct", None) if progress_pct is None else progress_pct
+        current_step = getattr(ab, "current_step", None) or current_step
+        ab_started = getattr(ab, "started_at", None)
+        started_at = ab_started.isoformat() if ab_started else started_at
+        created_by = getattr(ab, "created_by", None) or created_by
     elif norm_dom == "ao":
         from src.ingestion.ao.pipeline import ao_ingestion_manager
         if ao_ingestion_manager.is_running and ao_ingestion_manager.current_run:
@@ -1354,11 +1407,15 @@ async def trigger_diagnostic_remediation(
     Executes the recommended diagnostic remediation action immediately (Admin only).
     Combles the detected data gaps, missed batches, and un-ingested active notices.
     """
-    if batch_manager.active_batch is not None:
-        raise HTTPException(
-            status_code=409, 
-            detail="Un lot d'ingestion est déjà en cours d'exécution. Veuillez patienter."
-        )
+    pol = await handle_active_batch_policy(
+        "bdc",
+        force=False,
+        queue_if_running=False,
+        user_name=user.full_name,
+        conflict_message="Un lot d'ingestion BDC est déjà en cours d'exécution. Veuillez patienter.",
+    )
+    if isinstance(pol, JSONResponse):
+        return pol
 
     # Launch in background
     bg_tasks.add_task(
@@ -1555,32 +1612,69 @@ async def pause_ingestion_batch(
     """
     Gracefully pauses a running BDC, AO, or Awards batch after saving its checkpoint so it can
     be resumed cleanly from the exact item/page without restarting from scratch.
+    Scoped strictly to `batch_id`'s domain so pausing BDC never pauses AO (and vice versa).
     """
     from src.core.redis_bus import request_batch_control
+    from src.database.session import async_session_factory
     from src.ingestion.ao.pipeline import ao_ingestion_manager
+    from src.models.batch import IngestionBatch
 
-    ao_ingestion_manager.request_pause()
-    await request_batch_control("awards", batch_id, mode="pause", requested_by=user.full_name)
-    res = await batch_manager.pause_batch_async(user_name=user.full_name, batch_id=batch_id)
-    return res
+    domain = None
+    if str(batch_id).startswith(("BATCH-AO-", "AO-")):
+        domain = "ao"
+    elif str(batch_id).startswith(("AW-", "AWARDS-")):
+        domain = "awards"
+    else:
+        try:
+            async with async_session_factory() as p_sess:
+                row = (
+                    await p_sess.execute(select(IngestionBatch.domain).where(IngestionBatch.batch_id == batch_id))
+                ).scalar_one_or_none()
+                if row:
+                    domain = str(row).lower()
+        except Exception:
+            pass
+        if not domain:
+            domain = "bdc"
+
+    if domain == "ao":
+        ao_ingestion_manager.request_pause()
+        await request_batch_control("ao", batch_id, mode="pause", requested_by=user.full_name)
+        try:
+            from sqlalchemy import update as sql_update
+            async with async_session_factory() as p_upd_sess:
+                await p_upd_sess.execute(
+                    sql_update(IngestionBatch).where(IngestionBatch.batch_id == batch_id).values(pause_requested=True)
+                )
+                await p_upd_sess.commit()
+        except Exception:
+            pass
+        return {"status": "pausing", "domain": "ao", "batch_id": batch_id, "message": f"Pause propre demandée pour {batch_id} (AO)."}
+    if domain == "awards":
+        await request_batch_control("awards", batch_id, mode="pause", requested_by=user.full_name)
+        return {"status": "pausing", "domain": "awards", "batch_id": batch_id, "message": f"Pause propre demandée pour {batch_id} (Awards)."}
+    return await batch_manager.pause_batch_async(user_name=user.full_name, batch_id=batch_id)
 
 
 @router.post("/batches/{batch_id}/resume", status_code=202)
 async def resume_ingestion_batch(
     batch_id: str,
+    queue_if_running: bool = Query(True),
+    force: bool = Query(False),
     user: User = Depends(require_role(["admin"])),
     session: AsyncSession = Depends(get_db_session),
 ):
     """
     Resumes a paused, interrupted, or incomplete batch (BDC, AO, or Awards) from its saved
     PostgreSQL checkpoint without re-crawling already completed items/pages.
+    Waits behind an active same-domain batch unless `force=True`.
     """
     from src.core.redis_bus import (
         QUEUE_CRAWL,
         clear_batch_control,
         enqueue_job,
-        get_ingestion_lock,
         publish_live_ingestion_state,
+        register_deferred_job,
         set_cached_json,
     )
     from src.models.batch import IngestionBatch
@@ -1592,51 +1686,55 @@ async def resume_ingestion_batch(
         raise HTTPException(status_code=404, detail=f"Lot '{batch_id}' introuvable.")
 
     domain = getattr(row, "domain", "bdc") or "bdc"
-    lock_dom = "ao" if domain == "ao" else ("awards:bdc" if domain == "awards" else "bdc")
-    if await get_ingestion_lock(lock_dom):
-        return await build_running_batch_conflict_response(
-            domain,
-            f"Un autre lot '{domain}' est déjà en cours d'exécution.",
-            session=session,
-        )
+    pol = await handle_active_batch_policy(
+        domain,
+        force=force,
+        queue_if_running=queue_if_running,
+        user_name=user.full_name,
+        conflict_message=f"Un autre lot '{domain}' est déjà en cours d'exécution.",
+        session=session,
+    )
+    if isinstance(pol, JSONResponse):
+        return pol
+    queued_behind = isinstance(pol, dict) and pol.get("_policy") == "queue_after_active"
 
-    # Clear any stale pause/abort flags before enqueuing resume
-    try:
-        await clear_batch_control(domain)
-        if domain == "ao":
-            await set_cached_json("bergag:abort:ao", {"requested": False}, ttl_seconds=1)
-    except Exception:
-        pass
+    if not queued_behind:
+        # Clear stale control flags & mark resuming ONLY when not queued behind an active batch
+        try:
+            await clear_batch_control(domain)
+            if domain == "ao":
+                await set_cached_json("bergag:abort:ao", {"requested": False}, ttl_seconds=1)
+        except Exception:
+            pass
+        row.pause_requested = False
+        row.status = "in_progress"
+        row.current_step = f"Reprise depuis checkpoint demandée par {user.full_name}..."
+        await session.commit()
 
-    row.pause_requested = False
-    row.status = "in_progress"
-    row.current_step = f"Reprise depuis checkpoint demandée par {user.full_name}..."
-    await session.commit()
-
-    # Publish optimistic live state so dashboard immediately moves batch out of paused state
-    try:
-        await publish_live_ingestion_state(
-            domain,
-            {
-                "batch_id": batch_id,
-                "domain": domain,
-                "trigger_type": row.trigger_type,
-                "status": "in_progress",
-                "current_phase": row.current_phase or "discovery",
-                "current_step": row.current_step,
-                "progress_pct": int(row.progress_pct or 5),
-                "pages_requested": int(row.pages_requested or 0),
-                "pages_completed": int(row.pages_completed or 0),
-                "cards_scraped": int(row.cards_scraped or 0),
-                "tenders_ingested": int(row.tenders_ingested or 0),
-                "errors_count": int(row.errors_count or 0),
-                "created_by": user.full_name,
-            },
-            ttl_seconds=60,
-        )
-    except Exception:
-        pass
-    batch_manager._dashboard_cache = None
+        try:
+            await publish_live_ingestion_state(
+                domain,
+                {
+                    "batch_id": batch_id,
+                    "domain": domain,
+                    "trigger_type": row.trigger_type,
+                    "status": "in_progress",
+                    "current_phase": row.current_phase or "discovery",
+                    "current_step": row.current_step,
+                    "progress_pct": int(row.progress_pct or 5),
+                    "pages_requested": int(row.pages_requested or 0),
+                    "pages_completed": int(row.pages_completed or 0),
+                    "cards_scraped": int(row.cards_scraped or 0),
+                    "tenders_ingested": int(row.tenders_ingested or 0),
+                    "errors_count": int(row.errors_count or 0),
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "created_by": user.full_name,
+                },
+                ttl_seconds=60,
+            )
+        except Exception:
+            pass
+        batch_manager._dashboard_cache = None
 
     async def _local(job_id: str):
         from src.workers.tasks import task_resume_batch
@@ -1649,6 +1747,23 @@ async def resume_ingestion_batch(
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
+    if queued_behind:
+        await register_deferred_job(
+            domain,
+            f"task_resume_batch:{domain}",
+            task_name="task_resume_batch",
+            label=f"Reprise {batch_id}",
+            defer_seconds=30,
+        )
+        return {
+            "status": "queued_after_active",
+            "queued": True,
+            "batch_id": batch_id,
+            "domain": domain,
+            "job_id": meta["job_id"],
+            "conflict": pol["conflict"],
+            "message": f"⏳ Reprise de {batch_id} mise en file d'attente — démarrera après le lot {domain.upper()} actif.",
+        }
     return {
         "status": "resume_started",
         "batch_id": batch_id,
@@ -2168,7 +2283,89 @@ async def _compute_ao_status():
     except Exception as e:
         logger.warning(f"[AO Status] Failed to compute AO status: {e}")
 
-    ao_state = ao_ingestion_manager.get_state()
+    ao_state = dict(ao_ingestion_manager.get_state())
+    try:
+        from src.models.batch import IngestionBatch
+        async with async_session_factory() as db_ao_sess:
+            db_ao_rows = (
+                await db_ao_sess.execute(
+                    select(IngestionBatch)
+                    .where(IngestionBatch.domain == "ao")
+                    .order_by(IngestionBatch.started_at.desc())
+                    .limit(20)
+                )
+            ).scalars().all()
+        if db_ao_rows:
+            hist_list = [dict(x) for x in (ao_state.get("history") or []) if isinstance(x, dict)]
+            by_bid = {str(x.get("batch_id") or ""): x for x in hist_list if x.get("batch_id")}
+            for r in db_ao_rows:
+                rec = r.reconciliation_summary if isinstance(r.reconciliation_summary, dict) else {}
+                cp = r.checkpoint_data if isinstance(r.checkpoint_data, dict) else {}
+                first_id = rec.get("first_ao_id") or getattr(r, "first_bdc_id", None)
+                last_id = rec.get("last_ao_id") or getattr(r, "last_bdc_id", None)
+                db_entry = {
+                    "batch_id": r.batch_id,
+                    "domain": "ao",
+                    "started_at": r.started_at.isoformat() if r.started_at else None,
+                    "finished_at": r.completed_at.isoformat() if r.completed_at else None,
+                    "max_pages": int(r.pages_requested or 0),
+                    "pages_fetched": int(r.pages_completed or 0),
+                    "cards_discovered": int(r.cards_scraped or 0),
+                    "ingested": int(r.tenders_ingested or 0),
+                    "errors": int(r.errors_count or 0),
+                    "error_message": r.error_details,
+                    "triggered_by": r.created_by or "Système",
+                    "status": r.status,
+                    "phase": r.current_phase,
+                    "phase_label": r.current_step,
+                    "progress_pct": int(r.progress_pct or 0),
+                    "crawl_stop_reason": r.crawl_stop_reason,
+                    "completeness_ratio": r.completeness_ratio,
+                    "resume_eligible": bool(r.resume_eligible),
+                    "auto_resume": bool(r.auto_resume),
+                    "first_ao_id": first_id,
+                    "last_ao_id": last_id,
+                    "reconciliation_summary": rec or (
+                        {
+                            "first_ao_id": first_id,
+                            "last_ao_id": last_id,
+                            "considered_ao_ids": cp.get("considered_ao_ids") or [],
+                            "considered_ao_ids_count": len(cp.get("considered_ao_ids") or []),
+                            "missing_ao_ids": cp.get("missing_ao_ids") or [],
+                            "excluded_existing_ao_ids": cp.get("excluded_existing_ao_ids") or [],
+                            "ao_ingest_log": cp.get("ao_ingest_log") or [],
+                        }
+                        if (cp or first_id or last_id)
+                        else {}
+                    ),
+                    "events_log": r.events_log if isinstance(r.events_log, list) else [],
+                }
+                existing_h = by_bid.get(r.batch_id)
+                if existing_h is None:
+                    hist_list.append(db_entry)
+                    by_bid[r.batch_id] = db_entry
+                else:
+                    # DB status is authoritative for paused/resumed/aborted transitions
+                    if r.status in ("paused", "aborted", "failed", "incomplete") or existing_h.get("status") == "in_progress":
+                        existing_h["status"] = r.status
+                    existing_h["resume_eligible"] = bool(r.resume_eligible or existing_h.get("resume_eligible"))
+                    if r.crawl_stop_reason and not existing_h.get("crawl_stop_reason"):
+                        existing_h["crawl_stop_reason"] = r.crawl_stop_reason
+                    if first_id is not None and not existing_h.get("first_ao_id"):
+                        existing_h["first_ao_id"] = first_id
+                    if last_id is not None and not existing_h.get("last_ao_id"):
+                        existing_h["last_ao_id"] = last_id
+                    if not (existing_h.get("reconciliation_summary") or {}).get("considered_ao_ids") and db_entry["reconciliation_summary"]:
+                        merged_rec = dict(existing_h.get("reconciliation_summary") or {})
+                        for k_rec, v_rec in db_entry["reconciliation_summary"].items():
+                            if v_rec and not merged_rec.get(k_rec):
+                                merged_rec[k_rec] = v_rec
+                        existing_h["reconciliation_summary"] = merged_rec
+            hist_list.sort(key=lambda x: str(x.get("started_at") or x.get("finished_at") or ""), reverse=True)
+            ao_state["history"] = hist_list[:20]
+    except Exception as e_db_hist:
+        logger.debug(f"[AO Status] DB history merge skipped: {e_db_hist}")
+
     if not ao_state.get("is_running"):
         from src.core.redis_bus import get_live_ingestion_state
         live_ao = await get_live_ingestion_state("ao")
@@ -2293,11 +2490,14 @@ async def trigger_ao_sync(
         }
     if meta.get("backend") == "arq":
         from src.core.redis_bus import publish_live_ingestion_state
+        now_ao_q = datetime.now(timezone.utc).isoformat()
         await publish_live_ingestion_state(
             "ao",
             {
+                "batch_id": f"AO-Q-{str(meta['job_id'])[:8]}",
                 "domain": "ao",
                 "status": "in_progress",
+                "stage_step": 1,
                 "phase": "catchup_missing" if catchup_missing else "queued",
                 "missing_only": bool(catchup_missing),
                 "phase_label": (
@@ -2312,6 +2512,9 @@ async def trigger_ao_sync(
                 "progress_pct": 0 if catchup_missing else 2,
                 "current_page": 0,
                 "total_pages": max_pages,
+                "pages_scanned": 0,
+                "heartbeat_at": now_ao_q,
+                "updated_at": now_ao_q,
                 "current_item": "Démarrage sur worker-crawl...",
             },
             ttl_seconds=60,
@@ -2333,6 +2536,8 @@ async def trigger_ao_sync(
 @ao_router.post("/catchup-missing", status_code=202)
 async def trigger_ao_catchup_missing(
     include_awards: bool = Query(False),
+    queue_if_running: bool = Query(True),
+    force: bool = Query(False),
     user: User = Depends(require_role(["admin"])),
 ):
     """
@@ -2346,6 +2551,8 @@ async def trigger_ao_catchup_missing(
         full_backfill=True,
         windowed=True,
         catchup_missing=True,
+        queue_if_running=queue_if_running,
+        force=force,
         user=user,
     )
 
@@ -2611,6 +2818,15 @@ async def sync_bdc_windows_endpoint(
     user: User = Depends(require_role(["admin"])),
 ):
     """Reconciles only the exact incomplete BDC date windows instead of full 50+ page scans."""
+    pol = await handle_active_batch_policy(
+        "bdc",
+        force=False,
+        queue_if_running=False,
+        user_name=user.full_name,
+        conflict_message="Un lot BDC est déjà en cours — attendez la fin avant de synchroniser les fenêtres.",
+    )
+    if isinstance(pol, JSONResponse):
+        return pol
     return await batch_manager.sync_bdc_incomplete_windows(days_back=days_back, user_name=user.full_name)
 
 
