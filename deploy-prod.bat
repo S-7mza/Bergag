@@ -1,10 +1,38 @@
 @echo off
+setlocal enabledelayedexpansion
+cd /d "%~dp0"
 title Deploy Bergag Production
 echo ===============================================================================
-echo   1-Click Update and Deploy - Bergag Production Server (192.168.1.3)
+echo   1-Click Commit, Push, and Deploy - Bergag Production Server (192.168.1.3)
 echo ===============================================================================
 echo.
-echo Running remote git pull, image build, migrations, and health check in /opt/bergag...
+
+REM --- Step 1: Commit local changes if working tree is dirty ---
+set "HAS_CHANGES="
+for /f "delims=" %%i in ('git status --porcelain') do set "HAS_CHANGES=1"
+
+if defined HAS_CHANGES (
+    set "COMMIT_MSG=%*"
+    if "!COMMIT_MSG!"=="" (
+        for /f %%t in ('powershell -NoProfile -Command "Get-Date -Format 'yyyy-MM-dd HH:mm'"') do set "NOW_TS=%%t"
+        set "COMMIT_MSG=deploy: production release (!NOW_TS!)"
+    )
+    echo [1/3] Staging and committing local changes: "!COMMIT_MSG!"
+    git add -A
+    if errorlevel 1 goto :git_error
+    git commit -m "!COMMIT_MSG!"
+    if errorlevel 1 goto :git_error
+) else (
+    echo [1/3] Working tree clean - nothing new to commit.
+)
+
+echo.
+echo [2/3] Pushing main to origin...
+git push origin main
+if errorlevel 1 goto :git_error
+
+echo.
+echo [3/3] Running remote git pull, image build, migrations, and health check in /opt/bergag...
 echo.
 
 ssh 192.168.1.3 "cd /opt/bergag && git pull origin main && docker compose up -d --build && docker compose exec -T web alembic upgrade head && timeout 60 sh -c 'until curl -fsS http://127.0.0.1:8000/health/ready; do sleep 2; done' && docker compose exec -T web env PYTHONPATH=. python scripts/migrate_json_to_postgres.py && docker compose ps"
@@ -21,7 +49,17 @@ if errorlevel 1 (
 
 echo.
 echo ===============================================================================
-echo [OK] Deployment completed. Status: https://bergag.nexenflow.com/health/ready
+echo [OK] Commit, push, and deployment completed: https://bergag.nexenflow.com/health/ready
 echo ===============================================================================
 echo.
 pause
+exit /b 0
+
+:git_error
+echo.
+echo ===============================================================================
+echo [ERROR] Git commit or push failed. Production deployment aborted.
+echo ===============================================================================
+echo.
+pause
+exit /b 1
