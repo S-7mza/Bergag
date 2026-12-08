@@ -490,7 +490,7 @@ async def test_ao_catchup_missing_tracks_achievement_rate_and_converges_to_100(t
             return stage1_cards
         return stage2_cards
 
-    async def fake_audit_windows(max_days=365, leaf_threshold=150, strict_recheck=False, mode="deadline"):
+    async def fake_audit_windows(max_days=365, leaf_threshold=150, strict_recheck=False, mode="deadline", **kwargs):
         if not strict_recheck and mode == "deadline":
             return {"incomplete_windows": [{"start_date": "2026-12-07", "end_date": "2026-12-14", "pages_needed": 1, "deficit": 5}], "pages_to_crawl": 1}
         if strict_recheck and mode == "deadline":

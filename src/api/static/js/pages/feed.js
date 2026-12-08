@@ -267,6 +267,9 @@
                 aoQueueLoading: false,
                 aoScanningInbox: false,
                 serverHighFitDl: null,
+                liveProgress: null,
+                _liveProgressTimer: null,
+                _wasLiveActive: false,
 
                 emailHistory: [],
 
@@ -760,6 +763,7 @@
                         if (this.currentUser?.role === 'admin') {
                             if (typeof this.fetchIngestionDashboard === 'function') jobs.push(this.fetchIngestionDashboard());
                             if (typeof this.fetchAoStatus === 'function') jobs.push(this.fetchAoStatus());
+                            if (typeof this.fetchLiveProgress === 'function') jobs.push(this.fetchLiveProgress());
                         }
                         if (window.BergagPWA && window.BergagPWA.notifEnabled) {
                             jobs.push(window.BergagPWA.checkHighScoreOffers());
@@ -2903,6 +2907,100 @@
                     }
                 },
 
+                get activeFeedExecution() {
+                    const isLive = (st) => !st || ['in_progress', 'resuming', 'running'].includes(String(st).toLowerCase());
+                    const lp = this.liveProgress?.primary;
+                    const aoRun = (this.aoStatus?.is_running && this.aoStatus?.current_run) ? this.aoStatus.current_run : null;
+                    const bdcRun = this.ingestionData?.active_batch;
+                    const awRun = this.ingestionData?.live_pipelines?.awards;
+                    const raw = (lp && isLive(lp.status))
+                        ? lp
+                        : ((aoRun && isLive(aoRun.status))
+                            ? { domain: 'ao', ...aoRun }
+                            : ((bdcRun && isLive(bdcRun.status))
+                                ? { domain: 'bdc', ...bdcRun }
+                                : ((awRun && isLive(awRun.status)) ? { domain: 'awards', ...awRun } : null)));
+                    if (!raw) return null;
+                    const dom = String(raw.domain || (String(raw.batch_id || '').includes('-AO-') ? 'ao' : 'bdc')).toLowerCase();
+                    const domLabel = dom === 'ao' ? 'AO' : (dom === 'awards' ? 'AWARDS' : 'BDC');
+                    const missingOnly = Boolean(raw.missing_only);
+                    const missingTarget = Number(raw.missing_target || 0);
+                    const missingReached = Number(raw.missing_reached || 0);
+                    const pct = missingOnly && raw.missing_achievement_pct != null
+                        ? Number(raw.missing_achievement_pct)
+                        : Number(raw.progress_pct ?? 0);
+                    return {
+                        domain: dom,
+                        domain_label: domLabel,
+                        batch_id: raw.batch_id || `LOT-${domLabel}`,
+                        progress_pct: Math.max(0, Math.min(100, Math.round(pct * 10) / 10)),
+                        phase_label: raw.phase_label || raw.current_step || `Collecte ${domLabel} en cours...`,
+                        processed: Number(raw.processed ?? raw.tenders_ingested ?? 0),
+                        total: Number(raw.total ?? raw.cards_scraped ?? 0),
+                        missing_only: missingOnly,
+                        missing_reached: missingReached,
+                        missing_target: missingTarget,
+                        throughput_per_min: Number(raw.throughput_per_min || raw.items_per_min || 0),
+                        eta_seconds: raw.eta_seconds ?? null,
+                    };
+                },
+
+                async fetchLiveProgress() {
+                    if (this.currentUser?.role !== 'admin') return;
+                    try {
+                        const res = window.BergagAPI
+                            ? await window.BergagAPI.get('/api/admin/ingestion/live-progress')
+                            : await fetch('/api/admin/ingestion/live-progress', { credentials: 'same-origin' });
+                        if (!res.ok) return;
+                        const data = await res.json();
+                        this.liveProgress = data;
+                        if (data?.has_active && data?.primary) {
+                            this._wasLiveActive = true;
+                            if (data.primary.domain === 'ao') {
+                                this.aoStatus = { ...(this.aoStatus || {}), is_running: true, current_run: data.primary };
+                            }
+                            if (!this._liveProgressTimer) {
+                                this._liveProgressTimer = setInterval(() => this.fetchLiveProgress(), 3000);
+                            }
+                        } else if (this._wasLiveActive) {
+                            this._wasLiveActive = false;
+                            if (this._liveProgressTimer) {
+                                clearInterval(this._liveProgressTimer);
+                                this._liveProgressTimer = null;
+                            }
+                            if (this.aoStatus) this.aoStatus = { ...this.aoStatus, is_running: false, current_run: null };
+                            this.showToast('Lot d’ingestion terminé avec succès ! Données à jour.', 'success');
+                            this.fetchIngestionDashboard();
+                            this.fetchAoAudit(true);
+                            this.fetchAoStatus();
+                            this.fetchFeed();
+                        }
+                    } catch (e) {}
+                },
+
+                async triggerAoMissingCatchup() {
+                    this.aoSyncing = true;
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const res = await fetch('/api/admin/ao/catchup-missing?include_awards=false', {
+                            method: 'POST',
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
+                        });
+                        const data = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+                        if (res.ok) {
+                            this.showToast(data.message || 'Rattrapage garanti 100% AO manquants lancé.', 'success');
+                            await this.fetchLiveProgress();
+                            await this.fetchAoStatus();
+                        } else {
+                            this.showToast(data.detail || 'Erreur lors du rattrapage AO', 'error');
+                        }
+                    } catch (e) {
+                        this.showToast('Erreur réseau lors du rattrapage AO', 'error');
+                    } finally {
+                        this.aoSyncing = false;
+                    }
+                },
+
                 async triggerAoSync(pages = 5, fullBackfill = false, includeAwardsOverride = null) {
                     this.aoSyncing = true;
                     try {
@@ -4813,6 +4911,15 @@
                         }
 
                     });
+
+                    this.fetchLiveProgress();
+
+                    if (this._liveHeartbeatTimer) clearInterval(this._liveHeartbeatTimer);
+                    this._liveHeartbeatTimer = setInterval(() => {
+                        if (!document.hidden && this.currentUser?.role === 'admin') {
+                            this.fetchLiveProgress();
+                        }
+                    }, 12000);
 
                     this.heartbeatTimer = setInterval(async () => {
 
