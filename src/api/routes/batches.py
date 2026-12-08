@@ -147,10 +147,23 @@ async def get_live_ingestion_progress(
                     st.setdefault("tenders_ingested", int(st.get("awards_ingested") or 0))
             except Exception:
                 pass
-        if isinstance(st, dict) and st.get("status") in ("in_progress", "resuming", "running"):
-            item = dict(st)
-            item.setdefault("domain", dom)
-            active_batches.append(item)
+        if isinstance(st, dict) and st.get("status") in ("in_progress", "resuming", "running") and st.get("batch_id"):
+            # Ignore stale Redis snapshots left behind by crashed/redeployed workers (>5 min without update)
+            upd_raw = st.get("updated_at") or st.get("started_at")
+            is_fresh = True
+            if upd_raw:
+                try:
+                    upd_dt = datetime.fromisoformat(str(upd_raw).replace("Z", "+00:00"))
+                    if upd_dt.tzinfo is None:
+                        upd_dt = upd_dt.replace(tzinfo=timezone.utc)
+                    if (datetime.now(timezone.utc) - upd_dt).total_seconds() > 300:
+                        is_fresh = False
+                except Exception:
+                    pass
+            if is_fresh:
+                item = dict(st)
+                item.setdefault("domain", dom)
+                active_batches.append(item)
 
     primary = active_batches[0] if active_batches else None
     return {
@@ -2157,23 +2170,28 @@ async def _compute_ao_status():
 
     ao_state = ao_ingestion_manager.get_state()
     if not ao_state.get("is_running"):
-        from src.core.redis_bus import get_ingestion_lock, get_live_ingestion_state
+        from src.core.redis_bus import get_live_ingestion_state
         live_ao = await get_live_ingestion_state("ao")
-        if live_ao:
-            ao_state = dict(ao_state)
-            ao_state["is_running"] = True
-            ao_state["current_run"] = live_ao
-        else:
-            lock_ao = await get_ingestion_lock("ao")
-            if lock_ao:
+        if (
+            isinstance(live_ao, dict)
+            and live_ao.get("batch_id")
+            and live_ao.get("status") in ("in_progress", "running", "resuming")
+        ):
+            upd_raw = live_ao.get("updated_at") or live_ao.get("started_at")
+            is_fresh = True
+            if upd_raw:
+                try:
+                    upd_dt = datetime.fromisoformat(str(upd_raw).replace("Z", "+00:00"))
+                    if upd_dt.tzinfo is None:
+                        upd_dt = upd_dt.replace(tzinfo=timezone.utc)
+                    if (datetime.now(timezone.utc) - upd_dt).total_seconds() > 300:
+                        is_fresh = False
+                except Exception:
+                    pass
+            if is_fresh:
                 ao_state = dict(ao_state)
                 ao_state["is_running"] = True
-                ao_state["current_run"] = {
-                    "phase": "running",
-                    "phase_label": f"Synchronisation AO active ({lock_ao.get('owner', 'worker')})",
-                    "progress_pct": 5,
-                    "current_item": f"Verrou actif depuis {str(lock_ao.get('acquired_at', ''))[:19].replace('T', ' ')}",
-                }
+                ao_state["current_run"] = live_ao
     last_run = ao_state.get("last_run") or {}
     raw_last_sync = last_run.get("finished_at") or last_run.get("started_at")
     last_sync_at = None

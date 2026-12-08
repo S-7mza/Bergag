@@ -197,3 +197,33 @@ def test_ao_heal_endpoint_and_audit_response_shape():
         a_body = res_audit.json()
         assert "db_status_breakdown" in a_body
         assert "healable_now" in a_body
+
+
+def test_live_progress_and_ao_status_ignore_missing_batch_id_and_stale_state():
+    client = TestClient(app)
+    token = create_session_token("admin@bergag.ma", "admin")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    stale_ts = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+
+    async def _fake_live(dom: str):
+        if dom == "ao":
+            # Missing batch_id -> must be ignored (prevents "terminé (undefined)" & "BATCH-AO")
+            return {"status": "in_progress", "phase": "running", "progress_pct": 5}
+        if dom == "bdc":
+            # Stale (>5 min) -> must be ignored
+            return {"batch_id": "BATCH-OLD", "status": "in_progress", "updated_at": stale_ts}
+        return None
+
+    with patch("src.core.redis_bus.get_live_ingestion_state", side_effect=_fake_live):
+        res_lp = client.get("/api/admin/ingestion/live-progress", headers=headers)
+        assert res_lp.status_code == 200
+        lp = res_lp.json()
+        assert lp["has_active"] is False
+        assert lp["primary"] is None
+
+        res_ao = client.get("/api/admin/ao/status", headers=headers)
+        assert res_ao.status_code == 200
+        ao_st = res_ao.json()
+        assert ao_st["is_running"] is False
+

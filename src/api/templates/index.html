@@ -1115,7 +1115,7 @@
             </div>
 
             <!-- GLOBAL LIVE AO INGESTION ACTIVITY BANNER (Identical 3-Column X/Y/Z Design as Avis) -->
-            <div x-show="aoStatus?.is_running && aoStatus?.current_run" x-cloak
+            <div x-show="aoStatus?.is_running && aoStatus?.current_run && aoStatus?.current_run?.batch_id" x-cloak
                  class="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-cyan-950/60 to-slate-900 border-2 border-cyan-500/60 p-4 sm:p-5 shadow-2xl shadow-cyan-500/20 animate-in fade-in duration-300 space-y-4 overflow-hidden">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
                     <div class="flex items-start gap-3 min-w-0 flex-1">

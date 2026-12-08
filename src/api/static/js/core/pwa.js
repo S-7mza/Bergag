@@ -654,16 +654,20 @@
         },
 
         async updateBatchProgressNotification(batch, { forceNotify = false } = {}) {
-            if (!batch || typeof batch !== 'object' || !['in_progress', 'resuming', 'running'].includes(batch.status)) {
+            const incomingBatchId = String(batch?.batch_id || '').trim();
+            if (!batch || typeof batch !== 'object' || !incomingBatchId || !['in_progress', 'resuming', 'running'].includes(batch.status)) {
                 if (lastBatchSnapshot) {
                     const prev = lastBatchSnapshot;
                     lastBatchSnapshot = null;
                     lastNotifiedBatchSig = '';
                     this.activeBatchSummary = null;
-                    if (this.notifEnabled && this.batchProgressEnabled) {
+                    const prevId = String(prev.batch_id || '').trim();
+                    const hadMeaningfulWork = Boolean(prevId) && (Number(prev.tenders_ingested || 0) > 0 || Number(prev.progress_pct || 0) >= 5);
+                    if (this.notifEnabled && this.batchProgressEnabled && hadMeaningfulWork && this._lastCompletedBatchId !== prevId) {
+                        this._lastCompletedBatchId = prevId;
                         const domLabel = String(prev.domain || 'bdc').toUpperCase();
                         await this.deliverNotification({
-                            title: `✅ Lot ${domLabel} terminé (${prev.batch_id})`,
+                            title: `✅ Lot ${domLabel} terminé (${prevId})`,
                             body: `${prev.tenders_ingested || 0} avis traités · Cliquez pour voir le bilan.`,
                             url: '/admin/ingestion',
                             tag: 'bergag-active-batch-progress',
@@ -678,7 +682,7 @@
                 return false;
             }
 
-            const domain = String(batch.domain || (String(batch.batch_id || '').includes('-AO-') ? 'ao' : 'bdc')).toLowerCase();
+            const domain = String(batch.domain || (incomingBatchId.includes('-AO-') ? 'ao' : 'bdc')).toLowerCase();
             const domLabel = domain === 'ao' ? 'AO' : (domain === 'awards' ? 'Attributions' : 'BDC');
             const pct = Math.max(0, Math.min(100, Math.round(Number(batch.progress_pct || 0))));
             const step = String(batch.current_step || batch.current_phase || 'En cours...').trim();
@@ -689,7 +693,7 @@
             const missingReached = Number(batch.missing_reached || 0);
 
             this.activeBatchSummary = {
-                batch_id: batch.batch_id,
+                batch_id: incomingBatchId,
                 domain,
                 domLabel,
                 missing_only: isMissingMode,
