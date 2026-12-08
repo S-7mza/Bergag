@@ -453,5 +453,58 @@ async def test_same_day_ao_active_cutoff_reopens_closed_same_day_ao_and_keeps_ye
         assert res["breakdown_after"]["closed"] == 1
 
 
+@pytest.mark.asyncio
+async def test_awards_tgr_audit_endpoint_reports_coverage_and_missing_samples():
+    from src.api.routes import awards_ingestion as aw_route
+
+    client = TestClient(app)
+    token = create_session_token("admin@bergag.ma", "admin")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Fake DB session returning: total_awards=1050, ao_awards=50 => db_bdc_awards=1000,
+    # and page-1 matched portal_id=[501], reference=["REF-501"]
+    class _FakeAwSess:
+        async def execute(self, stmt):
+            res = MagicMock()
+            s = str(stmt)
+            if "count(" in s.lower() and "compound_ref_key" in s:
+                res.scalar.return_value = 50
+            elif "count(" in s.lower():
+                res.scalar.return_value = 1050
+            elif "awards.tender_id" in s:
+                res.scalars.return_value.all.return_value = [501]
+            elif "awards.reference" in s:
+                res.scalars.return_value.all.return_value = ["REF-501"]
+            else:
+                res.scalar.return_value = 0
+                res.scalars.return_value.all.return_value = []
+            return res
+
+    app.dependency_overrides[aw_route.get_db_session] = lambda: _FakeAwSess()
+    p1_cards = [
+        {"portal_id": 501, "reference": "REF-501", "winner_name": "STE A", "award_date": "2026-12-08"},
+        {"portal_id": 502, "reference": "REF-502", "winner_name": "STE B", "award_date": "2026-12-08"},
+    ]
+    try:
+        with patch("src.core.redis_bus.get_cached_json", new=AsyncMock(return_value=None)), \
+             patch("src.core.redis_bus.set_cached_json", new=AsyncMock()), \
+             patch("src.scraper.results_spider.ResultsSpider.fetch_results", new=AsyncMock(return_value=(None, p1_cards, 1200))), \
+             patch("src.scraper.client.PortalHttpClient.close", new=AsyncMock()):
+            resp = client.get("/api/admin/ingestion/awards/audit?force=true", headers=headers)
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["db_bdc_awards"] == 1000
+            assert data["tgr_total_bdc_awards"] == 1200
+            assert data["missing_bdc_awards"] == 200
+            assert data["coverage_pct"] == 83.3
+            assert data["page1_total"] == 2
+            assert data["page1_matched"] == 1
+            assert data["page1_missing_count"] == 1
+            assert data["page1_missing_samples"][0]["reference"] == "REF-502"
+            assert data["pages_needed"] >= 5
+    finally:
+        app.dependency_overrides.pop(aw_route.get_db_session, None)
+
+
 
 

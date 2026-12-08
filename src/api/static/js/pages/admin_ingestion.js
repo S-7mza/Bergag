@@ -34,6 +34,8 @@ function adminIngestionPage() {
         activeAudit: null,
         awardsStats: null,
         awardsSyncState: null,
+        awardsAudit: null,
+        auditingAwards: false,
         aoStatus: null,
         aoAudit: null,
         auditingActive: false,
@@ -1053,23 +1055,54 @@ function adminIngestionPage() {
                 ]);
                 if (statsRes.ok) this.awardsStats = await statsRes.json();
                 if (stateRes.ok) this.awardsSyncState = await stateRes.json();
+                if (!this.awardsAudit) {
+                    this.auditAwardsTgr(false);
+                }
             } catch (e) {
                 console.error('Error fetching awards data:', e);
             }
         },
 
-        async triggerAwardsSync(pages = 5, forceStart = false) {
+        async auditAwardsTgr(force = true) {
+            this.auditingAwards = true;
+            try {
+                const res = await window.BergagAPI.get(`/api/admin/ingestion/awards/audit?force=${force ? 'true' : 'false'}`);
+                if (res.ok) {
+                    this.awardsAudit = await res.json();
+                    if (force) {
+                        Alpine.store('app').showToast(
+                            `Audit TGR terminé : ${this.awardsAudit.coverage_pct || 0}% couverts (${this.awardsAudit.missing_bdc_awards || 0} manquants).`,
+                            'success'
+                        );
+                    }
+                } else if (force) {
+                    Alpine.store('app').showToast('Erreur lors de la vérification TGR.', 'error');
+                }
+            } catch (e) {
+                if (force) Alpine.store('app').showToast('Erreur réseau lors de la vérification TGR.', 'error');
+            } finally {
+                this.auditingAwards = false;
+            }
+        },
+
+        async catchupMissingAwards() {
+            const pages = Math.min(400, Math.max(10, this.awardsAudit?.pages_needed || this.awardsAudit?.total_tgr_pages || 50));
+            return await this.triggerAwardsSync(pages, false, true);
+        },
+
+        async triggerAwardsSync(pages = 5, forceStart = false, fullBackfill = false) {
             try {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/awards/sync', {
                     pages,
+                    full_backfill: !!(fullBackfill || pages >= 20),
                     queue_if_running: !forceStart,
                     force: !!forceStart,
                 });
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true))) {
+                if (this._handleBatchConflict(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill))) {
                     return;
                 }
-                if (this._handleQueuedAfterActive(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true))) {
+                if (this._handleQueuedAfterActive(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill))) {
                     await this.fetchAwardsData();
                     return;
                 }

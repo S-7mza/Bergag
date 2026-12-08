@@ -50,7 +50,7 @@ async def _run_offline_upload_job(job_id: str, bundle: Dict[str, Any], filename:
         })
 
 class AwardsSyncRequest(BaseModel):
-    pages: int = Field(default=5, ge=1, le=50, description="Nombre de pages de résultats à scanner (50 attributions / page)")
+    pages: int = Field(default=5, ge=1, le=400, description="Nombre de pages de résultats à scanner (50 attributions / page)")
     page_size: int = Field(default=50, ge=10, le=50, description="Taille de page TGR (recommandé 50)")
     date_start: Optional[str] = Field(default=None, description="Date début publication résultat (JJ/MM/AAAA)")
     date_end: Optional[str] = Field(default=None, description="Date fin publication résultat (JJ/MM/AAAA)")
@@ -72,6 +72,150 @@ async def get_awards_stats(
     """
     auditor = AwardsAuditor(session)
     return await auditor.get_stats()
+
+
+_AWARDS_TGR_AUDIT_REDIS_KEY = "bergag:awards_tgr_audit_cache"
+
+
+@router.get("/audit")
+async def audit_awards_against_tgr(
+    force: bool = False,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst", "viewer"])),
+):
+    """
+    Compares PostgreSQL Awards against live TGR /bdc/entreprise/consultation/resultat:
+    - Live total TGR results count vs DB BDC awards count
+    - Page-1 (50 newest TGR awards) accuracy spot-check & missing sample list
+    """
+    import time
+    from sqlalchemy import func, select
+    from src.core.redis_bus import get_cached_json, set_cached_json
+    from src.models.tender import Award
+    from src.scraper.client import PortalHttpClient
+    from src.scraper.results_spider import ResultsSpider
+
+    db_total_awards = int((await session.execute(select(func.count(Award.id)))).scalar() or 0)
+    db_ao_awards = int(
+        (
+            await session.execute(
+                select(func.count(Award.id)).where(
+                    (Award.compound_ref_key.like("AO:%")) | (Award.tender_id >= 10_000_000_000)
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    db_bdc_awards = max(0, db_total_awards - db_ao_awards)
+
+    now_ts = time.time()
+    portal_data: Optional[Dict[str, Any]] = None
+    is_cached = False
+    if not force:
+        cached = await get_cached_json(_AWARDS_TGR_AUDIT_REDIS_KEY)
+        if isinstance(cached, dict) and cached.get("tgr_total_bdc_awards") is not None:
+            if (now_ts - float(cached.get("ts") or 0.0)) <= 60.0:
+                portal_data = cached
+                is_cached = True
+
+    if portal_data is None:
+        client = PortalHttpClient()
+        tgr_total: Optional[int] = None
+        p1_awards: list = []
+        fetch_error: Optional[str] = None
+        try:
+            spider = ResultsSpider(client)
+            _, p1_awards, total_cnt = await spider.fetch_results(page=1, page_size=50)
+            if total_cnt and total_cnt > 0:
+                tgr_total = int(total_cnt)
+        except Exception as e:
+            fetch_error = str(e)[:150]
+            logger.warning(f"[Awards TGR Audit] Failed to probe TGR: {e}")
+        finally:
+            try:
+                await client.close()
+            except Exception:
+                pass
+
+        p1_refs = [str(a.get("reference") or "").strip() for a in p1_awards if a.get("reference")]
+        p1_pids = [int(a["portal_id"]) for a in p1_awards if a.get("portal_id")]
+        matched_pids: set[int] = set()
+        matched_refs: set[str] = set()
+        if p1_pids:
+            res_pids = (
+                await session.execute(select(Award.tender_id).where(Award.tender_id.in_(p1_pids)))
+            ).scalars().all()
+            matched_pids = {int(r) for r in res_pids if r is not None}
+        if p1_refs:
+            res_refs = (
+                await session.execute(select(Award.reference).where(Award.reference.in_(p1_refs)))
+            ).scalars().all()
+            matched_refs = {str(r).strip() for r in res_refs if r}
+
+        p1_missing_samples = []
+        p1_matched = 0
+        for a in p1_awards:
+            pid = int(a.get("portal_id") or 0)
+            ref = str(a.get("reference") or "").strip()
+            if (pid and pid in matched_pids) or (ref and ref in matched_refs):
+                p1_matched += 1
+            else:
+                if len(p1_missing_samples) < 10:
+                    p1_missing_samples.append({
+                        "portal_id": pid or None,
+                        "reference": ref or "—",
+                        "winner_name": str(a.get("winner_name") or a.get("winning_bidder") or "—")[:80],
+                        "award_date": str(a.get("award_date") or a.get("date") or "—"),
+                    })
+
+        portal_data = {
+            "ts": now_ts,
+            "tgr_total_bdc_awards": tgr_total,
+            "page1_total": len(p1_awards),
+            "page1_matched": p1_matched,
+            "page1_missing_count": max(0, len(p1_awards) - p1_matched),
+            "page1_missing_samples": p1_missing_samples,
+            "fetch_error": fetch_error,
+        }
+        if tgr_total is not None:
+            await set_cached_json(_AWARDS_TGR_AUDIT_REDIS_KEY, portal_data, ttl_seconds=60)
+
+    tgr_total_val = portal_data.get("tgr_total_bdc_awards")
+    missing_bdc = max(0, int(tgr_total_val) - db_bdc_awards) if tgr_total_val is not None else 0
+    coverage_pct = (
+        round(min(100.0, (db_bdc_awards / int(tgr_total_val)) * 100.0), 1)
+        if tgr_total_val
+        else (100.0 if db_bdc_awards > 0 else 0.0)
+    )
+    total_tgr_pages = ((int(tgr_total_val) + 49) // 50) if tgr_total_val else 0
+    pages_needed = (
+        min(400, max(5, total_tgr_pages if missing_bdc > 250 else ((missing_bdc + 49) // 50) + 2))
+        if (missing_bdc > 0 or int(portal_data.get("page1_missing_count") or 0) > 0)
+        else 0
+    )
+
+    return {
+        "success": True,
+        "db_total_awards": db_total_awards,
+        "db_bdc_awards": db_bdc_awards,
+        "db_ao_awards": db_ao_awards,
+        "tgr_total_bdc_awards": tgr_total_val,
+        "missing_bdc_awards": missing_bdc,
+        "coverage_pct": coverage_pct,
+        "total_tgr_pages": total_tgr_pages,
+        "pages_needed": pages_needed,
+        "page1_total": int(portal_data.get("page1_total") or 0),
+        "page1_matched": int(portal_data.get("page1_matched") or 0),
+        "page1_missing_count": int(portal_data.get("page1_missing_count") or 0),
+        "page1_missing_samples": portal_data.get("page1_missing_samples") or [],
+        "is_cached": is_cached,
+        "is_fully_covered": (
+            tgr_total_val is not None
+            and missing_bdc == 0
+            and int(portal_data.get("page1_missing_count") or 0) == 0
+        ),
+        "fetch_error": portal_data.get("fetch_error"),
+    }
 
 @router.get("/monthly-coverage")
 async def get_awards_monthly_coverage(

@@ -42,6 +42,9 @@
                     :class="ingestionDomain === 'awards' ? 'bg-purple-500/15 text-purple-300 font-bold border border-purple-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
                 <span>🏆</span> <span>Attributions</span>
+                <span x-show="(awardsAudit?.missing_bdc_awards || 0) > 0 && !awardsSyncState?.is_running"
+                      class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 font-mono font-bold"
+                      x-text="'-' + (awardsAudit?.missing_bdc_awards || 0)"></span>
                 <span x-show="awardsSyncState?.is_running"
                       class="px-1.5 py-0.5 rounded-full text-[10px] bg-purple-500/20 text-purple-300 font-mono font-bold">⏳</span>
             </button>
@@ -60,7 +63,7 @@
             <a href="/" class="hidden md:inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[11px] text-amber-300 font-semibold tap-scale" title="Voir les nouveaux avis dans le flux">
                 <span>✨</span> <span>Nouveautés</span>
             </a>
-            <button type="button" @click="fetchDailyVolume(dailyDays); fetchDailyPlan(); fetchIngestionDashboard(); fetchAoStatus()"
+            <button type="button" @click="fetchDailyVolume(dailyDays); fetchDailyPlan(); fetchIngestionDashboard(); fetchAoStatus(); fetchAwardsData()"
                     class="w-9 h-9 sm:w-auto sm:px-3 sm:py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 text-xs font-medium border border-slate-800 flex items-center justify-center gap-1.5 shrink-0 tap-scale"
                     title="Actualiser">
                 <span>↻</span> <span class="hidden sm:inline">Actualiser</span>
@@ -334,23 +337,25 @@
         <!-- Domain Coverage Cards (BDC | AO | Awards | File Zéro-Perte) -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <!-- 1. Avis (BDC) -->
-            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 sm:p-4 flex flex-col justify-between gap-2.5">
+            <div class="bg-slate-900 rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between gap-2.5"
+                 :class="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? 'border-amber-500/35' : 'border-slate-800'">
                 <div class="space-y-1">
                     <div class="flex items-center justify-between">
                         <span class="text-[10px] font-mono uppercase text-slate-400">Couverture Avis (BDC)</span>
                         <button type="button" @click="ingestionDomain = 'bdc'; setDomain('bdc')" class="bergag-btn-ghost-pill text-[11px] tap-scale">Gérer &rarr;</button>
                     </div>
                     <div class="flex items-baseline justify-between gap-2 sm:block">
-                        <div class="text-lg sm:text-xl font-black text-white font-mono tabular-nums" x-text="(ingestionData?.freshness?.db_ingested_total ?? ingestionData?.freshness?.total_db_tenders ?? 0).toLocaleString('fr-FR') + ' avis'"></div>
+                        <div class="text-lg sm:text-xl font-black text-white font-mono tabular-nums"
+                             x-text="(ingestionData?.freshness?.db_ingested_total ?? ingestionData?.freshness?.total_db_tenders ?? 0).toLocaleString('fr-FR') + ' avis'"></div>
                         <div class="text-[11px] font-mono truncate"
-                             :class="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? 'text-amber-300 font-bold' : 'text-emerald-400'"
-                             x-text="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) + ' manquant(s)') : '✓ Couvert'"></div>
+                             :class="!activeAudit ? 'text-slate-400' : ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? 'text-amber-300 font-bold' : 'text-emerald-400')"
+                             x-text="!activeAudit ? 'Cliquer 🔍 pour auditer' : ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0).toLocaleString('fr-FR') + ' manquant(s)' + (activeAudit?.portal_total ? ' / ' + Number(activeAudit.portal_total).toLocaleString('fr-FR') : '')) : ('✓ 100% couvert' + (activeAudit?.portal_total ? ' (' + Number(activeAudit.portal_total).toLocaleString('fr-FR') + ')' : '')))"></div>
                     </div>
                 </div>
                 <div class="flex items-center gap-1.5 pt-0.5">
                     <button type="button" @click="syncAllActiveMarket()" :disabled="syncingAllActive"
                             class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
-                        <span x-text="syncingAllActive ? '⏳ Sync...' : ('🛡️ Sync 100%' + ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ' (' + (activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) + ')' : ''))"></span>
+                        <span x-text="syncingAllActive ? '⏳ Sync...' : ((activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0 ? ('🎯 Rattraper (' + (activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) + ')') : '🛡️ Sync 100%')"></span>
                     </button>
                     <button type="button" @click="auditActiveMarket()" :disabled="auditingActive"
                             class="px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-[11px] shrink-0 tap-scale"
@@ -361,23 +366,25 @@
             </div>
 
             <!-- 2. Appels d'Offres (AO) -->
-            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 sm:p-4 flex flex-col justify-between gap-2.5">
+            <div class="bg-slate-900 rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between gap-2.5"
+                 :class="(aoAudit?.missing_ao_count || 0) > 0 ? 'border-amber-500/35' : 'border-slate-800'">
                 <div class="space-y-1">
                     <div class="flex items-center justify-between">
                         <span class="text-[10px] font-mono uppercase text-slate-400">Couverture AO</span>
                         <button type="button" @click="ingestionDomain = 'ao'; setDomain('ao')" class="bergag-btn-ghost-pill text-[11px] tap-scale">Gérer &rarr;</button>
                     </div>
                     <div class="flex items-baseline justify-between gap-2 sm:block">
-                        <div class="text-lg sm:text-xl font-black text-white font-mono tabular-nums" x-text="(aoStatus?.active_ao || 0).toLocaleString('fr-FR') + ' actifs'"></div>
+                        <div class="text-lg sm:text-xl font-black text-white font-mono tabular-nums"
+                             x-text="(aoAudit?.db_active_ao ?? aoStatus?.active_ao ?? 0).toLocaleString('fr-FR') + (aoAudit?.portal_total_active_ao ? (' / ' + Number(aoAudit.portal_total_active_ao).toLocaleString('fr-FR')) : ' actifs')"></div>
                         <div class="text-[11px] font-mono truncate"
-                             :class="(aoAudit?.missing_ao_count || 0) > 0 ? 'text-amber-300 font-bold' : 'text-slate-400'"
-                             x-text="(aoAudit?.missing_ao_count || 0) > 0 ? ((aoAudit?.missing_ao_count || 0) + ' manquant(s)') : ('Indexé : ' + (aoStatus?.total_ao || 0))"></div>
+                             :class="(aoAudit?.missing_ao_count || 0) > 0 ? 'text-amber-300 font-bold' : (aoAudit?.is_fully_covered ? 'text-emerald-400' : 'text-slate-400')"
+                             x-text="(aoAudit?.missing_ao_count || 0) > 0 ? ((aoAudit?.missing_ao_count || 0).toLocaleString('fr-FR') + ' manquant(s) · ' + (aoAudit?.coverage_pct ?? 0) + '%') : (aoAudit?.is_fully_covered ? ('✓ 100% couvert (' + (aoStatus?.total_ao || 0).toLocaleString('fr-FR') + ' tot.)') : ('Indexé : ' + (aoStatus?.total_ao || 0).toLocaleString('fr-FR')))"></div>
                     </div>
                 </div>
                 <div class="flex items-center gap-1.5 pt-0.5">
                     <button type="button" @click="triggerAoMissingCatchup()" :disabled="aoSyncing || aoStatus?.is_running"
                             class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
-                        <span x-text="(aoSyncing || aoStatus?.is_running) ? '⏳ Sync AO...' : ((aoAudit?.missing_ao_count || 0) > 0 ? ('🎯 Rattraper 100% (-' + (aoAudit?.missing_ao_count || 0) + ')') : '🛡️ Sync 100% AO')"></span>
+                        <span x-text="(aoSyncing || aoStatus?.is_running) ? '⏳ Sync AO...' : ((aoAudit?.missing_ao_count || 0) > 0 ? ('🎯 Rattraper (-' + (aoAudit?.missing_ao_count || 0) + ')') : '🛡️ Sync 100% AO')"></span>
                     </button>
                     <button type="button" @click="auditAoCoverage(true)" :disabled="auditingAo"
                             class="px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-[11px] shrink-0 tap-scale"
@@ -388,22 +395,32 @@
             </div>
 
             <!-- 3. Attributions (Awards) -->
-            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 sm:p-4 flex flex-col justify-between gap-2.5">
+            <div class="bg-slate-900 rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between gap-2.5"
+                 :class="((awardsAudit?.missing_bdc_awards || 0) > 0 || (awardsAudit?.page1_missing_count || 0) > 0) ? 'border-amber-500/35' : 'border-slate-800'">
                 <div class="space-y-1">
                     <div class="flex items-center justify-between">
-                        <span class="text-[10px] font-mono uppercase text-slate-400">Attributions Radar</span>
+                        <span class="text-[10px] font-mono uppercase text-slate-400">Attributions TGR</span>
                         <button type="button" @click="ingestionDomain = 'awards'; setDomain('awards')" class="text-xs text-purple-300 hover:text-purple-200 font-bold">Gérer &rarr;</button>
                     </div>
                     <div class="flex items-baseline justify-between gap-2 sm:block">
-                        <div class="text-lg sm:text-xl font-black text-white font-mono tabular-nums" x-text="(awardsStats?.total_awards || 0).toLocaleString('fr-FR')"></div>
-                        <div class="text-[11px] font-mono text-slate-400 truncate"
-                             x-text="awardsSyncState?.is_running ? '⏳ Sync en cours...' : ('Avis ' + (awardsStats?.total_bdc_awards || 0).toLocaleString('fr-FR') + ' · AO ' + (awardsStats?.total_ao_awards || 0).toLocaleString('fr-FR'))"></div>
+                        <div class="text-lg sm:text-xl font-black text-white font-mono tabular-nums"
+                             x-text="(awardsStats?.total_awards || 0).toLocaleString('fr-FR') + (awardsAudit?.tgr_total_bdc_awards ? (' / ' + Number(awardsAudit.tgr_total_bdc_awards).toLocaleString('fr-FR') + ' TGR') : '')"></div>
+                        <div class="text-[11px] font-mono truncate"
+                             :class="awardsSyncState?.is_running ? 'text-purple-300' : (((awardsAudit?.missing_bdc_awards || 0) > 0 || (awardsAudit?.page1_missing_count || 0) > 0) ? 'text-amber-300 font-bold' : (awardsAudit?.is_fully_covered ? 'text-emerald-400' : 'text-slate-400'))"
+                             x-text="awardsSyncState?.is_running ? '⏳ Sync en cours...' : ((awardsAudit?.missing_bdc_awards || 0) > 0 ? ((awardsAudit.missing_bdc_awards).toLocaleString('fr-FR') + ' manquant(s) · ' + (awardsAudit?.coverage_pct ?? 0) + '%') : ((awardsAudit?.page1_missing_count || 0) > 0 ? (awardsAudit.page1_missing_count + ' manquant(s) p.1 TGR') : (awardsAudit?.is_fully_covered ? ('✓ 100% TGR · AO ' + (awardsStats?.total_ao_awards || 0).toLocaleString('fr-FR')) : ('Avis ' + (awardsStats?.total_bdc_awards || 0).toLocaleString('fr-FR') + ' · AO ' + (awardsStats?.total_ao_awards || 0).toLocaleString('fr-FR')))))"></div>
                     </div>
                 </div>
                 <div class="flex items-center gap-1.5 pt-0.5">
-                    <button type="button" @click="triggerAwardsSync(50)" :disabled="awardsSyncState?.is_running"
+                    <button type="button"
+                            @click="((awardsAudit?.missing_bdc_awards || 0) > 0 || (awardsAudit?.page1_missing_count || 0) > 0) ? catchupMissingAwards() : triggerAwardsSync(50)"
+                            :disabled="awardsSyncState?.is_running"
                             class="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-[11px] text-center truncate tap-scale">
-                        <span x-text="awardsSyncState?.is_running ? '⏳ Sync...' : '🛡️ Sync 100% (50p)'"></span>
+                        <span x-text="awardsSyncState?.is_running ? '⏳ Sync...' : (((awardsAudit?.missing_bdc_awards || 0) > 0 || (awardsAudit?.page1_missing_count || 0) > 0) ? ('🎯 Rattraper (-' + ((awardsAudit?.missing_bdc_awards || 0) > 0 ? awardsAudit.missing_bdc_awards : awardsAudit.page1_missing_count) + ')') : '🛡️ Sync (50p)')"></span>
+                    </button>
+                    <button type="button" @click="auditAwardsTgr(true)" :disabled="auditingAwards"
+                            class="px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-[11px] shrink-0 tap-scale"
+                            title="Vérifier précision TGR">
+                        <span x-text="auditingAwards ? '⏳' : '🔍'"></span>
                     </button>
                 </div>
             </div>
@@ -701,14 +718,47 @@
                 <p class="text-xs text-slate-400">Données historiques des attributaires pour le Radar &amp; Concurrence.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
+                <button type="button" @click="catchupMissingAwards()" :disabled="awardsSyncState?.is_running"
+                        x-show="(awardsAudit?.missing_bdc_awards || 0) > 0 || (awardsAudit?.page1_missing_count || 0) > 0"
+                        class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5">
+                    <span>🎯</span>
+                    <span x-text="'Rattraper manquants (' + ((awardsAudit?.missing_bdc_awards || 0) > 0 ? awardsAudit.missing_bdc_awards : (awardsAudit?.page1_missing_count || 0)) + ')'"></span>
+                </button>
+                <button type="button" @click="auditAwardsTgr(true)" :disabled="auditingAwards"
+                        class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">
+                    <span x-text="auditingAwards ? 'Vérification TGR...' : '🔍 Vérifier Précision TGR'"></span>
+                </button>
                 <button type="button" @click="triggerAwardsSync(50)" :disabled="awardsSyncState?.is_running"
                         class="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-xs font-bold">
-                    <span x-text="awardsSyncState?.is_running ? '⏳ Sync en cours...' : '🛡️ Synchroniser à 100% (50 pages)'"></span>
+                    <span x-text="awardsSyncState?.is_running ? '⏳ Sync en cours...' : '🛡️ Synchroniser (50 pages)'"></span>
                 </button>
                 <button type="button" @click="triggerAwardsSync(5)" :disabled="awardsSyncState?.is_running"
                         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 text-xs font-semibold">
                     ⚡ Sync Rapide (5p)
                 </button>
+            </div>
+        </div>
+        <!-- Live TGR Accuracy & Coverage Banner -->
+        <div x-show="awardsAudit" x-cloak
+             class="rounded-xl border px-3.5 py-2.5 text-xs space-y-1.5"
+             :class="awardsAudit?.is_fully_covered ? 'bg-emerald-950/25 border-emerald-500/35 text-emerald-200' : 'bg-amber-950/25 border-amber-500/35 text-amber-200'">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="font-bold"
+                     x-text="'Couverture TGR (BDC) : ' + (awardsAudit?.coverage_pct ?? 0) + '% (' + (awardsAudit?.db_bdc_awards || 0).toLocaleString('fr-FR') + ' en base / ' + (awardsAudit?.tgr_total_bdc_awards != null ? Number(awardsAudit.tgr_total_bdc_awards).toLocaleString('fr-FR') : '—') + ' sur TGR)'"></div>
+                <div class="font-mono text-[11px]"
+                     x-text="'Précision Page 1 (temps réel) : ' + (awardsAudit?.page1_matched || 0) + '/' + (awardsAudit?.page1_total || 0) + ' présentes en base'"></div>
+            </div>
+            <div class="text-[11px] opacity-90"
+                 x-text="(awardsAudit?.missing_bdc_awards || 0) > 0 ? ((awardsAudit.missing_bdc_awards).toLocaleString('fr-FR') + ' attribution(s) manquante(s) · ~' + (awardsAudit?.pages_needed || 1) + ' page(s) à rattraper') : ((awardsAudit?.page1_missing_count || 0) > 0 ? (awardsAudit.page1_missing_count + ' attribution(s) récente(s) de la page 1 absente(s) en base') : 'Toutes les attributions TGR sont alignées avec la base.')"></div>
+            <div x-show="(awardsAudit?.page1_missing_samples?.length || 0) > 0" class="pt-1 border-t border-amber-500/20 space-y-1 font-mono text-[10px]">
+                <div class="text-amber-300 font-bold">Exemples manquants détectés sur TGR (Page 1) :</div>
+                <template x-for="(s, sIdx) in (awardsAudit?.page1_missing_samples || []).slice(0, 5)" :key="'awm-' + sIdx">
+                    <div class="flex flex-wrap items-center gap-2 text-slate-300">
+                        <span class="text-amber-300" x-text="s.reference"></span>
+                        <span class="truncate max-w-xs" x-text="s.winner_name"></span>
+                        <span class="text-slate-400" x-text="s.award_date"></span>
+                    </div>
+                </template>
             </div>
         </div>
         <div class="bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
