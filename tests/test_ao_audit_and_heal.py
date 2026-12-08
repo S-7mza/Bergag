@@ -227,3 +227,75 @@ def test_live_progress_and_ao_status_ignore_missing_batch_id_and_stale_state():
         ao_st = res_ao.json()
         assert ao_st["is_running"] is False
 
+
+def test_classify_ao_ingest_reason_marks_missing_and_excludes_existing_and_duplicates():
+    now = datetime.now(timezone.utc)
+    existing_statuses = {
+        100002: "withdrawn",
+        100003: "active",
+        100004: "active",
+    }
+    existing_deadlines = {
+        100002: now + timedelta(days=10),
+        100003: now + timedelta(days=10),
+        100004: now + timedelta(days=10),
+    }
+    has_detail_ids = {100004}
+    batch_ingested_ids = {100009}
+
+    # 1. Brand new missing AO -> marks & counts as missing (+1)
+    r1, c1 = AoIngestionPipeline._classify_ao_ingest_reason(
+        pid=100001,
+        card={"portal_id": 100001, "deadline_at": now + timedelta(days=5)},
+        existing_statuses=existing_statuses,
+        existing_deadlines=existing_deadlines,
+        has_detail_ids=has_detail_ids,
+        batch_ingested_ids=batch_ingested_ids,
+    )
+    assert (r1, c1) == ("new_missing", True)
+
+    # 2. Already ingested earlier in this same batch -> excluded from count
+    r2, c2 = AoIngestionPipeline._classify_ao_ingest_reason(
+        pid=100009,
+        card={"portal_id": 100009, "deadline_at": now + timedelta(days=5)},
+        existing_statuses=existing_statuses,
+        existing_deadlines=existing_deadlines,
+        has_detail_ids=has_detail_ids,
+        batch_ingested_ids=batch_ingested_ids,
+    )
+    assert (r2, c2) == ("already_ingested_in_batch", False)
+
+    # 3. Withdrawn in DB -> reactivated with clear reason, excluded from new-missing count
+    r3, c3 = AoIngestionPipeline._classify_ao_ingest_reason(
+        pid=100002,
+        card={"portal_id": 100002, "deadline_at": now + timedelta(days=10)},
+        existing_statuses=existing_statuses,
+        existing_deadlines=existing_deadlines,
+        has_detail_ids=has_detail_ids,
+        batch_ingested_ids=batch_ingested_ids,
+    )
+    assert (r3, c3) == ("reactivated_from_withdrawn", False)
+
+    # 4. Active in DB without AoDetail -> tagged missing_detail, excluded from new-missing count
+    r4, c4 = AoIngestionPipeline._classify_ao_ingest_reason(
+        pid=100003,
+        card={"portal_id": 100003, "deadline_at": now + timedelta(days=10)},
+        existing_statuses=existing_statuses,
+        existing_deadlines=existing_deadlines,
+        has_detail_ids=has_detail_ids,
+        batch_ingested_ids=batch_ingested_ids,
+    )
+    assert (r4, c4) == ("missing_detail", False)
+
+    # 5. Active in DB with amended deadline (+5d) -> tagged deadline_amended, excluded from count
+    r5, c5 = AoIngestionPipeline._classify_ao_ingest_reason(
+        pid=100004,
+        card={"portal_id": 100004, "deadline_at": now + timedelta(days=15)},
+        existing_statuses=existing_statuses,
+        existing_deadlines=existing_deadlines,
+        has_detail_ids=has_detail_ids,
+        batch_ingested_ids=batch_ingested_ids,
+    )
+    assert (r5, c5) == ("deadline_amended", False)
+
+

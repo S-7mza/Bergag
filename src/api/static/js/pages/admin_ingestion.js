@@ -208,6 +208,7 @@ function adminIngestionPage() {
                 const isJal = h.type === 'jal_backfill' || (!h.max_pages && (h.scanned !== undefined || h.updated_winners !== undefined));
                 const aoCount = Number(h.ingested || 0);
                 const awCount = Number(h.awards_ingested || 0);
+                const updCount = Number(h.updated_count ?? h.reconciliation_summary?.excluded_existing_count ?? 0);
                 const errCount = Number(h.errors || 0);
                 const statusVal = h.status || (h.error_message ? 'failed' : 'completed');
                 const pageLabel = (h.pages_fetched != null && h.max_pages && Number(h.pages_fetched) < Number(h.max_pages))
@@ -216,7 +217,8 @@ function adminIngestionPage() {
                 const aoVal = isJal ? (Number(h.updated_winners || 0) + Number(h.updated_amounts || 0)) : aoCount;
                 const aoSummary = isJal
                     ? `+${aoVal} JAL`
-                    : `+${aoCount} AO${awCount > 0 ? ` · +${awCount} Awards` : ''}`;
+                    : `+${aoCount} manquant(s)${updCount > 0 ? ` · ~${updCount} MàJ (exclus)` : ''}${awCount > 0 ? ` · +${awCount} Awards` : ''}`;
+                const recSum = h.reconciliation_summary || {};
                 return {
                     ...h,
                     source_kind: 'ao',
@@ -230,6 +232,10 @@ function adminIngestionPage() {
                     display_ingested: aoVal + (isJal ? 0 : awCount),
                     display_summary: aoSummary,
                     display_errors: errCount,
+                    excludedCount: updCount,
+                    missingAoIds: Array.isArray(recSum.missing_ao_ids) ? recSum.missing_ao_ids : [],
+                    excludedExistingAoIds: Array.isArray(recSum.excluded_existing_ao_ids) ? recSum.excluded_existing_ao_ids : [],
+                    aoAuditIds: Array.isArray(recSum.ao_ingest_log) ? recSum.ao_ingest_log : [],
                 };
             });
 

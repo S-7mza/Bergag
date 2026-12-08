@@ -1,5 +1,4 @@
 @echo off
-setlocal enabledelayedexpansion
 cd /d "%~dp0"
 title Deploy Bergag Production
 echo ===============================================================================
@@ -11,21 +10,23 @@ REM --- Step 1: Commit local changes if working tree is dirty ---
 set "HAS_CHANGES="
 for /f "delims=" %%i in ('git status --porcelain') do set "HAS_CHANGES=1"
 
-if defined HAS_CHANGES (
-    set "COMMIT_MSG=%*"
-    if "!COMMIT_MSG!"=="" (
-        for /f %%t in ('powershell -NoProfile -Command "Get-Date -Format 'yyyy-MM-dd HH:mm'"') do set "NOW_TS=%%t"
-        set "COMMIT_MSG=deploy: production release (!NOW_TS!)"
-    )
-    echo [1/3] Staging and committing local changes: "!COMMIT_MSG!"
-    git add -A
-    if errorlevel 1 goto :git_error
-    git commit -m "!COMMIT_MSG!"
-    if errorlevel 1 goto :git_error
-) else (
-    echo [1/3] Working tree clean - nothing new to commit.
-)
+if defined HAS_CHANGES goto :do_commit
+echo [1/3] Working tree clean - nothing new to commit.
+goto :do_push
 
+:do_commit
+set "COMMIT_MSG=%*"
+if "%COMMIT_MSG%"=="" (
+    for /f "delims=" %%t in ('powershell -NoProfile -Command "Get-Date -Format 'yyyy-MM-dd HH:mm'"') do set "NOW_TS=%%t"
+)
+if "%COMMIT_MSG%"=="" set "COMMIT_MSG=deploy: production release (%NOW_TS%)"
+echo [1/3] Staging and committing local changes: "%COMMIT_MSG%"
+git add -A
+if errorlevel 1 goto :git_error
+git commit -m "%COMMIT_MSG%"
+if errorlevel 1 goto :git_error
+
+:do_push
 echo.
 echo [2/3] Pushing main to origin...
 git push origin main

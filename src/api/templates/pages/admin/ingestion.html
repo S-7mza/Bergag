@@ -880,9 +880,22 @@
                             <span x-text="formatBatchDate(b.started_at)"></span>
                         </div>
                         <div x-show="expandedBatchKey === (b.source_kind + '-' + b.display_id)" x-cloak
-                             class="pt-2 mt-1 border-t border-slate-800/80 text-[11px] space-y-1">
+                             class="pt-2 mt-1 border-t border-slate-800/80 text-[11px] space-y-1.5">
                             <div x-show="b.issue_summary" class="text-rose-300 break-words" x-text="'⚠ ' + b.issue_summary"></div>
                             <div x-show="b.current_step" class="text-slate-300 break-words" x-text="b.current_step"></div>
+                            <div x-show="b.source_kind === 'ao' && ((b.missingAoIds?.length || 0) > 0 || (b.excludedExistingAoIds?.length || 0) > 0 || (b.aoAuditIds?.length || 0) > 0)"
+                                 class="bg-slate-900/90 border border-slate-800 rounded-lg p-2 space-y-1 font-mono text-[10px]">
+                                <div class="text-slate-300 font-bold"
+                                     x-text="'Audit IDs AO : +' + (b.missingAoIds?.length || 0) + ' manquant(s) compté(s) · ' + (b.excludedExistingAoIds?.length || 0) + ' déjà en DB (exclus du décompte)'"></div>
+                                <div class="max-h-28 overflow-y-auto space-y-0.5">
+                                    <template x-for="(item, aIdx) in (b.aoAuditIds || []).slice(-30).reverse()" :key="'mob-aid-' + aIdx">
+                                        <div class="flex items-center justify-between gap-1.5">
+                                            <a :href="'/avis/' + item.portal_id" target="_blank" @click.stop class="text-cyan-300 underline" x-text="'#' + item.portal_id"></a>
+                                            <span class="truncate text-slate-400" x-text="item.reason + (item.counted_in_missing ? ' [+1]' : ' [exclu]')"></span>
+                                        </div>
+                                    </template>
+                                </div>
+                            </div>
                             <div x-show="b.created_by" class="text-slate-500 font-mono" x-text="'Par : ' + b.created_by"></div>
                         </div>
                     </div>
@@ -925,6 +938,20 @@
                                                       :class="ev.level === 'error' ? 'text-rose-300' : (ev.level === 'warning' ? 'text-amber-300' : (ev.level === 'success' ? 'text-emerald-300' : 'text-cyan-300'))"
                                                       x-text="'[' + (ev.stage || 'info') + ']'"></span>
                                                 <span class="text-slate-300 whitespace-normal break-words" x-text="ev.message"></span>
+                                            </div>
+                                        </template>
+                                    </div>
+                                    <div x-show="expandedBatchKey === (b.source_kind + '-' + b.display_id) && b.source_kind === 'ao' && ((b.missingAoIds?.length || 0) > 0 || (b.excludedExistingAoIds?.length || 0) > 0 || (b.aoAuditIds?.length || 0) > 0)" x-cloak
+                                         class="mt-2 bg-slate-950/90 border border-slate-800 rounded-lg p-2 max-h-36 overflow-y-auto space-y-1 text-[10px] font-mono max-w-lg">
+                                        <div class="text-slate-300 font-bold"
+                                             x-text="'Audit AO IDs : +' + (b.missingAoIds?.length || 0) + ' manquant(s) compté(s) · ' + (b.excludedExistingAoIds?.length || 0) + ' déjà en base (exclus du décompte)'"></div>
+                                        <template x-for="(item, dIdx) in (b.aoAuditIds || []).slice(-40).reverse()" :key="'daid-' + dIdx">
+                                            <div class="flex items-center justify-between gap-2">
+                                                <a :href="'/avis/' + item.portal_id" target="_blank" @click.stop class="text-cyan-300 hover:underline shrink-0" x-text="'#' + item.portal_id"></a>
+                                                <span class="text-slate-400 truncate" x-text="item.reference || ''"></span>
+                                                <span class="shrink-0 px-1.5 py-0.2 rounded"
+                                                      :class="item.counted_in_missing ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-300'"
+                                                      x-text="item.reason + (item.counted_in_missing ? ' (+1)' : ' (exclu)')"></span>
                                             </div>
                                         </template>
                                     </div>

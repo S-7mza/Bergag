@@ -279,11 +279,13 @@ class AoIngestionPipeline:
             s_dt = datetime.combine(w_start, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
             e_dt = datetime.combine(w_end, datetime.max.time(), tzinfo=tz).astimezone(timezone.utc)
             col = Tender.published_at if mode == "pub" else Tender.deadline_at
+            now_win = datetime.now(timezone.utc)
             async with async_session_factory() as sess:
                 res = await sess.execute(
                     select(func.count(Tender.portal_id)).where(
                         Tender.source_type == "ao",
                         Tender.status == "active",
+                        Tender.deadline_at > now_win,
                         col >= s_dt,
                         col <= e_dt,
                     )
@@ -589,18 +591,26 @@ class AoIngestionPipeline:
 
             existing_ids: set[int] = set()
             all_existing_ids: set[int] = set()
+            has_detail_ids: set[int] = set()
             existing_award_ids: set[int] = set()
             existing_deadlines: Dict[int, Any] = {}
+            existing_statuses: Dict[int, str] = {}
             new_ao_count = 0
             updated_ao_count = 0
+            ao_ingest_log: List[Dict[str, Any]] = list(cp_loaded.get("ao_ingest_log") or [])
+            missing_ao_ids: List[int] = list(cp_loaded.get("missing_ao_ids") or [])
+            excluded_existing_ao_ids: List[int] = list(cp_loaded.get("excluded_existing_ao_ids") or [])
+            reason_breakdown: Dict[str, int] = dict(cp_loaded.get("reason_breakdown") or {})
+            batch_ingested_id_set: set[int] = {
+                int(x) for x in (missing_ao_ids + excluded_existing_ao_ids) if x
+            }
             now_pre = datetime.now(timezone.utc)
             try:
                 async with async_session_factory() as pre_session:
                     if include_active:
+                        # Match db_active_ao definition cleanly (without forcing AoDetail join)
                         res_ids = await pre_session.execute(
-                            select(Tender.portal_id)
-                            .join(AoDetail, AoDetail.tender_id == Tender.portal_id)
-                            .where(
+                            select(Tender.portal_id).where(
                                 Tender.source_type == "ao",
                                 Tender.status == "active",
                                 Tender.deadline_at > now_pre,
@@ -608,14 +618,20 @@ class AoIngestionPipeline:
                         )
                         existing_ids = {int(r) for r in res_ids.scalars().all()}
                         try:
+                            res_det = await pre_session.execute(select(AoDetail.tender_id))
+                            has_detail_ids = {int(r) for r in res_det.scalars().all() if r is not None}
+                        except Exception:
+                            pass
+                        try:
                             res_dl = await pre_session.execute(
-                                select(Tender.portal_id, Tender.deadline_at).where(Tender.source_type == "ao")
+                                select(Tender.portal_id, Tender.deadline_at, Tender.status).where(Tender.source_type == "ao")
                             )
                             for row in res_dl.all():
-                                if isinstance(row, (tuple, list)) and len(row) >= 2:
+                                if isinstance(row, (tuple, list)) and len(row) >= 3:
                                     pid_r = int(row[0])
                                     all_existing_ids.add(pid_r)
                                     existing_deadlines[pid_r] = row[1]
+                                    existing_statuses[pid_r] = str(row[2] or "active")
                         except Exception:
                             pass
                     if include_awards:
@@ -625,6 +641,46 @@ class AoIngestionPipeline:
                         existing_award_ids = {int(r) for r in res_aw_ids.scalars().all()}
             except Exception as e:
                 logger.debug(f"Could not preload existing AO ids: {e}")
+
+            def _record_ao_ingest(
+                card: Dict[str, Any],
+                reason: str,
+                counts_as_missing: bool,
+                prev_status: Optional[str] = None,
+            ) -> None:
+                nonlocal new_ao_count, updated_ao_count
+                pid_r = int(card.get("portal_id") or 0)
+                if not pid_r:
+                    return
+                reason_breakdown[reason] = int(reason_breakdown.get(reason) or 0) + 1
+                if pid_r not in batch_ingested_id_set:
+                    batch_ingested_id_set.add(pid_r)
+                    if counts_as_missing:
+                        new_ao_count += 1
+                        missing_ao_ids.append(pid_r)
+                    else:
+                        updated_ao_count += 1
+                        excluded_existing_ao_ids.append(pid_r)
+                ao_ingest_log.append({
+                    "portal_id": pid_r,
+                    "reference": str(card.get("reference") or "")[:40],
+                    "reason": reason,
+                    "prev_status": prev_status,
+                    "counted_in_missing": bool(counts_as_missing),
+                    "ts": datetime.now(timezone.utc).isoformat(),
+                })
+                if len(ao_ingest_log) > 2000:
+                    del ao_ingest_log[:-2000]
+                checkpoint_state["missing_ao_ids"] = missing_ao_ids[-500:]
+                checkpoint_state["excluded_existing_ao_ids"] = excluded_existing_ao_ids[-500:]
+                checkpoint_state["reason_breakdown"] = dict(reason_breakdown)
+                checkpoint_state["ao_ingest_log"] = ao_ingest_log[-250:]
+                if self.current_run is not None:
+                    self.current_run["inserted_count"] = new_ao_count
+                    self.current_run["updated_count"] = updated_ao_count
+                    self.current_run["missing_ao_ids_count"] = len(missing_ao_ids)
+                    self.current_run["excluded_existing_count"] = len(excluded_existing_ao_ids)
+                    self.current_run["reason_breakdown"] = dict(reason_breakdown)
 
             early_stop_pages = 0 if (full_backfill or pub_window_days is not None or windowed or catchup_missing) else 2
             spider = AoIngestionSpider(client)
@@ -638,6 +694,11 @@ class AoIngestionPipeline:
                     checkpoint_state=checkpoint_state,
                     processed_ids_set=processed_ids_set,
                     existing_ids=existing_ids,
+                    existing_statuses=existing_statuses,
+                    existing_deadlines=existing_deadlines,
+                    has_detail_ids=has_detail_ids,
+                    batch_ingested_id_set=batch_ingested_id_set,
+                    record_ao_ingest=_record_ao_ingest,
                     failed_ao_pids=failed_ao_pids,
                     error_samples=error_samples,
                     ingested_start=ingested,
@@ -903,34 +964,56 @@ class AoIngestionPipeline:
                                     qa_null_dl += 1
                                 if not card.get("buyer_name"):
                                     qa_null_buyer += 1
+                                pid_ok = int(card.get("portal_id") or 0)
+                                reason, counts_as_new = self._classify_ao_ingest_reason(
+                                    pid=pid_ok,
+                                    card=card,
+                                    existing_statuses=existing_statuses,
+                                    existing_deadlines=existing_deadlines,
+                                    has_detail_ids=has_detail_ids,
+                                    batch_ingested_ids=batch_ingested_id_set,
+                                )
+                                prev_st = existing_statuses.get(pid_ok)
                                 await svc.upsert_ao(card, batch_id=batch_id)
                                 await session.commit()
-                                ingested += 1
-                                pid_ok = int(card.get("portal_id") or 0)
-                                is_brand_new = bool(pid_ok and pid_ok not in all_existing_ids)
-                                if is_brand_new:
-                                    new_ao_count += 1
-                                    all_existing_ids.add(pid_ok)
-                                else:
-                                    updated_ao_count += 1
+                                _record_ao_ingest(card, reason, counts_as_new, prev_status=prev_st)
+                                if counts_as_new:
+                                    ingested += 1
+                                    if pid_ok:
+                                        all_existing_ids.add(pid_ok)
                                 if pid_ok:
+                                    existing_statuses[pid_ok] = str(card.get("status") or "active")
+                                    existing_deadlines[pid_ok] = card.get("deadline_at")
+                                    has_detail_ids.add(pid_ok)
                                     processed_ids_set.add(pid_ok)
                                     existing_ids.add(pid_ok)
                                 if self.current_run:
                                     lots_n = len(card.get("lots") or []) or 1
                                     self.current_run["inserted_count"] = new_ao_count
                                     self.current_run["updated_count"] = updated_ao_count
+                                    self.current_run["missing_ao_ids_count"] = len(missing_ao_ids)
+                                    self.current_run["excluded_existing_count"] = len(excluded_existing_ao_ids)
+                                    self.current_run["reason_breakdown"] = dict(reason_breakdown)
                                     self.current_run["last_loaded_summary"] = (
-                                        f"#{card.get('portal_id')} • {lots_n} lot(s) • {card.get('buyer_name', '')}"
+                                        f"#{card.get('portal_id')} ({reason}) • {lots_n} lot(s) • {card.get('buyer_name', '')}"
                                     )
-                                    if ingested <= 3 or ingested % 5 == 0:
-                                        kind_lbl = "Nouvel AO" if is_brand_new else "MàJ AO"
-                                        _push_ao_event(
-                                            "ingested",
-                                            f"✓ {kind_lbl} #{pid_ok} {card.get('reference') or ''} — {str(card.get('title') or '')[:55]} ({lots_n} lot(s))",
-                                            level="success",
-                                            portal_id=pid_ok,
-                                        )
+                                    reason_label_map = {
+                                        "new_missing": "MANQUANT +1",
+                                        "deadline_amended": "DÉJÀ EN BASE (Date modifiée · hors décompte)",
+                                        "missing_detail": "DÉJÀ EN BASE (Détail manquant · hors décompte)",
+                                        "existing_refresh": "DÉJÀ EN BASE (MàJ · hors décompte)",
+                                        "already_ingested_in_batch": "DÉJÀ TRAITÉ DANS CE LOT (hors décompte)",
+                                    }
+                                    r_lbl = reason_label_map.get(
+                                        reason,
+                                        f"DÉJÀ EN BASE ({reason} · hors décompte)" if not counts_as_new else reason,
+                                    )
+                                    _push_ao_event(
+                                        "missing_found" if counts_as_new else "existing_sync",
+                                        f"✓ AO #{pid_ok} [{r_lbl}] {card.get('reference') or ''} — {str(card.get('title') or '')[:48]}",
+                                        level="success" if counts_as_new else "info",
+                                        portal_id=pid_ok,
+                                    )
                             except Exception as e:
                                 await session.rollback()
                                 errors += 1
@@ -976,6 +1059,10 @@ class AoIngestionPipeline:
                             "total_items": total_pending + skipped_existing,
                             "ingested": ingested,
                             "errors": errors,
+                            "missing_ao_ids": missing_ao_ids[-500:],
+                            "excluded_existing_ao_ids": excluded_existing_ao_ids[-500:],
+                            "reason_breakdown": dict(reason_breakdown),
+                            "ao_ingest_log": ao_ingest_log[-250:],
                         })
                         try:
                             await IngestionCoordinator.save_batch_checkpoint(
@@ -1180,7 +1267,14 @@ class AoIngestionPipeline:
                 failed_pages_queued=len(active_crawl_stats.get("failed_pages") or []),
                 is_full_scan=is_full_ao_scan,
             )
-            if run_status not in ("paused", "aborted", "failed") and is_full_ao_scan and gate["passed"] and ao_cards:
+            if (
+                run_status not in ("paused", "aborted", "failed")
+                and is_full_ao_scan
+                and gate["passed"]
+                and ao_cards
+                and portal_tot_ao > 0
+                and len({int(c["portal_id"]) for c in ao_cards if c.get("portal_id")}) >= int(portal_tot_ao * 0.98)
+            ):
                 try:
                     from sqlalchemy import update as sql_update
                     from src.models.tender import Tender
@@ -1245,6 +1339,12 @@ class AoIngestionPipeline:
                     **gate,
                     "qa_null_deadlines": qa_null_dl,
                     "qa_null_buyers": qa_null_buyer,
+                    "missing_ao_ids": missing_ao_ids[:500],
+                    "excluded_existing_ao_ids": excluded_existing_ao_ids[:500],
+                    "missing_ao_ids_count": len(missing_ao_ids),
+                    "excluded_existing_count": len(excluded_existing_ao_ids),
+                    "reason_breakdown": reason_breakdown,
+                    "ao_ingest_log": ao_ingest_log[-250:],
                 },
                 "resume_eligible": bool(run_status in ("paused", "incomplete") and (checkpoint_state.get("discovered_cards") or catchup_missing)),
                 "auto_resume": effective_auto_resume,
@@ -1286,6 +1386,11 @@ class AoIngestionPipeline:
         checkpoint_state: Dict[str, Any],
         processed_ids_set: set[int],
         existing_ids: set[int],
+        existing_statuses: Optional[Dict[int, str]] = None,
+        existing_deadlines: Optional[Dict[int, Any]] = None,
+        has_detail_ids: Optional[set[int]] = None,
+        batch_ingested_id_set: Optional[set[int]] = None,
+        record_ao_ingest: Optional[Any] = None,
         failed_ao_pids: List[int],
         error_samples: List[str],
         ingested_start: int,
@@ -1311,6 +1416,10 @@ class AoIngestionPipeline:
         done_windows: set[str] = set(checkpoint_state.get("done_windows") or [])
         pages_sum = int((checkpoint_state.get("active_crawl_stats") or {}).get("pages_fetched") or 0)
         failed_windows: List[str] = []
+        local_statuses = existing_statuses if existing_statuses is not None else {}
+        local_deadlines = existing_deadlines if existing_deadlines is not None else {}
+        local_details = has_detail_ids if has_detail_ids is not None else set()
+        local_batch_seen = batch_ingested_id_set if batch_ingested_id_set is not None else set()
 
         async def _count_db_active_ao() -> int:
             try:
@@ -1341,7 +1450,10 @@ class AoIngestionPipeline:
                             Tender.deadline_at > now_h,
                         )
                     )
-                    existing_ids.update(int(r) for r in res_h_ids.scalars().all())
+                    healed_active_pids = [int(r) for r in res_h_ids.scalars().all()]
+                    existing_ids.update(healed_active_pids)
+                    for hp in healed_active_pids:
+                        local_statuses[hp] = "active"
                 if self.current_run is not None:
                     ev = list(self.current_run.get("events_log") or [])
                     ev.insert(0, {
@@ -1430,16 +1542,47 @@ class AoIngestionPipeline:
                     for card in enriched:
                         pid = int(card.get("portal_id") or 0)
                         try:
+                            reason, counts_as_new = self._classify_ao_ingest_reason(
+                                pid=pid,
+                                card=card,
+                                existing_statuses=local_statuses,
+                                existing_deadlines=local_deadlines,
+                                has_detail_ids=local_details,
+                                batch_ingested_ids=local_batch_seen,
+                            )
+                            prev_st = local_statuses.get(pid)
                             await svc.upsert_ao(card, batch_id=batch_id)
                             await sess.commit()
-                            ingested += 1
-                            missing_reached += 1
+                            if callable(record_ao_ingest):
+                                record_ao_ingest(card, reason, counts_as_new, prev_status=prev_st)
+                            if counts_as_new:
+                                ingested += 1
+                                missing_reached += 1
                             if pid:
+                                local_statuses[pid] = str(card.get("status") or "active")
+                                local_deadlines[pid] = card.get("deadline_at")
+                                local_details.add(pid)
                                 processed_ids_set.add(pid)
                                 existing_ids.add(pid)
+                            if self.current_run is not None:
+                                ev_tag = "missing_found" if counts_as_new else "existing_sync"
+                                r_lbl = "MANQUANT +1" if counts_as_new else f"DÉJÀ EN BASE ({reason} · hors décompte)"
+                                ev_l = list(self.current_run.get("events_log") or [])
+                                ev_l.insert(0, {
+                                    "ts": datetime.now(timezone.utc).isoformat(),
+                                    "level": "success" if counts_as_new else "info",
+                                    "stage": ev_tag,
+                                    "portal_id": pid,
+                                    "url": f"/avis/{pid}" if pid else None,
+                                    "message": f"✓ AO #{pid} [{r_lbl}] {card.get('reference') or ''} — {str(card.get('title') or '')[:48]}",
+                                })
+                                self.current_run["events_log"] = ev_l[:50]
+                                self.current_run["last_loaded_summary"] = (
+                                    f"#{pid} ({reason}) • {card.get('buyer_name', '')}"
+                                )
                             _sync_progress_ui(
                                 label,
-                                f"#{pid} • {str(card.get('title', ''))[:65]}",
+                                f"#{pid} ({'manquant' if counts_as_new else 'déjà DB'}) • {str(card.get('title', ''))[:55]}",
                             )
                         except Exception as e_up:
                             await sess.rollback()
@@ -1460,6 +1603,9 @@ class AoIngestionPipeline:
                         "failed_ids": failed_ao_pids,
                         "ingested": ingested,
                         "errors": errors,
+                        "missing_ao_ids": list(checkpoint_state.get("missing_ao_ids") or [])[-500:],
+                        "excluded_existing_ao_ids": list(checkpoint_state.get("excluded_existing_ao_ids") or [])[-500:],
+                        "reason_breakdown": dict((self.current_run or {}).get("reason_breakdown") or checkpoint_state.get("reason_breakdown") or {}),
                     })
                     try:
                         await IngestionCoordinator.save_batch_checkpoint(
@@ -1761,6 +1907,33 @@ class AoIngestionPipeline:
             "errors": errors,
             "samples": sample_updates,
         }
+
+    @staticmethod
+    def _classify_ao_ingest_reason(
+        *,
+        pid: int,
+        card: Dict[str, Any],
+        existing_statuses: Dict[int, str],
+        existing_deadlines: Dict[int, Any],
+        has_detail_ids: set[int],
+        batch_ingested_ids: set[int],
+    ) -> tuple[str, bool]:
+        """
+        Determines why an AO is being ingested in this batch and whether it counts
+        as a genuinely missing new AO (`True`) or is already present in DB / batch (`False`).
+        """
+        if not pid or pid in batch_ingested_ids:
+            return "already_ingested_in_batch", False
+        if pid not in existing_statuses:
+            return "new_missing", True
+        prev_st = str(existing_statuses.get(pid) or "").lower()
+        if prev_st in ("withdrawn", "missing", "closed"):
+            return f"reactivated_from_{prev_st}", False
+        if AoIngestionPipeline._deadlines_materially_differ(existing_deadlines.get(pid), card.get("deadline_at")):
+            return "deadline_amended", False
+        if pid not in has_detail_ids:
+            return "missing_detail", False
+        return "existing_refresh", False
 
     @staticmethod
     def _deadlines_materially_differ(old_dl: Any, new_dl: Any, tolerance_seconds: int = 3600) -> bool:
