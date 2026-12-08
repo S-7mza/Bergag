@@ -1055,9 +1055,7 @@ function adminIngestionPage() {
                 ]);
                 if (statsRes.ok) this.awardsStats = await statsRes.json();
                 if (stateRes.ok) this.awardsSyncState = await stateRes.json();
-                if (!this.awardsAudit) {
-                    this.auditAwardsTgr(false);
-                }
+                this.auditAwardsTgr(false);
             } catch (e) {
                 console.error('Error fetching awards data:', e);
             }
