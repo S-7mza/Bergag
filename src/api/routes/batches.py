@@ -931,7 +931,7 @@ async def build_running_batch_conflict_response(
             row = (
                 await session.execute(
                     select(IngestionBatch)
-                    .where(IngestionBatch.status == "in_progress")
+                    .where(IngestionBatch.status == "in_progress", IngestionBatch.domain == norm_dom)
                     .order_by(IngestionBatch.started_at.desc())
                     .limit(1)
                 )

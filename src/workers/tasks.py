@@ -263,9 +263,44 @@ async def _mirror_awards_progress(stop_event: asyncio.Event, awards_manager: Any
             snap.setdefault("heartbeat_at", now_iso)
             snap["tenders_ingested"] = int(snap.get("tenders_ingested") or snap.get("awards_ingested") or 0)
             await publish_live_ingestion_state("awards", snap, ttl_seconds=120)
-        else:
-            await publish_live_ingestion_state("awards", None)
         await asyncio.sleep(1.5)
+
+
+def _make_awards_resume_callback(batch_id: str, max_pages: int = 50, start_page: int = 0, ingested: int = 0, progress_pct: int = 10):
+    aw_snap: Dict[str, Any] = {
+        "batch_id": batch_id,
+        "domain": "awards",
+        "status": "in_progress",
+        "progress_pct": int(progress_pct or 10),
+        "current_step": f"Reprise {batch_id}...",
+        "pages_requested": int(max_pages or 50),
+        "pages_completed": int(start_page or 0),
+        "awards_ingested": int(ingested or 0),
+        "tenders_ingested": int(ingested or 0),
+        "errors_count": 0,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "heartbeat_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    async def _cb(event_type: str, data: Dict[str, Any]) -> None:
+        now_i = datetime.now(timezone.utc).isoformat()
+        if data.get("step_description"):
+            aw_snap["current_step"] = str(data["step_description"])
+        if data.get("page") is not None:
+            aw_snap["pages_completed"] = int(data["page"])
+        if data.get("max_pages") is not None:
+            aw_snap["pages_requested"] = int(data["max_pages"])
+        if data.get("processed_count") is not None:
+            aw_snap["awards_ingested"] = int(data["processed_count"])
+            aw_snap["tenders_ingested"] = int(data["processed_count"])
+        tot_p = max(1, int(aw_snap.get("pages_requested") or 1))
+        cur_p = int(aw_snap.get("pages_completed") or 0)
+        aw_snap["progress_pct"] = min(95, max(5, int(10 + (cur_p / tot_p) * 85)))
+        aw_snap["updated_at"] = now_i
+        aw_snap["heartbeat_at"] = now_i
+        await publish_live_ingestion_state("awards", dict(aw_snap), ttl_seconds=120)
+
+    return aw_snap, _cb
 
 
 async def _post_ingestion_sync_and_cache(profile_name: Optional[str] = None) -> None:
@@ -865,10 +900,12 @@ async def task_run_awards_sync(
     if deferred is not None:
         return deferred
     stop_evt = asyncio.Event()
-    mirror_task = asyncio.create_task(_mirror_awards_progress(stop_evt, awards_batch_manager))
+    mirror_task = None if resume_batch_id else asyncio.create_task(_mirror_awards_progress(stop_evt, awards_batch_manager))
     hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "awards:bdc", lock_owner, ttl_seconds=3600))
     try:
         if resume_batch_id:
+            aw_snap, aw_cb = _make_awards_resume_callback(resume_batch_id, max_pages=pages)
+            await publish_live_ingestion_state("awards", aw_snap, ttl_seconds=120)
             return await AwardsIngestionPipeline().run(
                 max_pages=pages,
                 page_size=page_size,
@@ -879,6 +916,7 @@ async def task_run_awards_sync(
                 triggered_by=triggered_by,
                 full_backfill=full_backfill,
                 resume_batch_id=resume_batch_id,
+                progress_callback=aw_cb,
             )
         return await awards_batch_manager.execute_sync(
             pages=pages,
@@ -892,7 +930,8 @@ async def task_run_awards_sync(
         )
     finally:
         stop_evt.set()
-        mirror_task.cancel()
+        if mirror_task is not None:
+            mirror_task.cancel()
         hb_task.cancel()
         await publish_live_ingestion_state("awards", None)
         await release_ingestion_lock("awards:bdc", owner=lock_owner)
@@ -972,11 +1011,26 @@ async def task_resume_batch(
             await release_ingestion_lock(lock_domain, owner=lock_owner)
 
     if domain == "awards":
-        hb_task = asyncio.create_task(_lock_heartbeat(asyncio.Event(), "awards:bdc", lock_owner, ttl_seconds=3600))
+        stop_aw = asyncio.Event()
+        hb_task = asyncio.create_task(_lock_heartbeat(stop_aw, "awards:bdc", lock_owner, ttl_seconds=3600))
+        aw_snap, _aw_resume_cb = _make_awards_resume_callback(
+            batch_id,
+            max_pages=int(cp.get("max_pages") or 50),
+            start_page=int(cp.get("last_page") or 0),
+            ingested=int(cp.get("ingested") or 0),
+            progress_pct=int(cp.get("progress_pct") or 10),
+        )
+        await publish_live_ingestion_state("awards", aw_snap, ttl_seconds=120)
         try:
-            return await AwardsIngestionPipeline().run(triggered_by=triggered_by, resume_batch_id=batch_id)
+            return await AwardsIngestionPipeline().run(
+                triggered_by=triggered_by,
+                resume_batch_id=batch_id,
+                progress_callback=_aw_resume_cb,
+            )
         finally:
+            stop_aw.set()
             hb_task.cancel()
+            await publish_live_ingestion_state("awards", None)
             await release_ingestion_lock("awards:bdc", owner=lock_owner)
 
     # Default: BDC domain
