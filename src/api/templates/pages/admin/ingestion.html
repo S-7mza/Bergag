@@ -211,10 +211,10 @@
                 </span>
                 <span x-show="primaryLiveRun?.active_window"
                       class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-300 truncate max-w-[220px]"
-                      x-text="'Fenêtre : ' + primaryLiveRun.active_window"></span>
+                      x-text="'Fenêtre : ' + (primaryLiveRun?.active_window || '')"></span>
                 <span x-show="(primaryLiveRun?.pages_scanned || 0) > 0"
                       class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-400"
-                      x-text="primaryLiveRun.pages_scanned + ' p. scannée(s)'"></span>
+                      x-text="(primaryLiveRun?.pages_scanned || 0) + ' p. scannée(s)'"></span>
             </div>
             <div class="flex items-center gap-2.5 shrink-0 text-[10px]">
                 <span class="inline-flex items-center gap-1.5"
@@ -247,13 +247,13 @@
             <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
                 <div class="flex flex-wrap items-center gap-2 text-[10px]">
                     <span x-show="primaryLiveRun?.pages_text" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300"
-                          x-text="'Pages : ' + primaryLiveRun.pages_text"></span>
+                          x-text="'Pages : ' + (primaryLiveRun?.pages_text || '')"></span>
                     <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold"
                           x-text="'✓ Ingérés : +' + (primaryLiveRun?.processed || 0)"></span>
                     <span x-show="(primaryLiveRun?.skipped_count || 0) > 0" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400"
-                          x-text="'↷ Déjà en base : ' + primaryLiveRun.skipped_count"></span>
+                          x-text="'↷ Déjà en base : ' + (primaryLiveRun?.skipped_count || 0)"></span>
                     <span x-show="(primaryLiveRun?.errors_count || 0) > 0" class="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 font-bold"
-                          x-text="'⚠ Erreurs : ' + primaryLiveRun.errors_count"></span>
+                          x-text="'⚠ Erreurs : ' + (primaryLiveRun?.errors_count || 0)"></span>
                 </div>
                 <div class="flex items-center gap-1 text-[10px]">
                     <button type="button" @click="liveEventFilter = 'all'"
