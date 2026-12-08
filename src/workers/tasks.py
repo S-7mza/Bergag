@@ -244,6 +244,30 @@ async def _mirror_ao_progress(stop_event: asyncio.Event, ao_manager: Any) -> Non
         await asyncio.sleep(1.5)
 
 
+async def _mirror_awards_progress(stop_event: asyncio.Event, awards_manager: Any) -> None:
+    from src.core.redis_bus import get_batch_control
+
+    while not stop_event.is_set():
+        try:
+            ctrl = await get_batch_control("awards")
+            if isinstance(ctrl, dict) and ctrl.get("mode") in ("abort", "pause"):
+                awards_manager.abort_sync(user_name=str(ctrl.get("requested_by") or "Opérateur"))
+        except Exception:
+            pass
+        job = getattr(awards_manager, "active_job", None)
+        if getattr(awards_manager, "is_sync_running", None) and awards_manager.is_sync_running() and job is not None:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            snap = job.to_dict() if hasattr(job, "to_dict") else dict(job)
+            snap["domain"] = "awards"
+            snap["updated_at"] = now_iso
+            snap.setdefault("heartbeat_at", now_iso)
+            snap["tenders_ingested"] = int(snap.get("tenders_ingested") or snap.get("awards_ingested") or 0)
+            await publish_live_ingestion_state("awards", snap, ttl_seconds=120)
+        else:
+            await publish_live_ingestion_state("awards", None)
+        await asyncio.sleep(1.5)
+
+
 async def _post_ingestion_sync_and_cache(profile_name: Optional[str] = None) -> None:
     await bump_feed_cache_epoch(profile_name)
     await enqueue_job(
@@ -841,6 +865,7 @@ async def task_run_awards_sync(
     if deferred is not None:
         return deferred
     stop_evt = asyncio.Event()
+    mirror_task = asyncio.create_task(_mirror_awards_progress(stop_evt, awards_batch_manager))
     hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "awards:bdc", lock_owner, ttl_seconds=3600))
     try:
         if resume_batch_id:
@@ -867,7 +892,9 @@ async def task_run_awards_sync(
         )
     finally:
         stop_evt.set()
+        mirror_task.cancel()
         hb_task.cancel()
+        await publish_live_ingestion_state("awards", None)
         await release_ingestion_lock("awards:bdc", owner=lock_owner)
 
 

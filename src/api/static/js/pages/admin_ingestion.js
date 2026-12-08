@@ -676,6 +676,7 @@ function adminIngestionPage() {
             liveArr.forEach((it) => { if (it && it.domain) liveByDom[it.domain] = it; });
 
             const bdc = this.ingestionData?.active_batch;
+            let bdcRunObj = null;
             if (bdc && isLiveStatus(bdc.status)) {
                 const loaded = Number(bdc.tenders_ingested || bdc.total_loaded || 0);
                 const queued = Number(bdc.total_queued || 0);
@@ -683,7 +684,7 @@ function adminIngestionPage() {
                 const curPg = Number(bdc.pages_completed || 0);
                 const totPg = Number(bdc.pages_requested || 0);
                 const hb = bdc.heartbeat_at || bdc.updated_at || bdc.last_checkpoint_at || this.lastLiveSyncAt || null;
-                return {
+                bdcRunObj = {
                     domain: 'bdc',
                     domain_label: 'BDC (TGR)',
                     batch_id: bdc.batch_id,
@@ -716,12 +717,13 @@ function adminIngestionPage() {
             if (aoRedis && (!aoRun || (aoRedis.updated_at && (!aoRun.updated_at || aoRedis.updated_at >= aoRun.updated_at)))) {
                 aoRun = aoRun ? { ...aoRun, ...aoRedis } : aoRedis;
             }
+            let aoRunObj = null;
             if (aoRun && isLiveStatus(aoRun.status)) {
                 const curPg = Number(aoRun.current_page || 0);
                 const totPg = Number(aoRun.total_pages || 0);
                 const pgScanned = Number(aoRun.pages_scanned || curPg || 0);
                 const hb = aoRun.heartbeat_at || aoRun.updated_at || aoRun.last_checkpoint_at || null;
-                return {
+                aoRunObj = {
                     domain: 'ao',
                     domain_label: aoRun.missing_only ? 'AO • Rattrapage 100%' : 'AO (Atexo)',
                     batch_id: aoRun.batch_id,
@@ -754,14 +756,20 @@ function adminIngestionPage() {
                     events_log: aoRun.events_log || [],
                 };
             }
-            const awRun = (this.awardsSyncState?.is_running && this.awardsSyncState?.active_job) ? this.awardsSyncState.active_job : (liveByDom.awards || this.ingestionData?.live_pipelines?.awards);
+            const awBase = (this.awardsSyncState?.is_running && this.awardsSyncState?.active_job) ? this.awardsSyncState.active_job : this.ingestionData?.live_pipelines?.awards;
+            const awRedis = liveByDom.awards || null;
+            let awRun = awBase;
+            if (awRedis && (!awRun || (awRedis.updated_at && (!awRun.updated_at || awRedis.updated_at >= awRun.updated_at)))) {
+                awRun = awRun ? { ...awRun, ...awRedis } : awRedis;
+            }
+            let awRunObj = null;
             if (awRun && isLiveStatus(awRun.status)) {
                 const curPg = Number(awRun.pages_completed || 0);
                 const totPg = Number(awRun.pages_requested || 0);
                 const hb = awRun.heartbeat_at || awRun.updated_at || this.lastLiveSyncAt || null;
-                return {
+                awRunObj = {
                     domain: 'awards',
-                    domain_label: 'Attributions',
+                    domain_label: 'Attributions TGR',
                     batch_id: awRun.batch_id,
                     stage_step: 2,
                     progress_pct: Number(awRun.progress_pct || 10),
@@ -786,7 +794,10 @@ function adminIngestionPage() {
                     events_log: awRun.events_log || [],
                 };
             }
-            return null;
+            if (this.ingestionDomain === 'awards' && awRunObj) return awRunObj;
+            if (this.ingestionDomain === 'ao' && aoRunObj) return aoRunObj;
+            if (this.ingestionDomain === 'bdc' && bdcRunObj) return bdcRunObj;
+            return bdcRunObj || aoRunObj || awRunObj || null;
         },
 
         get filteredLiveEvents() {

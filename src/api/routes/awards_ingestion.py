@@ -237,8 +237,17 @@ async def get_awards_sync_state(
     """
     Returns the live orchestration state of the Awards Ingestion Pipeline:
     Whether a crawl is running, current step progress, and recent batch history.
+    Merges Redis live state published by ARQ crawl workers.
     """
-    return awards_batch_manager.get_dashboard_state()
+    from src.core.redis_bus import get_live_ingestion_state
+
+    state = awards_batch_manager.get_dashboard_state()
+    if not state.get("is_running"):
+        live_aw = await get_live_ingestion_state("awards")
+        if isinstance(live_aw, dict) and str(live_aw.get("status") or "").lower() in ("in_progress", "resuming", "running"):
+            state["is_running"] = True
+            state["active_job"] = live_aw
+    return state
 
 @router.post("/sync")
 async def trigger_awards_sync(
