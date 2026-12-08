@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from src.database.session import async_session_factory
 from src.ingestion.ao.service import AoIngestionService
 from src.ingestion.ao.spider import AoIngestionSpider
+from src.ingestion.coordinator import ao_active_cutoff_utc
 from src.scraper.client import PortalHttpClient
 
 logger = logging.getLogger(__name__)
@@ -267,7 +268,7 @@ class AoIngestionPipeline:
         else:
             horizons = build_deadline_horizons(today_ma, max_days=max_days)
 
-        now_utc = datetime.now(timezone.utc)
+        ao_cutoff = ao_active_cutoff_utc()
         db_active_ids: set[int] = set()
         try:
             async with async_session_factory() as id_sess:
@@ -276,7 +277,7 @@ class AoIngestionPipeline:
                         select(Tender.portal_id).where(
                             Tender.source_type == "ao",
                             Tender.status == "active",
-                            Tender.deadline_at > now_utc,
+                            Tender.deadline_at >= ao_cutoff,
                         )
                     )
                 ).scalars().all()
@@ -288,17 +289,19 @@ class AoIngestionPipeline:
             s_dt = datetime.combine(w_start, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
             e_dt = datetime.combine(w_end, datetime.max.time(), tzinfo=tz).astimezone(timezone.utc)
             col = Tender.published_at if mode == "pub" else Tender.deadline_at
-            now_win = datetime.now(timezone.utc)
+            conds = [
+                Tender.source_type == "ao",
+                Tender.status == "active",
+                Tender.deadline_at >= ao_cutoff,
+                col >= s_dt,
+                col <= e_dt,
+            ]
+            if mode == "pub":
+                dl_min = datetime.combine(today_ma, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
+                dl_max = datetime.combine(today_ma + timedelta(days=365), datetime.max.time(), tzinfo=tz).astimezone(timezone.utc)
+                conds.extend([Tender.deadline_at >= dl_min, Tender.deadline_at <= dl_max])
             async with async_session_factory() as sess:
-                res = await sess.execute(
-                    select(func.count(Tender.portal_id)).where(
-                        Tender.source_type == "ao",
-                        Tender.status == "active",
-                        Tender.deadline_at > now_win,
-                        col >= s_dt,
-                        col <= e_dt,
-                    )
-                )
+                res = await sess.execute(select(func.count(Tender.portal_id)).where(*conds))
                 return int(res.scalar() or 0)
 
         client = PortalHttpClient()
@@ -656,7 +659,7 @@ class AoIngestionPipeline:
             batch_ingested_id_set: set[int] = {
                 int(x) for x in (missing_ao_ids + excluded_existing_ao_ids) if x
             }
-            now_pre = datetime.now(timezone.utc)
+            ao_cutoff = ao_active_cutoff_utc()
             try:
                 async with async_session_factory() as pre_session:
                     if include_active:
@@ -665,7 +668,7 @@ class AoIngestionPipeline:
                             select(Tender.portal_id).where(
                                 Tender.source_type == "ao",
                                 Tender.status == "active",
-                                Tender.deadline_at > now_pre,
+                                Tender.deadline_at >= ao_cutoff,
                             )
                         )
                         existing_ids = {int(r) for r in res_ids.scalars().all()}
@@ -1626,14 +1629,14 @@ class AoIngestionPipeline:
 
         async def _count_db_active_ao() -> int:
             try:
-                now_utc = datetime.now(timezone.utc)
+                ao_cutoff = ao_active_cutoff_utc()
                 async with async_session_factory() as sess:
                     val = (
                         await sess.execute(
                             select(func.count(Tender.portal_id)).where(
                                 Tender.source_type == "ao",
                                 Tender.status == "active",
-                                Tender.deadline_at > now_utc,
+                                Tender.deadline_at >= ao_cutoff,
                             )
                         )
                     ).scalar()
@@ -1941,7 +1944,7 @@ class AoIngestionPipeline:
                     return
                 ws = dt_date.fromisoformat(w["start_date"])
                 we = dt_date.fromisoformat(w["end_date"])
-                w_pages = max(1, min(15, int(w.get("pages_needed") or 3)))
+                w_pages = max(1, min(40, int(w.get("pages_needed") or 3)))
                 win_lbl = f"{w['start_date']} → {w['end_date']}"
                 _sync_progress_ui(
                     f"{stage_tag} {idx_w}/{total_w}",
@@ -1986,7 +1989,8 @@ class AoIngestionPipeline:
                 await _stream_ingest_cards(w_cards, f"{stage_tag} ({w['start_date']})")
                 # Note: `was_paused` becomes True during `_stream_ingest_cards` only if a pause interrupted mid-window.
                 # If `_stream_ingest_cards` finished the whole window cleanly, mark it done before pausing!
-                if w_stats.get("failed_pages"):
+                trunc_reasons = ("reached_max_pages", "initial_get_failed", "initial_post_failed", "postback_failed", "missing_form", "aborted")
+                if w_stats.get("failed_pages") or w_stats.get("stop_reason") in trunc_reasons:
                     failed_windows.append(w_key)
                 elif not aborted_mid_win and not was_paused:
                     done_windows.add(w_key)
@@ -2039,7 +2043,7 @@ class AoIngestionPipeline:
             fresh_spider = AoIngestionSpider(fresh_client)
             try:
                 pub_report = await self.audit_ao_windows(
-                    max_days=120,
+                    max_days=180,
                     leaf_threshold=150,
                     strict_recheck=True,
                     mode="pub",
@@ -2064,11 +2068,12 @@ class AoIngestionPipeline:
             backstop_client = PortalHttpClient()
             backstop_spider = AoIngestionSpider(backstop_client)
             try:
-                _sync_progress_ui("Balayage complet portail", "Collecte profonde AllCons&EnCours...", stage_step=1, current_page=1, total_pages=60, active_window="AllCons&EnCours")
+                deep_max_pages = max(120, ((int(portal_total) + 49) // 50) + 5) if portal_total else 120
+                _sync_progress_ui("Balayage complet portail", "Collecte profonde AllCons&EnCours...", stage_step=1, current_page=1, total_pages=deep_max_pages, active_window="AllCons&EnCours")
 
                 def _on_deep_page(p_info: Dict[str, Any]) -> None:
                     pg = max(1, int(p_info.get("page") or 1))
-                    tot_pg = max(1, int(p_info.get("total_pages") or 60))
+                    tot_pg = max(1, int(p_info.get("total_pages") or deep_max_pages))
                     found_n = int(p_info.get("cards_found") or 0)
                     _sync_progress_ui(
                         f"Balayage portail p.{pg}/{tot_pg}",
@@ -2080,7 +2085,7 @@ class AoIngestionPipeline:
                     )
 
                 deep_cards = await backstop_spider.discover_active_ao_cards(
-                    max_pages=60,
+                    max_pages=deep_max_pages,
                     progress_cb=_on_deep_page,
                     known_ids=existing_ids,
                     abort_check=lambda: self.abort_requested or self.pause_requested,
@@ -2371,6 +2376,7 @@ class AoIngestionPipeline:
 
         now_utc = datetime.now(timezone.utc)
         now_ts = now_utc.timestamp()
+        cutoff_ts = ao_active_cutoff_utc().timestamp()
 
         def _empty_breakdown() -> Dict[str, int]:
             return {
@@ -2391,7 +2397,7 @@ class AoIngestionPipeline:
                 st = (status or "active").lower()
                 dl_utc = AoIngestionService._coerce_utc_dt(dl_raw, None)
                 ls_utc = AoIngestionService._coerce_utc_dt(last_seen_raw, None)
-                is_future = dl_utc is not None and dl_utc.timestamp() > now_ts
+                is_future = dl_utc is not None and dl_utc.timestamp() >= cutoff_ts
 
                 if st == "active":
                     if is_future:

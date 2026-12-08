@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime, timedelta
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
@@ -120,22 +121,49 @@ async def probe_and_bisect_windows(
             except Exception:
                 pass
         sample_ids: List[int] = []
-        try:
-            if probe_portal_with_ids is not None:
-                raw_cnt, raw_ids = await probe_portal_with_ids(w_start, w_end)
-                portal_cnt = int(raw_cnt or 0)
-                sample_ids = [int(x) for x in (raw_ids or []) if x]
-            elif probe_portal_count is not None:
-                portal_cnt = int(await probe_portal_count(w_start, w_end) or 0)
-            else:
-                portal_cnt = 0
-        except Exception as e:
-            logger.warning(f"[WindowReconciler] Portal probe failed for {w_start}..{w_end}: {e}")
+        probe_err: Optional[Exception] = None
+        for _attempt in range(2):
+            try:
+                if probe_portal_with_ids is not None:
+                    raw_cnt, raw_ids = await probe_portal_with_ids(w_start, w_end)
+                    portal_cnt = int(raw_cnt or 0)
+                    sample_ids = [int(x) for x in (raw_ids or []) if x]
+                elif probe_portal_count is not None:
+                    portal_cnt = int(await probe_portal_count(w_start, w_end) or 0)
+                else:
+                    portal_cnt = 0
+                probe_err = None
+                break
+            except Exception as e:
+                probe_err = e
+                if _attempt == 0:
+                    await asyncio.sleep(0.4)
+        if probe_err is not None:
+            logger.warning(f"[WindowReconciler] Portal probe failed for {w_start}..{w_end}: {probe_err}")
             failed_probes.append({
                 "start_date": w_start.isoformat(),
                 "end_date": w_end.isoformat(),
-                "error": str(e)[:150],
+                "error": str(probe_err)[:150],
             })
+            span_days_fail = (w_end - w_start).days
+            if span_days_fail >= 1 and depth < max_depth:
+                mid_f = w_start + timedelta(days=span_days_fail // 2)
+                await _inspect(w_start, mid_f, depth + 1)
+                if stop_on_first_leaf and incomplete_windows:
+                    return
+                await _inspect(mid_f + timedelta(days=1), w_end, depth + 1)
+            else:
+                incomplete_windows.append({
+                    "start_date": w_start.isoformat(),
+                    "end_date": w_end.isoformat(),
+                    "portal_count": 50,
+                    "db_count": 0,
+                    "deficit": 1,
+                    "missing_sample_ids": [],
+                    "has_id_swap": False,
+                    "pages_needed": 3,
+                    "probe_failed": True,
+                })
             return
 
         db_cnt = int(await count_db_in_window(w_start, w_end) or 0)

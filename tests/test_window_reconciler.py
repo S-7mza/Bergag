@@ -193,3 +193,88 @@ async def test_audit_ao_windows_root_split_runs_without_name_error():
     assert res["found"] is True
     assert res["method"] == "binary_deadline_split"
     assert res["first_missing_window"]["deficit"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_probe_and_bisect_windows_retries_and_bisects_on_probe_failure():
+    buckets = [(date(2026, 12, 8), date(2026, 12, 15))]
+    attempts = {}
+
+    async def flaky_probe(s: date, e: date):
+        key = (s.isoformat(), e.isoformat())
+        attempts[key] = attempts.get(key, 0) + 1
+        # Root range always fails (e.g. oversized WAF block), left half is clean, right half has missing!
+        if s == date(2026, 12, 8) and e == date(2026, 12, 15):
+            raise RuntimeError("Atexo timeout")
+        if s == date(2026, 12, 12) and e == date(2026, 12, 15):
+            return 80, [10000000001]
+        return 20, []
+
+    async def count_db(s: date, e: date) -> int:
+        if s == date(2026, 12, 12) and e == date(2026, 12, 15):
+            return 10
+        return 20
+
+    report = await probe_and_bisect_windows(
+        buckets,
+        None,
+        count_db,
+        leaf_threshold=150,
+        probe_portal_with_ids=flaky_probe,
+        db_active_ids=set(),
+    )
+
+    assert attempts[("2026-12-08", "2026-12-15")] == 2
+    assert report["incomplete_count"] == 1
+    assert report["incomplete_windows"][0]["start_date"] == "2026-12-12"
+    assert report["incomplete_windows"][0]["deficit"] == 70
+
+
+@pytest.mark.asyncio
+async def test_ao_catchup_stage4_scales_pages_beyond_60_for_large_portal(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from src.ingestion.ao.pipeline import AoIngestionPipeline
+
+    p = AoIngestionPipeline(ledger_path=tmp_path / "ao_s4.json")
+    seen_max_pages = []
+
+    async def fake_audit_windows(**kwargs):
+        return {"incomplete_windows": [], "pages_to_crawl": 0}
+
+    async def fake_discover(self_sp, max_pages=5, **kwargs):
+        seen_max_pages.append(max_pages)
+        return []
+
+    fake_res = MagicMock()
+    fake_res.scalars.return_value.all.return_value = []
+    fake_res.all.return_value = []
+    fake_res.scalar.return_value = 4575
+    fake_res.scalar_one_or_none.return_value = None
+
+    mock_sess = AsyncMock()
+    mock_sess.execute = AsyncMock(return_value=fake_res)
+    mock_sess.commit = AsyncMock()
+    mock_sess.rollback = AsyncMock()
+    mock_sess.add = MagicMock()
+    mock_factory = MagicMock()
+    mock_factory.return_value.__aenter__ = AsyncMock(return_value=mock_sess)
+    mock_factory.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    monkeypatch.setattr(p, "audit_ao_windows", fake_audit_windows)
+
+    with patch("src.ingestion.ao.pipeline.async_session_factory", mock_factory), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.probe_portal_total_active", AsyncMock(return_value=5243)), \
+         patch("src.ingestion.ao.spider.AoIngestionSpider.discover_active_ao_cards", side_effect=fake_discover, autospec=True), \
+         patch("src.ingestion.coordinator.IngestionCoordinator.save_batch_checkpoint", AsyncMock()), \
+         patch("src.core.redis_bus.get_batch_control", AsyncMock(return_value=None)), \
+         patch("src.core.redis_bus.clear_batch_control", AsyncMock()):
+        await p.run(
+            max_pages=150,
+            include_awards=False,
+            include_active=True,
+            full_backfill=True,
+            catchup_missing=True,
+            triggered_by="Test",
+        )
+
+    assert seen_max_pages and seen_max_pages[0] >= 110

@@ -2188,7 +2188,9 @@ async def _compute_ao_status():
     from src.engine.cps_extractor import CPSDeterministicExtractor
     from src.engine.opportunity_xyz import OpportunityXYZEngine
 
-    now = datetime.now(timezone.utc)
+    from src.ingestion.coordinator import ao_active_cutoff_utc
+
+    ao_cutoff = ao_active_cutoff_utc()
     recent_ao = []
     total_ao = 0
     active_ao = 0
@@ -2197,7 +2199,7 @@ async def _compute_ao_status():
     try:
         async with async_session_factory() as session:
             total_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao"))).scalar() or 0
-            active_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "active", Tender.deadline_at > now))).scalar() or 0
+            active_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "active", Tender.deadline_at >= ao_cutoff))).scalar() or 0
             awarded_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "awarded"))).scalar() or 0
             latest_ao_created_at = (await session.execute(select(func.max(Tender.created_at)).where(Tender.source_type == "ao"))).scalar()
 
@@ -2545,7 +2547,7 @@ async def trigger_ao_catchup_missing(
     runs partitioned deadline/pub sweeps + streaming upsert until missing AOs reach 100%.
     """
     return await trigger_ao_sync(
-        max_pages=60,
+        max_pages=150,
         include_awards=include_awards,
         include_active=True,
         full_backfill=True,
@@ -2658,10 +2660,11 @@ async def get_ao_coverage_audit(
     from src.core.redis_bus import get_cached_json, set_cached_json
     from src.database.session import async_session_factory
     from src.ingestion.ao.pipeline import ao_ingestion_manager
+    from src.ingestion.coordinator import ao_active_cutoff_utc
     from src.models.tender import Tender
     from src.scraper.client import PortalHttpClient
 
-    now = datetime.now(timezone.utc)
+    ao_cutoff = ao_active_cutoff_utc()
     db_active_ao = 0
     db_total_ao = 0
     try:
@@ -2671,7 +2674,7 @@ async def get_ao_coverage_audit(
                     select(func.count(Tender.portal_id)).where(
                         Tender.source_type == "ao",
                         Tender.status == "active",
-                        Tender.deadline_at > now,
+                        Tender.deadline_at >= ao_cutoff,
                     )
                 )
             ).scalar() or 0

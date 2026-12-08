@@ -388,5 +388,70 @@ def test_live_progress_normalizes_ao_count_and_verifies_last_batch_id():
         assert b2["last_batch_resolution"]["tenders_ingested"] == 14
 
 
+@pytest.mark.asyncio
+async def test_same_day_ao_active_cutoff_reopens_closed_same_day_ao_and_keeps_yesterday_expired():
+    from src.ingestion.coordinator import ao_active_cutoff_utc
+
+    day_start = ao_active_cutoff_utc()
+    same_day_morning = day_start + timedelta(hours=2)
+    yesterday = day_start - timedelta(days=1)
+
+    t_same_day = SimpleNamespace(
+        portal_id=2001,
+        status="closed",
+        deadline_at=same_day_morning,
+        last_seen_on_portal_at=day_start + timedelta(minutes=10),
+        missing_scan_strikes=0,
+    )
+    t_yesterday = SimpleNamespace(
+        portal_id=2002,
+        status="closed",
+        deadline_at=yesterday,
+        last_seen_on_portal_at=yesterday - timedelta(days=2),
+        missing_scan_strikes=0,
+    )
+
+    def _rows():
+        return [
+            (t.portal_id, t.status, t.deadline_at, t.last_seen_on_portal_at)
+            for t in (t_same_day, t_yesterday)
+        ]
+
+    class _FakeSession:
+        def __init__(self):
+            self._call = 0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def execute(self, stmt):
+            self._call += 1
+            res = MagicMock()
+            if self._call == 1:
+                res.scalars.return_value.all.return_value = []
+            elif self._call == 2:
+                res.all.return_value = _rows()
+            elif self._call == 3:
+                res.scalars.return_value.all.return_value = [t_same_day]
+            else:
+                res.all.return_value = _rows()
+            return res
+
+        async def commit(self):
+            return None
+
+    with patch("src.ingestion.ao.pipeline.async_session_factory", side_effect=lambda: _FakeSession()), \
+         patch.object(AoIngestionPipeline, "_invalidate_audit_cache", new=AsyncMock()):
+        res = await ao_ingestion_manager.heal_and_diagnose_ao_status(apply_heal=True)
+        assert res["total_healed"] == 1
+        assert t_same_day.status == "active"
+        assert t_yesterday.status == "closed"
+        assert res["db_active_ao_after"] == 1
+        assert res["breakdown_after"]["closed"] == 1
+
+
 
 

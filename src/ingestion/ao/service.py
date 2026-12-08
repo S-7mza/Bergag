@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ingestion.utils import slugify
 from src.ingestion.ao.dce_inbox import save_ao_extra_cache
-from src.ingestion.coordinator import IngestionCoordinator
+from src.ingestion.coordinator import IngestionCoordinator, ao_active_cutoff_utc
 from src.models.raw import RawIngestionLog
 from src.models.tender import AoDetail, Award, Buyer, LineItem, Tender
 
@@ -118,7 +118,7 @@ class AoIngestionService:
             new_status = ao_data.get("status") or tender.status or "active"
             if (
                 tender.status in ("closed", "withdrawn", "missing")
-                and deadline_at > now_utc
+                and deadline_at >= ao_active_cutoff_utc()
                 and new_status not in ("awarded", "cancelled", "annule", "annulé")
             ):
                 new_status = "active"

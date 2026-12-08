@@ -1,8 +1,9 @@
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import desc, func, select, update
+from sqlalchemy import desc, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.redis_bus import release_ingestion_lock
@@ -12,6 +13,17 @@ from src.models.tender import Tender, TenderChangeLog
 logger = logging.getLogger(__name__)
 
 BACKOFF_MINUTES = (2, 10, 30, 120, 360)
+
+
+def ao_active_cutoff_utc() -> datetime:
+    """
+    Atexo AllCons&EnCours retains consultations whose deadline falls on today's
+    Casablanca calendar date until the end of the day. Using midnight
+    Africa/Casablanca in UTC keeps AO active coverage aligned with the portal.
+    """
+    tz = ZoneInfo("Africa/Casablanca")
+    today_ma = datetime.now(tz).date()
+    return datetime.combine(today_ma, time.min, tzinfo=tz).astimezone(timezone.utc)
 
 
 class IngestionCoordinator:
@@ -610,11 +622,15 @@ class IngestionCoordinator:
         """
         now = datetime.now(timezone.utc)
         cutoff = now - timedelta(hours=grace_hours)
+        ao_day_start = ao_active_cutoff_utc()
         res_close = await session.execute(
             update(Tender)
             .where(
                 Tender.status == "active",
-                Tender.deadline_at < cutoff,
+                or_(
+                    (Tender.source_type != "ao") & (Tender.deadline_at < cutoff),
+                    (Tender.source_type == "ao") & (Tender.deadline_at < ao_day_start),
+                ),
             )
             .values(status="closed")
         )
@@ -622,7 +638,10 @@ class IngestionCoordinator:
             update(Tender)
             .where(
                 Tender.status == "closed",
-                Tender.deadline_at > now,
+                or_(
+                    (Tender.source_type != "ao") & (Tender.deadline_at > now),
+                    (Tender.source_type == "ao") & (Tender.deadline_at >= ao_day_start),
+                ),
             )
             .values(status="active")
         )

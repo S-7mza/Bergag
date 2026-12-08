@@ -914,7 +914,7 @@ class AoIngestionSpider:
             pub_start = (now_ma - timedelta(days=max(1, pub_window_days))).strftime("%d/%m/%Y")
             pub_end = now_ma.strftime("%d/%m/%Y")
             dl_start = now_ma.strftime("%d/%m/%Y")
-            dl_end = (now_ma + timedelta(days=185)).strftime("%d/%m/%Y")
+            dl_end = (now_ma + timedelta(days=365)).strftime("%d/%m/%Y")
             target_url = "/index.php?page=entreprise.EntrepriseAdvancedSearch&searchAnnCons"
             post_fields: Optional[Dict[str, str]] = {
                 "PRADO_POSTBACK_TARGET": "ctl0$CONTENU_PAGE$AdvancedSearch$lancerRecherche",
@@ -966,7 +966,7 @@ class AoIngestionSpider:
         if mode == "pub":
             now_ma = datetime.now(ZoneInfo("Africa/Casablanca")).date()
             fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneStart"] = now_ma.strftime("%d/%m/%Y")
-            fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneEnd"] = (now_ma + timedelta(days=185)).strftime("%d/%m/%Y")
+            fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneEnd"] = (now_ma + timedelta(days=365)).strftime("%d/%m/%Y")
             fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneCalculeStart"] = s_str
             fields["ctl0$CONTENU_PAGE$AdvancedSearch$dateMiseEnLigneCalculeEnd"] = e_str
         else:
