@@ -161,6 +161,7 @@ function adminIngestionPage() {
                 this.auditAoCoverage(false);
             } else if (domain === 'awards') {
                 this.fetchAwardsData();
+                this.fetchLiveProgress();
             } else if (domain === 'plan') {
                 this.fetchDailyPlan();
             }
@@ -904,13 +905,17 @@ function adminIngestionPage() {
             }
         },
 
-        async resumeBatch(batchId) {
+        async resumeBatch(batchId, forceStart = false) {
             if (!batchId) return;
             this.resumingBatchId = batchId;
             try {
-                const res = await window.BergagAPI.post(`/api/admin/ingestion/batches/${encodeURIComponent(batchId)}/resume`);
+                const res = await window.BergagAPI.post(`/api/admin/ingestion/batches/${encodeURIComponent(batchId)}/resume?queue_if_running=${!forceStart}&force=${!!forceStart}`);
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, `Reprise du lot ${batchId}`, () => this.resumeBatch(batchId))) {
+                if (this._handleBatchConflict(res, data, `Reprise du lot ${batchId}`, () => this.resumeBatch(batchId, true))) {
+                    return;
+                }
+                if (this._handleQueuedAfterActive(res, data, `Reprise du lot ${batchId}`, () => this.resumeBatch(batchId, true))) {
+                    await Promise.all([this.fetchIngestionDashboard(), this.fetchAwardsData(), this.fetchLiveProgress()]);
                     return;
                 }
                 if (res.ok && data.status === 'resume_started') {
@@ -922,9 +927,16 @@ function adminIngestionPage() {
                     }
                     this._registerInJobsCenter(data, { title: `Reprise ${batchId}`, icon: '▶️', message: 'Reprise depuis checkpoint...' });
                     Alpine.store('app').showToast(data.message || `Reprise du lot ${batchId} lancée.`, 'success');
-                    await Promise.all([this.fetchIngestionDashboard(), this.fetchAoStatus()]);
+                    await Promise.all([
+                        this.fetchIngestionDashboard(),
+                        this.fetchAoStatus(),
+                        this.fetchAwardsData(),
+                        this.fetchLiveProgress(),
+                    ]);
                     setTimeout(() => {
                         this.fetchIngestionDashboard();
+                        this.fetchAwardsData();
+                        this.fetchLiveProgress();
                     }, 1500);
                 } else {
                     Alpine.store('app').showToast(data.detail || data.message || 'Impossible de reprendre ce lot.', 'error');
@@ -1059,6 +1071,7 @@ function adminIngestionPage() {
         },
 
         async fetchAwardsData() {
+            const wasRunning = !!(this.awardsSyncState && this.awardsSyncState.is_running);
             try {
                 const [statsRes, stateRes] = await Promise.all([
                     window.BergagAPI.get('/api/admin/ingestion/awards/stats'),
@@ -1066,7 +1079,12 @@ function adminIngestionPage() {
                 ]);
                 if (statsRes.ok) this.awardsStats = await statsRes.json();
                 if (stateRes.ok) this.awardsSyncState = await stateRes.json();
-                this.auditAwardsTgr(false);
+                const nowRunning = !!(this.awardsSyncState && this.awardsSyncState.is_running);
+                if (!this.awardsAudit && !this.auditingAwards) {
+                    this.auditAwardsTgr(false);
+                } else if (wasRunning && !nowRunning && !this.auditingAwards) {
+                    this.auditAwardsTgr(true);
+                }
             } catch (e) {
                 console.error('Error fetching awards data:', e);
             }
@@ -1120,7 +1138,7 @@ function adminIngestionPage() {
                     this.forcePollUntil = Date.now() + 30000;
                     this._registerInJobsCenter(data, { title: 'Synchronisation Attributions', icon: '🏆', message: 'Collecte des attributions...' });
                     Alpine.store('app').showToast(data.message || 'Sync attributions lancée.', 'success');
-                    await this.fetchAwardsData();
+                    await Promise.all([this.fetchAwardsData(), this.fetchLiveProgress()]);
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur sync attributions.', 'error');
                 }
