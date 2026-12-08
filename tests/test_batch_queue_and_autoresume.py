@@ -226,3 +226,40 @@ async def test_pause_bdc_does_not_pause_ao_and_inprocess_overlap_is_blocked():
         bm.active_batch = orig_active
         ao_ingestion_manager.pause_requested = orig_ao_pause
 
+
+@pytest.mark.asyncio
+async def test_awards_mirror_and_resume_callback_publish_live_state_without_name_error():
+    import asyncio
+    from src.workers.tasks import _make_awards_resume_callback, _mirror_awards_progress
+
+    published = []
+
+    async def fake_publish(domain, payload, ttl_seconds=120):
+        published.append((domain, payload))
+
+    snap, cb = _make_awards_resume_callback("AW-TEST-1", max_pages=100, start_page=4, ingested=150, progress_pct=15)
+    assert snap["batch_id"] == "AW-TEST-1"
+    assert snap["domain"] == "awards"
+
+    with patch("src.workers.tasks.publish_live_ingestion_state", side_effect=fake_publish):
+        await cb("page_discovery", {"page": 10, "max_pages": 100, "processed_count": 300, "step_description": "Page 10/100"})
+        assert published[-1][0] == "awards"
+        assert published[-1][1]["pages_completed"] == 10
+        assert published[-1][1]["awards_ingested"] == 300
+
+        fake_mgr = SimpleNamespace(
+            is_sync_running=lambda: True,
+            active_job=SimpleNamespace(to_dict=lambda: {"batch_id": "AW-TEST-2", "status": "in_progress", "awards_ingested": 42, "pages_completed": 2, "pages_requested": 50}),
+        )
+        stop_evt = asyncio.Event()
+        with patch("src.core.redis_bus.get_batch_control", new=AsyncMock(return_value=None)):
+            t = asyncio.create_task(_mirror_awards_progress(stop_evt, fake_mgr))
+            await asyncio.sleep(0.05)
+            stop_evt.set()
+            t.cancel()
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
+        assert any(p[1] and p[1].get("batch_id") == "AW-TEST-2" for p in published)
+

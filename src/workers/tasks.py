@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from src.core.redis_bus import (
@@ -1013,15 +1013,15 @@ async def task_resume_batch(
     if domain == "awards":
         stop_aw = asyncio.Event()
         hb_task = asyncio.create_task(_lock_heartbeat(stop_aw, "awards:bdc", lock_owner, ttl_seconds=3600))
-        aw_snap, _aw_resume_cb = _make_awards_resume_callback(
-            batch_id,
-            max_pages=int(cp.get("max_pages") or 50),
-            start_page=int(cp.get("last_page") or 0),
-            ingested=int(cp.get("ingested") or 0),
-            progress_pct=int(cp.get("progress_pct") or 10),
-        )
-        await publish_live_ingestion_state("awards", aw_snap, ttl_seconds=120)
         try:
+            aw_snap, _aw_resume_cb = _make_awards_resume_callback(
+                batch_id,
+                max_pages=int(cp.get("max_pages") or 50),
+                start_page=int(cp.get("last_page") or 0),
+                ingested=int(cp.get("ingested") or 0),
+                progress_pct=int(cp.get("progress_pct") or 10),
+            )
+            await publish_live_ingestion_state("awards", aw_snap, ttl_seconds=120)
             return await AwardsIngestionPipeline().run(
                 triggered_by=triggered_by,
                 resume_batch_id=batch_id,
