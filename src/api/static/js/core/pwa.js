@@ -680,7 +680,8 @@
                     lastBatchSnapshot = null;
                     lastNotifiedBatchSig = '';
                     this.activeBatchSummary = null;
-                    if (this.notifEnabled && this.batchProgressEnabled && prevId && this._lastCompletedBatchId !== prevId) {
+                    const isAdminPageDone = typeof window !== 'undefined' && String(window.location?.pathname || '').startsWith('/admin');
+                    if (isAdminPageDone && this.notifEnabled && this.batchProgressEnabled && prevId && this._lastCompletedBatchId !== prevId) {
                         this._lastCompletedBatchId = prevId;
                         const domLabel = String(prev.domain || resolution.domain || 'bdc').toUpperCase();
                         const finalCount = Number(
@@ -731,6 +732,8 @@
             };
             lastBatchSnapshot = this.activeBatchSummary;
 
+            const isAdminPage = typeof window !== 'undefined' && String(window.location?.pathname || '').startsWith('/admin');
+            if (!isAdminPage && !forceNotify) return false;
             if (!this.notifEnabled || !this.batchProgressEnabled) return false;
 
             const sig = `${batch.batch_id}:${pct}:${missingReached}:${step.slice(0, 48)}`;

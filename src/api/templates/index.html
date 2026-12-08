@@ -954,244 +954,31 @@
 
             
 
-            <!-- GLOBAL LIVE INGESTION ACTIVITY BANNER (Always visible across all tabs when a batch is active) -->
-
-            <div x-show="(ingestionData?.active_batch && ['in_progress', 'resuming', 'running'].includes(ingestionData.active_batch.status || 'in_progress')) || remediating || reconcilingMissing" x-cloak
-
-                 class="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border-2 border-indigo-500/60 p-4 sm:p-5 shadow-2xl shadow-indigo-500/20 animate-in fade-in duration-300 space-y-4 overflow-hidden">
-
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
-
-                    <div class="flex items-start gap-3 min-w-0 flex-1">
-
-                        <span class="relative flex h-3.5 w-3.5 flex-shrink-0 mt-1">
-
+            <!-- COMPACT 1-LINE LIVE INGESTION STRIP (Avis BDC + AO — Non-intrusive for Offers Feed) -->
+            <div x-show="(ingestionData?.active_batch && ['in_progress', 'resuming', 'running'].includes(ingestionData.active_batch.status || 'in_progress')) || (aoStatus?.is_running && aoStatus?.current_run && aoStatus?.current_run?.batch_id) || remediating || reconcilingMissing" x-cloak
+                 class="mb-2.5 rounded-lg bg-slate-900/75 border border-white/[0.08] overflow-hidden">
+                <div class="px-2.5 py-1 flex items-center justify-between gap-2 text-[11px] font-mono leading-none">
+                    <div class="flex items-center gap-1.5 min-w-0 truncate">
+                        <span class="relative flex h-2 w-2 shrink-0">
                             <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-
-                            <span class="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-500"></span>
-
+                            <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                         </span>
-
-                        <div class="min-w-0 flex-1">
-
-                            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-
-                                <span class="text-xs font-black uppercase tracking-wider text-emerald-400 font-mono">⚡ Ingestion Active en Direct</span>
-
-                                <span class="text-xs text-slate-500 hidden sm:inline">&bull;</span>
-
-                                <span class="px-2 py-0.5 rounded-md bg-slate-950/80 border border-slate-800 text-[11px] font-mono font-bold text-slate-300 break-all" x-text="ingestionData?.active_batch?.batch_id || 'Session Ingestion'"></span>
-
-                            </div>
-
-                            <div class="text-xs text-slate-300 font-mono mt-1 break-words whitespace-normal leading-relaxed" x-text="ingestionData?.active_batch?.current_step || 'Extraction des avis et indexation PostgreSQL en cours...'"></div>
-
-                        </div>
-
+                        <span class="text-slate-300 truncate">Mise à jour</span>
+                        <span x-show="ingestionData?.active_batch && ['in_progress', 'resuming', 'running'].includes(ingestionData.active_batch.status || 'in_progress')"
+                              class="text-emerald-300 font-bold shrink-0"
+                              x-text="'Avis ' + Math.round(ingestionData?.active_batch?.progress_pct || 0) + '%'"></span>
+                        <span x-show="(ingestionData?.active_batch && ['in_progress', 'resuming', 'running'].includes(ingestionData.active_batch.status || 'in_progress')) && (aoStatus?.is_running && aoStatus?.current_run?.batch_id)"
+                              class="text-slate-600 shrink-0">&middot;</span>
+                        <span x-show="aoStatus?.is_running && aoStatus?.current_run && aoStatus?.current_run?.batch_id"
+                              class="text-cyan-300 font-bold shrink-0"
+                              x-text="'AO ' + Math.round(aoStatus?.current_run?.progress_pct || 0) + '%'"></span>
                     </div>
-
-
-
-                    <div class="flex flex-wrap items-center gap-2 sm:flex-nowrap flex-shrink-0">
-
-                        <span class="px-3 py-1 rounded-xl text-xs font-mono font-black bg-indigo-500/20 text-indigo-300 border border-indigo-500/40"
-
-                              x-text="(ingestionData?.active_batch?.progress_pct || 15) + '%'"></span>
-
-                        <button type="button" @click="window.location.href = '/admin/ingestion'"
-
-                                class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm">
-
-                            <span>Inspecter la File</span> <span>→</span>
-
-                        </button>
-
-                        <button type="button" @click="abortActiveBatch()"
-
-                                class="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-xs font-bold transition-all flex items-center gap-1 shadow-sm">
-
-                            <span>⏹️</span> <span>Stop</span>
-
-                        </button>
-
-                    </div>
-
+                    <span class="text-[10px] font-bold font-mono text-slate-300 shrink-0 tabular-nums"
+                          x-text="Math.round(Math.max((ingestionData?.active_batch && ['in_progress', 'resuming', 'running'].includes(ingestionData.active_batch.status || 'in_progress')) ? (ingestionData.active_batch.progress_pct || 0) : 0, (aoStatus?.is_running && aoStatus?.current_run?.batch_id) ? (aoStatus.current_run.progress_pct || 0) : 0)) + '%'"></span>
                 </div>
-
-
-
-                <!-- Live Sequential Queue Preview: X Loaded -> Y Loading -> Z Waiting -->
-
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-3 font-mono text-xs">
-
-                    <!-- X: Loaded -->
-
-                    <div class="p-3 rounded-xl bg-slate-950/90 border border-emerald-500/40 flex flex-col justify-between space-y-1 min-w-0">
-
-                        <div class="flex items-center justify-between gap-2 text-[11px]">
-
-                            <span class="text-emerald-400 font-bold flex items-center gap-1">
-
-                                <span>✓</span> <span>1. CHARGÉ EN BASE (X)</span>
-
-                            </span>
-
-                            <span class="text-[10px] text-emerald-400 font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 shrink-0"
-
-                                  x-text="(ingestionData?.active_batch?.total_loaded || 0) + ' persistés'"></span>
-
-                        </div>
-
-                        <div class="text-slate-200 break-words whitespace-normal leading-snug font-semibold pt-1"
-
-                             x-text="ingestionData?.active_batch?.loaded_items?.[0] ? ('#' + ingestionData.active_batch.loaded_items[0].portal_id + ' • ' + (ingestionData.active_batch.loaded_items[0].line_items_count || 0) + ' articles • ' + (ingestionData.active_batch.loaded_items[0].buyer || '')) : 'En attente 1er avis...'"></div>
-
-                    </div>
-
-
-
-                    <!-- Y: Currently Loading -->
-
-                    <div class="p-3 rounded-xl bg-indigo-950/60 border border-indigo-500/60 flex flex-col justify-between space-y-1 min-w-0">
-
-                        <div class="flex items-center justify-between gap-2 text-[11px]">
-
-                            <span class="text-amber-400 font-bold flex items-center gap-1">
-
-                                <span>⚡</span> <span>2. EN COURS (Y)</span>
-
-                            </span>
-
-                            <span class="text-[10px] text-amber-300 font-bold px-1.5 py-0.2 rounded bg-amber-500/20 animate-pulse shrink-0">Extraction TGR</span>
-
-                        </div>
-
-                        <div class="text-white break-words whitespace-normal leading-snug font-bold pt-1"
-
-                             x-text="ingestionData?.active_batch?.current_loading_item ? ('#' + ingestionData.active_batch.current_loading_item.portal_id + ' • ' + (ingestionData.active_batch.current_loading_item.title || '')) : (ingestionData?.active_batch?.current_bdc ? ('#' + ingestionData.active_batch.current_bdc.portal_id + ' • ' + ingestionData.active_batch.current_bdc.title) : 'Analyse devis & scoring...')"></div>
-
-                    </div>
-
-
-
-                    <!-- Z: Next Waiting in Queue -->
-
-                    <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between space-y-1 min-w-0">
-
-                        <div class="flex items-center justify-between gap-2 text-[11px]">
-
-                            <span class="text-slate-400 font-bold flex items-center gap-1">
-
-                                <span>⏳</span> <span>3. EN ATTENTE (Z)</span>
-
-                            </span>
-
-                            <span class="text-[10px] text-slate-400 px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800 shrink-0"
-
-                                  x-text="(ingestionData?.active_batch?.total_queued || 0) + ' à suivre'"></span>
-
-                        </div>
-
-                        <div class="text-slate-300 break-words whitespace-normal leading-snug font-semibold pt-1"
-
-                             x-text="ingestionData?.active_batch?.queued_items?.[0] ? ('#' + ingestionData.active_batch.queued_items[0].portal_id + ' (Prochain) • ' + (ingestionData.active_batch.queued_items[0].buyer || 'TGR')) : (ingestionData?.active_batch?.total_queued ? (ingestionData.active_batch.total_queued + ' en attente') : 'Fin de file')"></div>
-
-                    </div>
-
-                </div>
-
-
-
-                <!-- Progress Line -->
-
-                <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden p-0.5 border border-slate-800">
-
-                    <div class="bg-gradient-to-r from-emerald-500 via-teal-400 to-indigo-500 h-1 rounded-full transition-all duration-300"
-
-                         :style="'width: ' + (ingestionData?.active_batch?.progress_pct || 15) + '%'"></div>
-
-                </div>
-
-            </div>
-
-            <!-- GLOBAL LIVE AO INGESTION ACTIVITY BANNER (Identical 3-Column X/Y/Z Design as Avis) -->
-            <div x-show="aoStatus?.is_running && aoStatus?.current_run && aoStatus?.current_run?.batch_id" x-cloak
-                 class="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-cyan-950/60 to-slate-900 border-2 border-cyan-500/60 p-4 sm:p-5 shadow-2xl shadow-cyan-500/20 animate-in fade-in duration-300 space-y-4 overflow-hidden">
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
-                    <div class="flex items-start gap-3 min-w-0 flex-1">
-                        <span class="relative flex h-3.5 w-3.5 flex-shrink-0 mt-1">
-                            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-                            <span class="relative inline-flex rounded-full h-3.5 w-3.5 bg-cyan-500"></span>
-                        </span>
-                        <div class="min-w-0 flex-1">
-                            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-                                <span class="text-xs font-black uppercase tracking-wider text-cyan-400 font-mono">⚡ Ingestion AO Active en Direct</span>
-                                <span class="text-xs text-slate-500 hidden sm:inline">&bull;</span>
-                                <span class="px-2 py-0.5 rounded-md bg-slate-950/80 border border-slate-800 text-[11px] font-mono font-bold text-slate-300 break-all" x-text="aoStatus?.current_run?.batch_id || 'BATCH-AO'"></span>
-                            </div>
-                            <div class="text-xs text-slate-300 font-mono mt-1 break-words whitespace-normal leading-relaxed" x-text="aoStatus?.current_run?.phase_label || 'Extraction des Appels d\'Offres (Atexo)...'"></div>
-                        </div>
-                    </div>
-
-                    <div class="flex flex-wrap items-center gap-2 sm:flex-nowrap flex-shrink-0">
-                        <span class="px-3 py-1 rounded-xl text-xs font-mono font-black bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
-                              x-text="((aoStatus?.current_run?.progress_pct ?? 0).toFixed(0)) + '%'"></span>
-                        <button type="button" @click="window.location.href = '/admin/crawler'"
-                                class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm">
-                            <span>Inspecter la File</span> <span>→</span>
-                        </button>
-                        <button type="button" @click="abortAoSync()"
-                                class="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 text-xs font-bold transition-all flex items-center gap-1 shadow-sm">
-                            <span>⏹️</span> <span>Stop</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Live Sequential Queue Preview: X Loaded -> Y Loading -> Z Waiting -->
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-3 font-mono text-xs">
-                    <!-- X: Loaded -->
-                    <div class="p-3 rounded-xl bg-slate-950/90 border border-emerald-500/40 flex flex-col justify-between space-y-1 min-w-0">
-                        <div class="flex items-center justify-between gap-2 text-[11px]">
-                            <span class="text-emerald-400 font-bold flex items-center gap-1">
-                                <span>✓</span> <span>1. CHARGÉ EN BASE (X)</span>
-                            </span>
-                            <span class="text-[10px] text-emerald-400 font-bold px-1.5 py-0.2 rounded bg-emerald-500/20 shrink-0"
-                                  x-text="(aoStatus?.current_run?.ingested || 0) + ' persistés'"></span>
-                        </div>
-                        <div class="text-slate-200 break-words whitespace-normal leading-snug font-semibold pt-1"
-                             x-text="aoStatus?.current_run?.last_loaded_summary || 'En attente 1er AO...'"></div>
-                    </div>
-
-                    <!-- Y: Currently Loading -->
-                    <div class="p-3 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex flex-col justify-between space-y-1 min-w-0">
-                        <div class="flex items-center justify-between gap-2 text-[11px]">
-                            <span class="text-amber-400 font-bold flex items-center gap-1">
-                                <span>⚡</span> <span>2. EN COURS (Y)</span>
-                            </span>
-                            <span class="text-[10px] text-amber-300 font-bold px-1.5 py-0.2 rounded bg-amber-500/20 animate-pulse shrink-0">Extraction Atexo</span>
-                        </div>
-                        <div class="text-white break-words whitespace-normal leading-snug font-bold pt-1"
-                             x-text="aoStatus?.current_run?.current_item || 'Connexion portail Atexo...'"></div>
-                    </div>
-
-                    <!-- Z: Next Waiting in Queue -->
-                    <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between space-y-1 min-w-0">
-                        <div class="flex items-center justify-between gap-2 text-[11px]">
-                            <span class="text-slate-400 font-bold flex items-center gap-1">
-                                <span>⏳</span> <span>3. EN ATTENTE (Z)</span>
-                            </span>
-                            <span class="text-[10px] text-slate-400 px-1.5 py-0.2 rounded bg-slate-900 border border-slate-800 shrink-0"
-                                  x-text="(aoStatus?.current_run?.remaining_count ?? Math.max(0, (aoStatus?.current_run?.total || 0) - (aoStatus?.current_run?.processed || 0))) + ' à suivre'"></span>
-                        </div>
-                        <div class="text-slate-300 break-words whitespace-normal leading-snug font-semibold pt-1"
-                             x-text="aoStatus?.current_run?.next_waiting_summary || 'File en préparation...'"></div>
-                    </div>
-                </div>
-
-                <!-- Progress Line -->
-                <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden p-0.5 border border-slate-800">
-                    <div class="bg-gradient-to-r from-cyan-500 via-teal-400 to-emerald-500 h-1 rounded-full transition-all duration-300"
-                         :style="'width: ' + Math.min(100, aoStatus?.current_run?.progress_pct || 5) + '%'"></div>
+                <div class="w-full bg-slate-950 h-[2px]">
+                    <div class="bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-400 h-full transition-all duration-300"
+                         :style="'width: ' + Math.min(100, Math.max(4, Math.max((ingestionData?.active_batch && ['in_progress', 'resuming', 'running'].includes(ingestionData.active_batch.status || 'in_progress')) ? (ingestionData.active_batch.progress_pct || 0) : 0, (aoStatus?.is_running && aoStatus?.current_run?.batch_id) ? (aoStatus.current_run.progress_pct || 0) : 0))) + '%'"></div>
                 </div>
             </div>
 
@@ -1205,22 +992,43 @@
 
             <div x-show="activeModule === 'feed'" x-cloak class="space-y-4">
 
-                <!-- Segmented Switcher: BDC vs AO (Full-width iOS Segmented Control on Mobile) -->
+                <!-- Hero Segmented Switcher: BDC vs AO (Linear/Stripe Dual-Card Control) -->
                 <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="w-full md:w-auto grid grid-cols-2 md:inline-flex items-center bg-[#0a0c10] p-1 rounded-2xl md:rounded-xl border border-white/[0.08] text-xs">
+                    <div class="w-full md:w-auto md:min-w-[460px] grid grid-cols-2 gap-1.5 bg-slate-900/95 backdrop-blur-md p-1.5 rounded-2xl border border-slate-700/80 shadow-xl shadow-black/40">
                         <button type="button" @click="sourceType = 'bdc'; fetchFeed()"
-                                :class="sourceType === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold shadow-sm' : 'text-slate-400 hover:text-white border border-transparent'"
-                                class="px-3 py-2 md:py-1.5 rounded-xl md:rounded-lg transition-all flex items-center justify-center gap-1.5 tap-scale">
-                            <span>📑</span>
-                            <span class="truncate">BDC</span>
-                            <span class="hidden sm:inline">(Bons de Commande)</span>
+                                :class="sourceType === 'bdc' ? 'bg-gradient-to-br from-emerald-500/30 via-emerald-500/15 to-teal-500/20 border-emerald-400/70 shadow-lg shadow-emerald-500/15 text-white' : 'text-slate-300 hover:text-white hover:bg-white/[0.06] border-transparent'"
+                                class="min-h-[54px] px-3 sm:px-4 py-2 rounded-xl border transition-all flex items-center justify-between gap-2 text-left tap-scale">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                                <span class="w-8 h-8 rounded-xl flex items-center justify-center text-base shrink-0 border transition-colors"
+                                      :class="sourceType === 'bdc' ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200' : 'bg-slate-800/80 border-slate-700/80 text-slate-300'">📑</span>
+                                <div class="min-w-0">
+                                    <div class="text-sm sm:text-[15px] font-extrabold tracking-tight leading-tight truncate">BDC</div>
+                                    <div class="text-[10px] leading-tight truncate mt-0.5"
+                                         :class="sourceType === 'bdc' ? 'text-emerald-200/90' : 'text-slate-400'">Bons de Commande · &le; 500k</div>
+                                </div>
+                            </div>
+                            <span x-show="(marketPulse?.active_bdc ?? activeAudit?.db_total_active ?? 0) > 0" x-cloak
+                                  class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold tabular-nums shrink-0 border"
+                                  :class="sourceType === 'bdc' ? 'bg-emerald-400/20 text-emerald-100 border-emerald-300/40' : 'bg-slate-800 text-slate-300 border-slate-700'"
+                                  x-text="(marketPulse?.active_bdc ?? activeAudit?.db_total_active ?? 0).toLocaleString('fr-FR')"></span>
                         </button>
+
                         <button type="button" @click="sourceType = 'ao'; fetchFeed()"
-                                :class="sourceType === 'ao' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold shadow-sm' : 'text-slate-400 hover:text-white border border-transparent'"
-                                class="px-3 py-2 md:py-1.5 rounded-xl md:rounded-lg transition-all flex items-center justify-center gap-1.5 tap-scale">
-                            <span>🏛️</span>
-                            <span class="truncate">Appels d'Offres</span>
-                            <span class="hidden sm:inline">(AO)</span>
+                                :class="sourceType === 'ao' ? 'bg-gradient-to-br from-cyan-500/30 via-indigo-500/20 to-blue-500/20 border-cyan-400/70 shadow-lg shadow-cyan-500/15 text-white' : 'text-slate-300 hover:text-white hover:bg-white/[0.06] border-transparent'"
+                                class="min-h-[54px] px-3 sm:px-4 py-2 rounded-xl border transition-all flex items-center justify-between gap-2 text-left tap-scale">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                                <span class="w-8 h-8 rounded-xl flex items-center justify-center text-base shrink-0 border transition-colors"
+                                      :class="sourceType === 'ao' ? 'bg-cyan-500/25 border-cyan-400/50 text-cyan-200' : 'bg-slate-800/80 border-slate-700/80 text-slate-300'">🏛️</span>
+                                <div class="min-w-0">
+                                    <div class="text-sm sm:text-[15px] font-extrabold tracking-tight leading-tight truncate">Appels d'Offres</div>
+                                    <div class="text-[10px] leading-tight truncate mt-0.5"
+                                         :class="sourceType === 'ao' ? 'text-cyan-200/90' : 'text-slate-400'">AO Ouverts · AOO / AOR</div>
+                                </div>
+                            </div>
+                            <span x-show="(marketPulse?.active_ao ?? 0) > 0" x-cloak
+                                  class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold tabular-nums shrink-0 border"
+                                  :class="sourceType === 'ao' ? 'bg-cyan-400/20 text-cyan-100 border-cyan-300/40' : 'bg-slate-800 text-slate-300 border-slate-700'"
+                                  x-text="(marketPulse?.active_ao ?? 0).toLocaleString('fr-FR')"></span>
                         </button>
                     </div>
                 </div>

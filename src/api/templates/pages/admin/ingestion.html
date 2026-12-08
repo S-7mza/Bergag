@@ -3,7 +3,7 @@
 {% block title %}Ingestion &amp; Couverture Zéro-Perte &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_ingestion.js?v=20261208d"></script>
+<script src="/static/js/pages/admin_ingestion.js?v=20261208f"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -24,7 +24,11 @@
                     :class="ingestionDomain === 'bdc' ? 'bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
                 <span>📑</span> <span>BDC</span>
-                <span x-show="(activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0"
+                <span x-show="liveBdcRun" x-cloak class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-mono text-[10px] font-bold">
+                    <span class="relative flex h-1.5 w-1.5"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-80"></span><span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400"></span></span>
+                    <span x-text="Math.round(liveBdcRun?.progress_pct || 0) + '%'"></span>
+                </span>
+                <span x-show="!liveBdcRun && (activeAudit?.total_unimported_count || activeAudit?.missing_count || 0) > 0"
                       class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 font-mono font-bold"
                       x-text="'-' + (activeAudit?.total_unimported_count || activeAudit?.missing_count)"></span>
             </button>
@@ -33,7 +37,11 @@
                     :class="ingestionDomain === 'ao' ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
                 <span>🏛️</span> <span>AO</span>
-                <span x-show="(aoAudit?.missing_ao_count || 0) > 0"
+                <span x-show="liveAoRun" x-cloak class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 font-mono text-[10px] font-bold">
+                    <span class="relative flex h-1.5 w-1.5"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-80"></span><span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-cyan-400"></span></span>
+                    <span x-text="Math.round((liveAoRun?.missing_only ? liveAoRun?.missing_achievement_pct : liveAoRun?.progress_pct) || 0) + '%'"></span>
+                </span>
+                <span x-show="!liveAoRun && (aoAudit?.missing_ao_count || 0) > 0"
                       class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 font-mono font-bold"
                       x-text="'-' + (aoAudit?.missing_ao_count || 0)"></span>
             </button>
@@ -42,11 +50,13 @@
                     :class="ingestionDomain === 'awards' ? 'bg-purple-500/15 text-purple-300 font-bold border border-purple-500/35' : 'text-slate-400 hover:text-white border border-transparent'"
                     class="px-3 py-2 rounded-xl transition-all flex items-center gap-1.5 text-xs whitespace-nowrap shrink-0 tap-scale">
                 <span>🏆</span> <span>Attributions</span>
-                <span x-show="(awardsAudit?.missing_bdc_awards || 0) > 0 && !awardsSyncState?.is_running"
+                <span x-show="liveAwardsRun" x-cloak class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/40 text-purple-300 font-mono text-[10px] font-bold">
+                    <span class="relative flex h-1.5 w-1.5"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-80"></span><span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-purple-400"></span></span>
+                    <span x-text="Math.round(liveAwardsRun?.progress_pct || 0) + '%'"></span>
+                </span>
+                <span x-show="!liveAwardsRun && (awardsAudit?.missing_bdc_awards || 0) > 0"
                       class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 font-mono font-bold"
                       x-text="'-' + (awardsAudit?.missing_bdc_awards || 0)"></span>
-                <span x-show="awardsSyncState?.is_running"
-                      class="px-1.5 py-0.5 rounded-full text-[10px] bg-purple-500/20 text-purple-300 font-mono font-bold">⏳</span>
             </button>
 
             <button type="button" @click="ingestionDomain = 'plan'; setDomain('plan')"

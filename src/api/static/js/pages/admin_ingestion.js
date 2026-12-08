@@ -665,7 +665,7 @@ function adminIngestionPage() {
             }
         },
 
-        get primaryLiveRun() {
+        _buildLiveRunsByDomain() {
             const isLiveStatus = (st) => !st || ['in_progress', 'resuming', 'running'].includes(String(st).toLowerCase());
             const isAliveHb = (iso) => {
                 if (!iso) return false;
@@ -768,6 +768,13 @@ function adminIngestionPage() {
                 const curPg = Number(awRun.pages_completed || 0);
                 const totPg = Number(awRun.pages_requested || 0);
                 const hb = awRun.heartbeat_at || awRun.updated_at || this.lastLiveSyncAt || null;
+                const awCount = Number(awRun.awards_ingested || 0);
+                const startedMs = awRun.started_at ? new Date(awRun.started_at).getTime() : NaN;
+                const elapsedMin = Number.isFinite(startedMs) ? Math.max(0.1, (Date.now() - startedMs) / 60000) : 0;
+                const computedRate = (elapsedMin > 0 && awCount > 0) ? Math.round((awCount / elapsedMin) * 10) / 10 : 0;
+                const computedEta = (elapsedMin > 0 && curPg > 0 && totPg > curPg)
+                    ? Math.round(((totPg - curPg) / (curPg / elapsedMin)) * 60)
+                    : null;
                 awRunObj = {
                     domain: 'awards',
                     domain_label: 'Attributions TGR',
@@ -778,9 +785,9 @@ function adminIngestionPage() {
                     processed: Number(awRun.awards_ingested || awRun.pages_completed || 0),
                     total: totPg,
                     remaining: Math.max(0, totPg - curPg),
-                    throughput_per_min: 0,
-                    eta_seconds: null,
-                    last_checkpoint_at: null,
+                    throughput_per_min: Number(awRun.throughput_per_min || computedRate || 0),
+                    eta_seconds: awRun.eta_seconds ?? computedEta,
+                    last_checkpoint_at: awRun.last_checkpoint_at || awRun.updated_at || hb,
                     heartbeat_at: hb,
                     is_worker_alive: isAliveHb(hb),
                     current_page: curPg,
@@ -795,10 +802,28 @@ function adminIngestionPage() {
                     events_log: awRun.events_log || [],
                 };
             }
-            if (this.ingestionDomain === 'awards' && awRunObj) return awRunObj;
-            if (this.ingestionDomain === 'ao' && aoRunObj) return aoRunObj;
-            if (this.ingestionDomain === 'bdc' && bdcRunObj) return bdcRunObj;
-            return bdcRunObj || aoRunObj || awRunObj || null;
+            return { bdc: bdcRunObj, ao: aoRunObj, awards: awRunObj };
+        },
+
+        get liveBdcRun() {
+            return this._buildLiveRunsByDomain().bdc;
+        },
+
+        get liveAoRun() {
+            return this._buildLiveRunsByDomain().ao;
+        },
+
+        get liveAwardsRun() {
+            return this._buildLiveRunsByDomain().awards;
+        },
+
+        get primaryLiveRun() {
+            const runs = this._buildLiveRunsByDomain();
+            // Strictly scope domain tabs to their own active batch so e.g. Awards never renders inside BDC
+            if (this.ingestionDomain === 'bdc') return runs.bdc || null;
+            if (this.ingestionDomain === 'ao') return runs.ao || null;
+            if (this.ingestionDomain === 'awards') return runs.awards || null;
+            return runs.bdc || runs.ao || runs.awards || null;
         },
 
         get filteredLiveEvents() {

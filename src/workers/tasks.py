@@ -261,16 +261,19 @@ async def _mirror_awards_progress(stop_event: asyncio.Event, awards_manager: Any
             snap["domain"] = "awards"
             snap["updated_at"] = now_iso
             snap.setdefault("heartbeat_at", now_iso)
+            snap.setdefault("last_checkpoint_at", now_iso)
             snap["tenders_ingested"] = int(snap.get("tenders_ingested") or snap.get("awards_ingested") or 0)
             await publish_live_ingestion_state("awards", snap, ttl_seconds=120)
         await asyncio.sleep(1.5)
 
 
 def _make_awards_resume_callback(batch_id: str, max_pages: int = 50, start_page: int = 0, ingested: int = 0, progress_pct: int = 10):
+    now_start = datetime.now(timezone.utc).isoformat()
     aw_snap: Dict[str, Any] = {
         "batch_id": batch_id,
         "domain": "awards",
         "status": "in_progress",
+        "started_at": now_start,
         "progress_pct": int(progress_pct or 10),
         "current_step": f"Reprise {batch_id}...",
         "pages_requested": int(max_pages or 50),
@@ -278,8 +281,9 @@ def _make_awards_resume_callback(batch_id: str, max_pages: int = 50, start_page:
         "awards_ingested": int(ingested or 0),
         "tenders_ingested": int(ingested or 0),
         "errors_count": 0,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-        "heartbeat_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": now_start,
+        "heartbeat_at": now_start,
+        "last_checkpoint_at": now_start,
     }
 
     async def _cb(event_type: str, data: Dict[str, Any]) -> None:
@@ -298,6 +302,8 @@ def _make_awards_resume_callback(batch_id: str, max_pages: int = 50, start_page:
         aw_snap["progress_pct"] = min(95, max(5, int(10 + (cur_p / tot_p) * 85)))
         aw_snap["updated_at"] = now_i
         aw_snap["heartbeat_at"] = now_i
+        if event_type in ("page_stats", "award_ingested", "plan_initialized"):
+            aw_snap["last_checkpoint_at"] = now_i
         await publish_live_ingestion_state("awards", dict(aw_snap), ttl_seconds=120)
 
     return aw_snap, _cb
