@@ -22,7 +22,7 @@ function avisDetailPage(portalId) {
         calculatedGrossMargin: 0,
 
         // Progressive accordions & Je postule checklist
-        accPricing: false,
+        accPricing: true,
         accConcurrence: false,
         accScores: false,
         accExperts: false,

@@ -19,7 +19,7 @@ function aoDetailPage(portalId) {
         targetMarginPct: 20,
 
         // Progressive accordions & Je postule checklist
-        accPricing: false,
+        accPricing: true,
         accConcurrence: false,
         accScores: false,
         accAdmin: false,
