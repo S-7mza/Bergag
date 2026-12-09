@@ -759,7 +759,7 @@
                      x-text="'Précision Page 1 (temps réel) : ' + (awardsAudit?.page1_matched || 0) + '/' + (awardsAudit?.page1_total || 0) + ' présentes en base'"></div>
             </div>
             <div class="text-[11px] opacity-90"
-                 x-text="(awardsAudit?.missing_bdc_awards || 0) > 0 ? ((awardsAudit.missing_bdc_awards).toLocaleString('fr-FR') + ' attribution(s) manquante(s) · ~' + (awardsAudit?.pages_needed || 1) + ' page(s) à rattraper') : ((awardsAudit?.page1_missing_count || 0) > 0 ? (awardsAudit.page1_missing_count + ' attribution(s) récente(s) de la page 1 absente(s) en base') : 'Toutes les attributions TGR sont alignées avec la base.')"></div>
+                 x-text="(awardsAudit?.missing_bdc_awards || 0) > 0 ? ((awardsAudit.missing_bdc_awards).toLocaleString('fr-FR') + ' attribution(s) manquante(s) · lot de ' + (awardsAudit?.pages_needed || 1) + ' page(s)' + ((awardsAudit?.next_backfill_page || 1) > 1 ? (' dès p.' + awardsAudit.next_backfill_page) : '') + ' / ' + (awardsAudit?.total_tgr_pages || '?') + 'p') : ((awardsAudit?.page1_missing_count || 0) > 0 ? (awardsAudit.page1_missing_count + ' attribution(s) récente(s) de la page 1 absente(s) en base') : 'Toutes les attributions TGR sont alignées avec la base.')"></div>
             <div x-show="(awardsAudit?.page1_missing_samples?.length || 0) > 0" class="pt-1 border-t border-amber-500/20 space-y-1 font-mono text-[10px]">
                 <div class="text-amber-300 font-bold">Exemples manquants détectés sur TGR (Page 1) :</div>
                 <template x-for="(s, sIdx) in (awardsAudit?.page1_missing_samples || []).slice(0, 5)" :key="'awm-' + sIdx">

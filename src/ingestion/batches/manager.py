@@ -63,6 +63,7 @@ class AwardsBatchManager:
         category: Optional[str] = None,
         user_name: str = "Opérateur",
         full_backfill: bool = False,
+        start_page: int = 1,
     ) -> Dict[str, Any]:
         if self.is_sync_running():
             raise RuntimeError("Une synchronisation des attributions est déjà en cours d'exécution.")
@@ -96,10 +97,11 @@ class AwardsBatchManager:
                 self.active_job.progress_pct = 10
                 self.active_job.push_event("plan", ev_msg or desc or "Plan Awards initialisé", level="info")
             elif phase == "discovery":
-                page = data.get("page", 1)
-                max_p = data.get("max_pages", pages)
-                self.active_job.pages_completed = page
-                self.active_job.progress_pct = min(90, int(15 + (page / max_p) * 75))
+                pages_done = data.get("pages_done")
+                page = pages_done if pages_done is not None else data.get("page", 1)
+                max_p = max(1, int(data.get("max_pages", pages) or 1))
+                self.active_job.pages_completed = int(page)
+                self.active_job.progress_pct = min(90, int(15 + (int(page) / max_p) * 75))
                 if data.get("portal_total"):
                     self.active_job.portal_total_archive = data["portal_total"]
                 if ev_msg or desc:
@@ -135,6 +137,7 @@ class AwardsBatchManager:
                 batch_id=batch_id,
                 triggered_by=user_name,
                 full_backfill=full_backfill,
+                start_page=start_page,
             )
             record.status = summary.get("status", "completed")
             record.completed_at = datetime.now(timezone.utc)

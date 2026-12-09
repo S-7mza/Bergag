@@ -59,13 +59,14 @@ class AwardsIngestionPipeline:
         triggered_by: str = "Opérateur (Manuel)",
         full_backfill: bool = False,
         resume_batch_id: Optional[str] = None,
+        start_page: int = 1,
     ) -> Dict[str, Any]:
         """
         Executes an autonomous awards synchronization cycle with page-level checkpoints:
         1. Emits execution plan event and seeds DB row.
-        2. Crawls results archive pages at pageSize=50 (or resumes from last_completed_page + 1).
+        2. Crawls results archive pages at pageSize=50 (from start_page or last_completed_page + 1).
         3. Parses awards, winners, amounts TTC, and devis counts; flushes checkpoints every 2 pages.
-        4. Supports clean pause / SIGTERM resume and cross-links matching Tenders.
+        4. Supports clean pause / SIGTERM resume, backfill page cursor, and cross-links matching Tenders.
         """
         from src.core.redis_bus import clear_batch_control, get_batch_control
         from src.ingestion.coordinator import IngestionCoordinator
@@ -73,7 +74,10 @@ class AwardsIngestionPipeline:
 
         start_time = datetime.now(timezone.utc)
         batch_id = resume_batch_id or batch_id or f"AW-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
-        start_page = 1
+        initial_start_page = max(1, int(start_page or 1))
+        total_pages_to_scan = max(1, int(max_pages or 5))
+        end_page = initial_start_page + total_pages_to_scan - 1
+        current_start_page = initial_start_page
         total_ingested = 0
         total_errors = 0
         pages_completed = 0
@@ -88,21 +92,27 @@ class AwardsIngestionPipeline:
                     if b_row is not None:
                         cp = dict(getattr(b_row, "checkpoint_data", None) or {})
                         params = dict(cp.get("params") or {})
-                        max_pages = int(params.get("max_pages") or b_row.pages_requested or max_pages)
+                        total_pages_to_scan = int(params.get("max_pages") or b_row.pages_requested or max_pages)
+                        initial_start_page = max(1, int(params.get("start_page") or 1))
+                        end_page = int(params.get("end_page") or (initial_start_page + total_pages_to_scan - 1))
                         page_size = int(params.get("page_size") or page_size)
                         date_start = params.get("date_start", date_start)
                         date_end = params.get("date_end", date_end)
                         keyword = params.get("keyword", keyword)
                         category = params.get("category", category)
                         full_backfill = bool(params.get("full_backfill", full_backfill))
-                        pages_completed = int(cp.get("last_completed_page") or b_row.pages_completed or 0)
-                        start_page = max(1, pages_completed + 1)
+                        last_done_pg = int(cp.get("last_completed_page") or 0)
+                        pages_completed = int(b_row.pages_completed or 0)
+                        current_start_page = max(initial_start_page, last_done_pg + 1)
                         total_ingested = int(b_row.tenders_ingested or 0)
                         total_errors = int(b_row.errors_count or 0)
             except Exception as e_res:
                 logger.warning(f"[{batch_id}] Could not load awards resume checkpoint: {e_res}")
 
-        logger.info(f"[{batch_id}] Starting Awards Ingestion Pipeline (start_page={start_page}, max_pages={max_pages}, size={page_size})...")
+        logger.info(
+            f"[{batch_id}] Starting Awards Ingestion Pipeline "
+            f"(pages={current_start_page}..{end_page}, count={total_pages_to_scan}, size={page_size})..."
+        )
 
         if progress_callback:
             try:
@@ -110,11 +120,13 @@ class AwardsIngestionPipeline:
                     "domain": "awards",
                     "batch_id": batch_id,
                     "phase": "plan",
-                    "max_pages": max_pages,
+                    "start_page": current_start_page,
+                    "end_page": end_page,
+                    "max_pages": total_pages_to_scan,
                     "page_size": page_size,
-                    "estimated_awards": max_pages * page_size,
+                    "estimated_awards": total_pages_to_scan * page_size,
                     "target_url": "https://www.marchespublics.gov.ma/bdc/entreprise/consultation/resultat",
-                    "step_description": f"Phase 1 : Plan validé. Scan pages {start_page}..{max_pages} (~{max_pages * page_size} attributions TGR)"
+                    "step_description": f"Phase 1 : Plan validé. Scan pages {current_start_page}..{end_page} (~{total_pages_to_scan * page_size} attributions TGR)"
                 })
             except Exception as e:
                 logger.warning(f"Progress callback error: {e}")
@@ -150,10 +162,12 @@ class AwardsIngestionPipeline:
         checkpoint_state: Dict[str, Any] = {
             "mode": "awards",
             "phase": "discovery",
-            "last_completed_page": pages_completed,
-            "total_items": max_pages,
+            "last_completed_page": current_start_page - 1,
+            "total_items": total_pages_to_scan,
             "params": {
-                "max_pages": max_pages,
+                "start_page": initial_start_page,
+                "end_page": end_page,
+                "max_pages": total_pages_to_scan,
                 "page_size": page_size,
                 "date_start": date_start,
                 "date_end": date_end,
@@ -174,7 +188,7 @@ class AwardsIngestionPipeline:
                             trigger_type="awards",
                             status="in_progress",
                             started_at=start_time,
-                            pages_requested=max_pages,
+                            pages_requested=total_pages_to_scan,
                             pages_completed=pages_completed,
                             created_by=triggered_by[:128],
                             current_phase="discovery",
@@ -191,11 +205,14 @@ class AwardsIngestionPipeline:
         except Exception:
             pass
 
+        reached_archive_end = False
+        last_scanned_page = current_start_page - 1
+
         try:
             async with async_session_factory() as session:
                 service = AwardsIngestionService(session, client)
 
-                for page in range(start_page, max_pages + 1):
+                for page in range(current_start_page, end_page + 1):
                     if is_aborted_callback and is_aborted_callback():
                         logger.info(f"[{batch_id}] Awards crawl cycle aborted by operator at page loop.")
                         break
@@ -215,8 +232,9 @@ class AwardsIngestionPipeline:
                                 "batch_id": batch_id,
                                 "phase": "discovery",
                                 "page": page,
-                                "max_pages": max_pages,
-                                "step_description": f"Phase 2 : Scan de la page de résultats {page}/{max_pages}..."
+                                "pages_done": pages_completed,
+                                "max_pages": total_pages_to_scan,
+                                "step_description": f"Phase 2 : Scan de la page TGR {page}/{end_page} ({pages_completed + 1}/{total_pages_to_scan})..."
                             })
                         except Exception:
                             pass
@@ -235,10 +253,12 @@ class AwardsIngestionPipeline:
                         await session.commit()
 
                         if not awards:
+                            reached_archive_end = True
                             logger.info(f"[{batch_id}] Results page {page} returned 0 awards. Reached archive end.")
                             break
 
                         pages_completed += 1
+                        last_scanned_page = page
 
                         if progress_callback:
                             try:
@@ -247,6 +267,8 @@ class AwardsIngestionPipeline:
                                     "batch_id": batch_id,
                                     "phase": "discovery",
                                     "page": page,
+                                    "pages_done": pages_completed,
+                                    "max_pages": total_pages_to_scan,
                                     "awards_count": len(awards),
                                     "portal_total": portal_total,
                                     "step_description": f"Phase 2 : {len(awards)} attributions extraites sur la page {page}."
@@ -271,7 +293,8 @@ class AwardsIngestionPipeline:
                                     )
                                 )
                                 for row in res_known.all():
-                                    if isinstance(row, (tuple, list)) and len(row) >= 2:
+                                    # SQLAlchemy 2.0 returns Row (not tuple/list), so index directly without isinstance(tuple/list).
+                                    if len(row) >= 2:
                                         known_pairs.add((str(row[0]), str(row[1])))
                             except Exception as e_pre:
                                 logger.debug(f"[{batch_id}] Bulk awards pre-check skipped: {e_pre}")
@@ -280,7 +303,7 @@ class AwardsIngestionPipeline:
                         page_skipped = len(awards) - len(new_awards)
                         total_skipped += page_skipped
 
-                        pg_ev = f"Page {page}/{max_pages} : {len(awards)} cartes → {len(new_awards)} nouvelles, {page_skipped} déjà en base"
+                        pg_ev = f"Page {page}/{end_page} : {len(awards)} cartes → {len(new_awards)} nouvelles, {page_skipped} déjà en base"
                         _push_aw_event("discovery", pg_ev, level="info")
                         if progress_callback:
                             try:
@@ -289,7 +312,8 @@ class AwardsIngestionPipeline:
                                     "batch_id": batch_id,
                                     "phase": "discovery",
                                     "page": page,
-                                    "max_pages": max_pages,
+                                    "pages_done": pages_completed,
+                                    "max_pages": total_pages_to_scan,
                                     "skipped_count": total_skipped,
                                     "event_message": pg_ev,
                                     "event_level": "info",
@@ -347,7 +371,7 @@ class AwardsIngestionPipeline:
                                             "batch_id": batch_id,
                                             "phase": "award_item",
                                             "processed_count": total_ingested,
-                                            "estimated_total": max_pages * page_size,
+                                            "estimated_total": total_pages_to_scan * page_size,
                                             "award": award_summary,
                                             "event_message": ev_msg,
                                             "event_level": "success",
@@ -379,18 +403,19 @@ class AwardsIngestionPipeline:
                                 service._buyer_cache.clear()
 
                         checkpoint_state["last_completed_page"] = page
-                        if page % 2 == 0 or page == max_pages:
+                        if page % 2 == 0 or page == end_page:
                             try:
+                                _done_win = max(0, page - initial_start_page + 1)
                                 await IngestionCoordinator.save_batch_checkpoint(
                                     session,
                                     batch_id,
                                     checkpoint_state,
-                                    progress_pct=min(95, int((page / max(1, max_pages)) * 95)),
+                                    progress_pct=min(95, int((_done_win / max(1, total_pages_to_scan)) * 95)),
                                     current_phase="discovery",
                                     pages_completed=pages_completed,
                                     tenders_ingested=total_ingested,
                                     errors_count=total_errors,
-                                    event_message=f"Page Awards {page}/{max_pages} enregistrée (+{total_ingested} attr.)",
+                                    event_message=f"Page Awards {page}/{end_page} enregistrée (+{total_ingested} attr.)",
                                 )
                                 await session.commit()
                             except Exception:
@@ -435,6 +460,7 @@ class AwardsIngestionPipeline:
         else:
             status = "completed" if total_errors == 0 else "completed_with_errors"
 
+        next_backfill_page = 1 if reached_archive_end else max(1, last_scanned_page + 1)
         summary = {
             "batch_id": batch_id,
             "status": status,
@@ -443,7 +469,10 @@ class AwardsIngestionPipeline:
             "started_at": start_time.isoformat(),
             "completed_at": datetime.now(timezone.utc).isoformat(),
             "duration_seconds": round(duration, 1),
-            "pages_requested": max_pages,
+            "start_page": initial_start_page,
+            "end_page": end_page,
+            "next_start_page": next_backfill_page,
+            "pages_requested": total_pages_to_scan,
             "pages_completed": pages_completed,
             "awards_ingested": total_ingested,
             "errors_count": total_errors,
@@ -453,6 +482,24 @@ class AwardsIngestionPipeline:
             "recent_awards": recent_awards[:15],
             "events_log": events_log[:50],
         }
+
+        if full_backfill and status in ("completed", "completed_with_errors"):
+            try:
+                from src.core.redis_bus import set_cached_json
+                await set_cached_json(
+                    "bergag:awards_backfill_cursor",
+                    {"next_page": next_backfill_page, "updated_at": datetime.now(timezone.utc).isoformat()},
+                    ttl_seconds=30 * 86400,
+                )
+            except Exception:
+                pass
+        if total_ingested > 0:
+            try:
+                from src.core.redis_bus import set_cached_json
+                await set_cached_json("bergag:awards_tgr_audit_cache", {}, ttl_seconds=1)
+                await set_cached_json("bergag:awards_global_stats", {}, ttl_seconds=1)
+            except Exception:
+                pass
 
         self._persist_to_ledger(summary)
         try:
@@ -464,7 +511,7 @@ class AwardsIngestionPipeline:
                         checkpoint_data=checkpoint_state,
                         reason=pause_reason,
                         auto_resume=bool(full_backfill),
-                        step_message=f"Attributions en pause p.{pages_completed}/{max_pages} — prêt à continuer",
+                        step_message=f"Attributions en pause p.{last_scanned_page}/{end_page} — prêt à continuer",
                     )
                 else:
                     existing_aw = (
@@ -483,7 +530,7 @@ class AwardsIngestionPipeline:
                     existing_aw.status = status
                     existing_aw.completed_at = datetime.now(timezone.utc)
                     existing_aw.duration_seconds = round(duration, 1)
-                    existing_aw.pages_requested = max_pages
+                    existing_aw.pages_requested = total_pages_to_scan
                     existing_aw.pages_completed = pages_completed
                     existing_aw.cards_scraped = total_ingested + total_skipped
                     existing_aw.tenders_ingested = total_ingested

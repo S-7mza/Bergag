@@ -1139,22 +1139,24 @@ function adminIngestionPage() {
 
         async catchupMissingAwards() {
             const pages = Math.min(400, Math.max(10, this.awardsAudit?.pages_needed || this.awardsAudit?.total_tgr_pages || 50));
-            return await this.triggerAwardsSync(pages, false, true);
+            const startPage = Math.max(1, Number(this.awardsAudit?.next_backfill_page || 1));
+            return await this.triggerAwardsSync(pages, false, true, startPage);
         },
 
-        async triggerAwardsSync(pages = 5, forceStart = false, fullBackfill = false) {
+        async triggerAwardsSync(pages = 5, forceStart = false, fullBackfill = false, startPage = 1) {
             try {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/awards/sync', {
                     pages,
+                    start_page: Math.max(1, Number(startPage || 1)),
                     full_backfill: !!(fullBackfill || pages >= 20),
                     queue_if_running: !forceStart,
                     force: !!forceStart,
                 });
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill))) {
+                if (this._handleBatchConflict(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill, startPage))) {
                     return;
                 }
-                if (this._handleQueuedAfterActive(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill))) {
+                if (this._handleQueuedAfterActive(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill, startPage))) {
                     await this.fetchAwardsData();
                     return;
                 }

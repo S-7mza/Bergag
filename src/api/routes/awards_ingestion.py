@@ -50,7 +50,8 @@ async def _run_offline_upload_job(job_id: str, bundle: Dict[str, Any], filename:
         })
 
 class AwardsSyncRequest(BaseModel):
-    pages: int = Field(default=5, ge=1, le=400, description="Nombre de pages de résultats à scanner (50 attributions / page)")
+    pages: int = Field(default=5, ge=1, le=1000, description="Nombre de pages de résultats à scanner (50 attributions / page)")
+    start_page: int = Field(default=1, ge=1, le=25000, description="Page de départ dans l'archive TGR")
     page_size: int = Field(default=50, ge=10, le=50, description="Taille de page TGR (recommandé 50)")
     date_start: Optional[str] = Field(default=None, description="Date début publication résultat (JJ/MM/AAAA)")
     date_end: Optional[str] = Field(default=None, description="Date fin publication résultat (JJ/MM/AAAA)")
@@ -137,35 +138,66 @@ async def audit_awards_against_tgr(
             except Exception:
                 pass
 
-        p1_refs = [str(a.get("reference") or "").strip() for a in p1_awards if a.get("reference")]
+        from src.ingestion.awards.matcher import compute_compound_ref_key
+
+        def _p1_ident(card: dict) -> tuple[str, str]:
+            b_name = str(card.get("buyer_name") or "").strip()
+            ref_val = str(card.get("reference") or "").strip()[:64]
+            w_name = str(card.get("winner_name") or card.get("winning_bidder") or "—").strip()
+            if not b_name:
+                return "", w_name
+            return compute_compound_ref_key(b_name, ref_val)[:255], w_name
+
+        p1_pairs = [_p1_ident(a) for a in p1_awards]
+        p1_cks = list({ck for ck, _ in p1_pairs if ck})
         p1_pids = [int(a["portal_id"]) for a in p1_awards if a.get("portal_id")]
+        p1_refs_no_buyer = [
+            str(a.get("reference") or "").strip()
+            for a in p1_awards
+            if not a.get("buyer_name") and a.get("reference")
+        ]
+
+        matched_pairs: set[tuple[str, str]] = set()
         matched_pids: set[int] = set()
         matched_refs: set[str] = set()
+        if p1_cks:
+            res_ck = (
+                await session.execute(
+                    select(Award.compound_ref_key, Award.winner_name).where(Award.compound_ref_key.in_(p1_cks))
+                )
+            ).all()
+            matched_pairs = {(str(row[0]), str(row[1])) for row in res_ck if len(row) >= 2}
         if p1_pids:
             res_pids = (
                 await session.execute(select(Award.tender_id).where(Award.tender_id.in_(p1_pids)))
             ).scalars().all()
             matched_pids = {int(r) for r in res_pids if r is not None}
-        if p1_refs:
+        if p1_refs_no_buyer:
             res_refs = (
-                await session.execute(select(Award.reference).where(Award.reference.in_(p1_refs)))
+                await session.execute(select(Award.reference).where(Award.reference.in_(p1_refs_no_buyer)))
             ).scalars().all()
             matched_refs = {str(r).strip() for r in res_refs if r}
 
         p1_missing_samples = []
         p1_matched = 0
-        for a in p1_awards:
+        for a, pair in zip(p1_awards, p1_pairs):
             pid = int(a.get("portal_id") or 0)
             ref = str(a.get("reference") or "").strip()
-            if (pid and pid in matched_pids) or (ref and ref in matched_refs):
+            has_buyer = bool(str(a.get("buyer_name") or "").strip())
+            is_hit = (
+                (has_buyer and pair in matched_pairs)
+                or (not has_buyer and ((pid and pid in matched_pids) or (ref and ref in matched_refs)))
+            )
+            if is_hit:
                 p1_matched += 1
             else:
                 if len(p1_missing_samples) < 10:
+                    raw_dt = a.get("published_at") or a.get("award_date") or a.get("date")
                     p1_missing_samples.append({
                         "portal_id": pid or None,
                         "reference": ref or "—",
                         "winner_name": str(a.get("winner_name") or a.get("winning_bidder") or "—")[:80],
-                        "award_date": str(a.get("award_date") or a.get("date") or "—"),
+                        "award_date": str(raw_dt)[:16].replace("T", " ") if raw_dt else "—",
                     })
 
         portal_data = {
@@ -188,6 +220,16 @@ async def audit_awards_against_tgr(
         else (100.0 if db_bdc_awards > 0 else 0.0)
     )
     total_tgr_pages = ((int(tgr_total_val) + 49) // 50) if tgr_total_val else 0
+    cursor_data = await get_cached_json("bergag:awards_backfill_cursor")
+    next_backfill_page = 1
+    if isinstance(cursor_data, dict) and cursor_data.get("next_page"):
+        next_backfill_page = max(1, int(cursor_data["next_page"]))
+    elif db_bdc_awards >= 19000 and int(portal_data.get("page1_missing_count") or 0) == 0:
+        # Pages 1..400 (~20,000 awards) are already covered when page 1 is synced; start catch-up past p.400.
+        next_backfill_page = 401
+    if total_tgr_pages > 0 and next_backfill_page > total_tgr_pages:
+        next_backfill_page = 1
+
     pages_needed = (
         min(400, max(5, total_tgr_pages if missing_bdc > 250 else ((missing_bdc + 49) // 50) + 2))
         if (missing_bdc > 0 or int(portal_data.get("page1_missing_count") or 0) > 0)
@@ -203,6 +245,7 @@ async def audit_awards_against_tgr(
         "missing_bdc_awards": missing_bdc,
         "coverage_pct": coverage_pct,
         "total_tgr_pages": total_tgr_pages,
+        "next_backfill_page": next_backfill_page,
         "pages_needed": pages_needed,
         "page1_total": int(portal_data.get("page1_total") or 0),
         "page1_matched": int(portal_data.get("page1_matched") or 0),
@@ -286,6 +329,7 @@ async def trigger_awards_sync(
             category=req.category,
             full_backfill=req.full_backfill,
             triggered_by=user.full_name,
+            start_page=req.start_page,
         )
 
     meta = await enqueue_job(
@@ -298,6 +342,7 @@ async def trigger_awards_sync(
         category=req.category,
         full_backfill=req.full_backfill,
         triggered_by=user.full_name,
+        start_page=req.start_page,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )

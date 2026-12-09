@@ -877,6 +877,7 @@ async def task_run_awards_sync(
     triggered_by: str = "Daemon Worker (Awards ARQ)",
     resume_batch_id: Optional[str] = None,
     defer_attempt: int = 0,
+    start_page: int = 1,
 ) -> Dict[str, Any]:
     """ARQ crawl-queue task for scheduled BDC Awards synchronization (using lock:awards:bdc + deferral)."""
     from src.ingestion.batches.manager import awards_batch_manager
@@ -901,6 +902,7 @@ async def task_run_awards_sync(
             "full_backfill": full_backfill,
             "triggered_by": triggered_by,
             "resume_batch_id": resume_batch_id,
+            "start_page": start_page,
         },
     )
     if deferred is not None:
@@ -923,6 +925,7 @@ async def task_run_awards_sync(
                 full_backfill=full_backfill,
                 resume_batch_id=resume_batch_id,
                 progress_callback=aw_cb,
+                start_page=start_page,
             )
         return await awards_batch_manager.execute_sync(
             pages=pages,
@@ -933,6 +936,7 @@ async def task_run_awards_sync(
             category=category,
             user_name=triggered_by,
             full_backfill=full_backfill,
+            start_page=start_page,
         )
     finally:
         stop_evt.set()
