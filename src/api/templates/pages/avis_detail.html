@@ -99,18 +99,27 @@
                 </div>
             </div>
 
-            <!-- OFFICIAL DOCUMENT PAPER SHEET -->
-            <article class="doc-sheet rounded-2xl overflow-x-clip flex flex-col">
+            <!-- 3-STAGE DECISION FUNNEL (Print unifies seamlessly via .doc-sheet print rules) -->
+            <article class="space-y-4 print:space-y-0 flex flex-col">
 
-                <!-- Print-Only Executive Letterhead -->
-                <div class="print-only px-2 pb-3 mb-3 border-b-2 border-slate-800">
-                    <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-600">
-                        <span class="font-bold">BERGAG INTELLIGENCE · FICHE MARCHÉ PUBLIC (BDC)</span>
-                        <span x-text="(printMode === 'rfq' ? 'DEMANDE DE PRIX FOURNISSEUR' : (printMode === 'exec' ? 'FICHE EXÉCUTIVE' : 'DOSSIER COMPLET')) + ' · ' + (printTimestamp || '')"></span>
+                <!-- STAGE 1 CARD: QUALIFICATION & ELIGIBILITY GATE (1st Glance) -->
+                <section class="doc-sheet rounded-2xl overflow-hidden border-t-2 border-t-emerald-500/70">
+                    <!-- Print-Only Executive Letterhead -->
+                    <div class="print-only px-2 pb-3 mb-3 border-b-2 border-slate-800">
+                        <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-600">
+                            <span class="font-bold">BERGAG INTELLIGENCE · FICHE MARCHÉ PUBLIC (BDC)</span>
+                            <span x-text="(printMode === 'rfq' ? 'DEMANDE DE PRIX FOURNISSEUR' : (printMode === 'exec' ? 'FICHE EXÉCUTIVE' : 'DOSSIER COMPLET')) + ' · ' + (printTimestamp || '')"></span>
+                        </div>
                     </div>
-                </div>
 
-                <!-- 1. FIRST-GLANCE EXECUTIVE BRIEF / CARTOUCHE -->
+                    <div class="no-print px-4 sm:px-6 pt-3 pb-1 flex items-center justify-between gap-2">
+                        <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-400">
+                            01 · Qualification &amp; Éligibilité
+                        </span>
+                        <span class="text-[10px] font-mono text-slate-500">Décision rapide avant lecture</span>
+                    </div>
+
+                    <!-- 1. FIRST-GLANCE EXECUTIVE BRIEF / CARTOUCHE -->
                 <div class="doc-letterhead px-4 sm:px-8 py-4 sm:py-5 space-y-3">
                     <!-- Top row: Compact classification + Verdict Pill -->
                     <div class="flex items-start justify-between gap-2.5">
@@ -183,14 +192,22 @@
                     </div>
                 </div>
 
-                <!-- DOCUMENT BODY -->
-                <div class="px-4 sm:px-8 py-5 space-y-5 text-xs">
+                    <!-- ZONE 1B: FACTUAL LIMITS & ELIGIBILITY GATE -->
+                    <div class="px-4 sm:px-6 py-4">
+                        {% include "partials/offer_limits_strip.html" %}
+                    </div>
+                </section>
 
-                    <!-- ZONE 1B: FACTUAL LIMITS & ELIGIBILITY GATE (15-second Avant-Vente Kill-Switch) -->
-                    {% include "partials/offer_limits_strip.html" %}
+                <!-- STAGE 2 CARD: CONTENU À LIVRER & PIÈCES OFFICIELLES -->
+                <section class="doc-sheet rounded-2xl overflow-hidden border-t-2 border-t-indigo-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-4 text-xs">
+                    <div class="no-print flex items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
+                        <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-indigo-300">
+                            02 · Contenu à Livrer &amp; Pièces
+                        </span>
+                        <span class="text-[10px] font-mono text-slate-500">Spécifications &amp; Dossier CPS</span>
+                    </div>
 
-                    <!-- ZONE 2: WHAT TO DELIVER — BORDEREAU DES PRIX + DIRECT CPS / PDF EXPLORER -->
-                    <section class="space-y-3">
+                    <div class="space-y-3">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <div class="doc-section-title text-slate-300">
                                 <span class="text-emerald-400">§ I.</span>
@@ -278,16 +295,25 @@
 
                         <!-- Zone 2B: Direct CPS / PDF Documents Explorer right under Bordereau -->
                         {% include "partials/offer_cps_explorer.html" %}
-                    </section>
+                    </div>
+                </section>
 
-                    <!-- ZONE 3: STRATEGIC ANALYSIS (Desktop inline only; mobile opens via ••• modal) -->
-                    <section x-show="tender.llm_reasoning || tender.xyz_evaluation"
-                             class="hidden sm:block print-hide-rfq pt-2 border-t border-slate-800/70">
+                <!-- STAGE 3 CARD: CHIFFRAGE, BENCHMARK MARCHÉ & STUDIO EXPERT -->
+                <section class="doc-sheet print-hide-rfq rounded-2xl overflow-hidden border-t-2 border-t-amber-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-4 text-xs">
+                    <div class="no-print flex items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
+                        <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300">
+                            03 · Chiffrage, Benchmark &amp; Stratégie
+                        </span>
+                        <span class="text-[10px] font-mono text-slate-500">Décision prix &amp; concurrence</span>
+                    </div>
+
+                    <!-- 3A. Compact Expandable AI Rationale + Prompt Shortcut (Desktop inline; mobile via ••• modal) -->
+                    <div x-show="tender.llm_reasoning || tender.xyz_evaluation" class="hidden sm:block">
                         {% include "partials/offer_ai_reasoning.html" %}
-                    </section>
+                    </div>
 
                     <!-- SECTION II: ANNEXES DÉCISIONNELLES -->
-                    <section class="print-hide-rfq space-y-2.5 pt-2 border-t border-slate-800/70">
+                    <div class="space-y-2.5">
                         <div class="doc-section-title text-slate-400 mb-1">
                             <span class="text-emerald-400">§ II.</span>
                             <span>Chiffrage, Benchmark Marché &amp; Studio Expert</span>
@@ -402,8 +428,8 @@
                                 {% include "partials/expert_prompt_tools.html" %}
                             </div>
                         </div>
-                    </section>
-                </div>
+                    </div>
+                </section>
 
                 <!-- ZONE 4: STICKY BOTTOM DECISION BAR -->
                 {% include "partials/offer_decision_bar.html" %}
