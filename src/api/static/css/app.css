@@ -749,3 +749,46 @@ html.light .doc-bordereau tbody tr:nth-child(even) {
         page-break-inside: avoid !important;
     }
 }
+
+/* Editable Input Affordance vs. Read-Only Calculated Outputs (Dark + Light Parity) */
+.bergag-editable-field {
+    background-color: #162033;
+    border: 1.5px solid rgba(52, 211, 153, 0.45);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+.bergag-editable-field:focus-within {
+    border-color: #34d399;
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+.bergag-editable-addon {
+    background-color: rgba(15, 23, 42, 0.85);
+    border-left: 1px solid rgba(52, 211, 153, 0.25);
+    color: #94a3b8;
+}
+.bergag-readonly-kpi {
+    background-color: rgba(2, 6, 23, 0.55);
+    border: 1px solid rgba(51, 65, 85, 0.55);
+}
+
+html.light .bergag-editable-field {
+    background-color: #ffffff !important;
+    border: 1.5px solid #059669 !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), inset 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+}
+html.light .bergag-editable-field:focus-within {
+    border-color: #047857 !important;
+    box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.18) !important;
+}
+html.light .bergag-editable-field input {
+    color: #0f172a !important;
+}
+html.light .bergag-editable-addon {
+    background-color: #ecfdf5 !important;
+    border-left: 1px solid #a7f3d0 !important;
+    color: #065f46 !important;
+}
+html.light .bergag-readonly-kpi {
+    background-color: #f1f5f9 !important;
+    border-color: #cbd5e1 !important;
+}

@@ -6,7 +6,7 @@
 {% block og_meta %}{{ og_tags | safe }}{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261209e"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261209f"></script>
 <script src="/static/js/pages/avis_detail.js?v=20261209c"></script>
 {% endblock %}
 
@@ -188,7 +188,7 @@
                         <span x-show="pricing?.base_cost_ht" x-cloak
                               class="px-2.5 py-1 rounded-lg doc-inset font-bold"
                               :class="pricing?.is_sourced ? 'text-emerald-400' : 'text-amber-300'"
-                              x-text="(pricing?.is_sourced ? 'Coût HT : ' : 'Est. HT : ') + ((!pricing.is_sourced && pricing.cost_min_ht && pricing.cost_max_ht && pricing.cost_min_ht !== pricing.cost_max_ht) ? (Math.round(pricing.cost_min_ht / 1000) + 'k–' + Math.round(pricing.cost_max_ht / 1000) + 'k DH') : formatMadAmount(pricing.base_cost_ht))"></span>
+                              x-text="(pricing?.is_sourced ? 'Coût HT : ' : 'Est. HT : ') + ((!pricing.is_sourced && pricing.cost_min_ht && pricing.cost_max_ht && pricing.cost_min_ht !== pricing.cost_max_ht) ? (Math.round(pricing.cost_min_ht / 1000) + 'k–' + Math.round(pricing.cost_max_ht / 1000) + 'k DH') : (typeof formatMadAmount === 'function' ? formatMadAmount(pricing.base_cost_ht) : (Math.round(pricing.base_cost_ht || 0).toLocaleString('fr-FR') + ' DH')))"></span>
                     </div>
                 </div>
 
