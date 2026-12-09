@@ -30,11 +30,58 @@ window.BergagDossierMixin = function () {
 
         // PDF / Print export state
         pdfMenuOpen: false,
+        pdfGenerating: false,
         printMode: 'full',
         printTimestamp: '',
 
-        exportPdf(mode = 'full') {
+        async exportPdf(mode = 'full') {
             this.pdfMenuOpen = false;
+            const effMode = ['exec', 'rfq', 'full'].includes(mode) ? mode : 'full';
+            const portalId = this.tender?.portal_id || this.portalId;
+            if (!portalId) {
+                this._fallbackWindowPrint(effMode);
+                return;
+            }
+
+            this.pdfGenerating = true;
+            const profile = localStorage.getItem('bergag_selected_profile')
+                || Alpine.store('app')?.user?.default_profile
+                || 'special_ai_hybrid';
+            const margin = Number(this.targetMarginPct || 25);
+            const url = `/api/tenders/${portalId}/export-pdf?mode=${encodeURIComponent(effMode)}&profile_name=${encodeURIComponent(profile)}&margin_pct=${encodeURIComponent(margin)}`;
+
+            try {
+                Alpine.store('app').showToast('📄 Génération du PDF A4 en cours...', 'info');
+                const res = await window.BergagAPI.get(url);
+                if (!res.ok) {
+                    throw new Error(`HTTP ${res.status}`);
+                }
+                const blob = await res.blob();
+                const cd = res.headers.get('Content-Disposition') || '';
+                const mFn = cd.match(/filename\*=UTF-8''([^;\s]+)|filename="?([^";]+)"?/i);
+                const filename = mFn ? decodeURIComponent(mFn[1] || mFn[2]) : `Bergag_${portalId}_${effMode}.pdf`;
+
+                const objUrl = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = objUrl;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                setTimeout(() => {
+                    URL.revokeObjectURL(objUrl);
+                    a.remove();
+                }, 1500);
+                Alpine.store('app').showToast(`✅ PDF téléchargé : ${filename}`, 'success');
+            } catch (e) {
+                console.warn('[PDF Export] Falling back to browser print:', e);
+                Alpine.store('app').showToast('Impression navigateur activée (fallback)...', 'warning');
+                this._fallbackWindowPrint(effMode);
+            } finally {
+                this.pdfGenerating = false;
+            }
+        },
+
+        _fallbackWindowPrint(mode = 'full') {
             this.printMode = mode || 'full';
             this.printTimestamp = new Date().toLocaleString('fr-FR');
 
@@ -43,7 +90,7 @@ window.BergagDossierMixin = function () {
                 accPricing: Boolean(this.accPricing),
                 accConcurrence: Boolean(this.accConcurrence),
                 accScores: Boolean(this.accScores),
-                accAdmin: Boolean(this.accAdmin),
+                accExperts: Boolean(this.accExperts),
             };
 
             if (mode === 'rfq') {
@@ -52,21 +99,21 @@ window.BergagDossierMixin = function () {
                 if ('accPricing' in this) this.accPricing = false;
                 if ('accConcurrence' in this) this.accConcurrence = false;
                 if ('accScores' in this) this.accScores = false;
-                if ('accAdmin' in this) this.accAdmin = true;
+                if ('accExperts' in this) this.accExperts = false;
             } else if (mode === 'exec') {
                 document.body.classList.remove('print-mode-rfq');
                 if ('showAllItems' in this) this.showAllItems = false;
                 if ('accPricing' in this) this.accPricing = true;
                 if ('accConcurrence' in this) this.accConcurrence = true;
-                if ('accScores' in this) this.accScores = true;
-                if ('accAdmin' in this) this.accAdmin = false;
+                if ('accScores' in this) this.accScores = false;
+                if ('accExperts' in this) this.accExperts = false;
             } else {
                 document.body.classList.remove('print-mode-rfq');
                 if ('showAllItems' in this) this.showAllItems = true;
                 if ('accPricing' in this) this.accPricing = true;
                 if ('accConcurrence' in this) this.accConcurrence = true;
                 if ('accScores' in this) this.accScores = true;
-                if ('accAdmin' in this) this.accAdmin = true;
+                if ('accExperts' in this) this.accExperts = false;
             }
 
             const restore = () => {
@@ -75,7 +122,7 @@ window.BergagDossierMixin = function () {
                 if ('accPricing' in this) this.accPricing = snapshot.accPricing;
                 if ('accConcurrence' in this) this.accConcurrence = snapshot.accConcurrence;
                 if ('accScores' in this) this.accScores = snapshot.accScores;
-                if ('accAdmin' in this) this.accAdmin = snapshot.accAdmin;
+                if ('accExperts' in this) this.accExperts = snapshot.accExperts;
                 this.printMode = 'full';
                 window.removeEventListener('afterprint', restore);
             };
@@ -86,6 +133,97 @@ window.BergagDossierMixin = function () {
                 this.$nextTick(trigger);
             } else {
                 trigger();
+            }
+        },
+
+        // Interactive Per-Line Pricing Simulator State (shared across BDC & AO detail pages)
+        pricingLines: [],
+        baseCostHt: 0,
+        logisticsCostMad: 1500,
+        tvaRate: 20,
+        calculatedFloorTtc: 0,
+        calculatedQuoteTtc: 0,
+        calculatedGrossMargin: 0,
+        pricingSaving: false,
+
+        applyPricingPayload(data) {
+            if (!data) return;
+            this.pricing = data;
+            this.pricingLines = Array.isArray(data.line_estimates)
+                ? data.line_estimates.map((ln) => ({ ...ln }))
+                : [];
+            this.logisticsCostMad = Number(data.logistics_cost_mad ?? 1500);
+            this.tvaRate = Number(data.tva_rate ?? 20);
+            if (data.estimation_source === 'user_override' && data.target_margin_pct !== undefined) {
+                this.targetMarginPct = Number(data.target_margin_pct);
+            }
+            this.recalculatePricing();
+        },
+
+        recalculatePricing() {
+            let lineSum = 0;
+            if (Array.isArray(this.pricingLines) && this.pricingLines.length > 0) {
+                for (const ln of this.pricingLines) {
+                    const qty = Math.max(0, Number(ln.quantity || 1));
+                    const uc = Math.max(0, Number(ln.unit_cost_ht || 0));
+                    lineSum += qty * uc;
+                }
+            } else {
+                lineSum = Number(this.pricing?.base_cost_ht || 25000);
+            }
+            this.baseCostHt = Math.round(lineSum * 100) / 100;
+            if (this.pricing) this.pricing.base_cost_ht = this.baseCostHt;
+
+            const log = Math.max(0, Number(this.logisticsCostMad || 0));
+            const margin = Math.max(0, Number(this.targetMarginPct ?? 25)) / 100;
+            const tva = Math.max(0, Number(this.tvaRate ?? 20)) / 100;
+            const subtotalHt = this.baseCostHt + log;
+            this.calculatedFloorTtc = subtotalHt * (1 + tva);
+            this.calculatedGrossMargin = subtotalHt * margin;
+            this.calculatedQuoteTtc = (subtotalHt + this.calculatedGrossMargin) * (1 + tva);
+        },
+
+        async saveCustomPricing() {
+            if (!this.portalId) return;
+            this.pricingSaving = true;
+            try {
+                const lineCosts = {};
+                for (const ln of (this.pricingLines || [])) {
+                    lineCosts[String(ln.key)] = Math.max(0, Number(ln.unit_cost_ht || 0));
+                }
+                const res = await window.BergagAPI.put(`/api/tenders/${this.portalId}/pricing`, {
+                    line_costs_ht: lineCosts,
+                    logistics_cost_mad: Math.max(0, Number(this.logisticsCostMad || 0)),
+                    target_margin_pct: Math.max(0, Number(this.targetMarginPct ?? 25)),
+                    tva_rate: Math.max(0, Number(this.tvaRate ?? 20)),
+                });
+                if (res.ok) {
+                    const updated = await res.json();
+                    this.applyPricingPayload(updated);
+                    Alpine.store('app').showToast('💾 Chiffrage enregistré dans le dossier.', 'success');
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || 'Erreur sauvegarde chiffrage.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau lors de la sauvegarde.', 'error');
+            } finally {
+                this.pricingSaving = false;
+            }
+        },
+
+        async resetCustomPricing() {
+            if (!this.portalId) return;
+            this.pricingSaving = true;
+            try {
+                const res = await window.BergagAPI.put(`/api/tenders/${this.portalId}/pricing`, { reset: true });
+                if (res.ok) {
+                    const updated = await res.json();
+                    this.applyPricingPayload(updated);
+                    Alpine.store('app').showToast('↺ Chiffrage réinitialisé sur estimation auto.', 'info');
+                }
+            } finally {
+                this.pricingSaving = false;
             }
         },
 

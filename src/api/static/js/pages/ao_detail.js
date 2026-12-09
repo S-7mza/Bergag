@@ -47,8 +47,8 @@ function aoDetailPage(portalId) {
                 this.tender = await res.json();
                 this.loading = false;
 
-                window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}`)
-                    .then(async (r) => { if (r.ok) this.pricing = await r.json(); })
+                window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}&profile_name=${encodeURIComponent(profile)}`)
+                    .then(async (r) => { if (r.ok) this.applyPricingPayload(await r.json()); })
                     .catch(() => {});
 
                 window.BergagAPI.get(`/api/tenders/${this.portalId}/similar-awards`)

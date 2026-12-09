@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
 from typing import Optional, List, Dict, Any, Tuple
 from fastapi import APIRouter, Depends, Query, HTTPException, Request, Response, UploadFile, File, Header
+from pydantic import BaseModel, Field
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, desc, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1906,16 +1907,74 @@ async def get_tender_detail(
         portal_url=detail_portal_url
     )
 
+class PricingOverridePayload(BaseModel):
+    line_costs_ht: Dict[str, float] = Field(default_factory=dict)
+    logistics_cost_mad: Optional[float] = Field(default=None, ge=0.0, le=500000.0)
+    target_margin_pct: Optional[float] = Field(default=None, ge=0.0, le=80.0)
+    tva_rate: Optional[float] = Field(default=None, ge=0.0, le=30.0)
+    reset: bool = False
+
+
+async def _load_pricing_override(portal_id: int, session: AsyncSession) -> Optional[Dict[str, Any]]:
+    from src.engine.bid_prep import load_prep_fallback
+    from src.models.preparation import TenderPreparation
+
+    try:
+        prep = (
+            await session.execute(select(TenderPreparation).where(TenderPreparation.portal_id == portal_id))
+        ).scalar_one_or_none()
+        if prep and isinstance(prep.analysis_meta, dict):
+            ov = prep.analysis_meta.get("pricing_override")
+            if isinstance(ov, dict):
+                return ov
+    except Exception:
+        pass
+    fb = load_prep_fallback(portal_id)
+    if isinstance(fb, dict) and isinstance(fb.get("analysis_meta"), dict):
+        ov = fb["analysis_meta"].get("pricing_override")
+        if isinstance(ov, dict):
+            return ov
+    return None
+
+
+def _compute_tender_pricing_payload(
+    t: Tender,
+    ao_estimation_mad: Optional[float],
+    target_margin_pct: float,
+    default_logistics_mad: float,
+    default_tva_rate: float,
+    saved_override: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    from src.engine.cost_estimator import CostEstimator
+
+    payload = CostEstimator.estimate_tender(
+        portal_id=t.portal_id,
+        source_type=getattr(t, "source_type", "bdc") or "bdc",
+        title=t.title or "",
+        line_items=list(t.line_items or []),
+        ao_estimation_mad=ao_estimation_mad,
+        target_margin_pct=target_margin_pct,
+        default_logistics_mad=default_logistics_mad,
+        default_tva_rate=default_tva_rate,
+        saved_override=saved_override,
+    )
+    payload["reference"] = t.reference
+    return payload
+
+
 @router.get("/tenders/{portal_id}/pricing")
 async def get_tender_pricing_intelligence(
     portal_id: int,
-    target_margin_pct: float = Query(30.0, ge=10.0, le=60.0),
+    target_margin_pct: Optional[float] = Query(None, ge=0.0, le=80.0),
+    profile_name: Optional[str] = Query(None),
     session: AsyncSession = Depends(get_db_session)
 ) -> Dict[str, Any]:
     """
-    Returns real dual-sided pricing corridor:
-    Calculates estimated hardware/labor base cost, floor price (P_floor),
-    recommended bid quote, and queries real historical comparables.
+    Returns line-by-line & dual-sided pricing corridor:
+    - Spec/unit/category-aware CostEstimator (with min/base/max HT range),
+    - Official AO estimation anchoring when present,
+    - Saved operator overrides from TenderPreparation,
+    - Historical comparables from TGR awards.
     """
     stmt = (
         select(Tender)
@@ -1934,42 +1993,30 @@ async def get_tender_pricing_intelligence(
         if ao_row and ao_row.estimation_mad is not None and float(ao_row.estimation_mad) > 0:
             ao_estimation_mad = float(ao_row.estimation_mad)
 
-    # Estimate hardware/services base cost
-    item_count = len(t.line_items) if t.line_items else 1
-    if ao_estimation_mad is not None:
-        # Anchor base cost to official AO estimation (assuming ~30% target margin & 20% TVA)
-        base_cost_ht = round((ao_estimation_mad / 1.20) / 1.30, 2)
-        logistics_cost = 0.0
-    else:
-        # Average base cost estimation based on designation keywords
-        title_lower = t.title.lower()
-        if any(k in title_lower for k in ["camera", "video", "surveillance", "nvr"]):
-            unit_cost = 4500.0
-        elif any(k in title_lower for k in ["logiciel", "application", "site", "donnee"]):
-            unit_cost = 8000.0
-        else:
-            unit_cost = 3500.0
+    default_margin = 25.0
+    default_logistics = 1500.0
+    default_tva = 20.0
+    if profile_name:
+        try:
+            prof = load_profile(profile_name)
+            pd = getattr(prof, "pricing_defaults", None)
+            if pd is not None:
+                default_margin = float(pd.default_margin_pct)
+                default_logistics = float(pd.default_logistics_mad)
+                default_tva = float(pd.default_tva_rate)
+        except Exception:
+            pass
 
-        total_qty = sum(float(i.quantity) for i in t.line_items) if t.line_items else 1.0
-        base_cost_ht = max(15000.0, min(350000.0, total_qty * unit_cost))
-        logistics_cost = 2500.0
-
-    # Dual-sided pricing calculation
-    floor_price_ttc = PricingHelper.calculate_floor_price(
-        estimated_hardware_cost_ht=base_cost_ht,
-        target_margin_percent=0.0, # Break-even floor
-        logistics_cost_mad=logistics_cost,
-        tva_rate=20.0
+    eff_margin = float(target_margin_pct) if target_margin_pct is not None else default_margin
+    saved_override = await _load_pricing_override(portal_id, session)
+    payload = _compute_tender_pricing_payload(
+        t=t,
+        ao_estimation_mad=ao_estimation_mad,
+        target_margin_pct=eff_margin,
+        default_logistics_mad=default_logistics,
+        default_tva_rate=default_tva,
+        saved_override=saved_override,
     )
-
-    recommended_bid_ttc = PricingHelper.calculate_floor_price(
-        estimated_hardware_cost_ht=base_cost_ht,
-        target_margin_percent=target_margin_pct,
-        logistics_cost_mad=logistics_cost,
-        tva_rate=20.0
-    )
-
-    gross_margin_mad = recommended_bid_ttc - floor_price_ttc
 
     # Query historical comparables using a meaningful domain keyword (not boilerplate like 'Fourniture'/'Achat')
     from src.engine.award_similarity import extract_meaningful_tokens
@@ -1985,23 +2032,111 @@ async def get_tender_pricing_intelligence(
         if len(best_kw) >= 5
         else []
     )
+    payload["historical_comparables"] = comparables
+    return payload
 
-    statutory_cap = None if t_source == "ao" else 500000.0
-    return {
-        "portal_id": t.portal_id,
+
+@router.put("/tenders/{portal_id}/pricing")
+async def save_tender_pricing_override(
+    portal_id: int,
+    body: PricingOverridePayload,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Persists custom operator unit costs & logistics into TenderPreparation and returns updated corridor."""
+    from src.engine.bid_prep import build_initial_preparation, save_prep_fallback
+    from src.models.preparation import TenderPreparation
+
+    stmt = (
+        select(Tender)
+        .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+        .where(Tender.portal_id == portal_id)
+    )
+    t = (await session.execute(stmt)).scalar_one_or_none()
+    if not t:
+        raise HTTPException(status_code=404, detail=f"Tender #{portal_id} not found")
+
+    t_source = getattr(t, "source_type", "bdc") or "bdc"
+    ao_row = None
+    ao_estimation_mad = None
+    if t_source == "ao":
+        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == t.portal_id))).scalar_one_or_none()
+        if ao_row and ao_row.estimation_mad is not None and float(ao_row.estimation_mad) > 0:
+            ao_estimation_mad = float(ao_row.estimation_mad)
+
+    override_obj: Optional[Dict[str, Any]] = None
+    if not body.reset:
+        override_obj = {
+            "line_costs_ht": {str(k): round(float(v), 2) for k, v in (body.line_costs_ht or {}).items() if v is not None and float(v) >= 0},
+            "logistics_cost_mad": round(float(body.logistics_cost_mad), 2) if body.logistics_cost_mad is not None else None,
+            "target_margin_pct": round(float(body.target_margin_pct), 2) if body.target_margin_pct is not None else None,
+            "tva_rate": round(float(body.tva_rate), 2) if body.tva_rate is not None else None,
+            "updated_by": user.email,
+        }
+
+    prep = (
+        await session.execute(select(TenderPreparation).where(TenderPreparation.portal_id == portal_id))
+    ).scalar_one_or_none()
+    if prep is None:
+        init_payload = build_initial_preparation(
+            tender=t,
+            ao_detail=ao_row,
+            dce_text_blob="",
+        )
+        prep = TenderPreparation(
+            portal_id=portal_id,
+            source_type=t_source,
+            checklist=init_payload.get("checklist") or [],
+            sourcing_items=init_payload.get("sourcing_items") or [],
+            profiles_needed=init_payload.get("profiles_needed") or [],
+            equipment_needed=init_payload.get("equipment_needed") or [],
+            analysis_meta=dict(init_payload.get("analysis_meta") or {}),
+            notes=init_payload.get("notes") or "",
+            updated_by=user.email,
+        )
+        session.add(prep)
+
+    meta = dict(prep.analysis_meta or {})
+    if override_obj is None:
+        meta.pop("pricing_override", None)
+    else:
+        meta["pricing_override"] = override_obj
+        # Sync saved buy prices onto sourcing_items by index/item_order
+        s_items = list(prep.sourcing_items or [])
+        for idx, si in enumerate(s_items):
+            key = str(si.get("item_order") or (idx + 1))
+            if key in override_obj["line_costs_ht"]:
+                si["buy_price_ht"] = override_obj["line_costs_ht"][key]
+            if override_obj.get("target_margin_pct") is not None:
+                si["margin_pct"] = override_obj["target_margin_pct"]
+        prep.sourcing_items = s_items
+    prep.analysis_meta = meta
+    prep.updated_by = user.email
+    await session.commit()
+
+    save_prep_fallback(portal_id, {
+        "portal_id": portal_id,
         "source_type": t_source,
-        "reference": t.reference,
-        "line_item_count": item_count,
-        "estimation_mad": ao_estimation_mad,
-        "base_cost_ht": round(base_cost_ht, 2),
-        "floor_price_ttc": round(floor_price_ttc, 2),
-        "recommended_bid_ttc": round(recommended_bid_ttc, 2),
-        "gross_margin_mad": round(gross_margin_mad, 2),
-        "target_margin_pct": target_margin_pct,
-        "statutory_cap_mad": statutory_cap, # Decree 2-22-431 Art. 91 (BDC only)
-        "is_within_statutory_cap": True if t_source == "ao" else (recommended_bid_ttc <= 500000.0),
-        "historical_comparables": comparables
-    }
+        "checklist": prep.checklist,
+        "sourcing_items": prep.sourcing_items,
+        "profiles_needed": prep.profiles_needed,
+        "equipment_needed": prep.equipment_needed,
+        "analysis_meta": meta,
+        "notes": prep.notes or "",
+    })
+
+    eff_margin = float(body.target_margin_pct) if body.target_margin_pct is not None else 25.0
+    payload = _compute_tender_pricing_payload(
+        t=t,
+        ao_estimation_mad=ao_estimation_mad,
+        target_margin_pct=eff_margin,
+        default_logistics_mad=1500.0,
+        default_tva_rate=20.0,
+        saved_override=override_obj,
+    )
+    payload["saved"] = True
+    payload["historical_comparables"] = []
+    return payload
 
 _SIMILAR_AWARDS_CACHE: Dict[tuple, Tuple[float, Dict[str, Any]]] = {}
 
@@ -2325,6 +2460,105 @@ async def export_bordereau_csv(
     return Response(
         content=bio.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": build_content_disposition("attachment", filename)},
+    )
+
+
+@router.get("/tenders/{portal_id}/export-pdf")
+async def export_tender_pdf(
+    portal_id: int,
+    mode: str = Query("full", pattern="^(exec|rfq|full)$", description="Mode PDF: exec, rfq ou full"),
+    profile_name: Optional[str] = Query(None, description="Profil entreprise pour le scoring"),
+    margin_pct: float = Query(25.0, ge=5.0, le=60.0, description="Marge cible pour la simulation prix"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_file_download_user),
+):
+    """
+    Generates an executive-grade A4 PDF document for a BDC or AO tender:
+    - ``exec``: 1-2 page Fiche Exécutive Décisionnelle
+    - ``rfq``: External-safe Demande de Prix Fournisseur (zero internal scores/margins)
+    - ``full``: Dossier Complet d'Analyse & Soumission
+    """
+    eff_profile = profile_name or getattr(user, "default_profile", None) or "special_ai_hybrid"
+    detail = await get_tender_detail(
+        portal_id=portal_id,
+        profile_name=eff_profile,
+        authorization=None,
+        session=session,
+    )
+    tender_dict = detail.model_dump()
+
+    pricing_data: Optional[Dict[str, Any]] = None
+    similar_data: Optional[Dict[str, Any]] = None
+    buyer_hint: Optional[Dict[str, Any]] = None
+    brief_data: Optional[Dict[str, Any]] = None
+    files_list: List[Dict[str, Any]] = []
+
+    if mode != "rfq":
+        try:
+            pricing_data = await get_tender_pricing_intelligence(
+                portal_id=portal_id,
+                target_margin_pct=max(10.0, min(60.0, float(margin_pct))),
+                session=session,
+            )
+        except Exception:
+            pricing_data = None
+        try:
+            similar_data = await get_tender_similar_awards(
+                portal_id=portal_id,
+                min_similarity=20.0,
+                limit=12,
+                session=session,
+            )
+        except Exception:
+            similar_data = None
+        if detail.buyer_name:
+            try:
+                from src.engine.buyer_radar import BuyerRadar
+                buyer_hint = await BuyerRadar(session).get_buyer_dossier(buyer_name=detail.buyer_name)
+            except Exception:
+                buyer_hint = None
+        try:
+            from src.api.routes.ao_brief import load_ao_brief
+            brief_data = load_ao_brief(portal_id)
+        except Exception:
+            brief_data = None
+        try:
+            from pathlib import Path as _Path
+            from src.api.routes.attachments import list_cached_zip_files
+            cache_zip = _Path("data/attachments") / f"tender_{portal_id}.zip"
+            if cache_zip.exists() and cache_zip.stat().st_size > 0:
+                zf_info = list_cached_zip_files(cache_zip, portal_id=portal_id)
+                files_list = list(zf_info.get("files") or [])
+        except Exception:
+            files_list = []
+
+    company: Dict[str, Any] = {}
+    try:
+        from src.api.routes.company_profile import load_company_profile
+        company = load_company_profile()
+    except Exception:
+        company = {}
+
+    from src.engine.pdf_dossier import build_tender_pdf_bytes
+    pdf_bytes = build_tender_pdf_bytes(
+        tender=tender_dict,
+        mode=mode,
+        pricing=pricing_data,
+        similar_awards=similar_data,
+        buyer_art91_hint=buyer_hint,
+        attachment_files=files_list,
+        ao_brief=brief_data,
+        company_profile=company,
+    )
+
+    file_tag = "AO" if tender_dict.get("source_type") == "ao" else "BDC"
+    mode_tag = {"exec": "Executive", "rfq": "RFQ_Fournisseur", "full": "Dossier_Complet"}.get(mode, mode)
+    safe_ref = (tender_dict.get("reference") or str(portal_id)).replace("/", "-").replace("\\", "-").replace(" ", "_")
+    filename = f"Bergag_{file_tag}_{portal_id}_{mode_tag}_{safe_ref[:40]}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
         headers={"Content-Disposition": build_content_disposition("attachment", filename)},
     )
 

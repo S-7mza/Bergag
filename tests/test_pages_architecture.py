@@ -33,10 +33,10 @@ def test_avis_detail_page_renders_with_og_tags():
     assert "Dossier #409807" in res.text
     assert 'property="og:title"' in res.text
     assert "/static/js/pages/avis_detail.js" in res.text
-    assert "radar_dossiers.js?v=20261209a" in res.text
+    assert "radar_dossiers.js?v=20261209b" in res.text
     assert "runFullOfferAnalysis()" in res.text
-    assert "Statut &amp; Alignement du Dossier" in res.text or "Statut & Alignement du Dossier" in res.text
-    assert "Synthèse Décisionnelle &amp; Vigilance" in res.text
+    assert "Contrôle Limites" in res.text
+    assert "Synthèse Moteur IA" in res.text
     assert "Cadre Art. 91, Fenêtre &amp; Intégrité Acheteur" in res.text
     assert "Note de Décision &amp; Points de Vigilance" not in res.text
     assert "Pas pour moi" not in res.text
@@ -48,10 +48,10 @@ def test_ao_detail_page_renders():
     assert res.status_code == 200
     assert "Appel d'Offres #10001065517" in res.text
     assert "/static/js/pages/ao_detail.js" in res.text
-    assert "radar_dossiers.js?v=20261209a" in res.text
+    assert "radar_dossiers.js?v=20261209b" in res.text
     assert "runFullOfferAnalysis()" in res.text
-    assert "Statut &amp; Alignement du Dossier" in res.text or "Statut & Alignement du Dossier" in res.text
-    assert "Synthèse Décisionnelle &amp; Points de Vigilance AO" in res.text
+    assert "Contrôle Limites" in res.text
+    assert "Synthèse Moteur IA" in res.text
     assert "Clauses Administratives, Ouverture &amp; Qualifications" in res.text
     assert "Note de Décision &amp; Clauses Éliminatoires" not in res.text
     assert "Pas pour moi" not in res.text

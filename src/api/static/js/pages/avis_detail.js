@@ -34,14 +34,6 @@ function avisDetailPage(portalId) {
             await this.loadDossier();
         },
 
-        recalculatePricing() {
-            const baseCost = this.pricing?.base_cost_ht || 25000;
-            const margin = Number(this.targetMarginPct || 25) / 100;
-            const ht = baseCost * (1 + margin);
-            this.calculatedQuoteTtc = ht * 1.2;
-            this.calculatedGrossMargin = ht - baseCost;
-        },
-
         async loadDossier() {
             this.loading = true;
             this.error = '';
@@ -65,11 +57,10 @@ function avisDetailPage(portalId) {
                 this.recalculatePricing();
                 this.loading = false;
 
-                window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}`)
+                window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}&profile_name=${encodeURIComponent(profile)}`)
                     .then(async (r) => {
                         if (r.ok) {
-                            this.pricing = await r.json();
-                            this.recalculatePricing();
+                            this.applyPricingPayload(await r.json());
                         }
                     })
                     .catch(() => {});

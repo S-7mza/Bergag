@@ -1,0 +1,144 @@
+<!-- Annexe A: Interactive Per-Line Chiffrage & Margin Simulator (Shared BDC & AO) -->
+<div class="bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
+    <button type="button" @click="accPricing = !accPricing"
+            class="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-slate-900/60">
+        <span class="font-bold text-slate-100 text-xs flex items-center gap-2">
+            <span class="text-slate-400" x-text="accPricing ? '▾' : '▸'"></span>
+            <span>Annexe A · Simulation Chiffrage &amp; Marge</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border"
+                  :class="pricing?.is_sourced
+                      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                      : 'bg-amber-500/15 border-amber-500/35 text-amber-300'"
+                  x-text="pricing?.estimation_source === 'user_override'
+                      ? '✓ Saisi'
+                      : (pricing?.estimation_source === 'ao_estimation' ? '✓ Est. MO' : '⚠️ À sourcer')"></span>
+        </span>
+        <span class="text-[11px] font-mono text-emerald-400 font-bold"
+              x-text="'Devis: ' + Math.round(calculatedQuoteTtc || 0).toLocaleString('fr-FR') + ' DH TTC'"></span>
+    </button>
+
+    <div x-show="accPricing" x-cloak class="p-4 border-t border-slate-800/70 space-y-3.5">
+        <!-- Source & Range Banner -->
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] px-3 py-2 rounded-xl border"
+             :class="pricing?.is_sourced
+                 ? 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200'
+                 : 'bg-amber-950/15 border-amber-500/30 text-amber-200'">
+            <div>
+                <span class="font-bold"
+                      x-text="pricing?.estimation_source === 'user_override'
+                          ? '✓ Chiffrage personnalisé sauvegardé'
+                          : (pricing?.estimation_source === 'ao_estimation'
+                              ? '✓ Rétro-calculé depuis l\'Estimation Officielle MO (' + Math.round(pricing?.estimation_mad || 0).toLocaleString('fr-FR') + ' DH)'
+                              : '⚠️ Coût estimé par spécifications & unités (à confirmer par devis fournisseur)')"></span>
+                <span x-show="!pricing?.is_sourced && pricing?.cost_min_ht && pricing?.cost_max_ht"
+                      class="block text-[10px] font-mono opacity-85"
+                      x-text="'Fourchette HT marché : ' + Math.round(pricing.cost_min_ht).toLocaleString('fr-FR') + ' – ' + Math.round(pricing.cost_max_ht).toLocaleString('fr-FR') + ' DH HT'"></span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="saveCustomPricing()" :disabled="pricingSaving"
+                        class="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[10px] disabled:opacity-50">
+                    <span x-text="pricingSaving ? '⏳...' : '💾 Enregistrer'"></span>
+                </button>
+                <button type="button" x-show="pricing?.estimation_source === 'user_override' && $store.app.user?.role !== 'viewer'"
+                        @click="resetCustomPricing()" :disabled="pricingSaving"
+                        class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[10px] font-semibold">↺ Auto</button>
+            </div>
+        </div>
+
+        <!-- Per-Line Editable Cost Table -->
+        <div x-show="pricingLines.length > 0" class="rounded-xl border border-slate-800 overflow-x-auto">
+            <table class="w-full text-left border-collapse text-[11px]">
+                <thead>
+                    <tr class="bg-slate-900/70 text-[9px] font-mono uppercase text-slate-400 border-b border-slate-800">
+                        <th class="px-2.5 py-2 w-10">N°</th>
+                        <th class="px-2.5 py-2">Poste &amp; Catégorie</th>
+                        <th class="px-2.5 py-2 text-center w-16">Qté</th>
+                        <th class="px-2.5 py-2 text-right w-36">Coût Unit. HT (DH)</th>
+                        <th class="px-2.5 py-2 text-right w-28">Sous-total HT</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/60">
+                    <template x-for="(ln, idx) in pricingLines" :key="'pln-' + ln.key">
+                        <tr class="align-top">
+                            <td class="px-2.5 py-2 font-mono font-bold text-slate-400" x-text="String(ln.item_order || (idx + 1)).padStart(2, '0')"></td>
+                            <td class="px-2.5 py-2 space-y-0.5 min-w-[180px]">
+                                <div class="font-semibold text-slate-200 line-clamp-2 leading-snug" x-text="ln.designation"></div>
+                                <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                    <span class="px-1.5 py-0.2 rounded bg-slate-800 text-indigo-300 font-mono" x-text="ln.category"></span>
+                                    <span class="text-slate-500" x-text="ln.rationale"></span>
+                                </div>
+                            </td>
+                            <td class="px-2.5 py-2 text-center font-mono text-slate-300 whitespace-nowrap"
+                                x-text="ln.quantity + ' ' + (ln.unit || 'U')"></td>
+                            <td class="px-2.5 py-2 text-right">
+                                <input type="number" min="0" step="100"
+                                       x-model.number="ln.unit_cost_ht"
+                                       @input="recalculatePricing()"
+                                       class="w-28 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-right font-mono text-xs text-white focus:border-emerald-500 outline-none">
+                                <div x-show="ln.unit_min_ht && ln.unit_max_ht && ln.unit_min_ht !== ln.unit_max_ht"
+                                     class="text-[9px] font-mono text-slate-500 mt-0.5"
+                                     x-text="'[' + Math.round(ln.unit_min_ht / 1000) + 'k–' + Math.round(ln.unit_max_ht / 1000) + 'k]'"></div>
+                            </td>
+                            <td class="px-2.5 py-2 text-right font-mono font-bold text-slate-100 tabular-nums whitespace-nowrap"
+                                x-text="Math.round((Number(ln.quantity || 1) * Number(ln.unit_cost_ht || 0))).toLocaleString('fr-FR') + ' DH'"></td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Logistics + Margin + TVA Controls -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <div>
+                <label class="text-[10px] text-slate-400 font-semibold block mb-1">Logistique / Livraison / Garantie HT (DH)</label>
+                <input type="number" min="0" step="100" x-model.number="logisticsCostMad" @input="recalculatePricing()"
+                       class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs text-white focus:border-emerald-500 outline-none">
+            </div>
+            <div>
+                <div class="flex justify-between items-center mb-1">
+                    <label class="text-[10px] text-slate-400 font-semibold">Marge cible (%)</label>
+                    <span class="font-mono font-bold text-emerald-400 text-xs" x-text="targetMarginPct + '%'"></span>
+                </div>
+                <input type="range" :min="tender.profile_config?.pricing_defaults?.min_margin_pct ?? 5"
+                       :max="tender.profile_config?.pricing_defaults?.max_margin_pct ?? 55"
+                       step="1" x-model.number="targetMarginPct" @input="recalculatePricing()" class="w-full accent-emerald-500">
+            </div>
+            <div>
+                <label class="text-[10px] text-slate-400 font-semibold block mb-1">TVA (%)</label>
+                <input type="number" min="0" max="30" step="1" x-model.number="tvaRate" @input="recalculatePricing()"
+                       class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs text-white focus:border-emerald-500 outline-none">
+            </div>
+        </div>
+
+        <!-- Live Pricing KPIs -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center font-mono">
+            <div class="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
+                <span class="text-[9px] text-slate-500 block uppercase">Coût Total HT</span>
+                <span class="text-xs font-bold text-slate-200" x-text="Math.round((baseCostHt || 0) + (logisticsCostMad || 0)).toLocaleString('fr-FR') + ' DH'"></span>
+            </div>
+            <div class="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
+                <span class="text-[9px] text-slate-500 block uppercase">Plancher TTC (0%)</span>
+                <span class="text-xs font-bold text-amber-300" x-text="Math.round(calculatedFloorTtc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+            </div>
+            <div class="p-2.5 rounded-xl border"
+                 :class="tender.source_type !== 'ao' && calculatedQuoteTtc > 500000
+                     ? 'bg-rose-500/15 border-rose-500/40'
+                     : 'bg-emerald-500/10 border-emerald-500/30'">
+                <span class="text-[9px] block uppercase font-bold"
+                      :class="tender.source_type !== 'ao' && calculatedQuoteTtc > 500000 ? 'text-rose-300' : 'text-emerald-400'">Devis TTC</span>
+                <span class="text-xs font-black"
+                      :class="tender.source_type !== 'ao' && calculatedQuoteTtc > 500000 ? 'text-rose-300' : 'text-emerald-400'"
+                      x-text="Math.round(calculatedQuoteTtc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+            </div>
+            <div class="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
+                <span class="text-[9px] text-slate-500 block uppercase">Marge Brute HT</span>
+                <span class="text-xs font-bold text-indigo-400" x-text="Math.round(calculatedGrossMargin || 0).toLocaleString('fr-FR') + ' DH'"></span>
+            </div>
+        </div>
+
+        <div x-show="tender.source_type !== 'ao' && calculatedQuoteTtc > 500000" x-cloak
+             class="px-3 py-2 rounded-lg bg-rose-950/30 border border-rose-500/40 text-rose-300 text-[11px] font-semibold">
+            ⚠️ Attention : votre devis dépasse le plafond légal Art. 91 de 500 000 DH TTC pour un Bon de Commande.
+        </div>
+    </div>
+</div>

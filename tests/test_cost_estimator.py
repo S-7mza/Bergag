@@ -1,0 +1,113 @@
+from types import SimpleNamespace
+
+from src.engine.cost_estimator import CostEstimator
+
+
+def test_gpu_workstation_425550_not_15k_floor():
+    items = [
+        SimpleNamespace(
+            item_order=1,
+            designation="Station de calcul haute performance pour calcul GPU, intelligence artificielle",
+            technical_specs="Carte graphique dédiée 16 Go GDDR7, >= 8900 cœurs CUDA, >= 1300 TOPS, 32 Go DDR5, écran 27 pouces IPS, Windows 11 Pro",
+            unit="U",
+            quantity=1,
+        )
+    ]
+    res = CostEstimator.estimate_tender(
+        portal_id=425550,
+        source_type="bdc",
+        title="Achat d'une station de calcul au profit de l'ENSA Berrechid",
+        line_items=items,
+        target_margin_pct=22.0,
+        default_logistics_mad=1500.0,
+    )
+    assert res["base_cost_ht"] == 65000.0
+    assert res["cost_min_ht"] == 48000.0
+    assert res["cost_max_ht"] == 95000.0
+    assert res["is_sourced"] is False
+    assert res["estimation_source"] == "auto_specs_heuristic"
+    assert res["line_estimates"][0]["category"] == "Station Calcul GPU / IA Haute Perf."
+    # (65000 + 1500) * 1.22 * 1.20 = 97356.0
+    assert res["recommended_bid_ttc"] == 97356.0
+
+
+def test_metric_cabling_uses_linear_rate():
+    items = [
+        SimpleNamespace(
+            item_order=1,
+            designation="Fourniture et pose câble réseau Cat6 FTP",
+            technical_specs="Pose sous goulotte avec raccordement",
+            unit="ml",
+            quantity=500,
+        )
+    ]
+    res = CostEstimator.estimate_tender(
+        portal_id=999001,
+        source_type="bdc",
+        title="Extension câblage informatique",
+        line_items=items,
+    )
+    # 500 ml * 35 DH/ml = 17500 DH HT (not 500 * 3500 capped at 350k)
+    assert res["base_cost_ht"] == 17500.0
+    assert res["line_estimates"][0]["category"] == "Câblage & Pose (ml)"
+
+
+def test_ao_estimation_anchoring():
+    items = [
+        SimpleNamespace(item_order=1, designation="Serveur rack Xeon", technical_specs="", unit="U", quantity=2),
+        SimpleNamespace(item_order=2, designation="Switch PoE 48 ports", technical_specs="", unit="U", quantity=4),
+    ]
+    res = CostEstimator.estimate_tender(
+        portal_id=10001060000,
+        source_type="ao",
+        title="Infrastructure serveur et réseau",
+        line_items=items,
+        ao_estimation_mad=360000.0,
+        target_margin_pct=25.0,
+    )
+    assert res["is_sourced"] is True
+    assert res["estimation_source"] == "ao_estimation"
+    # 360000 / 1.20 / 1.25 = 240000 HT total
+    assert abs(res["base_cost_ht"] - 240000.0) < 5.0
+    assert abs(res["recommended_bid_ttc"] - 360000.0) < 10.0
+    assert res["statutory_cap_mad"] is None
+
+
+def test_user_override_exact_math_and_art91_cap_warning():
+    items = [
+        SimpleNamespace(item_order=1, designation="Station GPU", technical_specs="", unit="U", quantity=1),
+    ]
+    res = CostEstimator.estimate_tender(
+        portal_id=425550,
+        source_type="bdc",
+        title="Station GPU",
+        line_items=items,
+        saved_override={
+            "line_costs_ht": {"1": 72000.0},
+            "logistics_cost_mad": 2000.0,
+            "target_margin_pct": 22.0,
+            "tva_rate": 20.0,
+        },
+    )
+    assert res["is_sourced"] is True
+    assert res["estimation_source"] == "user_override"
+    assert res["base_cost_ht"] == 72000.0
+    # (72000 + 2000) * 1.22 * 1.20 = 108336.0
+    assert res["recommended_bid_ttc"] == 108336.0
+    assert res["is_within_statutory_cap"] is True
+
+    # Verify Art. 91 cap alert when exceeding 500k TTC
+    over = CostEstimator.estimate_tender(
+        portal_id=425550,
+        source_type="bdc",
+        title="Station GPU",
+        line_items=items,
+        saved_override={
+            "line_costs_ht": {"1": 400000.0},
+            "logistics_cost_mad": 0.0,
+            "target_margin_pct": 20.0,
+        },
+    )
+    assert over["recommended_bid_ttc"] == 576000.0
+    assert over["is_within_statutory_cap"] is False
+    assert any("500 000 DH" in w for w in over["warnings"])

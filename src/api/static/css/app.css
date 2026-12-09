@@ -623,25 +623,58 @@ html.light .doc-bordereau tbody tr:nth-child(even) {
         box-shadow: none !important;
         background: #ffffff !important;
         border-radius: 0 !important;
+        color: #0f172a !important;
     }
-    .doc-letterhead,
-    .doc-registry,
-    .doc-registry-cell,
-    .doc-sheet section,
-    .doc-sheet div {
-        background-color: transparent !important;
+    .doc-letterhead {
+        background: #f8fafc !important;
+        border-bottom: 2px solid #cbd5e1 !important;
     }
     .doc-registry {
         border: 1px solid #cbd5e1 !important;
-        background: #f8fafc !important;
+        background: #e2e8f0 !important;
     }
     .doc-registry-cell {
         background: #ffffff !important;
-        border-color: #e2e8f0 !important;
+        border: 1px solid #e2e8f0 !important;
     }
-    .doc-sheet * {
+    .doc-inset,
+    .doc-spec-chip {
+        background: #f8fafc !important;
+        border: 1px solid #cbd5e1 !important;
+    }
+    .doc-sheet h1,
+    .doc-sheet h2,
+    .doc-sheet h3,
+    .doc-sheet td,
+    .doc-sheet th {
         color: #0f172a !important;
-        border-color: #cbd5e1 !important;
+    }
+    .doc-sheet .text-slate-400,
+    .doc-sheet .text-slate-500 {
+        color: #475569 !important;
+    }
+    .doc-sheet .text-slate-100,
+    .doc-sheet .text-slate-200,
+    .doc-sheet .text-slate-300,
+    .doc-sheet .text-white {
+        color: #1e293b !important;
+    }
+    .doc-sheet .text-emerald-300,
+    .doc-sheet .text-emerald-400 {
+        color: #047857 !important;
+    }
+    .doc-sheet .text-amber-200,
+    .doc-sheet .text-amber-300 {
+        color: #b45309 !important;
+    }
+    .doc-sheet .text-rose-300 {
+        color: #be123c !important;
+    }
+    .doc-sheet .text-indigo-200,
+    .doc-sheet .text-indigo-300,
+    .doc-sheet .text-cyan-300,
+    .doc-sheet .text-violet-200 {
+        color: #3730a3 !important;
     }
     .doc-sheet .line-clamp-2,
     .doc-sheet .line-clamp-3,
