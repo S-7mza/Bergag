@@ -179,7 +179,7 @@
                         <span x-show="pricing?.base_cost_ht" x-cloak
                               class="px-2.5 py-1 rounded-lg doc-inset font-bold"
                               :class="pricing?.is_sourced ? 'text-emerald-400' : 'text-amber-300'"
-                              x-text="(pricing?.is_sourced ? 'Coût HT : ' : 'Est. HT : ') + ((!pricing.is_sourced && pricing.cost_min_ht && pricing.cost_max_ht && pricing.cost_min_ht !== pricing.cost_max_ht) ? (Math.round(pricing.cost_min_ht / 1000) + 'k–' + Math.round(pricing.cost_max_ht / 1000) + 'k DH') : (Math.round(pricing.base_cost_ht).toLocaleString('fr-FR') + ' DH'))"></span>
+                              x-text="(pricing?.is_sourced ? 'Coût HT : ' : 'Est. HT : ') + ((!pricing.is_sourced && pricing.cost_min_ht && pricing.cost_max_ht && pricing.cost_min_ht !== pricing.cost_max_ht) ? (Math.round(pricing.cost_min_ht / 1000) + 'k–' + Math.round(pricing.cost_max_ht / 1000) + 'k DH') : formatMadAmount(pricing.base_cost_ht))"></span>
                     </div>
                 </div>
 
@@ -280,9 +280,9 @@
                         {% include "partials/offer_cps_explorer.html" %}
                     </section>
 
-                    <!-- ZONE 3: STRATEGIC ANALYSIS, PRICING & COMPETITION -->
-                    <section class="space-y-3 pt-2 border-t border-slate-800/70">
-                        <!-- 3A. Compact Expandable AI Rationale + Prompt Shortcut -->
+                    <!-- ZONE 3: STRATEGIC ANALYSIS (Desktop inline only; mobile opens via ••• modal) -->
+                    <section x-show="tender.llm_reasoning || tender.xyz_evaluation"
+                             class="hidden sm:block print-hide-rfq pt-2 border-t border-slate-800/70">
                         {% include "partials/offer_ai_reasoning.html" %}
                     </section>
 

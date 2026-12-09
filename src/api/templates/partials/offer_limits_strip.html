@@ -40,12 +40,15 @@
         </div>
 
         <!-- 2. Plafond Art. 91 (BDC segment matching) ou Caution / Estimation (AO) -->
-        <div class="rounded-xl border p-2.5 space-y-0.5"
+        <div class="rounded-xl border p-2.5 space-y-0.5 cursor-pointer transition-colors"
+             role="button" tabindex="0"
+             @click="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_ligne?.ligne_label)"
+             @keydown.enter.prevent="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_ligne?.ligne_label)"
              :class="tender.source_type === 'ao'
-                 ? (tender.ao_detail?.caution_provisoire_mad ? 'bg-amber-950/20 border-amber-500/35 text-amber-200' : 'bg-slate-900/70 border-slate-800 text-slate-200')
+                 ? (tender.ao_detail?.caution_provisoire_mad ? 'bg-amber-950/20 border-amber-500/35 text-amber-200 hover:border-amber-400' : 'bg-slate-900/70 border-slate-800 text-slate-200 hover:border-indigo-400')
                  : (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capPct >= 85
-                     ? 'bg-rose-950/20 border-rose-500/40 text-rose-200'
-                     : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200')">
+                     ? 'bg-rose-950/20 border-rose-500/40 text-rose-200 hover:border-rose-400'
+                     : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200 hover:border-emerald-400')">
             <div class="text-[9px] font-mono uppercase tracking-wider opacity-80"
                  x-text="tender.source_type === 'ao' ? '2. Caution &amp; Budget MO' : (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capExact ? '2. Plafond Art. 91 (Ce secteur)' : '2. Plafond Art. 91 (500k/an)')"></div>
             <div class="font-bold leading-snug"
@@ -56,8 +59,8 @@
                          : '✓ Plafond annuel 500k DH')"></div>
             <div class="text-[10px] opacity-80 truncate"
                  x-text="tender.source_type === 'ao'
-                     ? (tender.ao_detail?.estimation_mad ? ('Est. MO : ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH TTC') : (tender.ao_detail?.attribution_mode || 'Moins-disant'))
-                     : (buyerArt91Hint?.found ? buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capLabel : 'Pas d\'alerte de dépassement')"></div>
+                     ? ((tender.ao_detail?.estimation_mad ? ('Est. MO : ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH TTC') : (tender.ao_detail?.attribution_mode || 'Moins-disant')) + ' →')
+                     : (buyerArt91Hint?.found ? (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capLabel + ' →') : 'Voir détail Art. 91 →')"></div>
         </div>
 
         <!-- 3. Intégrité & Capture acheteur (Segment-aware) -->

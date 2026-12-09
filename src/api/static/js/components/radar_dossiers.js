@@ -1001,7 +1001,7 @@ window.BergagDossierMixin = function () {
             } catch (e) {}
         },
 
-        async openBuyerDossier(buyerName, yearOverride = undefined, fromHistory = false) {
+        async openBuyerDossier(buyerName, yearOverride = undefined, fromHistory = false, focusLigneLabel = null) {
             if (!buyerName) return;
             this.competitorDossierOpen = false;
             this.awardDetailOpen = false;
@@ -1016,6 +1016,14 @@ window.BergagDossierMixin = function () {
                 const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(buyerName)}${qs}`);
                 if (res.ok) {
                     this.buyerDossier = await res.json();
+                    if (focusLigneLabel && Array.isArray(this.buyerDossier?.lignes_budgetaires)) {
+                        const matchIdx = this.buyerDossier.lignes_budgetaires.findIndex(
+                            lg => lg.ligne_label === focusLigneLabel
+                        );
+                        if (matchIdx >= 0) {
+                            this.buyerDossierExpandedLine = matchIdx;
+                        }
+                    }
                 } else {
                     this.buyerDossier = { buyer_name: buyerName, found: false, lignes_budgetaires: [], ao_awards: [] };
                 }
