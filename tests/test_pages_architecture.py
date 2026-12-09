@@ -37,7 +37,8 @@ def test_avis_detail_page_renders_with_og_tags():
     assert "runFullOfferAnalysis()" in res.text
     assert "Contrôle Limites" in res.text
     assert "Synthèse Moteur IA" in res.text
-    assert "Cadre Art. 91, Fenêtre &amp; Intégrité Acheteur" in res.text
+    assert "Cadre Art. 91, Fenêtre &amp; Intégrité Acheteur" not in res.text
+    assert "Garantie exigée" in res.text
     assert "Note de Décision &amp; Points de Vigilance" not in res.text
     assert "Pas pour moi" not in res.text
     assert "formatUrgencyLabel(tender.deadline_at)" in res.text

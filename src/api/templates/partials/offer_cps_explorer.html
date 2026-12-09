@@ -67,11 +67,8 @@
                     </div>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
-                    <a :href="f.click_url" :target="f.is_browser_renderable ? '_blank' : '_self'"
-                       class="px-2 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/30 text-[10px] font-semibold"
-                       title="Ouvrir le fichier">👁️ Ouvrir</a>
                     <button type="button" @click="openTextPreview(f.raw_path)"
-                            class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-[10px] font-semibold"
+                            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-[10px] font-semibold"
                             title="Lire le texte extrait / OCR">📖 OCR</button>
                 </div>
             </div>

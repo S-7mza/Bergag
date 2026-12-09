@@ -57,15 +57,9 @@
             </div>
         </div>
 
-        <!-- Inline Quick Preview (Collapsible) -->
-        <div x-show="aoPromptText" x-cloak class="space-y-1.5">
-            <div class="flex items-center justify-between text-[10px] text-slate-400">
-                <span x-text="aoPromptMeta?.cps_included ? '📄 Contenu CPS inclus' : (aoPromptMeta?.has_zip ? '📦 Pièces jointes incluses' : '📝 Métadonnées & bordereau')"></span>
-                <button type="button" @click="aoPromptShowPreview = !aoPromptShowPreview" class="text-indigo-300 hover:underline font-semibold"
-                        x-text="aoPromptShowPreview ? '🙈 Masquer l’aperçu' : '👁️ Aperçu rapide'"></button>
-            </div>
-            <textarea x-show="aoPromptShowPreview" rows="5" x-model="aoPromptText"
-                      class="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-lg text-[11px] font-mono text-slate-300 outline-none focus:border-indigo-500"></textarea>
+        <!-- Quick Prompt Status -->
+        <div x-show="aoPromptText" x-cloak class="text-[10px] text-slate-400">
+            <span x-text="aoPromptMeta?.cps_included ? '📄 Contenu CPS inclus' : (aoPromptMeta?.has_zip ? '📦 Pièces jointes incluses' : '📝 Métadonnées & bordereau')"></span>
         </div>
 
         <!-- Clean Synthesis Block -->

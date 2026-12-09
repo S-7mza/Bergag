@@ -1,7 +1,7 @@
 {% from "partials/_info_toolkit.html" import info_plus %}
-<!-- Zone 3A: Compact Expandable AI Synthesis + X/Y/Z Tier & Decision Drivers -->
+<!-- Zone 3A: Compact Expandable AI Synthesis + X/Y/Z Tier & Decision Drivers (Desktop inline; Mobile via ••• popup) -->
 <div x-show="tender.llm_reasoning || tender.xyz_evaluation" x-data="{ reasoningExpanded: false }"
-     class="print-hide-rfq rounded-xl border p-3.5 space-y-2"
+     class="hidden sm:block print-hide-rfq rounded-xl border p-3.5 space-y-2"
      :class="tender.decision_verdict === 'GO' ? 'bg-emerald-950/15 border-emerald-500/30' : (tender.decision_verdict === 'CONSIDER' ? 'bg-amber-950/15 border-amber-500/30' : 'bg-slate-950/75 border-slate-800')">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-1.5">
@@ -80,3 +80,79 @@
         </template>
     </ul>
 </div>
+
+<!-- Mobile Popup Modal for Synthèse Moteur IA (opened from ••• near "À étudier") -->
+<template x-teleport="body">
+    <div x-show="aiSynthesisModalOpen" x-cloak
+         @keydown.escape.window="aiSynthesisModalOpen = false"
+         class="sm:hidden fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end justify-center p-2 overflow-hidden"
+         style="z-index:99990;">
+        <div @click.outside="aiSynthesisModalOpen = false"
+             class="w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden rounded-2xl bg-[#0d111a] border border-indigo-500/40 shadow-2xl">
+            <div style="flex-shrink:0;" class="px-4 py-3 border-b border-slate-800 bg-slate-950 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span x-text="tender.decision_verdict === 'GO' ? '✅' : '💡'"></span>
+                    <span class="text-xs font-black text-white truncate">Synthèse Moteur IA</span>
+                    <span x-show="tender.xyz_evaluation?.priority_tier"
+                          class="px-1.5 py-0.5 rounded font-mono text-[10px] font-black border"
+                          :class="tender.xyz_evaluation?.priority_tier === 'P1'
+                              ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                              : (tender.xyz_evaluation?.priority_tier === 'P2'
+                                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                                  : 'bg-slate-800 border-slate-700 text-slate-300')"
+                          x-text="tender.xyz_evaluation?.priority_tier"></span>
+                </div>
+                <button type="button" @click="aiSynthesisModalOpen = false"
+                        class="px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs font-bold">✕</button>
+            </div>
+
+            <div style="flex:1 1 0%;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;" class="p-4 space-y-3 text-xs">
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <span x-show="tender.xyz_evaluation"
+                          class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold bg-indigo-500/10 border border-indigo-500/30 text-indigo-200"
+                          x-text="'Fit ' + Math.round(tender.xyz_evaluation?.technical_fit_x || 0) + '% · Val ' + Math.round(tender.xyz_evaluation?.commercial_value_y || 0) + '% · Gain ' + Math.round(tender.xyz_evaluation?.win_probability_z || 0) + '%'"></span>
+                    <template x-for="(chip, cidx) in parseDecisionNote(tender).chips.filter(c => c.label !== 'Calibrage' && c.label !== 'Swipe' && c.label !== 'Nature')" :key="'mchip-' + cidx">
+                        <span class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border bg-slate-900/90 border-slate-700/80 text-slate-300"
+                              x-text="chip.label + ' · ' + chip.value"></span>
+                    </template>
+                    <template x-for="tech in parseDecisionNote(tender).technologies" :key="'mtech-' + tech">
+                        <span class="px-2 py-0.5 rounded-md font-mono text-[10px] bg-violet-500/15 border border-violet-500/35 text-violet-200"
+                              x-text="tech"></span>
+                    </template>
+                </div>
+
+                <p x-show="parseDecisionNote(tender).recommendation || tender.llm_reasoning"
+                   class="text-xs text-slate-200 leading-relaxed whitespace-pre-line"
+                   x-text="parseDecisionNote(tender).recommendation || tender.llm_reasoning"></p>
+
+                <ul x-show="(tender.xyz_evaluation?.attention_drivers?.length || 0) > 0"
+                    class="pt-2 border-t border-slate-800/70 space-y-1.5 text-[11px]">
+                    <template x-for="(drv, dIdx) in (tender.xyz_evaluation?.attention_drivers || [])" :key="'mdrv-' + dIdx">
+                        <li class="flex items-start gap-2 text-slate-300">
+                            <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold shrink-0 border"
+                                  :class="String(drv.impact || '').startsWith('-')
+                                      ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                                      : (String(drv.impact || '').startsWith('+')
+                                          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                                          : 'bg-slate-800 border-slate-700 text-slate-300')"
+                                  x-text="drv.axis + ' · ' + drv.impact"></span>
+                            <span class="min-w-0">
+                                <strong class="text-slate-100 font-semibold" x-text="drv.label"></strong>
+                                <span x-show="drv.detail" class="text-slate-400" x-text="' — ' + drv.detail"></span>
+                            </span>
+                        </li>
+                    </template>
+                </ul>
+            </div>
+
+            <div style="flex-shrink:0;" class="px-4 py-3 border-t border-slate-800 bg-slate-950 flex items-center justify-between gap-2">
+                <button type="button" @click="aiSynthesisModalOpen = false"
+                        class="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold">Fermer</button>
+                <button type="button" @click="aiSynthesisModalOpen = false; runFullOfferAnalysis()"
+                        class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">
+                    <span x-text="aoPromptText ? '✨ Ouvrir Étude IA' : '⚡ Étude IA (Prompt)'"></span>
+                </button>
+            </div>
+        </div>
+    </div>
+</template>

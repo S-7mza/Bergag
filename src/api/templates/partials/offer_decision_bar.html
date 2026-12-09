@@ -1,45 +1,48 @@
-{% from "partials/_info_toolkit.html" import info_plus %}
-<!-- Zone 4: Sticky Bottom Decision Bar (Always reachable AFTER reviewing Limits, Bordereau/Lots & CPS) -->
-<div class="no-print sticky bottom-0 z-30 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 rounded-b-2xl px-3.5 sm:px-5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 shadow-[0_-10px_30px_rgba(0,0,0,0.45)] relative">
-    <!-- Left: Profile Relevance Calibration (Oui / Non) -->
-    <div class="flex items-center gap-1.5 shrink-0">
-        <span class="hidden md:inline text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-0.5">Pertinent :</span>
-        <button type="button" @click="submitAlignmentVote(tender?.portal_id, true)"
-                :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'aligned' ? 'bg-emerald-500 text-slate-950 font-extrabold' : 'bg-slate-900 text-slate-300 border border-slate-700 hover:border-emerald-500/50'"
-                class="px-2 py-1.5 rounded-lg text-[11px] leading-tight transition-colors" title="Confirmer pertinent pour notre profil">👍 Oui</button>
-        <button type="button" @click="submitAlignmentVote(tender?.portal_id, false)"
-                :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned' ? 'bg-rose-500 text-white font-extrabold' : 'bg-slate-900 text-slate-300 border border-slate-700 hover:border-rose-500/50'"
-                class="px-2 py-1.5 rounded-lg text-[11px] leading-tight transition-colors" title="Hors profil (Non)">👎 Non</button>
-        {{ info_plus(
-            "Calibration Profil",
-            "Voter Oui/Non entraîne automatiquement le filtre de votre secteur actif pour améliorer la précision des prochains scores.",
-            "RLHF",
-            "left"
-        ) }}
-    </div>
-
-    <!-- Right: Final GO / Study / No-Go Actions -->
-    <div class="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
-        <button type="button" @click="applyChecklistOpen = !applyChecklistOpen; setAction('in_preparation')"
-                class="flex-1 sm:flex-initial py-2 px-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl text-xs font-black whitespace-nowrap">
-            🚀 Je postule (GO)
-        </button>
-        <button type="button" @click="setAction('shortlisted')"
-                class="py-2 px-3.5 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-xl text-xs font-bold whitespace-nowrap">
-            🔖 À étudier
-        </button>
-        <button type="button" @click="setAction('rejected')"
-                class="hidden sm:inline-flex py-2 px-3 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 rounded-xl text-xs font-bold whitespace-nowrap">
-            ⛔ No-Go
-        </button>
-        <button type="button" @click="moreMenuOpen = !moreMenuOpen"
-                class="px-3 py-2 bg-slate-900 border border-slate-700 text-slate-200 rounded-xl text-xs font-bold shrink-0">•••</button>
-    </div>
+<!-- Zone 4: Unified 1-Line Sticky Decision Bar (Max 2 visible CTAs + •••) -->
+<div class="no-print doc-decision-bar sticky bottom-0 z-30 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 rounded-b-2xl px-3.5 sm:px-5 py-2.5 flex items-center gap-2 shadow-[0_-10px_30px_rgba(0,0,0,0.45)]">
+    <button type="button" @click="applyChecklistOpen = !applyChecklistOpen; setAction('in_preparation')"
+            class="flex-1 py-2.5 px-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap transition-colors">
+        <span>🚀</span> <span>Je postule</span>
+    </button>
+    <button type="button" @click="setAction('shortlisted')"
+            class="flex-1 py-2.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors">
+        <span>🔖</span> <span>À étudier</span>
+    </button>
+    <button type="button" @click="moreMenuOpen = !moreMenuOpen"
+            class="px-3.5 py-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl text-xs font-bold shrink-0 transition-colors"
+            title="Plus d'actions">
+        •••
+    </button>
 
     <div x-show="moreMenuOpen" x-cloak @click.away="moreMenuOpen = false"
-         class="absolute bottom-full right-4 mb-2 w-60 bg-[#11141b] border border-white/10 rounded-2xl shadow-2xl p-2 space-y-1 z-40">
-        <button type="button" @click="setAction('rejected'); moreMenuOpen = false" class="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-500/15 text-rose-300 text-xs font-semibold">⛔ Pas pour nous (No-Go)</button>
-        <button type="button" @click="setAction('bidded'); moreMenuOpen = false" class="w-full text-left px-3 py-2 rounded-xl hover:bg-cyan-500/15 text-cyan-300 text-xs font-semibold">✓ Marquer Offre Soumise</button>
-        <a x-show="tender.portal_url" :href="tender.portal_url" target="_blank" rel="noopener noreferrer" class="block px-3 py-2 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold">🏛️ Voir sur le Portail ↗</a>
+         class="absolute bottom-full right-3.5 sm:right-5 mb-2 w-64 bg-[#11141b] border border-white/10 rounded-2xl shadow-2xl p-2 space-y-1 z-40">
+        <!-- Profile Relevance Calibration (Oui / Non) -->
+        <div class="px-2 py-1.5 border-b border-white/5 mb-1">
+            <div class="text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1.5">Calibration Profil (Secteur)</div>
+            <div class="flex items-center gap-1.5">
+                <button type="button" @click="submitAlignmentVote(tender?.portal_id, true); moreMenuOpen = false"
+                        :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'aligned' ? 'bg-emerald-500 text-slate-950 font-extrabold' : 'bg-slate-900 text-slate-300 border border-slate-700 hover:border-emerald-500/50'"
+                        class="flex-1 px-2.5 py-1.5 rounded-lg text-xs leading-tight transition-colors">👍 Oui</button>
+                <button type="button" @click="submitAlignmentVote(tender?.portal_id, false); moreMenuOpen = false"
+                        :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned' ? 'bg-rose-500 text-white font-extrabold' : 'bg-slate-900 text-slate-300 border border-slate-700 hover:border-rose-500/50'"
+                        class="flex-1 px-2.5 py-1.5 rounded-lg text-xs leading-tight transition-colors">👎 Non</button>
+            </div>
+        </div>
+
+        <button type="button"
+                x-show="tender.llm_reasoning || tender.xyz_evaluation"
+                @click="aiSynthesisModalOpen = true; moreMenuOpen = false"
+                class="sm:hidden w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold flex items-center justify-between gap-2">
+            <span>💡 Synthèse Moteur IA</span>
+            <span x-show="tender.xyz_evaluation?.priority_tier"
+                  class="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/35 font-mono text-[9px] font-bold"
+                  x-text="tender.xyz_evaluation?.priority_tier"></span>
+        </button>
+        <button type="button" @click="setAction('rejected'); moreMenuOpen = false"
+                class="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-500/15 text-rose-300 text-xs font-semibold">⛔ Pas pour nous (No-Go)</button>
+        <button type="button" @click="setAction('bidded'); moreMenuOpen = false"
+                class="w-full text-left px-3 py-2 rounded-xl hover:bg-cyan-500/15 text-cyan-300 text-xs font-semibold">✓ Marquer Offre Soumise</button>
+        <a x-show="tender.portal_url" :href="tender.portal_url" target="_blank" rel="noopener noreferrer"
+           class="block px-3 py-2 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold">🏛️ Voir sur le Portail ↗</a>
     </div>
 </div>

@@ -41,14 +41,26 @@
                 <div class="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto">
                     <div class="flex flex-wrap items-center gap-1.5">
                         <button type="button" @click="runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
-                                class="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0 disabled:opacity-60">
+                                class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0 disabled:opacity-60 transition-all"
+                                :class="aiValidationHistory?.applied_sections?.length
+                                    ? 'bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300'
+                                    : 'bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950'">
                             <span x-text="fullAnalysisRunning ? '⏳' : '⚡'"></span>
-                            <span x-text="fullAnalysisRunning ? 'Analyse...' : 'Analyser'"></span>
+                            <span x-text="fullAnalysisRunning ? 'Étude...' : 'Étude IA'"></span>
                         </button>
                         <a href="/dossier/{{ portal_id }}/preparer"
-                           class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0">
-                            <span>🛠️</span> <span>Préparer</span>
+                           class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-all"
+                           :class="aiValidationHistory?.applied_sections?.length
+                               ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 shadow-sm'
+                               : 'bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300'">
+                            <span>📝</span> <span>Préparer Offre</span>
                         </a>
+                        {{ info_plus(
+                            "Étude IA vs Préparer Offre",
+                            "1) Étude IA : récupère les pièces/OCR, génère le Prompt IA et met à jour le devis et le score Go/No-Go. 2) Préparer Offre : ouvre le studio de soumission (checklist Décret 2-22-431, sourcing, CVs et export DOCX/XLSX/ZIP).",
+                            "2 étapes",
+                            "left"
+                        ) }}
                     </div>
                     <div class="flex items-center gap-1.5">
                         <div class="relative">
@@ -99,7 +111,7 @@
                 </div>
 
                 <!-- 1. FIRST-GLANCE EXECUTIVE BRIEF / CARTOUCHE -->
-                <div class="doc-letterhead px-4 sm:px-8 py-4 sm:py-6 space-y-3.5">
+                <div class="doc-letterhead px-4 sm:px-8 py-4 sm:py-5 space-y-3">
                     <!-- Top row: Compact classification + Verdict Pill -->
                     <div class="flex items-start justify-between gap-2.5">
                         <div class="space-y-1 min-w-0">
@@ -107,13 +119,8 @@
                                 <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono font-extrabold text-[10px] tracking-wider uppercase">
                                     BDC &middot; Art. 91
                                 </span>
-                                <span class="px-2 py-0.5 rounded bg-slate-900/80 border border-slate-700/80 font-mono text-[11px] text-slate-200 truncate max-w-[180px] sm:max-w-none"
+                                <span class="px-2 py-0.5 rounded bg-slate-900/80 border border-slate-700/80 font-mono text-[11px] text-slate-200 truncate max-w-[200px] sm:max-w-none"
                                       x-text="'N° ' + (tender.reference || 'N/A')"></span>
-                                <span class="hidden sm:inline-block px-2 py-0.5 rounded bg-slate-900/80 border border-slate-700/80 font-mono text-[10px] text-slate-400"
-                                      x-text="'TGR #' + tender.portal_id"></span>
-                            </div>
-                            <div class="text-[10px] font-mono text-slate-500 truncate">
-                                Portail Marchés Publics (TGR) &middot; Décret n° 2-22-431
                             </div>
                         </div>
 
@@ -144,7 +151,7 @@
                         <div class="text-[11px] sm:text-xs text-slate-400 font-medium" x-text="tender.prestation_type || tender.main_category || 'Prestation sur Bon de Commande'"></div>
                     </div>
 
-                    <!-- Who & Where (Buyer + Location) -->
+                    <!-- Who, Where & Key Dates/Cost (Compact 1-Row Strip) -->
                     <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 text-xs">
                         <button type="button" @click="openBuyerDossier(tender.buyer_name)"
                                 class="inline-flex items-center gap-1.5 text-left font-bold text-indigo-300 hover:text-indigo-200 underline decoration-indigo-500/40 underline-offset-2 leading-snug">
@@ -155,57 +162,24 @@
                             <span>📍</span>
                             <span x-text="tender.execution_location || 'Maroc (National)'"></span>
                         </span>
-                        <button x-show="buyerArt91Hint?.found" type="button" @click="openBuyerDossier(tender.buyer_name)"
-                                class="px-2 py-0.5 rounded text-[10px] font-mono font-semibold border bg-indigo-500/10 text-indigo-300 border-indigo-500/25">
-                            <span x-text="'Art. 91 : ' + (buyerArt91Hint?.lignes_budgetaires?.[0]?.exhaustion_pct || 0) + '% · ' + (buyerArt91Hint?.lignes_count || 0) + ' ligne(s) →'"></span>
-                        </button>
                     </div>
 
-                    <!-- Vital Signs KPI Strip (Above the fold!) -->
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                        <!-- 1. Deadline + Countdown -->
-                        <div class="doc-inset rounded-xl px-3 py-2 space-y-0.5">
-                            <div class="text-[9px] font-mono uppercase tracking-wider text-slate-500">Date Limite</div>
-                            <div class="text-[11px] font-bold font-mono text-slate-100 truncate" x-text="formatShortDate(tender.deadline_at)"></div>
-                            <div class="text-[10px] font-mono font-bold" :class="countdownClass(tender.deadline_at)" x-text="formatCountdown(tender.deadline_at)"></div>
-                        </div>
-                        <!-- 2. Line Items -->
-                        <div class="doc-inset rounded-xl px-3 py-2 space-y-0.5">
-                            <div class="text-[9px] font-mono uppercase tracking-wider text-slate-500">Bordereau</div>
-                            <div class="text-xs font-extrabold font-mono text-white" x-text="(tender.line_items?.length || 0) + ' prix'"></div>
-                            <div class="text-[10px] font-mono text-slate-400 truncate"
-                                 x-text="'TVA ' + (tender.line_items?.[0]?.tva_rate ?? 20) + '% · ' + (tender.line_items?.[0]?.unit || 'Unité')"></div>
-                        </div>
-                        <!-- 3. Budget / Cap -->
-                        <div class="doc-inset rounded-xl px-3 py-2 space-y-0.5">
-                            <div class="text-[9px] font-mono uppercase tracking-wider text-slate-500"
-                                 x-text="pricing?.is_sourced ? 'Coût Chiffré HT' : (pricing?.base_cost_ht ? 'Est. Coût HT (À sourcer)' : 'Plafond BDC')"></div>
-                            <div class="text-xs font-extrabold font-mono tabular-nums"
-                                 :class="pricing?.is_sourced ? 'text-emerald-400' : (pricing?.base_cost_ht ? 'text-amber-300' : 'text-emerald-400')"
-                                 x-text="pricing?.base_cost_ht
-                                     ? ((!pricing.is_sourced && pricing.cost_min_ht && pricing.cost_max_ht && pricing.cost_min_ht !== pricing.cost_max_ht)
-                                         ? (Math.round(pricing.cost_min_ht / 1000) + 'k–' + Math.round(pricing.cost_max_ht / 1000) + 'k DH')
-                                         : (Math.round(pricing.base_cost_ht).toLocaleString('fr-FR') + ' DH'))
-                                     : '≤ 500 000 DH'"></div>
-                            <div class="text-[10px] font-mono text-slate-400 truncate"
-                                 x-text="pricing?.is_sourced ? 'Chiffrage saisi' : (pricing?.base_cost_ht ? 'Fourchette auto · voir Annexe A' : 'TTC / an (Art. 91)')"></div>
-                        </div>
-                        <!-- 4. Published Date & Window -->
-                        <div class="doc-inset rounded-xl px-3 py-2 space-y-0.5">
-                            <div class="text-[9px] font-mono uppercase tracking-wider text-slate-500">Publication</div>
-                            <div class="text-[11px] font-bold font-mono text-slate-200 truncate" x-text="formatShortDate(tender.published_at, false)"></div>
-                            <div class="text-[10px] font-mono text-slate-400 truncate" x-text="'Délai : ' + formatPublicationWindow(tender)"></div>
-                        </div>
-                    </div>
-
-                    <!-- Single Urgent Deadline Strip (Only shown when <48h, zero reasoning duplication) -->
-                    <div x-show="isUrgent48h(tender.deadline_at)" x-cloak
-                         class="rounded-xl border px-3 py-2 text-[11px] bg-amber-950/25 border-amber-500/40 text-amber-200 flex items-center justify-between gap-2">
-                        <div class="font-bold text-amber-300 flex items-center gap-1.5">
-                            <span>⚠️</span>
-                            <span x-text="'Urgent : ' + formatUrgencyLabel(tender.deadline_at) + ' — soumission prioritaire requise.'"></span>
-                        </div>
-                        <span class="hidden sm:inline font-mono text-[10px] text-amber-300/80 shrink-0" x-text="tender.status || 'Actif'"></span>
+                    <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                        <span class="px-2.5 py-1 rounded-lg doc-inset text-slate-300">
+                            <span class="text-slate-500">Publié :</span>
+                            <span class="font-semibold text-slate-200" x-text="formatShortDate(tender.published_at, false)"></span>
+                        </span>
+                        <span class="px-2.5 py-1 rounded-lg doc-inset flex items-center gap-1.5"
+                              :class="isUrgent48h(tender.deadline_at) ? 'border-amber-500/40 bg-amber-950/20 text-amber-200' : 'text-slate-200'">
+                            <span class="text-slate-500">Limite :</span>
+                            <span class="font-bold" x-text="formatShortDate(tender.deadline_at)"></span>
+                            <span x-show="isUrgent48h(tender.deadline_at)" x-cloak class="font-bold text-amber-300"
+                                  x-text="'· ⚠️ ' + formatUrgencyLabel(tender.deadline_at)"></span>
+                        </span>
+                        <span x-show="pricing?.base_cost_ht" x-cloak
+                              class="px-2.5 py-1 rounded-lg doc-inset font-bold"
+                              :class="pricing?.is_sourced ? 'text-emerald-400' : 'text-amber-300'"
+                              x-text="(pricing?.is_sourced ? 'Coût HT : ' : 'Est. HT : ') + ((!pricing.is_sourced && pricing.cost_min_ht && pricing.cost_max_ht && pricing.cost_min_ht !== pricing.cost_max_ht) ? (Math.round(pricing.cost_min_ht / 1000) + 'k–' + Math.round(pricing.cost_max_ht / 1000) + 'k DH') : (Math.round(pricing.base_cost_ht).toLocaleString('fr-FR') + ' DH'))"></span>
                     </div>
                 </div>
 
@@ -223,6 +197,12 @@
                                 <span>Contenu à Livrer — Bordereau des Prix (<span x-text="(tender.line_items || []).length"></span> lignes)</span>
                             </div>
                             <div class="no-print flex flex-wrap items-center gap-2">
+                                <span class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-300"
+                                      x-text="'TVA ' + (tender.line_items?.[0]?.tva_rate ?? 20) + '%'"></span>
+                                <span x-show="tender.line_items?.some(li => li.warranty_required)" x-cloak
+                                      class="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-[10px] font-mono text-amber-300">
+                                    Garantie exigée
+                                </span>
                                 <a :href="'/api/tenders/' + tender.portal_id + '/export-bordereau'" target="_blank"
                                    class="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-emerald-400 rounded-lg text-[11px] font-semibold border border-slate-700/80 inline-flex items-center gap-1">
                                     <span>📥</span> Exporter CSV
@@ -300,58 +280,16 @@
                         {% include "partials/offer_cps_explorer.html" %}
                     </section>
 
-                    <!-- ZONE 3: STRATEGIC ANALYSIS, REGULATORY FRAMEWORK, PRICING & COMPETITION -->
+                    <!-- ZONE 3: STRATEGIC ANALYSIS, PRICING & COMPETITION -->
                     <section class="space-y-3 pt-2 border-t border-slate-800/70">
                         <!-- 3A. Compact Expandable AI Rationale + Prompt Shortcut -->
                         {% include "partials/offer_ai_reasoning.html" %}
-
-                        <!-- § II. Cadre Réglementaire & Clauses Art. 91 -->
-                        <div class="doc-section-title text-slate-400 pt-1 flex items-center gap-1.5">
-                            <span class="text-emerald-400">§ II.</span>
-                            <span>Cadre Art. 91, Fenêtre &amp; Intégrité Acheteur</span>
-                            {{ info_plus(
-                                "Plafond Art. 91 (Décret 2-22-431)",
-                                "Un Bon de Commande est plafonné à 500 000 MAD TTC par an et par ligne budgétaire acheteur. Bergag suit le cumul consommé et la concentration des attributaires sur ce secteur.",
-                                "Art. 91",
-                                "left"
-                            ) }}
-                        </div>
-                        <div class="doc-registry rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 gap-px">
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Fenêtre Réglementaire</span>
-                                <span class="font-semibold text-slate-100 block"
-                                      x-text="'Publication → Remise : ' + formatPublicationWindow(tender)"></span>
-                            </div>
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Dépôt &amp; Plafond Annuel</span>
-                                <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <span class="font-semibold text-slate-200">Électronique · marchespublics.gov.ma</span>
-                                    <a x-show="tender.portal_url" :href="tender.portal_url" target="_blank" rel="noopener noreferrer"
-                                       class="no-print text-[10px] font-mono font-bold text-indigo-300 hover:underline shrink-0">Portail TGR ↗</a>
-                                </div>
-                            </div>
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Intégrité &amp; Attribution Acheteur</span>
-                                <span class="font-semibold block"
-                                      :class="tender.dedicated_risk?.dominant_winner ? 'text-amber-300' : 'text-slate-200'"
-                                      x-text="tender.dedicated_risk?.dominant_winner
-                                          ? ('Titulaire récurrent : ' + tender.dedicated_risk.dominant_winner.name + ' (' + tender.dedicated_risk.dominant_winner.share_pct + '% · ' + tender.dedicated_risk.dominant_winner.wins + '/' + tender.dedicated_risk.dominant_winner.total + ')')
-                                          : (buyerArt91Hint?.found
-                                              ? ((buyerArt91Hint.total_bdc_count || 0) + ' BDC attribués · ' + (buyerArt91Hint.overall_concentration?.distinct_winners_count || 0) + ' attributaire(s) distinct(s)')
-                                              : 'Aucune capture acheteur détectée')"></span>
-                            </div>
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Statut &amp; Conditions Fiscales</span>
-                                <span class="font-semibold text-slate-200 block"
-                                      x-text="(tender.status || 'En cours') + ' · TVA ' + (tender.line_items?.[0]?.tva_rate ?? 20) + '%' + (tender.line_items?.some(li => li.warranty_required) ? ' · Garantie exigée' : '')"></span>
-                            </div>
-                        </div>
                     </section>
 
-                    <!-- SECTION III: ANNEXES DÉCISIONNELLES -->
+                    <!-- SECTION II: ANNEXES DÉCISIONNELLES -->
                     <section class="print-hide-rfq space-y-2.5 pt-2 border-t border-slate-800/70">
                         <div class="doc-section-title text-slate-400 mb-1">
-                            <span class="text-emerald-400">§ III.</span>
+                            <span class="text-emerald-400">§ II.</span>
                             <span>Chiffrage, Benchmark Marché &amp; Studio Expert</span>
                         </div>
 
@@ -367,17 +305,6 @@
                                       x-text="(similarAwards?.price_estimation?.median_mad ?? similarAwards?.price_estimation?.median_amount_mad) ? ((similarAwards?.price_estimation?.is_high_dispersion ? 'Indicatif: ~' : 'Médiane: ') + Math.round(similarAwards.price_estimation.median_mad ?? similarAwards.price_estimation.median_amount_mad).toLocaleString('fr-FR') + ' DH (n=' + (similarAwards.price_estimation.sample_size || 0) + ')') : 'Analyse marché'"></span>
                             </button>
                             <div x-show="accConcurrence" x-cloak class="p-4 border-t border-slate-800/70 space-y-3">
-                                <div x-show="buyerArt91Hint?.found" @click="openBuyerDossier(tender.buyer_name)"
-                                     class="p-3 rounded-xl bg-indigo-950/30 hover:bg-indigo-950/50 border border-indigo-500/30 cursor-pointer flex items-center justify-between gap-3">
-                                    <div>
-                                        <div class="text-[11px] font-bold text-indigo-200"
-                                             x-text="'Art. 91 · ' + buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capLabel + ' (' + buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capPct + '%)'"></div>
-                                        <div class="text-[10px] text-slate-400"
-                                             x-text="buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).concTitle + ' · ' + buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).concSub.replace(/\s*→\s*$/, '')"></div>
-                                    </div>
-                                    <span class="text-[10px] font-mono text-indigo-300 font-bold">Lignes →</span>
-                                </div>
-
                                 <div x-show="similarAwards?.price_estimation?.sample_size > 0" class="space-y-2">
                                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center font-mono text-[11px]">
                                         <div class="bg-slate-900 p-2 rounded-xl border border-slate-800">
@@ -476,41 +403,6 @@
                             </div>
                         </div>
                     </section>
-
-                    <!-- Guided 4-Step "Je postule" Checklist Drawer -->
-                    <div x-show="applyChecklistOpen" x-cloak class="no-print p-4 rounded-2xl bg-emerald-950/25 border border-emerald-500/40 space-y-3">
-                        <div class="flex items-center justify-between">
-                            <span class="font-bold text-emerald-300">🚀 Plan d'Action Soumission en 4 Étapes (BDC)</span>
-                            <button type="button" @click="applyChecklistOpen = false" class="text-slate-400 hover:text-white">&times;</button>
-                        </div>
-                        <div class="space-y-2 text-[11px] text-slate-200">
-                            <label class="flex items-start gap-2 cursor-pointer">
-                                <input type="checkbox" x-model="applyStep1Done" class="mt-0.5 accent-emerald-500 rounded">
-                                <span><strong>Étape 1 —</strong> Vérifier les exigences &amp; ouvrir le Dossier CPS (.ZIP)</span>
-                            </label>
-                            <div class="flex flex-wrap items-center justify-between gap-2">
-                                <label class="flex items-start gap-2 cursor-pointer">
-                                    <input type="checkbox" x-model="applyStep2Done" class="mt-0.5 accent-emerald-500 rounded">
-                                    <span><strong>Étape 2 —</strong> Chiffrer l'offre (<strong class="font-mono text-emerald-300" x-text="Math.round(calculatedQuoteTtc || 0).toLocaleString('fr-FR') + ' DH TTC'"></strong>)</span>
-                                </label>
-                                <div class="flex items-center gap-1.5">
-                                    <button type="button" @click="accPricing = true" class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-emerald-300 text-[10px] font-semibold">💰 Simulateur</button>
-                                    <a :href="'/api/tenders/' + tender.portal_id + '/export-bordereau'" target="_blank" class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-[10px] font-semibold">📥 Bordereau CSV</a>
-                                </div>
-                            </div>
-                            <div class="space-y-1">
-                                <span class="block text-slate-300"><strong>Étape 3 —</strong> Note rapide d'équipe (optionnel) :</span>
-                                <input type="text" x-model="applyStep3Note" placeholder="Ex: Demander prix fournisseur X avant jeudi..."
-                                       class="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none focus:border-emerald-500/50">
-                            </div>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-emerald-500/20">
-                            <a x-show="tender.portal_url" :href="tender.portal_url" target="_blank" rel="noopener noreferrer"
-                               class="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl text-xs font-black">🏛️ Étape 4 : Ouvrir Portail TGR ↗</a>
-                            <button type="button" @click="setAction('bidded')"
-                                    class="px-3.5 py-2 bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-200 border border-cyan-500/40 rounded-xl text-xs font-bold">✓ Marquer comme Offre Soumise</button>
-                        </div>
-                    </div>
                 </div>
 
                 <!-- ZONE 4: STICKY BOTTOM DECISION BAR -->

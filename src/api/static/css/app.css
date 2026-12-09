@@ -199,6 +199,8 @@ html.light [class*="bg-\[\#0a"],
 html.light [class*="bg-\[\#0b"],
 html.light [class*="bg-\[\#0d"],
 html.light [class*="bg-\[\#0e12"],
+html.light [class*="bg-\[\#0e13"],
+html.light [class*="bg-\[\#10"],
 html.light [class*="bg-\[\#15"],
 html.light [class*="bg-slate-950"]:not([class*="fixed"]),
 html.light [class*="bg-slate-800"],
@@ -242,7 +244,8 @@ html.light [class*="divide-slate-"] > *,
 html.light [class*="divide-slate-"] > :not([hidden]) ~ :not([hidden]) {
     border-color: #e2e8f0 !important;
 }
-html.light .text-white { color: #0f172a !important; }
+html.light .text-white,
+html.light .hover\:text-white:hover { color: #0f172a !important; }
 html.light [class*="text-slate-100"],
 html.light [class*="text-slate-200"] { color: #1e293b !important; }
 html.light [class*="text-slate-300"] { color: #334155 !important; }
@@ -623,7 +626,8 @@ html.light .doc-spec-chip {
     background: #f8fafc !important;
     border-color: #e2e8f0 !important;
 }
-html.light .doc-toolbar {
+html.light .doc-toolbar,
+html.light .doc-decision-bar {
     background: rgba(255, 255, 255, 0.96) !important;
     border-color: #cbd5e1 !important;
     box-shadow: 0 4px 16px -4px rgba(15, 23, 42, 0.08) !important;

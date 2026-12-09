@@ -39,6 +39,7 @@ window.BergagDossierMixin = function () {
         analysisWizardStep: 1,
         analysisWizardEchoWarning: false,
         analysisWizardNoProposalsNotice: false,
+        aiSynthesisModalOpen: false,
         aiDraft: {
             apply_line_costs: true,
             line_rows: [],
