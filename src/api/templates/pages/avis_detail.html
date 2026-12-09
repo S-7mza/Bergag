@@ -114,9 +114,9 @@
 
                     <div class="no-print px-4 sm:px-6 pt-3 pb-1 flex items-center justify-between gap-2">
                         <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-400">
-                            01 · Qualification &amp; Éligibilité
+                            01 · Qualification
                         </span>
-                        <span class="text-[10px] font-mono text-slate-500">Décision rapide avant lecture</span>
+                        <span class="text-[10px] font-mono text-slate-500">1er coup d'œil</span>
                     </div>
 
                     <!-- 1. FIRST-GLANCE EXECUTIVE BRIEF / CARTOUCHE -->
@@ -199,19 +199,11 @@
                 </section>
 
                 <!-- STAGE 2 CARD: CONTENU À LIVRER & PIÈCES OFFICIELLES -->
-                <section class="doc-sheet rounded-2xl overflow-hidden border-t-2 border-t-indigo-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-4 text-xs">
-                    <div class="no-print flex items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
-                        <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-indigo-300">
-                            02 · Contenu à Livrer &amp; Pièces
-                        </span>
-                        <span class="text-[10px] font-mono text-slate-500">Spécifications &amp; Dossier CPS</span>
-                    </div>
-
+                <section class="doc-sheet rounded-2xl overflow-hidden border-t-2 border-t-indigo-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-3.5 text-xs">
                     <div class="space-y-3">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <div class="doc-section-title text-slate-300">
-                                <span class="text-emerald-400">§ I.</span>
-                                <span>Contenu à Livrer — Bordereau des Prix (<span x-text="(tender.line_items || []).length"></span> lignes)</span>
+                        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
+                            <div class="doc-section-title text-indigo-300">
+                                <span>02 · Contenu à Livrer — Bordereau (<span x-text="(tender.line_items || []).length"></span>)</span>
                             </div>
                             <div class="no-print flex flex-wrap items-center gap-2">
                                 <span class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-300"
@@ -299,10 +291,10 @@
                 </section>
 
                 <!-- STAGE 3 CARD: CHIFFRAGE, BENCHMARK MARCHÉ & STUDIO EXPERT -->
-                <section class="doc-sheet print-hide-rfq rounded-2xl overflow-hidden border-t-2 border-t-amber-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-4 text-xs">
+                <section class="doc-sheet print-hide-rfq rounded-2xl overflow-hidden border-t-2 border-t-amber-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-3.5 text-xs">
                     <div class="no-print flex items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
                         <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300">
-                            03 · Chiffrage, Benchmark &amp; Stratégie
+                            03 · Chiffrage, Benchmark &amp; Studio Expert
                         </span>
                         <span class="text-[10px] font-mono text-slate-500">Décision prix &amp; concurrence</span>
                     </div>
@@ -312,12 +304,8 @@
                         {% include "partials/offer_ai_reasoning.html" %}
                     </div>
 
-                    <!-- SECTION II: ANNEXES DÉCISIONNELLES -->
+                    <!-- ANNEXES DÉCISIONNELLES -->
                     <div class="space-y-2.5">
-                        <div class="doc-section-title text-slate-400 mb-1">
-                            <span class="text-emerald-400">§ II.</span>
-                            <span>Chiffrage, Benchmark Marché &amp; Studio Expert</span>
-                        </div>
 
                         <!-- Annexe A: Simulateur de prix -->
                         {% include "partials/offer_pricing_simulator.html" %}

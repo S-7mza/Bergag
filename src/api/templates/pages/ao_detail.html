@@ -113,9 +113,9 @@
 
                     <div class="no-print px-4 sm:px-6 pt-3 pb-1 flex items-center justify-between gap-2">
                         <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-400">
-                            01 · Qualification &amp; Éligibilité
+                            01 · Qualification
                         </span>
-                        <span class="text-[10px] font-mono text-slate-500">Décision rapide avant lecture</span>
+                        <span class="text-[10px] font-mono text-slate-500">1er coup d'œil</span>
                     </div>
 
                     <!-- 1. FIRST-GLANCE EXECUTIVE BRIEF / CARTOUCHE APPEL D'OFFRES -->
@@ -198,19 +198,11 @@
                 </section>
 
                 <!-- STAGE 2 CARD: CONTENU À LIVRER & PIÈCES DCE -->
-                <section class="doc-sheet rounded-2xl overflow-hidden border-t-2 border-t-indigo-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-4 text-xs">
-                    <div class="no-print flex items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
-                        <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-indigo-300">
-                            02 · Contenu à Livrer &amp; Pièces DCE
-                        </span>
-                        <span class="text-[10px] font-mono text-slate-500">Lots, RC, CPS &amp; BPDE</span>
-                    </div>
-
+                <section class="doc-sheet rounded-2xl overflow-hidden border-t-2 border-t-indigo-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-3.5 text-xs">
                     <div class="space-y-3">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <div class="doc-section-title text-slate-300">
-                                <span class="text-cyan-400">§ I.</span>
-                                <span>Contenu à Livrer — Lots (<span x-text="tender.ao_detail?.lots?.length || 1"></span>) &amp; Pièces DCE (RC · CPS · BPDE)</span>
+                        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
+                            <div class="doc-section-title text-indigo-300">
+                                <span>02 · Contenu à Livrer — Lots (<span x-text="tender.ao_detail?.lots?.length || 1"></span>) &amp; DCE</span>
                             </div>
                             <span x-show="tender.ao_detail?.dce_size_label" class="text-[10px] font-mono text-cyan-300" x-text="tender.ao_detail?.dce_size_label"></span>
                         </div>
@@ -271,10 +263,10 @@
                 </section>
 
                 <!-- STAGE 3 CARD: CHIFFRAGE, BENCHMARK MARCHÉ & STUDIO EXPERT -->
-                <section class="doc-sheet print-hide-rfq rounded-2xl overflow-hidden border-t-2 border-t-amber-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-4 text-xs">
+                <section class="doc-sheet print-hide-rfq rounded-2xl overflow-hidden border-t-2 border-t-amber-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-3.5 text-xs">
                     <div class="no-print flex items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
                         <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300">
-                            03 · Chiffrage, Benchmark &amp; Stratégie
+                            03 · Chiffrage, Benchmark &amp; Studio Expert
                         </span>
                         <span class="text-[10px] font-mono text-slate-500">Décision prix &amp; concurrence</span>
                     </div>
@@ -285,11 +277,11 @@
                         <!-- 3A. Compact Expandable AI Rationale + Prompt Shortcut -->
                         {% include "partials/offer_ai_reasoning.html" %}
 
-                        <!-- § II. Clauses Administratives, Ouverture & Qualifications (Shown only when AO-specific facts exist) -->
+                        <!-- Clauses Administratives, Ouverture & Qualifications (Shown only when AO-specific facts exist) -->
                         <div x-show="tender.ao_detail?.lieu_ouverture_plis || tender.ao_detail?.modalites_reponse || tender.ao_detail?.contact_administratif || (tender.ao_detail?.references_requises?.length > 0)"
                              x-cloak class="space-y-2.5">
                             <div class="doc-section-title text-slate-400 pt-1 flex items-center gap-1.5">
-                                <span class="text-cyan-400">§ II.</span>
+                                <span class="text-cyan-400">•</span>
                                 <span>Clauses Administratives, Ouverture &amp; Qualifications</span>
                                 {{ info_plus(
                                     "Dépôt & Seuils Décret 2-22-431",
@@ -326,12 +318,8 @@
                         </div>
                     </div>
 
-                    <!-- SECTION III: ANNEXES DÉCISIONNELLES -->
+                    <!-- ANNEXES DÉCISIONNELLES -->
                     <div class="space-y-2.5">
-                        <div class="doc-section-title text-slate-400 mb-1">
-                            <span class="text-cyan-400">§ III.</span>
-                            <span>Simulation Offre, Benchmark Marché &amp; Studio Expert</span>
-                        </div>
 
                         <!-- Annexe A: Simulateur offre financière -->
                         {% include "partials/offer_pricing_simulator.html" %}
