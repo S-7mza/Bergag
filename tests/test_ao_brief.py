@@ -639,3 +639,39 @@ def test_apply_ai_proposals_endpoint_updates_pricing_study_and_prep(tmp_path, mo
         ag_mod.antigravity_study_manager._studies = orig_studies
         ag_mod.antigravity_study_manager.ledger_path = orig_ledger
         app.dependency_overrides.clear()
+
+
+def test_ai_proposals_ignores_template_placeholders_zeroes_and_prompt_echo():
+    from src.engine.ai_proposals import extract_ai_proposals
+
+    # 1. Raw pasted prompt should flag is_prompt_echo=True and never propose placeholder values
+    prompt_echo = """5. FORMAT DE RÉPONSE ATTENDU (EN MARKDOWN STRICT)
+## 6. Résumé JSON
+```json
+{"verdict":"GO|CONSIDER|NO-GO","opportunity_score":0,"system_updates":{"line_costs_ht":{"1":0},"logistics_ht":0,"checklist":["Action critique 1","Action critique 2"],"sourcing_specs":[{"line":1,"spec":"Composant / norme clé à sourcer","estimated_pu_ht":0}]}}
+```"""
+    echo_res = extract_ai_proposals(prompt_echo)
+    assert echo_res["is_prompt_echo"] is True
+    assert echo_res["has_proposals"] is False
+
+    # 2. LLM filled Markdown Devis + Checklist, but left zeroes/example labels in Section 6 JSON
+    partial_llm = """## 1. Verdict
+- **Décision recommandée** : `GO`
+
+## 3. Proposition de Devis Client Détaillé
+| N° | Désignation | Unité | Qté | Coût Revient HT | Marge % | PU Proposé HT | Total HT | Total TTC |
+|---:|---|---|---:|---:|---:|---:|---:|---:|
+| 1 | Station de calcul GPU | U | 1 | 44 500 | 18% | 52 510 | 52 510 | 63 012 |
+
+## 5. Checklist
+- [ ] Joindre fiche technique NVIDIA CUDA 12.8
+
+```json
+{"verdict":"GO|CONSIDER|NO-GO","opportunity_score":0,"system_updates":{"line_costs_ht":{"1":0},"logistics_ht":0,"checklist":["Action critique 1"],"sourcing_specs":[{"line":1,"spec":"Composant / norme clé à sourcer","estimated_pu_ht":0}]}}
+```"""
+    res = extract_ai_proposals(partial_llm)
+    assert res["has_proposals"] is True
+    assert res["line_costs"]["rows"][0]["proposed_unit_ht"] == 44500.0
+    assert res["logistics"]["available"] is False
+    assert res["checklist_items"] == ["Joindre fiche technique NVIDIA CUDA 12.8"]
+    assert res["sourcing_items"] == []

@@ -1238,13 +1238,27 @@ window.BergagDossierMixin = function () {
             const totalHt = costHt * (1 + marginPct / 100);
             const totalTtc = totalHt * (1 + tvaPct / 100);
             const segRem = Number(this.buyerArt91Hint?.matching_ligne?.remaining_mad ?? 500000);
+            const segLabel = this.buyerArt91Hint?.matching_ligne?.ligne_label || '';
             const isBdc = (this.tender?.source_type || 'bdc') !== 'ao';
+            const within500k = totalTtc <= 500000;
+            const withinSeg = !this.buyerArt91Hint?.matching_ligne || totalTtc <= segRem;
+            let art91Msg = '✓ ≤ 500k';
+            if (isBdc) {
+                if (!within500k) {
+                    art91Msg = '⚠️ > Plafond 500 000 DH';
+                } else if (!withinSeg) {
+                    art91Msg = `⚠️ > Reste ${segLabel || 'secteur'} (${Math.round(segRem).toLocaleString('fr-FR')} DH)`;
+                } else if (this.buyerArt91Hint?.matching_ligne) {
+                    art91Msg = `✓ ≤ Reste ${Math.round(segRem).toLocaleString('fr-FR')} DH`;
+                }
+            }
             return {
                 costHt: Math.round(costHt),
                 totalHt: Math.round(totalHt),
                 totalTtc: Math.round(totalTtc),
                 marginPct: Math.round(marginPct * 10) / 10,
-                art91Ok: !isBdc || (totalTtc <= 500000 && (!this.buyerArt91Hint?.matching_ligne || totalTtc <= segRem)),
+                art91Ok: !isBdc || (within500k && withinSeg),
+                art91Msg,
                 segRem: Math.round(segRem),
             };
         },
@@ -1341,7 +1355,9 @@ window.BergagDossierMixin = function () {
                     if (this.aoBriefSummary) this.aoBriefEditMode = false;
                     this.aiValidationHistory = data.validation_history || this.aiValidationHistory;
                     this.aiProposals = data.proposals || null;
-                    if (this.aiProposals?.has_proposals) {
+                    if (this.aiProposals?.is_prompt_echo) {
+                        Alpine.store('app').showToast('⚠️ Vous avez collé le prompt modèle. Collez plutôt la réponse générée par votre IA.', 'warning');
+                    } else if (this.aiProposals?.has_proposals) {
                         this._initAiProposalDraft(this.aiProposals);
                         if (!this.aoBriefDecision && this.aiProposals.detected_verdict) {
                             this.aoBriefDecision = this.aiProposals.detected_verdict === 'GO' ? 'GO' : (this.aiProposals.detected_verdict === 'NO-GO' ? 'NO-GO' : 'STUDY');

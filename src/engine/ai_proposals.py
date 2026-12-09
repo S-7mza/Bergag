@@ -37,8 +37,25 @@ def _parse_mad_number(raw: Any) -> Optional[float]:
         return None
 
 
+_PLACEHOLDER_PATTERNS = (
+    r"^action critique\s*\d*$",
+    r"^composant\s*/\s*norme cl[ée]\s*[àa]\s*sourcer$",
+    r"^<[^>]+>$",
+    r"^(?:x|y|z)\s*:\s*\.{3}$",
+    r"^\.\.\.$",
+    r"^go\|consider\|no-go$",
+)
+
+
+def _is_placeholder_text(text: Any) -> bool:
+    s = re.sub(r"\s+", " ", str(text or "")).strip().lower()
+    if not s:
+        return True
+    return any(re.match(pat, s) for pat in _PLACEHOLDER_PATTERNS)
+
+
 def _extract_json_block(summary: str) -> Optional[Dict[str, Any]]:
-    """Extracts the structured Section 6 JSON object from an AI Markdown response."""
+    """Extracts the structured Section 6 JSON object from an AI Markdown response, skipping prompt templates."""
     if not summary:
         return None
     candidates: List[str] = []
@@ -53,8 +70,13 @@ def _extract_json_block(summary: str) -> Optional[Dict[str, Any]]:
     for raw in reversed(candidates):
         try:
             obj = json.loads(raw)
-            if isinstance(obj, dict):
-                return obj
+            if not isinstance(obj, dict):
+                continue
+            # Ignore raw untouched prompt schema templates
+            verdict_s = str(obj.get("verdict") or "").strip().upper()
+            if verdict_s == "GO|CONSIDER|NO-GO":
+                continue
+            return obj
         except Exception:
             continue
     return None
@@ -174,41 +196,59 @@ def extract_ai_proposals(
     pricing = current_pricing or {}
     study = current_study or {}
     tender = current_tender or {}
+
+    # Guard against saving the raw prompt itself instead of the LLM's reply
+    if summary and ("FORMAT DE RÉPONSE ATTENDU" in summary or "FORMAT DE SYNTHÈSE DÉCISIONNELLE ATTENDU" in summary):
+        if not re.search(r"##\s*1\.", summary.split("FORMAT DE")[0]):
+            return {
+                "has_proposals": False,
+                "is_prompt_echo": True,
+                "sections": [],
+                "has_diff": False,
+                "line_costs": {"available": False, "changed": False, "rows": [], "estimation_source": pricing.get("estimation_source") or "auto"},
+                "logistics": {"available": False, "changed": False, "current_mad": 1500.0, "proposed_mad": 1500.0, "rationale": ""},
+                "margin": {"available": False, "changed": False, "current_pct": 25.0, "proposed_pct": 25.0, "scenario_name": "Équilibré"},
+                "study": None,
+                "checklist_items": [],
+                "sourcing_items": [],
+                "detected_verdict": "",
+            }
+
     json_obj = _extract_json_block(summary) or {}
     sys_upd = json_obj.get("system_updates") if isinstance(json_obj.get("system_updates"), dict) else {}
 
-    # 1. Line-item costs & margin from JSON system_updates or Markdown Section 3 table
+    # 1. Line-item costs & margin from JSON system_updates (positive real numbers) or Markdown Section 3 table
     md_rows = _parse_markdown_devis_table(summary)
     existing_lines = list(pricing.get("line_items") or [])
     cur_line_map = {str(ln.get("item_order") or (idx + 1)): ln for idx, ln in enumerate(existing_lines)}
 
     raw_line_costs = sys_upd.get("line_costs_ht") if isinstance(sys_upd.get("line_costs_ht"), dict) else {}
-    proposed_line_rows: List[Dict[str, Any]] = []
+    json_line_rows: List[Dict[str, Any]] = []
+    for k, val in raw_line_costs.items():
+        key_s = str(k)
+        pu_cost = _parse_mad_number(val)
+        # Treat 0 in placeholder JSON as unset so Markdown table extraction takes precedence
+        if pu_cost is None or pu_cost <= 0:
+            continue
+        cur_ln = cur_line_map.get(key_s, {})
+        qty = float(cur_ln.get("quantity") or 1.0)
+        cur_pu = float(cur_ln.get("unit_cost_ht") or 0.0)
+        json_line_rows.append({
+            "key": key_s,
+            "item_order": cur_ln.get("item_order") or key_s,
+            "designation": cur_ln.get("designation") or f"Article {key_s}",
+            "quantity": qty,
+            "current_unit_ht": round(cur_pu, 2),
+            "proposed_unit_ht": round(pu_cost, 2),
+            "rationale": str(sys_upd.get("cost_rationale") or "Estimation chiffrage IA").strip(),
+        })
 
-    if raw_line_costs:
-        for k, val in raw_line_costs.items():
-            key_s = str(k)
-            pu_cost = _parse_mad_number(val)
-            if pu_cost is None or pu_cost < 0:
-                continue
-            cur_ln = cur_line_map.get(key_s, {})
-            qty = float(cur_ln.get("quantity") or 1.0)
-            cur_pu = float(cur_ln.get("unit_cost_ht") or 0.0)
-            proposed_line_rows.append({
-                "key": key_s,
-                "item_order": cur_ln.get("item_order") or key_s,
-                "designation": cur_ln.get("designation") or f"Article {key_s}",
-                "quantity": qty,
-                "current_unit_ht": round(cur_pu, 2),
-                "proposed_unit_ht": round(pu_cost, 2),
-                "rationale": str(sys_upd.get("cost_rationale") or "Estimation chiffrage IA").strip(),
-            })
-    elif md_rows:
+    proposed_line_rows: List[Dict[str, Any]] = json_line_rows
+    if not proposed_line_rows and md_rows:
         for idx, mr in enumerate(md_rows):
             key_s = str(mr["key"])
             cur_ln = cur_line_map.get(key_s) or (existing_lines[idx] if idx < len(existing_lines) else {})
             qty = float(cur_ln.get("quantity") or mr.get("quantity") or 1.0)
-            # In Section 3 tables, `Coût Revient HT` can be unit or line total; normalize to unit if qty > 1 and matches
             pu_cost = float(mr["cost_ht"])
             cur_pu = float(cur_ln.get("unit_cost_ht") or 0.0)
             if qty > 1 and cur_pu > 0 and abs(pu_cost / qty - cur_pu) < abs(pu_cost - cur_pu):
@@ -223,10 +263,10 @@ def extract_ai_proposals(
                 "rationale": "Extrait tableau devis IA",
             })
 
-    # Fallback: single-line tender where AI gave base_cost_ht at tender level
+    # Fallback: single-line tender where AI gave base_cost_ht > 0 at tender level
     if not proposed_line_rows and len(existing_lines) == 1 and sys_upd.get("base_cost_ht") is not None:
         base_v = _parse_mad_number(sys_upd.get("base_cost_ht"))
-        if base_v is not None and base_v >= 0:
+        if base_v is not None and base_v > 0:
             ln0 = existing_lines[0]
             qty0 = float(ln0.get("quantity") or 1.0)
             proposed_line_rows.append({
@@ -239,23 +279,29 @@ def extract_ai_proposals(
                 "rationale": "Estimation globale IA",
             })
 
-    # 2. Logistics / Hidden costs / Effort
+    # 2. Logistics / Hidden costs / Effort (ignore 0 placeholders in JSON, check Markdown fallback)
     cur_logistics = round(float(pricing.get("logistics_cost_mad") if pricing.get("logistics_cost_mad") is not None else 1500.0), 2)
     prop_logistics = _parse_mad_number(sys_upd.get("logistics_ht"))
+    if prop_logistics is not None and prop_logistics <= 0:
+        prop_logistics = None
     if prop_logistics is None and summary:
         m_log = re.search(
-            r"frais\s+cach[ée]s\s*(?:&|et)?\s*logistiques[^\n:]*[:\-–]\s*([0-9\s.,]+)\s*(?:MAD|DH)",
+            r"frais\s+cach[ée]s\s*(?:&|et)?\s*logistiques[^\n:]*[:\-–]\s*(?:[^\d\n]{0,25})?([0-9][0-9\s.,]*)\s*(?:MAD|DH)",
             summary,
             re.IGNORECASE,
         )
         if m_log:
-            prop_logistics = _parse_mad_number(m_log.group(1))
+            parsed_log = _parse_mad_number(m_log.group(1))
+            if parsed_log is not None and parsed_log > 0:
+                prop_logistics = parsed_log
     logistics_rationale = str(sys_upd.get("logistics_rationale") or "").strip()
+    if _is_placeholder_text(logistics_rationale):
+        logistics_rationale = ""
     effort_jh = _parse_mad_number(sys_upd.get("effort_jh"))
     if not logistics_rationale:
         logistics_rationale = (
             f"Effort ({effort_jh:g} j/h) + transport & garantie"
-            if effort_jh
+            if effort_jh and effort_jh > 0
             else "Transport, installation & frais cachés estimés par l'IA"
         )
 
@@ -278,38 +324,45 @@ def extract_ai_proposals(
         prop_verdict = ""
 
     prop_study: Optional[Dict[str, Any]] = None
-    if json_obj and prop_verdict and json_obj.get("opportunity_score") is not None:
+    opp_num = _parse_mad_number(json_obj.get("opportunity_score")) if json_obj else None
+    if json_obj and prop_verdict and opp_num is not None and opp_num > 0:
+        clean_reasons = [str(r)[:220] for r in (json_obj.get("why_reasons") or []) if not _is_placeholder_text(r)][:6]
+        bid_strat = str(json_obj.get("bid_strategy") or "").strip()[:600]
+        if _is_placeholder_text(bid_strat):
+            bid_strat = ""
         prop_study = {
             "verdict": prop_verdict,
             "priority_tier": str(json_obj.get("priority_tier") or ("P1" if prop_verdict == "GO" else "P2")).upper(),
-            "opportunity_score": min(100.0, max(0.0, float(_parse_mad_number(json_obj.get("opportunity_score")) or 0.0))),
+            "opportunity_score": min(100.0, max(0.0, float(opp_num))),
             "technical_fit_x": min(100.0, max(0.0, float(_parse_mad_number(json_obj.get("technical_fit_x")) or 0.0))),
             "commercial_value_y": min(100.0, max(0.0, float(_parse_mad_number(json_obj.get("commercial_value_y")) or 0.0))),
             "win_probability_z": min(100.0, max(0.0, float(_parse_mad_number(json_obj.get("win_probability_z")) or 0.0))),
-            "why_reasons": [str(r)[:220] for r in (json_obj.get("why_reasons") or [])][:6],
-            "bid_strategy": str(json_obj.get("bid_strategy") or "")[:600],
+            "why_reasons": clean_reasons,
+            "bid_strategy": bid_strat,
             "current_verdict": cur_verdict or "AUTO",
             "current_score": cur_score,
         }
 
-    # 5. Checklist items
+    # 5. Checklist items (strip template placeholders; fall back to Section 5 Markdown `- [ ]`)
     checklist_raw = sys_upd.get("checklist") if isinstance(sys_upd.get("checklist"), list) else []
-    checklist_items = [str(c).strip()[:220] for c in checklist_raw if str(c).strip()]
+    checklist_items = [str(c).strip()[:220] for c in checklist_raw if str(c).strip() and not _is_placeholder_text(c)]
     if not checklist_items:
         checklist_items = _parse_markdown_checklist(summary)
 
-    # 6. Sourcing items
+    # 6. Sourcing items (strip template placeholders)
     sourcing_raw = sys_upd.get("sourcing_specs") if isinstance(sys_upd.get("sourcing_specs"), list) else []
     sourcing_items: List[Dict[str, Any]] = []
     for idx, sr in enumerate(sourcing_raw[:8]):
         if not isinstance(sr, dict):
             continue
         spec_txt = str(sr.get("spec") or sr.get("designation") or "").strip()
-        if not spec_txt:
+        if not spec_txt or _is_placeholder_text(spec_txt):
             continue
         line_k = str(sr.get("line") or sr.get("item_order") or (idx + 1))
         cur_ln = cur_line_map.get(line_k, {})
         pu_est = _parse_mad_number(sr.get("estimated_pu_ht"))
+        if pu_est is not None and pu_est <= 0:
+            pu_est = None
         sourcing_items.append({
             "line_key": line_k,
             "designation": str(sr.get("designation") or cur_ln.get("designation") or f"Article {line_k}")[:120],

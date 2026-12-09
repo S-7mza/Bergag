@@ -33,7 +33,7 @@ def test_avis_detail_page_renders_with_og_tags():
     assert "Dossier #409807" in res.text
     assert 'property="og:title"' in res.text
     assert "/static/js/pages/avis_detail.js" in res.text
-    assert "radar_dossiers.js?v=20261209d" in res.text
+    assert "radar_dossiers.js?v=20261209e" in res.text
     assert "runFullOfferAnalysis()" in res.text
     assert "Contrôle Limites" in res.text
     assert "Synthèse Moteur IA" in res.text
@@ -48,7 +48,7 @@ def test_ao_detail_page_renders():
     assert res.status_code == 200
     assert "Appel d'Offres #10001065517" in res.text
     assert "/static/js/pages/ao_detail.js" in res.text
-    assert "radar_dossiers.js?v=20261209d" in res.text
+    assert "radar_dossiers.js?v=20261209e" in res.text
     assert "runFullOfferAnalysis()" in res.text
     assert "Contrôle Limites" in res.text
     assert "Synthèse Moteur IA" in res.text

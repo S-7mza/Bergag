@@ -474,9 +474,9 @@ Cite les articles/fichiers précis lorsque disponibles et signale **explicitemen
 - Liste `- [ ] ...` complète : **Dossier Administratif**, **Dossier Technique (& Additif)** et **Offre Financière**.
 
 ## 6. Résumé JSON & Synchronisation Système (Obligatoire pour validation automatique)
-Fournis ce bloc JSON complet à la fin de ta réponse afin de permettre la validation point par point dans Bergag (coûts, frais cachés, marge, scoring et checklist) :
+Fournis ce bloc JSON complet à la fin de ta réponse en **remplaçant chaque valeur par tes vrais montants calculés en Sections 2–5** (ne laisse aucun `0` ni libellé générique d'exemple) :
 ```json
-{{"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"...","system_updates":{{"line_costs_ht":{{"1":0}},"logistics_ht":0,"effort_jh":0,"target_margin_pct":20,"scenario_name":"Équilibré","logistics_rationale":"Cautions + livraison + mise en service + SAV","checklist":["Action critique 1","Action critique 2"],"sourcing_specs":[{{"line":1,"spec":"Composant / norme clé à sourcer","estimated_pu_ht":0}}]}}}}
+{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"logistics_ht":"<frais_cachés_et_effort_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Détail chiffré transport + effort J/H + SAV","checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
 ```
 """
 
@@ -657,9 +657,9 @@ Compare avec le corridor historique ci-dessus :
 - Liste `- [ ] ...` des vérifications immédiates (fiches techniques/catalogues, attestation fiscale & CNSS, validité offre, pièces scannées éventuelles, délai livraison engageant).
 
 ## 6. Résumé JSON & Synchronisation Système (Obligatoire pour validation automatique)
-Fournis ce bloc JSON complet à la fin de ta réponse afin de permettre la validation point par point dans Bergag (coûts, frais cachés, marge, scoring et checklist) :
+Fournis ce bloc JSON complet à la fin de ta réponse en **remplaçant chaque valeur par tes vrais montants calculés en Sections 2–5** (ne laisse aucun `0` ni libellé générique d'exemple) :
 ```json
-{{"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"...","system_updates":{{"line_costs_ht":{{"1":0}},"logistics_ht":0,"effort_jh":0,"target_margin_pct":20,"scenario_name":"Équilibré","logistics_rationale":"Cautions + livraison + mise en service + SAV","checklist":["Action critique 1","Action critique 2"],"sourcing_specs":[{{"line":1,"spec":"Composant / norme clé à sourcer","estimated_pu_ht":0}}]}}}}
+{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"logistics_ht":"<frais_cachés_et_effort_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Détail chiffré transport + effort J/H + SAV","checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
 ```
 """
 
@@ -820,6 +820,7 @@ async def generate_ao_ai_prompt(
         pricing_data = await get_tender_pricing_intelligence(
             portal_id=portal_id,
             target_margin_pct=max(10.0, min(60.0, float(target_margin_pct))),
+            profile_name=None,
             session=session,
         )
     except Exception:
@@ -923,7 +924,12 @@ async def _build_brief_proposals_safe(
     cur_tender: Dict[str, Any] = {}
     try:
         from src.api.routes.feed import get_tender_pricing_intelligence
-        cur_pricing = await get_tender_pricing_intelligence(portal_id=portal_id, session=session)
+        cur_pricing = await get_tender_pricing_intelligence(
+            portal_id=portal_id,
+            target_margin_pct=None,
+            profile_name=None,
+            session=session,
+        )
     except Exception:
         cur_pricing = {}
     try:
