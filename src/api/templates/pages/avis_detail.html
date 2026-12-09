@@ -5,7 +5,7 @@
 {% block og_meta %}{{ og_tags | safe }}{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261205b"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261209a"></script>
 <script src="/static/js/pages/avis_detail.js?v=20261203f"></script>
 {% endblock %}
 
@@ -161,12 +161,12 @@
                             <div class="text-[11px] font-bold font-mono text-slate-100 truncate" x-text="formatShortDate(tender.deadline_at)"></div>
                             <div class="text-[10px] font-mono font-bold" :class="countdownClass(tender.deadline_at)" x-text="formatCountdown(tender.deadline_at)"></div>
                         </div>
-                        <!-- 2. Line Items + CPS -->
+                        <!-- 2. Line Items -->
                         <div class="doc-inset rounded-xl px-3 py-2 space-y-0.5">
                             <div class="text-[9px] font-mono uppercase tracking-wider text-slate-500">Bordereau</div>
                             <div class="text-xs font-extrabold font-mono text-white" x-text="(tender.line_items?.length || 0) + ' prix'"></div>
-                            <div class="text-[10px] font-mono" :class="(tender.attachment_available || tender.cached_zip_available) ? 'text-indigo-300 font-semibold' : 'text-slate-500'"
-                                 x-text="(tender.attachment_available || tender.cached_zip_available) ? '📦 Dossier CPS (.ZIP)' : 'Sans PJ'"></div>
+                            <div class="text-[10px] font-mono text-slate-400 truncate"
+                                 x-text="'TVA ' + (tender.line_items?.[0]?.tva_rate ?? 20) + '% · ' + (tender.line_items?.[0]?.unit || 'Unité')"></div>
                         </div>
                         <!-- 3. Budget / Cap -->
                         <div class="doc-inset rounded-xl px-3 py-2 space-y-0.5">
@@ -175,81 +175,121 @@
                                  x-text="pricing?.base_cost_ht ? (Math.round(pricing.base_cost_ht).toLocaleString('fr-FR') + ' DH') : '≤ 500 000 DH'"></div>
                             <div class="text-[10px] font-mono text-slate-400" x-text="pricing?.base_cost_ht ? 'Base estimative' : 'TTC / an (Art. 91)'"></div>
                         </div>
-                        <!-- 4. Published Date -->
+                        <!-- 4. Published Date & Window -->
                         <div class="doc-inset rounded-xl px-3 py-2 space-y-0.5">
                             <div class="text-[9px] font-mono uppercase tracking-wider text-slate-500">Publication</div>
                             <div class="text-[11px] font-bold font-mono text-slate-200 truncate" x-text="formatShortDate(tender.published_at, false)"></div>
-                            <div class="text-[10px] font-mono text-slate-400 truncate" x-text="tender.status || 'En cours'"></div>
+                            <div class="text-[10px] font-mono text-slate-400 truncate" x-text="'Délai : ' + formatPublicationWindow(tender)"></div>
                         </div>
                     </div>
 
-                    <!-- Instant Decision Takeaway & Urgent Alert -->
-                    <div x-show="tender.llm_reasoning || isUrgent48h(tender.deadline_at)"
-                         class="rounded-xl border px-3 py-2 text-[11px] leading-snug space-y-1"
-                         :class="isUrgent48h(tender.deadline_at) ? 'bg-amber-950/25 border-amber-500/40 text-amber-200' : 'bg-slate-900/70 border-slate-800 text-slate-300'">
-                        <div x-show="isUrgent48h(tender.deadline_at)" class="font-bold text-amber-300 flex items-center gap-1.5">
+                    <!-- Single Urgent Deadline Strip (Only shown when <48h, zero reasoning duplication) -->
+                    <div x-show="isUrgent48h(tender.deadline_at)" x-cloak
+                         class="rounded-xl border px-3 py-2 text-[11px] bg-amber-950/25 border-amber-500/40 text-amber-200 flex items-center justify-between gap-2">
+                        <div class="font-bold text-amber-300 flex items-center gap-1.5">
                             <span>⚠️</span>
-                            <span x-text="'Urgent : clôture dans ' + formatCountdown(tender.deadline_at)"></span>
+                            <span x-text="'Urgent : ' + formatUrgencyLabel(tender.deadline_at) + ' — soumission prioritaire requise.'"></span>
                         </div>
-                        <div x-show="tender.llm_reasoning" class="flex items-start gap-1.5 text-slate-200">
-                            <span class="shrink-0" x-text="tender.decision_verdict === 'GO' ? '✅' : '💡'"></span>
-                            <span class="line-clamp-2" x-text="tender.llm_reasoning"></span>
-                        </div>
+                        <span class="hidden sm:inline font-mono text-[10px] text-amber-300/80 shrink-0" x-text="tender.status || 'Actif'"></span>
                     </div>
                 </div>
 
                 <!-- DOCUMENT BODY -->
-                <div class="px-4 sm:px-8 py-5 space-y-6 text-xs">
+                <div class="px-4 sm:px-8 py-5 space-y-5 text-xs">
 
-                    <!-- SECTION I: CLAUSES RÉGLEMENTAIRES & INFOS COMPLÉMENTAIRES -->
-                    <section class="space-y-2.5">
-                        <div class="doc-section-title text-slate-400">
-                            <span class="text-emerald-400">§ I.</span>
-                            <span>Identification &amp; Clauses Réglementaires</span>
-                        </div>
-                        <div class="doc-registry rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 gap-px">
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Référence Officielle &amp; ID TGR</span>
-                                <span class="font-bold font-mono text-slate-100 block" x-text="(tender.reference || 'N/A') + ' · TGR #' + tender.portal_id"></span>
-                            </div>
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Cadre Légal &amp; Procédure</span>
-                                <span class="font-semibold text-slate-200 block"
-                                      x-text="'Bon de Commande · Décret 2-22-431 Art. 91'"></span>
-                            </div>
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Domaine / Catégorie</span>
-                                <span class="font-semibold text-slate-200 block" x-text="tender.main_category || tender.prestation_type || 'Fournitures / Services'"></span>
-                            </div>
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Remise des Devis</span>
-                                <span class="font-semibold text-slate-200 block" x-text="'Électronique sur marchespublics.gov.ma · ' + formatShortDate(tender.deadline_at)"></span>
-                            </div>
-                        </div>
-                    </section>
-
+                    <!-- OPERATIONAL READINESS & 1-CLICK TRIAGE -->
                     <div class="print-hide-rfq">{% include "partials/offer_analysis_bar.html" %}</div>
 
-                    <!-- NOTE D'ANALYSE & VIGILANCE -->
-                    <div class="print-hide-rfq print-avoid-break rounded-xl border p-4 space-y-2"
+                    <!-- UNIFIED DECISION SYNTHESIS & RISK VIGILANCE (Single Source of Truth) -->
+                    <div x-show="tender.llm_reasoning || parseDecisionNote(tender).vigilances.length"
+                         class="print-hide-rfq print-avoid-break rounded-xl border p-4 space-y-3"
                          :class="tender.decision_verdict === 'GO' ? 'bg-emerald-950/20 border-emerald-500/35' : (tender.decision_verdict === 'CONSIDER' ? 'bg-amber-950/20 border-amber-500/35' : 'bg-slate-950 border-slate-800')">
-                        <div class="doc-section-title text-slate-300">
-                            <span>Note de Décision &amp; Points de Vigilance</span>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="doc-section-title text-slate-300">
+                                <span x-text="tender.decision_verdict === 'GO' ? '✅' : '🧭'"></span>
+                                <span>Synthèse Décisionnelle &amp; Vigilance</span>
+                            </div>
+                            <span x-show="parseDecisionNote(tender).riskTag"
+                                  class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
+                                  :class="parseDecisionNote(tender).riskScore >= 55 ? 'bg-rose-500/15 border-rose-500/40 text-rose-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300'"
+                                  x-text="'Risque : ' + parseDecisionNote(tender).riskTag + ' (' + parseDecisionNote(tender).riskScore + '/100)'"></span>
                         </div>
-                        <ul class="space-y-1.5 text-[11px] text-slate-200 leading-relaxed">
-                            <li x-show="tender.llm_reasoning" class="flex items-start gap-2">
-                                <span class="shrink-0" x-text="tender.decision_verdict === 'GO' ? '✅' : 'ℹ️'"></span>
-                                <span x-text="tender.llm_reasoning"></span>
-                            </li>
-                            <li x-show="isUrgent48h(tender.deadline_at)" class="flex items-start gap-2 text-amber-300 font-semibold">
-                                <span class="shrink-0">⚠️</span>
-                                <span x-text="'Délai critique : clôture dans ' + formatCountdown(tender.deadline_at) + ' — soumission prioritaire requise.'"></span>
-                            </li>
-                            <template x-for="flag in (tender.red_flags || []).slice(0, 3)" :key="flag">
-                                <li class="flex items-start gap-2 text-amber-200/90"><span class="shrink-0">⚠️</span><span x-text="flag"></span></li>
+
+                        <!-- Structured Evaluation Chips -->
+                        <div x-show="parseDecisionNote(tender).chips.length || parseDecisionNote(tender).technologies.length"
+                             class="flex flex-wrap items-center gap-1.5">
+                            <template x-for="(chip, cidx) in parseDecisionNote(tender).chips" :key="'bchip-' + cidx">
+                                <span class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border"
+                                      :class="{
+                                          'bg-indigo-500/15 border-indigo-500/35 text-indigo-300': chip.tone === 'indigo',
+                                          'bg-emerald-500/15 border-emerald-500/35 text-emerald-300': chip.tone === 'emerald',
+                                          'bg-cyan-500/15 border-cyan-500/35 text-cyan-300': chip.tone === 'cyan',
+                                          'bg-slate-900/90 border-slate-700/80 text-slate-300': chip.tone === 'slate'
+                                      }"
+                                      x-text="chip.label + ' · ' + chip.value"></span>
+                            </template>
+                            <template x-for="tech in parseDecisionNote(tender).technologies" :key="'btech-' + tech">
+                                <span class="px-2 py-0.5 rounded-md font-mono text-[10px] bg-violet-500/15 border border-violet-500/35 text-violet-200"
+                                      x-text="tech"></span>
+                            </template>
+                        </div>
+
+                        <!-- Strategic Recommendation -->
+                        <div x-show="parseDecisionNote(tender).recommendation"
+                             class="text-[12px] text-slate-100 leading-relaxed flex items-start gap-2">
+                            <span class="shrink-0 mt-0.5" x-text="tender.decision_verdict === 'GO' ? '💡' : '⚡'"></span>
+                            <span x-text="parseDecisionNote(tender).recommendation"></span>
+                        </div>
+
+                        <!-- Deduplicated Risks & Red Flags -->
+                        <ul x-show="parseDecisionNote(tender).vigilances.length" class="space-y-1 pt-1 border-t border-slate-800/70 text-[11px]">
+                            <template x-for="(vig, vidx) in parseDecisionNote(tender).vigilances" :key="'bvig-' + vidx">
+                                <li class="flex items-start gap-2"
+                                    :class="vig.tone === 'danger' ? 'text-rose-300 font-medium' : 'text-amber-200/90'">
+                                    <span class="shrink-0" x-text="vig.tone === 'danger' ? '🚨' : '⚠️'"></span>
+                                    <span x-text="vig.text"></span>
+                                </li>
                             </template>
                         </ul>
                     </div>
+
+                    <!-- SECTION I: REGISTRY OPERATIONAL & ART. 91 INTELLIGENCE (Zero Cartouche Repetition) -->
+                    <section class="space-y-2.5">
+                        <div class="doc-section-title text-slate-400">
+                            <span class="text-emerald-400">§ I.</span>
+                            <span>Cadre Art. 91, Fenêtre &amp; Intégrité Acheteur</span>
+                        </div>
+                        <div class="doc-registry rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 gap-px">
+                            <div class="doc-registry-cell p-3 space-y-0.5">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Fenêtre Réglementaire</span>
+                                <span class="font-semibold text-slate-100 block"
+                                      x-text="'Publication → Remise : ' + formatPublicationWindow(tender)"></span>
+                            </div>
+                            <div class="doc-registry-cell p-3 space-y-0.5">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Dépôt &amp; Plafond Annuel</span>
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <span class="font-semibold text-slate-200">Électronique · marchespublics.gov.ma</span>
+                                    <a x-show="tender.portal_url" :href="tender.portal_url" target="_blank" rel="noopener noreferrer"
+                                       class="no-print text-[10px] font-mono font-bold text-indigo-300 hover:underline shrink-0">Portail TGR ↗</a>
+                                </div>
+                            </div>
+                            <div class="doc-registry-cell p-3 space-y-0.5">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Intégrité &amp; Attribution Acheteur</span>
+                                <span class="font-semibold block"
+                                      :class="tender.dedicated_risk?.dominant_winner ? 'text-amber-300' : 'text-slate-200'"
+                                      x-text="tender.dedicated_risk?.dominant_winner
+                                          ? ('Titulaire récurrent : ' + tender.dedicated_risk.dominant_winner.name + ' (' + tender.dedicated_risk.dominant_winner.share_pct + '% · ' + tender.dedicated_risk.dominant_winner.wins + '/' + tender.dedicated_risk.dominant_winner.total + ')')
+                                          : (buyerArt91Hint?.found
+                                              ? ((buyerArt91Hint.total_bdc_count || 0) + ' BDC attribués · ' + (buyerArt91Hint.overall_concentration?.distinct_winners_count || 0) + ' attributaire(s) distinct(s)')
+                                              : 'Aucune capture acheteur détectée')"></span>
+                            </div>
+                            <div class="doc-registry-cell p-3 space-y-0.5">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Statut &amp; Conditions Fiscales</span>
+                                <span class="font-semibold text-slate-200 block"
+                                      x-text="(tender.status || 'En cours') + ' · TVA ' + (tender.line_items?.[0]?.tva_rate ?? 20) + '%' + (tender.line_items?.some(li => li.warranty_required) ? ' · Garantie exigée' : '')"></span>
+                            </div>
+                        </div>
+                    </section>
 
                     <!-- SECTION II: BORDEREAU DES PRIX — DÉTAIL ESTIMATIF -->
                     <section class="space-y-3">
@@ -450,21 +490,14 @@
                             </div>
                         </div>
 
-                        <!-- Annexe C: Détail du Score -->
+                        <!-- Annexe C: Détail du Score X / Y / Z -->
                         <div class="bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
                             <button type="button" @click="accScores = !accScores" class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60">
-                                <span class="font-bold text-slate-100 text-xs"><span class="text-slate-400 mr-1.5" x-text="accScores ? '▾' : '▸'"></span>Annexe C · Scoring X / Y / Z &amp; Technologies</span>
+                                <span class="font-bold text-slate-100 text-xs"><span class="text-slate-400 mr-1.5" x-text="accScores ? '▾' : '▸'"></span>Annexe C · Détail Scoring X / Y / Z</span>
                                 <span class="text-[11px] font-mono text-indigo-300 font-semibold"
                                       x-text="tender.xyz_evaluation ? ('Fit ' + Math.round(tender.xyz_evaluation.technical_fit_x || 0) + '% · Potentiel ' + Math.round(tender.xyz_evaluation.commercial_value_y || 0) + '% · Gain ' + Math.round(tender.xyz_evaluation.win_probability_z || 0) + '%') : ('IA ' + Math.round(tender.ai_matching?.matching_rate ?? tender.match_score ?? 0) + '%')"></span>
                             </button>
                             <div x-show="accScores" x-cloak class="p-4 border-t border-slate-800/70 space-y-3">
-                                <div x-show="tender.ai_matching?.detected_technologies?.length > 0" class="flex flex-wrap items-center gap-1.5">
-                                    <span class="text-[10px] font-mono uppercase text-slate-400">Stack :</span>
-                                    <template x-for="tech in (tender.ai_matching?.detected_technologies || [])" :key="tech">
-                                        <span class="px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 font-mono text-[10px]" x-text="tech"></span>
-                                    </template>
-                                </div>
-                                <p x-show="tender.ai_matching?.strategic_recommendation" class="text-[11px] text-indigo-200 bg-indigo-950/30 p-2.5 rounded-xl border border-indigo-500/20" x-text="'💡 ' + tender.ai_matching.strategic_recommendation"></p>
                                 <p x-show="tender.ai_matching?.diagnostic_summary" class="text-[11px] text-slate-300 leading-relaxed" x-text="tender.ai_matching.diagnostic_summary"></p>
                                 <div x-show="tender.xyz_evaluation" class="grid grid-cols-3 gap-2 text-center font-mono text-[11px]">
                                     <div class="bg-slate-900 p-2 rounded-xl border border-slate-800">

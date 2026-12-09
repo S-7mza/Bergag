@@ -39,7 +39,14 @@ from src.engine.dedicated_risk import (
     fetch_same_day_burst_counts,
 )
 from src.api.schemas import AIMatchingDiagnosis
-from src.api.auth import User, get_current_user, require_role, user_can_access_profile
+from src.api.auth import (
+    User,
+    build_content_disposition,
+    get_current_user,
+    get_file_download_user,
+    require_role,
+    user_can_access_profile,
+)
 from src.engine.cancellation_tracker import (
     is_cancellation_notice,
     extract_target_cancelled_reference,
@@ -2045,6 +2052,7 @@ async def export_bordereau_csv(
     portal_id: int,
     format: str = Query("xlsx", pattern="^(xlsx|csv)$", description="Export format: xlsx (default) or csv"),
     session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_file_download_user),
 ):
     """
     Exports official Moroccan public procurement Bordereau des Prix - Détail Estimatif (BPDE)
@@ -2108,7 +2116,7 @@ async def export_bordereau_csv(
         return Response(
             content=csv_content.encode("utf-8"),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": build_content_disposition("attachment", filename)},
         )
 
     from openpyxl import Workbook
@@ -2317,7 +2325,7 @@ async def export_bordereau_csv(
     return Response(
         content=bio.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": build_content_disposition("attachment", filename)},
     )
 
 @router.post("/feed/feedback", response_model=AlignmentFeedbackResponse)

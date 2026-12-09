@@ -3,7 +3,7 @@
 {% block title %}Appel d'Offres #{{ portal_id }} &bull; Dossier Officiel &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261205b"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261209a"></script>
 <script src="/static/js/pages/ao_detail.js?v=20261203f"></script>
 {% endblock %}
 
@@ -172,90 +172,126 @@
                                  x-text="tender.ao_detail?.caution_provisoire_mad ? (Math.round(tender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH') : 'Non précisée'"></div>
                             <div class="text-[10px] font-mono text-slate-400">Garantie bancaire</div>
                         </div>
-                        <!-- 4. Lots & Visite -->
+                        <!-- 4. Lots & Publication Window -->
                         <div class="doc-inset rounded-xl px-3 py-2 space-y-0.5">
                             <div class="text-[9px] font-mono uppercase tracking-wider text-slate-500">Allotissement</div>
                             <div class="text-xs font-extrabold font-mono text-white" x-text="(tender.ao_detail?.lots?.length || 1) + ' lot(s)'"></div>
-                            <div class="text-[10px] font-mono truncate"
-                                 :class="tender.ao_detail?.visite_obligatoire ? 'text-amber-300 font-bold' : 'text-slate-400'"
-                                 x-text="tender.ao_detail?.visite_obligatoire ? '⚠️ Visite oblig.' : (tender.ao_detail?.dce_size_label || 'Dossier DCE')"></div>
+                            <div class="text-[10px] font-mono text-slate-400 truncate"
+                                 x-text="tender.ao_detail?.dce_size_label || ('Délai : ' + formatPublicationWindow(tender))"></div>
                         </div>
                     </div>
 
-                    <!-- Instant Decision Takeaway & Urgent / Visite Alert -->
-                    <div x-show="tender.llm_reasoning || isUrgent48h(tender.deadline_at) || tender.ao_detail?.visite_obligatoire"
-                         class="rounded-xl border px-3 py-2 text-[11px] leading-snug space-y-1"
-                         :class="(isUrgent48h(tender.deadline_at) || tender.ao_detail?.visite_obligatoire) ? 'bg-amber-950/25 border-amber-500/40 text-amber-200' : 'bg-slate-900/70 border-slate-800 text-slate-300'">
+                    <!-- Single Urgent / Obligatory Site-Visit Strip (Zero reasoning duplication) -->
+                    <div x-show="isUrgent48h(tender.deadline_at) || tender.ao_detail?.visite_obligatoire" x-cloak
+                         class="rounded-xl border px-3 py-2 text-[11px] bg-amber-950/25 border-amber-500/40 text-amber-200 flex flex-wrap items-center gap-x-4 gap-y-1">
                         <div x-show="isUrgent48h(tender.deadline_at)" class="font-bold text-amber-300 flex items-center gap-1.5">
                             <span>⚠️</span>
-                            <span x-text="'Urgent : clôture dans ' + formatCountdown(tender.deadline_at)"></span>
+                            <span x-text="'Urgent : ' + formatUrgencyLabel(tender.deadline_at) + ' — dépôt prioritaire requis.'"></span>
                         </div>
                         <div x-show="tender.ao_detail?.visite_obligatoire" class="font-bold text-amber-300 flex items-center gap-1.5">
                             <span>⚠️</span>
                             <span x-text="'Visite des lieux obligatoire' + (tender.ao_detail?.visite_date ? ' le ' + tender.ao_detail.visite_date : '')"></span>
                         </div>
-                        <div x-show="tender.llm_reasoning" class="flex items-start gap-1.5 text-slate-200">
-                            <span class="shrink-0" x-text="tender.decision_verdict === 'GO' ? '✅' : '💡'"></span>
-                            <span class="line-clamp-2" x-text="tender.llm_reasoning"></span>
-                        </div>
                     </div>
                 </div>
 
                 <!-- DOCUMENT BODY -->
-                <div class="px-4 sm:px-8 py-5 space-y-6 text-xs">
+                <div class="px-4 sm:px-8 py-5 space-y-5 text-xs">
 
-                    <!-- SECTION I: REGISTRE OFFICIEL & OUVERTURE DES PLIS -->
-                    <section class="space-y-2.5">
-                        <div class="doc-section-title text-slate-400">
-                            <span class="text-cyan-400">§ I.</span>
-                            <span>Clauses Administratives &amp; Ouverture des Plis</span>
-                        </div>
-                        <div class="doc-registry rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 gap-px">
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Référence &amp; Procédure</span>
-                                <span class="font-bold font-mono text-slate-100 block" x-text="(tender.reference || 'N/A') + ' · ' + (tender.ao_detail?.procedure_type || 'AOO')"></span>
-                            </div>
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Ouverture des Plis</span>
-                                <div class="text-slate-200 font-medium" x-text="tender.ao_detail?.lieu_ouverture_plis || 'Voir Règlement de Consultation (RC)'"></div>
-                            </div>
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Publication &amp; Statut</span>
-                                <span class="font-semibold text-slate-200 block" x-text="'Publié le ' + formatShortDate(tender.published_at, false) + ' · ' + (tender.status || 'En cours')"></span>
-                            </div>
-                            <div class="doc-registry-cell p-3 space-y-0.5">
-                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Domaine d'Activité</span>
-                                <span class="font-semibold text-slate-200 block" x-text="tender.ao_detail?.domaines_activite || tender.main_category || 'Marché Public'"></span>
-                            </div>
-                        </div>
-                    </section>
-
+                    <!-- OPERATIONAL READINESS & 1-CLICK TRIAGE -->
                     <div class="print-hide-rfq">{% include "partials/offer_analysis_bar.html" %}</div>
 
-                    <!-- NOTE DE DÉCISION & EXIGENCES RC -->
-                    <div class="print-hide-rfq print-avoid-break rounded-xl border p-4 space-y-2"
+                    <!-- UNIFIED DECISION SYNTHESIS & AO VIGILANCE (Single Source of Truth) -->
+                    <div x-show="tender.llm_reasoning || parseDecisionNote(tender).vigilances.length"
+                         class="print-hide-rfq print-avoid-break rounded-xl border p-4 space-y-3"
                          :class="tender.decision_verdict === 'GO' ? 'bg-emerald-950/20 border-emerald-500/35' : (tender.decision_verdict === 'CONSIDER' ? 'bg-amber-950/20 border-amber-500/35' : 'bg-slate-950 border-slate-800')">
-                        <div class="doc-section-title text-slate-300">
-                            <span>Note de Décision &amp; Clauses Éliminatoires</span>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="doc-section-title text-slate-300">
+                                <span x-text="tender.decision_verdict === 'GO' ? '✅' : '🧭'"></span>
+                                <span>Synthèse Décisionnelle &amp; Points de Vigilance AO</span>
+                            </div>
+                            <span x-show="parseDecisionNote(tender).riskTag"
+                                  class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
+                                  :class="parseDecisionNote(tender).riskScore >= 55 ? 'bg-rose-500/15 border-rose-500/40 text-rose-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300'"
+                                  x-text="'Risque : ' + parseDecisionNote(tender).riskTag + ' (' + parseDecisionNote(tender).riskScore + '/100)'"></span>
                         </div>
-                        <ul class="space-y-1.5 text-[11px] text-slate-200 leading-relaxed">
-                            <li x-show="tender.llm_reasoning" class="flex items-start gap-2">
-                                <span class="shrink-0" x-text="tender.decision_verdict === 'GO' ? '✅' : 'ℹ️'"></span>
-                                <span x-text="tender.llm_reasoning"></span>
-                            </li>
-                            <li x-show="isUrgent48h(tender.deadline_at)" class="flex items-start gap-2 text-amber-300 font-semibold">
-                                <span class="shrink-0">⚠️</span>
-                                <span x-text="'Délai critique : clôture dans ' + formatCountdown(tender.deadline_at)"></span>
-                            </li>
-                            <li x-show="tender.ao_detail?.visite_obligatoire" class="flex items-start gap-2 text-amber-300 font-semibold">
-                                <span class="shrink-0">⚠️</span>
-                                <span x-text="'Visite des lieux obligatoire' + (tender.ao_detail?.visite_date ? ' le ' + tender.ao_detail.visite_date : '')"></span>
-                            </li>
-                            <template x-for="flag in (tender.red_flags || []).slice(0, 3)" :key="flag">
-                                <li class="flex items-start gap-2 text-amber-200/90"><span class="shrink-0">⚠️</span><span x-text="flag"></span></li>
+
+                        <div x-show="parseDecisionNote(tender).chips.length || parseDecisionNote(tender).technologies.length"
+                             class="flex flex-wrap items-center gap-1.5">
+                            <template x-for="(chip, cidx) in parseDecisionNote(tender).chips" :key="'aochip-' + cidx">
+                                <span class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border"
+                                      :class="{
+                                          'bg-indigo-500/15 border-indigo-500/35 text-indigo-300': chip.tone === 'indigo',
+                                          'bg-emerald-500/15 border-emerald-500/35 text-emerald-300': chip.tone === 'emerald',
+                                          'bg-cyan-500/15 border-cyan-500/35 text-cyan-300': chip.tone === 'cyan',
+                                          'bg-slate-900/90 border-slate-700/80 text-slate-300': chip.tone === 'slate'
+                                      }"
+                                      x-text="chip.label + ' · ' + chip.value"></span>
+                            </template>
+                            <template x-for="tech in parseDecisionNote(tender).technologies" :key="'aotech-' + tech">
+                                <span class="px-2 py-0.5 rounded-md font-mono text-[10px] bg-violet-500/15 border border-violet-500/35 text-violet-200"
+                                      x-text="tech"></span>
+                            </template>
+                        </div>
+
+                        <div x-show="parseDecisionNote(tender).recommendation"
+                             class="text-[12px] text-slate-100 leading-relaxed flex items-start gap-2">
+                            <span class="shrink-0 mt-0.5" x-text="tender.decision_verdict === 'GO' ? '💡' : '⚡'"></span>
+                            <span x-text="parseDecisionNote(tender).recommendation"></span>
+                        </div>
+
+                        <ul x-show="parseDecisionNote(tender).vigilances.length" class="space-y-1 pt-1 border-t border-slate-800/70 text-[11px]">
+                            <template x-for="(vig, vidx) in parseDecisionNote(tender).vigilances" :key="'aovig-' + vidx">
+                                <li class="flex items-start gap-2"
+                                    :class="vig.tone === 'danger' ? 'text-rose-300 font-medium' : 'text-amber-200/90'">
+                                    <span class="shrink-0" x-text="vig.tone === 'danger' ? '🚨' : '⚠️'"></span>
+                                    <span x-text="vig.text"></span>
+                                </li>
                             </template>
                         </ul>
                     </div>
+
+                    <!-- SECTION I: REGISTRE ADMINISTRATIF, OUVERTURE & QUALIFICATIONS (Zero Cartouche Repetition) -->
+                    <section class="space-y-2.5">
+                        <div class="doc-section-title text-slate-400">
+                            <span class="text-cyan-400">§ I.</span>
+                            <span>Clauses Administratives, Ouverture &amp; Qualifications</span>
+                        </div>
+                        <div class="doc-registry rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 gap-px">
+                            <div class="doc-registry-cell p-3 space-y-0.5">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Ouverture des Plis</span>
+                                <div class="text-slate-100 font-semibold leading-snug" x-text="tender.ao_detail?.lieu_ouverture_plis || 'Voir Règlement de Consultation (RC)'"></div>
+                            </div>
+                            <div class="doc-registry-cell p-3 space-y-0.5">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Modalités de Dépôt</span>
+                                <div class="flex flex-wrap items-start justify-between gap-2">
+                                    <span class="font-medium text-slate-200 leading-snug"
+                                          x-text="tender.ao_detail?.modalites_reponse || 'Électronique sur marchespublics.gov.ma (Admin / Tech / Financier)'"></span>
+                                    <a x-show="tender.portal_url" :href="tender.portal_url" target="_blank" rel="noopener noreferrer"
+                                       class="no-print text-[10px] font-mono font-bold text-cyan-300 hover:underline shrink-0">Portail ↗</a>
+                                </div>
+                            </div>
+                            <div class="doc-registry-cell p-3 space-y-0.5">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Publication &amp; Contact MO</span>
+                                <div class="text-slate-200 font-medium"
+                                     x-text="'Publié le ' + formatShortDate(tender.published_at, false) + ' · Délai ' + formatPublicationWindow(tender)"></div>
+                                <div x-show="tender.ao_detail?.contact_administratif" class="text-[11px] pt-0.5">
+                                    <span class="text-white font-semibold" x-text="tender.ao_detail?.contact_administratif?.name || ''"></span>
+                                    <span class="font-mono text-cyan-300 ml-1" x-text="tender.ao_detail?.contact_administratif?.email || ''"></span>
+                                </div>
+                            </div>
+                            <div class="doc-registry-cell p-3 space-y-1">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500 block">Qualifications &amp; Références Requises</span>
+                                <div x-show="tender.ao_detail?.references_requises?.length" class="flex flex-wrap gap-1">
+                                    <template x-for="(req, ridx) in (tender.ao_detail?.references_requises || [])" :key="ridx">
+                                        <span class="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[10px]" x-text="req"></span>
+                                    </template>
+                                </div>
+                                <span x-show="!(tender.ao_detail?.references_requises?.length)" class="text-slate-300 font-medium block"
+                                      x-text="(tender.status || 'En cours') + ' · Consulter le RC dans le DCE'"></span>
+                            </div>
+                        </div>
+                    </section>
 
                     <!-- SECTION II: TABLEAU D'ALLOTISSEMENT (LOTS) & DOSSIER DCE -->
                     <section class="space-y-3">
@@ -492,45 +528,10 @@
                             </div>
                         </div>
 
-                        <!-- Annexe D: Infos Administratives Complètes (AO) -->
-                        <div class="bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
-                            <button type="button" @click="accAdmin = !accAdmin" class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60">
-                                <span class="font-bold text-slate-100 text-xs"><span class="text-slate-400 mr-1.5" x-text="accAdmin ? '▾' : '▸'"></span>Annexe D · Règlement Administratif &amp; Contact</span>
-                                <span class="text-[10px] font-mono text-cyan-300" x-text="tender.ao_detail?.procedure_type || 'AOO'"></span>
-                            </button>
-                            <div x-show="accAdmin" x-cloak class="p-4 border-t border-slate-800/70 space-y-2.5 text-[11px]">
-                                <div x-show="tender.ao_detail?.domaines_activite">
-                                    <span class="text-[10px] font-mono uppercase text-slate-500 block">Domaines d'activité</span>
-                                    <span class="text-slate-200" x-text="tender.ao_detail?.domaines_activite"></span>
-                                </div>
-                                <div x-show="tender.ao_detail?.modalites_reponse">
-                                    <span class="text-[10px] font-mono uppercase text-slate-500 block">Modalités de réponse</span>
-                                    <span class="text-amber-200" x-text="tender.ao_detail?.modalites_reponse"></span>
-                                </div>
-                                <div x-show="tender.ao_detail?.lieu_ouverture_plis">
-                                    <span class="text-[10px] font-mono uppercase text-slate-500 block">Lieu d'ouverture des plis</span>
-                                    <span class="text-slate-300" x-text="tender.ao_detail?.lieu_ouverture_plis"></span>
-                                </div>
-                                <div x-show="tender.ao_detail?.contact_administratif">
-                                    <span class="text-[10px] font-mono uppercase text-slate-500 block">Contact Administratif</span>
-                                    <span class="text-white font-semibold" x-text="tender.ao_detail?.contact_administratif?.name || ''"></span>
-                                    <span class="font-mono text-cyan-300 ml-2" x-text="tender.ao_detail?.contact_administratif?.email || ''"></span>
-                                </div>
-                                <div x-show="tender.ao_detail?.references_requises?.length">
-                                    <span class="text-[10px] font-mono uppercase text-amber-300 block mb-1">Qualifications &amp; Références Requises</span>
-                                    <div class="flex flex-wrap gap-1.5">
-                                        <template x-for="(req, ridx) in (tender.ao_detail?.references_requises || [])" :key="ridx">
-                                            <span class="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[10px]" x-text="req"></span>
-                                        </template>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Annexe E: Outils Experts, Prompt IA & Studio Expert -->
+                        <!-- Annexe D: Outils Experts, Prompt IA & Studio Expert -->
                         <div class="no-print bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
                             <button type="button" @click="accExperts = !accExperts" class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60">
-                                <span class="font-bold text-slate-100 text-xs"><span class="text-slate-400 mr-1.5" x-text="accExperts ? '▾' : '▸'"></span>Annexe E · Pièces DCE, Prompt IA &amp; Studio Expert</span>
+                                <span class="font-bold text-slate-100 text-xs"><span class="text-slate-400 mr-1.5" x-text="accExperts ? '▾' : '▸'"></span>Annexe D · Pièces DCE, Prompt IA &amp; Studio Expert</span>
                                 <span class="text-[10px] font-mono text-indigo-300" x-text="'Prompt IA · Studio Expert · ' + (attachmentFiles?.file_count || 0) + ' fic.'"></span>
                             </button>
                             <div x-show="accExperts" x-cloak class="p-4 border-t border-slate-800/70">

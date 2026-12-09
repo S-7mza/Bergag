@@ -1883,8 +1883,15 @@
                             <option value="suspects_only">⚠️ Suspects orientés (≥35%)</option>
                         </select>
 
-                        <button x-show="activeFilterChips.length > 0" @click="resetFilters()" class="ml-auto shrink-0 text-[11px] text-slate-400 hover:text-white transition-colors whitespace-nowrap pl-1">
-                            Réinitialiser tout
+                        <button x-show="activeFilterChips.length > 0" @click="resetFilters()"
+                                type="button"
+                                title="Réinitialiser tout"
+                                aria-label="Réinitialiser tout"
+                                class="ml-auto shrink-0 p-1.5 rounded-lg border border-white/[0.08] bg-[#0a0c10] text-slate-400 hover:text-white hover:border-white/20 transition-colors flex items-center justify-center">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                                <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                                <path d="M3 3v5h5"/>
+                            </svg>
                         </button>
                     </div>
 

@@ -385,6 +385,119 @@ window.BergagDossierMixin = function () {
             return !isNaN(diff) && diff > 0 && diff < 48 * 3600000;
         },
 
+        formatUrgencyLabel(deadlineIso) {
+            const raw = String(this.formatCountdown(deadlineIso) || '').replace(/⏳/g, '').trim();
+            return raw ? `Clôture dans ${raw}` : 'Clôture imminente';
+        },
+
+        formatPublicationWindow(tender) {
+            if (!tender) return '—';
+            const bizHrs = tender.dedicated_risk?.business_hours;
+            if (typeof bizHrs === 'number' && !isNaN(bizHrs) && bizHrs > 0) {
+                return `${Math.round(bizHrs)}h ouvrées`;
+            }
+            const pubMs = this._parseDeadlineMs(tender.published_at);
+            const dlMs = this._parseDeadlineMs(tender.deadline_at);
+            if (!isNaN(pubMs) && !isNaN(dlMs) && dlMs > pubMs) {
+                const totHrs = Math.round((dlMs - pubMs) / 3600000);
+                if (totHrs < 72) return `${totHrs}h calendaires`;
+                return `${Math.round(totHrs / 24)} jours`;
+            }
+            return 'Voir avis officiel';
+        },
+
+        parseDecisionNote(tender) {
+            if (!tender) return { chips: [], recommendation: '', technologies: [], vigilances: [], riskTag: null, riskScore: 0 };
+            const raw = String(tender.llm_reasoning || '').trim();
+            const isHybrid = raw.includes('Moteur Hybride Unifié');
+            const chips = [];
+
+            const iaRate = tender.ai_matching?.matching_rate ?? (raw.match(/IA:\s*(\d+)%/i)?.[1]);
+            const covRate = tender.coverage_score ?? (raw.match(/Bordereau:\s*(\d+)%/i)?.[1]);
+            if (iaRate !== undefined && iaRate !== null && iaRate !== '') {
+                chips.push({ label: 'IA', value: `${Math.round(Number(iaRate))}%`, tone: 'indigo' });
+            }
+            if (covRate !== undefined && covRate !== null && covRate !== '') {
+                chips.push({ label: tender.source_type === 'ao' ? 'Lots/Tech' : 'Bordereau', value: `${Math.round(Number(covRate))}%`, tone: 'emerald' });
+            }
+
+            const domainVal = tender.ai_matching?.primary_domain || (raw.match(/Domaine\s*:\s*([^.\n]+)/i)?.[1] || '').trim();
+            if (domainVal) {
+                chips.push({ label: 'Domaine', value: domainVal, tone: 'slate' });
+            }
+
+            const rlhfMatch = raw.match(/Modèle calibré par retours d'expérience\s*\(([^)]+)\)/i);
+            if (rlhfMatch) {
+                chips.push({ label: 'Calibrage', value: rlhfMatch[1].trim(), tone: 'cyan' });
+            }
+            const swipeMatch = raw.match(/Préférence Swipe\s*\(([^)]+)\)/i);
+            if (swipeMatch) {
+                chips.push({ label: 'Swipe', value: swipeMatch[1].trim(), tone: 'slate' });
+            }
+            const weightMatch = raw.match(/Pondération nature\s*\(([^)]+)\)/i);
+            if (weightMatch) {
+                chips.push({ label: 'Nature', value: weightMatch[1].trim(), tone: 'slate' });
+            }
+
+            let techs = Array.isArray(tender.ai_matching?.detected_technologies) ? [...tender.ai_matching.detected_technologies] : [];
+            if (!techs.length) {
+                const techStr = raw.match(/Technologies\s*:\s*([^.\n•]+)/i)?.[1];
+                if (techStr && !/^standard$/i.test(techStr.trim())) {
+                    techs = techStr.split(',').map((s) => s.trim()).filter(Boolean);
+                }
+            }
+
+            let recommendation = String(tender.ai_matching?.strategic_recommendation || '').trim();
+            if (!recommendation && raw) {
+                if (isHybrid) {
+                    let body = raw
+                        .replace(/^⚡\s*Moteur Hybride Unifié\s*\([^)]+\)\s*[—\-–]?\s*/i, '')
+                        .replace(/Domaine\s*:\s*[^.]+\.\s*/i, '')
+                        .replace(/Technologies\s*:\s*[^.]+\.\s*/i, '')
+                        .split(/\s*•\s*(?:🧠|⚖️|🎯)/)[0]
+                        .trim();
+                    recommendation = body;
+                } else {
+                    recommendation = raw
+                        .replace(/^[✅❌💡ℹ️⚡]+\s*/u, '')
+                        .split(/\s*•\s*(?:🧠|⚖️|🎯)/)[0]
+                        .trim();
+                }
+            }
+
+            const seenVig = new Set();
+            const vigilances = [];
+            const pushVig = (text, tone = 'warning') => {
+                const clean = String(text || '').replace(/^[⚠️ℹ️🚨]+\s*/u, '').trim();
+                if (!clean) return;
+                const key = clean.toLowerCase();
+                if (seenVig.has(key)) return;
+                seenVig.add(key);
+                vigilances.push({ text: clean, tone });
+            };
+
+            const dr = tender.dedicated_risk;
+            if (dr && Array.isArray(dr.reasons)) {
+                dr.reasons.forEach((r) => pushVig(r, dr.score >= 55 ? 'danger' : 'warning'));
+            }
+            (tender.red_flags || []).forEach((flag) => {
+                // Skip <24h urgency flag if the sticky urgent deadline banner is already displayed
+                if (this.isUrgent48h(tender.deadline_at) && /délai.*très court|clôture/i.test(String(flag))) {
+                    return;
+                }
+                pushVig(flag, 'warning');
+            });
+
+            return {
+                chips,
+                recommendation,
+                technologies: [...new Set(techs)].slice(0, 6),
+                vigilances: vigilances.slice(0, 5),
+                riskTag: dr?.label || null,
+                riskScore: Number(dr?.score || 0),
+            };
+        },
+
         formatShortDate(raw, includeTime = true) {
             if (!raw) return 'N/C';
             const ms = this._parseDeadlineMs(raw);

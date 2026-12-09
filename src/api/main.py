@@ -7,7 +7,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
 from fastapi import Depends, FastAPI, Query, Request, Response
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from urllib.parse import quote
+from src.api.auth import FileAuthRedirectException
 try:
     from fastapi.responses import ORJSONResponse as _FastJSONResponse
     import orjson as _orjson  # noqa: F401
@@ -100,6 +102,11 @@ app = FastAPI(
     lifespan=lifespan,
     default_response_class=_FastJSONResponse,
 )
+
+
+@app.exception_handler(FileAuthRedirectException)
+async def file_auth_redirect_handler(request: Request, exc: FileAuthRedirectException):
+    return RedirectResponse(url=f"/login?next={quote(exc.next_url, safe='')}", status_code=302)
 
 from src.config.settings import settings
 

@@ -12,7 +12,14 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.auth import User, get_current_user, require_role
+from src.api.auth import (
+    User,
+    build_content_disposition,
+    create_file_access_token,
+    get_current_user,
+    get_file_download_user,
+    require_role,
+)
 from src.database.session import get_db_session
 from src.models.tender import AoDetail, Tender
 from src.scraper.attachment_worker import AttachmentWorker
@@ -41,9 +48,15 @@ def _normalize_ao_dce_url(raw_url: Optional[str], ao_obj: Optional[AoDetail], pi
     return None
 
 
-def _build_attachment_files_payload(cache_file: Path, portal_id: int, portal_direct_url: Optional[str]) -> Dict[str, Any]:
+def _build_attachment_files_payload(
+    cache_file: Path,
+    portal_id: int,
+    portal_direct_url: Optional[str],
+    file_token: Optional[str] = None,
+) -> Dict[str, Any]:
     """Inspects a cached consultation ZIP archive and returns Folder Discovery metadata for browser/Office viewing."""
     BROWSER_RENDERABLE_EXTS = {".pdf", ".txt", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".html", ".htm"}
+    ft_suffix = f"&ft={quote(file_token)}" if file_token else ""
     files_list = []
     folder_names = set()
     try:
@@ -74,7 +87,7 @@ def _build_attachment_files_payload(cache_file: Path, portal_id: int, portal_dir
                 else:
                     target_app, action_label, action_type, icon = "Application associée", "Télécharger / Ouvrir", "generic", "📎"
 
-                click_url = f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline={'true' if is_browser else 'false'}"
+                click_url = f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline={'true' if is_browser else 'false'}{ft_suffix}"
                 files_list.append({
                     "filename": base_name,
                     "raw_path": member,
@@ -89,19 +102,20 @@ def _build_attachment_files_payload(cache_file: Path, portal_id: int, portal_dir
                     "action_type": action_type,
                     "icon": icon,
                     "click_url": click_url,
-                    "direct_url": f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline=true",
-                    "download_url": f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline=false",
+                    "direct_url": f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline=true{ft_suffix}",
+                    "download_url": f"/api/tenders/{portal_id}/attachment/file?path={quote(member)}&inline=false{ft_suffix}",
                     "preview_url": f"/api/tenders/{portal_id}/attachment/text-preview?path={quote(member)}"
                 })
     except Exception as e:
         logger.error(f"Error reading archive {cache_file}: {e}")
 
+    archive_dl_url = f"/api/tenders/{portal_id}/attachment/download" + (f"?ft={quote(file_token)}" if file_token else "")
     return {
         "portal_id": portal_id,
         "available": True,
         "archive_size": cache_file.stat().st_size,
         "archive_size_formatted": f"{round(cache_file.stat().st_size / 1024, 1)} Ko" if cache_file.stat().st_size < 1048576 else f"{round(cache_file.stat().st_size / (1024 * 1024), 2)} Mo",
-        "archive_download_url": f"/api/tenders/{portal_id}/attachment/download",
+        "archive_download_url": archive_dl_url,
         "portal_direct_url": portal_direct_url,
         "folders": sorted(list(folder_names)),
         "file_count": len(files_list),
@@ -113,7 +127,7 @@ def _build_attachment_files_payload(cache_file: Path, portal_id: int, portal_dir
 async def download_tender_attachment(
     portal_id: int,
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_file_download_user),
 ):
     """
     Direct 1-click download of the complete consultation archive (.ZIP containing CPS, Bordereau, etc.).
@@ -201,7 +215,7 @@ async def download_tender_attachment(
     return Response(
         content=zip_bytes,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+        headers={"Content-Disposition": build_content_disposition("attachment", filename)}
     )
 
 
@@ -420,7 +434,8 @@ async def upload_tender_attachment_archive(
         portal_direct_url = f"https://www.marchespublics.gov.ma{t.attachment_url}"
 
     schedule_background_attachment_extraction(portal_id, cache_file)
-    return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
+    ft = create_file_access_token(user.email, user.role, portal_id)
+    return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url, file_token=ft)
 
 
 @router.get("/tenders/{portal_id}/attachment/download-status")
@@ -472,7 +487,8 @@ async def auto_download_ao_dce(
         if not t.attachment_available:
             t.attachment_available = True
             await session.commit()
-        payload = _build_attachment_files_payload(cache_file, portal_id, dce_url)
+        ft = create_file_access_token(user.email, user.role, portal_id)
+        payload = _build_attachment_files_payload(cache_file, portal_id, dce_url, file_token=ft)
         payload["download_status"] = result.status
         payload["sha256"] = result.sha256
         payload["size_bytes"] = result.size_bytes
@@ -558,7 +574,8 @@ async def fetch_single_tender_attachment_on_server(
         portal_direct_url = f"https://www.marchespublics.gov.ma{t.attachment_url}" if t.attachment_url else None
 
     schedule_background_attachment_extraction(portal_id, cache_file)
-    return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
+    ft = create_file_access_token(user.email, user.role, portal_id)
+    return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url, file_token=ft)
 
 
 @router.get("/tenders/{portal_id}/attachment/files")
@@ -657,7 +674,20 @@ async def get_tender_attachment_files(
         }
 
     schedule_background_attachment_extraction(portal_id, cache_file)
-    return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url)
+    ft = create_file_access_token(user.email, user.role, portal_id)
+    return _build_attachment_files_payload(cache_file, portal_id, portal_direct_url, file_token=ft)
+
+@router.get("/tenders/{portal_id}/attachment/file-token")
+async def get_attachment_file_token(
+    portal_id: int,
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Issues a short-lived (300s) HMAC token strictly scoped to file access for this tender."""
+    return {
+        "ft": create_file_access_token(user.email, user.role, portal_id, ttl_seconds=300),
+        "expires_in": 300,
+    }
+
 
 @router.get("/tenders/{portal_id}/attachment/file")
 async def stream_tender_attachment_single_file(
@@ -665,7 +695,7 @@ async def stream_tender_attachment_single_file(
     path: str = Query(..., description="Internal path of the document inside the ZIP archive"),
     inline: bool = Query(True, description="Whether to view file in browser (inline) or download as attachment"),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_file_download_user),
 ):
     """
     Extracts and streams a single file (e.g. CPS PDF, Word docx) directly from the archive.
@@ -677,7 +707,7 @@ async def stream_tender_attachment_single_file(
 
     # If not cached, trigger archive download first
     if not cache_file.exists():
-        await download_tender_attachment(portal_id=portal_id, session=session)
+        await download_tender_attachment(portal_id=portal_id, session=session, user=user)
 
     if not cache_file.exists():
         raise HTTPException(status_code=404, detail="Archive de consultation introuvable.")
@@ -732,7 +762,7 @@ async def stream_tender_attachment_single_file(
     return Response(
         content=file_bytes,
         media_type=mime_type,
-        headers={"Content-Disposition": f'{disposition_type}; filename="{filename}"'}
+        headers={"Content-Disposition": build_content_disposition(disposition_type, filename)}
     )
 
 @router.get("/tenders/{portal_id}/attachment/text-preview")

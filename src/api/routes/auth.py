@@ -1,7 +1,7 @@
 import logging
 import uuid
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, HTTPException, Depends, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
 from src.config.settings import settings
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select, update
@@ -46,9 +46,12 @@ class UpdateUserRoleRequest(BaseModel):
     allowed_profiles: Optional[List[str]] = None
 
 def _set_session_cookie(response: Response, request: Request, token: str) -> None:
+    fwd_proto = (request.headers.get("x-forwarded-proto") or "").lower()
+    origin = (request.headers.get("origin") or request.headers.get("referer") or "").lower()
     is_https = (
         request.url.scheme == "https"
-        or (request.headers.get("x-forwarded-proto") or "").lower() == "https"
+        or "https" in fwd_proto
+        or origin.startswith("https://")
     )
     response.set_cookie(
         key="bergag_session",
@@ -97,12 +100,22 @@ async def logout(response: Response):
     return {"status": "ok"}
 
 @router.get("/me", response_model=User)
-async def get_me(user: User = Depends(get_current_user)):
-    """Returns currently authenticated user profile and permissions"""
+async def get_me(
+    request: Request,
+    response: Response,
+    authorization: Optional[str] = Header(None),
+    bergag_session: Optional[str] = Cookie(default=None),
+    user: User = Depends(get_current_user),
+):
+    """Returns currently authenticated user profile and reconciles missing HttpOnly session cookie."""
+    if not bergag_session and authorization:
+        raw_token = authorization.replace("Bearer ", "").strip()
+        if raw_token:
+            _set_session_cookie(response, request, raw_token)
     return user
 
 @router.post("/switch-demo-role", response_model=LoginResponse)
-async def switch_demo_role(req: SwitchRoleRequest):
+async def switch_demo_role(req: SwitchRoleRequest, request: Request, response: Response):
     """Allows instant previewing of role-based views ONLY when ALLOW_ANONYMOUS_DEV_ADMIN=true."""
     from src.config.settings import settings
     if not settings.allow_anonymous_dev_admin:
@@ -135,6 +148,7 @@ async def switch_demo_role(req: SwitchRoleRequest):
         allowed_profiles=scope["allowed_profiles"],
     )
     token = create_session_token(user.email, user.role)
+    _set_session_cookie(response, request, token)
     return LoginResponse(token=token, user=user)
 
 @router.get("/users", response_model=List[User])

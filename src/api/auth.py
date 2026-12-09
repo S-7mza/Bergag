@@ -4,7 +4,9 @@ import hashlib
 import base64
 import json
 import logging
+import unicodedata
 import uuid
+from urllib.parse import quote
 from pathlib import Path
 try:
     import bcrypt
@@ -13,7 +15,7 @@ except ImportError:
     bcrypt = None
     HAS_BCRYPT = False
 from typing import List, Dict, Any, Optional
-from fastapi import Cookie, Header, HTTPException, Depends, status
+from fastapi import Cookie, Header, HTTPException, Depends, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -260,6 +262,58 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
     return False
 
+def create_file_access_token(email: str, role: str, portal_id: int, ttl_seconds: int = 300) -> str:
+    """Creates a short-lived HMAC token strictly scoped to file access for one tender portal_id."""
+    payload = {
+        "email": email,
+        "role": role,
+        "pid": int(portal_id),
+        "typ": "file",
+        "exp": int(time.time()) + max(30, int(ttl_seconds)),
+    }
+    payload_b64 = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
+    signature = hmac.new(
+        settings.jwt_secret_key.encode(),
+        payload_b64.encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload_b64}.{signature}"
+
+
+def verify_file_access_token(token: str, portal_id: int) -> Optional[Dict[str, Any]]:
+    """Validates a short-lived file token against expiration, purpose ('file'), and portal_id."""
+    payload = verify_session_token(token)
+    if not payload or payload.get("typ") != "file":
+        return None
+    try:
+        if int(payload.get("pid") or -1) != int(portal_id):
+            return None
+    except (ValueError, TypeError):
+        return None
+    return payload
+
+
+class FileAuthRedirectException(Exception):
+    """Raised when a browser navigates directly to a file endpoint without valid auth."""
+
+    def __init__(self, next_url: str):
+        self.next_url = next_url
+
+
+def build_content_disposition(disposition_type: str, filename: str) -> str:
+    """Builds an RFC 5987 Content-Disposition header safe for accented/UTF-8 filenames."""
+    clean_name = (filename or "document").replace("\r", "").replace("\n", "")
+    ascii_fallback = (
+        unicodedata.normalize("NFKD", clean_name)
+        .encode("ascii", "ignore")
+        .decode("ascii")
+        .replace('"', "_")
+        .strip()
+        or "document"
+    )
+    return f"{disposition_type}; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quote(clean_name)}"
+
+
 def create_session_token(email: str, role: str) -> str:
     """Creates a cryptographically signed URL-safe session token"""
     payload = {
@@ -437,48 +491,8 @@ async def seed_initial_users_to_db(session: AsyncSession):
     except Exception as e:
         logger.debug(f"Could not auto-seed users to DB (table might not exist yet): {e}")
 
-async def get_current_user(
-    authorization: Optional[str] = Header(None),
-    bergag_session: Optional[str] = Cookie(default=None),
-    session: AsyncSession = Depends(get_db_session),
-) -> User:
-    """
-    Dependency for authenticated endpoints.
-    Verifies Bearer header OR HttpOnly session cookie against PostgreSQL DB and seed memory store.
-    """
-    raw_token = authorization.replace("Bearer ", "").strip() if authorization else (bergag_session or "").strip()
-    if not raw_token:
-        if settings.allow_anonymous_dev_admin:
-            admin_data = SYSTEM_USERS["admin@bergag.ma"]
-            scope = get_user_profile_scope(admin_data["email"], admin_data["role"])
-            return User(
-                id=admin_data["id"],
-                email=admin_data["email"],
-                username=admin_data.get("username"),
-                full_name=admin_data["full_name"],
-                role=admin_data["role"],
-                title=admin_data["title"],
-                avatar_color=admin_data["avatar_color"],
-                permissions=admin_data["permissions"],
-                is_active=True,
-                default_profile=scope["default_profile"],
-                allowed_profiles=scope["allowed_profiles"],
-            )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentification requise. Veuillez fournir un jeton Bearer valide."
-        )
-
-    payload = verify_session_token(raw_token)
-    if not payload:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Session expirée ou jeton invalide. Veuillez vous reconnecter."
-        )
-
-    user_email = (payload.get("email") or "").strip().lower()
-
-    # 0. Short-TTL in-process user cache avoids a DB round-trip on every API request
+async def _resolve_user_by_email(user_email: str, session: AsyncSession) -> User:
+    """Resolves a verified email into a canonical User object (cached, DB first, then memory)."""
     now_mono = time.monotonic()
     cached_entry = _AUTH_USER_CACHE.get(user_email)
     if cached_entry and (now_mono - cached_entry[0]) < _AUTH_USER_CACHE_TTL:
@@ -487,14 +501,13 @@ async def get_current_user(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Compte utilisateur désactivé.")
         return cached_user
 
-    # 1. Check PostgreSQL DB first (supports dynamically created users)
     try:
         db_user = await find_user_in_db(user_email, session)
         if db_user:
             if not db_user.is_active:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Compte utilisateur désactivé."
+                    detail="Compte utilisateur désactivé.",
                 )
             scope = get_user_profile_scope(db_user.email, db_user.role)
             resolved = User(
@@ -515,9 +528,8 @@ async def get_current_user(
     except HTTPException:
         raise
     except Exception as e:
-        logger.debug(f"DB user lookup fallback in get_current_user: {e}")
+        logger.debug(f"DB user lookup fallback in _resolve_user_by_email: {e}")
 
-    # 2. Fallback to memory store
     user_data = SYSTEM_USERS.get(user_email)
     if not user_data:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Utilisateur introuvable.")
@@ -538,6 +550,90 @@ async def get_current_user(
         default_profile=scope["default_profile"],
         allowed_profiles=scope["allowed_profiles"],
     )
+
+
+def _dev_admin_user() -> User:
+    admin_data = SYSTEM_USERS["admin@bergag.ma"]
+    scope = get_user_profile_scope(admin_data["email"], admin_data["role"])
+    return User(
+        id=admin_data["id"],
+        email=admin_data["email"],
+        username=admin_data.get("username"),
+        full_name=admin_data["full_name"],
+        role=admin_data["role"],
+        title=admin_data["title"],
+        avatar_color=admin_data["avatar_color"],
+        permissions=admin_data["permissions"],
+        is_active=True,
+        default_profile=scope["default_profile"],
+        allowed_profiles=scope["allowed_profiles"],
+    )
+
+
+async def get_current_user(
+    authorization: Optional[str] = Header(None),
+    bergag_session: Optional[str] = Cookie(default=None),
+    session: AsyncSession = Depends(get_db_session),
+) -> User:
+    """
+    Dependency for authenticated endpoints.
+    Verifies Bearer header OR HttpOnly session cookie against PostgreSQL DB and seed memory store.
+    """
+    raw_token = authorization.replace("Bearer ", "").strip() if authorization else (bergag_session or "").strip()
+    if not raw_token:
+        if settings.allow_anonymous_dev_admin:
+            return _dev_admin_user()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentification requise. Veuillez fournir un jeton Bearer valide."
+        )
+
+    payload = verify_session_token(raw_token)
+    if not payload or payload.get("typ") == "file":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expirée ou jeton invalide. Veuillez vous reconnecter."
+        )
+
+    user_email = (payload.get("email") or "").strip().lower()
+    return await _resolve_user_by_email(user_email, session)
+
+
+async def get_file_download_user(
+    portal_id: int,
+    request: Request,
+    ft: Optional[str] = Query(default=None, description="Jeton d'accès fichier temporaire"),
+    authorization: Optional[str] = Header(None),
+    bergag_session: Optional[str] = Cookie(default=None),
+    session: AsyncSession = Depends(get_db_session),
+) -> User:
+    """
+    Auth dependency for attachment/export file routes:
+    - Accepts Bearer header, HttpOnly bergag_session cookie, OR scoped short-lived ?ft= file token.
+    - Redirects interactive browser requests (Accept: text/html) to /login?next=... on auth failure
+      instead of showing raw 401 JSON.
+    """
+    raw_token = authorization.replace("Bearer ", "").strip() if authorization else (bergag_session or "").strip()
+    payload = verify_session_token(raw_token) if raw_token else None
+    if payload and payload.get("typ") == "file":
+        payload = None
+    if not payload and ft:
+        payload = verify_file_access_token(ft.strip(), portal_id)
+
+    if not payload:
+        if settings.allow_anonymous_dev_admin:
+            return _dev_admin_user()
+        accept = (request.headers.get("accept") or "").lower()
+        if "text/html" in accept:
+            q = f"?{request.url.query}" if request.url.query else ""
+            raise FileAuthRedirectException(f"{request.url.path}{q}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentification requise. Veuillez fournir un jeton Bearer valide.",
+        )
+
+    user_email = (payload.get("email") or "").strip().lower()
+    return await _resolve_user_by_email(user_email, session)
 
 
 async def get_optional_current_user(

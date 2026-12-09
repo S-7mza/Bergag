@@ -123,18 +123,10 @@
         </div>
     </div>
 
-    <!-- 3. AT THE END (Secondary): Calibration Profil & Outils JSON Studio Expert -->
+    <!-- 3. AT THE END (Secondary): Outils JSON Studio Expert & Export Brut -->
     <div class="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-1.5">
-                <span class="text-[11px] font-semibold text-slate-400 mr-1">Avis :</span>
-                <button type="button" @click="submitAlignmentVote(tender.portal_id, true)"
-                        :class="(alignmentFeedbackState || tender.alignment_feedback) === 'aligned' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-900 text-slate-300 border border-slate-700 hover:border-emerald-500/40'"
-                        class="px-2 py-1 rounded-lg text-[10px]">⭐ Pertinent</button>
-                <button type="button" @click="submitAlignmentVote(tender.portal_id, false)"
-                        :class="(alignmentFeedbackState || tender.alignment_feedback) === 'misaligned' ? 'bg-rose-500 text-white font-bold' : 'bg-slate-900 text-slate-300 border border-slate-700 hover:border-rose-500/40'"
-                        class="px-2 py-1 rounded-lg text-[10px]">✕ Pas pour moi</button>
-            </div>
+            <span class="text-[11px] font-semibold text-slate-400">Outils Experts &amp; Export</span>
             <div class="flex flex-wrap items-center gap-1.5">
                 <button type="button" @click="copyAntigravityPrompt()"
                         class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700/80 text-[10px] font-medium">
