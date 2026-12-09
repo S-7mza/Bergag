@@ -1,3 +1,4 @@
+{% from "partials/_info_toolkit.html" import info_plus %}
 <!-- Zone 3A: Compact Expandable AI Synthesis + X/Y/Z Tier & Decision Drivers -->
 <div x-show="tender.llm_reasoning || tender.xyz_evaluation" x-data="{ reasoningExpanded: false }"
      class="print-hide-rfq rounded-xl border p-3.5 space-y-2"
@@ -8,6 +9,12 @@
                 <span x-text="tender.decision_verdict === 'GO' ? '✅' : '💡'"></span>
                 <span>Synthèse Moteur IA</span>
             </span>
+            {{ info_plus(
+                "Score X / Y / Z & Priorité",
+                "Fit (X) mesure l'adéquation technique avec votre secteur ; Val (Y) évalue l'attractivité financière ; Gain (Z) estime la probabilité de succès selon la concurrence et les délais.",
+                "X/Y/Z",
+                "left"
+            ) }}
             <span x-show="tender.xyz_evaluation?.priority_tier"
                   class="px-2 py-0.5 rounded-md font-mono text-[10px] font-black border"
                   :class="tender.xyz_evaluation?.priority_tier === 'P1'

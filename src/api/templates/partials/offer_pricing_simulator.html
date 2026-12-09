@@ -1,3 +1,4 @@
+{% from "partials/_info_toolkit.html" import info_plus %}
 <!-- Annexe A: Interactive Per-Line Chiffrage & Margin Simulator (Shared BDC & AO) -->
 <div class="bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
     <button type="button" @click="accPricing = !accPricing"
@@ -18,30 +19,35 @@
     </button>
 
     <div x-show="accPricing" x-cloak class="p-4 border-t border-slate-800/70 space-y-3.5">
-        <!-- Source & Range Banner -->
+        <!-- Source & Range Banner (Clean 1-line + "+" Toolkit) -->
         <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] px-3 py-2 rounded-xl border"
              :class="pricing?.is_sourced
                  ? 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200'
                  : 'bg-amber-950/15 border-amber-500/30 text-amber-200'">
-            <div>
-                <span class="font-bold"
+            <div class="flex items-center gap-2 min-w-0">
+                <span class="font-bold truncate"
                       x-text="pricing?.estimation_source === 'user_override'
-                          ? '✓ Chiffrage personnalisé sauvegardé'
+                          ? '✓ Chiffrage personnalisé actif'
                           : (pricing?.estimation_source === 'ao_estimation'
-                              ? '✓ Rétro-calculé depuis l\'Estimation Officielle MO (' + Math.round(pricing?.estimation_mad || 0).toLocaleString('fr-FR') + ' DH)'
-                              : '⚠️ Coût estimé par spécifications & unités (à confirmer par devis fournisseur)')"></span>
-                <span x-show="!pricing?.is_sourced && pricing?.cost_min_ht && pricing?.cost_max_ht"
-                      class="block text-[10px] font-mono opacity-85"
-                      x-text="'Fourchette HT marché : ' + Math.round(pricing.cost_min_ht).toLocaleString('fr-FR') + ' – ' + Math.round(pricing.cost_max_ht).toLocaleString('fr-FR') + ' DH HT'"></span>
+                              ? '✓ Base Est. MO : ' + Math.round(pricing?.estimation_mad || 0).toLocaleString('fr-FR') + ' DH'
+                              : (pricing?.cost_min_ht && pricing?.cost_max_ht
+                                  ? '⚠️ Fourchette auto : ' + Math.round(pricing.cost_min_ht).toLocaleString('fr-FR') + '–' + Math.round(pricing.cost_max_ht).toLocaleString('fr-FR') + ' DH HT'
+                                  : '⚠️ Coût auto à confirmer'))"></span>
+                {{ info_plus(
+                    "Calcul du Devis & Marge",
+                    "Devis HT = (Somme coûts unitaires × qté + logistique/J-H) × (1 + marge%). Les prix auto sont estimés d'après les spécifications ; saisissez vos prix fournisseurs réels puis cliquez sur Enregistrer.",
+                    "Chiffrage",
+                    "left"
+                ) }}
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
                 <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="saveCustomPricing()" :disabled="pricingSaving"
-                        class="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[10px] disabled:opacity-50">
+                        class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] disabled:opacity-50">
                     <span x-text="pricingSaving ? '⏳...' : '💾 Enregistrer'"></span>
                 </button>
                 <button type="button" x-show="pricing?.estimation_source === 'user_override' && $store.app.user?.role !== 'viewer'"
                         @click="resetCustomPricing()" :disabled="pricingSaving"
-                        class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[10px] font-semibold">↺ Auto</button>
+                        class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[11px] font-semibold">↺ Auto</button>
             </div>
         </div>
 

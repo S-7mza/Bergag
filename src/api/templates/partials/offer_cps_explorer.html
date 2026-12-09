@@ -1,30 +1,34 @@
+{% from "partials/_info_toolkit.html" import info_plus %}
 <!-- Zone 2B: Direct CPS / RC / DCE Document Explorer (Promoted alongside Bordereau/Lots) -->
 <div class="no-print rounded-xl border border-emerald-500/25 bg-slate-900/60 p-3.5 space-y-2.5">
     <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="min-w-0">
-            <div class="flex items-center gap-2 flex-wrap">
-                <span class="text-xs font-bold text-white">📁 Pièces Officielles : CPS, RC &amp; BPDE (<span x-text="attachmentFiles?.file_count || 0"></span>)</span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border"
-                      :class="ocrStatus?.status === 'ready'
-                          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                          : (ocrStatus?.status === 'running'
-                              ? 'bg-amber-500/15 border-amber-500/35 text-amber-300 animate-pulse'
-                              : 'bg-slate-800 border-slate-700 text-slate-400')"
-                      x-text="ocrStatus?.status === 'ready'
-                          ? ((ocrStatus.ocr_applied ? '✓ OCR ' : '✓ Texte ') + (ocrStatus.chars_extracted >= 1000 ? (Math.round(ocrStatus.chars_extracted / 100) / 10 + 'k') : ocrStatus.chars_extracted) + ' car.')
-                          : (ocrStatus?.status === 'running' ? '⏳ Extraction OCR...' : (attachmentFiles?.available ? 'Prêt à lire' : 'Non téléchargé'))"></span>
-            </div>
-            <span class="text-[10px] text-slate-400 block">Ouvrez le PDF directement ou inspectez son texte extrait avant de décider.</span>
+        <div class="min-w-0 flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-bold text-white">📁 Pièces Officielles (<span x-text="attachmentFiles?.file_count || 0"></span>)</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border"
+                  :class="ocrStatus?.status === 'ready'
+                      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                      : (ocrStatus?.status === 'running'
+                          ? 'bg-amber-500/15 border-amber-500/35 text-amber-300 animate-pulse'
+                          : 'bg-slate-800 border-slate-700 text-slate-400')"
+                  x-text="ocrStatus?.status === 'ready'
+                      ? ((ocrStatus.ocr_applied ? '✓ OCR ' : '✓ Texte ') + (ocrStatus.chars_extracted >= 1000 ? (Math.round(ocrStatus.chars_extracted / 100) / 10 + 'k') : ocrStatus.chars_extracted) + ' car.')
+                      : (ocrStatus?.status === 'running' ? '⏳ OCR...' : (attachmentFiles?.available ? 'Prêt' : 'Non chargé'))"></span>
+            {{ info_plus(
+                "Lecture CPS, RC, BPDE & OCR",
+                "Ouvrez chaque PDF directement ou cliquez sur 📖 OCR pour lire le texte extrait. Pour les AO, téléchargez le .ZIP sur Atexo puis importez-le ici pour alimenter automatiquement le Prompt IA.",
+                "DCE",
+                "left"
+            ) }}
         </div>
         <div class="flex flex-wrap items-center gap-1.5">
             <template x-if="tender.source_type === 'ao'">
                 <div class="flex flex-wrap items-center gap-1.5">
                     <a :href="tender.ao_detail?.dce_url || ('/api/tenders/' + tender.portal_id + '/attachment/download')" target="_blank" rel="noopener noreferrer"
-                       class="px-2.5 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-200 border border-cyan-500/40 text-[11px] font-bold inline-flex items-center gap-1">
+                       class="px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/45 text-[11px] font-bold inline-flex items-center gap-1">
                         <span>📥</span> Télécharger DCE ↗
                     </a>
                     <label x-show="$store.app.user?.role !== 'viewer'"
-                           class="px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/40 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer">
+                           class="px-3 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/45 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer">
                         <span x-text="attachmentUploading ? '⏳ Import...' : '📤 Importer ZIP'"></span>
                         <input type="file" accept=".zip,application/zip" class="hidden" @change="uploadDceZip($event)">
                     </label>
@@ -33,23 +37,23 @@
             <template x-if="tender.source_type !== 'ao'">
                 <div class="flex flex-wrap items-center gap-1.5">
                     <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="fetchSingleTenderOnServer()" :disabled="attachmentFetchingServer"
-                            class="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
-                        <span x-text="attachmentFetchingServer ? '⏳ Chargement...' : (attachmentFiles?.available ? '🔄 Actualiser PJ' : '🔄 Charger depuis Serveur')"></span>
+                            class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-[11px] font-bold">
+                        <span x-text="attachmentFetchingServer ? '⏳ Chargement...' : (attachmentFiles?.available ? '🔄 Actualiser PJ' : '🔄 Charger PJ')"></span>
                     </button>
                     <a x-show="tender.attachment_available || tender.cached_zip_available || attachmentFiles?.available"
                        :href="'/api/tenders/' + tender.portal_id + '/attachment/download'" download
-                       class="px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/40 text-[11px] font-bold inline-flex items-center gap-1">
-                        <span>📦</span> .ZIP Complet
+                       class="px-3 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-500/40 text-[11px] font-bold inline-flex items-center gap-1">
+                        <span>📦</span> .ZIP
                     </a>
                 </div>
             </template>
         </div>
     </div>
 
-    <div x-show="!attachmentFiles?.files?.length" class="text-[11px] text-slate-400 italic py-1"
+    <div x-show="!attachmentFiles?.files?.length" class="text-[11px] text-slate-400 py-0.5"
          x-text="tender.source_type === 'ao'
-             ? 'Aucun DCE importé localement. Téléchargez le ZIP depuis Atexo puis importez-le ici pour lire le CPS/RC et alimenter le Prompt IA.'
-             : 'Aucune pièce extraite. Cliquez sur « Charger depuis Serveur » pour récupérer les PDF/BPDE officiels.'"></div>
+             ? 'Aucun DCE local — téléchargez le .ZIP depuis Atexo puis importez-le ici.'
+             : 'Aucune pièce locale — cliquez sur « Charger PJ » pour récupérer le dossier TGR.'"></div>
 
     <div x-show="attachmentFiles?.files?.length" class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
         <template x-for="f in (attachmentFiles?.files || [])" :key="f.raw_path">

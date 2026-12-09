@@ -1,4 +1,5 @@
 {% extends "layouts/base.html" %}
+{% from "partials/_info_toolkit.html" import info_plus %}
 
 {% block title %}Appel d'Offres #{{ portal_id }} &bull; Dossier Officiel &bull; Bergag{% endblock %}
 
@@ -121,7 +122,14 @@
                                 'bg-purple-500/15 border-purple-500/50 text-purple-300': tender.decision_verdict === 'CLÔTURÉ',
                                 'bg-rose-500/15 border-rose-500/50 text-rose-300': tender.decision_verdict === 'NO-GO' || tender.decision_verdict === 'ANNULÉ'
                              }">
-                            <div class="text-[8px] font-mono uppercase tracking-[0.14em] opacity-80 leading-none mb-0.5">Score Bergag</div>
+                            <div class="text-[8px] font-mono uppercase tracking-[0.14em] opacity-80 leading-none mb-0.5 flex items-center justify-end gap-1">
+                                <span>Score Bergag</span>
+                                {{ info_plus(
+                                    "Score & Verdict Bergag",
+                                    "Score d'alignement avec votre secteur actif (0–100%). GO ≥ 80%, À étudier 50–79%, No-Go < 50% ou hors critères.",
+                                    "Scoring"
+                                ) }}
+                            </div>
                             <div class="text-xs sm:text-sm font-black font-mono tracking-tight tabular-nums leading-none"
                                  x-text="(tender.decision_verdict || 'ANALYSE') + (tender.match_score ? ' · ' + Math.round(tender.match_score) + '%' : '')"></div>
                         </div>
@@ -271,9 +279,15 @@
                         {% include "partials/offer_ai_reasoning.html" %}
 
                         <!-- § II. Clauses Administratives, Ouverture & Qualifications -->
-                        <div class="doc-section-title text-slate-400 pt-1">
+                        <div class="doc-section-title text-slate-400 pt-1 flex items-center gap-1.5">
                             <span class="text-cyan-400">§ II.</span>
                             <span>Clauses Administratives, Ouverture &amp; Qualifications</span>
+                            {{ info_plus(
+                                "Dépôt & Seuils Décret 2-22-431",
+                                "Dépôt électronique obligatoire (Dossier Admin, Technique et Offre Financière). Offre excessive > +20% de l'estimation ; offre anormalement basse < -25% (Services/Fournitures) ou -20% (Travaux).",
+                                "Art. 2-22-431",
+                                "left"
+                            ) }}
                         </div>
                         <div class="doc-registry rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 gap-px">
                             <div class="doc-registry-cell p-3 space-y-0.5">
@@ -359,9 +373,17 @@
                                     <div x-show="!similarAwards?.price_estimation?.is_estimation_benchmark"
                                          class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[10px]"
                                          :class="similarAwards?.price_estimation?.is_high_dispersion ? 'bg-amber-950/35 border-amber-500/35 text-amber-200' : 'bg-emerald-950/25 border-emerald-500/30 text-emerald-200'">
-                                        <span x-text="(similarAwards?.price_estimation?.is_high_dispersion ? '⚠️ ' : '✓ ') + (similarAwards?.price_estimation?.reliability_label || ('Confiance : ' + (similarAwards?.price_estimation?.confidence || 'Indicatif')))"></span>
+                                        <span class="flex items-center gap-1.5">
+                                            <span x-text="(similarAwards?.price_estimation?.is_high_dispersion ? '⚠️ ' : '✓ ') + (similarAwards?.price_estimation?.reliability_label || ('Confiance : ' + (similarAwards?.price_estimation?.confidence || 'Indicatif')))"></span>
+                                            {{ info_plus(
+                                                "Fiabilité du Benchmark",
+                                                "P25, Médiane et P75 sont calculés sur les montants globaux attribués de marchés similaires (non normalisés par quantité unitaire). Vérifiez toujours le bordereau avant de chiffrer.",
+                                                "Benchmark",
+                                                "left"
+                                            ) }}
+                                        </span>
                                         <span class="font-mono text-slate-300"
-                                              x-text="'Base : ' + (similarAwards?.price_estimation?.sample_size || 0) + ' marché(s) chiffré(s)'"></span>
+                                              x-text="(similarAwards?.price_estimation?.sample_size || 0) + ' marché(s)'"></span>
                                     </div>
                                 </div>
 

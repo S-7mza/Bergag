@@ -1,0 +1,38 @@
+{# Reusable Progressive-Disclosure "+" Explanation Toolkit #}
+{% macro info_plus(title, body, badge=None, align='right') %}
+<span class="no-print relative inline-flex items-center align-middle"
+      x-data="{ open: false }"
+      @keydown.escape.window="open = false">
+    <button type="button"
+            @click.stop="open = !open"
+            :aria-expanded="open"
+            aria-label="Explication : {{ title }}"
+            title="{{ title }}"
+            class="w-4 h-4 rounded-full inline-flex items-center justify-center text-[11px] font-black leading-none border transition-all select-none"
+            :class="open
+                ? 'bg-indigo-500 border-indigo-400 text-white shadow-sm shadow-indigo-500/40 rotate-45'
+                : 'bg-slate-900/90 border-slate-700 text-indigo-300 hover:border-indigo-400 hover:bg-indigo-500/20 hover:text-white'">
+        +
+    </button>
+
+    <div x-show="open"
+         x-cloak
+         x-transition.opacity.duration.150ms
+         @click.outside="open = false"
+         @click.stop
+         class="fixed inset-x-4 bottom-16 sm:inset-auto sm:bottom-auto sm:absolute sm:top-full sm:mt-2 {% if align == 'left' %}sm:left-0{% else %}sm:right-0{% endif %} sm:w-72 z-[80] rounded-xl bg-[#0e1320] border border-indigo-500/45 shadow-2xl p-3 text-left space-y-1.5">
+        <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-[11px] font-bold text-white leading-snug">{{ title }}</span>
+                {% if badge %}
+                <span class="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/35 text-indigo-300 font-mono text-[9px] font-semibold shrink-0">{{ badge }}</span>
+                {% endif %}
+            </div>
+            <button type="button" @click="open = false"
+                    class="text-slate-400 hover:text-white text-xs leading-none px-1 shrink-0"
+                    aria-label="Fermer">&times;</button>
+        </div>
+        <p class="text-[11px] text-slate-300 leading-relaxed font-normal normal-case tracking-normal">{{ body }}</p>
+    </div>
+</span>
+{% endmacro %}

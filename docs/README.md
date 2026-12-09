@@ -1,47 +1,58 @@
-# Documentation Hub & Agent Progressive Disclosure Index
+# Documentation Hub & Progressive Disclosure Index
 
-> **Agent Instruction:** Read only the document that directly addresses your current task. Each modular guide is self-contained and concise (< 1,000 tokens) to minimize token consumption and inference latency.
+> **Agent Instruction:** Read only the single document that directly matches your current task. Never read `docs/archive/` unless explicitly asked for historical context.
 
 ---
 
 ## 1. Quick Task Locator ("Where to Look")
 
-| If your task is... | Read this document | Size |
-| :--- | :--- | :--- |
-| **Understand overall system flow & components** | [`docs/architecture/system-overview.md`](./architecture/system-overview.md) | ~800 tokens |
-| **Modify or debug the 4-stage scoring cascade** | [`docs/architecture/scoring-cascade.md`](./architecture/scoring-cascade.md) | ~900 tokens |
-| **Inspect DB tables, models, or foreign keys** | [`docs/architecture/data-models.md`](./architecture/data-models.md) | ~900 tokens |
-| **Update spiders or debug WAF cookie handling** | [`docs/modules/scraper-and-waf.md`](./modules/scraper-and-waf.md) | ~850 tokens |
-| **Work on PDF, DOCX, or Tesseract OCR extraction**| [`docs/modules/attachment-worker.md`](./modules/attachment-worker.md) | ~700 tokens |
-| **Modify FastAPI endpoints, RBAC, or Radar logic**| [`docs/modules/api-and-analytics.md`](./modules/api-and-analytics.md) | ~850 tokens |
-| **Clarify Moroccan procurement laws (Decree 2-22-431)**| [`docs/domain/moroccan-procurement.md`](./domain/moroccan-procurement.md) | ~750 tokens |
-| **Run tests, create migrations, or debug locally** | [`docs/runbooks/testing-and-dev.md`](./runbooks/testing-and-dev.md) | ~600 tokens |
+| If your task is... | Read this document |
+| :--- | :--- |
+| **Understand overall system flow & components** | [`docs/architecture/system-overview.md`](./architecture/system-overview.md) |
+| **Modify or debug the 4-stage scoring cascade** | [`docs/architecture/scoring-cascade.md`](./architecture/scoring-cascade.md) |
+| **Inspect DB tables, models, or foreign keys** | [`docs/architecture/data-models.md`](./architecture/data-models.md) |
+| **Update spiders or debug WAF cookie handling** | [`docs/modules/scraper-and-waf.md`](./modules/scraper-and-waf.md) |
+| **Work on BDC/AO DCE download & Tampermonkey ingest** | [`docs/modules/dce-download-flow.md`](./modules/dce-download-flow.md) |
+| **Work on PDF, DOCX, or Tesseract OCR extraction** | [`docs/modules/attachment-worker.md`](./modules/attachment-worker.md) |
+| **Modify FastAPI endpoints, RBAC, or Radar logic** | [`docs/modules/api-and-analytics.md`](./modules/api-and-analytics.md) |
+| **Clarify Moroccan procurement laws (Decree 2-22-431)** | [`docs/domain/moroccan-procurement.md`](./domain/moroccan-procurement.md) |
+| **Run tests, create migrations, or debug locally** | [`docs/runbooks/testing-and-dev.md`](./runbooks/testing-and-dev.md) |
+| **Deploy or configure subdomain / reverse proxy** | [`docs/runbooks/subdomain-deployment.md`](./runbooks/subdomain-deployment.md) |
 
 ---
 
-## 2. Progressive Disclosure Architecture
+## 2. Repository Directory Layout
 
 ```
-docs/
-├── README.md                      # Documentation Index (this file)
-├── architecture/
-│   ├── system-overview.md         # End-to-end topology & data lifecycles
-│   ├── scoring-cascade.md         # Hard filters, Lexical matcher, BOM coverage, LLM Judge
-│   └── data-models.md             # PostgreSQL tables, ORM relationships, compound keys
-├── modules/
-│   ├── scraper-and-waf.md         # PortalHttpClient, ListingSpider, DetailSpider, ResultsSpider
-│   ├── attachment-worker.md       # Document unpacker, native PDF, Tesseract OCR fallback
-│   └── api-and-analytics.md       # FastAPI routes, JWT/RBAC, Buyer Radar, Competitor Radar
-├── domain/
-│   └── moroccan-procurement.md    # Legal rules: Decree 2-22-431, BDC Art. 91, AO thresholds
-└── runbooks/
-    └── testing-and-dev.md         # Pytest commands, fixtures, migrations, env configs
+mp/
+├── AGENTS.md                  # Always-loaded root agent rules & cost guardrails
+├── pytest.ini                 # Pytest config (pythonpath = .)
+├── docs/                      # Modular documentation
+│   ├── architecture/          # system-overview, scoring-cascade, data-models
+│   ├── modules/               # scraper-and-waf, dce-download-flow, attachment-worker, api-and-analytics
+│   ├── domain/                # moroccan-procurement
+│   ├── runbooks/              # testing-and-dev, subdomain-deployment
+│   └── archive/               # Historical monolithic docs (DO NOT ingest)
+├── .agents/skills/            # Operational skills (bergag-batch-analyst, procurement-pipeline, radar-analytics)
+├── src/
+│   ├── alerts/                # Email (Gmail SMTP) & Webhook dispatchers
+│   ├── api/                   # FastAPI app, auth/RBAC, routes/
+│   ├── config/                # Pydantic BaseSettings (settings.py)
+│   ├── core/                  # Redis bus
+│   ├── database/ & db/        # Async SQLAlchemy engine, session factory, repositories
+│   ├── engine/                # Cascade scoring, Buyer/Competitor Radar, AI agents, pipeline
+│   ├── ingestion/             # Modular ingestion: ao/, awards/, batches/, bdc/, offline/
+│   ├── models/                # SQLAlchemy ORM models
+│   ├── profiles/              # Loader, schema, 13 industry YAML configs in configs/
+│   ├── scheduler/             # APScheduler periodic jobs
+│   ├── scraper/               # PortalHttpClient, spiders, parser, attachment_worker
+│   ├── services/              # Alert & domain services
+│   └── workers/               # ARQ background workers
+└── tests/                     # 67+ Pytest files + offline HTML/ZIP fixtures in tests/fixtures/
 ```
 
 ---
 
-## 3. Legacy Monolithic Documentation
+## 3. Legacy Archive
 
-The original architectural blueprint created during initial design is preserved for historical reference:
-- [`ARCHITECTURE.md`](file:///c:/Users/7mza/mp/ARCHITECTURE.md) (71 KB historical monolithic reference).
-- Note for AI Agents: **Do not** ingest `ARCHITECTURE.md` unless the user explicitly requests historical design notes. The modular docs in `docs/` reflect the actual working implementation.
+Historical design notes (`ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `prompt.md`, `Phase 0 Site Recon Report (BDC section).md`) are archived in [`docs/archive/`](./archive/README.md). **Do not** ingest them during normal development.

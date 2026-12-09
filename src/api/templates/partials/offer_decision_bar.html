@@ -1,3 +1,4 @@
+{% from "partials/_info_toolkit.html" import info_plus %}
 <!-- Zone 4: Sticky Bottom Decision Bar (Always reachable AFTER reviewing Limits, Bordereau/Lots & CPS) -->
 <div class="no-print sticky bottom-0 z-30 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 rounded-b-2xl px-3.5 sm:px-5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 shadow-[0_-10px_30px_rgba(0,0,0,0.45)] relative">
     <!-- Left: Profile Relevance Calibration (Oui / Non) -->
@@ -9,6 +10,12 @@
         <button type="button" @click="submitAlignmentVote(tender?.portal_id, false)"
                 :class="(alignmentFeedbackState || tender?.alignment_feedback) === 'misaligned' ? 'bg-rose-500 text-white font-extrabold' : 'bg-slate-900 text-slate-300 border border-slate-700 hover:border-rose-500/50'"
                 class="px-2 py-1.5 rounded-lg text-[11px] leading-tight transition-colors" title="Hors profil (Non)">👎 Non</button>
+        {{ info_plus(
+            "Calibration Profil",
+            "Voter Oui/Non entraîne automatiquement le filtre de votre secteur actif pour améliorer la précision des prochains scores.",
+            "RLHF",
+            "left"
+        ) }}
     </div>
 
     <!-- Right: Final GO / Study / No-Go Actions -->

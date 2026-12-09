@@ -13,10 +13,11 @@ All endpoints run under FastAPI with automatic OpenAPI docs at `http://localhost
 | :--- | :--- | :--- | :--- |
 | `/api/auth` | `routes/auth.py` | JWT token issuing, user registration, role switcher | Public / Admin |
 | `/api/tenders` | `routes/feed.py` | Active consultation feed, search, 60s decision modal | Viewer+ |
-| `/api/pipeline` | `routes/feed.py` | Founder CRM pipeline (Shortlist, Chiffrage, Bid, Won) | Analyst+ |
+| `/api/pipeline` | `routes/pipeline.py` | Founder CRM pipeline (Shortlist, Chiffrage, Bid, Won) | Analyst+ |
 | `/api/analytics`| `routes/analytics.py` | Buyer Radar (spend velocity) & Competitor Dossiers | Analyst+ |
 | `/api/batches` | `routes/batches.py` | Ingestion batch ledger, gap analysis, reconciliation | Admin |
 | `/api/crawler` | `routes/crawler.py` | Live portal crawler triggers & WAF status checks | Admin |
+| `/api/dce` | `routes/dce_ingest.py` | AO DCE ingest tokens & Tampermonkey ZIP upload | Analyst+ / Token |
 
 ---
 

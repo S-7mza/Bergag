@@ -1,18 +1,20 @@
+{% from "partials/_info_toolkit.html" import info_plus %}
 <!-- Shared Zone 3D: AI Prompt & Strategy Generator -> Secondary Calibration Tools -->
 <div class="space-y-4">
     <!-- 1. Générateur de Prompt IA & Synthèse Stratégique (Persisted + Regenerate CTA) -->
     <div class="p-3.5 rounded-xl bg-slate-900/60 border border-indigo-500/25 space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-2">
-            <div class="space-y-0.5 min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                    <span class="text-xs font-bold text-white">🤖 Prompt IA &amp; Synthèse Stratégique</span>
-                    <span x-show="aoPromptText" x-cloak
-                          class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-semibold"
-                          x-text="'✓ Prêt · ' + (aoPromptMeta?.char_count || aoPromptText.length).toLocaleString('fr-FR') + ' car.'"></span>
-                </div>
-                <span class="text-[10px] text-slate-400 block">
-                    Prompt structuré (CPS/DCE + Radar) prêt pour ChatGPT, Claude ou Gemini.
-                </span>
+            <div class="flex items-center gap-2 flex-wrap min-w-0">
+                <span class="text-xs font-bold text-white">🤖 Prompt IA &amp; Synthèse</span>
+                <span x-show="aoPromptText" x-cloak
+                      class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-semibold"
+                      x-text="'✓ Prêt · ' + (aoPromptMeta?.char_count || aoPromptText.length).toLocaleString('fr-FR') + ' car.'"></span>
+                {{ info_plus(
+                    "Prompt IA & Validation Automatique",
+                    "Génère un prompt complet (CPS/DCE + Radar + Art. 91). Collez la réponse de votre IA dans Synthèse puis cliquez Enregistrer : les coûts, marges, score X/Y/Z et checklist seront extraits automatiquement pour validation.",
+                    "Workflow",
+                    "left"
+                ) }}
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5">
@@ -135,6 +137,359 @@
             </div>
         </div>
     </div>
+
+    <!-- Unified 3-Step Analysis Wizard Modal (1. Prompt -> 2. Réponse IA -> 3. Valider Chiffres) -->
+    <template x-teleport="body">
+        <div x-show="analysisWizardOpen" x-cloak
+             @keydown.escape.window="analysisWizardOpen = false"
+             class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-hidden"
+             style="z-index:99998;">
+            <div @click.outside="analysisWizardOpen = false"
+                 class="w-full max-w-4xl h-full max-h-[94vh] flex flex-col overflow-hidden rounded-2xl bg-[#0d111a] border border-indigo-500/45 shadow-2xl">
+                <!-- Sticky Wizard Header & 3-Step Stepper -->
+                <div style="flex-shrink:0;" class="px-3.5 sm:px-5 py-3 border-b border-slate-800 bg-slate-950 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="text-base shrink-0">⚡</span>
+                            <div class="min-w-0">
+                                <div class="text-xs sm:text-sm font-black text-white truncate"
+                                     x-text="'Assistant Analyse Offre #' + (tender?.portal_id || '')"></div>
+                                <div class="text-[10px] text-slate-400 truncate"
+                                     x-text="analysisWizardStep === 1 ? 'Étape 1/3 · Générer et copier le Prompt IA' : (analysisWizardStep === 2 ? 'Étape 2/3 · Coller la réponse IA et enregistrer' : 'Étape 3/3 · Vérifier et appliquer les chiffres')"></div>
+                            </div>
+                        </div>
+                        <button type="button" @click="closeAnalysisWizard()"
+                                class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/45 text-rose-200 text-xs font-bold shrink-0">✕ Fermer</button>
+                    </div>
+
+                    <!-- Interactive 3-Step Progress Bar -->
+                    <div class="grid grid-cols-3 gap-1.5 text-[11px]">
+                        <button type="button" @click="analysisWizardStep = 1"
+                                class="px-2.5 py-1.5 rounded-xl border font-bold flex items-center justify-center gap-1.5 transition-colors truncate"
+                                :class="analysisWizardStep === 1
+                                    ? 'bg-indigo-600/25 border-indigo-400 text-white'
+                                    : (aoPromptText ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20' : 'bg-slate-900 border-slate-800 text-slate-400')">
+                            <span x-text="aoPromptText && analysisWizardStep > 1 ? '✓' : '1.'"></span>
+                            <span class="truncate">Prompt IA</span>
+                        </button>
+                        <button type="button" @click="analysisWizardStep = 2"
+                                class="px-2.5 py-1.5 rounded-xl border font-bold flex items-center justify-center gap-1.5 transition-colors truncate"
+                                :class="analysisWizardStep === 2
+                                    ? 'bg-indigo-600/25 border-indigo-400 text-white'
+                                    : (aoBriefSummary && analysisWizardStep > 2 ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20' : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700')">
+                            <span x-text="aoBriefSummary && analysisWizardStep > 2 ? '✓' : '2.'"></span>
+                            <span class="truncate">Réponse IA</span>
+                        </button>
+                        <button type="button" @click="if (aiProposals?.has_proposals) { _initAiProposalDraft(aiProposals); analysisWizardStep = 3; }"
+                                :disabled="!aiProposals?.has_proposals"
+                                class="px-2.5 py-1.5 rounded-xl border font-bold flex items-center justify-center gap-1.5 transition-colors truncate disabled:opacity-45"
+                                :class="analysisWizardStep === 3
+                                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'">
+                            <span>3.</span>
+                            <span class="truncate">Valider &amp; Chiffrer</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Scrollable Wizard Step Body -->
+                <div style="flex:1 1 0%;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;" class="p-4 sm:p-5 space-y-3.5 text-xs">
+
+                    <!-- STEP 1: PROMPT GENERATION & COPY -->
+                    <div x-show="analysisWizardStep === 1" class="space-y-3">
+                        <!-- Live prep progress while runFullOfferAnalysis is running -->
+                        <div x-show="fullAnalysisRunning && !aoPromptText" class="rounded-xl border border-indigo-500/35 bg-slate-900/70 p-4 space-y-2.5">
+                            <div class="flex items-center gap-2 text-indigo-200 font-bold text-xs">
+                                <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+                                <span x-text="fullAnalysisStep === 'files' ? 'Récupération des pièces jointes...' : (fullAnalysisStep === 'ocr' ? 'Extraction texte & OCR des PDF...' : (fullAnalysisStep === 'market' ? 'Calcul corridor marché & Art. 91...' : 'Génération du Prompt IA...'))"></span>
+                            </div>
+                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] font-mono">
+                                <div class="px-2 py-1 rounded-lg border" :class="fullAnalysisStep === 'files' ? 'border-amber-400 text-amber-200 bg-amber-500/10' : 'border-emerald-500/35 text-emerald-300 bg-emerald-500/10'">1. Pièces</div>
+                                <div class="px-2 py-1 rounded-lg border" :class="fullAnalysisStep === 'ocr' ? 'border-amber-400 text-amber-200 bg-amber-500/10' : (['market','prompt','done'].includes(fullAnalysisStep) ? 'border-emerald-500/35 text-emerald-300 bg-emerald-500/10' : 'border-slate-800 text-slate-500')">2. OCR PDF</div>
+                                <div class="px-2 py-1 rounded-lg border" :class="fullAnalysisStep === 'market' ? 'border-amber-400 text-amber-200 bg-amber-500/10' : (['prompt','done'].includes(fullAnalysisStep) ? 'border-emerald-500/35 text-emerald-300 bg-emerald-500/10' : 'border-slate-800 text-slate-500')">3. Marché</div>
+                                <div class="px-2 py-1 rounded-lg border" :class="fullAnalysisStep === 'prompt' ? 'border-amber-400 text-amber-200 bg-amber-500/10' : (fullAnalysisStep === 'done' ? 'border-emerald-500/35 text-emerald-300 bg-emerald-500/10' : 'border-slate-800 text-slate-500')">4. Prompt IA</div>
+                            </div>
+                        </div>
+
+                        <!-- Prompt Controls Bar -->
+                        <div x-show="aoPromptText" class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px] font-semibold"
+                                      x-text="(aoPromptMeta?.char_count || aoPromptText.length).toLocaleString('fr-FR') + ' car.'"></span>
+                                <span class="text-[10px] text-slate-400 font-mono"
+                                      x-text="aoPromptMeta?.cps_included ? '📄 CPS inclus' : (aoPromptMeta?.has_zip ? '📦 PJ incluses' : '📝 Métadonnées')"></span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <label class="inline-flex items-center gap-1 text-[10px] text-slate-300 bg-slate-900 px-2 py-1 rounded-lg border border-slate-800 cursor-pointer">
+                                    <input type="checkbox" x-model="aoPromptIncludeRadar" class="accent-indigo-500">
+                                    <span>Radar</span>
+                                </label>
+                                <select x-model.number="aoPromptMaxChars"
+                                        class="text-[10px] text-slate-300 bg-slate-900 px-2 py-1 rounded-lg border border-slate-800 outline-none">
+                                    <option value="60000">Complet (60k)</option>
+                                    <option value="32000">Standard (32k)</option>
+                                    <option value="16000">Compact (16k)</option>
+                                </select>
+                                <button type="button" @click="generateAoPrompt()" :disabled="aoPromptLoading"
+                                        class="px-2 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/40 text-[10px] font-semibold">
+                                    <span x-text="aoPromptLoading ? '⏳...' : '🔄 Régénérer'"></span>
+                                </button>
+                                <div class="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-[10px]">
+                                    <button type="button" @click="textStudioTab = 'read'"
+                                            :class="textStudioTab !== 'edit' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white'"
+                                            class="px-2 py-0.5 rounded-md">👁️ Aperçu</button>
+                                    <button type="button" @click="textStudioTab = 'edit'"
+                                            :class="textStudioTab === 'edit' ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'"
+                                            class="px-2 py-0.5 rounded-md">✏️ Éditer</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div x-show="aoPromptText && textStudioTab !== 'edit'"
+                             style="overflow-wrap:anywhere;word-break:break-word;"
+                             class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800/80 text-xs text-slate-200 leading-relaxed select-text"
+                             x-html="renderMarkdown(aoPromptText)"></div>
+                        <textarea x-show="aoPromptText && textStudioTab === 'edit'" x-model="aoPromptText" rows="14"
+                                  class="w-full p-3.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 font-mono outline-none focus:border-emerald-500"></textarea>
+                    </div>
+
+                    <!-- STEP 2: PASTE AI RESULTS & SAVE -->
+                    <div x-show="analysisWizardStep === 2" class="space-y-3">
+                        <div class="rounded-xl border border-indigo-500/30 bg-indigo-950/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-[11px] text-indigo-200 font-medium">
+                                Collez la réponse complète de votre IA (Markdown + bloc JSON Section 6), puis cliquez sur <strong>Enregistrer</strong>.
+                            </span>
+                            <select x-model="aoBriefDecision"
+                                    class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-200 outline-none">
+                                <option value="">Verdict : Auto (détecté)</option>
+                                <option value="GO">GO</option>
+                                <option value="STUDY">À étudier</option>
+                                <option value="NO-GO">NO-GO</option>
+                            </select>
+                        </div>
+
+                        <div x-show="analysisWizardEchoWarning" x-cloak
+                             class="rounded-xl border border-amber-500/45 bg-amber-950/30 px-3.5 py-2 text-[11px] text-amber-200 font-semibold">
+                            ⚠️ Vous avez collé le prompt modèle. Collez plutôt la réponse générée par ChatGPT, Claude ou Gemini.
+                        </div>
+
+                        <div x-show="analysisWizardNoProposalsNotice" x-cloak
+                             class="rounded-xl border border-emerald-500/40 bg-emerald-950/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-200">
+                            <span>✓ Synthèse enregistrée (aucun bloc JSON ou tableau chiffré détecté pour mise à jour auto).</span>
+                            <button type="button" @click="closeAnalysisWizard()"
+                                    class="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-bold text-[10px]">Terminer</button>
+                        </div>
+
+                        <textarea x-ref="wizardBriefTextarea" x-model="aoBriefSummary" rows="14"
+                                  placeholder="Collez ici la réponse générée par votre IA (avec la Section 6 JSON pour l'extraction automatique des prix, marges et scores)..."
+                                  class="w-full p-3.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 font-mono outline-none focus:border-emerald-500"></textarea>
+                    </div>
+
+                    <!-- STEP 3: REVIEW & VALIDATE AI FIGURES -->
+                    <div x-show="analysisWizardStep === 3" class="space-y-3.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-[11px] text-slate-300">Vérifiez ou ajustez chaque valeur proposée avant de mettre à jour le dossier :</span>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <button type="button" @click="triageAiProposals('all')"
+                                        class="px-2 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 text-[10px] font-semibold">✓ Tout cocher</button>
+                                <button type="button" @click="triageAiProposals('pricing')"
+                                        class="px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 text-[10px] font-semibold">💰 Prix seuls</button>
+                                <button type="button" @click="triageAiProposals('none')"
+                                        class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-semibold">✕ Tout décocher</button>
+                            </div>
+                        </div>
+
+                        <!-- 1. Coûts Unitaires Bordereau -->
+                        <div x-show="aiDraft.line_rows?.length > 0" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2.5">
+                            <label class="flex items-center justify-between gap-2 cursor-pointer">
+                                <div class="flex items-center gap-2">
+                                    <input type="checkbox" x-model="aiDraft.apply_line_costs" class="accent-emerald-500 w-4 h-4">
+                                    <span class="font-bold text-white">1. Coûts d'achat / revient unitaires (HT)</span>
+                                </div>
+                                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300"
+                                      x-text="aiDraft.line_rows.length + ' ligne(s)'"></span>
+                            </label>
+                            <div class="divide-y divide-slate-800/70 rounded-lg border border-slate-800 overflow-hidden bg-slate-950/60">
+                                <template x-for="lr in aiDraft.line_rows" :key="'wizlr-' + lr.key">
+                                    <div class="p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                        <div class="min-w-0">
+                                            <div class="font-semibold text-slate-200 truncate" x-text="'#' + lr.item_order + ' · ' + lr.designation"></div>
+                                            <div class="text-[10px] text-slate-400"
+                                                 x-text="'Qté: ' + lr.quantity + ' · Actuel : ' + Math.round(lr.current_unit_ht || 0).toLocaleString('fr-FR') + ' DH HT'"></div>
+                                        </div>
+                                        <div class="flex items-center gap-2 shrink-0">
+                                            <span class="text-[10px] text-indigo-300">Coût IA :</span>
+                                            <input type="number" min="0" step="100" x-model.number="lr.proposed_unit_ht"
+                                                   :disabled="!aiDraft.apply_line_costs"
+                                                   class="w-28 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-right font-mono font-bold text-emerald-300 disabled:opacity-45 outline-none focus:border-emerald-500">
+                                            <span class="text-[10px] font-mono text-slate-400">DH HT</span>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+
+                        <!-- 2. Frais Cachés & Logistique -->
+                        <div x-show="aiProposals?.logistics?.available" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <label class="flex items-start gap-2 cursor-pointer min-w-0">
+                                    <input type="checkbox" x-model="aiDraft.apply_logistics" class="accent-emerald-500 w-4 h-4 mt-0.5">
+                                    <div class="min-w-0">
+                                        <div class="font-bold text-white">2. Frais cachés, ingénierie (J/H) &amp; logistique HT</div>
+                                        <div class="text-[10px] text-slate-400"
+                                             x-text="'Actuel : ' + Math.round(aiProposals?.logistics?.current_mad || 0).toLocaleString('fr-FR') + ' DH · ' + (aiProposals?.logistics?.rationale || '')"></div>
+                                    </div>
+                                </label>
+                                <div class="flex items-center gap-2 shrink-0">
+                                    <input type="number" min="0" step="100" x-model.number="aiDraft.logistics_mad"
+                                           :disabled="!aiDraft.apply_logistics"
+                                           class="w-28 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-right font-mono font-bold text-amber-300 disabled:opacity-45 outline-none focus:border-amber-500">
+                                    <span class="text-[10px] font-mono text-slate-400">DH HT</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 3. Marge Cible -->
+                        <div x-show="aiProposals?.margin?.available" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <label class="flex items-start gap-2 cursor-pointer min-w-0">
+                                    <input type="checkbox" x-model="aiDraft.apply_margin" class="accent-emerald-500 w-4 h-4 mt-0.5">
+                                    <div>
+                                        <div class="font-bold text-white">3. Marge cible &amp; scénario devis</div>
+                                        <div class="text-[10px] text-slate-400"
+                                             x-text="'Actuel : ' + (aiProposals?.margin?.current_pct ?? 25) + '% · Scénario : ' + (aiProposals?.margin?.scenario_name || 'Équilibré')"></div>
+                                    </div>
+                                </label>
+                                <div class="flex items-center gap-2 shrink-0">
+                                    <input type="number" min="0" max="80" step="0.5" x-model.number="aiDraft.target_margin_pct"
+                                           :disabled="!aiDraft.apply_margin"
+                                           class="w-20 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-right font-mono font-bold text-emerald-300 disabled:opacity-45 outline-none focus:border-emerald-500">
+                                    <span class="text-[10px] font-mono text-slate-400">%</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 4. Score X/Y/Z & Verdict -->
+                        <div x-show="aiDraft.study" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2">
+                            <label class="flex flex-wrap items-center justify-between gap-2 cursor-pointer">
+                                <div class="flex items-center gap-2">
+                                    <input type="checkbox" x-model="aiDraft.apply_study" class="accent-indigo-500 w-4 h-4">
+                                    <span class="font-bold text-white">4. Score X / Y / Z &amp; Verdict</span>
+                                </div>
+                                <span class="font-mono text-[11px] text-indigo-300"
+                                      x-text="(aiDraft.study?.current_score || 0) + '% → ' + (aiDraft.study?.opportunity_score || 0) + '% (' + (aiDraft.study?.verdict || '') + ' · ' + (aiDraft.study?.priority_tier || 'P2') + ')'"></span>
+                            </label>
+                            <div class="grid grid-cols-3 gap-2 text-center font-mono text-[10px]" x-show="aiDraft.study">
+                                <div class="p-1.5 rounded-lg bg-slate-950 border border-slate-800">X Fit: <strong class="text-indigo-300" x-text="(aiDraft.study?.technical_fit_x || 0) + '%'"></strong></div>
+                                <div class="p-1.5 rounded-lg bg-slate-950 border border-slate-800">Y Valeur: <strong class="text-emerald-300" x-text="(aiDraft.study?.commercial_value_y || 0) + '%'"></strong></div>
+                                <div class="p-1.5 rounded-lg bg-slate-950 border border-slate-800">Z Gain: <strong class="text-amber-300" x-text="(aiDraft.study?.win_probability_z || 0) + '%'"></strong></div>
+                            </div>
+                        </div>
+
+                        <!-- 5. Checklist & 6. Sourcing -->
+                        <div x-show="aiDraft.checklist_rows?.length > 0" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2">
+                            <label class="flex items-center justify-between gap-2 cursor-pointer">
+                                <div class="flex items-center gap-2">
+                                    <input type="checkbox" x-model="aiDraft.apply_checklist" class="accent-emerald-500 w-4 h-4">
+                                    <span class="font-bold text-white">5. Checklist Pré-Dépôt</span>
+                                </div>
+                                <span class="text-[10px] font-mono text-slate-400"
+                                      x-text="aiDraft.checklist_rows.filter(r => r.checked).length + '/' + aiDraft.checklist_rows.length"></span>
+                            </label>
+                            <div class="space-y-1 max-h-36 overflow-y-auto pr-1">
+                                <template x-for="(ck, cidx) in aiDraft.checklist_rows" :key="'wizck-' + cidx">
+                                    <label class="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer py-0.5">
+                                        <input type="checkbox" x-model="ck.checked" :disabled="!aiDraft.apply_checklist" class="accent-emerald-500 mt-0.5">
+                                        <span x-text="ck.label"></span>
+                                    </label>
+                                </template>
+                            </div>
+                        </div>
+
+                        <div x-show="aiDraft.sourcing_rows?.length > 0" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2">
+                            <label class="flex items-center justify-between gap-2 cursor-pointer">
+                                <div class="flex items-center gap-2">
+                                    <input type="checkbox" x-model="aiDraft.apply_sourcing" class="accent-cyan-500 w-4 h-4">
+                                    <span class="font-bold text-white">6. Specs Sourcing / RFQ</span>
+                                </div>
+                                <span class="text-[10px] font-mono text-slate-400" x-text="aiDraft.sourcing_rows.length + ' spec(s)'"></span>
+                            </label>
+                            <div class="space-y-1">
+                                <template x-for="(sr, sidx) in aiDraft.sourcing_rows" :key="'wizsr-' + sidx">
+                                    <label class="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer">
+                                        <input type="checkbox" x-model="sr.checked" :disabled="!aiDraft.apply_sourcing" class="accent-cyan-500 mt-0.5">
+                                        <span x-text="sr.designation + ' — ' + sr.specs"></span>
+                                    </label>
+                                </template>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Sticky Step-Specific Footer -->
+                <div style="flex-shrink:0;" class="px-3.5 sm:px-5 py-3 border-t border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2">
+                    <!-- Footer Step 1 -->
+                    <template x-if="analysisWizardStep === 1">
+                        <div class="w-full flex flex-wrap items-center justify-between gap-2">
+                            <button type="button" @click="closeAnalysisWizard()"
+                                    class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">Fermer</button>
+                            <div class="flex items-center gap-2">
+                                <button type="button" @click="openAnalysisWizard(2)"
+                                        class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold">Passer à l'étape 2 →</button>
+                                <button type="button" @click="copyPromptAndAdvance()" :disabled="!aoPromptText"
+                                        class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
+                                    📋 Copier le Prompt →
+                                </button>
+                            </div>
+                        </div>
+                    </template>
+
+                    <!-- Footer Step 2 -->
+                    <template x-if="analysisWizardStep === 2">
+                        <div class="w-full flex flex-wrap items-center justify-between gap-2">
+                            <button type="button" @click="analysisWizardStep = 1"
+                                    class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">← Revoir le Prompt</button>
+                            <button type="button" @click="saveAoBrief()" :disabled="aoBriefSaving || !(aoBriefSummary || '').trim()"
+                                    class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
+                                <span x-text="aoBriefSaving ? '⏳ Analyse en cours...' : '💾 Enregistrer & Analyser les Actions →'"></span>
+                            </button>
+                        </div>
+                    </template>
+
+                    <!-- Footer Step 3 -->
+                    <template x-if="analysisWizardStep === 3">
+                        <div class="w-full flex flex-wrap items-center justify-between gap-3">
+                            <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+                                <div>
+                                    <span class="text-slate-400 block text-[9px] uppercase">Nouveau Devis TTC</span>
+                                    <span class="font-black text-emerald-300 text-xs sm:text-sm"
+                                          x-text="aiLiveQuotePreview().totalTtc.toLocaleString('fr-FR') + ' DH TTC'"></span>
+                                </div>
+                                <div class="border-l border-slate-800 pl-3">
+                                    <span class="text-slate-400 block text-[9px] uppercase">Marge</span>
+                                    <span class="font-bold text-slate-100" x-text="aiLiveQuotePreview().marginPct + '%'"></span>
+                                </div>
+                                <div class="border-l border-slate-800 pl-3" x-show="(tender?.source_type || 'bdc') !== 'ao'">
+                                    <span class="text-slate-400 block text-[9px] uppercase">Art. 91</span>
+                                    <span class="font-bold"
+                                          :class="aiLiveQuotePreview().art91Ok ? 'text-emerald-300' : 'text-rose-400'"
+                                          x-text="aiLiveQuotePreview().art91Msg"></span>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <button type="button" @click="analysisWizardStep = 2"
+                                        class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">← Modifier</button>
+                                <button type="button" @click="applyAiProposals()" :disabled="aiValidationApplying || selectedAiProposalCount() === 0"
+                                        class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
+                                    <span x-text="aiValidationApplying ? '⏳ Mise à jour...' : ('🚀 Valider (' + selectedAiProposalCount() + ' action(s))')"></span>
+                                </button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </div>
+    </template>
 
     <!-- Popup Reader & Editor Modal for AI Prompt & Synthesis -->
     <template x-teleport="body">

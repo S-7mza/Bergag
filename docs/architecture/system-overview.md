@@ -71,7 +71,7 @@ flowchart TD
    - Downloads consultation ZIP archives.
    - Executes dual-pass text extraction (native `pdfplumber` -> scanned detection -> `tesseract` fallback with `fra` + `ara`).
 5. **Cascade Scoring (`ScoringCascadeEngine`):**
-   - Evaluates tender against declarative YAML profiles (`software_data.yaml`, `cctv_security.yaml`).
+   - Evaluates tender against 13 declarative YAML profiles in `src/profiles/configs/` (e.g., `special_ai_hybrid.yaml`, `software_data.yaml`, `cctv_security.yaml`).
    - Yields an overall score (0–100%) and recommendation (`GO`, `CONSIDER`, `NO-GO`).
 6. **Alert Dispatch (`EmailDispatcher` / `WebhookDispatcher`):**
    - Opportunities with score $\ge 80\%$ trigger immediate alerts within 120 seconds of publication.

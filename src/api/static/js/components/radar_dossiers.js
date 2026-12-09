@@ -33,6 +33,12 @@ window.BergagDossierMixin = function () {
         aiValidationOpen: false,
         aiValidationApplying: false,
         aiValidationHistory: null,
+
+        // Unified 3-Step Analysis Wizard state (Prompt -> Paste & Save -> Validate Figures)
+        analysisWizardOpen: false,
+        analysisWizardStep: 1,
+        analysisWizardEchoWarning: false,
+        analysisWizardNoProposalsNotice: false,
         aiDraft: {
             apply_line_costs: true,
             line_rows: [],
@@ -1330,6 +1336,42 @@ window.BergagDossierMixin = function () {
             }
         },
 
+        openAnalysisWizard(step = 1) {
+            this.analysisWizardEchoWarning = false;
+            this.analysisWizardNoProposalsNotice = false;
+            this.analysisWizardStep = [1, 2, 3].includes(Number(step)) ? Number(step) : 1;
+            this.analysisWizardOpen = true;
+            if (this.analysisWizardStep === 2 && this.$nextTick) {
+                this.$nextTick(() => {
+                    try { this.$refs?.wizardBriefTextarea?.focus(); } catch (e) {}
+                });
+            }
+        },
+
+        closeAnalysisWizard() {
+            this.analysisWizardOpen = false;
+        },
+
+        async copyPromptAndAdvance() {
+            if (!this.aoPromptText) return;
+            const copied = await this._copyPromptText(this.aoPromptText);
+            if (copied) {
+                Alpine.store('app').showToast('📋 Prompt copié ! Collez-le dans votre IA puis collez sa réponse ici.', 'success');
+                setTimeout(() => {
+                    this.analysisWizardEchoWarning = false;
+                    this.analysisWizardNoProposalsNotice = false;
+                    this.analysisWizardStep = 2;
+                    if (this.$nextTick) {
+                        this.$nextTick(() => {
+                            try { this.$refs?.wizardBriefTextarea?.focus(); } catch (e) {}
+                        });
+                    }
+                }, 350);
+            } else {
+                Alpine.store('app').showToast('Copie auto bloquée — sélectionnez le texte ou passez à l’étape 2.', 'warning');
+            }
+        },
+
         async copyAoPrompt() {
             if (!this.aoPromptText) return;
             const copied = await this._copyPromptText(this.aoPromptText);
@@ -1344,6 +1386,8 @@ window.BergagDossierMixin = function () {
             const portalId = this.tender?.portal_id;
             if (!portalId) return;
             this.aoBriefSaving = true;
+            this.analysisWizardEchoWarning = false;
+            this.analysisWizardNoProposalsNotice = false;
             try {
                 const res = await window.BergagAPI.post(`/api/tenders/${portalId}/ai-brief`, {
                     decision: this.aoBriefDecision,
@@ -1356,15 +1400,23 @@ window.BergagDossierMixin = function () {
                     this.aiValidationHistory = data.validation_history || this.aiValidationHistory;
                     this.aiProposals = data.proposals || null;
                     if (this.aiProposals?.is_prompt_echo) {
+                        this.analysisWizardEchoWarning = true;
                         Alpine.store('app').showToast('⚠️ Vous avez collé le prompt modèle. Collez plutôt la réponse générée par votre IA.', 'warning');
                     } else if (this.aiProposals?.has_proposals) {
                         this._initAiProposalDraft(this.aiProposals);
                         if (!this.aoBriefDecision && this.aiProposals.detected_verdict) {
                             this.aoBriefDecision = this.aiProposals.detected_verdict === 'GO' ? 'GO' : (this.aiProposals.detected_verdict === 'NO-GO' ? 'NO-GO' : 'STUDY');
                         }
-                        this.aiValidationOpen = true;
-                        Alpine.store('app').showToast('💾 Synthèse enregistrée — validez les améliorations proposées !', 'success');
+                        if (this.analysisWizardOpen) {
+                            this.analysisWizardStep = 3;
+                        } else {
+                            this.aiValidationOpen = true;
+                        }
+                        Alpine.store('app').showToast('💾 Synthèse enregistrée — validez les chiffres proposés !', 'success');
                     } else {
+                        if (this.analysisWizardOpen) {
+                            this.analysisWizardNoProposalsNotice = true;
+                        }
                         Alpine.store('app').showToast('💾 Synthèse enregistrée !', 'success');
                     }
                 } else {
@@ -1431,6 +1483,7 @@ window.BergagDossierMixin = function () {
                 }
                 this.aiValidationHistory = data.validation_history || null;
                 this.aiValidationOpen = false;
+                this.analysisWizardOpen = false;
                 const countApplied = (data.applied_sections || []).length;
                 Alpine.store('app').showToast(`🚀 ${countApplied} amélioration(s) IA validée(s) et appliquée(s) au dossier !`, 'success');
             } catch (e) {
@@ -1563,6 +1616,7 @@ window.BergagDossierMixin = function () {
             if (!portalId || this.fullAnalysisRunning) return;
             this.fullAnalysisRunning = true;
             this.fullAnalysisStep = 'files';
+            this.openAnalysisWizard(1);
 
             const jobsStore = window.Alpine && Alpine.store('jobs');
             const jobKey = `local_analysis_${portalId}`;
@@ -1641,8 +1695,8 @@ window.BergagDossierMixin = function () {
                 this.fullAnalysisStep = 'done';
                 steps[3].status = 'done';
                 if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'complete', progress: 100, message: `Analyse #${portalId} prête`, steps: [...steps] });
-                if (this.aoPromptText) {
-                    this.openTextStudio('prompt', 'read');
+                if (this.aoPromptText && !this.analysisWizardOpen) {
+                    this.openAnalysisWizard(1);
                 }
             } catch (e) {
                 if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'failed', progress: 100, message: 'Erreur analyse #' + portalId });

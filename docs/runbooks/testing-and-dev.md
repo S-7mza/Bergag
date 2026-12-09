@@ -10,7 +10,7 @@
 All test paths and async loop configurations are defined in [`pytest.ini`](file:///c:/Users/7mza/mp/pytest.ini).
 
 ```powershell
-# Run the entire test suite (46 tests, ~1.5s - 90s depending on live tests)
+# Run the entire test suite (67+ test files; prefer targeted files during iteration)
 pytest
 
 # Run fast unit & parser tests only (< 1 second)

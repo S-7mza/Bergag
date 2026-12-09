@@ -1,4 +1,5 @@
 {% extends "layouts/base.html" %}
+{% from "partials/_info_toolkit.html" import info_plus %}
 
 {% block title %}Dossier #{{ portal_id }} &bull; Bon de Commande Officiel &bull; Bergag{% endblock %}
 
@@ -124,7 +125,14 @@
                                 'bg-purple-500/15 border-purple-500/50 text-purple-300': tender.decision_verdict === 'CLÔTURÉ',
                                 'bg-rose-500/15 border-rose-500/50 text-rose-300': tender.decision_verdict === 'NO-GO' || tender.decision_verdict === 'ANNULÉ'
                              }">
-                            <div class="text-[8px] font-mono uppercase tracking-[0.14em] opacity-80 leading-none mb-0.5">Score Bergag</div>
+                            <div class="text-[8px] font-mono uppercase tracking-[0.14em] opacity-80 leading-none mb-0.5 flex items-center justify-end gap-1">
+                                <span>Score Bergag</span>
+                                {{ info_plus(
+                                    "Score & Verdict Bergag",
+                                    "Score d'alignement avec votre secteur actif (0–100%). GO ≥ 80%, À étudier 50–79%, No-Go < 50% ou hors critères.",
+                                    "Scoring"
+                                ) }}
+                            </div>
                             <div class="text-xs sm:text-sm font-black font-mono tracking-tight tabular-nums leading-none"
                                  x-text="(tender.decision_verdict || 'ANALYSE') + (tender.match_score ? ' · ' + Math.round(tender.match_score) + '%' : '')"></div>
                         </div>
@@ -298,9 +306,15 @@
                         {% include "partials/offer_ai_reasoning.html" %}
 
                         <!-- § II. Cadre Réglementaire & Clauses Art. 91 -->
-                        <div class="doc-section-title text-slate-400 pt-1">
+                        <div class="doc-section-title text-slate-400 pt-1 flex items-center gap-1.5">
                             <span class="text-emerald-400">§ II.</span>
                             <span>Cadre Art. 91, Fenêtre &amp; Intégrité Acheteur</span>
+                            {{ info_plus(
+                                "Plafond Art. 91 (Décret 2-22-431)",
+                                "Un Bon de Commande est plafonné à 500 000 MAD TTC par an et par ligne budgétaire acheteur. Bergag suit le cumul consommé et la concentration des attributaires sur ce secteur.",
+                                "Art. 91",
+                                "left"
+                            ) }}
                         </div>
                         <div class="doc-registry rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 gap-px">
                             <div class="doc-registry-cell p-3 space-y-0.5">
@@ -385,9 +399,17 @@
                                     </div>
                                     <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[10px]"
                                          :class="similarAwards?.price_estimation?.is_high_dispersion ? 'bg-amber-950/35 border-amber-500/35 text-amber-200' : 'bg-emerald-950/25 border-emerald-500/30 text-emerald-200'">
-                                        <span x-text="(similarAwards?.price_estimation?.is_high_dispersion ? '⚠️ ' : '✓ ') + (similarAwards?.price_estimation?.reliability_label || ('Confiance : ' + (similarAwards?.price_estimation?.confidence || 'Indicatif'))) + (similarAwards?.price_estimation?.outliers_excluded_count ? (' · ' + similarAwards.price_estimation.outliers_excluded_count + ' extrême(s) écarté(s)') : '')"></span>
+                                        <span class="flex items-center gap-1.5">
+                                            <span x-text="(similarAwards?.price_estimation?.is_high_dispersion ? '⚠️ ' : '✓ ') + (similarAwards?.price_estimation?.reliability_label || ('Confiance : ' + (similarAwards?.price_estimation?.confidence || 'Indicatif'))) + (similarAwards?.price_estimation?.outliers_excluded_count ? (' · ' + similarAwards.price_estimation.outliers_excluded_count + ' extrême(s) écarté(s)') : '')"></span>
+                                            {{ info_plus(
+                                                "Fiabilité du Benchmark",
+                                                "La médiane, moyenne et fourchette sont calculées sur des totaux globaux attribués (non normalisés par quantité unitaire). Vérifiez les quantités du bordereau avant de chiffrer.",
+                                                "Benchmark",
+                                                "left"
+                                            ) }}
+                                        </span>
                                         <span class="font-mono text-slate-300"
-                                              x-text="'Base : ' + (similarAwards?.price_estimation?.sample_size || 0) + ' marché(s) chiffré(s) · totaux globaux (non unitaires)'"></span>
+                                              x-text="(similarAwards?.price_estimation?.sample_size || 0) + ' marché(s)'"></span>
                                     </div>
                                 </div>
 
