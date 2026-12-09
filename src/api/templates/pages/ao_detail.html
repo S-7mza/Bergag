@@ -332,25 +332,36 @@
                                 <div x-show="buyerArt91Hint?.found" @click="openBuyerDossier(tender.buyer_name)"
                                      class="p-3 rounded-xl bg-indigo-950/30 hover:bg-indigo-950/50 border border-indigo-500/30 cursor-pointer flex items-center justify-between gap-3">
                                     <div>
-                                        <div class="text-[11px] font-bold text-indigo-200" x-text="'Acheteur · ' + (buyerArt91Hint?.lignes_budgetaires?.[0]?.ligne_label || 'Ligne principale')"></div>
-                                        <div class="text-[10px] text-slate-400" x-text="(buyerArt91Hint?.total_bdc_count || 0) + ' BDC · ' + (buyerArt91Hint?.total_ao_count || 0) + ' AO'"></div>
+                                        <div class="text-[11px] font-bold text-indigo-200"
+                                             x-text="'Acheteur · ' + buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).concTitle"></div>
+                                        <div class="text-[10px] text-slate-400"
+                                             x-text="(buyerArt91Hint?.total_ao_count || 0) + ' AO · ' + (buyerArt91Hint?.total_bdc_count || 0) + ' BDC' + (buyerArt91Hint?.matching_ligne_label ? ' · Secteur: ' + buyerArt91Hint.matching_ligne_label : '')"></div>
                                     </div>
                                     <span class="text-[10px] font-mono text-indigo-300 font-bold">Dossier →</span>
                                 </div>
 
                                 <!-- Estimation / Award Price Corridor Summary -->
-                                <div x-show="similarAwards?.price_estimation?.sample_size > 0" class="grid grid-cols-3 gap-2 text-[11px] bg-slate-900/60 border border-slate-800 rounded-xl p-2.5">
-                                    <div>
-                                        <span class="block text-[9px] uppercase tracking-wider text-slate-400">P25</span>
-                                        <span class="font-mono font-bold text-slate-200" x-text="Math.round(similarAwards?.price_estimation?.p25_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                <div x-show="similarAwards?.price_estimation?.sample_size > 0" class="space-y-2">
+                                    <div class="grid grid-cols-3 gap-2 text-[11px] bg-slate-900/60 border border-slate-800 rounded-xl p-2.5">
+                                        <div>
+                                            <span class="block text-[9px] uppercase tracking-wider text-slate-400">P25</span>
+                                            <span class="font-mono font-bold text-slate-200" x-text="Math.round(similarAwards?.price_estimation?.p25_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                        </div>
+                                        <div>
+                                            <span class="block text-[9px] uppercase tracking-wider text-amber-300" x-text="similarAwards?.price_estimation?.is_estimation_benchmark ? 'Médiane Est. AO' : 'Médiane Attribuée'"></span>
+                                            <span class="font-mono font-bold text-amber-300" x-text="Math.round(similarAwards?.price_estimation?.median_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                        </div>
+                                        <div>
+                                            <span class="block text-[9px] uppercase tracking-wider text-slate-400">P75</span>
+                                            <span class="font-mono font-bold text-slate-200" x-text="Math.round(similarAwards?.price_estimation?.p75_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                        </div>
                                     </div>
-                                    <div>
-                                        <span class="block text-[9px] uppercase tracking-wider text-amber-300" x-text="similarAwards?.price_estimation?.is_estimation_benchmark ? 'Médiane Est. AO' : 'Médiane Attribuée'"></span>
-                                        <span class="font-mono font-bold text-amber-300" x-text="Math.round(similarAwards?.price_estimation?.median_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
-                                    </div>
-                                    <div>
-                                        <span class="block text-[9px] uppercase tracking-wider text-slate-400">P75</span>
-                                        <span class="font-mono font-bold text-slate-200" x-text="Math.round(similarAwards?.price_estimation?.p75_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                                    <div x-show="!similarAwards?.price_estimation?.is_estimation_benchmark"
+                                         class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[10px]"
+                                         :class="similarAwards?.price_estimation?.is_high_dispersion ? 'bg-amber-950/35 border-amber-500/35 text-amber-200' : 'bg-emerald-950/25 border-emerald-500/30 text-emerald-200'">
+                                        <span x-text="(similarAwards?.price_estimation?.is_high_dispersion ? '⚠️ ' : '✓ ') + (similarAwards?.price_estimation?.reliability_label || ('Confiance : ' + (similarAwards?.price_estimation?.confidence || 'Indicatif')))"></span>
+                                        <span class="font-mono text-slate-300"
+                                              x-text="'Base : ' + (similarAwards?.price_estimation?.sample_size || 0) + ' marché(s) chiffré(s)'"></span>
                                     </div>
                                 </div>
 
@@ -388,6 +399,8 @@
                                                         <span class="text-slate-500 italic" x-text="aw.winner_name || 'Attributaire en cours d\'extraction'"></span>
                                                     </template>
                                                     <span x-text="' · ' + aw.buyer_name"></span>
+                                                    <span x-show="(aw.matched_terms || []).length" class="text-indigo-300/80 font-mono ml-1"
+                                                          x-text="'· Mots: ' + (aw.matched_terms || []).slice(0, 4).join(', ')"></span>
                                                 </div>
                                             </div>
                                             <span class="font-mono font-bold shrink-0"
@@ -424,36 +437,10 @@
                             </div>
                         </div>
 
-                        <!-- Annexe C: Détail du Score -->
-                        <div class="bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
-                            <button type="button" @click="accScores = !accScores" class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60">
-                                <span class="font-bold text-slate-100 text-xs"><span class="text-slate-400 mr-1.5" x-text="accScores ? '▾' : '▸'"></span>Annexe C · Scoring X / Y / Z</span>
-                                <span class="text-[11px] font-mono text-indigo-300 font-semibold"
-                                      x-text="tender.xyz_evaluation ? ('Fit ' + Math.round(tender.xyz_evaluation.technical_fit_x || 0) + '% · Potentiel ' + Math.round(tender.xyz_evaluation.commercial_value_y || 0) + '% · Gain ' + Math.round(tender.xyz_evaluation.win_probability_z || 0) + '%') : ('IA ' + Math.round(tender.ai_matching?.matching_rate ?? tender.match_score ?? 0) + '%')"></span>
-                            </button>
-                            <div x-show="accScores" x-cloak class="p-4 border-t border-slate-800/70 space-y-3">
-                                <p x-show="tender.ai_matching?.diagnostic_summary" class="text-[11px] text-slate-300 leading-relaxed" x-text="tender.ai_matching.diagnostic_summary"></p>
-                                <div x-show="tender.xyz_evaluation" class="grid grid-cols-3 gap-2 text-center font-mono text-[11px]">
-                                    <div class="bg-slate-900 p-2 rounded-xl border border-slate-800">
-                                        <span class="text-slate-500 block text-[10px]">X · Fit Tech</span>
-                                        <span class="font-bold text-indigo-300" x-text="Math.round(tender.xyz_evaluation?.technical_fit_x || 0) + '%'"></span>
-                                    </div>
-                                    <div class="bg-slate-900 p-2 rounded-xl border border-slate-800">
-                                        <span class="text-slate-500 block text-[10px]">Y · Valeur</span>
-                                        <span class="font-bold text-emerald-300" x-text="Math.round(tender.xyz_evaluation?.commercial_value_y || 0) + '%'"></span>
-                                    </div>
-                                    <div class="bg-slate-900 p-2 rounded-xl border border-slate-800">
-                                        <span class="text-slate-500 block text-[10px]">Z · Gain</span>
-                                        <span class="font-bold text-amber-300" x-text="Math.round(tender.xyz_evaluation?.win_probability_z || 0) + '%'"></span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Annexe D: Prompt IA, Synthèse & Studio Expert -->
+                        <!-- Annexe C: Prompt IA, Synthèse & Studio Expert -->
                         <div class="no-print bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
                             <button type="button" @click="accExperts = !accExperts" class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60">
-                                <span class="font-bold text-slate-100 text-xs"><span class="text-slate-400 mr-1.5" x-text="accExperts ? '▾' : '▸'"></span>Annexe D · Prompt IA, Synthèse &amp; Studio Expert</span>
+                                <span class="font-bold text-slate-100 text-xs"><span class="text-slate-400 mr-1.5" x-text="accExperts ? '▾' : '▸'"></span>Annexe C · Prompt IA, Synthèse &amp; Studio Expert</span>
                                 <span class="text-[10px] font-mono text-indigo-300" x-text="aoPromptText ? ('✓ Prompt prêt · ' + (aoPromptText.length).toLocaleString('fr-FR') + ' car.') : 'Prompt & Notes IA'"></span>
                             </button>
                             <div x-show="accExperts" x-cloak class="p-4 border-t border-slate-800/70">

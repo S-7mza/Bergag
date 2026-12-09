@@ -2144,7 +2144,7 @@ _SIMILAR_AWARDS_CACHE: Dict[tuple, Tuple[float, Dict[str, Any]]] = {}
 @router.get("/tenders/{portal_id}/similar-awards")
 async def get_tender_similar_awards(
     portal_id: int,
-    min_similarity: float = Query(20.0, ge=5.0, le=90.0),
+    min_similarity: float = Query(28.0, ge=5.0, le=90.0),
     limit: int = Query(12, ge=1, le=30),
     session: AsyncSession = Depends(get_db_session)
 ) -> Dict[str, Any]:

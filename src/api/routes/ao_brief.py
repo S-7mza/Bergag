@@ -256,8 +256,11 @@ def _format_similarity_corridor(similarity_data: Optional[Dict[str, Any]], *, is
     pe = sim.get("price_estimation") or {}
     lines: List[str] = []
     if pe.get("sample_size"):
+        disp_note = ""
+        if pe.get("spread_ratio"):
+            disp_note = f" | écart min/max : ×{pe['spread_ratio']:g} ({pe.get('reliability_label', '')})"
         lines.extend([
-            f"- Échantillon attribué similaire : {pe.get('sample_size')} marché(s) chiffrés (confiance : {pe.get('confidence', 'N/A')})",
+            f"- Échantillon attribué similaire : {pe.get('sample_size')} marché(s) chiffrés (confiance : {pe.get('confidence', 'N/A')}{disp_note})",
             f"- ATTENTION ÉCHELLE : ces montants sont des totaux globaux de marchés (non normalisés par quantité unitaire) — vérifier les prix unitaires × quantités du présent dossier.",
             f"- P25 (agressif) : {float(pe.get('p25_mad', 0)):,.2f} MAD TTC | Médiane : {float(pe.get('median_mad', 0)):,.2f} MAD TTC | P75 (confort) : {float(pe.get('p75_mad', 0)):,.2f} MAD TTC",
         ])
@@ -766,7 +769,7 @@ async def generate_ao_ai_prompt(
             similarity_data = await AwardSimilarityEngine.find_similar_awards(
                 session=session,
                 tender=t,
-                min_similarity=20.0,
+                min_similarity=28.0,
                 limit=8,
             )
         except Exception as e:

@@ -1,5 +1,5 @@
-<!-- Zone 3A: Compact Expandable AI Rationale + Direct Prompt CTA -->
-<div x-show="tender.llm_reasoning" x-data="{ reasoningExpanded: false }"
+<!-- Zone 3A: Compact Expandable AI Synthesis + X/Y/Z Tier & Decision Drivers -->
+<div x-show="tender.llm_reasoning || tender.xyz_evaluation" x-data="{ reasoningExpanded: false }"
      class="print-hide-rfq rounded-xl border p-3.5 space-y-2"
      :class="tender.decision_verdict === 'GO' ? 'bg-emerald-950/15 border-emerald-500/30' : (tender.decision_verdict === 'CONSIDER' ? 'bg-amber-950/15 border-amber-500/30' : 'bg-slate-950/75 border-slate-800')">
     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -8,7 +8,18 @@
                 <span x-text="tender.decision_verdict === 'GO' ? '✅' : '💡'"></span>
                 <span>Synthèse Moteur IA</span>
             </span>
-            <template x-for="(chip, cidx) in parseDecisionNote(tender).chips" :key="'chip3-' + cidx">
+            <span x-show="tender.xyz_evaluation?.priority_tier"
+                  class="px-2 py-0.5 rounded-md font-mono text-[10px] font-black border"
+                  :class="tender.xyz_evaluation?.priority_tier === 'P1'
+                      ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                      : (tender.xyz_evaluation?.priority_tier === 'P2'
+                          ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                          : 'bg-slate-800 border-slate-700 text-slate-300')"
+                  x-text="tender.xyz_evaluation?.priority_tier"></span>
+            <span x-show="tender.xyz_evaluation"
+                  class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold bg-indigo-500/10 border border-indigo-500/30 text-indigo-200"
+                  x-text="'Fit ' + Math.round(tender.xyz_evaluation?.technical_fit_x || 0) + '% · Val ' + Math.round(tender.xyz_evaluation?.commercial_value_y || 0) + '% · Gain ' + Math.round(tender.xyz_evaluation?.win_probability_z || 0) + '%'"></span>
+            <template x-for="(chip, cidx) in parseDecisionNote(tender).chips.filter(c => c.label !== 'Calibrage' && c.label !== 'Swipe' && c.label !== 'Nature')" :key="'chip3-' + cidx">
                 <span class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border"
                       :class="{
                           'bg-indigo-500/15 border-indigo-500/35 text-indigo-300': chip.tone === 'indigo',
@@ -29,16 +40,36 @@
         </button>
     </div>
 
-    <!-- Short 1-line summary by default with toggle to expand full rationale -->
-    <div x-show="parseDecisionNote(tender).recommendation || tender.llm_reasoning"
+    <!-- Short 1-line recommendation by default, expanding to show X/Y/Z decision drivers -->
+    <div x-show="parseDecisionNote(tender).recommendation || tender.llm_reasoning || (tender.xyz_evaluation?.attention_drivers?.length || 0) > 0"
          class="flex items-start justify-between gap-2 text-[12px] text-slate-200 leading-relaxed">
-        <span @click="if ((parseDecisionNote(tender).recommendation || tender.llm_reasoning || '').length > 110) reasoningExpanded = !reasoningExpanded"
-              :class="[reasoningExpanded ? 'whitespace-pre-line' : 'line-clamp-1', (parseDecisionNote(tender).recommendation || tender.llm_reasoning || '').length > 110 ? 'cursor-pointer' : '']"
-              x-text="reasoningExpanded ? (tender.llm_reasoning || parseDecisionNote(tender).recommendation) : (parseDecisionNote(tender).recommendation || tender.llm_reasoning)"></span>
+        <span @click="if ((parseDecisionNote(tender).recommendation || tender.llm_reasoning || '').length > 110 || (tender.xyz_evaluation?.attention_drivers?.length || 0) > 0) reasoningExpanded = !reasoningExpanded"
+              :class="[reasoningExpanded ? 'whitespace-pre-line' : 'line-clamp-1', ((parseDecisionNote(tender).recommendation || tender.llm_reasoning || '').length > 110 || (tender.xyz_evaluation?.attention_drivers?.length || 0) > 0) ? 'cursor-pointer' : '']"
+              x-text="parseDecisionNote(tender).recommendation || tender.llm_reasoning"></span>
         <button type="button"
-                x-show="(parseDecisionNote(tender).recommendation || tender.llm_reasoning || '').length > 110"
+                x-show="(parseDecisionNote(tender).recommendation || tender.llm_reasoning || '').length > 110 || (tender.xyz_evaluation?.attention_drivers?.length || 0) > 0"
                 @click="reasoningExpanded = !reasoningExpanded"
                 class="shrink-0 px-1.5 py-0.5 rounded bg-white/[0.08] hover:bg-white/[0.15] text-[10px] font-semibold text-indigo-300 whitespace-nowrap transition-colors"
-                x-text="reasoningExpanded ? 'Réduire ▴' : 'Voir plus ▾'"></button>
+                x-text="reasoningExpanded ? 'Réduire ▴' : 'Facteurs X/Y/Z ▾'"></button>
     </div>
+
+    <!-- Actionable X / Y / Z Drivers (Only shown when expanded, replaces noisy diagnostic_summary) -->
+    <ul x-show="reasoningExpanded && (tender.xyz_evaluation?.attention_drivers?.length || 0) > 0" x-cloak
+        class="pt-2 border-t border-slate-800/70 space-y-1 text-[11px]">
+        <template x-for="(drv, dIdx) in (tender.xyz_evaluation?.attention_drivers || [])" :key="'drv-' + dIdx">
+            <li class="flex items-start gap-2 text-slate-300">
+                <span class="px-1.5 py-0.2 rounded font-mono text-[9px] font-bold shrink-0 border"
+                      :class="String(drv.impact || '').startsWith('-')
+                          ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                          : (String(drv.impact || '').startsWith('+')
+                              ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                              : 'bg-slate-800 border-slate-700 text-slate-300')"
+                      x-text="drv.axis + ' · ' + drv.impact"></span>
+                <span class="min-w-0">
+                    <strong class="text-slate-100 font-semibold" x-text="drv.label"></strong>
+                    <span x-show="drv.detail" class="text-slate-400" x-text="' — ' + drv.detail"></span>
+                </span>
+            </li>
+        </template>
+    </ul>
 </div>

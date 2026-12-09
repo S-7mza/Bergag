@@ -327,3 +327,78 @@ def test_award_similarity_tracks_priced_vs_unpriced_and_competitor_priced_wins()
     assert alpha["wins_count"] == 2
     assert alpha["priced_wins_count"] == 1
     assert alpha["avg_amount_mad"] == 240000.0
+
+
+def test_similarity_rejects_generic_modifier_noise_and_unpriced_placeholder_ao_on_bdc():
+    cands = [
+        _make_award(
+            reference="AO-GAZ/2026",
+            title="ACQUISITION DE CARTES ELECTRONIQUES ET DE PIECES DE RECHANGE DES EQUIPEMENTS DE MESURE DE GAZ NATUREL",
+            buyer="SOCIETE - ONHYM MIDSTREAM CO S.A",
+            winner="Attribué (Voir Avis AO)",
+            amount_ttc=0.0,
+        ),
+        _make_award(
+            reference="PHOTOCOP/2026",
+            title="ACHAT DES PHOTOCOPIEURS PROFESSIONNELS HAUTE PERFORMANCE : MULTIFONCTION PROFESSIONNEL NOIR ET BLANC POUR LE COMPTE DE LA PRÉSIDENCE DE L’UNIVERSITÉ IBN ZOHR",
+            buyer="PRESIDENCE DE L'UNIVERSITE IBN ZOHR AGADIR",
+            winner="SELECT BUREAU",
+            amount_ttc=80400.0,
+            devis_count=15,
+        ),
+        _make_award(
+            reference="AIR-LAB/2026",
+            title="Achat de logiciel et matériel informatique (systèmes d’acquisition et station de calcul à haute performance) pour le traitement des données et la modélisation de la qualité de l’air",
+            buyer="LABORATOIRE NATIONAL DES ETUDES ET DE SURVEILLANCE DE LA POLUTION",
+            winner="UNIVERS LABO",
+            amount_ttc=369998.0,
+            devis_count=12,
+        ),
+        _make_award(
+            reference="IA-GPU/2026",
+            title="Fourniture d'une solution d'intelligence artificielle et serveur GPU haute performance",
+            buyer="ENSA TANGER",
+            winner="DATA NEXUS SARL",
+            amount_ttc=210000.0,
+            devis_count=4,
+        ),
+    ]
+    cands[0].compound_ref_key = "AO:1055000"
+
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title="Acquisition d'une plateforme d'intelligence artificielle et serveur GPU pour travaux pratiques",
+        buyer_name="ENSA MARRAKECH",
+        line_item_titles=["Serveur GPU 4x cartes graphiques haute performance", "Logiciel d'intelligence artificielle"],
+        candidates=cands,
+        min_similarity=28.0,
+        tender_source_type="bdc",
+    )
+    matched_refs = [a["reference"] for a in res["similar_awards"]]
+    assert "AO-GAZ/2026" not in matched_refs
+    assert "PHOTOCOP/2026" not in matched_refs
+    assert "AIR-LAB/2026" not in matched_refs
+    assert matched_refs == ["IA-GPU/2026"]
+
+
+def test_price_estimation_iqr_outlier_trimming_and_dispersion_flags():
+    cands = [
+        _make_award(reference="1/2026", title="Déploiement pare-feu firewall réseau", buyer="Agence 1", winner="W1", amount_ttc=95000.0),
+        _make_award(reference="2/2026", title="Fourniture et déploiement pare-feu firewall", buyer="Agence 2", winner="W2", amount_ttc=105000.0),
+        _make_award(reference="3/2026", title="Acquisition pare-feu firewall sécurité réseau", buyer="Agence 3", winner="W3", amount_ttc=115000.0),
+        _make_award(reference="4/2026", title="Mise en place pare-feu firewall haute disponibilité", buyer="Agence 4", winner="W4", amount_ttc=120000.0),
+        _make_award(reference="5/2026", title="Pare-feu firewall datacenter complet", buyer="Agence 5", winner="W5", amount_ttc=490000.0),
+    ]
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title="Acquisition pare-feu firewall sécurité réseau",
+        buyer_name="Agence 6",
+        line_item_titles=[],
+        candidates=cands,
+        min_similarity=28.0,
+    )
+    pe = res["price_estimation"]
+    assert pe["raw_sample_size"] == 5
+    assert pe["outliers_excluded_count"] == 1
+    assert pe["sample_size"] == 4
+    assert pe["max_mad"] == 120000.0
+    assert pe["is_high_dispersion"] is False
+    assert pe["reliability_label"] == "Corridor fiable"
