@@ -68,6 +68,8 @@ NATURE_RULES = [
             "vidéosurveillance", "videosurveillance", "caméra", "camera", "contrôle d'accès",
             "controle d'acces", "réseau", "reseau", "switch", "routeur", "câblage",
             "cablage", "onduleur", "téléphonie", "telephonie", "audiovisuel",
+            "pare-feu", "firewall", "datacenter", "wi-fi", "wifi", "sauvegarde", "gpu",
+            "station de calcul", "station de travail", "workstation", "carte graphique", "cuda",
         ],
     ),
     (

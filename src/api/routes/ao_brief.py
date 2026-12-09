@@ -44,6 +44,7 @@ def load_ao_brief(portal_id: int) -> Dict[str, Any]:
             "summary": "",
             "updated_at": None,
             "updated_by": None,
+            "validation_history": None,
         }
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -53,6 +54,7 @@ def load_ao_brief(portal_id: int) -> Dict[str, Any]:
             "summary": data.get("summary", ""),
             "updated_at": data.get("updated_at"),
             "updated_by": data.get("updated_by"),
+            "validation_history": data.get("validation_history"),
         }
     except Exception:
         return {
@@ -61,16 +63,26 @@ def load_ao_brief(portal_id: int) -> Dict[str, Any]:
             "summary": "",
             "updated_at": None,
             "updated_by": None,
+            "validation_history": None,
         }
 
 
-def save_ao_brief(portal_id: int, decision: str, summary: str, updated_by: str) -> Dict[str, Any]:
+def save_ao_brief(
+    portal_id: int,
+    decision: str,
+    summary: str,
+    updated_by: str,
+    validation_history: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    existing = load_ao_brief(portal_id)
+    eff_hist = validation_history if validation_history is not None else existing.get("validation_history")
     payload = {
         "portal_id": portal_id,
         "decision": decision,
         "summary": summary,
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "updated_by": updated_by,
+        "validation_history": eff_hist,
     }
     _brief_path(portal_id).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return payload
@@ -461,9 +473,10 @@ Cite les articles/fichiers précis lorsque disponibles et signale **explicitemen
 ## 5. Checklist Dossier Avant Dépôt (`marchespublics.gov.ma`)
 - Liste `- [ ] ...` complète : **Dossier Administratif**, **Dossier Technique (& Additif)** et **Offre Financière**.
 
-## 6. Résumé JSON (Optionnel — pour import Studio Expert)
+## 6. Résumé JSON & Synchronisation Système (Obligatoire pour validation automatique)
+Fournis ce bloc JSON complet à la fin de ta réponse afin de permettre la validation point par point dans Bergag (coûts, frais cachés, marge, scoring et checklist) :
 ```json
-{{"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"..."}}
+{{"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"...","system_updates":{{"line_costs_ht":{{"1":0}},"logistics_ht":0,"effort_jh":0,"target_margin_pct":20,"scenario_name":"Équilibré","logistics_rationale":"Cautions + livraison + mise en service + SAV","checklist":["Action critique 1","Action critique 2"],"sourcing_specs":[{{"line":1,"spec":"Composant / norme clé à sourcer","estimated_pu_ht":0}}]}}}}
 ```
 """
 
@@ -488,16 +501,17 @@ def build_bdc_ai_prompt(
     line_items = list(getattr(tender, "line_items", None) or [])
 
     if line_items:
+        spec_limit = 3800 if len(line_items) <= 4 else 1400
         item_rows = ["| N° | Désignation | Spécifications techniques | Unité | Qté | TVA % | Garantie | Marque |",
                      "|---:|---|---|---|---:|---:|---|---|"]
         for it in line_items:
             qty_str = f"{float(it.quantity):g}" if getattr(it, "quantity", None) is not None else "1"
             tva_str = f"{float(it.tva_rate):g}%" if getattr(it, "tva_rate", None) is not None else "20%"
-            des = (getattr(it, "designation", None) or "").replace("\n", " ").replace("|", "/")[:300]
-            specs = (getattr(it, "technical_specs", None) or "—").replace("\n", " ").replace("|", "/")[:1200]
+            des = (getattr(it, "designation", None) or "").replace("\n", " ").replace("|", "/")[:400]
+            specs = (getattr(it, "technical_specs", None) or "—").replace("\n", " ").replace("|", "/")[:spec_limit]
             unit = (getattr(it, "unit", None) or "U").replace("|", "/")
-            warr = (getattr(it, "warranty_required", None) or "—").replace("|", "/")[:60]
-            brand = (getattr(it, "extracted_brand", None) or "—").replace("|", "/")[:60]
+            warr = (getattr(it, "warranty_required", None) or "—").replace("|", "/")[:80]
+            brand = (getattr(it, "extracted_brand", None) or "—").replace("|", "/")[:80]
             item_rows.append(f"| {it.item_order} | {des} | {specs} | {unit} | {qty_str} | {tva_str} | {warr} | {brand} |")
         items_block = "\n".join(item_rows)
     else:
@@ -642,9 +656,10 @@ Compare avec le corridor historique ci-dessus :
 ## 5. Checklist Avant Dépôt TGR & Questions à Valider
 - Liste `- [ ] ...` des vérifications immédiates (fiches techniques/catalogues, attestation fiscale & CNSS, validité offre, pièces scannées éventuelles, délai livraison engageant).
 
-## 6. Résumé JSON (Optionnel — pour import Studio Expert)
+## 6. Résumé JSON & Synchronisation Système (Obligatoire pour validation automatique)
+Fournis ce bloc JSON complet à la fin de ta réponse afin de permettre la validation point par point dans Bergag (coûts, frais cachés, marge, scoring et checklist) :
 ```json
-{{"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"..."}}
+{{"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"...","system_updates":{{"line_costs_ht":{{"1":0}},"logistics_ht":0,"effort_jh":0,"target_margin_pct":20,"scenario_name":"Équilibré","logistics_rationale":"Cautions + livraison + mise en service + SAV","checklist":["Action critique 1","Action critique 2"],"sourcing_specs":[{{"line":1,"spec":"Composant / norme clé à sourcer","estimated_pu_ht":0}}]}}}}
 ```
 """
 
@@ -652,6 +667,22 @@ Compare avec le corridor historique ci-dessus :
 class AoBriefSaveRequest(BaseModel):
     decision: str = ""
     summary: str = ""
+
+
+class ApplyAiProposalsRequest(BaseModel):
+    apply_line_costs: bool = False
+    line_costs_ht: Dict[str, float] = {}
+    apply_logistics: bool = False
+    logistics_cost_mad: Optional[float] = None
+    apply_margin: bool = False
+    target_margin_pct: Optional[float] = None
+    tva_rate: float = 20.0
+    apply_study: bool = False
+    study: Optional[Dict[str, Any]] = None
+    apply_checklist: bool = False
+    checklist_items: List[str] = []
+    apply_sourcing: bool = False
+    sourcing_items: List[Dict[str, Any]] = []
 
 
 async def _ensure_bdc_zip_cached(
@@ -877,14 +908,56 @@ async def generate_ao_ai_prompt(
     }
 
 
+async def _build_brief_proposals_safe(
+    portal_id: int,
+    summary: str,
+    session: AsyncSession,
+) -> Optional[Dict[str, Any]]:
+    """Extracts structured AI diff proposals against current tender/pricing/study safely."""
+    if not (summary or "").strip():
+        return None
+    from src.engine.ai_proposals import extract_ai_proposals
+    from src.engine.antigravity_study import antigravity_study_manager
+
+    cur_pricing: Dict[str, Any] = {}
+    cur_tender: Dict[str, Any] = {}
+    try:
+        from src.api.routes.feed import get_tender_pricing_intelligence
+        cur_pricing = await get_tender_pricing_intelligence(portal_id=portal_id, session=session)
+    except Exception:
+        cur_pricing = {}
+    try:
+        res_t = await session.execute(select(Tender).where(Tender.portal_id == portal_id))
+        t_row = res_t.scalar_one_or_none()
+        if t_row is not None:
+            cur_tender = {
+                "portal_id": portal_id,
+                "match_score": getattr(t_row, "match_score", 0.0) or 0.0,
+                "decision_verdict": getattr(t_row, "decision_verdict", "") or "",
+            }
+    except Exception:
+        pass
+    st = antigravity_study_manager.get_study(portal_id)
+    cur_study = st.model_dump() if st is not None else {}
+    return extract_ai_proposals(
+        summary=summary,
+        current_pricing=cur_pricing,
+        current_study=cur_study,
+        current_tender=cur_tender,
+    )
+
+
 @router.get("/api/tenders/{portal_id}/ai-brief")
 @router.get("/api/ao/{portal_id}/ai-brief")
 async def get_ao_ai_brief(
     portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Returns the saved AI summary and Go/No-Go decision for an AO or BDC."""
-    return load_ao_brief(portal_id)
+    """Returns the saved AI summary, Go/No-Go decision, validation audit, and pending proposals."""
+    saved = load_ao_brief(portal_id)
+    proposals = await _build_brief_proposals_safe(portal_id, saved.get("summary") or "", session)
+    return {**saved, "proposals": proposals}
 
 
 @router.post("/api/tenders/{portal_id}/ai-brief")
@@ -892,16 +965,299 @@ async def get_ao_ai_brief(
 async def save_ao_ai_brief(
     portal_id: int,
     payload: AoBriefSaveRequest,
+    session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
-    """Saves the AI-generated summary and Go/No-Go decision for an AO or BDC."""
+    """Saves the AI-generated summary and extracts reviewable system improvement diffs."""
     decision = (payload.decision or "").strip().upper()
     if decision not in VALID_DECISIONS:
         raise HTTPException(status_code=400, detail="Décision invalide (GO, STUDY, NO-GO ou vide).")
+    summary_clean = (payload.summary or "").strip()
     saved = save_ao_brief(
         portal_id=portal_id,
         decision=decision,
-        summary=(payload.summary or "").strip(),
+        summary=summary_clean,
         updated_by=user.email,
     )
-    return {"success": True, **saved}
+    proposals = await _build_brief_proposals_safe(portal_id, summary_clean, session)
+    return {"success": True, **saved, "proposals": proposals}
+
+
+@router.post("/api/tenders/{portal_id}/ai-brief/apply-proposals")
+@router.post("/api/ao/{portal_id}/ai-brief/apply-proposals")
+async def apply_ao_ai_proposals(
+    portal_id: int,
+    payload: ApplyAiProposalsRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    Applies user-confirmed point-by-point AI improvements (line costs, hidden/logistics costs,
+    target margin, X/Y/Z study, checklist, and sourcing specs) into system storage.
+    """
+    from src.api.routes.feed import _compute_tender_pricing_payload, _load_pricing_override
+    from src.engine.antigravity_study import AntigravityStudyRecord, antigravity_study_manager
+    from src.engine.bid_prep import (
+        _new_id,
+        build_initial_preparation,
+        build_supplier_search_links,
+        load_prep_fallback,
+        normalize_financials,
+        save_prep_fallback,
+    )
+    from src.models.preparation import TenderPreparation
+
+    applied_sections: List[str] = []
+    updated_pricing: Optional[Dict[str, Any]] = None
+    updated_study: Optional[Dict[str, Any]] = None
+
+    need_prep_update = bool(
+        payload.apply_line_costs
+        or payload.apply_logistics
+        or payload.apply_margin
+        or (payload.apply_checklist and payload.checklist_items)
+        or (payload.apply_sourcing and payload.sourcing_items)
+    )
+
+    if need_prep_update:
+        stmt = (
+            select(Tender)
+            .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+            .where(Tender.portal_id == portal_id)
+        )
+        t = (await session.execute(stmt)).scalar_one_or_none()
+        if not t:
+            raise HTTPException(status_code=404, detail=f"Tender #{portal_id} not found")
+
+        t_source = getattr(t, "source_type", "bdc") or "bdc"
+        ao_row = None
+        ao_estimation_mad = None
+        if t_source == "ao":
+            ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+            if ao_row and getattr(ao_row, "estimation_mad", None) is not None and float(ao_row.estimation_mad) > 0:
+                ao_estimation_mad = float(ao_row.estimation_mad)
+
+        prep = None
+        try:
+            prep = (
+                await session.execute(select(TenderPreparation).where(TenderPreparation.portal_id == portal_id))
+            ).scalar_one_or_none()
+        except Exception:
+            prep = None
+
+        if prep is None:
+            fb = load_prep_fallback(portal_id) or {}
+            init_payload = fb if fb.get("portal_id") else build_initial_preparation(tender=t, ao_detail=ao_row, dce_text_blob="")
+            prep_state = {
+                "portal_id": portal_id,
+                "source_type": init_payload.get("source_type") or t_source,
+                "checklist": list(init_payload.get("checklist") or []),
+                "sourcing_items": list(init_payload.get("sourcing_items") or []),
+                "profiles_needed": list(init_payload.get("profiles_needed") or []),
+                "equipment_needed": list(init_payload.get("equipment_needed") or []),
+                "analysis_meta": dict(init_payload.get("analysis_meta") or {}),
+                "notes": init_payload.get("notes") or "",
+            }
+        else:
+            prep_state = {
+                "portal_id": portal_id,
+                "source_type": prep.source_type or t_source,
+                "checklist": list(prep.checklist or []),
+                "sourcing_items": list(prep.sourcing_items or []),
+                "profiles_needed": list(prep.profiles_needed or []),
+                "equipment_needed": list(prep.equipment_needed or []),
+                "analysis_meta": dict(prep.analysis_meta or {}),
+                "notes": prep.notes or "",
+            }
+
+        # Apply Pricing Deltas (Line Costs / Logistics / Margin) preserving unedited fields
+        if payload.apply_line_costs or payload.apply_logistics or payload.apply_margin:
+            existing_ov = dict(prep_state["analysis_meta"].get("pricing_override") or await _load_pricing_override(portal_id, session) or {})
+            line_costs = dict(existing_ov.get("line_costs_ht") or {})
+            if payload.apply_line_costs and payload.line_costs_ht:
+                for k, v in payload.line_costs_ht.items():
+                    if v is not None and float(v) >= 0:
+                        line_costs[str(k)] = round(float(v), 2)
+                applied_sections.append("line_costs")
+
+            eff_logistics = existing_ov.get("logistics_cost_mad")
+            if payload.apply_logistics and payload.logistics_cost_mad is not None and float(payload.logistics_cost_mad) >= 0:
+                eff_logistics = round(float(payload.logistics_cost_mad), 2)
+                applied_sections.append("logistics")
+
+            eff_margin = existing_ov.get("target_margin_pct")
+            if payload.apply_margin and payload.target_margin_pct is not None:
+                eff_margin = round(max(0.0, min(80.0, float(payload.target_margin_pct))), 2)
+                applied_sections.append("margin")
+
+            ov_obj = {
+                "line_costs_ht": line_costs,
+                "logistics_cost_mad": eff_logistics,
+                "target_margin_pct": eff_margin,
+                "tva_rate": round(float(payload.tva_rate or existing_ov.get("tva_rate") or 20.0), 2),
+                "updated_by": user.email,
+                "source": "ai_validation",
+            }
+            prep_state["analysis_meta"]["pricing_override"] = ov_obj
+
+            # Sync line costs & margin onto sourcing_items
+            s_items = list(prep_state["sourcing_items"])
+            for idx, si in enumerate(s_items):
+                k = str(si.get("item_order") or (idx + 1))
+                if k in line_costs:
+                    si["buy_price_ht"] = line_costs[k]
+                if eff_margin is not None:
+                    si["margin_pct"] = eff_margin
+            prep_state["sourcing_items"] = s_items
+
+            updated_pricing = _compute_tender_pricing_payload(
+                t=t,
+                ao_estimation_mad=ao_estimation_mad,
+                target_margin_pct=eff_margin if eff_margin is not None else 25.0,
+                default_logistics_mad=1500.0,
+                default_tva_rate=float(payload.tva_rate or 20.0),
+                saved_override=ov_obj,
+            )
+
+        # Apply AI Checklist items (deduplicated, matching bid_prep.py Prep Studio schema)
+        if payload.apply_checklist and payload.checklist_items:
+            chk_list = list(prep_state["checklist"])
+            seen_lbl = {
+                re.sub(r"\W+", "", (c.get("title") or c.get("label") or "").lower())[:40]
+                for c in chk_list
+            }
+            added_chk = 0
+            for txt in payload.checklist_items:
+                clean_txt = (txt or "").strip()
+                if not clean_txt:
+                    continue
+                norm_k = re.sub(r"\W+", "", clean_txt.lower())[:40]
+                if norm_k not in seen_lbl:
+                    seen_lbl.add(norm_k)
+                    chk_list.append({
+                        "id": _new_id("chk"),
+                        "category": "technique",
+                        "title": clean_txt[:220],
+                        "description": "Exigence identifiée par l'analyse pré-vente IA",
+                        "blocking": True,
+                        "status": "todo",
+                        "owner": "",
+                        "notes": "",
+                        "source": "ai_validation",
+                    })
+                    added_chk += 1
+            prep_state["checklist"] = chk_list
+            if added_chk > 0 or payload.checklist_items:
+                applied_sections.append("checklist")
+
+        # Apply AI Sourcing Specs into sourcing_items
+        if payload.apply_sourcing and payload.sourcing_items:
+            s_items = list(prep_state["sourcing_items"])
+            by_key = {str(si.get("item_order") or (idx + 1)): si for idx, si in enumerate(s_items)}
+            for sr in payload.sourcing_items:
+                lk = str(sr.get("line_key") or sr.get("line") or "")
+                spec_txt = str(sr.get("specs") or sr.get("spec") or "").strip()
+                des_txt = str(sr.get("designation") or "").strip()
+                pu_est = sr.get("estimated_pu_ht")
+                if lk and lk in by_key:
+                    if spec_txt and spec_txt.lower() not in (by_key[lk].get("specs") or "").lower():
+                        by_key[lk]["specs"] = f"{by_key[lk].get('specs', '')} | {spec_txt}".strip(" |")[:500]
+                    if pu_est is not None and float(pu_est) > 0 and not by_key[lk].get("buy_price_ht"):
+                        by_key[lk]["buy_price_ht"] = round(float(pu_est), 2)
+                elif des_txt or spec_txt:
+                    s_items.append({
+                        "id": _new_id("src"),
+                        "item_order": len(s_items) + 1,
+                        "designation": des_txt or spec_txt[:100],
+                        "specs": spec_txt[:400],
+                        "quantity": 1.0,
+                        "unit": "U",
+                        "buy_price_ht": round(float(pu_est), 2) if pu_est is not None else 0.0,
+                        "margin_pct": payload.target_margin_pct or 25.0,
+                        "search_links": build_supplier_search_links(des_txt or spec_txt[:80], spec_txt),
+                        "source": "ai_validation",
+                    })
+            normalize_financials(s_items)
+            prep_state["sourcing_items"] = s_items
+            applied_sections.append("sourcing")
+
+        # Dual-persist TenderPreparation + JSON fallback
+        save_prep_fallback(portal_id, {**prep_state, "updated_by": user.email})
+        try:
+            if prep is None:
+                prep = TenderPreparation(
+                    portal_id=portal_id,
+                    source_type=prep_state["source_type"],
+                    checklist=prep_state["checklist"],
+                    sourcing_items=prep_state["sourcing_items"],
+                    profiles_needed=prep_state["profiles_needed"],
+                    equipment_needed=prep_state["equipment_needed"],
+                    analysis_meta=prep_state["analysis_meta"],
+                    notes=prep_state["notes"],
+                    updated_by=user.email,
+                )
+                session.add(prep)
+            else:
+                prep.checklist = prep_state["checklist"]
+                prep.sourcing_items = prep_state["sourcing_items"]
+                prep.analysis_meta = prep_state["analysis_meta"]
+                prep.updated_by = user.email
+            await session.commit()
+        except Exception as exc:
+            logger.debug(f"Prep DB sync fallback for #{portal_id}: {exc}")
+            try:
+                await session.rollback()
+            except Exception:
+                pass
+
+    # Apply Calibrated Expert X/Y/Z Study
+    if payload.apply_study and isinstance(payload.study, dict):
+        st_in = payload.study
+        verdict_val = str(st_in.get("verdict") or "CONSIDER").upper().strip()
+        if verdict_val not in {"GO", "CONSIDER", "NO-GO"}:
+            verdict_val = "CONSIDER"
+        tier_val = str(st_in.get("priority_tier") or ("P1" if verdict_val == "GO" else "P2")).upper().strip()
+        if tier_val not in {"P1", "P2", "P3", "ARCHIVE"}:
+            tier_val = "P2"
+        rec = AntigravityStudyRecord(
+            portal_id=portal_id,
+            verdict=verdict_val,
+            priority_tier=tier_val,
+            opportunity_score=float(st_in.get("opportunity_score") or 50.0),
+            technical_fit_x=float(st_in.get("technical_fit_x") or 0.0),
+            commercial_value_y=float(st_in.get("commercial_value_y") or 0.0),
+            win_probability_z=float(st_in.get("win_probability_z") or 0.0),
+            why_reasons=[str(r) for r in (st_in.get("why_reasons") or [])][:6],
+            bid_strategy=str(st_in.get("bid_strategy") or ""),
+            studied_by=f"ai_validation:{user.email}",
+        )
+        saved_study = antigravity_study_manager.save_study(rec)
+        updated_study = saved_study.model_dump()
+        applied_sections.append("study")
+
+    # Record validation audit history onto ao_brief_{portal_id}.json
+    existing_brief = load_ao_brief(portal_id)
+    brief_decision = existing_brief.get("decision") or ""
+    if payload.apply_study and updated_study:
+        brief_decision = "GO" if updated_study["verdict"] == "GO" else ("NO-GO" if updated_study["verdict"] == "NO-GO" else "STUDY")
+    val_hist = {
+        "applied_sections": applied_sections,
+        "applied_at": datetime.now(timezone.utc).isoformat(),
+        "applied_by": user.email,
+    }
+    save_ao_brief(
+        portal_id=portal_id,
+        decision=brief_decision,
+        summary=existing_brief.get("summary") or "",
+        updated_by=user.email,
+        validation_history=val_hist,
+    )
+
+    return {
+        "success": True,
+        "portal_id": portal_id,
+        "applied_sections": applied_sections,
+        "validation_history": val_hist,
+        "updated_pricing": updated_pricing,
+        "updated_study": updated_study,
+    }

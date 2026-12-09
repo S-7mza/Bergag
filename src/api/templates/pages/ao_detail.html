@@ -3,12 +3,12 @@
 {% block title %}Appel d'Offres #{{ portal_id }} &bull; Dossier Officiel &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261209c"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261209d"></script>
 <script src="/static/js/pages/ao_detail.js?v=20261209c"></script>
 {% endblock %}
 
 {% block content %}
-<div x-data="aoDetailPage({{ portal_id }})" class="max-w-4xl mx-auto pb-24 space-y-3">
+<div x-data="aoDetailPage({{ portal_id }})" class="max-w-4xl mx-auto space-y-3">
     <!-- Loading / Error -->
     <div x-show="loading" class="doc-sheet rounded-2xl p-12 text-center text-xs text-slate-400">
         Chargement du dossier officiel d'Appel d'Offres #{{ portal_id }}...

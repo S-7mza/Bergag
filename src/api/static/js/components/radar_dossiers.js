@@ -28,6 +28,26 @@ window.BergagDossierMixin = function () {
         fullAnalysisStep: '',
         _ocrPollTimer: null,
 
+        // Pre-sales AI brief diff & point-by-point validation state
+        aiProposals: null,
+        aiValidationOpen: false,
+        aiValidationApplying: false,
+        aiValidationHistory: null,
+        aiDraft: {
+            apply_line_costs: true,
+            line_rows: [],
+            apply_logistics: true,
+            logistics_mad: 1500,
+            apply_margin: true,
+            target_margin_pct: 25,
+            apply_study: true,
+            study: null,
+            apply_checklist: true,
+            checklist_rows: [],
+            apply_sourcing: true,
+            sourcing_rows: [],
+        },
+
         // PDF / Print export state
         pdfMenuOpen: false,
         pdfGenerating: false,
@@ -1082,6 +1102,9 @@ window.BergagDossierMixin = function () {
             this.aoBriefUpdatedAt = null;
             this.aoBriefEditMode = true;
             this.aoPromptMaxChars = this.tender?.source_type === 'ao' ? 60000 : 32000;
+            this.aiProposals = null;
+            this.aiValidationHistory = null;
+            this.aiValidationOpen = false;
             if (!portalId) return;
 
             // Restore previously generated prompt from localStorage if still fresh (< 7 days)
@@ -1104,8 +1127,126 @@ window.BergagDossierMixin = function () {
                     this.aoBriefSummary = data.summary || '';
                     this.aoBriefUpdatedAt = data.updated_at || null;
                     this.aoBriefEditMode = !this.aoBriefSummary;
+                    this.aiValidationHistory = data.validation_history || null;
+                    this.aiProposals = data.proposals || null;
+                    if (this.aiProposals?.has_proposals) {
+                        this._initAiProposalDraft(this.aiProposals);
+                    }
                 }
             } catch (e) {}
+        },
+
+        _initAiProposalDraft(proposals) {
+            if (!proposals) return;
+            const lc = proposals.line_costs || {};
+            const lg = proposals.logistics || {};
+            const mg = proposals.margin || {};
+            const st = proposals.study || null;
+            this.aiDraft = {
+                apply_line_costs: Boolean(lc.available && lc.changed),
+                line_rows: (lc.rows || []).map((r) => ({ ...r, enabled: true })),
+                apply_logistics: Boolean(lg.available && lg.changed),
+                logistics_mad: Number(lg.proposed_mad ?? lg.current_mad ?? 1500),
+                apply_margin: Boolean(mg.available && mg.changed),
+                target_margin_pct: Number(mg.proposed_pct ?? mg.current_pct ?? 25),
+                apply_study: Boolean(st),
+                study: st ? { ...st, why_reasons: [...(st.why_reasons || [])] } : null,
+                apply_checklist: Array.isArray(proposals.checklist_items) && proposals.checklist_items.length > 0,
+                checklist_rows: (proposals.checklist_items || []).map((txt) => ({ label: txt, checked: true })),
+                apply_sourcing: Array.isArray(proposals.sourcing_items) && proposals.sourcing_items.length > 0,
+                sourcing_rows: (proposals.sourcing_items || []).map((s) => ({ ...s, checked: true })),
+            };
+        },
+
+        openAiValidationModal() {
+            if (!this.aiProposals?.has_proposals) {
+                Alpine.store('app').showToast('Enregistrez d\'abord une synthèse IA contenant des recommandations chiffrées.', 'info');
+                return;
+            }
+            if (!this.aiDraft || (!this.aiDraft.line_rows?.length && !this.aiDraft.study && !this.aiDraft.checklist_rows?.length)) {
+                this._initAiProposalDraft(this.aiProposals);
+            }
+            this.aiValidationOpen = true;
+        },
+
+        triageAiProposals(mode = 'all') {
+            const d = this.aiDraft;
+            if (!d) return;
+            const p = this.aiProposals || {};
+            if (mode === 'all') {
+                d.apply_line_costs = Boolean(p.line_costs?.available);
+                d.apply_logistics = Boolean(p.logistics?.available);
+                d.apply_margin = Boolean(p.margin?.available);
+                d.apply_study = Boolean(d.study);
+                d.apply_checklist = d.checklist_rows.length > 0;
+                d.apply_sourcing = d.sourcing_rows.length > 0;
+                d.checklist_rows.forEach((r) => { r.checked = true; });
+                d.sourcing_rows.forEach((r) => { r.checked = true; });
+            } else if (mode === 'pricing') {
+                d.apply_line_costs = Boolean(p.line_costs?.available);
+                d.apply_logistics = Boolean(p.logistics?.available);
+                d.apply_margin = Boolean(p.margin?.available);
+                d.apply_study = false;
+                d.apply_checklist = false;
+                d.apply_sourcing = false;
+            } else {
+                d.apply_line_costs = false;
+                d.apply_logistics = false;
+                d.apply_margin = false;
+                d.apply_study = false;
+                d.apply_checklist = false;
+                d.apply_sourcing = false;
+            }
+        },
+
+        selectedAiProposalCount() {
+            const d = this.aiDraft;
+            if (!d) return 0;
+            let n = 0;
+            if (d.apply_line_costs && d.line_rows.length) n += 1;
+            if (d.apply_logistics) n += 1;
+            if (d.apply_margin) n += 1;
+            if (d.apply_study && d.study) n += 1;
+            if (d.apply_checklist && d.checklist_rows.some((r) => r.checked)) n += 1;
+            if (d.apply_sourcing && d.sourcing_rows.some((r) => r.checked)) n += 1;
+            return n;
+        },
+
+        aiLiveQuotePreview() {
+            const d = this.aiDraft || {};
+            const pLines = this.pricingLines || [];
+            let matHt = 0;
+            if (d.apply_line_costs && d.line_rows?.length) {
+                const mapByKey = {};
+                d.line_rows.forEach((r) => { mapByKey[String(r.key)] = Number(r.proposed_unit_ht || 0); });
+                if (pLines.length) {
+                    pLines.forEach((ln, idx) => {
+                        const k = String(ln.item_order || (idx + 1));
+                        const unit = (k in mapByKey) ? mapByKey[k] : Number(ln.unit_cost_ht || 0);
+                        matHt += unit * Number(ln.quantity || 1);
+                    });
+                } else {
+                    d.line_rows.forEach((r) => { matHt += Number(r.proposed_unit_ht || 0) * Number(r.quantity || 1); });
+                }
+            } else {
+                matHt = Number(this.baseCostHt || this.pricing?.base_cost_ht || 0);
+            }
+            const logHt = d.apply_logistics ? Number(d.logistics_mad || 0) : Number(this.logisticsCostMad ?? this.pricing?.logistics_cost_mad ?? 1500);
+            const marginPct = d.apply_margin ? Number(d.target_margin_pct ?? 25) : Number(this.targetMarginPct ?? this.pricing?.target_margin_pct ?? 25);
+            const tvaPct = Number(this.tvaRate ?? 20);
+            const costHt = matHt + logHt;
+            const totalHt = costHt * (1 + marginPct / 100);
+            const totalTtc = totalHt * (1 + tvaPct / 100);
+            const segRem = Number(this.buyerArt91Hint?.matching_ligne?.remaining_mad ?? 500000);
+            const isBdc = (this.tender?.source_type || 'bdc') !== 'ao';
+            return {
+                costHt: Math.round(costHt),
+                totalHt: Math.round(totalHt),
+                totalTtc: Math.round(totalTtc),
+                marginPct: Math.round(marginPct * 10) / 10,
+                art91Ok: !isBdc || (totalTtc <= 500000 && (!this.buyerArt91Hint?.matching_ligne || totalTtc <= segRem)),
+                segRem: Math.round(segRem),
+            };
         },
 
         async generateAoPrompt() {
@@ -1198,7 +1339,18 @@ window.BergagDossierMixin = function () {
                 if (res.ok) {
                     this.aoBriefUpdatedAt = data.updated_at || new Date().toISOString();
                     if (this.aoBriefSummary) this.aoBriefEditMode = false;
-                    Alpine.store('app').showToast('💾 Synthèse enregistrée !', 'success');
+                    this.aiValidationHistory = data.validation_history || this.aiValidationHistory;
+                    this.aiProposals = data.proposals || null;
+                    if (this.aiProposals?.has_proposals) {
+                        this._initAiProposalDraft(this.aiProposals);
+                        if (!this.aoBriefDecision && this.aiProposals.detected_verdict) {
+                            this.aoBriefDecision = this.aiProposals.detected_verdict === 'GO' ? 'GO' : (this.aiProposals.detected_verdict === 'NO-GO' ? 'NO-GO' : 'STUDY');
+                        }
+                        this.aiValidationOpen = true;
+                        Alpine.store('app').showToast('💾 Synthèse enregistrée — validez les améliorations proposées !', 'success');
+                    } else {
+                        Alpine.store('app').showToast('💾 Synthèse enregistrée !', 'success');
+                    }
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde synthèse.', 'error');
                 }
@@ -1206,6 +1358,69 @@ window.BergagDossierMixin = function () {
                 Alpine.store('app').showToast('Erreur réseau sauvegarde.', 'error');
             } finally {
                 this.aoBriefSaving = false;
+            }
+        },
+
+        async applyAiProposals() {
+            const portalId = this.tender?.portal_id;
+            if (!portalId || !this.aiDraft) return;
+            const d = this.aiDraft;
+            const lineCosts = {};
+            if (d.apply_line_costs) {
+                (d.line_rows || []).forEach((r) => {
+                    const val = Number(r.proposed_unit_ht);
+                    if (!Number.isNaN(val) && val >= 0) lineCosts[String(r.key)] = val;
+                });
+            }
+            const reqBody = {
+                apply_line_costs: Boolean(d.apply_line_costs && Object.keys(lineCosts).length > 0),
+                line_costs_ht: lineCosts,
+                apply_logistics: Boolean(d.apply_logistics),
+                logistics_cost_mad: d.apply_logistics ? Number(d.logistics_mad || 0) : null,
+                apply_margin: Boolean(d.apply_margin),
+                target_margin_pct: d.apply_margin ? Number(d.target_margin_pct ?? 25) : null,
+                tva_rate: Number(this.tvaRate ?? 20),
+                apply_study: Boolean(d.apply_study && d.study),
+                study: d.apply_study ? d.study : null,
+                apply_checklist: Boolean(d.apply_checklist),
+                checklist_items: (d.checklist_rows || []).filter((r) => r.checked).map((r) => r.label),
+                apply_sourcing: Boolean(d.apply_sourcing),
+                sourcing_items: (d.sourcing_rows || []).filter((r) => r.checked),
+            };
+
+            this.aiValidationApplying = true;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${portalId}/ai-brief/apply-proposals`, reqBody);
+                const data = await res.json();
+                if (!res.ok) {
+                    Alpine.store('app').showToast(data.detail || 'Erreur lors de la validation.', 'error');
+                    return;
+                }
+                if (data.updated_pricing && typeof this.applyPricingPayload === 'function') {
+                    this.applyPricingPayload(data.updated_pricing);
+                }
+                if (data.updated_study && this.tender) {
+                    this.tender.antigravity_study = data.updated_study;
+                    this.tender.match_score = data.updated_study.opportunity_score;
+                    this.tender.decision_verdict = data.updated_study.verdict;
+                    this.tender.xyz_evaluation = {
+                        ...(this.tender.xyz_evaluation || {}),
+                        source: 'expert_study',
+                        opportunity_score: data.updated_study.opportunity_score,
+                        technical_fit_x: data.updated_study.technical_fit_x,
+                        commercial_value_y: data.updated_study.commercial_value_y,
+                        win_probability_z: data.updated_study.win_probability_z,
+                        priority_tier: data.updated_study.priority_tier,
+                    };
+                }
+                this.aiValidationHistory = data.validation_history || null;
+                this.aiValidationOpen = false;
+                const countApplied = (data.applied_sections || []).length;
+                Alpine.store('app').showToast(`🚀 ${countApplied} amélioration(s) IA validée(s) et appliquée(s) au dossier !`, 'success');
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau validation IA.', 'error');
+            } finally {
+                this.aiValidationApplying = false;
             }
         },
 

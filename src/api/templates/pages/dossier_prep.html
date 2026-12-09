@@ -7,7 +7,7 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="dossierPrepPage({{ portal_id }})" class="max-w-6xl mx-auto pb-24 space-y-4">
+<div x-data="dossierPrepPage({{ portal_id }})" class="max-w-6xl mx-auto space-y-4">
     <!-- Loading / Error -->
     <div x-show="loading" class="bg-slate-900 rounded-2xl border border-slate-800 p-12 text-center text-xs text-slate-400">
         Préparation de l'espace soumission #{{ portal_id }}...

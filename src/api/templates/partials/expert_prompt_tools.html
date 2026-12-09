@@ -66,10 +66,20 @@
                       class="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-lg text-[11px] font-mono text-slate-300 outline-none focus:border-indigo-500"></textarea>
         </div>
 
-        <!-- Clean Synthesis Block (Removed redundant GO / STUDY / NO-GO emoji clutter) -->
+        <!-- Clean Synthesis Block -->
         <div class="border-t border-slate-800/80 pt-3 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="text-[11px] font-bold text-slate-300">📝 Synthèse &amp; Notes IA</span>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-[11px] font-bold text-slate-300">📝 Synthèse &amp; Notes IA</span>
+                    <button type="button" x-show="aiProposals?.has_proposals" x-cloak @click="openAiValidationModal()"
+                            class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors"
+                            :class="aiValidationHistory?.applied_sections?.length
+                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                                : 'bg-amber-500/15 border-amber-500/45 text-amber-200 hover:bg-amber-500/25 animate-pulse'"
+                            x-text="aiValidationHistory?.applied_sections?.length
+                                ? ('✓ ' + aiValidationHistory.applied_sections.length + ' MàJ validée(s) · Ajuster')
+                                : ('🔍 Valider ' + (aiProposals?.sections?.length || 0) + ' amélioration(s) IA →')"></button>
+                </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                     <select x-model="aoBriefDecision"
                             class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-300 outline-none">
@@ -178,6 +188,207 @@
                                 class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">Fermer</button>
                         <button type="button" x-show="textStudioTab === 'edit'" @click="applyTextStudioEdit()"
                                 class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black">✓ Appliquer</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- Pre-Sales Point-by-Point AI Improvement Validation Modal -->
+    <template x-teleport="body">
+        <div x-show="aiValidationOpen" x-cloak
+             class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-hidden"
+             style="z-index:99999;">
+            <div @click.outside="aiValidationOpen = false"
+                 class="w-full max-w-4xl h-full max-h-[92vh] flex flex-col overflow-hidden rounded-2xl bg-[#0d111a] border border-indigo-500/40 shadow-2xl">
+                <!-- Header + Quick Triage Pills -->
+                <div style="flex-shrink:0;" class="px-4 sm:px-5 py-3.5 border-b border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <div class="text-xs sm:text-sm font-black text-white flex items-center gap-2">
+                            <span>🔍 Validation Pré-Vente · Améliorations IA</span>
+                            <span x-show="aiDraft?.study?.verdict" x-cloak
+                                  class="px-2 py-0.5 rounded-full text-[10px] font-mono border"
+                                  :class="aiDraft?.study?.verdict === 'GO' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : (aiDraft?.study?.verdict === 'NO-GO' ? 'bg-rose-500/15 border-rose-500/40 text-rose-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300')"
+                                  x-text="aiDraft?.study?.verdict"></span>
+                        </div>
+                        <div class="text-[10px] text-slate-400">
+                            Cochez ou ajustez point par point avant de mettre à jour le chiffrage, le score et le Studio de préparation.
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" @click="triageAiProposals('all')"
+                                class="px-2 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 text-[10px] font-semibold">
+                            ✓ Tout cocher
+                        </button>
+                        <button type="button" @click="triageAiProposals('pricing')"
+                                class="px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 text-[10px] font-semibold">
+                            💰 Prix seuls
+                        </button>
+                        <button type="button" @click="triageAiProposals('none')"
+                                class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-semibold">
+                            ✕ Tout décocher
+                        </button>
+                        <button type="button" @click="aiValidationOpen = false"
+                                class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/45 text-rose-200 text-xs font-bold">✕</button>
+                    </div>
+                </div>
+
+                <!-- Scrollable Point-by-Point Diff Cards -->
+                <div style="flex:1 1 0%;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;" class="p-4 sm:p-5 space-y-3.5 text-xs">
+                    <!-- 1. Coûts Unitaires Bordereau -->
+                    <div x-show="aiDraft.line_rows?.length > 0" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2.5">
+                        <label class="flex items-center justify-between gap-2 cursor-pointer">
+                            <div class="flex items-center gap-2">
+                                <input type="checkbox" x-model="aiDraft.apply_line_costs" class="accent-emerald-500 w-4 h-4">
+                                <span class="font-bold text-white">1. Coûts d'achat / revient unitaires (HT)</span>
+                            </div>
+                            <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300"
+                                  x-text="aiDraft.line_rows.length + ' ligne(s)'"></span>
+                        </label>
+                        <div class="divide-y divide-slate-800/70 rounded-lg border border-slate-800 overflow-hidden bg-slate-950/60">
+                            <template x-for="lr in aiDraft.line_rows" :key="'ailr-' + lr.key">
+                                <div class="p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    <div class="min-w-0">
+                                        <div class="font-semibold text-slate-200 truncate" x-text="'#' + lr.item_order + ' · ' + lr.designation"></div>
+                                        <div class="text-[10px] text-slate-400"
+                                             x-text="'Qté: ' + lr.quantity + ' · Actuel système : ' + Math.round(lr.current_unit_ht || 0).toLocaleString('fr-FR') + ' DH HT'"></div>
+                                    </div>
+                                    <div class="flex items-center gap-2 shrink-0">
+                                        <span class="text-[10px] text-indigo-300">Coût IA :</span>
+                                        <input type="number" min="0" step="100" x-model.number="lr.proposed_unit_ht"
+                                               :disabled="!aiDraft.apply_line_costs"
+                                               class="w-28 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-right font-mono font-bold text-emerald-300 disabled:opacity-45 outline-none focus:border-emerald-500">
+                                        <span class="text-[10px] font-mono text-slate-400">DH HT</span>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- 2. Frais Cachés, Ingénierie & Logistique -->
+                    <div x-show="aiProposals?.logistics?.available" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <label class="flex items-start gap-2 cursor-pointer min-w-0">
+                                <input type="checkbox" x-model="aiDraft.apply_logistics" class="accent-emerald-500 w-4 h-4 mt-0.5">
+                                <div class="min-w-0">
+                                    <div class="font-bold text-white">2. Frais cachés, ingénierie (J/H) &amp; logistique HT</div>
+                                    <div class="text-[10px] text-slate-400"
+                                         x-text="'Actuel : ' + Math.round(aiProposals?.logistics?.current_mad || 0).toLocaleString('fr-FR') + ' DH · ' + (aiProposals?.logistics?.rationale || '')"></div>
+                                </div>
+                            </label>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <input type="number" min="0" step="100" x-model.number="aiDraft.logistics_mad"
+                                       :disabled="!aiDraft.apply_logistics"
+                                       class="w-28 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-right font-mono font-bold text-amber-300 disabled:opacity-45 outline-none focus:border-amber-500">
+                                <span class="text-[10px] font-mono text-slate-400">DH HT</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 3. Marge Cible & Scénario -->
+                    <div x-show="aiProposals?.margin?.available" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <label class="flex items-start gap-2 cursor-pointer min-w-0">
+                                <input type="checkbox" x-model="aiDraft.apply_margin" class="accent-emerald-500 w-4 h-4 mt-0.5">
+                                <div>
+                                    <div class="font-bold text-white">3. Marge cible &amp; positionnement devis</div>
+                                    <div class="text-[10px] text-slate-400"
+                                         x-text="'Actuel : ' + (aiProposals?.margin?.current_pct ?? 25) + '% · Scénario recommandé : ' + (aiProposals?.margin?.scenario_name || 'Équilibré')"></div>
+                                </div>
+                            </label>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <input type="number" min="0" max="80" step="0.5" x-model.number="aiDraft.target_margin_pct"
+                                       :disabled="!aiDraft.apply_margin"
+                                       class="w-20 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-right font-mono font-bold text-emerald-300 disabled:opacity-45 outline-none focus:border-emerald-500">
+                                <span class="text-[10px] font-mono text-slate-400">%</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 4. Décision & Scoring X/Y/Z -->
+                    <div x-show="aiDraft.study" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2">
+                        <label class="flex flex-wrap items-center justify-between gap-2 cursor-pointer">
+                            <div class="flex items-center gap-2">
+                                <input type="checkbox" x-model="aiDraft.apply_study" class="accent-indigo-500 w-4 h-4">
+                                <span class="font-bold text-white">4. Calibration Score X / Y / Z &amp; Verdict</span>
+                            </div>
+                            <span class="font-mono text-[11px] text-indigo-300"
+                                  x-text="(aiDraft.study?.current_score || 0) + '% (' + (aiDraft.study?.current_verdict || 'AUTO') + ') → ' + (aiDraft.study?.opportunity_score || 0) + '% (' + (aiDraft.study?.verdict || '') + ' · ' + (aiDraft.study?.priority_tier || 'P2') + ')'"></span>
+                        </label>
+                        <div class="grid grid-cols-3 gap-2 text-center font-mono text-[10px]" x-show="aiDraft.study">
+                            <div class="p-1.5 rounded-lg bg-slate-950 border border-slate-800">X Fit: <strong class="text-indigo-300" x-text="(aiDraft.study?.technical_fit_x || 0) + '%'"></strong></div>
+                            <div class="p-1.5 rounded-lg bg-slate-950 border border-slate-800">Y Valeur: <strong class="text-emerald-300" x-text="(aiDraft.study?.commercial_value_y || 0) + '%'"></strong></div>
+                            <div class="p-1.5 rounded-lg bg-slate-950 border border-slate-800">Z Gain: <strong class="text-amber-300" x-text="(aiDraft.study?.win_probability_z || 0) + '%'"></strong></div>
+                        </div>
+                        <p x-show="aiDraft.study?.bid_strategy" class="text-[11px] text-slate-300 italic" x-text="'Stratégie : ' + aiDraft.study?.bid_strategy"></p>
+                    </div>
+
+                    <!-- 5. Checklist Pré-Dépôt -->
+                    <div x-show="aiDraft.checklist_rows?.length > 0" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2">
+                        <label class="flex items-center justify-between gap-2 cursor-pointer">
+                            <div class="flex items-center gap-2">
+                                <input type="checkbox" x-model="aiDraft.apply_checklist" class="accent-emerald-500 w-4 h-4">
+                                <span class="font-bold text-white">5. Tâches &amp; exigences à ajouter au Studio Préparation</span>
+                            </div>
+                            <span class="text-[10px] font-mono text-slate-400"
+                                  x-text="aiDraft.checklist_rows.filter(r => r.checked).length + '/' + aiDraft.checklist_rows.length"></span>
+                        </label>
+                        <div class="space-y-1 max-h-40 overflow-y-auto pr-1">
+                            <template x-for="(ck, cidx) in aiDraft.checklist_rows" :key="'aick-' + cidx">
+                                <label class="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer py-0.5">
+                                    <input type="checkbox" x-model="ck.checked" :disabled="!aiDraft.apply_checklist" class="accent-emerald-500 mt-0.5">
+                                    <span x-text="ck.label"></span>
+                                </label>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- 6. Specs Sourcing / RFQ -->
+                    <div x-show="aiDraft.sourcing_rows?.length > 0" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2">
+                        <label class="flex items-center justify-between gap-2 cursor-pointer">
+                            <div class="flex items-center gap-2">
+                                <input type="checkbox" x-model="aiDraft.apply_sourcing" class="accent-cyan-500 w-4 h-4">
+                                <span class="font-bold text-white">6. Specs techniques à injecter dans RFQ / Sourcing</span>
+                            </div>
+                            <span class="text-[10px] font-mono text-slate-400" x-text="aiDraft.sourcing_rows.length + ' spec(s)'"></span>
+                        </label>
+                        <div class="space-y-1">
+                            <template x-for="(sr, sidx) in aiDraft.sourcing_rows" :key="'aisr-' + sidx">
+                                <label class="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer">
+                                    <input type="checkbox" x-model="sr.checked" :disabled="!aiDraft.apply_sourcing" class="accent-cyan-500 mt-0.5">
+                                    <span x-text="sr.designation + ' — ' + sr.specs"></span>
+                                </label>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Sticky Live Impact Footer -->
+                <div style="flex-shrink:0;" class="px-4 sm:px-5 py-3 border-t border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+                        <div>
+                            <span class="text-slate-400 block text-[9px] uppercase">Nouveau Devis TTC</span>
+                            <span class="font-black text-emerald-300 text-xs sm:text-sm"
+                                  x-text="aiLiveQuotePreview().totalTtc.toLocaleString('fr-FR') + ' DH TTC'"></span>
+                        </div>
+                        <div class="border-l border-slate-800 pl-3">
+                            <span class="text-slate-400 block text-[9px] uppercase">Marge</span>
+                            <span class="font-bold text-slate-100" x-text="aiLiveQuotePreview().marginPct + '%'"></span>
+                        </div>
+                        <div class="border-l border-slate-800 pl-3" x-show="(tender?.source_type || 'bdc') !== 'ao'">
+                            <span class="text-slate-400 block text-[9px] uppercase">Conformité Art. 91</span>
+                            <span class="font-bold"
+                                  :class="aiLiveQuotePreview().art91Ok ? 'text-emerald-300' : 'text-rose-400'"
+                                  x-text="aiLiveQuotePreview().art91Ok ? '✓ Compatible' : '⚠️ Dépasse plafond'"></span>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button type="button" @click="aiValidationOpen = false"
+                                class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">Plus tard</button>
+                        <button type="button" @click="applyAiProposals()" :disabled="aiValidationApplying || selectedAiProposalCount() === 0"
+                                class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
+                            <span x-text="aiValidationApplying ? '⏳ Application...' : ('🚀 Appliquer (' + selectedAiProposalCount() + ' point(s))')"></span>
+                        </button>
                     </div>
                 </div>
             </div>

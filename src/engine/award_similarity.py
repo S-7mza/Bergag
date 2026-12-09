@@ -285,7 +285,8 @@ class AwardSimilarityEngine:
             if award_nature != "Autre / Divers" and award_nature != tender_nature:
                 if lexical_pts < 26.0:
                     return 0.0, False, []
-                raw_score *= 0.35
+                is_generic_catchall = "Achat Produits" in award_nature or "Achat Produits" in tender_nature
+                raw_score *= (0.75 if (is_generic_catchall and lexical_pts >= 40.0) else 0.45)
         total_score = round(min(100.0, raw_score), 1)
         return total_score, same_buyer, matched[:6]
 

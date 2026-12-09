@@ -46,6 +46,8 @@ class _FakeAsyncSession:
             return _FakeResult(scalar_obj=self.buyer_obj)
         if "from awards" in sql:
             return _FakeResult(scalars_list=self.awards_list)
+        if "tender_preparations" in sql:
+            return _FakeResult(scalar_obj=None)
         return _FakeResult(scalar_obj=self.tender_obj)
 
 
@@ -462,3 +464,178 @@ def test_multi_file_cps_extractor_surfaces_additif_and_scanned_pdfs(tmp_path):
     assert "Retenue de garantie" in alerts_blob
     assert "Chiffre d'Affaires" in alerts_blob
     assert "Échantillon" in alerts_blob
+
+
+def test_ai_proposals_parser_extracts_json_and_markdown_table():
+    from src.engine.ai_proposals import extract_ai_proposals
+
+    cur_pricing = {
+        "estimation_source": "auto",
+        "logistics_cost_mad": 1500.0,
+        "target_margin_pct": 25.0,
+        "recommended_bid_ttc": 99750.0,
+        "line_items": [{"item_order": 1, "designation": "Station de calcul GPU", "quantity": 1.0, "unit_cost_ht": 65000.0}],
+    }
+    rich_summary = """## 1. Verdict
+- **Décision recommandée** : `GO`
+
+## 3. Proposition de Devis Client Détaillé
+| N° | Désignation | Unité | Qté | Coût Revient HT | Marge % | PU Proposé HT | Total HT | Total TTC |
+|---:|---|---|---:|---:|---:|---:|---:|---:|
+| 1 | Station de calcul GPU | U | 1 | 44 500 | 18% | 52 510 | 52 510 | 63 012 |
+
+## 5. Checklist
+- [ ] Vérifier stock RTX 16Go GDDR7 livrable sous 5 jours à Berrechid
+- [ ] Joindre attestation CNSS et fiche technique Windows 11 Pro
+
+## 6. Résumé JSON
+```json
+{
+  "verdict": "GO",
+  "priority_tier": "P1",
+  "opportunity_score": 87,
+  "technical_fit_x": 92,
+  "commercial_value_y": 82,
+  "win_probability_z": 84,
+  "why_reasons": ["X: Station CUDA maîtrisée", "Y: Marge 18% compétitive"],
+  "bid_strategy": "Proposer tour fixe RTX 5080 + écran 27 pouces IPS sous 5 jours.",
+  "system_updates": {
+    "line_costs_ht": {"1": 44500},
+    "logistics_ht": 3800,
+    "effort_jh": 1.5,
+    "target_margin_pct": 18,
+    "scenario_name": "Équilibré",
+    "logistics_rationale": "Livraison Berrechid + 1.5 j/h dual-boot Ubuntu/CUDA + SAV",
+    "checklist": ["Confirmer stock GPU sous 5 jours", "Préparer fiche technique dual-boot"],
+    "sourcing_specs": [{"line": 1, "spec": "GPU RTX >=16Go GDDR7 CUDA 12.8 + Ecran 27 IPS", "estimated_pu_ht": 44500}]
+  }
+}
+```"""
+
+    props = extract_ai_proposals(rich_summary, current_pricing=cur_pricing, current_tender={"match_score": 64.0})
+    assert props["has_proposals"] is True
+    assert props["line_costs"]["changed"] is True
+    assert props["line_costs"]["rows"][0]["proposed_unit_ht"] == 44500.0
+    assert props["logistics"]["changed"] is True
+    assert props["logistics"]["proposed_mad"] == 3800.0
+    assert props["margin"]["changed"] is True
+    assert props["margin"]["proposed_pct"] == 18.0
+    assert props["study"]["verdict"] == "GO"
+    assert props["study"]["opportunity_score"] == 87.0
+    assert len(props["checklist_items"]) == 2
+    assert len(props["sourcing_items"]) == 1
+
+    # Markdown-only fallback (no Section 6 JSON at all)
+    md_only = """## 1. Verdict Go / No-Go
+- **Décision recommandée** : GO SOUS RÉSERVE
+
+## 3. Proposition de Devis Client Détaillé
+| N° | Désignation | Unité | Qté | Coût Revient HT | Marge % | PU Proposé HT | Total HT | Total TTC |
+|---:|---|---|---:|---:|---:|---:|---:|---:|
+| 1 | Station de calcul GPU | U | 1 | 48 000 | 20% | 57 600 | 57 600 | 69 120 |
+
+## 5. Checklist Avant Dépôt TGR
+- [ ] Vérifier délai livraison 5 jours Berrechid
+"""
+    md_props = extract_ai_proposals(md_only, current_pricing=cur_pricing)
+    assert md_props["has_proposals"] is True
+    assert md_props["line_costs"]["rows"][0]["proposed_unit_ht"] == 48000.0
+    assert md_props["margin"]["proposed_pct"] == 20.0
+    assert md_props["detected_verdict"] == "CONSIDER"
+    assert md_props["checklist_items"] == ["Vérifier délai livraison 5 jours Berrechid"]
+
+
+def test_apply_ai_proposals_endpoint_updates_pricing_study_and_prep(tmp_path, monkeypatch):
+    from src.engine import antigravity_study as ag_mod
+    from src.engine import bid_prep as bp_mod
+
+    monkeypatch.setattr(ab, "AO_BRIEFS_DIR", tmp_path / "briefs")
+    monkeypatch.setattr(bp_mod, "PREPARATIONS_FALLBACK_DIR", tmp_path / "preps")
+
+    fake_tender = SimpleNamespace(
+        portal_id=425550,
+        source_type="bdc",
+        reference="84-BC-ENSA-2026",
+        title="Achat d'une station de calcul",
+        category="Fournitures",
+        buyer_id="b1",
+        buyer=SimpleNamespace(official_name="ENSA BERRECHID"),
+        execution_location="Berrechid",
+        deadline_at=datetime(2026, 12, 11, 13, 0, tzinfo=timezone.utc),
+        match_score=64.0,
+        decision_verdict="CONSIDER",
+        line_items=[
+            SimpleNamespace(
+                item_order=1,
+                designation="Station de calcul haute performance",
+                technical_specs="GPU CUDA 12.8 >= 16Go GDDR7",
+                unit="U",
+                quantity=Decimal("1"),
+                tva_rate=Decimal("20"),
+                warranty_required="12 mois",
+                extracted_brand=None,
+            )
+        ],
+    )
+    fake_session = _FakeAsyncSession(tender_obj=fake_tender)
+
+    def _override_user():
+        return User(id="u1", email="admin@bergag.ma", full_name="Admin", role="admin", title="Admin", avatar_color="#10b981", permissions=["*"])
+
+    async def _override_db():
+        yield fake_session
+
+    orig_studies = dict(ag_mod.antigravity_study_manager._studies)
+    orig_ledger = ag_mod.antigravity_study_manager.ledger_path
+    ag_mod.antigravity_study_manager.ledger_path = tmp_path / "expert_studies_ledger.json"
+
+    app.dependency_overrides[get_current_user] = _override_user
+    app.dependency_overrides[get_db_session] = _override_db
+
+    try:
+        client = TestClient(app)
+        apply_res = client.post(
+            "/api/tenders/425550/ai-brief/apply-proposals",
+            json={
+                "apply_line_costs": True,
+                "line_costs_ht": {"1": 44500.0},
+                "apply_logistics": True,
+                "logistics_cost_mad": 3500.0,
+                "apply_margin": True,
+                "target_margin_pct": 18.0,
+                "tva_rate": 20.0,
+                "apply_study": True,
+                "study": {
+                    "verdict": "GO",
+                    "priority_tier": "P1",
+                    "opportunity_score": 88,
+                    "technical_fit_x": 92,
+                    "commercial_value_y": 84,
+                    "win_probability_z": 86,
+                    "why_reasons": ["X: GPU RTX maîtrisé"],
+                    "bid_strategy": "Livraison 5j Berrechid",
+                },
+                "apply_checklist": True,
+                "checklist_items": ["Vérifier stock RTX 5080 sous 5j"],
+                "apply_sourcing": True,
+                "sourcing_items": [{"line_key": "1", "designation": "Station de calcul", "specs": "RTX 16Go GDDR7 + Ecran 27 IPS", "estimated_pu_ht": 44500}],
+            },
+        )
+        assert apply_res.status_code == 200
+        body = apply_res.json()
+        assert body["success"] is True
+        assert set(["line_costs", "logistics", "margin", "study", "checklist", "sourcing"]).issubset(set(body["applied_sections"]))
+        # (44500 + 3500) * 1.18 * 1.20 = 67968.0 TTC
+        assert body["updated_pricing"]["estimation_source"] == "user_override"
+        assert body["updated_pricing"]["recommended_bid_ttc"] == 67968.0
+        assert body["updated_study"]["verdict"] == "GO"
+        assert body["updated_study"]["opportunity_score"] == 88.0
+
+        saved_prep = bp_mod.load_prep_fallback(425550)
+        assert saved_prep is not None
+        assert saved_prep["analysis_meta"]["pricing_override"]["line_costs_ht"]["1"] == 44500.0
+        assert any("RTX 5080" in (c.get("title") or "") for c in saved_prep["checklist"])
+    finally:
+        ag_mod.antigravity_study_manager._studies = orig_studies
+        ag_mod.antigravity_study_manager.ledger_path = orig_ledger
+        app.dependency_overrides.clear()
