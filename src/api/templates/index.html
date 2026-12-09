@@ -577,48 +577,48 @@
 
         <!-- Sub-Nav Modules Bar (Desktop) -->
         <div class="hidden md:block bg-[#0e1117] border-b border-white/[0.06] px-4 sm:px-6 lg:px-8">
-            <div class="max-w-7xl mx-auto flex flex-wrap lg:flex-nowrap items-center justify-between py-1.5 gap-2">
-                <nav class="flex flex-wrap items-center gap-1 text-xs font-medium">
+            <div class="max-w-7xl mx-auto flex flex-nowrap items-center justify-between py-1.5 gap-2">
+                <nav class="flex flex-nowrap items-center gap-0.5 text-[11px] font-medium overflow-x-auto no-scrollbar min-w-0">
                     <button @click="activeModule = 'feed'"
                             :class="activeModule === 'feed' ? 'bg-white/[0.08] text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
-                            class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap">
-                        <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+                            class="px-2 py-1 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                        <svg class="w-3.5 h-3.5 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
                         <span>Offres</span>
                         <span class="px-1.5 py-0.5 bg-white/[0.06] text-slate-300 text-[10px] rounded font-mono tabular-nums" x-text="feedStats.total || items.length"></span>
                     </button>
 
                     <a href="/pipeline"
-                       class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
-                        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h6M8 17h4"/></svg>
+                       class="px-2 py-1 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
+                        <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h6M8 17h4"/></svg>
                         <span>Mes Dossiers</span>
                         <span class="px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300 text-[10px] rounded font-mono tabular-nums" x-text="pipelineItems.length"></span>
                     </a>
 
                     <a x-show="hasPermission('radar:view_all') || hasPermission('radar:view_competitors')"
                        href="/radar"
-                       class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
-                        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V8M17 16v-8"/></svg>
+                       class="px-2 py-1 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
+                        <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V8M17 16v-8"/></svg>
                         <span>Radar &amp; Concurrence</span>
                     </a>
 
                     <a x-show="currentUser.role !== 'viewer'"
                        href="/tuner"
-                       class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
-                        <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
+                       class="px-2 py-1 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
+                        <svg class="w-3.5 h-3.5 text-indigo-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
                         <span>Préférences IA</span>
                     </a>
 
                     <a x-show="hasPermission('tender:pricing_calculator')"
                        href="/chiffrage"
-                       class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
-                        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>
+                       class="px-2 py-1 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
+                        <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg>
                         <span>Chiffrage &amp; Devis</span>
                     </a>
                 </nav>
 
                 <!-- Right Controls: Live Market Pulse (BDC, AO, Urgency, Awards, Freshness) + Admin -->
-                <div class="flex items-center gap-2 flex-shrink-0">
-                    <div class="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.03] border border-white/[0.07] text-[11px] font-medium text-slate-400 tabular-nums">
+                <div class="flex items-center gap-1.5 flex-shrink-0">
+                    <div class="hidden md:flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.03] border border-white/[0.07] text-[11px] font-medium text-slate-400 tabular-nums whitespace-nowrap">
                         <span class="w-1.5 h-1.5 rounded-full shrink-0"
                               :class="(activeAudit?.total_unimported_count > 0) ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'"></span>
 
@@ -680,7 +680,7 @@
                     <div class="hidden md:block relative" @click.outside="plusOpen = false">
                         <button type="button" @click="plusOpen = !plusOpen"
                                 :class="plusOpen ? 'bg-white/[0.10] text-white border-white/20' : 'bg-white/[0.03] text-slate-300 border-white/[0.08] hover:bg-white/[0.07] hover:text-white'"
-                                class="px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                                class="px-2 py-1 rounded-lg border text-[11px] font-medium transition-colors flex items-center gap-1 whitespace-nowrap"
                                 title="Installer l'application (PWA) &amp; Alertes ≥ 70%">
                             <span class="font-bold tracking-widest leading-none">&bull;&bull;&bull;</span>
                             <span>Plus</span>
@@ -759,7 +759,7 @@
 
                     <a x-show="currentUser.role === 'admin'"
                        href="/admin/ingestion"
-                       class="px-3 py-1.5 rounded-lg border bg-white/[0.03] text-slate-300 border-white/[0.08] hover:bg-white/[0.07] hover:text-white text-xs font-medium transition-colors flex items-center gap-2 whitespace-nowrap">
+                       class="px-2 py-1 rounded-lg border bg-white/[0.03] text-slate-300 border-white/[0.08] hover:bg-white/[0.07] hover:text-white text-[11px] font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap">
                         <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
                         <span>Administration</span>
                         <span x-show="ingestionData?.active_batch" class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>

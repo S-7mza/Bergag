@@ -185,6 +185,7 @@ html.light *::selection { background-color: #bbf7d0 !important; color: #064e3b !
 html.light ::-moz-selection,
 html.light *::-moz-selection { background-color: #bbf7d0 !important; color: #064e3b !important; }
 html.light header,
+html.light .bg-\[\#0d111a\],
 html.light .bg-\[\#0e1117\],
 html.light .bg-\[\#0e1117\]\/95,
 html.light .bg-\[\#0f1623\],
