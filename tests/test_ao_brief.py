@@ -358,3 +358,107 @@ def test_bdc_prompt_surfaces_scanned_pdf_competitor_winner_name_and_full_specs()
     assert "Traffic mensuel: illimité - Sauvegardes quotidiennes automatiques + SSL Wildcard." in prompt
     assert "AVIS ACHAT 64-2026 ENAA.pdf" in prompt
     assert "(Aucune pièce jointe .zip extraite" not in prompt
+
+
+def test_additif_priority_and_smart_slicing_preserves_late_clauses():
+    assert ab.classify_dce_file_priority("Additif_01_Rectificatif.pdf")[0] == 0
+    assert ab.classify_dce_file_priority("RC_Consultation.pdf")[0] == 1
+    assert ab.classify_dce_file_priority("BPDE_Detail.xlsx")[0] == 2
+
+    filler = "Description générale du contexte administratif. " * 120
+    late_clauses = "\nArticle 14 : Cautionnement provisoire fixé à 15 000 DH. Qualification minimale S3 exigée.\n"
+    full_text = filler + late_clauses
+    sliced, truncated = ab._smart_slice_procurement_text(full_text, slice_limit=2200)
+    assert truncated is True
+    assert len(sliced) <= 2340
+    assert "Cautionnement provisoire" in sliced
+    assert "Extraits ciblés des clauses clés" in sliced
+
+    tender_ao = SimpleNamespace(
+        portal_id=1000199999,
+        reference="AO-99/2026",
+        title="Développement d'une plateforme IA et portail web",
+        category="Services",
+        execution_location="Rabat",
+        deadline_at=datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc),
+    )
+    ao_detail = SimpleNamespace(
+        estimation_mad=Decimal("900000"),
+        caution_provisoire_mad=Decimal("18000"),
+        procedure_type="AOO",
+        attribution_mode="Moins-disant",
+        visite_obligatoire=True,
+        visite_date="15/12/2026",
+        lots=[],
+        references_requises=["Qualification S3"],
+    )
+    bundle = {
+        "has_zip": True,
+        "files_included": ["Additif_01.pdf (Additif / Rectificatif)", "CPS.pdf (CPS)"],
+        "files_skipped": ["Plan_Scan.pdf (aucun texte extractible / scan)"],
+        "files_manifest": [
+            "- Additif_01.pdf [Additif / Rectificatif] -> analysé (~450 car.)",
+            "- Plan_Scan.pdf [CPS / Annexe] -> NON LISIBLE (scan sans texte)",
+        ],
+        "sections": ["[Additif_01.pdf]\nReport de remise des plis au 22/12/2026."],
+    }
+    prompt = ab.build_ao_ai_prompt(
+        tender=tender_ao,
+        ao_detail=ao_detail,
+        buyer_name="Agence Test",
+        radar_awards=[],
+        dce_bundle=bundle,
+        profile=SimpleNamespace(name="Bergag", domain="Logiciels & IA", specialties=["FastAPI", "IA"], location="Rabat"),
+        similarity_data={
+            "price_estimation": {
+                "sample_size": 4,
+                "unpriced_matched_count": 1,
+                "confidence": "Moyenne",
+                "p25_mad": 500000.0,
+                "median_mad": 750000.0,
+                "weighted_avg_mad": 720000.0,
+                "p75_mad": 880000.0,
+            },
+            "top_competitors": [{"winner_name": "DEV MAROC", "wins_count": 2, "priced_wins_count": 2, "avg_amount_mad": 740000.0}],
+            "similar_awards": [],
+        },
+        buyer_dossier={
+            "found": True,
+            "total_ao_count": 5,
+            "lignes_budgetaires": [{"ligne_label": "Développement IT", "total_spent_mad": 180000.0, "remaining_mad": 320000.0, "exhaustion_pct": 36.0, "competition_verdict": "open", "distinct_winners_count": 4, "bdc_count": 2}],
+            "matching_ligne_label": "Développement IT",
+            "ao_concentration": {"distinct_winners_count": 4, "competition_verdict": "competitive"},
+        },
+        cps_findings=SimpleNamespace(
+            blocking_alerts=["Caution provisoire exigée : 18 000 DH"],
+            unreadable_files=["Plan_Scan.pdf [CPS]"],
+        ),
+        pricing_data={"base_cost_ht": 600000.0, "recommended_bid_ttc": 864000.0},
+    )
+    assert "Corridor prix" in prompt or "Corridor marché" in prompt or "Médiane 750,000 MAD" in prompt
+    assert "Décret 2-22-431" in prompt
+    assert "Bergag" in prompt
+    assert "Plan_Scan.pdf" in prompt
+
+
+def test_multi_file_cps_extractor_surfaces_additif_and_scanned_pdfs(tmp_path):
+    import zipfile
+    from src.engine.cps_extractor import CPSDeterministicExtractor
+
+    zip_path = tmp_path / "tender_999888.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("Additif_01.txt", "Additif: visite des lieux obligatoire et retenue de garantie 7%.")
+        zf.writestr("RC_Reglement.txt", "Chiffre d'affaires annuel minimal: 1 000 000 DH. Echantillon obligatoire.")
+        zf.writestr("Scan_Non_OCR.pdf", b"%PDF-1.4\n%%EOF\n")
+
+    findings = CPSDeterministicExtractor.extract_multi_file_findings(
+        {"portal_id": 999888, "title": "Fourniture serveurs", "line_items": []},
+        zip_path=zip_path,
+    )
+    assert findings.has_additif is True
+    assert any("Additif" in f for f in findings.files_analyzed)
+    assert any("Scan_Non_OCR.pdf" in u for u in findings.unreadable_files)
+    alerts_blob = " | ".join(findings.blocking_alerts)
+    assert "Retenue de garantie" in alerts_blob
+    assert "Chiffre d'Affaires" in alerts_blob
+    assert "Échantillon" in alerts_blob

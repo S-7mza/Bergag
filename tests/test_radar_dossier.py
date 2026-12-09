@@ -128,9 +128,18 @@ async def test_buyer_ligne_budgetaire_and_concentration():
 
     mock_session.execute.side_effect = [res_years, res_rows, res_other, res_active]
     buyer_radar = BuyerRadar(mock_session)
-    dossier = await buyer_radar.get_buyer_dossier("Agence Régionale X", year=2026)
+    dossier = await buyer_radar.get_buyer_dossier(
+        "Agence Régionale X",
+        year=2026,
+        title_hint="Acquisition d'ordinateurs et serveurs informatiques",
+    )
 
     assert dossier["found"] is True
+    assert dossier["matching_ligne_label"] == "Matériel IT, Réseau & Sécurité"
+    assert dossier["matching_ligne"] is not None
+    assert dossier["matching_ligne"]["competition_verdict"] == "monopoly"
+    assert dossier["total_ao_count"] == 0
+    assert dossier["ao_concentration"]["distinct_winners_count"] == 0
     assert dossier["lignes_count"] == 2
     assert dossier["total_bdc_count"] == 5
     assert dossier["reconciliation"]["infructueux_count"] == 2

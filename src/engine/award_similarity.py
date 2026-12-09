@@ -284,6 +284,7 @@ class AwardSimilarityEngine:
 
         # Price estimation over Attribué awards with positive amount
         priced = [s for s in scored if s["amount_ttc"] > 0 and s["status"] == "Attribué"]
+        unpriced_matched_count = sum(1 for s in scored if s["amount_ttc"] <= 0 and s["status"] == "Attribué")
         amounts_sorted = sorted(s["amount_ttc"] for s in priced)
 
         if priced:
@@ -311,6 +312,8 @@ class AwardSimilarityEngine:
 
             price_estimation = {
                 "sample_size": len(priced),
+                "unpriced_matched_count": unpriced_matched_count,
+                "is_total_order_benchmark": True,
                 "confidence": confidence,
                 "min_mad": round(amounts_sorted[0], 2),
                 "p25_mad": round(_percentile(amounts_sorted, 25), 2),
@@ -324,6 +327,8 @@ class AwardSimilarityEngine:
         else:
             price_estimation = {
                 "sample_size": 0,
+                "unpriced_matched_count": unpriced_matched_count,
+                "is_total_order_benchmark": True,
                 "confidence": "Aucune",
                 "min_mad": 0.0,
                 "p25_mad": 0.0,
@@ -378,6 +383,7 @@ class AwardSimilarityEngine:
             top_competitors.append({
                 "winner_name": entry["winner_name"],
                 "wins_count": entry["wins_count"],
+                "priced_wins_count": len(amts),
                 "same_buyer_wins": entry["same_buyer_wins"],
                 "avg_amount_mad": round(sum(amts) / len(amts), 2) if amts else 0.0,
                 "min_amount_mad": round(min(amts), 2) if amts else 0.0,

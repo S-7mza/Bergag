@@ -368,6 +368,7 @@ class BuyerRadar:
         buyer_name: str,
         year: Optional[int] = None,
         title_keyword: Optional[str] = None,
+        title_hint: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Builds a full Article 91 intelligence dossier for a public buyer:
@@ -493,6 +494,13 @@ class BuyerRadar:
 
         lignes_budgetaires.sort(key=lambda x: (-x["exhaustion_pct"], -x["total_spent_mad"]))
         overall_conc = _compute_concentration_metrics(all_bdcs)
+        ao_conc = _compute_concentration_metrics(ao_awards)
+        matching_ligne_label = classify_award_nature(title_hint) if (title_hint and title_hint.strip()) else None
+        matching_ligne = (
+            next((lb for lb in lignes_budgetaires if lb.get("ligne_label") == matching_ligne_label), None)
+            if matching_ligne_label
+            else None
+        )
         zero_amount_bdc_count = sum(1 for x in all_bdcs if (x.get("amount_ttc") or 0.0) <= 0.0)
 
         return {
@@ -505,7 +513,10 @@ class BuyerRadar:
             "total_ao_count": len(ao_awards),
             "total_ao_mad": round(sum(x["amount_ttc"] for x in ao_awards), 2),
             "lignes_count": len(lignes_budgetaires),
+            "matching_ligne_label": matching_ligne_label,
+            "matching_ligne": matching_ligne,
             "overall_concentration": overall_conc,
+            "ao_concentration": ao_conc,
             "lignes_budgetaires": lignes_budgetaires,
             "ao_awards": ao_awards,
             "reconciliation": {

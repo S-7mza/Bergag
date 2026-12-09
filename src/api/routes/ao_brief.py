@@ -77,12 +77,15 @@ def save_ao_brief(portal_id: int, decision: str, summary: str, updated_by: str) 
 
 
 def classify_dce_file_priority(filename: str, source_type: str = "ao") -> Tuple[int, str]:
-    """Ranks attachment files; for BDCs, CPS / Cahier des Charges / Fiche Technique get top priority."""
+    """Ranks attachment files cleanly across Additifs, RC, BPDE, CPS, and Annexes."""
     name = (filename or "").lower()
+    is_additif = bool(re.search(r"(?:^|[^a-z0-9])(additif|rectificatif|modificatif|erratum)(?:$|[^a-z0-9])", name))
     is_cps = bool(re.search(r"(?:^|[^a-z0-9])(cps|cctp|tdr|termes|cahier|charge|prescription|technique|descriptif|specification|spécification|fiche)(?:$|[^a-z0-9])", name))
     is_bpde = bool(re.search(r"(?:^|[^a-z0-9])(bpde|bpu|dqe|bordereau|detail[\s_-]*estimatif|détail[\s_-]*estimatif|prix)(?:$|[^a-z0-9])", name))
     is_rc = bool(re.search(r"(?:^|[^a-z0-9])(rc|reglement|règlement|avis)(?:$|[^a-z0-9])", name))
 
+    if is_additif:
+        return (0, "Additif / Rectificatif")
     if source_type == "bdc":
         if is_cps:
             return (1, "CPS / Technique")
@@ -101,17 +104,69 @@ def classify_dce_file_priority(filename: str, source_type: str = "ao") -> Tuple[
     return (4, "Annexe")
 
 
+_HIGH_SIGNAL_CLAUSE_RE = re.compile(
+    r"(?:caution|d[ée]lai|p[ée]nalit[ée]|garantie|retenue|r[ée]vision\s+des\s+prix|"
+    r"qualification|classification|agr[ée]ment|chiffre\s+d['’]affaires|capacit[ée]|"
+    r"[ée]chantillon|d[ée]monstration|visite\s+des\s+lieux|crit[èe]re|notation|"
+    r"mieux[\s\-]?disant|bordereau|prix\s+n[°o]|sous[\s\-]?traitance|article\s+\d+|lot\s+\d+)",
+    re.IGNORECASE,
+)
+
+
+def _smart_slice_procurement_text(text: str, slice_limit: int) -> Tuple[str, bool]:
+    """
+    Preserves document intro (45% of budget) AND targeted high-signal clause excerpts
+    (qualifications, caution, délais, notation, bordereau) from later pages (55% of budget)
+    instead of cutting off after boilerplate decree articles.
+    """
+    if len(text) <= slice_limit:
+        return text, False
+
+    head_budget = max(800, int(slice_limit * 0.45))
+    tail_budget = max(600, slice_limit - head_budget - 120)
+    head = text[:head_budget].rstrip()
+
+    remainder = text[head_budget:]
+    raw_blocks = [p.strip() for p in re.split(r"\n{2,}", remainder) if p.strip()]
+    paragraphs: List[str] = []
+    for blk in raw_blocks:
+        if len(blk) <= 950:
+            paragraphs.append(blk)
+        else:
+            paragraphs.extend([ln.strip() for ln in blk.splitlines() if ln.strip()])
+    picked: List[str] = []
+    used = 0
+    for p in paragraphs:
+        if _HIGH_SIGNAL_CLAUSE_RE.search(p):
+            chunk = p if len(p) <= 950 else (p[:950].rstrip() + "...")
+            if used + len(chunk) + 2 > tail_budget:
+                break
+            picked.append(chunk)
+            used += len(chunk) + 2
+
+    if picked:
+        combined = (
+            f"{head}\n\n[... Extraits ciblés des clauses clés (qualifications, délais, notation, prix) ...]\n\n"
+            + "\n\n".join(picked)
+            + "\n[... tronqué pour respecter la limite de contexte ...]"
+        )
+        return combined[: slice_limit + 140], True
+
+    return head + "\n[... tronqué pour respecter la limite de contexte ...]", True
+
+
 def extract_dce_texts_for_prompt(
     zip_path: Path,
     max_chars: int = 45000,
     source_type: str = "ao",
 ) -> Dict[str, Any]:
-    """Extracts and prioritizes text from a cached DCE/BDC .zip within a character budget."""
+    """Extracts and prioritizes text from a cached DCE/BDC .zip with smart clause slicing and manifest."""
     if not zip_path.exists() or zip_path.stat().st_size == 0:
         return {
             "has_zip": False,
             "files_included": [],
             "files_skipped": [],
+            "files_manifest": [],
             "sections": [],
         }
 
@@ -124,6 +179,7 @@ def extract_dce_texts_for_prompt(
             "has_zip": True,
             "files_included": [],
             "files_skipped": [f"{zip_path.name} (erreur lecture archive: {e})"],
+            "files_manifest": [f"- {zip_path.name} : Erreur lecture ({e})"],
             "sections": [],
         }
 
@@ -134,6 +190,7 @@ def extract_dce_texts_for_prompt(
 
     files_included: List[Dict[str, Any]] = []
     files_skipped: List[str] = []
+    files_manifest: List[str] = []
     sections: List[str] = []
     remaining = max(4000, int(max_chars))
 
@@ -141,30 +198,32 @@ def extract_dce_texts_for_prompt(
         prio, role_label = classify_dce_file_priority(ef.filename, source_type=source_type)
         raw_lines = [re.sub(r"[ \t]{3,}", "  ", ln).rstrip() for ln in (ef.text or "").splitlines()]
         text = re.sub(r"\n{3,}", "\n\n", "\n".join(raw_lines)).strip()
+        orig_len = len(text)
         if not text:
             files_skipped.append(f"{ef.filename} (aucun texte extractible / scan)")
+            files_manifest.append(f"- {ef.filename} [{role_label}] : NON LU (PDF scanné / binaire sans texte)")
             continue
         if remaining <= 400:
             files_skipped.append(f"{ef.filename} (budget caractères atteint)")
+            files_manifest.append(f"- {ef.filename} [{role_label}] : NON INCLUS ({orig_len} car. — budget atteint)")
             continue
 
         files_left = max(1, len(ranked) - idx)
         fair_share = max(2500, remaining // files_left)
-        # For BDCs, allow CPS / priority-1 document to consume up to 60% of the DCE budget
-        top_share_ratio = 0.60 if (source_type == "bdc" and prio == 1) else 0.45
+        top_share_ratio = 0.55 if (source_type == "bdc" and prio in (0, 1)) else 0.42
         slice_limit = min(remaining, max(fair_share, int(max_chars * top_share_ratio)))
 
-        truncated = False
-        if len(text) > slice_limit:
-            text = text[:slice_limit].rstrip() + "\n[... tronqué pour respecter la limite de contexte ...]"
-            truncated = True
-
-        remaining -= len(text)
-        sections.append(f"### Fichier : {ef.filename} [{role_label}]\n{text}")
+        sliced_text, truncated = _smart_slice_procurement_text(text, slice_limit)
+        remaining -= len(sliced_text)
+        sections.append(f"### Fichier : {ef.filename} [{role_label}]\n{sliced_text}")
+        pct_cov = min(100, int(round((len(sliced_text) / max(1, orig_len)) * 100)))
+        status_lbl = f"Extrait ciblé (~{pct_cov}% sur {orig_len:,} car.)" if truncated else f"Complet ({orig_len:,} car.)"
+        files_manifest.append(f"- {ef.filename} [{role_label}] : {status_lbl}")
         files_included.append({
             "filename": ef.filename,
             "role": role_label,
-            "chars": len(text),
+            "chars": len(sliced_text),
+            "total_chars": orig_len,
             "truncated": truncated,
         })
 
@@ -172,8 +231,73 @@ def extract_dce_texts_for_prompt(
         "has_zip": True,
         "files_included": files_included,
         "files_skipped": files_skipped,
+        "files_manifest": files_manifest,
         "sections": sections,
     }
+
+
+def _format_profile_block(profile: Optional[Any]) -> str:
+    if profile is None:
+        return "- Profil générique Marchés Publics Maroc (aucun filtre sectoriel spécifique)."
+    p_name = getattr(profile, "profile_name", "") or getattr(profile, "profile_id", "")
+    p_desc = (getattr(profile, "description", "") or "").strip()
+    catalog_items = [getattr(c, "category", "") or getattr(c, "name", "") for c in (getattr(profile, "catalog", None) or [])][:8]
+    neg_kws = list(getattr(getattr(profile, "negative_constraints", None), "keywords", None) or [])[:12]
+    return "\n".join([
+        f"- Entreprise / Profil actif : {p_name}",
+        f"- Positionnement : {p_desc or 'Spécialiste métier'}",
+        f"- Domaines catalogue : {', '.join(k for k in catalog_items if k) or 'Voir description'}",
+        f"- Exclusions / Hors périmètre : {', '.join(neg_kws) or 'Aucune'}",
+    ])
+
+
+def _format_similarity_corridor(similarity_data: Optional[Dict[str, Any]], *, is_ao: bool = False) -> str:
+    sim = similarity_data or {}
+    pe = sim.get("price_estimation") or {}
+    lines: List[str] = []
+    if pe.get("sample_size"):
+        lines.extend([
+            f"- Échantillon attribué similaire : {pe.get('sample_size')} marché(s) chiffrés (confiance : {pe.get('confidence', 'N/A')})",
+            f"- ATTENTION ÉCHELLE : ces montants sont des totaux globaux de marchés (non normalisés par quantité unitaire) — vérifier les prix unitaires × quantités du présent dossier.",
+            f"- P25 (agressif) : {float(pe.get('p25_mad', 0)):,.2f} MAD TTC | Médiane : {float(pe.get('median_mad', 0)):,.2f} MAD TTC | P75 (confort) : {float(pe.get('p75_mad', 0)):,.2f} MAD TTC",
+        ])
+        if pe.get("avg_devis_count"):
+            lines.append(f"- Concurrence historique : moy. {pe['avg_devis_count']} devis reçus ({pe.get('competition_level', 'N/A')})")
+    else:
+        lines.append("- Aucun corridor chiffré similaire disponible (ou montants AO non encore publiés).")
+
+    if pe.get("unpriced_matched_count"):
+        lines.append(f"- Note transparence : {pe['unpriced_matched_count']} attribution(s) similaire(s) sans montant publié (JAL en attente).")
+
+    top_comps = sim.get("top_competitors") or []
+    if top_comps:
+        comp_strs = []
+        for c in top_comps[:5]:
+            wins_n = int(c.get("wins_count") or 1)
+            priced_n = int(c.get("priced_wins_count") or (1 if float(c.get("avg_amount_mad") or 0) > 0 else 0))
+            amt_lbl = f"moy. {float(c['avg_amount_mad']):,.0f} MAD ({priced_n} chiffré(s))" if priced_n > 0 and float(c.get("avg_amount_mad") or 0) > 0 else "montant n.c."
+            comp_strs.append(f"{c.get('winner_name') or c.get('name') or 'Concurrent'} ({wins_n} gain(s), {amt_lbl})")
+        lines.append("- Concurrents récurrents sur ce segment : " + " | ".join(comp_strs))
+
+    sim_awards = sim.get("similar_awards") or []
+    if sim_awards:
+        lines.append("- Top références similaires attribuées :")
+        for aw in sim_awards[:5]:
+            amt_v = float(aw.get("amount_ttc") or 0)
+            amt = f"{amt_v:,.2f} MAD" if amt_v > 0 else "Montant n.c."
+            devis_n = aw.get("devis_received_count") or "?"
+            lines.append(
+                f"  * [{str(aw.get('published_at', ''))[:10]}] {aw.get('winner_name', 'N/A')} — {amt} "
+                f"({devis_n} devis) | {str(aw.get('title') or aw.get('title_raw') or '')[:90]}"
+            )
+
+    if is_ao and (sim.get("estimation_comparables") or []):
+        lines.append("- Estimations AO comparables (Atexo) :")
+        for est in (sim.get("estimation_comparables") or [])[:4]:
+            lines.append(
+                f"  * [{est.get('reference', 'AO')}] Est. {float(est.get('estimation_mad') or 0):,.0f} MAD — {est.get('buyer_name', '')} | {str(est.get('title', ''))[:80]}"
+            )
+    return "\n".join(lines)
 
 
 def build_ao_ai_prompt(
@@ -182,8 +306,16 @@ def build_ao_ai_prompt(
     buyer_name: str,
     radar_awards: List[Award],
     dce_bundle: Dict[str, Any],
+    *,
+    profile: Optional[Any] = None,
+    similarity_data: Optional[Dict[str, Any]] = None,
+    pricing_data: Optional[Dict[str, Any]] = None,
+    buyer_dossier: Optional[Dict[str, Any]] = None,
+    cps_findings: Optional[Any] = None,
+    target_margin_pct: float = 20.0,
+    tjm_mad: float = 1500.0,
 ) -> str:
-    """Builds a comprehensive Go/No-Go + Technical/Pricing prompt for any AI chatbot."""
+    """Builds a deep due-diligence & costing/pricing AI prompt for an Appel d'Offres."""
     estimation = getattr(ao_detail, "estimation_mad", None)
     caution = getattr(ao_detail, "caution_provisoire_mad", None)
     procedure_type = getattr(ao_detail, "procedure_type", None) or "AOO"
@@ -197,25 +329,58 @@ def build_ao_ai_prompt(
     est_line = f"{float(estimation):,.2f} MAD TTC" if estimation is not None else "Non renseignée"
     caution_line = f"{float(caution):,.2f} MAD" if caution is not None else "À vérifier dans le RC"
 
-    # Decree 2-22-431 price thresholds helper
     threshold_notes = "Estimation non disponible — vérifier les seuils dans l'Avis/RC."
     if estimation is not None and float(estimation) > 0:
         est_val = float(estimation)
         threshold_notes = (
             f"Estimation Administration = {est_val:,.2f} MAD TTC. "
-            f"Rappel Décret 2-22-431 : repérer tout risque d'offre excessive (> +20% soit {est_val * 1.20:,.2f} MAD) "
-            f"ou anormalement basse (< -20% pour travaux / -25% pour fournitures & services, soit {est_val * 0.75:,.2f} à {est_val * 0.80:,.2f} MAD)."
+            f"Rappel Décret 2-22-431 : offre excessive (> +20% soit {est_val * 1.20:,.2f} MAD) ; "
+            f"offre anormalement basse (< -20% Travaux soit {est_val * 0.80:,.2f} MAD ; < -25% Fournitures/Services soit {est_val * 0.75:,.2f} MAD)."
         )
 
+    pricing_note = f"- Paramètres internes : Marge cible = {target_margin_pct:.1f}% | TJM Ingénierie = {tjm_mad:,.0f} MAD HT/j"
+    if isinstance(pricing_data, dict) and pricing_data.get("base_cost_ht"):
+        pricing_note += f" | Baseline Bergag : Coût base HT ~{float(pricing_data['base_cost_ht']):,.0f} DH -> Offre cible TTC ~{float(pricing_data.get('recommended_bid_ttc') or 0):,.0f} DH"
+
     radar_lines: List[str] = []
+    if buyer_dossier and buyer_dossier.get("found"):
+        ao_c = buyer_dossier.get("ao_concentration") or {}
+        if buyer_dossier.get("total_ao_count"):
+            radar_lines.append(
+                f"- Historique AO chez cet acheteur : {buyer_dossier['total_ao_count']} AO attribué(s), "
+                f"{ao_c.get('distinct_winners_count', 0)} titulaire(s) distinct(s) (verdict : {ao_c.get('competition_verdict', 'N/A')})"
+            )
+        seg = buyer_dossier.get("matching_ligne")
+        if seg:
+            radar_lines.append(
+                f"- Concentration acheteur sur ce secteur BDC ({seg.get('ligne_label')}) : "
+                f"{seg.get('distinct_winners_count', 0)} titulaire(s) sur {seg.get('bdc_count', 0)} BDC "
+                f"(leader : {seg.get('top_winner_name', 'N/A')} {seg.get('top_winner_share_pct', 0)}%)"
+            )
     if radar_awards:
-        for aw in radar_awards[:8]:
-            amt = f"{float(aw.amount_ttc):,.2f} MAD" if getattr(aw, "amount_ttc", None) is not None else "N/A"
+        for aw in radar_awards[:6]:
+            amt = f"{float(aw.amount_ttc):,.2f} MAD" if getattr(aw, "amount_ttc", None) and float(aw.amount_ttc) > 0 else "Montant n.c."
             dt = aw.published_at.strftime("%Y-%m-%d") if getattr(aw, "published_at", None) else ""
-            radar_lines.append(f"- [{dt}] {aw.reference} | Attributaire: {aw.winner_name} | Montant: {amt} | {aw.title_raw[:120]}")
-    else:
+            radar_lines.append(f"- [{dt}] {aw.reference} | Attributaire: {aw.winner_name} | {amt} | {aw.title_raw[:100]}")
+    elif not radar_lines:
         radar_lines.append("- Aucun historique d'attribution trouvé pour cet acheteur dans la base.")
 
+    corridor_block = _format_similarity_corridor(similarity_data, is_ao=True)
+
+    # Automated multi-file audit summary
+    alerts_block = ""
+    if cps_findings is not None:
+        al_list = list(getattr(cps_findings, "blocking_alerts", None) or [])
+        un_list = list(getattr(cps_findings, "unreadable_files", None) or [])
+        if al_list or un_list:
+            parts = []
+            if al_list:
+                parts.append("- Clauses détectées automatiquement (multi-fichiers) : " + " ; ".join(al_list))
+            if un_list:
+                parts.append("- ⚠️ Fichiers non lus (scannés sans couche texte) : " + ", ".join(un_list))
+            alerts_block = "\n" + "\n".join(parts)
+
+    manifest_block = "\n".join(dce_bundle.get("files_manifest") or [])
     dce_text_block = "\n\n".join(dce_bundle.get("sections") or [])
     if not dce_text_block:
         dce_text_block = "(Aucun fichier DCE .zip extrait pour le moment — base-toi sur les métadonnées ci-dessus et signale les pièces à vérifier manuellement.)"
@@ -224,8 +389,14 @@ def build_ao_ai_prompt(
     if dce_bundle.get("files_skipped"):
         skipped_note = "\nFichiers non inclus ou sans texte : " + ", ".join(dce_bundle["files_skipped"])
 
-    return f"""Tu es un expert senior en marchés publics marocains (Décret n° 2-22-431) et en réponse aux Appels d'Offres.
-Analyse cet Appel d'Offres (AO) et l'ensemble des pièces du DCE fournies ci-dessous pour produire une synthèse décisionnelle complète avant soumission.
+    return f"""Tu es un expert senior en marchés publics marocains (Décret n° 2-22-431), ingénieur chiffrage et auditeur avant-vente.
+Réalise un audit approfondi de cet Appel d'Offres (AO) et de TOUTES les pièces disponibles du DCE (Avis, Additifs, RC, BPDE, CPS) afin de valider la décision **GO / NO-GO**, vérifier si l'estimation de l'Administration est réaliste, et chiffrer les coûts directs et indirects cachés.
+
+================================================================
+0. PROFIL ENTREPRISE & BASELINE CHIFFRAGE
+================================================================
+{_format_profile_block(profile)}
+{pricing_note}
 
 ================================================================
 1. MÉTADONNÉES DE L'APPEL D'OFFRES
@@ -233,7 +404,7 @@ Analyse cet Appel d'Offres (AO) et l'ensemble des pièces du DCE fournies ci-des
 - Référence : {tender.reference} (ID Bergag: {tender.portal_id})
 - Objet : {tender.title}
 - Acheteur public : {buyer_name}
-- Procédure / Attribution : {procedure_type} / {attribution_mode}
+- Procédure / Mode d'attribution : {procedure_type} / {attribution_mode}
 - Date limite de remise des plis : {deadline_str}
 - Lieu d'exécution : {getattr(tender, "execution_location", None) or "Non précisé"}
 - Estimation de l'Administration : {est_line}
@@ -241,46 +412,56 @@ Analyse cet Appel d'Offres (AO) et l'ensemble des pièces du DCE fournies ci-des
 - Visite des lieux obligatoire : {"OUI" if visite_oblig else "À vérifier dans le RC"}{f" ({visite_date})" if visite_date else ""}
 - Lots connus : {json.dumps(lots, ensure_ascii=False, default=str) if lots else "Unique / à vérifier dans le RC"}
 - Qualifications / Références connues : {json.dumps(refs_req, ensure_ascii=False, default=str) if refs_req else "À vérifier dans le RC"}
-- Seuils Décret 2-22-431 : {threshold_notes}
+- Seuils Décret 2-22-431 : {threshold_notes}{alerts_block}
 
 ================================================================
-2. RADAR ACHETEUR & CONCURRENCE (HISTORIQUE BERGAG)
+2. RADAR ACHETEUR, CONCURRENCE & CORRIDOR PRIX
 ================================================================
+Historique chez cet acheteur :
 {chr(10).join(radar_lines)}
 
+Corridor marché & concurrents similaires :
+{corridor_block}
+
 ================================================================
-3. CONTENU EXTRAIT DES PIÈCES DU DCE (RC · BPDE · CPS)
+3. COUVERTURE DES PIÈCES DU DCE & CONTENU EXTRAIT (ADDITIFS · RC · BPDE · CPS)
 ================================================================
+Inventaire des fichiers du dossier :
+{manifest_block or "- Aucun fichier .zip disponible en cache."}
+
 {dce_text_block}{skipped_note}
 
 ================================================================
-4. FORMAT DE SYNTHÈSE ATTENDU (À PRODUIRE EN MARKDOWN)
+4. FORMAT DE SYNTHÈSE DÉCISIONNELLE ATTENDU (MARKDOWN STRICT)
 ================================================================
-Réponds uniquement avec une synthèse structurée, factuelle et actionnable (cite les numéros d'articles/pages quand disponibles, et signale explicitement toute information manquante) selon exactement ces 5 sections :
+Cite les articles/fichiers précis lorsque disponibles et signale **explicitement** toute donnée manquante ou fichier non lu. Réponds exactement selon ces 6 sections :
 
-## 1. Verdict Go / No-Go & Risques Éliminatoires
-- **Décision recommandée** : `GO` / `GO SOUS RÉSERVE` / `NO-GO` (avec justification en 2 lignes)
-- **Date limite & Visite des lieux** : date/heure exacte, visite obligatoire ou non, conséquences
-- **Caution provisoire** : montant exact par lot et modalités
-- **Qualifications, Agréments & Références exigées** : capacité technique/financière, attestations de bonne exécution, effectifs/matériel
-- **Allotissement** : lot unique ou multi-lots (et possibilité de soumissionner à un ou plusieurs lots)
+## 1. Verdict Go / No-Go, Éligibilité Multi-Pièces & Contradictions
+- **Décision recommandée** : `GO` / `GO SOUS RÉSERVE` / `NO-GO` + **Indice de confiance** (`Élevée` / `Moyenne` / `Insuffisante — pièces manquantes`).
+- **Critères Éliminatoires (Avis + Additifs + RC)** : date limite & visite obligatoire, caution provisoire exacte par lot, **CA minimum / capacité financière**, **agréments / qualifications / ISO**, **CVs & profils exigés**, **échantillons ou démo obligatoires**.
+- **Contradictions inter-documents & Additifs** : écarts éventuels entre Avis, RC, CPS, BPDE ou Additifs + pièces scannées à relire manuellement.
 
 ## 2. Analyse Technique & Clauses du CPS
-- **Périmètre technique clé** : livrables, normes, marques/équivalences, contraintes majeures
-- **Délai d'exécution & Planning** : durée, date de démarrage, livraisons partielles
-- **Garantie, SAV & Pénalités** : durée de garantie, retenue de garantie, taux/plafond des pénalités de retard
-- **Points de vigilance / pièges contractuels**
+- **Périmètre technique clé** : livrables, normes, marques/équivalences, licences ou matériel imposé.
+- **Délai d'exécution, Planning & Lieux de déploiement** : faisabilité terrain réelle.
+- **Pièges contractuels** : pénalités de retard (taux/plafond), **retenue de garantie (7–10%)**, **prix fermes vs révisables**, sous-traitance, clause de transfert IP / code source.
 
-## 3. Analyse Financière, BPDE & Décret 2-22-431
-- **Postes principaux du BPDE** : résumer les postes à plus fort poids financier/technique
-- **Positionnement Prix vs Estimation** : analyse des seuils d'offre excessive / anormalement basse (Décret 2-22-431) et marge de manœuvre
+## 3. Validation de l'Estimation, Coûts Cachés & Stratégie Prix (Décret 2-22-431)
+- **L'estimation Administration ({est_line}) est-elle réaliste ?** Estime poste par poste les coûts réels au Maroc : matériel/licences HT + effort J/H (× {tjm_mad:,.0f} DH/j) + frais financiers indirects (**frais de cautions, retenue de garantie, timbre/enregistrement, BFR paiement public 60–90j, SAV/garantie**).
+- **Positionnement Prix & Seuils légaux** : calcul d'une offre cible compétitive (globale et par lot) en vérifiant les bornes d'offre excessive (`+20%`) et anormalement basse (`-20% / -25%`).
+- **Barème d'évaluation (si Mieux-disant)** : pondération exacte `Note Technique / Note Financière` et note technique éliminatoire.
 
 ## 4. Intelligence Acheteur & Concurrence
-- **Profil de l'acheteur & concurrents probables** (à partir du Radar ci-dessus et du type de marché)
-- **Leviers pour se différencier** (technique / prix / délais)
+- **Profil acheteur & concurrents probables** : analyse sectorielle vs globale (attention aux titulaires multi-secteurs non IT).
+- **Leviers de différenciation technique ou financière**.
 
 ## 5. Checklist Dossier Avant Dépôt (`marchespublics.gov.ma`)
-- Liste à cocher (`- [ ] ...`) des pièces exactes exigées pour le **Dossier Administratif**, **Dossier Technique (& Additif)** et **Offre Financière**.
+- Liste `- [ ] ...` complète : **Dossier Administratif**, **Dossier Technique (& Additif)** et **Offre Financière**.
+
+## 6. Résumé JSON (Optionnel — pour import Studio Expert)
+```json
+{{"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"..."}}
+```
 """
 
 
@@ -294,6 +475,10 @@ def build_bdc_ai_prompt(
     tjm_mad: float = 1500.0,
     profile: Optional[Any] = None,
     fetch_warning: Optional[str] = None,
+    *,
+    pricing_data: Optional[Dict[str, Any]] = None,
+    buyer_dossier: Optional[Dict[str, Any]] = None,
+    cps_findings: Optional[Any] = None,
 ) -> str:
     """Builds a local-AI-friendly Go/No-Go + Detailed Devis & Effort Costing prompt for a BDC."""
     deadline_str = tender.deadline_at.strftime("%Y-%m-%d %H:%M") if getattr(tender, "deadline_at", None) else "Non précisée"
@@ -315,39 +500,20 @@ def build_bdc_ai_prompt(
     else:
         items_block = "(Aucune ligne structurée en base — analyser à partir de l'objet et des pièces jointes.)"
 
-    # Market Corridor & Competitors from AwardSimilarityEngine
-    pe = (similarity_data or {}).get("price_estimation") or {}
-    if pe.get("sample_size"):
-        corridor_lines = [
-            f"- Échantillon BDC similaires : {pe.get('sample_size')} attributions (confiance : {pe.get('confidence', 'N/A')})",
-            f"- P25 (Positionnement agressif) : {float(pe.get('p25_mad', 0)):,.2f} MAD TTC",
-            f"- Médiane marché : {float(pe.get('median_mad', 0)):,.2f} MAD TTC",
-            f"- Moyenne pondérée : {float(pe.get('weighted_avg_mad', 0)):,.2f} MAD TTC",
-            f"- P75 (Positionnement confort) : {float(pe.get('p75_mad', 0)):,.2f} MAD TTC",
-        ]
-    else:
-        corridor_lines = ["- Aucun corridor historique similaire disponible pour cet objet."]
+    corridor_block = _format_similarity_corridor(similarity_data, is_ao=False)
 
-    top_comps = (similarity_data or {}).get("top_competitors") or []
-    if top_comps:
-        comp_strs = [
-            f"{c.get('winner_name') or c.get('name') or 'Concurrent'} ({c.get('wins_count', 1)} gain(s), moy. {float(c.get('avg_amount_mad', 0)):,.0f} MAD)"
-            for c in top_comps[:5]
-        ]
-        corridor_lines.append("- Concurrents récurrents sur ce segment : " + " | ".join(comp_strs))
-
-    sim_awards = (similarity_data or {}).get("similar_awards") or []
-    if sim_awards:
-        corridor_lines.append("- Top BDC similaires attribués :")
-        for aw in sim_awards[:5]:
-            amt = f"{float(aw.get('amount_ttc', 0)):,.2f} MAD" if aw.get("amount_ttc") is not None else "N/A"
-            devis_n = aw.get("devis_received_count") or "?"
-            corridor_lines.append(
-                f"  * [{aw.get('published_at', '')[:10]}] {aw.get('winner_name', 'N/A')} — {amt} "
-                f"({devis_n} devis reçus) | {str(aw.get('title_raw', ''))[:90]}"
-            )
-
+    art91_note = "- Plafond légal BDC (Art. 91) : 500 000,00 MAD TTC maximum (vérifier cumul annuel acheteur sur cette ligne)."
     buyer_hist_lines: List[str] = []
+    if buyer_dossier and buyer_dossier.get("found"):
+        seg = buyer_dossier.get("matching_ligne")
+        if seg:
+            rem_mad = float(seg.get("remaining_mad") or 0)
+            art91_note = (
+                f"- Plafond Art. 91 (ligne '{seg.get('ligne_label')}') : {seg.get('exhaustion_pct', 0)}% consommé "
+                f"({float(seg.get('total_spent_mad') or 0):,.0f} / 500 000 DH — reste estimé : {rem_mad:,.0f} DH TTC). "
+                f"Concurrence sur ce secteur : {seg.get('distinct_winners_count', 0)} titulaire(s) sur {seg.get('bdc_count', 0)} BDC "
+                f"(leader : {seg.get('top_winner_name', 'N/A')} {seg.get('top_winner_share_pct', 0)}%)."
+            )
     if radar_awards:
         for aw in radar_awards[:5]:
             amt = f"{float(aw.amount_ttc):,.2f} MAD" if getattr(aw, "amount_ttc", None) is not None else "N/A"
@@ -356,6 +522,27 @@ def build_bdc_ai_prompt(
     else:
         buyer_hist_lines.append("- Aucune attribution antérieure trouvée pour cet acheteur.")
 
+    pricing_line = f"- Paramètres internes de chiffrage : Marge nette cible = {target_margin_pct:.1f}% | TJM = {tjm_mad:,.0f} MAD HT/jour"
+    if isinstance(pricing_data, dict) and pricing_data.get("base_cost_ht"):
+        pricing_line += (
+            f" | Estimation auto Bergag : Base HT ~{float(pricing_data['base_cost_ht']):,.0f} DH"
+            f", Plancher TTC ~{float(pricing_data.get('floor_price_ttc') or 0):,.0f} DH"
+            f", Devis cible TTC ~{float(pricing_data.get('recommended_bid_ttc') or 0):,.0f} DH"
+        )
+
+    alerts_block = ""
+    if cps_findings is not None:
+        al_list = list(getattr(cps_findings, "blocking_alerts", None) or [])
+        un_list = list(getattr(cps_findings, "unreadable_files", None) or [])
+        if al_list or un_list:
+            parts = []
+            if al_list:
+                parts.append("- Clauses détectées automatiquement (multi-fichiers) : " + " ; ".join(al_list))
+            if un_list:
+                parts.append("- ⚠️ Fichiers non lus (scannés sans couche texte) : " + ", ".join(un_list))
+            alerts_block = "\n" + "\n".join(parts)
+
+    manifest_block = "\n".join(dce_bundle.get("files_manifest") or [])
     dce_text_block = "\n\n".join(dce_bundle.get("sections") or [])
     skipped_files = dce_bundle.get("files_skipped") or []
     if not dce_text_block:
@@ -373,21 +560,10 @@ def build_bdc_ai_prompt(
     elif skipped_files:
         dce_text_block += "\n\n[Pièces non extraites / scannées : " + ", ".join(skipped_files) + "]"
 
-    profile_block = "- Profil générique Marchés Publics Maroc (aucun filtre sectoriel spécifique)."
-    if profile is not None:
-        p_name = getattr(profile, "profile_name", "") or getattr(profile, "profile_id", "")
-        p_desc = (getattr(profile, "description", "") or "").strip()
-        catalog_items = [getattr(c, "category", "") or getattr(c, "name", "") for c in (getattr(profile, "catalog", None) or [])][:8]
-        neg_kws = list(getattr(getattr(profile, "negative_constraints", None), "keywords", None) or [])[:12]
-        profile_block = "\n".join([
-            f"- Entreprise / Profil actif : {p_name}",
-            f"- Positionnement : {p_desc or 'Spécialiste métier'}",
-            f"- Domaines catalogue : {', '.join(k for k in catalog_items if k) or 'Voir description'}",
-            f"- Exclusions / Hors périmètre : {', '.join(neg_kws) or 'Aucune'}",
-        ])
+    profile_block = _format_profile_block(profile)
 
     return f"""Tu es un ingénieur avant-vente & expert achats publics marocains (Décret n° 2-22-431, Article 91 — Bons de Commande ≤ 500 000 MAD TTC).
-Analyse ce Bon de Commande (BDC) de bout en bout pour aider à décider **GO / NO-GO** et produire une **proposition complète de Devis chiffré** (coût matériel, effort jours-homme, marge et positionnement marché).
+Analyse ce Bon de Commande (BDC) et l'ensemble des pièces jointes pour valider la décision **GO / NO-GO**, vérifier la faisabilité budgétaire Art. 91 et produire une **proposition complète de Devis chiffré** (coûts unitaires réels, effort jours-homme, frais cachés, marge et positionnement marché).
 
 ================================================================
 0. PROFIL ENTREPRISE & CAPACITÉS
@@ -395,7 +571,7 @@ Analyse ce Bon de Commande (BDC) de bout en bout pour aider à décider **GO / N
 {profile_block}
 
 ================================================================
-1. FICHE BDC & CADRE LÉGAL (ART. 91)
+1. FICHE BDC, PLAFOND ART. 91 & PARAMÈTRES INTERNES
 ================================================================
 - Référence : {tender.reference} (ID Bergag: {tender.portal_id})
 - Objet : {tender.title}
@@ -403,8 +579,8 @@ Analyse ce Bon de Commande (BDC) de bout en bout pour aider à décider **GO / N
 - Acheteur public : {buyer_name}
 - Lieu d'exécution : {getattr(tender, "execution_location", None) or "Non précisé"}
 - Date limite de remise des devis : {deadline_str}
-- Plafond légal BDC (Art. 91) : 500 000,00 MAD TTC maximum (vérifier cumul annuel acheteur sur cette ligne)
-- Paramètres internes de chiffrage : Marge nette cible = {target_margin_pct:.1f}% | TJM Main-d'œuvre / Ingénierie = {tjm_mad:,.0f} MAD HT/jour
+{art91_note}
+{pricing_line}{alerts_block}
 
 ================================================================
 2. ARTICLES AU BORDEREAU ({len(line_items)} LIGNE(S))
@@ -414,34 +590,35 @@ Analyse ce Bon de Commande (BDC) de bout en bout pour aider à décider **GO / N
 ================================================================
 3. CORRIDOR EMPIRIQUE & RADAR CONCURRENCE
 ================================================================
-{chr(10).join(corridor_lines)}
+{corridor_block}
 
 Historique récent de cet acheteur :
 {chr(10).join(buyer_hist_lines)}
 
 ================================================================
-4. EXTRAIT CPS / PIÈCES JOINTES
+4. COUVERTURE DES PIÈCES & EXTRAITS (ADDITIF · CPS · BPDE · RC)
 ================================================================
+Inventaire des fichiers :
+{manifest_block or "- Aucune archive .zip extraite."}
+
 {dce_text_block}
 
 ================================================================
 5. FORMAT DE RÉPONSE ATTENDU (EN MARKDOWN STRICT)
 ================================================================
-Réponds directement de façon concise, chiffrée et réaliste pour le marché marocain selon exactement ces 5 sections :
+Réponds directement de façon concise, chiffrée et réaliste pour le marché marocain selon exactement ces 6 sections (signale explicitement toute incertitude de spécification ou pièce scannée non lue) :
 
-## 1. Verdict Go / No-Go BDC & Audit CPS
-- **Décision recommandée** : `GO` / `GO SOUS RÉSERVE` / `NO-GO` (alignement avec le profil entreprise ci-dessus, justification en 2–3 lignes)
-- **Audit CPS & Exigences Cachées** : délais d'exécution, garantie exigée, certifications/agréments, livraison/installation, pénalités et écarts bloquants détectés dans le CPS
-- **Faisabilité délai & livraison** : charge vs date limite, disponibilité stock/import, lieu d'exécution
-- **Pièges techniques & marques** : contraintes de marques, conformité technique poste par poste ou risque plafond 500 000 MAD TTC
-- **Intensité concurrentielle** : niveau de guerre des prix attendu selon le nombre de devis historiques
+## 1. Verdict Go / No-Go BDC & Audit Multi-Pièces
+- **Décision recommandée** : `GO` / `GO SOUS RÉSERVE` / `NO-GO` + **Indice de confiance** (`Élevée` / `Moyenne` / `Insuffisante`) en lien avec le profil entreprise.
+- **Audit CPS / RC / Additifs & Exigences Cachées** : délais d'exécution, garantie exigée, certifications/agréments, **échantillon / démo**, livraison/installation sur site, pénalités et écarts bloquants.
+- **Risque Plafond Art. 91 & Concurrence** : compatibilité du devis avec le reste disponible sur la ligne acheteur ci-dessus + intensité concurrentielle sur ce secteur.
 
-## 2. Estimation Effort & Coûts Internes
-Détaille l'estimation de coût de revient réel (HT) :
-- **Coût matériel / fournitures / licences (HT)** : fourchette réaliste poste par poste au Maroc
-- **Effort mise en œuvre (Jours/Homme)** : nombre de jours estimés × {tjm_mad:,.0f} MAD HT/j (étude, paramétrage, installation, tests, recette)
-- **Logistique, transport, garantie & imprévus (HT)**
-- **Total Prix Plancher (Seuil de rentabilité)** : Total HT et Total TTC (marge 0%)
+## 2. Estimation Effort, Coûts Unitaires Réels & Frais Cachés
+Détaille le coût de revient réel (HT) :
+- **Prix d'achat matériel / fournitures / licences au Maroc (HT)** : estimation unitaire réaliste vérifiée (attention : le corridor marché ci-dessus indique des montants globaux, pas unitaires).
+- **Effort mise en œuvre (Jours/Homme)** : jours × {tjm_mad:,.0f} MAD HT/j (étude, paramétrage, installation, tests, recette).
+- **Frais cachés & logistiques (HT)** : transport/déplacement ({getattr(tender, "execution_location", None) or "site"}), frais d'import, support/garantie 12–36 mois, BFR paiement public, imprévus.
+- **Total Prix Plancher (Seuil 0%)** : Total HT et Total TTC.
 
 ## 3. Proposition de Devis Client Détaillé
 Produis obligatoirement ce tableau en reprenant **chaque ligne du bordereau** :
@@ -451,7 +628,7 @@ Produis obligatoirement ce tableau en reprenant **chaque ligne du bordereau** :
 Suivi du récapitulatif :
 - **Total HT Proposé**
 - **TVA (20%)**
-- **Total TTC Proposé** (confirmer qu'il reste `≤ 500 000 MAD TTC`)
+- **Total TTC Proposé** (confirmer qu'il reste `≤ 500 000 MAD TTC` et compatible avec le reste Art. 91 acheteur)
 
 ## 4. 3 Scénarios de Positionnement Prix
 Compare avec le corridor historique ci-dessus :
@@ -460,7 +637,12 @@ Compare avec le corridor historique ci-dessus :
 - **Scénario Confort (P75)** : montant TTC, marge estimée %, quand l'utiliser
 
 ## 5. Checklist Avant Dépôt TGR & Questions à Valider
-- Liste `- [ ] ...` des vérifications immédiates (fiches techniques/catalogues, attestation fiscale & CNSS, validité offre, délai livraison engageant).
+- Liste `- [ ] ...` des vérifications immédiates (fiches techniques/catalogues, attestation fiscale & CNSS, validité offre, pièces scannées éventuelles, délai livraison engageant).
+
+## 6. Résumé JSON (Optionnel — pour import Studio Expert)
+```json
+{{"verdict":"GO|CONSIDER|NO-GO","priority_tier":"P1|P2|P3","opportunity_score":0,"technical_fit_x":0,"commercial_value_y":0,"win_probability_z":0,"why_reasons":["X: ...","Y: ...","Z: ..."],"bid_strategy":"..."}}
+```
 """
 
 
@@ -573,6 +755,55 @@ async def generate_ao_ai_prompt(
     fetch_warning: Optional[str] = None
 
     from src.api.routes.feed import await_background_attachment_extraction
+    from src.engine.cps_extractor import CPSDeterministicExtractor
+
+    buyer_dossier: Optional[Dict[str, Any]] = None
+    similarity_data: Dict[str, Any] = {}
+    pricing_data: Optional[Dict[str, Any]] = None
+
+    if include_radar:
+        try:
+            similarity_data = await AwardSimilarityEngine.find_similar_awards(
+                session=session,
+                tender=t,
+                min_similarity=20.0,
+                limit=8,
+            )
+        except Exception as e:
+            logger.debug(f"Similarity lookup skipped for #{portal_id}: {e}")
+        if buyer_name and buyer_name != "Administration publique":
+            try:
+                from src.engine.buyer_radar import BuyerRadar
+                buyer_dossier = await BuyerRadar(session).get_buyer_dossier(
+                    buyer_name=buyer_name,
+                    title_hint=getattr(t, "title", None),
+                )
+            except Exception:
+                buyer_dossier = None
+
+    try:
+        from src.api.routes.feed import get_tender_pricing_intelligence
+        pricing_data = await get_tender_pricing_intelligence(
+            portal_id=portal_id,
+            target_margin_pct=max(10.0, min(60.0, float(target_margin_pct))),
+            session=session,
+        )
+    except Exception:
+        pricing_data = None
+
+    tender_snapshot = {
+        "portal_id": portal_id,
+        "title": getattr(t, "title", "") or "",
+        "prestation_type": getattr(t, "prestation_type", "") or "",
+        "line_items": [
+            {
+                "designation": getattr(it, "designation", ""),
+                "technical_specs": getattr(it, "technical_specs", ""),
+                "warranty_required": getattr(it, "warranty_required", None),
+            }
+            for it in (getattr(t, "line_items", None) or [])
+        ],
+    }
 
     if source_type == "ao":
         ao_detail = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
@@ -580,27 +811,31 @@ async def generate_ao_ai_prompt(
         dce_bundle = await asyncio.to_thread(
             extract_dce_texts_for_prompt, zip_path, max_chars=max_chars, source_type="ao"
         )
-        prompt = build_ao_ai_prompt(t, ao_detail, buyer_name, radar_awards, dce_bundle)
+        cps_findings = CPSDeterministicExtractor.extract_multi_file_findings(tender_snapshot, zip_path=zip_path)
+        prompt = build_ao_ai_prompt(
+            t,
+            ao_detail,
+            buyer_name,
+            radar_awards,
+            dce_bundle,
+            profile=active_profile,
+            similarity_data=similarity_data,
+            pricing_data=pricing_data,
+            buyer_dossier=buyer_dossier,
+            cps_findings=cps_findings,
+            target_margin_pct=target_margin_pct,
+            tjm_mad=tjm_mad,
+        )
     else:
         auto_fetched_zip, fetch_warning = await _ensure_bdc_zip_cached(t, zip_path, session)
         await await_background_attachment_extraction(portal_id)
-        similarity_data: Dict[str, Any] = {}
-        if include_radar:
-            try:
-                similarity_data = await AwardSimilarityEngine.find_similar_awards(
-                    session=session,
-                    tender=t,
-                    min_similarity=20.0,
-                    limit=8,
-                )
-            except Exception as e:
-                logger.debug(f"Similarity lookup skipped for BDC #{portal_id}: {e}")
 
-        # Reserve budget for BDC line-item table + corridor so compact 12k local AI prompts stay lean
+        # Reserve budget for BDC line-item table + corridor so prompts keep full specifications
         dce_budget = max(2500, max_chars - 3500)
         dce_bundle = await asyncio.to_thread(
             extract_dce_texts_for_prompt, zip_path, max_chars=dce_budget, source_type="bdc"
         )
+        cps_findings = CPSDeterministicExtractor.extract_multi_file_findings(tender_snapshot, zip_path=zip_path)
         prompt = build_bdc_ai_prompt(
             tender=t,
             buyer_name=buyer_name,
@@ -611,6 +846,9 @@ async def generate_ao_ai_prompt(
             tjm_mad=tjm_mad,
             profile=active_profile,
             fetch_warning=fetch_warning,
+            pricing_data=pricing_data,
+            buyer_dossier=buyer_dossier,
+            cps_findings=cps_findings,
         )
 
     cps_included = any(

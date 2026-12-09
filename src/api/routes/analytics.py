@@ -278,6 +278,7 @@ async def get_buyer_dossier(
     buyer_name: str,
     year: Optional[int] = Query(None, description="Fiscal year (0 = all years, omit = current year)"),
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
+    title_hint: Optional[str] = Query(None, description="Tender title to resolve matching Art. 91 budget line"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
@@ -291,6 +292,7 @@ async def get_buyer_dossier(
         buyer_name=buyer_name,
         year=year,
         title_keyword=keyword,
+        title_hint=title_hint,
     )
     if not result.get("found"):
         raise HTTPException(status_code=404, detail=f"No award records found for buyer '{buyer_name}'")

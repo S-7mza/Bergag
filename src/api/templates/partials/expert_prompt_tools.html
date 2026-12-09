@@ -20,6 +20,12 @@
                     <input type="checkbox" x-model="aoPromptIncludeRadar" class="accent-indigo-500">
                     <span>Radar</span>
                 </label>
+                <select x-model.number="aoPromptMaxChars" title="Profondeur du contexte DCE envoyé à l'IA"
+                        class="text-[11px] text-slate-300 bg-slate-950 px-2 py-1 rounded-lg border border-slate-800 outline-none focus:border-indigo-500 cursor-pointer">
+                    <option value="60000">Complet (60k)</option>
+                    <option value="32000">Standard (32k)</option>
+                    <option value="16000">Compact (16k)</option>
+                </select>
 
                 <!-- When NOT yet generated: primary Generate CTA -->
                 <button type="button" x-show="!aoPromptText" @click="generateAoPrompt()" :disabled="aoPromptLoading"
@@ -94,8 +100,9 @@
             <span class="text-[11px] font-semibold text-slate-400">Outils Experts &amp; Export</span>
             <div class="flex flex-wrap items-center gap-1.5">
                 <button type="button" @click="copyAntigravityPrompt()"
+                        title="Copier le prompt JSON pour Studio Expert"
                         class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700/80 text-[10px] font-medium">
-                    📋 Copier Dossier IA
+                    📋 Copier JSON Rapide
                 </button>
                 <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="openAgStudyEditor()"
                         class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700/80 text-[10px] font-medium">

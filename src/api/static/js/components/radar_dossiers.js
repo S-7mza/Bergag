@@ -626,13 +626,151 @@ window.BergagDossierMixin = function () {
                 pushVig(flag, 'warning');
             });
 
+            const cps = tender.xyz_evaluation?.cps_findings;
+            if (cps && Array.isArray(cps.blocking_alerts)) {
+                cps.blocking_alerts.forEach((al) => {
+                    if (tender.source_type === 'ao' && tender.ao_detail?.visite_obligatoire && /visite/i.test(String(al))) {
+                        return;
+                    }
+                    pushVig(al, 'warning');
+                });
+            }
+
             return {
                 chips,
                 recommendation,
                 technologies: [...new Set(techs)].slice(0, 6),
-                vigilances: vigilances.slice(0, 5),
+                vigilances: vigilances.slice(0, 7),
                 riskTag: dr?.label || null,
                 riskScore: Number(dr?.score || 0),
+                unreadableFiles: Array.isArray(cps?.unreadable_files) ? cps.unreadable_files : [],
+                filesAnalyzed: Array.isArray(cps?.files_analyzed) ? cps.files_analyzed : [],
+            };
+        },
+
+        buyerSegmentSummary(tender, hint, similar) {
+            const isAo = (tender?.source_type || 'bdc') === 'ao';
+            const dom = tender?.dedicated_risk?.dominant_winner;
+            const drScore = Number(tender?.dedicated_risk?.score || 0);
+            if (dom && dom.name) {
+                return {
+                    isAlert: true,
+                    concTitle: `⚠️ ${dom.name} (${dom.share_pct}%)`,
+                    concSub: `${dom.wins}/${dom.total} marchés attribués chez cet acheteur →`,
+                    capPct: hint?.matching_ligne?.exhaustion_pct ?? hint?.lignes_budgetaires?.[0]?.exhaustion_pct ?? 0,
+                    capLabel: hint?.matching_ligne?.ligne_label || hint?.lignes_budgetaires?.[0]?.ligne_label || 'Ligne budgétaire',
+                    capExact: Boolean(hint?.matching_ligne),
+                };
+            }
+            if (isAo) {
+                const aoConc = hint?.ao_concentration;
+                const aoWinCount = Number(aoConc?.distinct_winners_count || 0);
+                const aoTotal = Number(hint?.total_ao_count || 0);
+                const simComps = Array.isArray(similar?.top_competitors) ? similar.top_competitors.length : 0;
+                if (aoTotal > 0) {
+                    const topShare = Number(aoConc?.top_winner_share_pct || 0);
+                    const isConc = topShare >= 50 || drScore >= 35;
+                    return {
+                        isAlert: isConc,
+                        concTitle: isConc
+                            ? `⚠️ ${aoConc.top_winner_name || 'Concentré'} (${topShare}% AO)`
+                            : `✓ ${aoWinCount} titulaire(s) AO (${aoTotal} AO)`,
+                        concSub: simComps > 0 ? `${simComps} concurrent(s) similaire(s) identifié(s) →` : 'Cliquer pour historique AO acheteur →',
+                        capPct: 0,
+                        capLabel: 'Budget AO',
+                        capExact: true,
+                    };
+                }
+                return {
+                    isAlert: simComps === 0 && drScore >= 35,
+                    concTitle: simComps > 0 ? `✓ ${simComps} concurrent(s) similaire(s)` : 'Historique AO acheteur',
+                    concSub: 'Ouvrir dossier acheteur & attributions →',
+                    capPct: 0,
+                    capLabel: 'Budget AO',
+                    capExact: false,
+                };
+            }
+
+            const seg = hint?.matching_ligne;
+            const fallbackLine = hint?.lignes_budgetaires?.[0];
+            const lineUsed = seg || fallbackLine;
+            const capPct = Number(lineUsed?.exhaustion_pct || 0);
+            const capLabel = lineUsed?.ligne_label || 'Ligne Art. 91';
+            const globalWin = Number(hint?.overall_concentration?.distinct_winners_count || 0);
+            if (seg) {
+                const segWin = Number(seg.distinct_winners_count || 0);
+                const topShare = Number(seg.top_winner_share_pct || 0);
+                const isConc = seg.competition_verdict === 'monopoly' || seg.competition_verdict === 'concentrated' || drScore >= 35;
+                return {
+                    isAlert: isConc,
+                    concTitle: isConc
+                        ? `⚠️ Segment : ${seg.top_winner_name || 'Concentré'} (${topShare}%)`
+                        : `✓ Segment : ${segWin} titulaire(s) (${seg.bdc_count || 0} BDC)`,
+                    concSub: `${seg.ligne_label} · ${globalWin} tous secteurs →`,
+                    capPct,
+                    capLabel,
+                    capExact: true,
+                };
+            }
+            if (hint?.found) {
+                return {
+                    isAlert: drScore >= 35,
+                    concTitle: `Acheteur : ${globalWin} titulaire(s) global`,
+                    concSub: `${hint.total_bdc_count || 0} BDC tous secteurs (segment non isolé) →`,
+                    capPct,
+                    capLabel,
+                    capExact: false,
+                };
+            }
+            return {
+                isAlert: false,
+                concTitle: 'Aucune capture détectée',
+                concSub: 'Cliquer pour voir historique acheteur →',
+                capPct: 0,
+                capLabel: 'Plafond annuel 500k DH',
+                capExact: false,
+            };
+        },
+
+        requirementGatesSummary(tender) {
+            const note = this.parseDecisionNote(tender);
+            const refs = Array.isArray(tender?.ao_detail?.references_requises) ? tender.ao_detail.references_requises : [];
+            const unread = note.unreadableFiles || [];
+            const analyzed = note.filesAnalyzed || [];
+            const hasPendingAttachments = Boolean(tender?.attachment_available && !tender?.cached_zip_available && analyzed.length === 0 && unread.length === 0);
+
+            if (note.vigilances.length > 0) {
+                return {
+                    tone: note.riskScore >= 55 ? 'danger' : 'warning',
+                    title: `⚠️ ${note.vigilances.length} point(s) de vigilance`,
+                    sub: note.vigilances[0].text + (unread.length ? ` (+${unread.length} scan non lu)` : ''),
+                };
+            }
+            if (unread.length > 0) {
+                return {
+                    tone: 'warning',
+                    title: `⚠️ ${unread.length} pièce(s) non lue(s) (scan)`,
+                    sub: `${unread[0]} — vérification manuelle requise`,
+                };
+            }
+            if (refs.length > 0) {
+                return {
+                    tone: 'warning',
+                    title: `📋 ${refs.length} référence(s) requise(s)`,
+                    sub: refs[0],
+                };
+            }
+            if (hasPendingAttachments) {
+                return {
+                    tone: 'info',
+                    title: '📎 Pièces RC / CPS non auditées',
+                    sub: 'Cliquer Analyser pour scanner toutes les pièces',
+                };
+            }
+            return {
+                tone: 'ok',
+                title: analyzed.length > 0 ? `✓ ${analyzed.length} pièce(s) auditée(s) · OK` : '✓ Aucun point bloquant détecté',
+                sub: analyzed.length > 0 ? analyzed.slice(0, 2).join(', ') : 'Vérifier CPS / BPDE ci-dessous',
             };
         },
 
@@ -818,7 +956,8 @@ window.BergagDossierMixin = function () {
         async fetchBuyerArt91Hint(buyerName) {
             if (!buyerName) return;
             try {
-                const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(buyerName)}`);
+                const titleHint = this.tender?.title ? `?title_hint=${encodeURIComponent(this.tender.title)}` : '';
+                const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(buyerName)}${titleHint}`);
                 if (res.ok) {
                     const data = await res.json();
                     if (data && data.found) this.buyerArt91Hint = data;
@@ -942,7 +1081,7 @@ window.BergagDossierMixin = function () {
             this.aoBriefSummary = '';
             this.aoBriefUpdatedAt = null;
             this.aoBriefEditMode = true;
-            this.aoPromptMaxChars = this.tender?.source_type === 'ao' ? 32000 : 12000;
+            this.aoPromptMaxChars = this.tender?.source_type === 'ao' ? 60000 : 32000;
             if (!portalId) return;
 
             // Restore previously generated prompt from localStorage if still fresh (< 7 days)
@@ -976,7 +1115,7 @@ window.BergagDossierMixin = function () {
             try {
                 const activeProfile = Alpine.store('app')?.currentUser?.default_profile || '';
                 const params = new URLSearchParams({
-                    max_chars: String(this.aoPromptMaxChars || 12000),
+                    max_chars: String(this.aoPromptMaxChars || (this.tender?.source_type === 'ao' ? 60000 : 32000)),
                     include_radar: String(!!this.aoPromptIncludeRadar),
                     target_margin_pct: String(this.targetMarginPct ?? 25),
                     tjm_mad: '1500',

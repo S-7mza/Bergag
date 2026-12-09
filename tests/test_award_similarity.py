@@ -291,3 +291,39 @@ def test_ao_similarity_excludes_placeholder_winner_and_retains_real_ao_winner():
     assert "KING SYSTEMS" in winner_names
     assert "location" not in res["keywords_used"]
     assert "erp" in res["keywords_used"]
+
+
+def test_award_similarity_tracks_priced_vs_unpriced_and_competitor_priced_wins():
+    cands = [
+        _make_award(
+            reference="20/2026",
+            title="Maintenance annuelle de plateforme ERP et développement API",
+            buyer="Agence A",
+            winner="ALPHA TECH",
+            amount_ttc=240000.0,
+        ),
+        _make_award(
+            reference="21/2026",
+            title="Extension plateforme ERP et connecteurs API",
+            buyer="Agence B",
+            winner="ALPHA TECH",
+            amount_ttc=0.0,
+        ),
+    ]
+    cands[1].compound_ref_key = "AO:9001"
+    res = AwardSimilarityEngine.analyze_candidates(
+        tender_title="Maintenance et extension plateforme ERP avec API",
+        buyer_name="Agence C",
+        line_item_titles=[],
+        candidates=cands,
+        min_similarity=20.0,
+    )
+    est = res["price_estimation"]
+    assert est is not None
+    assert est["sample_size"] == 1
+    assert est["unpriced_matched_count"] == 1
+    assert est["is_total_order_benchmark"] is True
+    alpha = next(c for c in res["top_competitors"] if c["winner_name"] == "ALPHA TECH")
+    assert alpha["wins_count"] == 2
+    assert alpha["priced_wins_count"] == 1
+    assert alpha["avg_amount_mad"] == 240000.0

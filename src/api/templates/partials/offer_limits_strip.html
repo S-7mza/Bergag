@@ -32,61 +32,61 @@
                  x-text="'Fenêtre : ' + formatPublicationWindow(tender)"></div>
         </div>
 
-        <!-- 2. Plafond Art. 91 (BDC) ou Caution / Estimation (AO) -->
+        <!-- 2. Plafond Art. 91 (BDC segment matching) ou Caution / Estimation (AO) -->
         <div class="rounded-xl border p-2.5 space-y-0.5"
              :class="tender.source_type === 'ao'
                  ? (tender.ao_detail?.caution_provisoire_mad ? 'bg-amber-950/20 border-amber-500/35 text-amber-200' : 'bg-slate-900/70 border-slate-800 text-slate-200')
-                 : ((buyerArt91Hint?.lignes_budgetaires?.[0]?.exhaustion_pct || 0) >= 85
+                 : (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capPct >= 85
                      ? 'bg-rose-950/20 border-rose-500/40 text-rose-200'
                      : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200')">
             <div class="text-[9px] font-mono uppercase tracking-wider opacity-80"
-                 x-text="tender.source_type === 'ao' ? '2. Caution &amp; Budget MO' : '2. Plafond Art. 91 (500k/an)'"></div>
+                 x-text="tender.source_type === 'ao' ? '2. Caution &amp; Budget MO' : (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capExact ? '2. Plafond Art. 91 (Ce secteur)' : '2. Plafond Art. 91 (500k/an)')"></div>
             <div class="font-bold leading-snug"
                  x-text="tender.source_type === 'ao'
                      ? (tender.ao_detail?.caution_provisoire_mad ? ('Caution : ' + Math.round(tender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH') : 'Caution : Voir RC')
                      : (buyerArt91Hint?.found
-                         ? ((buyerArt91Hint.lignes_budgetaires?.[0]?.exhaustion_pct || 0) + '% consommé sur ligne')
+                         ? (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capPct + '% consommé')
                          : '✓ Plafond annuel 500k DH')"></div>
             <div class="text-[10px] opacity-80 truncate"
                  x-text="tender.source_type === 'ao'
                      ? (tender.ao_detail?.estimation_mad ? ('Est. MO : ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH TTC') : (tender.ao_detail?.attribution_mode || 'Moins-disant'))
-                     : (buyerArt91Hint?.found ? ((buyerArt91Hint.lignes_budgetaires?.[0]?.ligne_label || 'Ligne principale')) : 'Pas d\'alerte de dépassement')"></div>
+                     : (buyerArt91Hint?.found ? buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capLabel : 'Pas d\'alerte de dépassement')"></div>
         </div>
 
-        <!-- 3. Intégrité & Capture acheteur -->
+        <!-- 3. Intégrité & Capture acheteur (Segment-aware) -->
         <div class="rounded-xl border p-2.5 space-y-0.5 cursor-pointer transition-colors"
              @click="openBuyerDossier(tender.buyer_name)"
-             :class="tender.dedicated_risk?.dominant_winner || (tender.dedicated_risk?.score || 0) >= 35
+             :class="buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).isAlert
                  ? 'bg-amber-950/20 border-amber-500/40 text-amber-200 hover:border-amber-400'
                  : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200 hover:border-emerald-400'">
             <div class="text-[9px] font-mono uppercase tracking-wider opacity-80">3. Concurrence Acheteur</div>
             <div class="font-bold leading-snug truncate"
-                 x-text="tender.dedicated_risk?.dominant_winner
-                     ? ('⚠️ ' + tender.dedicated_risk.dominant_winner.name + ' (' + tender.dedicated_risk.dominant_winner.share_pct + '%)')
-                     : (buyerArt91Hint?.found
-                         ? ('✓ Ouvert · ' + (buyerArt91Hint.overall_concentration?.distinct_winners_count || 0) + ' titulaires')
-                         : '✓ Aucune capture détectée')"></div>
+                 x-text="buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).concTitle"></div>
             <div class="text-[10px] opacity-80 truncate"
-                 x-text="tender.dedicated_risk?.dominant_winner
-                     ? (tender.dedicated_risk.dominant_winner.wins + '/' + tender.dedicated_risk.dominant_winner.total + ' marchés attribués →')
-                     : 'Cliquer pour voir historique acheteur →'"></div>
+                 x-text="buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).concSub"></div>
         </div>
 
-        <!-- 4. Exigences & Alertes Critiques -->
+        <!-- 4. Exigences & Risques (Multi-file RC / CPS / BPDE / Additifs) -->
         <div class="rounded-xl border p-2.5 space-y-0.5"
-             :class="parseDecisionNote(tender).vigilances.length > 0 || (tender.ao_detail?.references_requises?.length || 0) > 0
-                 ? 'bg-amber-950/20 border-amber-500/35 text-amber-200'
-                 : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200'">
+             :class="{
+                 'bg-rose-950/20 border-rose-500/40 text-rose-200': requirementGatesSummary(tender).tone === 'danger',
+                 'bg-amber-950/20 border-amber-500/35 text-amber-200': requirementGatesSummary(tender).tone === 'warning',
+                 'bg-sky-950/20 border-sky-500/35 text-sky-200': requirementGatesSummary(tender).tone === 'info',
+                 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200': requirementGatesSummary(tender).tone === 'ok'
+             }">
             <div class="text-[9px] font-mono uppercase tracking-wider opacity-80">4. Exigences &amp; Risques</div>
             <div class="font-bold leading-snug"
-                 x-text="parseDecisionNote(tender).vigilances.length > 0
-                     ? ('⚠️ ' + parseDecisionNote(tender).vigilances.length + ' point(s) de vigilance')
-                     : ((tender.ao_detail?.references_requises?.length || 0) > 0
-                         ? ('📋 ' + tender.ao_detail.references_requises.length + ' référence(s) requise(s)')
-                         : '✓ Aucun point bloquant détecté')"></div>
+                 x-text="requirementGatesSummary(tender).title"></div>
             <div class="text-[10px] opacity-80 truncate"
-                 x-text="parseDecisionNote(tender).vigilances[0]?.text || (tender.ao_detail?.references_requises?.[0] || 'Vérifier CPS / BPDE ci-dessous')"></div>
+                 x-text="requirementGatesSummary(tender).sub"></div>
         </div>
+    </div>
+
+    <!-- Unreadable / Scanned File Warning (if ZIP has scanned PDFs without extracted text) -->
+    <div x-show="limitsExpanded && parseDecisionNote(tender).unreadableFiles.length > 0" x-cloak
+         class="rounded-lg border border-amber-500/35 bg-amber-950/20 px-2.5 py-1.5 text-[10px] text-amber-200 flex items-center gap-1.5">
+        <span>📄</span>
+        <span x-text="'Pièce(s) non lue(s) automatiquement (scan) : ' + parseDecisionNote(tender).unreadableFiles.slice(0, 3).join(', ')"></span>
     </div>
 
     <!-- Compact Critical Red Flags List (Only if any) -->

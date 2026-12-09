@@ -21,13 +21,78 @@ class CPSFindings(BaseModel):
     deliverables: List[str] = Field(default_factory=list)
     penalties_mentioned: bool = False
     cps_excerpt: str = ""
+    files_analyzed: List[str] = Field(default_factory=list)
+    unreadable_files: List[str] = Field(default_factory=list)
+    has_additif: bool = False
+    blocking_alerts: List[str] = Field(default_factory=list)
 
 
 class CPSDeterministicExtractor:
     """
     Zero-cost local deterministic extractor for Moroccan public procurement
-    CPS / Cahier des Charges / Bordereau documents (PDF, DOCX, DOC, OCR).
+    multi-file dossiers: Additif, RC, CPS, CCTP, BPDE, Acte d'Engagement (PDF, DOCX, DOC, XLSX, OCR).
     """
+
+    @staticmethod
+    def _detect_file_role(filename: str) -> str:
+        name = (filename or "").lower()
+        if re.search(r"(?:^|[^a-z0-9])(additif|rectificatif|modificatif|erratum)(?:$|[^a-z0-9])", name):
+            return "Additif"
+        if re.search(r"(?:^|[^a-z0-9])(rc|reglement|règlement|avis)(?:$|[^a-z0-9])", name):
+            return "RC/Avis"
+        if re.search(r"(?:^|[^a-z0-9])(bpde|bpu|dqe|bordereau|detail[\s_-]*estimatif|prix)(?:$|[^a-z0-9])", name):
+            return "BPDE"
+        if re.search(r"(?:^|[^a-z0-9])(cps|cctp|tdr|cahier|prescription|technique|specification|fiche)(?:$|[^a-z0-9])", name):
+            return "CPS"
+        return "Annexe"
+
+    @classmethod
+    def extract_multi_file_findings(
+        cls,
+        tender_data: Dict[str, Any],
+        zip_path: Optional[Path] = None,
+    ) -> CPSFindings:
+        """
+        Inspects every file inside the tender's cached .zip individually (RC, CPS, BPDE, Additif, Annexes)
+        to extract blocking clauses, certifications, and flag scanned/unreadable documents.
+        """
+        portal_id = tender_data.get("portal_id")
+        target_zip = zip_path or (ATTACHMENTS_DIR / f"tender_{portal_id}.zip" if portal_id else None)
+        if not target_zip or not target_zip.exists() or target_zip.stat().st_size == 0:
+            return cls.extract(tender_data)
+
+        try:
+            from src.scraper.attachment_worker import AttachmentWorker
+            worker = AttachmentWorker()
+            res = worker.extract_from_zip_bytes(target_zip.read_bytes(), archive_name=target_zip.name)
+        except Exception as e:
+            logger.debug(f"Multi-file ZIP inspection fallback for #{portal_id}: {e}")
+            return cls.extract(tender_data)
+
+        files_analyzed: List[str] = []
+        unreadable_files: List[str] = []
+        per_file_sections: List[str] = []
+        has_additif = False
+
+        for ef in res.files:
+            role = cls._detect_file_role(ef.filename)
+            if role == "Additif":
+                has_additif = True
+            txt = (ef.text or "").strip()
+            if not txt:
+                unreadable_files.append(f"{ef.filename} [{role}]")
+            else:
+                files_analyzed.append(f"{ef.filename} [{role}]")
+                per_file_sections.append(f"[{role}: {ef.filename}]\n{txt}")
+
+        combined = "\n\n".join(per_file_sections)
+        findings = cls.extract(tender_data, attachment_text=combined)
+        findings.files_analyzed = files_analyzed[:25]
+        findings.unreadable_files = unreadable_files[:15]
+        findings.has_additif = has_additif
+        if has_additif and "Additif / Rectificatif présent dans le dossier" not in findings.blocking_alerts:
+            findings.blocking_alerts.insert(0, "Additif / Rectificatif détecté — vérifier modifications de délai/clauses")
+        return findings
 
     @staticmethod
     def get_cached_attachment_text(portal_id: int) -> str:
@@ -120,19 +185,44 @@ class CPSDeterministicExtractor:
             re.search(r"\bvisite\s+(?:des\s+lieux|obligatoire)\b", corpus, re.IGNORECASE)
         )
 
-        # 5. Certifications / Agréments
+        # 5. Certifications / Agréments / Qualifications
         cert_patterns = [
             (r"\biso\s*27001\b", "ISO 27001"),
             (r"\biso\s*9001\b", "ISO 9001"),
             (r"\bcndp\b", "Conformité CNDP (Loi 09-08)"),
             (r"\bdgssi\b", "Référentiel DGSSI"),
+            (r"\banrt\b", "Agrément ANRT"),
             (r"\bagr[ée]ment\b", "Agrément requis"),
-            (r"\bcertificat\s+de\s+qualification\b", "Certificat de qualification"),
-            (r"\battestation\s+de\s+r[ée]f[ée]rence\b", "Attestations de référence"),
+            (r"\bclassification\s+et\s+qualification|certificat\s+de\s+qualification\b", "Qualification & Classification"),
+            (r"\battestation\s+de\s+r[ée]f[ée]rence|références?\s+similaires?\b", "Attestations de référence"),
         ]
         certs = [label for pat, label in cert_patterns if re.search(pat, corpus, re.IGNORECASE)]
 
-        # 6. Key deliverables
+        # 6. Eliminatory & Contractual Blockers across RC / CPS / BPDE / Additifs
+        blocking_alerts: List[str] = []
+        if site_visit:
+            blocking_alerts.append("Visite des lieux obligatoire mentionnée dans les pièces")
+        if caution:
+            blocking_alerts.append(f"Caution provisoire exigée : {caution}")
+        blocker_rules = [
+            (r"\b[ée]chantillon(?:s)?\s+(?:obligatoire|exig[ée]|à\s+d[ée]poser|avant)|d[ée]monstration\s+obligatoire\b", "Échantillon / Démonstration obligatoire avant dépôt"),
+            (r"\bchiffre\s+d['’]affaires?\s+(?:annuel\s+)?min(?:imal|imum)|capacit[ée]\s+financi[èe]re\b", "Exigence de Chiffre d'Affaires / Capacité financière minimale"),
+            (r"\bretenue\s+de\s+garantie\b", "Retenue de garantie prévue (impact trésorerie)"),
+            (r"\bsous[\s\-]?traitance\s+(?:est\s+)?(?:interdite|prohib[ée]e|limit[ée]e)\b", "Sous-traitance interdite ou plafonnée"),
+            (r"\bprix\s+(?:sont\s+)?fermes?\s+et\s+non\s+r[ée]visables\b", "Prix fermes et non révisables"),
+            (r"\bmieux[\s\-]?disant|note\s+technique\s+(?:min(?:imale|imum)|[ée]liminatoire)\b", "Évaluation Mieux-Disant / Note technique éliminatoire"),
+            (r"\b(?:ing[ée]nieur|technicien|chef\s+de\s+projet).{0,40}(?:cv|dipl[ôo]me|ans?\s+d['’]exp[ée]rience)\b", "Profils & CVs qualifiés exigés au dossier technique"),
+            (r"\badditif|rectificatif\b", "Mention d'Additif / Rectificatif à vérifier"),
+        ]
+        for pat, label in blocker_rules:
+            if re.search(pat, corpus, re.IGNORECASE) and label not in blocking_alerts:
+                blocking_alerts.append(label)
+        for c_lbl in certs[:3]:
+            msg = f"Exigence document : {c_lbl}"
+            if msg not in blocking_alerts:
+                blocking_alerts.append(msg)
+
+        # 7. Key deliverables
         deliverable_patterns = [
             (r"\bcode\s+source\b", "Code source"),
             (r"\bdocumentation\s+technique\b", "Documentation technique"),
@@ -163,4 +253,5 @@ class CPSDeterministicExtractor:
             deliverables=deliverables[:6],
             penalties_mentioned=penalties,
             cps_excerpt=excerpt,
+            blocking_alerts=blocking_alerts[:10],
         )

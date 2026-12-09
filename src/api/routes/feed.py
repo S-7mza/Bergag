@@ -1768,7 +1768,7 @@ async def get_tender_detail(
 
     market_ctx = await fetch_market_context_for_tender(session, t)
     ag_rec = antigravity_study_manager.get_study(t.portal_id)
-    cps_findings = CPSDeterministicExtractor.extract(tender_dict)
+    cps_findings = CPSDeterministicExtractor.extract_multi_file_findings(tender_dict)
 
     if ag_rec is not None:
         ag_study_out = ag_rec.model_dump()
