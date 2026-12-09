@@ -1,0 +1,44 @@
+<!-- Zone 3A: Compact Expandable AI Rationale + Direct Prompt CTA -->
+<div x-show="tender.llm_reasoning" x-data="{ reasoningExpanded: false }"
+     class="print-hide-rfq rounded-xl border p-3.5 space-y-2"
+     :class="tender.decision_verdict === 'GO' ? 'bg-emerald-950/15 border-emerald-500/30' : (tender.decision_verdict === 'CONSIDER' ? 'bg-amber-950/15 border-amber-500/30' : 'bg-slate-950/75 border-slate-800')">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
+                <span x-text="tender.decision_verdict === 'GO' ? '✅' : '💡'"></span>
+                <span>Synthèse Moteur IA</span>
+            </span>
+            <template x-for="(chip, cidx) in parseDecisionNote(tender).chips" :key="'chip3-' + cidx">
+                <span class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border"
+                      :class="{
+                          'bg-indigo-500/15 border-indigo-500/35 text-indigo-300': chip.tone === 'indigo',
+                          'bg-emerald-500/15 border-emerald-500/35 text-emerald-300': chip.tone === 'emerald',
+                          'bg-cyan-500/15 border-cyan-500/35 text-cyan-300': chip.tone === 'cyan',
+                          'bg-slate-900/90 border-slate-700/80 text-slate-300': chip.tone === 'slate'
+                      }"
+                      x-text="chip.label + ' · ' + chip.value"></span>
+            </template>
+            <template x-for="tech in parseDecisionNote(tender).technologies" :key="'tech3-' + tech">
+                <span class="px-2 py-0.5 rounded-md font-mono text-[10px] bg-violet-500/15 border border-violet-500/35 text-violet-200"
+                      x-text="tech"></span>
+            </template>
+        </div>
+        <button type="button" @click="accExperts = true; if (!aoPromptText) generateAoPrompt()"
+                class="px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/40 text-[10px] font-bold shrink-0">
+            <span x-text="aoPromptLoading ? '⏳ Prompt...' : (aoPromptText ? '✨ Ouvrir Prompt IA' : '🪄 Générer Prompt IA')"></span>
+        </button>
+    </div>
+
+    <!-- Short 1-line summary by default with toggle to expand full rationale -->
+    <div x-show="parseDecisionNote(tender).recommendation || tender.llm_reasoning"
+         class="flex items-start justify-between gap-2 text-[12px] text-slate-200 leading-relaxed">
+        <span @click="if ((parseDecisionNote(tender).recommendation || tender.llm_reasoning || '').length > 110) reasoningExpanded = !reasoningExpanded"
+              :class="[reasoningExpanded ? 'whitespace-pre-line' : 'line-clamp-1', (parseDecisionNote(tender).recommendation || tender.llm_reasoning || '').length > 110 ? 'cursor-pointer' : '']"
+              x-text="reasoningExpanded ? (tender.llm_reasoning || parseDecisionNote(tender).recommendation) : (parseDecisionNote(tender).recommendation || tender.llm_reasoning)"></span>
+        <button type="button"
+                x-show="(parseDecisionNote(tender).recommendation || tender.llm_reasoning || '').length > 110"
+                @click="reasoningExpanded = !reasoningExpanded"
+                class="shrink-0 px-1.5 py-0.5 rounded bg-white/[0.08] hover:bg-white/[0.15] text-[10px] font-semibold text-indigo-300 whitespace-nowrap transition-colors"
+                x-text="reasoningExpanded ? 'Réduire ▴' : 'Voir plus ▾'"></button>
+    </div>
+</div>

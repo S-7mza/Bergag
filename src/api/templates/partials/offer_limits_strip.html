@@ -1,0 +1,103 @@
+<!-- Zone 1B: Factual Limits & Eligibility Gate (Before-Sales Kill-Switch) -->
+<div class="print-hide-rfq rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 space-y-2.5"
+     x-data="{ limitsExpanded: true }">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="doc-section-title text-slate-200">
+            <span>🚦</span>
+            <span>Contrôle Limites &amp; Éligibilité (Avant-Vente)</span>
+        </div>
+        <div class="flex items-center gap-2">
+            <span x-show="parseDecisionNote(tender).riskTag"
+                  class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
+                  :class="parseDecisionNote(tender).riskScore >= 55 ? 'bg-rose-500/15 border-rose-500/40 text-rose-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300'"
+                  x-text="'Vigilance : ' + parseDecisionNote(tender).riskTag + ' (' + parseDecisionNote(tender).riskScore + '/100)'"></span>
+            <button type="button" @click="limitsExpanded = !limitsExpanded"
+                    class="text-[10px] font-mono text-slate-400 hover:text-white px-1.5 py-0.5 rounded border border-slate-800"
+                    x-text="limitsExpanded ? 'Réduire ▴' : 'Détails ▾'"></button>
+        </div>
+    </div>
+
+    <div x-show="limitsExpanded" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+        <!-- 1. Délai / Visite -->
+        <div class="rounded-xl border p-2.5 space-y-0.5"
+             :class="(isUrgent48h(tender.deadline_at) || tender.ao_detail?.visite_obligatoire)
+                 ? 'bg-rose-950/20 border-rose-500/40 text-rose-200'
+                 : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200'">
+            <div class="text-[9px] font-mono uppercase tracking-wider opacity-80">1. Délai &amp; Visite</div>
+            <div class="font-bold leading-snug"
+                 x-text="tender.ao_detail?.visite_obligatoire
+                     ? ('⚠️ Visite obligatoire' + (tender.ao_detail?.visite_date ? ' (' + tender.ao_detail.visite_date + ')' : ''))
+                     : (isUrgent48h(tender.deadline_at) ? ('🔥 Tendu : ' + formatCountdown(tender.deadline_at)) : ('✓ Délai : ' + formatCountdown(tender.deadline_at)))"></div>
+            <div class="text-[10px] opacity-80 truncate"
+                 x-text="'Fenêtre : ' + formatPublicationWindow(tender)"></div>
+        </div>
+
+        <!-- 2. Plafond Art. 91 (BDC) ou Caution / Estimation (AO) -->
+        <div class="rounded-xl border p-2.5 space-y-0.5"
+             :class="tender.source_type === 'ao'
+                 ? (tender.ao_detail?.caution_provisoire_mad ? 'bg-amber-950/20 border-amber-500/35 text-amber-200' : 'bg-slate-900/70 border-slate-800 text-slate-200')
+                 : ((buyerArt91Hint?.lignes_budgetaires?.[0]?.exhaustion_pct || 0) >= 85
+                     ? 'bg-rose-950/20 border-rose-500/40 text-rose-200'
+                     : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200')">
+            <div class="text-[9px] font-mono uppercase tracking-wider opacity-80"
+                 x-text="tender.source_type === 'ao' ? '2. Caution &amp; Budget MO' : '2. Plafond Art. 91 (500k/an)'"></div>
+            <div class="font-bold leading-snug"
+                 x-text="tender.source_type === 'ao'
+                     ? (tender.ao_detail?.caution_provisoire_mad ? ('Caution : ' + Math.round(tender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH') : 'Caution : Voir RC')
+                     : (buyerArt91Hint?.found
+                         ? ((buyerArt91Hint.lignes_budgetaires?.[0]?.exhaustion_pct || 0) + '% consommé sur ligne')
+                         : '✓ Plafond annuel 500k DH')"></div>
+            <div class="text-[10px] opacity-80 truncate"
+                 x-text="tender.source_type === 'ao'
+                     ? (tender.ao_detail?.estimation_mad ? ('Est. MO : ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH TTC') : (tender.ao_detail?.attribution_mode || 'Moins-disant'))
+                     : (buyerArt91Hint?.found ? ((buyerArt91Hint.lignes_budgetaires?.[0]?.ligne_label || 'Ligne principale')) : 'Pas d\'alerte de dépassement')"></div>
+        </div>
+
+        <!-- 3. Intégrité & Capture acheteur -->
+        <div class="rounded-xl border p-2.5 space-y-0.5 cursor-pointer transition-colors"
+             @click="openBuyerDossier(tender.buyer_name)"
+             :class="tender.dedicated_risk?.dominant_winner || (tender.dedicated_risk?.score || 0) >= 35
+                 ? 'bg-amber-950/20 border-amber-500/40 text-amber-200 hover:border-amber-400'
+                 : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200 hover:border-emerald-400'">
+            <div class="text-[9px] font-mono uppercase tracking-wider opacity-80">3. Concurrence Acheteur</div>
+            <div class="font-bold leading-snug truncate"
+                 x-text="tender.dedicated_risk?.dominant_winner
+                     ? ('⚠️ ' + tender.dedicated_risk.dominant_winner.name + ' (' + tender.dedicated_risk.dominant_winner.share_pct + '%)')
+                     : (buyerArt91Hint?.found
+                         ? ('✓ Ouvert · ' + (buyerArt91Hint.overall_concentration?.distinct_winners_count || 0) + ' titulaires')
+                         : '✓ Aucune capture détectée')"></div>
+            <div class="text-[10px] opacity-80 truncate"
+                 x-text="tender.dedicated_risk?.dominant_winner
+                     ? (tender.dedicated_risk.dominant_winner.wins + '/' + tender.dedicated_risk.dominant_winner.total + ' marchés attribués →')
+                     : 'Cliquer pour voir historique acheteur →'"></div>
+        </div>
+
+        <!-- 4. Exigences & Alertes Critiques -->
+        <div class="rounded-xl border p-2.5 space-y-0.5"
+             :class="parseDecisionNote(tender).vigilances.length > 0 || (tender.ao_detail?.references_requises?.length || 0) > 0
+                 ? 'bg-amber-950/20 border-amber-500/35 text-amber-200'
+                 : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200'">
+            <div class="text-[9px] font-mono uppercase tracking-wider opacity-80">4. Exigences &amp; Risques</div>
+            <div class="font-bold leading-snug"
+                 x-text="parseDecisionNote(tender).vigilances.length > 0
+                     ? ('⚠️ ' + parseDecisionNote(tender).vigilances.length + ' point(s) de vigilance')
+                     : ((tender.ao_detail?.references_requises?.length || 0) > 0
+                         ? ('📋 ' + tender.ao_detail.references_requises.length + ' référence(s) requise(s)')
+                         : '✓ Aucun point bloquant détecté')"></div>
+            <div class="text-[10px] opacity-80 truncate"
+                 x-text="parseDecisionNote(tender).vigilances[0]?.text || (tender.ao_detail?.references_requises?.[0] || 'Vérifier CPS / BPDE ci-dessous')"></div>
+        </div>
+    </div>
+
+    <!-- Compact Critical Red Flags List (Only if any) -->
+    <ul x-show="limitsExpanded && parseDecisionNote(tender).vigilances.length"
+        class="space-y-1 pt-2 border-t border-slate-800/70 text-[11px]">
+        <template x-for="(vig, vidx) in parseDecisionNote(tender).vigilances" :key="'limvig-' + vidx">
+            <li class="flex items-start gap-2"
+                :class="vig.tone === 'danger' ? 'text-rose-300 font-medium' : 'text-amber-200/90'">
+                <span class="shrink-0" x-text="vig.tone === 'danger' ? '🚨' : '⚠️'"></span>
+                <span x-text="vig.text"></span>
+            </li>
+        </template>
+    </ul>
+</div>

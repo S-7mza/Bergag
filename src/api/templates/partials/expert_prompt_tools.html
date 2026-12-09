@@ -1,41 +1,6 @@
-<!-- Shared Zone 4: Prioritized CPS/DCE Documents Explorer -> AI Prompt & Strategy -> Secondary Tools -->
+<!-- Shared Zone 3D: AI Prompt & Strategy Generator -> Secondary Calibration Tools -->
 <div class="space-y-4">
-    <!-- 1. FIRST PRIORITY: Explorateur de Documents CPS / DCE + Charger depuis Serveur -->
-    <div class="p-3.5 rounded-xl bg-slate-900/70 border border-emerald-500/25 space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-                <span class="text-xs font-bold text-white block">📁 Explorateur de Documents (<span x-text="attachmentFiles?.file_count || 0"></span>)</span>
-                <span class="text-[10px] text-slate-400">Pièces extraites (CPS, RC, BPDE) prêtes pour lecture OCR ou téléchargement.</span>
-            </div>
-            <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="fetchSingleTenderOnServer()" :disabled="attachmentFetchingServer"
-                    class="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
-                <span x-text="attachmentFetchingServer ? '⏳ Chargement...' : '🔄 Charger depuis Serveur'"></span>
-            </button>
-        </div>
-        <div x-show="!attachmentFiles?.files?.length" class="text-[11px] text-slate-400 italic py-1">
-            Aucun fichier extrait dans l'explorateur. Cliquez sur « Charger depuis Serveur » pour récupérer les pièces jointes.
-        </div>
-        <div x-show="attachmentFiles?.files?.length" class="space-y-1.5">
-            <template x-for="f in (attachmentFiles?.files || [])" :key="f.raw_path">
-                <div class="bg-slate-950/85 border border-slate-800 hover:border-slate-700 rounded-xl p-2.5 flex items-center justify-between gap-2.5 transition-colors">
-                    <div class="min-w-0">
-                        <a :href="f.click_url" :target="f.is_browser_renderable ? '_blank' : '_self'"
-                           class="font-semibold text-xs text-white hover:text-emerald-400 truncate block" x-text="f.filename"></a>
-                        <div class="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px]">
-                            <span class="font-mono text-slate-400" x-text="f.size_formatted"></span>
-                            <span x-show="f.is_cps" class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold">⭐ CPS</span>
-                        </div>
-                    </div>
-                    <button type="button" @click="openTextPreview(f.raw_path)"
-                            class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-[10px] font-semibold shrink-0">
-                        📖 Texte / OCR
-                    </button>
-                </div>
-            </template>
-        </div>
-    </div>
-
-    <!-- 2. SECOND PRIORITY: Générateur de Prompt IA & Synthèse Stratégique (Persisted + Regenerate CTA) -->
+    <!-- 1. Générateur de Prompt IA & Synthèse Stratégique (Persisted + Regenerate CTA) -->
     <div class="p-3.5 rounded-xl bg-slate-900/60 border border-indigo-500/25 space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-2">
             <div class="space-y-0.5 min-w-0">
