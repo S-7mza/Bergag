@@ -438,6 +438,77 @@ def normalize_financials(sourcing_items: List[Dict[str, Any]]) -> Dict[str, Any]
     }
 
 
+def sync_pricing_override_to_sourcing(
+    sourcing_items: List[Dict[str, Any]],
+    pricing_override: Optional[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Applies Annexe A pricing_override onto sourcing_items and recomputes sell prices."""
+    s_items = [dict(si) for si in (sourcing_items or [])]
+    if not pricing_override or not isinstance(pricing_override, dict):
+        return s_items
+
+    raw_costs = pricing_override.get("line_costs_ht") or {}
+    line_costs = {str(k): v for k, v in raw_costs.items()}
+    target_margin = pricing_override.get("target_margin_pct")
+    tva_rate = pricing_override.get("tva_rate")
+    use_zero_fallback = len(s_items) == 1 and "0" in line_costs
+
+    for idx, si in enumerate(s_items):
+        key = str(si.get("item_order") or (idx + 1))
+        buy_val = line_costs.get(key)
+        if buy_val is None and use_zero_fallback:
+            buy_val = line_costs.get("0")
+
+        if buy_val is not None:
+            si["buy_price_ht"] = round(float(buy_val), 2)
+            if si["buy_price_ht"] > 0 and si.get("source_mode") in (None, "", "to_source"):
+                si["source_mode"] = "quoted"
+        if target_margin is not None:
+            si["margin_pct"] = float(target_margin)
+        if tva_rate is not None:
+            si["tva_rate"] = float(tva_rate)
+
+    normalize_financials(s_items)
+    return s_items
+
+
+def sync_sourcing_to_pricing_override(
+    sourcing_items: List[Dict[str, Any]],
+    analysis_meta: Optional[Dict[str, Any]],
+    has_line_items: bool = True,
+) -> Dict[str, Any]:
+    """Syncs edited sourcing_items buy prices/margins back into analysis_meta['pricing_override']."""
+    meta = dict(analysis_meta or {})
+    s_items = list(sourcing_items or [])
+    if not s_items:
+        return meta
+
+    existing_ov = dict(meta.get("pricing_override") or {})
+    existing_costs = dict(existing_ov.get("line_costs_ht") or {})
+    use_zero_key = len(s_items) == 1 and ("0" in existing_costs or not has_line_items)
+
+    new_costs: Dict[str, float] = {}
+    for idx, si in enumerate(s_items):
+        buy = float(si.get("buy_price_ht") or 0)
+        key = "0" if use_zero_key else str(si.get("item_order") or (idx + 1))
+        if buy > 0:
+            new_costs[key] = round(buy, 2)
+
+    if not existing_ov and not new_costs:
+        return meta
+
+    existing_ov["line_costs_ht"] = new_costs
+    if "logistics_cost_mad" not in existing_ov:
+        existing_ov["logistics_cost_mad"] = 0.0
+    if s_items[0].get("margin_pct") is not None:
+        existing_ov["target_margin_pct"] = float(s_items[0]["margin_pct"])
+    if s_items[0].get("tva_rate") is not None:
+        existing_ov["tva_rate"] = float(s_items[0]["tva_rate"])
+
+    meta["pricing_override"] = existing_ov
+    return meta
+
+
 def compute_readiness(
     prep: Dict[str, Any],
     company_profile: Optional[Dict[str, Any]] = None,

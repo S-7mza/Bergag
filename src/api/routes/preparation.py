@@ -29,6 +29,8 @@ from src.engine.bid_prep import (
     normalize_financials,
     parse_json_payload,
     save_prep_fallback,
+    sync_pricing_override_to_sourcing,
+    sync_sourcing_to_pricing_override,
 )
 from src.engine.doc_generator import (
     generate_acte_engagement_docx,
@@ -216,6 +218,25 @@ async def _persist_preparation(
     return state
 
 
+def _reconcile_pricing_override(state: Dict[str, Any]) -> None:
+    """Heals sourcing_items if analysis_meta['pricing_override'] has unsynced buy/sell prices."""
+    ov = (state.get("analysis_meta") or {}).get("pricing_override")
+    if not isinstance(ov, dict) or not ov.get("line_costs_ht"):
+        return
+
+    raw_costs = {str(k): v for k, v in (ov.get("line_costs_ht") or {}).items()}
+    s_items = state.get("sourcing_items") or []
+    use_zero = len(s_items) == 1 and "0" in raw_costs
+
+    for idx, si in enumerate(s_items):
+        key = str(si.get("item_order") or (idx + 1))
+        ov_buy = raw_costs.get(key) if key in raw_costs else (raw_costs.get("0") if use_zero else None)
+        if ov_buy is not None and float(ov_buy) > 0:
+            if abs(float(si.get("buy_price_ht") or 0) - float(ov_buy)) > 0.01 or float(si.get("sell_price_ht") or 0) <= 0:
+                state["sourcing_items"] = sync_pricing_override_to_sourcing(s_items, ov)
+                return
+
+
 async def _load_or_init_preparation(
     tender: Tender,
     ao_detail: Optional[AoDetail],
@@ -257,6 +278,7 @@ async def _load_or_init_preparation(
         state = build_initial_preparation(tender, ao_detail, dce_blob)
         await _persist_preparation(pid, state, session, updated_by)
 
+    _reconcile_pricing_override(state)
     return state
 
 
@@ -313,6 +335,11 @@ async def save_tender_preparation(
 ) -> Dict[str, Any]:
     """Persists updated checklist, sourcing BOM, CV alignment & material readiness."""
     tender, _ = await _load_tender_and_ao(portal_id, session)
+    synced_meta = sync_sourcing_to_pricing_override(
+        payload.sourcing_items,
+        payload.analysis_meta,
+        has_line_items=bool(getattr(tender, "line_items", None)),
+    )
     state = {
         "portal_id": portal_id,
         "source_type": (tender.source_type or "bdc").lower(),
@@ -320,7 +347,7 @@ async def save_tender_preparation(
         "sourcing_items": payload.sourcing_items,
         "profiles_needed": payload.profiles_needed,
         "equipment_needed": payload.equipment_needed,
-        "analysis_meta": payload.analysis_meta,
+        "analysis_meta": synced_meta,
         "notes": payload.notes,
     }
     saved = await _persist_preparation(portal_id, state, session, updated_by=current_user.email)

@@ -187,6 +187,15 @@ window.BergagDossierMixin = function () {
             this.recalculatePricing();
         },
 
+        formatMadAmount(val) {
+            const num = Math.round((Number(val) || 0) * 100) / 100;
+            const decimals = Number.isInteger(num) ? 0 : 2;
+            return num.toLocaleString('fr-FR', {
+                minimumFractionDigits: decimals,
+                maximumFractionDigits: 2,
+            }) + ' DH';
+        },
+
         recalculatePricing() {
             let lineSum = 0;
             if (Array.isArray(this.pricingLines) && this.pricingLines.length > 0) {

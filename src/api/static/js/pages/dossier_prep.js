@@ -53,6 +53,17 @@ function dossierPrepPage(portalId) {
         pastedJson: '',
         importingJson: false,
 
+        // Mobile-first UI state
+        headerMenuOpen: false,
+        blockersOpen: false,
+        showAddCheck: false,
+        showAddItem: false,
+        showAddCv: false,
+        showAddEq: false,
+        expandedChecks: {},
+        expandedSourcingNotes: {},
+        openSourcingMenuId: null,
+
         newCheckTitle: '',
         newCheckCat: 'technique',
         newCheckBlocking: true,
@@ -102,6 +113,38 @@ function dossierPrepPage(portalId) {
             } finally {
                 this.loading = false;
             }
+        },
+
+        formatMadAmount(val) {
+            const num = Math.round((Number(val) || 0) * 100) / 100;
+            const decimals = Number.isInteger(num) ? 0 : 2;
+            return num.toLocaleString('fr-FR', {
+                minimumFractionDigits: decimals,
+                maximumFractionDigits: 2,
+            }) + ' DH';
+        },
+
+        switchTab(tab) {
+            this.activeTab = tab;
+            this.headerMenuOpen = false;
+            this.openSourcingMenuId = null;
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        },
+
+        jumpToBlocker(blk) {
+            const txt = String(blk || '').toLowerCase();
+            if (/cv|profil|intervenant|équipe/.test(txt)) {
+                this.switchTab('cvs');
+            } else if (/matériel|engin|équipement/.test(txt)) {
+                this.switchTab('equipment');
+            } else if (/sourcing|prix|achat|devis|art\.?\s*91|article/.test(txt)) {
+                this.switchTab('sourcing');
+            } else if (/entreprise|rc|ice|cnss|patente|rib|document/.test(txt)) {
+                this.switchTab('docs');
+            } else {
+                this.switchTab('checklist');
+            }
+            this.blockersOpen = false;
         },
 
         recomputeLocalFinancials() {
@@ -194,6 +237,7 @@ function dossierPrepPage(portalId) {
         get filteredChecklist() {
             const list = this.prep.checklist || [];
             if (this.checklistFilter === 'all') return list;
+            if (this.checklistFilter === 'todo') return list.filter(c => c.status !== 'done' && c.status !== 'na');
             if (this.checklistFilter === 'blockers') return list.filter(c => c.blocking && c.status !== 'done' && c.status !== 'na');
             return list.filter(c => c.category === this.checklistFilter);
         },

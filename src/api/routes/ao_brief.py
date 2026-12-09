@@ -1104,17 +1104,13 @@ async def apply_ao_ai_proposals(
                 "updated_by": user.email,
                 "source": "ai_validation",
             }
-            prep_state["analysis_meta"]["pricing_override"] = ov_obj
+            from src.engine.bid_prep import sync_pricing_override_to_sourcing
 
-            # Sync line costs & margin onto sourcing_items
-            s_items = list(prep_state["sourcing_items"])
-            for idx, si in enumerate(s_items):
-                k = str(si.get("item_order") or (idx + 1))
-                if k in line_costs:
-                    si["buy_price_ht"] = line_costs[k]
-                if eff_margin is not None:
-                    si["margin_pct"] = eff_margin
-            prep_state["sourcing_items"] = s_items
+            prep_state["analysis_meta"]["pricing_override"] = ov_obj
+            prep_state["sourcing_items"] = sync_pricing_override_to_sourcing(
+                prep_state.get("sourcing_items") or [],
+                ov_obj,
+            )
 
             updated_pricing = _compute_tender_pricing_payload(
                 t=t,

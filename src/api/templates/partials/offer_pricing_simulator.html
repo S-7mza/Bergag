@@ -15,7 +15,7 @@
                       : (pricing?.estimation_source === 'ao_estimation' ? '✓ Est. MO' : '⚠️ À sourcer')"></span>
         </span>
         <span class="text-[11px] font-mono text-emerald-400 font-bold"
-              x-text="'Devis: ' + Math.round(calculatedQuoteTtc || 0).toLocaleString('fr-FR') + ' DH TTC'"></span>
+              x-text="'Devis: ' + formatMadAmount(calculatedQuoteTtc) + ' TTC'"></span>
     </button>
 
     <div x-show="accPricing" x-cloak class="p-4 border-t border-slate-800/70 space-y-3.5">
@@ -79,18 +79,18 @@
                                           class="font-mono text-slate-500"
                                           x-text="'[' + Math.round(ln.unit_min_ht / 1000) + 'k–' + Math.round(ln.unit_max_ht / 1000) + 'k]'"></span>
                                 </div>
-                                <div class="relative flex items-center">
-                                    <input type="number" min="0" step="100" inputmode="decimal"
+                                <div class="flex items-stretch rounded-lg bg-slate-950 border border-slate-700 focus-within:border-emerald-500 overflow-hidden">
+                                    <input type="number" min="0" step="any" inputmode="decimal"
                                            x-model.number="ln.unit_cost_ht"
                                            @input="recalculatePricing()"
-                                           class="w-full min-h-[42px] pl-2.5 pr-9 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-right font-mono text-base text-white focus:border-emerald-500 outline-none">
-                                    <span class="absolute right-2.5 text-[10px] font-mono text-slate-500 pointer-events-none">DH</span>
+                                           class="flex-1 min-w-0 min-h-[42px] px-2.5 py-1.5 bg-transparent text-right font-mono text-base text-white outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none">
+                                    <span class="px-2.5 flex items-center bg-slate-900/90 border-l border-slate-800 text-[10px] font-mono font-semibold text-slate-400 shrink-0 select-none">DH</span>
                                 </div>
                             </div>
                             <div class="col-span-5 text-right space-y-1 pb-1.5">
                                 <span class="text-[10px] text-slate-400 font-semibold block">Sous-total HT</span>
                                 <span class="text-sm font-mono font-black text-emerald-300 tabular-nums block"
-                                      x-text="Math.round((Number(ln.quantity || 1) * Number(ln.unit_cost_ht || 0))).toLocaleString('fr-FR') + ' DH'"></span>
+                                      x-text="formatMadAmount(Number(ln.quantity || 1) * Number(ln.unit_cost_ht || 0))"></span>
                             </div>
                         </div>
                     </div>
@@ -123,7 +123,7 @@
                                 <td class="px-2.5 py-2 text-center font-mono text-slate-300 whitespace-nowrap"
                                     x-text="ln.quantity + ' ' + (ln.unit || 'U')"></td>
                                 <td class="px-2.5 py-2 text-right">
-                                    <input type="number" min="0" step="100" inputmode="decimal"
+                                    <input type="number" min="0" step="any" inputmode="decimal"
                                            x-model.number="ln.unit_cost_ht"
                                            @input="recalculatePricing()"
                                            class="w-28 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-right font-mono text-xs text-white focus:border-emerald-500 outline-none">
@@ -132,7 +132,7 @@
                                          x-text="'[' + Math.round(ln.unit_min_ht / 1000) + 'k–' + Math.round(ln.unit_max_ht / 1000) + 'k]'"></div>
                                 </td>
                                 <td class="px-2.5 py-2 text-right font-mono font-bold text-slate-100 tabular-nums whitespace-nowrap"
-                                    x-text="Math.round((Number(ln.quantity || 1) * Number(ln.unit_cost_ht || 0))).toLocaleString('fr-FR') + ' DH'"></td>
+                                    x-text="formatMadAmount(Number(ln.quantity || 1) * Number(ln.unit_cost_ht || 0))"></td>
                             </tr>
                         </template>
                     </tbody>
@@ -144,7 +144,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
             <div>
                 <label class="text-[10px] text-slate-400 font-semibold block mb-1">Logistique / Livraison / Garantie HT (DH)</label>
-                <input type="number" min="0" step="100" inputmode="decimal" x-model.number="logisticsCostMad" @input="recalculatePricing()"
+                <input type="number" min="0" step="any" inputmode="decimal" x-model.number="logisticsCostMad" @input="recalculatePricing()"
                        class="w-full px-2.5 py-2 sm:py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono text-base sm:text-xs text-white focus:border-emerald-500 outline-none">
             </div>
             <div>
@@ -167,11 +167,11 @@
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center font-mono">
             <div class="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
                 <span class="text-[9px] text-slate-500 block uppercase">Coût Total HT</span>
-                <span class="text-xs font-bold text-slate-200" x-text="Math.round((baseCostHt || 0) + (logisticsCostMad || 0)).toLocaleString('fr-FR') + ' DH'"></span>
+                <span class="text-xs font-bold text-slate-200" x-text="formatMadAmount((baseCostHt || 0) + (logisticsCostMad || 0))"></span>
             </div>
             <div class="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
                 <span class="text-[9px] text-slate-500 block uppercase">Plancher TTC (0%)</span>
-                <span class="text-xs font-bold text-amber-300" x-text="Math.round(calculatedFloorTtc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                <span class="text-xs font-bold text-amber-300" x-text="formatMadAmount(calculatedFloorTtc)"></span>
             </div>
             <div class="p-2.5 rounded-xl border"
                  :class="tender.source_type !== 'ao' && calculatedQuoteTtc > 500000
@@ -181,11 +181,11 @@
                       :class="tender.source_type !== 'ao' && calculatedQuoteTtc > 500000 ? 'text-rose-300' : 'text-emerald-400'">Devis TTC</span>
                 <span class="text-xs font-black"
                       :class="tender.source_type !== 'ao' && calculatedQuoteTtc > 500000 ? 'text-rose-300' : 'text-emerald-400'"
-                      x-text="Math.round(calculatedQuoteTtc || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                      x-text="formatMadAmount(calculatedQuoteTtc)"></span>
             </div>
             <div class="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
                 <span class="text-[9px] text-slate-500 block uppercase">Marge Brute HT</span>
-                <span class="text-xs font-bold text-indigo-400" x-text="Math.round(calculatedGrossMargin || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                <span class="text-xs font-bold text-indigo-400" x-text="formatMadAmount(calculatedGrossMargin)"></span>
             </div>
         </div>
 

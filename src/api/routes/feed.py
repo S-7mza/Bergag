@@ -2096,20 +2096,14 @@ async def save_tender_pricing_override(
         )
         session.add(prep)
 
+    from src.engine.bid_prep import sync_pricing_override_to_sourcing
+
     meta = dict(prep.analysis_meta or {})
     if override_obj is None:
         meta.pop("pricing_override", None)
     else:
         meta["pricing_override"] = override_obj
-        # Sync saved buy prices onto sourcing_items by index/item_order
-        s_items = list(prep.sourcing_items or [])
-        for idx, si in enumerate(s_items):
-            key = str(si.get("item_order") or (idx + 1))
-            if key in override_obj["line_costs_ht"]:
-                si["buy_price_ht"] = override_obj["line_costs_ht"][key]
-            if override_obj.get("target_margin_pct") is not None:
-                si["margin_pct"] = override_obj["target_margin_pct"]
-        prep.sourcing_items = s_items
+        prep.sourcing_items = sync_pricing_override_to_sourcing(prep.sourcing_items or [], override_obj)
     prep.analysis_meta = meta
     prep.updated_by = user.email
     await session.commit()

@@ -232,3 +232,104 @@ def test_preparation_studio_routes_end_to_end(monkeypatch):
         app.dependency_overrides.pop(get_db_session, None)
         if fallback_file.exists():
             fallback_file.unlink()
+
+
+def test_sync_pricing_override_bidirectional_helpers():
+    from src.engine.bid_prep import (
+        sync_pricing_override_to_sourcing,
+        sync_sourcing_to_pricing_override,
+    )
+
+    # 1. Zero-line AO/BDC: CostEstimator uses key "0", preparation has item_order=1
+    single_item = [{"id": "item_1", "item_order": 1, "quantity": 1, "buy_price_ht": 0.0, "sell_price_ht": 0.0, "margin_pct": 25.0, "tva_rate": 20.0, "source_mode": "to_source"}]
+    synced = sync_pricing_override_to_sourcing(
+        single_item,
+        {"line_costs_ht": {"0": 10000.0}, "target_margin_pct": 30.0, "tva_rate": 20.0},
+    )
+    assert synced[0]["buy_price_ht"] == 10000.0
+    assert synced[0]["margin_pct"] == 30.0
+    assert synced[0]["sell_price_ht"] == 13000.0
+    assert synced[0]["source_mode"] == "quoted"
+    assert single_item[0]["buy_price_ht"] == 0.0  # original not mutated
+
+    # Reverse sync preserves "0" key for 0-line tenders
+    meta = sync_sourcing_to_pricing_override(synced, {}, has_line_items=False)
+    assert meta["pricing_override"]["line_costs_ht"] == {"0": 10000.0}
+    assert meta["pricing_override"]["target_margin_pct"] == 30.0
+
+    # 2. Multi-line BDC: keys "1", "2"
+    multi = [
+        {"id": "i1", "item_order": 1, "quantity": 2, "buy_price_ht": 0.0, "sell_price_ht": 0.0, "margin_pct": 25.0, "tva_rate": 20.0, "source_mode": "to_source"},
+        {"id": "i2", "item_order": 2, "quantity": 5, "buy_price_ht": 0.0, "sell_price_ht": 0.0, "margin_pct": 25.0, "tva_rate": 20.0, "source_mode": "to_source"},
+    ]
+    synced_multi = sync_pricing_override_to_sourcing(
+        multi,
+        {"line_costs_ht": {"1": 1000.0, "2": 200.0}, "target_margin_pct": 20.0, "tva_rate": 20.0},
+    )
+    assert synced_multi[0]["buy_price_ht"] == 1000.0
+    assert synced_multi[0]["sell_price_ht"] == 1200.0
+    assert synced_multi[1]["buy_price_ht"] == 200.0
+    assert synced_multi[1]["sell_price_ht"] == 240.0
+
+    meta_multi = sync_sourcing_to_pricing_override(synced_multi, {}, has_line_items=True)
+    assert meta_multi["pricing_override"]["line_costs_ht"] == {"1": 1000.0, "2": 200.0}
+
+
+def test_annexe_a_pricing_reconciles_in_preparer_endpoint():
+    portal_id = 999779
+    fallback_file = PREPARATIONS_FALLBACK_DIR / f"prep_{portal_id}.json"
+    if fallback_file.exists():
+        fallback_file.unlink()
+
+    tender = _fake_tender(portal_id, "ao")
+    tender.line_items = []  # Simulate 0-line AO (key "0" in Annexe A)
+
+    # Pre-seed fallback with Annexe A override ("0": 12000) and unsynced sourcing_items
+    PREPARATIONS_FALLBACK_DIR.mkdir(parents=True, exist_ok=True)
+    seed_prep = build_initial_preparation(tender, tender.ao_detail)
+    seed_prep["analysis_meta"]["pricing_override"] = {
+        "line_costs_ht": {"0": 12000.0},
+        "logistics_cost_mad": 500.0,
+        "target_margin_pct": 30.0,
+        "tva_rate": 20.0,
+    }
+    fallback_file.write_text(json.dumps(seed_prep), encoding="utf-8")
+
+    mock_session = AsyncMock()
+    t_res = MagicMock()
+    t_res.scalar_one_or_none.return_value = tender
+    p_res = MagicMock()
+    p_res.scalar_one_or_none.return_value = None
+
+    async def _mock_execute(stmt, *args, **kwargs):
+        if "FROM tenders" in str(stmt):
+            return t_res
+        return p_res
+
+    mock_session.execute = AsyncMock(side_effect=_mock_execute)
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+    client = TestClient(app)
+    token = create_session_token("admin@bergag.ma", "admin")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    try:
+        # 1. GET /preparer heals sourcing_items from Annexe A pricing_override["0"]
+        get_res = client.get(f"/api/dossier/{portal_id}/preparer", headers=headers)
+        assert get_res.status_code == 200
+        prep = get_res.json()["preparation"]
+        assert prep["sourcing_items"][0]["buy_price_ht"] == 12000.0
+        assert prep["sourcing_items"][0]["margin_pct"] == 30.0
+        assert prep["sourcing_items"][0]["sell_price_ht"] == 15600.0
+        assert prep["sourcing_items"][0]["source_mode"] == "quoted"
+
+        # 2. PUT /preparer syncs edited buy_price_ht back to pricing_override["0"]
+        prep["sourcing_items"][0]["buy_price_ht"] = 15000.0
+        put_res = client.put(f"/api/dossier/{portal_id}/preparer", json=prep, headers=headers)
+        assert put_res.status_code == 200
+        saved_prep = put_res.json()["preparation"]
+        assert saved_prep["analysis_meta"]["pricing_override"]["line_costs_ht"]["0"] == 15000.0
+        assert saved_prep["analysis_meta"]["pricing_override"]["logistics_cost_mad"] == 500.0
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+        if fallback_file.exists():
+            fallback_file.unlink()
