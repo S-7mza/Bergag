@@ -2125,16 +2125,29 @@
                                     <th class="py-3 px-3 w-[29.5%] select-none align-middle">
                                         <div class="flex items-center justify-between gap-2">
                                             <span>Objet de la consultation</span>
-                                            <button type="button"
-                                                    @click.stop="toggleSort('items')"
-                                                    :class="isSortActive('items') ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 font-bold' : 'bg-slate-900 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
-                                                    class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all inline-flex items-center gap-1 cursor-pointer normal-case tracking-normal"
-                                                    title="Trier par nombre d'articles au devis">
-                                                <span>Articles</span>
-                                                <span x-show="sortBy === 'items_desc'" class="text-emerald-400 text-[9px]">▼</span>
-                                                <span x-show="sortBy === 'items_asc'" class="text-emerald-400 text-[9px]">▲</span>
-                                                <span x-show="!isSortActive('items')" class="text-slate-600 text-[9px]">⇅</span>
-                                            </button>
+                                            <div class="flex items-center gap-1">
+                                                <button type="button"
+                                                        x-show="sourceType === 'ao'"
+                                                        @click.stop="toggleSort('estimation')"
+                                                        :class="isSortActive('estimation') ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 font-bold' : 'bg-slate-900 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
+                                                        class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all inline-flex items-center gap-1 cursor-pointer normal-case tracking-normal"
+                                                        title="Trier par Estimation MO (DH)">
+                                                    <span>Est.</span>
+                                                    <span x-show="sortBy === 'estimation_desc'" class="text-emerald-400 text-[9px]">▼</span>
+                                                    <span x-show="sortBy === 'estimation_asc'" class="text-emerald-400 text-[9px]">▲</span>
+                                                    <span x-show="!isSortActive('estimation')" class="text-slate-600 text-[9px]">⇅</span>
+                                                </button>
+                                                <button type="button"
+                                                        @click.stop="toggleSort('items')"
+                                                        :class="isSortActive('items') ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 font-bold' : 'bg-slate-900 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
+                                                        class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all inline-flex items-center gap-1 cursor-pointer normal-case tracking-normal"
+                                                        title="Trier par nombre d'articles au devis">
+                                                    <span>Articles</span>
+                                                    <span x-show="sortBy === 'items_desc'" class="text-emerald-400 text-[9px]">▼</span>
+                                                    <span x-show="sortBy === 'items_asc'" class="text-emerald-400 text-[9px]">▲</span>
+                                                    <span x-show="!isSortActive('items')" class="text-slate-600 text-[9px]">⇅</span>
+                                                </button>
+                                            </div>
                                         </div>
                                     </th>
 
@@ -2276,6 +2289,21 @@
                                                     }" class="w-1.5 h-1.5 rounded-full"></span>
                                                     <span x-text="item.main_category === 'Fournitures' ? 'Matériel' : item.main_category"></span>
                                                 </span>
+
+                                                <template x-if="item.source_type === 'ao' && item.ao_detail">
+                                                    <span :class="item.ao_detail.estimation_mad ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25' : 'bg-slate-800/70 text-slate-400 border-slate-700/60'"
+                                                          class="px-2 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-semibold border inline-flex items-center gap-1 shrink-0"
+                                                          :title="'Estimation MO : ' + (item.ao_detail.estimation_mad ? Math.round(item.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH' : 'N/C') + ' • Caution : ' + (item.ao_detail.caution_provisoire_mad ? Math.round(item.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH' : 'N/C') + ' • ' + (item.ao_detail.attribution_mode || 'Moins-disant')">
+                                                        <span>🏛️</span>
+                                                        <span x-text="item.ao_detail.estimation_mad ? ('Est. ' + Math.round(item.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH') : 'Est. N/C'"></span>
+                                                    </span>
+                                                </template>
+
+                                                <template x-if="item.source_type === 'ao' && item.ao_detail?.caution_provisoire_mad">
+                                                    <span class="bg-amber-500/10 text-amber-300 border border-amber-500/25 px-2 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-medium shrink-0"
+                                                          :title="'Caution provisoire exigée : ' + Math.round(item.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH'"
+                                                          x-text="'Caution ' + Math.round(item.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH'"></span>
+                                                </template>
                                             </div>
                                         </td>
 
@@ -2521,7 +2549,16 @@
                                         </div>
                                     </div>
 
-                                    <span class="font-mono text-[11px] text-slate-500 group-hover:text-emerald-400 transition-colors" x-text="'#' + item.portal_id"></span>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        <template x-if="item.source_type === 'ao' && item.ao_detail">
+                                            <span class="px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/70 text-[10px] text-indigo-300 font-mono cursor-help"
+                                                  @click.stop
+                                                  :title="'Estimation MO : ' + (item.ao_detail.estimation_mad ? Math.round(item.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH' : 'N/C') + ' | Caution : ' + (item.ao_detail.caution_provisoire_mad ? Math.round(item.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH' : 'N/C') + ' | ' + (item.ao_detail.attribution_mode || 'Moins-disant')">
+                                                🏛️
+                                            </span>
+                                        </template>
+                                        <span class="font-mono text-[11px] text-slate-500 group-hover:text-emerald-400 transition-colors" x-text="'#' + item.portal_id"></span>
+                                    </div>
 
                                 </div>
 
@@ -2577,19 +2614,6 @@
                                         <span class="font-bold font-mono" :class="getCountdownUrgencyClass(item.deadline_at)" x-text="formatCountdown(item.deadline_at)"></span>
 
                                     </div>
-
-                                    <template x-if="item.source_type === 'ao' && item.ao_detail">
-                                        <div class="mt-2 pt-2 border-t border-white/[0.06] space-y-1 text-[11px]">
-                                            <div class="flex justify-between">
-                                                <span class="text-indigo-300 font-semibold">🏛️ Estimation :</span>
-                                                <span class="font-mono font-bold text-emerald-300" x-text="item.ao_detail.estimation_mad ? (Math.round(item.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH') : 'N/C'"></span>
-                                            </div>
-                                            <div class="flex justify-between">
-                                                <span class="text-slate-500">Caution / Mode :</span>
-                                                <span class="text-slate-200 font-medium" x-text="(item.ao_detail.caution_provisoire_mad ? Math.round(item.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH' : 'N/C') + ' · ' + (item.ao_detail.attribution_mode || 'Moins-disant')"></span>
-                                            </div>
-                                        </div>
-                                    </template>
 
                                 </div>
 

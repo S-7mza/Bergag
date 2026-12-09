@@ -697,6 +697,8 @@ async def _try_precomputed_profile_feed(
             "deadline_desc": (desc(Tender.deadline_at), desc(ProfileMatch.overall_score)),
             "items_desc": (desc(Tender.line_item_count), desc(ProfileMatch.overall_score)),
             "items_asc": (Tender.line_item_count.asc(), desc(ProfileMatch.overall_score)),
+            "estimation_desc": (desc(func.coalesce(AoDetail.estimation_mad, -1)), desc(ProfileMatch.overall_score), desc(Tender.portal_id)),
+            "estimation_asc": (func.coalesce(AoDetail.estimation_mad, 999999999999).asc(), desc(ProfileMatch.overall_score), desc(Tender.portal_id)),
             "id_desc": (desc(Tender.portal_id),),
             "id_asc": (Tender.portal_id.asc(),),
         }
@@ -724,6 +726,11 @@ async def _try_precomputed_profile_feed(
             select(*cols)
             .join(Tender, ProfileMatch.tender_id == Tender.portal_id)
             .outerjoin(Buyer, Tender.buyer_id == Buyer.id)
+        )
+        if sort_by in ("estimation_desc", "estimation_asc"):
+            page_stmt = page_stmt.outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+        page_stmt = (
+            page_stmt
             .where(*base_filters)
             .order_by(*order_clauses)
             .offset(offset)
@@ -1567,6 +1574,10 @@ async def get_tender_feed(
         feed_items.sort(key=lambda x: (x.line_item_count, x.match_score), reverse=True)
     elif sort_by == "items_asc":
         feed_items.sort(key=lambda x: (x.line_item_count, x.match_score))
+    elif sort_by == "estimation_desc":
+        feed_items.sort(key=lambda x: (float((x.ao_detail or {}).get("estimation_mad") or -1), x.match_score), reverse=True)
+    elif sort_by == "estimation_asc":
+        feed_items.sort(key=lambda x: (float((x.ao_detail or {}).get("estimation_mad") or 1e12), -x.match_score))
     elif sort_by == "id_desc":
         feed_items.sort(key=lambda x: x.portal_id, reverse=True)
     elif sort_by == "id_asc":

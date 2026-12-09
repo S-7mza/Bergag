@@ -1665,6 +1665,8 @@
                             'deadline_desc': 'Tri: ⏳ Plus Lointain',
                             'items_desc': 'Tri: 📦 Nombre d\'Articles (Max)',
                             'items_asc': 'Tri: 📦 Moins d\'Articles (Min)',
+                            'estimation_desc': 'Tri: 🏛️ Estimation MO (Max)',
+                            'estimation_asc': 'Tri: 🏛️ Estimation MO (Min)',
                             'id_desc': 'Tri: 🆕 Plus Récents (# ID)',
                             'id_asc': 'Tri: 👴 Plus Anciens (# ID)'
                         };
@@ -2468,6 +2470,10 @@
                         this.items.sort((a, b) => ((b.line_item_count || 0) - (a.line_item_count || 0)) || ((b.match_score || 0) - (a.match_score || 0)));
                     } else if (this.sortBy === 'items_asc') {
                         this.items.sort((a, b) => ((a.line_item_count || 0) - (b.line_item_count || 0)) || ((a.match_score || 0) - (b.match_score || 0)));
+                    } else if (this.sortBy === 'estimation_desc') {
+                        this.items.sort((a, b) => (((b.ao_detail?.estimation_mad) ?? -1) - ((a.ao_detail?.estimation_mad) ?? -1)) || ((b.match_score || 0) - (a.match_score || 0)));
+                    } else if (this.sortBy === 'estimation_asc') {
+                        this.items.sort((a, b) => (((a.ao_detail?.estimation_mad) ?? 1e12) - ((b.ao_detail?.estimation_mad) ?? 1e12)) || ((b.match_score || 0) - (a.match_score || 0)));
                     } else if (this.sortBy === 'id_desc') {
                         this.items.sort((a, b) => b.portal_id - a.portal_id);
                     } else if (this.sortBy === 'id_asc') {
@@ -2486,6 +2492,8 @@
                         this.sortBy = this.sortBy === 'deadline_asc' ? 'deadline_desc' : 'deadline_asc';
                     } else if (col === 'items') {
                         this.sortBy = this.sortBy === 'items_desc' ? 'items_asc' : 'items_desc';
+                    } else if (col === 'estimation') {
+                        this.sortBy = this.sortBy === 'estimation_desc' ? 'estimation_asc' : 'estimation_desc';
                     }
                     this.sortLocalItems();
                     this.fetchFeed();
