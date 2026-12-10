@@ -154,12 +154,39 @@ def test_rule_preview_and_watch_toggle():
         app.dependency_overrides.pop(get_db_session, None)
 
 
-def test_home_page_includes_notification_bell_and_p0_strip():
+def test_home_page_includes_notification_bell_without_p0_strip():
     client = TestClient(app)
     resp = client.get("/")
     assert resp.status_code == 200
     assert "notifications_center.js" in resp.text
     assert "$store.notifications.togglePopover()" in resp.text
-    assert "$store.notifications?.latestP0" in resp.text
+    assert "bergag-bell-badge" in resp.text
+    assert "sm:w-[500px] md:w-[560px]" in resp.text
+    assert "latestP0" not in resp.text
     assert "Centre d'alertes" in resp.text
+
+
+def test_profile_page_exposes_tous_secteurs_uncheck_controls():
+    client = TestClient(app)
+    resp = client.get("/profil")
+    assert resp.status_code == 200
+    assert "🌐 Tous secteurs" in resp.text
+    assert "Tout décocher" in resp.text
+    assert "toggleRuleArray('profile_ids', '*')" in resp.text
+
+
+def test_clear_all_notifications_archives_and_advances_cursor():
+    pref = NotificationPreference(user_email="analyst@bergag.ma", last_seen_at=None)
+    mock_session = _mock_session_with_scalars(scalar_one=pref)
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+    client = TestClient(app)
+    try:
+        tok = create_session_token("analyst@bergag.ma", "analyst")
+        resp = client.post("/api/notifications/clear-all", headers={"Authorization": f"Bearer {tok}"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["success"] is True
+        assert pref.last_seen_at is not None
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
 

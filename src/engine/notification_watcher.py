@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import quote
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -224,6 +224,14 @@ async def watch_tracked_dossiers(
         ).scalar_one_or_none()
         if tender is None:
             continue
+
+        # Skip ancient archived dossiers (>90 days past deadline) to keep the Bell count focused on active/recent deals
+        dl_check = tender.deadline_at
+        if dl_check is not None:
+            if dl_check.tzinfo is None:
+                dl_check = dl_check.replace(tzinfo=timezone.utc)
+            if dl_check < (now - timedelta(days=90)):
+                continue
 
         checked += 1
         src = (getattr(tender, "source_type", None) or info["source_type"] or "bdc").lower()
@@ -518,6 +526,7 @@ async def evaluate_new_matches_for_users(
     session: AsyncSession,
     *,
     hours_lookback: int = 24,
+    since_utc: Optional[datetime] = None,
     portal_ids: Optional[Iterable[int]] = None,
     now_utc: Optional[datetime] = None,
 ) -> Dict[str, int]:
@@ -526,7 +535,10 @@ async def evaluate_new_matches_for_users(
     multi-sector NotificationRules and EntityWatches (followed Buyers & Competitors).
     """
     now = now_utc or datetime.now(timezone.utc)
-    cutoff = now - timedelta(hours=max(1, hours_lookback))
+    cutoff = since_utc if since_utc is not None else (now - timedelta(hours=max(1, hours_lookback)))
+    if cutoff.tzinfo is None:
+        cutoff = cutoff.replace(tzinfo=timezone.utc)
+    pub_floor = now - timedelta(days=7)
     users = await resolve_active_notification_users(session)
     if not users:
         return {"evaluated_tenders": 0, "emitted": 0}
@@ -572,7 +584,10 @@ async def evaluate_new_matches_for_users(
     if pids_list:
         stmt = stmt.where(Tender.portal_id.in_(pids_list))
     else:
-        stmt = stmt.where(Tender.created_at >= cutoff)
+        stmt = stmt.where(
+            Tender.created_at >= cutoff,
+            or_(Tender.published_at.is_(None), Tender.published_at >= pub_floor),
+        )
     stmt = stmt.order_by(desc(ProfileMatch.overall_score)).limit(500)
 
     rows = (await session.execute(stmt)).all()
@@ -595,6 +610,7 @@ async def evaluate_new_matches_for_users(
         allowed_set = {p.strip().lower() for p in (u["allowed_profiles"] or ["*"])}
         allow_all = "*" in allowed_set or u["role"] == "admin"
 
+        user_candidates = []
         for pid, candidates in per_tender.items():
             best_match = None
             best_ctx = None
@@ -624,9 +640,13 @@ async def evaluate_new_matches_for_users(
                         best_match = mr
                         best_ctx = (pm, sec_slug, tender, ao, t_data)
 
-            if best_match is None or best_ctx is None:
-                continue
+            if best_match is not None and best_ctx is not None:
+                pm_best = best_ctx[0]
+                prio_rank = 0 if best_match.priority == "P1" else 1
+                user_candidates.append((prio_rank, -float(pm_best.overall_score), pid, best_match, best_ctx))
 
+        user_candidates.sort(key=lambda x: (x[0], x[1]))
+        for _, _, pid, best_match, best_ctx in user_candidates[:15]:
             pm, sec_slug, tender, ao, t_data = best_ctx
             src = t_data["source_type"]
             sec_label = sector_labels.get(sec_slug, sec_slug)

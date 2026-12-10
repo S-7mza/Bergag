@@ -3,7 +3,7 @@
  */
 window.notificationsPage = function () {
     return {
-        tab: 'all',
+        tab: 'unread',
         sourceFilter: 'all',
         sectorFilter: 'all',
         items: [],
@@ -13,6 +13,7 @@ window.notificationsPage = function () {
         lastSeenAt: null,
         loading: false,
         syncing: false,
+        clearing: false,
         expandedRollups: {},
 
         async init() {
@@ -38,7 +39,7 @@ window.notificationsPage = function () {
                     tab: this.tab,
                     source_type: this.sourceFilter,
                     sector: this.sectorFilter,
-                    limit: '60',
+                    limit: '100',
                 });
                 const res = await window.BergagAPI.get('/api/notifications?' + params.toString());
                 if (res.ok) {
@@ -97,6 +98,19 @@ window.notificationsPage = function () {
                 await this.loadItems();
             } finally {
                 this.syncing = false;
+            }
+        },
+
+        async clearAll() {
+            this.clearing = true;
+            try {
+                const store = Alpine.store('notifications');
+                if (store) await store.clearAll();
+                this.items = [];
+                this.unreadCount = 0;
+                this.p0UnreadCount = 0;
+            } finally {
+                this.clearing = false;
             }
         },
     };

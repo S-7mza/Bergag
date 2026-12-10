@@ -274,8 +274,25 @@
                 </div>
 
                 <div>
-                    <label class="text-[11px] text-slate-400 block mb-1">Secteurs surveillés</label>
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <label class="text-[11px] text-slate-400">Secteurs surveillés</label>
+                        <div class="flex items-center gap-2 text-[10px] font-semibold">
+                            <button type="button" @click="selectAllAllowedSectors()"
+                                    class="text-emerald-400 hover:text-emerald-300">Tout cocher</button>
+                            <span class="text-slate-600">&bull;</span>
+                            <button type="button" @click="clearRuleSectors()"
+                                    class="text-rose-300 hover:text-rose-200">Tout décocher</button>
+                        </div>
+                    </div>
                     <div class="flex flex-wrap gap-1.5">
+                        <button x-show="canAccessAllSectors() || ruleForm.profile_ids.includes('*')"
+                                type="button"
+                                @click="toggleRuleArray('profile_ids', '*')"
+                                :class="ruleForm.profile_ids.includes('*') ? 'bg-indigo-500/25 border-indigo-400 text-indigo-200' : 'bg-[#0a0c10] border-white/10 text-slate-400'"
+                                class="px-2.5 py-1 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-1.5">
+                            <span>🌐 Tous secteurs</span>
+                            <span x-show="ruleForm.profile_ids.includes('*')" class="text-[10px] opacity-80">✕</span>
+                        </button>
                         <template x-for="sec in allowedSectors" :key="sec.id">
                             <button type="button" @click="toggleRuleArray('profile_ids', sec.id)"
                                     :class="ruleForm.profile_ids.includes(sec.id) ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200' : 'bg-[#0a0c10] border-white/10 text-slate-400'"
@@ -284,6 +301,9 @@
                             </button>
                         </template>
                     </div>
+                    <p x-show="ruleForm.profile_ids.length === 0" x-cloak class="mt-1.5 text-[11px] text-amber-300">
+                        Sélectionnez au moins un secteur (ou cliquez sur 🌐 Tous secteurs).
+                    </p>
                 </div>
 
                 <div class="grid grid-cols-2 gap-3">

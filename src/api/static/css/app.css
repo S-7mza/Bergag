@@ -373,6 +373,45 @@ html.light .bg-amber-500 *,
 html.light [class*="bg-gradient-to-"][class*="from-emerald-5"],
 html.light [class*="bg-gradient-to-"][class*="from-emerald-5"] * { color: #0f172a !important; }
 
+/* Crisp Bell Notification Button & Count Badge (Dark + Light Parity) */
+.bergag-bell-btn {
+    position: relative;
+    overflow: visible !important;
+}
+.bergag-bell-badge {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 9999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    color: #ffffff !important;
+    border: 2px solid #0e1117;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+    z-index: 2;
+}
+.bergag-bell-badge--p0 {
+    background-color: #dc2626 !important;
+}
+.bergag-bell-badge--normal {
+    background-color: #059669 !important;
+}
+html.light .bergag-bell-badge {
+    color: #ffffff !important;
+    border-color: #ffffff !important;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
+}
+
 /* Distinct Interactive Button & Chip Tiers (Dark + Light Parity, Never Plain Text) */
 .bergag-btn-secondary {
     background-color: #161b26;

@@ -356,6 +356,40 @@ async def mark_all_notifications_read(
     return {"success": True}
 
 
+@router.post("/clear-all")
+async def clear_all_notifications(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """
+    Cleans the notification list (archives all visible notifications & marks them read)
+    and advances last_seen_at so only genuinely NEW Avis/AO and followed dossier
+    outcomes appear next time. Dedupe keys are preserved so cleared items never return.
+    """
+    clean_email = user.email.strip().lower()
+    now = datetime.now(timezone.utc)
+    await session.execute(
+        update(Notification)
+        .where(
+            Notification.user_email == clean_email,
+            Notification.archived_at.is_(None),
+        )
+        .values(is_read=True, read_at=now, archived_at=now)
+    )
+    pref = (
+        await session.execute(
+            select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+        )
+    ).scalar_one_or_none()
+    if pref is None:
+        pref = NotificationPreference(id=uuid.uuid4(), user_email=clean_email, last_seen_at=now)
+        session.add(pref)
+    else:
+        pref.last_seen_at = now
+    await session.commit()
+    return {"success": True, "cleared_at": now.isoformat()}
+
+
 @router.post("/{notification_id}/archive")
 async def archive_notification(
     notification_id: str,
@@ -735,14 +769,28 @@ async def sync_notifications_now(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """Runs immediate dossier outcome & recent match evaluation on local DB."""
+    """Checks ONLY genuinely new Avis/AO and new awards/cancellations on followed dossiers."""
+    from datetime import timedelta
     from src.engine.notification_watcher import (
         check_deadline_countdowns,
         evaluate_new_matches_for_users,
         watch_tracked_dossiers,
     )
 
+    clean_email = user.email.strip().lower()
+    pref = (
+        await session.execute(
+            select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+        )
+    ).scalar_one_or_none()
+    now = datetime.now(timezone.utc)
+    since_dt = None
+    if pref and pref.last_seen_at:
+        last_dt = pref.last_seen_at if pref.last_seen_at.tzinfo else pref.last_seen_at.replace(tzinfo=timezone.utc)
+        # Never look back further than 24h after a user cleared/checked notifications
+        since_dt = max(last_dt, now - timedelta(hours=24))
+
     dossiers = await watch_tracked_dossiers(session)
     deadlines = await check_deadline_countdowns(session)
-    matches = await evaluate_new_matches_for_users(session, hours_lookback=48)
+    matches = await evaluate_new_matches_for_users(session, hours_lookback=24, since_utc=since_dt)
     return {"success": True, "dossiers": dossiers, "deadlines": deadlines, "matches": matches}

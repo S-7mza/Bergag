@@ -195,11 +195,37 @@ window.userProfilePage = function () {
 
         toggleRuleArray(arrName, value) {
             const arr = this.ruleForm[arrName] || [];
+            if (arrName === 'profile_ids') {
+                if (value === '*') {
+                    this.ruleForm.profile_ids = arr.includes('*') ? [] : ['*'];
+                    return;
+                }
+                const withoutWildcard = arr.filter((x) => x !== '*');
+                if (withoutWildcard.includes(value)) {
+                    this.ruleForm.profile_ids = withoutWildcard.filter((x) => x !== value);
+                } else {
+                    this.ruleForm.profile_ids = [...withoutWildcard, value];
+                }
+                return;
+            }
             if (arr.includes(value)) {
                 this.ruleForm[arrName] = arr.filter((x) => x !== value);
             } else {
                 this.ruleForm[arrName] = [...arr, value];
             }
+        },
+
+        canAccessAllSectors() {
+            const u = Alpine.store('app').currentUser || {};
+            return u.role === 'admin' || (u.allowed_profiles || []).includes('*');
+        },
+
+        clearRuleSectors() {
+            this.ruleForm.profile_ids = [];
+        },
+
+        selectAllAllowedSectors() {
+            this.ruleForm.profile_ids = (this.allowedSectors || []).map((s) => s.id);
         },
 
         async previewCurrentRule() {

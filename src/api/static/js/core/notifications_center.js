@@ -53,10 +53,11 @@ document.addEventListener('alpine:init', () => {
         p0UnreadCount: 0,
         latestP0: null,
         lastSeenAt: null,
-        tab: 'all',
+        tab: 'unread',
         popoverOpen: false,
         loading: false,
         syncing: false,
+        clearing: false,
         openMenuId: null,
         _pollTimer: null,
         _started: false,
@@ -109,17 +110,17 @@ document.addEventListener('alpine:init', () => {
             this.popoverOpen = !this.popoverOpen;
             this.openMenuId = null;
             if (this.popoverOpen) {
-                await this.fetchInbox({ limit: 18 });
+                await this.fetchInbox({ limit: 40 });
             }
         },
 
         async setTab(nextTab) {
             this.tab = nextTab;
             this.openMenuId = null;
-            await this.fetchInbox({ limit: 18 });
+            await this.fetchInbox({ limit: 40 });
         },
 
-        async fetchInbox({ limit = 18 } = {}) {
+        async fetchInbox({ limit = 40 } = {}) {
             this.loading = true;
             try {
                 const params = new URLSearchParams({ tab: this.tab, limit: String(limit) });
@@ -181,12 +182,37 @@ document.addEventListener('alpine:init', () => {
                 });
                 if (res.ok) {
                     this.items.forEach((it) => { it.is_read = true; });
+                    if (this.tab === 'unread') {
+                        this.items = [];
+                    }
                     this.unreadCount = 0;
                     this.p0UnreadCount = 0;
                     this.latestP0 = null;
                     _notifyToast('Toutes les notifications marquées comme lues', 'success', 2500);
                 }
             } catch (e) {}
+        },
+
+        async clearAll() {
+            if (this.clearing) return;
+            this.clearing = true;
+            try {
+                const res = await _apiFetch('/api/notifications/clear-all', {
+                    method: 'POST',
+                    body: JSON.stringify({}),
+                });
+                if (res.ok) {
+                    this.items = [];
+                    this.unreadCount = 0;
+                    this.p0UnreadCount = 0;
+                    this.latestP0 = null;
+                    this.openMenuId = null;
+                    _notifyToast('Liste nettoyée — seuls les prochains nouveaux avis et résultats suivis apparaîtront', 'success', 3200);
+                }
+            } catch (e) {
+            } finally {
+                this.clearing = false;
+            }
         },
 
         async muteTender(item) {
@@ -238,10 +264,13 @@ document.addEventListener('alpine:init', () => {
                 });
                 if (res.ok) {
                     const data = await res.json();
-                    await Promise.all([this.fetchInbox({ limit: 18 }), this.refreshUnreadCount()]);
                     const totalNew = (data.dossiers?.notifications_emitted || 0) + (data.matches?.emitted || 0) + (data.deadlines?.emitted || 0);
+                    if (totalNew > 0 && this.tab === 'all') {
+                        this.tab = 'unread';
+                    }
+                    await Promise.all([this.fetchInbox({ limit: 40 }), this.refreshUnreadCount()]);
                     _notifyToast(
-                        totalNew > 0 ? `${totalNew} nouvelle(s) alerte(s) détectée(s)` : 'Veille à jour (aucun nouvel événement)',
+                        totalNew > 0 ? `${totalNew} nouvelle(s) alerte(s) détectée(s)` : 'Aucune nouveauté depuis le dernier contrôle',
                         totalNew > 0 ? 'success' : 'info',
                         3500
                     );

@@ -7,7 +7,7 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="notificationsPage()" class="max-w-4xl mx-auto space-y-4">
+<div x-data="notificationsPage()" class="max-w-6xl mx-auto space-y-4">
     <!-- Header -->
     <div class="bg-[#11141b] rounded-3xl border border-white/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -25,11 +25,11 @@
         <div class="flex flex-wrap items-center gap-2">
             <button type="button" @click="syncNow()" :disabled="syncing"
                     class="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-bold disabled:opacity-50 tap-scale">
-                <span x-text="syncing ? 'Analyse...' : '🔄 Analyser maintenant'"></span>
+                <span x-text="syncing ? 'Recherche...' : '🔄 Nouveautés'"></span>
             </button>
-            <button type="button" @click="markAllRead()" :disabled="unreadCount === 0"
-                    class="px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.08] text-slate-200 text-xs font-semibold disabled:opacity-40 tap-scale">
-                ✓ Tout marquer lu
+            <button type="button" @click="clearAll()" :disabled="clearing || (items.length === 0 && unreadCount === 0)"
+                    class="px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-rose-500/15 border border-white/[0.08] text-slate-200 hover:text-rose-200 text-xs font-semibold disabled:opacity-40 tap-scale">
+                <span x-text="clearing ? '...' : '🧹 Nettoyer la liste'"></span>
             </button>
             <a href="/profil?tab=alerts"
                class="px-3 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-200 text-xs font-semibold tap-scale">
@@ -41,23 +41,20 @@
     <!-- Filter Bar (LinkedIn / Facebook style tabs + Source/Sector filters) -->
     <div class="bg-[#11141b] rounded-2xl border border-white/[0.07] p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div class="flex items-center gap-1 overflow-x-auto text-xs font-semibold">
-            <button type="button" @click="tab = 'all'; loadItems()"
-                    :class="tab === 'all' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-white'"
-                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">Tout</button>
             <button type="button" @click="tab = 'unread'; loadItems()"
-                    :class="tab === 'unread' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-white'"
+                    :class="tab === 'unread' ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/30' : 'text-slate-400 hover:text-white'"
                     class="px-3 py-1.5 rounded-xl whitespace-nowrap">
-                Non lus <span x-show="unreadCount > 0" class="ml-1 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px]" x-text="unreadCount"></span>
+                Nouveautés <span x-show="unreadCount > 0" class="ml-1 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px]" x-text="unreadCount"></span>
             </button>
-            <button type="button" @click="tab = 'dossiers'; loadItems()"
-                    :class="tab === 'dossiers' ? 'bg-amber-500/20 text-amber-200 border border-amber-500/30' : 'text-slate-400 hover:text-white'"
-                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">📌 Mes Dossiers (P0)</button>
             <button type="button" @click="tab = 'outcomes'; loadItems()"
                     :class="tab === 'outcomes' ? 'bg-rose-500/20 text-rose-200 border border-rose-500/30' : 'text-slate-400 hover:text-white'"
-                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">🏆 Résultats &amp; Annulations</button>
+                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">🏆 Résultats &amp; Prix Suivis</button>
             <button type="button" @click="tab = 'matches'; loadItems()"
-                    :class="tab === 'matches' ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/30' : 'text-slate-400 hover:text-white'"
+                    :class="tab === 'matches' ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-500/30' : 'text-slate-400 hover:text-white'"
                     class="px-3 py-1.5 rounded-xl whitespace-nowrap">🎯 Nouvelles Offres</button>
+            <button type="button" @click="tab = 'all'; loadItems()"
+                    :class="tab === 'all' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-white'"
+                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">Historique</button>
         </div>
 
         <div class="flex items-center gap-2 text-xs">
