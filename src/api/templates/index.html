@@ -616,66 +616,8 @@
                     </a>
                 </nav>
 
-                <!-- Right Controls: Live Market Pulse (BDC, AO, Urgency, Awards, Freshness) + Admin -->
+                <!-- Right Controls: Plus & Admin -->
                 <div class="flex items-center gap-1.5 flex-shrink-0">
-                    <div class="hidden md:flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.03] border border-white/[0.07] text-[11px] font-medium text-slate-400 tabular-nums whitespace-nowrap">
-                        <span class="w-1.5 h-1.5 rounded-full shrink-0"
-                              :class="(activeAudit?.total_unimported_count > 0) ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'"></span>
-
-                        <button type="button" @click="activeModule = 'feed'; sourceType = 'bdc'; fetchFeed()"
-                                class="hover:text-emerald-300 transition-colors"
-                                title="Afficher les Bons de Commande actifs">
-                            <span class="text-slate-200 font-semibold" x-text="(marketPulse?.active_bdc ?? activeAudit?.db_total_active ?? 0).toLocaleString('fr-FR')"></span> BDC
-                        </button>
-
-                        <span class="text-slate-600">&bull;</span>
-
-                        <button type="button" @click="activeModule = 'feed'; sourceType = 'ao'; fetchFeed()"
-                                class="hover:text-cyan-300 transition-colors"
-                                title="Afficher les Appels d'Offres actifs">
-                            <span class="text-cyan-300 font-semibold" x-text="(marketPulse?.active_ao ?? 0).toLocaleString('fr-FR')"></span> AO
-                        </button>
-
-                        <template x-if="(marketPulse?.closing_24h || 0) > 0">
-                            <span class="inline-flex items-center gap-1.5">
-                                <span class="text-slate-600">&bull;</span>
-                                <button type="button" @click="activeModule = 'feed'; selectedUrgency = '1d'; fetchFeed()"
-                                        class="text-amber-300 hover:text-amber-200 font-semibold transition-colors"
-                                        title="Consultations clôturant dans moins de 24h">
-                                    <span x-text="marketPulse.closing_24h"></span> &lt;24h
-                                </button>
-                            </span>
-                        </template>
-
-                        <template x-if="(marketPulse?.total_awards || 0) > 0">
-                            <span class="hidden 2xl:inline-flex items-center gap-1.5">
-                                <span class="text-slate-600">&bull;</span>
-                                <a href="/radar"
-                                   class="hover:text-indigo-300 transition-colors"
-                                   title="Archive des attributions (Radar)">
-                                    <span x-text="marketPulse.total_awards >= 1000 ? (Math.round(marketPulse.total_awards / 1000) + 'k') : marketPulse.total_awards"></span> attr.
-                                </a>
-                            </span>
-                        </template>
-
-                        <template x-if="(activeAudit?.total_unimported_count || 0) > 0 && currentUser.role === 'admin'">
-                            <span class="inline-flex items-center gap-1.5">
-                                <span class="text-slate-600">&bull;</span>
-                                <button type="button" @click="window.location.href = '/admin/ingestion'"
-                                        class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold">
-                                    +<span x-text="activeAudit.total_unimported_count"></span> manq.
-                                </button>
-                            </span>
-                        </template>
-
-                        <template x-if="marketPulse?.last_sync_display || ingestionData?.freshness?.last_sync_formatted">
-                            <span class="hidden 2xl:inline-flex items-center gap-1.5 text-slate-500">
-                                <span>&bull;</span>
-                                <span x-text="'Sync ' + (marketPulse?.last_sync_display || ingestionData?.freshness?.last_sync_formatted)"></span>
-                            </span>
-                        </template>
-                    </div>
-
                     <!-- Desktop "••• Plus" PWA Install & >=70% Alerts Menu -->
                     <div class="hidden md:block relative" @click.outside="plusOpen = false">
                         <button type="button" @click="plusOpen = !plusOpen"

@@ -32,7 +32,7 @@
         <button type="button"
                 x-show="tender.llm_reasoning || tender.xyz_evaluation"
                 @click="aiSynthesisModalOpen = true; moreMenuOpen = false"
-                class="sm:hidden w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold flex items-center justify-between gap-2">
+                class="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold flex items-center justify-between gap-2">
             <span>💡 Synthèse Moteur IA</span>
             <span x-show="tender.xyz_evaluation?.priority_tier"
                   class="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/35 font-mono text-[9px] font-bold"
