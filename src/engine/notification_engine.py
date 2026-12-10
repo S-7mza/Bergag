@@ -1,0 +1,296 @@
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Sequence
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import and_, desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.models.notification import (
+    EntityWatch,
+    Notification,
+    NotificationDelivery,
+    NotificationPreference,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _parse_hhmm(hhmm: str, default: tuple[int, int]) -> tuple[int, int]:
+    try:
+        parts = (hhmm or "").strip().split(":")
+        h, m = int(parts[0]), int(parts[1])
+        if 0 <= h <= 23 and 0 <= m <= 59:
+            return h, m
+    except Exception:
+        pass
+    return default
+
+
+def is_within_quiet_hours(
+    pref: Optional[NotificationPreference],
+    now_utc: Optional[datetime] = None,
+) -> bool:
+    """Checks whether `now_utc` falls inside the user's configured quiet-hours window."""
+    if pref is None or not pref.quiet_hours_enabled:
+        return False
+    now = now_utc or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    try:
+        tz = ZoneInfo(pref.timezone or "Africa/Casablanca")
+    except Exception:
+        tz = ZoneInfo("Africa/Casablanca")
+    local_dt = now.astimezone(tz)
+    cur_mins = local_dt.hour * 60 + local_dt.minute
+
+    sh, sm = _parse_hhmm(pref.quiet_start, (20, 0))
+    eh, em = _parse_hhmm(pref.quiet_end, (7, 30))
+    start_mins = sh * 60 + sm
+    end_mins = eh * 60 + em
+
+    if start_mins == end_mins:
+        return False
+    if start_mins < end_mins:
+        return start_mins <= cur_mins < end_mins
+    # Overnight span (e.g., 20:00 -> 07:30)
+    return cur_mins >= start_mins or cur_mins < end_mins
+
+
+class NotificationEngine:
+    """
+    Central event-driven notification router with:
+    - Idempotent deduplication per `(user_email, dedupe_key)`
+    - Facebook-style rollup aggregation on `group_key` for unread P2 items
+    - Quiet-hours respect with P0 bypass
+    - Delivery audit records
+    """
+
+    ROLLUP_WINDOW_HOURS = 12
+
+    @staticmethod
+    async def get_or_create_preference(
+        session: AsyncSession,
+        user_email: str,
+    ) -> NotificationPreference:
+        clean_email = user_email.strip().lower()
+        pref = (
+            await session.execute(
+                select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+            )
+        ).scalar_one_or_none()
+        if pref is None:
+            pref = NotificationPreference(
+                id=uuid.uuid4(),
+                user_email=clean_email,
+            )
+            session.add(pref)
+            await session.flush()
+        return pref
+
+    @classmethod
+    async def emit_notification(
+        cls,
+        session: AsyncSession,
+        *,
+        user_email: str,
+        priority: str,
+        category: str,
+        event_type: str,
+        dedupe_key: str,
+        title: str,
+        body: str,
+        portal_id: Optional[int] = None,
+        source_type: Optional[str] = None,
+        sector: Optional[str] = None,
+        payload: Optional[Dict[str, Any]] = None,
+        action_url: Optional[str] = None,
+        group_key: Optional[str] = None,
+        channels: Optional[Sequence[str]] = None,
+        now_utc: Optional[datetime] = None,
+    ) -> Optional[Notification]:
+        clean_email = (user_email or "").strip().lower()
+        if not clean_email or not dedupe_key:
+            return None
+
+        now = now_utc or datetime.now(timezone.utc)
+        prio = priority if priority in ("P0", "P1", "P2") else "P1"
+        payload_dict = dict(payload or {})
+
+        # 1. Idempotency check
+        existing = (
+            await session.execute(
+                select(Notification).where(
+                    Notification.user_email == clean_email,
+                    Notification.dedupe_key == dedupe_key,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return existing
+
+        # 2. Check if tender is explicitly muted by this user
+        if portal_id is not None and prio != "P0":
+            muted_watch = (
+                await session.execute(
+                    select(EntityWatch).where(
+                        EntityWatch.user_email == clean_email,
+                        EntityWatch.entity_type == "tender",
+                        EntityWatch.entity_key == str(portal_id),
+                        EntityWatch.muted.is_(True),
+                    )
+                )
+            ).scalar_one_or_none()
+            if muted_watch is not None:
+                return None
+
+        # 3. Facebook-style rollup grouping ONLY for P2 items when group_key is supplied
+        if prio == "P2" and group_key:
+            cutoff = now - timedelta(hours=cls.ROLLUP_WINDOW_HOURS)
+            rollup_target = (
+                await session.execute(
+                    select(Notification)
+                    .where(
+                        and_(
+                            Notification.user_email == clean_email,
+                            Notification.group_key == group_key,
+                            Notification.is_read.is_(False),
+                            Notification.archived_at.is_(None),
+                            Notification.created_at >= cutoff,
+                        )
+                    )
+                    .order_by(desc(Notification.created_at))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+
+            if rollup_target is not None:
+                cur_payload = dict(rollup_target.payload or {})
+                items = list(cur_payload.get("items") or [])
+                if not items:
+                    items.append(
+                        {
+                            "portal_id": rollup_target.portal_id,
+                            "source_type": rollup_target.source_type,
+                            "title": cur_payload.get("tender_title") or rollup_target.title,
+                            "score": cur_payload.get("score"),
+                            "action_url": rollup_target.action_url,
+                        }
+                    )
+                items.append(
+                    {
+                        "portal_id": portal_id,
+                        "source_type": source_type,
+                        "title": payload_dict.get("tender_title") or title,
+                        "score": payload_dict.get("score"),
+                        "action_url": action_url,
+                    }
+                )
+                rollup_target.grouped_count = len(items)
+                cur_payload["items"] = items[:25]
+                rollup_target.payload = cur_payload
+                sector_label = cur_payload.get("sector_label") or sector or "votre veille"
+                rollup_target.title = f"{rollup_target.grouped_count} nouvelles opportunités — {sector_label}"
+                rollup_target.body = (
+                    f"{rollup_target.grouped_count} consultations correspondent à vos critères dans {sector_label}. "
+                    "Cliquez pour consulter la sélection."
+                )
+                rollup_target.event_type = "NEW_MATCH_ROLLUP"
+                rollup_target.updated_at = now
+                await session.flush()
+                return rollup_target
+
+        # 4. Create standalone notification
+        notif = Notification(
+            id=uuid.uuid4(),
+            user_email=clean_email,
+            priority=prio,
+            category=category,
+            event_type=event_type,
+            dedupe_key=dedupe_key[:255],
+            group_key=group_key[:255] if group_key else None,
+            grouped_count=1,
+            portal_id=portal_id,
+            source_type=source_type,
+            sector=sector,
+            title=title[:512],
+            body=body,
+            payload=payload_dict,
+            action_url=action_url[:512] if action_url else None,
+            is_read=False,
+        )
+        session.add(notif)
+        await session.flush()
+
+        # 5. Record delivery plan respecting quiet hours & user preferences
+        pref = await cls.get_or_create_preference(session, clean_email)
+        in_quiet = is_within_quiet_hours(pref, now_utc=now)
+        bypass_quiet = prio == "P0" and bool(pref.p0_bypass_quiet_hours)
+
+        requested_channels = list(channels or ["in_app"])
+        if "in_app" not in requested_channels:
+            requested_channels.insert(0, "in_app")
+
+        for ch in requested_channels:
+            if ch == "in_app":
+                status = "sent"
+                sent_at = now
+            elif in_quiet and not bypass_quiet:
+                status = "skipped_quiet_hours"
+                sent_at = None
+            elif ch == "email_instant" and not pref.email_instant_enabled:
+                continue
+            elif ch == "pwa_push" and not pref.pwa_push_enabled:
+                continue
+            elif ch == "webhook" and not pref.webhook_url:
+                continue
+            else:
+                status = "pending"
+                sent_at = None
+
+            session.add(
+                NotificationDelivery(
+                    id=uuid.uuid4(),
+                    notification_id=notif.id,
+                    channel=ch,
+                    status=status,
+                    sent_at=sent_at,
+                )
+            )
+
+        await session.flush()
+        await cls._publish_realtime_hint(clean_email, notif)
+        return notif
+
+    @staticmethod
+    async def _publish_realtime_hint(user_email: str, notif: Notification) -> None:
+        r = None
+        try:
+            import json
+            from src.core.redis_bus import get_redis_client
+
+            r = await get_redis_client()
+            if r is None:
+                return
+            await r.publish(
+                f"bergag:notifications:{user_email}",
+                json.dumps(
+                    {
+                        "id": str(notif.id),
+                        "priority": notif.priority,
+                        "event_type": notif.event_type,
+                        "title": notif.title,
+                        "portal_id": notif.portal_id,
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+        except Exception:
+            pass
+        finally:
+            if r is not None:
+                try:
+                    await r.aclose()
+                except Exception:
+                    pass

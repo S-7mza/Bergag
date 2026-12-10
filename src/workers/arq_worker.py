@@ -7,7 +7,9 @@ from src.workers.tasks import (
     crawl_worker_on_startup,
     task_attachment_fetch_and_extract,
     task_backfill_ao_awards,
+    task_check_deadline_countdowns,
     task_drain_retry_queue,
+    task_evaluate_notifications,
     task_recalculate_scores,
     task_resume_batch,
     task_run_ao_sync,
@@ -31,6 +33,8 @@ class FastWorkerSettings:
         task_sync_ai_db,
         task_sync_all_profiles,
         task_send_daily_digest,
+        task_evaluate_notifications,
+        task_check_deadline_countdowns,
     ]
     queue_name = QUEUE_FAST
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

@@ -75,11 +75,16 @@
     </div>
 
     <!-- Segmented Tabs (Instagram / LinkedIn Style) -->
-    <div role="tablist" aria-label="Sections du profil" class="bg-[#11141b] p-1 rounded-2xl border border-white/[0.07] grid grid-cols-3 gap-1 text-xs font-semibold">
+    <div role="tablist" aria-label="Sections du profil" class="bg-[#11141b] p-1 rounded-2xl border border-white/[0.07] grid grid-cols-4 gap-1 text-[11px] sm:text-xs font-semibold">
         <button type="button" role="tab" :aria-selected="activeTab === 'access'" @click="activeTab = 'access'"
                 :class="activeTab === 'access' ? 'bg-white/[0.10] text-white shadow' : 'text-slate-400 hover:text-slate-200'"
                 class="py-2.5 rounded-xl transition-all tap-scale">
             🔐 Accès
+        </button>
+        <button type="button" role="tab" :aria-selected="activeTab === 'alerts'" @click="activeTab = 'alerts'"
+                :class="activeTab === 'alerts' ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 shadow' : 'text-slate-400 hover:text-slate-200'"
+                class="py-2.5 rounded-xl transition-all tap-scale">
+            🔔 Alertes
         </button>
         <button type="button" role="tab" :aria-selected="activeTab === 'prefs'" @click="activeTab = 'prefs'"
                 :class="activeTab === 'prefs' ? 'bg-white/[0.10] text-white shadow' : 'text-slate-400 hover:text-slate-200'"
@@ -115,6 +120,260 @@
                         <span class="text-emerald-400 font-bold shrink-0">✓</span>
                     </div>
                 </template>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 1b: Self-Service Alerts, Multi-Sector Rules & Watchlist -->
+    <div x-show="activeTab === 'alerts'" x-cloak class="space-y-4">
+        <!-- Rules Card -->
+        <div class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Règles de Veille &amp; Secteurs</h2>
+                    <p class="text-[11px] text-slate-400">Définissez vos secteurs Core (instant) vs Adjacents (digest) et seuils BDC / AO.</p>
+                </div>
+                <button type="button" @click="openNewRuleModal()"
+                        class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shrink-0 tap-scale">
+                    + Nouvelle règle
+                </button>
+            </div>
+
+            <div class="space-y-2">
+                <template x-for="rule in alertRules" :key="rule.id">
+                    <div class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] flex items-start justify-between gap-3">
+                        <div class="min-w-0 space-y-1">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="text-xs font-bold text-white" x-text="rule.name"></span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase"
+                                      :class="rule.tier === 'core' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-indigo-500/20 text-indigo-300'"
+                                      x-text="rule.tier"></span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/[0.05] text-slate-300"
+                                      x-text="'BDC ≥' + Math.round(rule.min_score_bdc) + '% · AO ≥' + Math.round(rule.min_score_ao) + '%'"></span>
+                            </div>
+                            <div class="flex flex-wrap gap-1 text-[10px] text-slate-400">
+                                <template x-for="pid in (rule.profile_ids || [])" :key="pid">
+                                    <span class="px-2 py-0.5 rounded bg-white/[0.04] text-slate-200"
+                                          x-text="pid === '*' ? '🌐 Tous secteurs' : (getProfileMeta(pid).icon + ' ' + getProfileMeta(pid).profile_name)"></span>
+                                </template>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" @click="openEditRuleModal(rule)"
+                                    class="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 font-semibold">Éditer</button>
+                            <button type="button" @click="deleteRule(rule.id)"
+                                    class="px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-xs text-rose-300" title="Supprimer">✕</button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+
+        <!-- Quiet Hours & Channels -->
+        <div class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-4 space-y-3">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Canaux &amp; Heures Calmes (Africa/Casablanca)</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <label class="flex items-center justify-between p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                    <span class="text-slate-200 font-medium">Mode Ne Pas Déranger</span>
+                    <input type="checkbox" x-model="alertPrefs.quiet_hours_enabled" class="accent-emerald-500 w-4 h-4">
+                </label>
+                <label class="flex items-center justify-between p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                    <span class="text-slate-200 font-medium">P0 Dossiers contourne (24/7)</span>
+                    <input type="checkbox" x-model="alertPrefs.p0_bypass_quiet_hours" class="accent-rose-500 w-4 h-4">
+                </label>
+                <div class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.06] flex items-center justify-between gap-2">
+                    <span class="text-slate-400">Plage calme</span>
+                    <div class="flex items-center gap-1.5 font-mono">
+                        <input type="time" x-model="alertPrefs.quiet_start" class="bg-slate-900 border border-white/10 rounded-lg px-2 py-1 text-white">
+                        <span>→</span>
+                        <input type="time" x-model="alertPrefs.quiet_end" class="bg-slate-900 border border-white/10 rounded-lg px-2 py-1 text-white">
+                    </div>
+                </div>
+                <div class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.06] flex items-center justify-between gap-2">
+                    <span class="text-slate-400">Digest Matin</span>
+                    <div class="flex items-center gap-2">
+                        <input type="checkbox" x-model="alertPrefs.digest_enabled" class="accent-emerald-500 w-4 h-4">
+                        <input type="number" min="0" max="23" x-model="alertPrefs.digest_hour" class="w-14 bg-slate-900 border border-white/10 rounded-lg px-2 py-1 text-white font-mono">
+                        <span class="text-slate-500">h</span>
+                    </div>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <label class="flex items-center justify-between p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                    <span class="text-slate-200 font-medium">E-mails instantanés (P0 / Sniper)</span>
+                    <input type="checkbox" x-model="alertPrefs.email_instant_enabled" class="accent-emerald-500 w-4 h-4">
+                </label>
+                <label class="flex items-center justify-between p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                    <span class="text-slate-200 font-medium">Notifications Push Navigateur (PWA)</span>
+                    <input type="checkbox" x-model="alertPrefs.pwa_push_enabled" class="accent-emerald-500 w-4 h-4">
+                </label>
+            </div>
+            <div class="space-y-1">
+                <label class="text-[11px] font-semibold text-slate-400">Webhook externe (Slack / Teams / n8n / WhatsApp bridge)</label>
+                <input type="url" x-model="alertPrefs.webhook_url" placeholder="https://hooks.slack.com/services/..."
+                       class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-xs text-white font-mono">
+            </div>
+            <button type="button" @click="savePreferences()" :disabled="savingPrefs"
+                    class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold disabled:opacity-50 tap-scale">
+                <span x-text="savingPrefs ? 'Enregistrement...' : 'Enregistrer mes préférences'"></span>
+            </button>
+        </div>
+
+        <!-- Watchlist -->
+        <div class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-4 space-y-2.5">
+            <div class="flex items-center justify-between">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Mes Suivis (Dossiers, Acheteurs, Concurrents)</h2>
+                <span class="text-[11px] font-mono text-slate-500" x-text="watches.length + ' élément(s)'"></span>
+            </div>
+            <div x-show="watches.length === 0" class="text-xs text-slate-500 py-2">
+                Aucun suivi actif. Retenez un dossier dans le flux ou cliquez sur « 🔔 Suivre » dans Radar.
+            </div>
+            <div class="divide-y divide-white/[0.05]">
+                <template x-for="w in watches" :key="w.id">
+                    <div class="py-2 flex items-center justify-between gap-2 text-xs">
+                        <div class="min-w-0">
+                            <span class="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-mono uppercase text-slate-300 mr-1.5" x-text="w.entity_type"></span>
+                            <span class="text-slate-200 font-medium truncate" x-text="w.entity_label"></span>
+                            <span x-show="w.muted" class="ml-1 text-[10px] text-amber-400">(muet)</span>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" @click="toggleWatchMute(w)"
+                                    class="px-2 py-1 rounded-lg bg-white/[0.05] text-[11px] text-slate-300"
+                                    x-text="w.muted ? 'Réactiver' : 'Couper'"></button>
+                            <button type="button" @click="removeWatch(w)"
+                                    class="px-2 py-1 rounded-lg bg-rose-500/10 text-[11px] text-rose-300">✕</button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+
+    <!-- Rule Editor Modal -->
+    <div x-show="ruleModalOpen" x-cloak class="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3">
+        <div @click.outside="ruleModalOpen = false" class="bg-[#11141b] border border-white/10 rounded-3xl shadow-2xl w-full max-w-xl max-h-[88vh] overflow-y-auto p-5 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-sm font-extrabold text-white" x-text="editingRuleId ? 'Modifier la règle de veille' : 'Nouvelle règle de veille'"></h3>
+                <button type="button" @click="ruleModalOpen = false" class="p-1.5 rounded-lg bg-white/[0.06] text-slate-300 text-xs">✕</button>
+            </div>
+
+            <div class="space-y-3 text-xs">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div class="sm:col-span-2">
+                        <label class="text-[11px] text-slate-400 block mb-1">Nom de la règle</label>
+                        <input type="text" x-model="ruleForm.name" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white">
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Priorité / Tier</label>
+                        <select x-model="ruleForm.tier" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white">
+                            <option value="core">Core (Sniper)</option>
+                            <option value="adjacent">Adjacent (Digest)</option>
+                            <option value="radar">Radar</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Secteurs surveillés</label>
+                    <div class="flex flex-wrap gap-1.5">
+                        <template x-for="sec in allowedSectors" :key="sec.id">
+                            <button type="button" @click="toggleRuleArray('profile_ids', sec.id)"
+                                    :class="ruleForm.profile_ids.includes(sec.id) ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200' : 'bg-[#0a0c10] border-white/10 text-slate-400'"
+                                    class="px-2.5 py-1 rounded-xl border text-[11px] font-semibold">
+                                <span x-text="(sec.icon || '') + ' ' + sec.name"></span>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="p-2.5 rounded-xl bg-[#0a0c10] border border-white/10 space-y-1">
+                        <div class="flex justify-between">
+                            <span class="text-slate-300 font-semibold">Seuil BDC</span>
+                            <span class="font-mono text-emerald-400 font-bold" x-text="ruleForm.min_score_bdc + '%'"></span>
+                        </div>
+                        <input type="range" min="40" max="95" step="5" x-model="ruleForm.min_score_bdc" class="w-full accent-emerald-500">
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-[#0a0c10] border border-white/10 space-y-1">
+                        <div class="flex justify-between">
+                            <span class="text-slate-300 font-semibold">Seuil AO</span>
+                            <span class="font-mono text-cyan-400 font-bold" x-text="ruleForm.min_score_ao + '%'"></span>
+                        </div>
+                        <input type="range" min="40" max="95" step="5" x-model="ruleForm.min_score_ao" class="w-full accent-cyan-500">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Types de marché</label>
+                        <div class="flex gap-2">
+                            <button type="button" @click="toggleRuleArray('source_types', 'bdc')"
+                                    :class="ruleForm.source_types.includes('bdc') ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200' : 'bg-[#0a0c10] border-white/10 text-slate-400'"
+                                    class="flex-1 py-1.5 rounded-xl border font-bold">BDC</button>
+                            <button type="button" @click="toggleRuleArray('source_types', 'ao')"
+                                    :class="ruleForm.source_types.includes('ao') ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-200' : 'bg-[#0a0c10] border-white/10 text-slate-400'"
+                                    class="flex-1 py-1.5 rounded-xl border font-bold">AO</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Mode de groupement</label>
+                        <select x-model="ruleForm.grouping_mode" class="w-full px-3 py-1.5 rounded-xl bg-[#0a0c10] border border-white/10 text-white">
+                            <option value="instant">Instantané (1 carte / offre)</option>
+                            <option value="rollup">Rollup Facebook (groupé par heure)</option>
+                            <option value="digest">Digest uniquement</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Régions / Villes (virgules)</label>
+                        <input type="text" x-model="ruleForm.regions_text" placeholder="Rabat, Casablanca, Tanger"
+                               class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white">
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Délai min avant clôture (h)</label>
+                        <input type="number" min="0" max="720" x-model="ruleForm.min_hours_to_deadline"
+                               class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white font-mono">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Mots-clés requis (optionnel)</label>
+                        <input type="text" x-model="ruleForm.include_keywords_text" placeholder="serveur, firewall, siem"
+                               class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white">
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Mots-clés exclus (optionnel)</label>
+                        <input type="text" x-model="ruleForm.exclude_keywords_text" placeholder="gardiennage, peinture"
+                               class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white">
+                    </div>
+                </div>
+
+                <!-- 7-Day Simulator -->
+                <div class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-[11px] font-semibold text-slate-300">Simulateur anti-bruit (7 derniers jours)</span>
+                        <button type="button" @click="previewCurrentRule()" :disabled="previewLoading"
+                                class="px-3 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-200 text-[11px] font-bold">
+                            <span x-text="previewLoading ? 'Simulation...' : '🔍 Tester cette règle'"></span>
+                        </button>
+                    </div>
+                    <template x-if="rulePreview">
+                        <div class="text-[11px] text-emerald-300 font-semibold">
+                            <span x-text="rulePreview.matched_count + ' offre(s) correspondante(s) sur ' + rulePreview.days + 'j (' + rulePreview.bdc_count + ' BDC, ' + rulePreview.ao_count + ' AO)'"></span>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.07]">
+                <button type="button" @click="ruleModalOpen = false" class="px-4 py-2 rounded-xl bg-white/[0.05] text-slate-300 text-xs font-semibold">Annuler</button>
+                <button type="button" @click="saveRule()" :disabled="savingRule"
+                        class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold">
+                    <span x-text="savingRule ? 'Sauvegarde...' : 'Enregistrer la règle'"></span>
+                </button>
             </div>
         </div>
     </div>

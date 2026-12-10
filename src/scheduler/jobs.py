@@ -974,6 +974,13 @@ async def dispatch_unified_arq_tick(
         dispatched_slots.add(dce_slot)
         dispatched_now.append(dce_slot)
 
+    # 9. Hourly :05 (07:05-22:05): Pre-bid submission deadline countdown reminders (J-3, J-1, H-6)
+    countdown_slot = f"deadline_countdowns:{today_str}-{now_local.hour:02d}"
+    if 7 <= now_local.hour <= 22 and now_local.minute >= 5 and countdown_slot not in dispatched_slots:
+        await enq("task_check_deadline_countdowns", queue_name=QUEUE_FAST)
+        dispatched_slots.add(countdown_slot)
+        dispatched_now.append(countdown_slot)
+
     return dispatched_now
 
 

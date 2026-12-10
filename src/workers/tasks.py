@@ -62,6 +62,7 @@ async def task_sync_all_profiles(
                 await update_job_state(job_id, progress=pct, message=f"Synchronisation profil {pid} ({idx}/{total})")
 
     await bump_feed_cache_epoch(profile_name)
+    await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
     if job_id:
         await update_job_state(job_id, status="complete", progress=100, message="Synchronisation terminée", result=reports)
     return {"profiles_synced": len(reports), "reports": reports}
@@ -914,7 +915,7 @@ async def task_run_awards_sync(
         if resume_batch_id:
             aw_snap, aw_cb = _make_awards_resume_callback(resume_batch_id, max_pages=pages)
             await publish_live_ingestion_state("awards", aw_snap, ttl_seconds=120)
-            return await AwardsIngestionPipeline().run(
+            res = await AwardsIngestionPipeline().run(
                 max_pages=pages,
                 page_size=page_size,
                 date_start=date_start,
@@ -927,7 +928,9 @@ async def task_run_awards_sync(
                 progress_callback=aw_cb,
                 start_page=start_page,
             )
-        return await awards_batch_manager.execute_sync(
+            await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
+            return res
+        res = await awards_batch_manager.execute_sync(
             pages=pages,
             page_size=page_size,
             date_start=date_start,
@@ -938,6 +941,8 @@ async def task_run_awards_sync(
             full_backfill=full_backfill,
             start_page=start_page,
         )
+        await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
+        return res
     finally:
         stop_evt.set()
         if mirror_task is not None:
@@ -1225,6 +1230,7 @@ async def task_run_lifecycle_housekeeping(ctx: Dict[str, Any]) -> Dict[str, Any]
         res_prune = await sess.execute(delete(RawIngestionLog).where(RawIngestionLog.fetched_at < cutoff_raw))
         await sess.commit()
     orphans_linked = await reconcile_orphan_awards(limit=150)
+    await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
     return {
         **e7,
         "orphans_linked": orphans_linked,
@@ -1355,3 +1361,44 @@ async def task_sync_ai_db(
                 st["detail"] = str(exc)[:120]
         await _emit("failed", 100, f"Échec Diagnostic IA : {exc}", error=str(exc))
         raise
+
+
+async def task_evaluate_notifications(
+    ctx: Dict[str, Any],
+    hours_lookback: int = 24,
+) -> Dict[str, Any]:
+    """Evaluates tracked dossier lifecycle outcomes + new multi-sector matches and dispatches pending alerts."""
+    from src.database.session import async_session_factory
+    from src.engine.notification_watcher import (
+        evaluate_new_matches_for_users,
+        watch_tracked_dossiers,
+    )
+
+    async with async_session_factory() as session:
+        dossier_res = await watch_tracked_dossiers(session)
+        match_res = await evaluate_new_matches_for_users(session, hours_lookback=hours_lookback)
+
+    # Best-effort external delivery flush (instant P0/P1 emails & webhooks)
+    delivery_res: Dict[str, Any] = {}
+    try:
+        from src.services.alert_service import dispatch_pending_notification_deliveries
+
+        async with async_session_factory() as session:
+            delivery_res = await dispatch_pending_notification_deliveries(session)
+    except Exception as e:
+        logger.debug(f"Pending notification delivery flush skipped: {e}")
+
+    return {
+        "dossiers": dossier_res,
+        "matches": match_res,
+        "deliveries": delivery_res,
+    }
+
+
+async def task_check_deadline_countdowns(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Checks pre-bid dossiers approaching submission deadlines (J-3, J-1, H-6)."""
+    from src.database.session import async_session_factory
+    from src.engine.notification_watcher import check_deadline_countdowns
+
+    async with async_session_factory() as session:
+        return await check_deadline_countdowns(session)

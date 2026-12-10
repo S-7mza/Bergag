@@ -209,3 +209,32 @@ class WebhookDispatcher:
         except Exception as e:
             logger.error(f"Failed to deliver webhook notification to {url}: {e}")
             return False
+
+    async def send_lifecycle_notification(
+        self,
+        webhook_url: str,
+        notif_data: Dict[str, Any],
+    ) -> bool:
+        """Dispatches a structured P0/P1 notification event to Slack, Teams, n8n, or WhatsApp bridge."""
+        if not webhook_url:
+            return False
+        app_base_url = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
+        action_url = notif_data.get("action_url") or "/notifications"
+        full_url = action_url if action_url.startswith("http") else f"{app_base_url}{action_url}"
+        prio = notif_data.get("priority", "P1")
+        title = notif_data.get("title", "Alerte Bergag")
+        body = notif_data.get("body", "")
+
+        payload = {
+            "event": notif_data.get("event_type", "NOTIFICATION"),
+            "priority": prio,
+            "category": notif_data.get("category"),
+            "portal_id": notif_data.get("portal_id"),
+            "title": title,
+            "body": body,
+            "action_url": full_url,
+            "payload": notif_data.get("payload") or {},
+            "text": f"*[{prio}] {title}*\n{body}\n{full_url}",
+            "formatted_text": f"[{prio}] {title}\n{body}\n{full_url}",
+        }
+        return await self._dispatch_http(webhook_url, payload)

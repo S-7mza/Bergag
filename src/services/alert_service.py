@@ -1,12 +1,16 @@
 import logging
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.alerts.email_dispatcher import EmailDispatcher
+from src.alerts.webhook_dispatcher import WebhookDispatcher
 from src.config.settings import settings
 from src.db.repositories.tender_repo import TenderRepository
 from src.engine.scoring_cascade import CascadeEvaluationResult
+from src.models.notification import Notification, NotificationDelivery, NotificationPreference
 from src.profiles.schema import CompanyProfileSchema
 
 logger = logging.getLogger(__name__)
@@ -75,3 +79,82 @@ class AlertRoutingService:
                 if ok:
                     sent += 1
         return sent
+
+
+async def dispatch_pending_notification_deliveries(
+    session: AsyncSession,
+    *,
+    limit: int = 50,
+) -> Dict[str, int]:
+    """Flushes pending `email_instant` and `webhook` notification deliveries."""
+    stmt = (
+        select(NotificationDelivery, Notification)
+        .join(Notification, NotificationDelivery.notification_id == Notification.id)
+        .where(
+            NotificationDelivery.status == "pending",
+            NotificationDelivery.channel.in_(["email_instant", "webhook"]),
+        )
+        .limit(limit)
+    )
+    rows = (await session.execute(stmt)).all()
+    if not rows:
+        return {"processed": 0, "sent": 0, "failed": 0}
+
+    email_disp = EmailDispatcher()
+    hook_disp = WebhookDispatcher()
+    pref_cache: Dict[str, Optional[NotificationPreference]] = {}
+
+    sent_cnt = 0
+    failed_cnt = 0
+    now = datetime.now(timezone.utc)
+
+    for deliv, notif in rows:
+        u_email = notif.user_email.strip().lower()
+        if u_email not in pref_cache:
+            pref_cache[u_email] = (
+                await session.execute(
+                    select(NotificationPreference).where(NotificationPreference.user_email == u_email)
+                )
+            ).scalar_one_or_none()
+        pref = pref_cache[u_email]
+
+        notif_dict = {
+            "id": str(notif.id),
+            "priority": notif.priority,
+            "category": notif.category,
+            "event_type": notif.event_type,
+            "portal_id": notif.portal_id,
+            "source_type": notif.source_type,
+            "title": notif.title,
+            "body": notif.body,
+            "payload": notif.payload or {},
+            "action_url": notif.action_url,
+        }
+
+        try:
+            ok = False
+            if deliv.channel == "email_instant":
+                ok = await email_disp.send_notification_alert(notif_dict, u_email)
+            elif deliv.channel == "webhook":
+                target_hook = pref.webhook_url if pref else None
+                if target_hook:
+                    ok = await hook_disp.send_lifecycle_notification(target_hook, notif_dict)
+                else:
+                    deliv.status = "skipped_no_webhook"
+                    continue
+
+            if ok:
+                deliv.status = "sent"
+                deliv.sent_at = now
+                sent_cnt += 1
+            else:
+                deliv.status = "failed"
+                deliv.error_message = "Delivery returned False"
+                failed_cnt += 1
+        except Exception as exc:
+            deliv.status = "failed"
+            deliv.error_message = str(exc)[:300]
+            failed_cnt += 1
+
+    await session.commit()
+    return {"processed": len(rows), "sent": sent_cnt, "failed": failed_cnt}

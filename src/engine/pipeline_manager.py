@@ -56,7 +56,8 @@ class PipelineManager:
         bid_amount_mad: Optional[float] = None,
         profile_id: Optional[str] = None,
         session: Optional[AsyncSession] = None,
-        tender_metadata: Optional[Dict[str, Any]] = None
+        tender_metadata: Optional[Dict[str, Any]] = None,
+        user_email: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Records or updates a tender in the user pipeline.
@@ -163,6 +164,46 @@ class PipelineManager:
             except Exception as e:
                 await session.rollback()
                 logger.warning(f"DB sync error for pipeline action #{portal_id}: {e}")
+
+            # Auto-follow / auto-mute in EntityWatch for lifecycle notifications
+            if user_email:
+                try:
+                    from src.models.notification import EntityWatch
+
+                    clean_email = user_email.strip().lower()
+                    act_l = (action or "").lower()
+                    watch = (
+                        await session.execute(
+                            select(EntityWatch).where(
+                                EntityWatch.user_email == clean_email,
+                                EntityWatch.entity_type == "tender",
+                                EntityWatch.entity_key == str(portal_id),
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if act_l in ("shortlisted", "in_preparation", "in_prep", "bidded"):
+                        if watch is None:
+                            session.add(
+                                EntityWatch(
+                                    id=uuid.uuid4(),
+                                    user_email=clean_email,
+                                    entity_type="tender",
+                                    entity_key=str(portal_id),
+                                    entity_label=entry.get("title") or f"Consultation #{portal_id}",
+                                    watch_reason="auto_pipeline",
+                                    muted=False,
+                                )
+                            )
+                        else:
+                            watch.muted = False
+                            if entry.get("title"):
+                                watch.entity_label = entry.get("title")
+                        await session.commit()
+                    elif act_l in ("rejected", "deleted") and watch is not None:
+                        watch.muted = True
+                        await session.commit()
+                except Exception as we:
+                    logger.debug(f"Auto-watch sync skipped for #{portal_id}: {we}")
 
         logger.info(f"Pipeline updated: tender #{portal_id} set to '{action}'")
         return entry
@@ -310,7 +351,12 @@ class PipelineManager:
             return mem.get("action")
         return None
 
-    async def remove_item(self, portal_id: int, session: Optional[AsyncSession] = None) -> bool:
+    async def remove_item(
+        self,
+        portal_id: int,
+        session: Optional[AsyncSession] = None,
+        user_email: Optional[str] = None,
+    ) -> bool:
         """Soft-deletes a tender from active pipeline tracking while preserving audit history."""
         now_iso = datetime.now(timezone.utc).isoformat()
         existing = dict(self._memory_pipeline.get(portal_id) or {"portal_id": portal_id})
@@ -342,6 +388,25 @@ class PipelineManager:
             except Exception as e:
                 await session.rollback()
                 logger.warning(f"DB pipeline soft-delete error #{portal_id}: {e}")
+
+            if user_email:
+                try:
+                    from src.models.notification import EntityWatch
+
+                    watch = (
+                        await session.execute(
+                            select(EntityWatch).where(
+                                EntityWatch.user_email == user_email.strip().lower(),
+                                EntityWatch.entity_type == "tender",
+                                EntityWatch.entity_key == str(portal_id),
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if watch is not None:
+                        watch.muted = True
+                        await session.commit()
+                except Exception:
+                    pass
 
         return True
 

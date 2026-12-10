@@ -459,7 +459,37 @@
                 if (token) headers['Authorization'] = `Bearer ${token}`;
             } catch (e) {}
 
-            // Primary: dedicated endpoint checking rule, AI, and XYZ scores across user's profile
+            // Primary: Server-persisted Notification Center (covers P0 outcomes, cancellations & user rules)
+            try {
+                const notifRes = await fetch('/api/notifications?tab=unread&limit=15', {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                    headers,
+                });
+                if (notifRes.status === 401) {
+                    return { status: 401, items: [] };
+                }
+                if (notifRes.ok) {
+                    const nPayload = await notifRes.json();
+                    const nItems = Array.isArray(nPayload.items) ? nPayload.items : [];
+                    if (nItems.length > 0) {
+                        const mapped = nItems.map((n) => ({
+                            portal_id: n.portal_id || n.id,
+                            source_type: n.source_type || (n.priority === 'P0' ? 'P0' : 'bdc'),
+                            reference: n.payload?.reference || '',
+                            title: n.title,
+                            buyer_name: n.payload?.buyer_name || n.body,
+                            score: Number(n.payload?.score ?? (n.priority === 'P0' ? 100 : 75)),
+                            url: n.action_url || '/notifications',
+                            priority: n.priority,
+                            notification_id: n.id,
+                        }));
+                        return { status: 200, items: mapped };
+                    }
+                }
+            } catch (e) {}
+
+            // Secondary: high-score feed check across user's active profile
             const qs = new URLSearchParams({
                 profile_name: profile,
                 min_score: String(MIN_SCORE_THRESHOLD),

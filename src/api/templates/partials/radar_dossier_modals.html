@@ -33,6 +33,12 @@
                 <button type="button" @click="openCompetitorDossier(competitorDossier?.winner_name, null)"
                         :class="!competitorDossierYear ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
                         class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold">Tout</button>
+                <button type="button"
+                        x-show="competitorDossier?.winner_name"
+                        @click="$store.notifications && $store.notifications.toggleWatch('competitor', competitorDossier.winner_name, competitorDossier.winner_name)"
+                        :class="$store.notifications?.isFollowing('competitor', competitorDossier?.winner_name) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'"
+                        class="px-2.5 py-1 rounded-lg border text-[11px] font-bold shrink-0"
+                        x-text="$store.notifications?.isFollowing('competitor', competitorDossier?.winner_name) ? '🔔 Suivi' : '🔔 Suivre'"></button>
                 <button type="button" @click="closeAllDossiers()" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs ml-1" title="Fermer">✕</button>
             </div>
         </div>
@@ -150,6 +156,12 @@
                 <button type="button" @click="openBuyerDossier(buyerDossier?.buyer_name, 0)"
                         :class="buyerDossierYear === 0 ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
                         class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold">Tout</button>
+                <button type="button"
+                        x-show="buyerDossier?.buyer_name"
+                        @click="$store.notifications && $store.notifications.toggleWatch('buyer', buyerDossier.buyer_name, buyerDossier.buyer_name)"
+                        :class="$store.notifications?.isFollowing('buyer', buyerDossier?.buyer_name) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'"
+                        class="px-2.5 py-1 rounded-lg border text-[11px] font-bold shrink-0"
+                        x-text="$store.notifications?.isFollowing('buyer', buyerDossier?.buyer_name) ? '🔔 Suivi' : '🔔 Suivre'"></button>
                 <button type="button" @click="closeAllDossiers()" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs ml-1" title="Fermer">✕</button>
             </div>
         </div>

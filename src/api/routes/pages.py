@@ -37,6 +37,19 @@ async def user_profile_page(
     return templates.TemplateResponse(request, "pages/profile.html", _page_ctx(ssr_user, active_nav="profile"))
 
 
+@router.get("/notifications", response_class=HTMLResponse)
+async def notifications_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
+    """Full LinkedIn/Facebook-style Notification Center inbox."""
+    return templates.TemplateResponse(
+        request,
+        "pages/notifications.html",
+        _page_ctx(ssr_user, active_nav="notifications"),
+    )
+
+
 @router.get("/ao/{portal_id}", response_class=HTMLResponse)
 async def ao_detail_page(
     portal_id: int,

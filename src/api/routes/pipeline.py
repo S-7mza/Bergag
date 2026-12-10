@@ -40,7 +40,8 @@ async def record_user_action(
         bid_amount_mad=req.bid_amount_mad,
         profile_id=req.profile_id,
         session=session,
-        tender_metadata=req.tender_metadata
+        tender_metadata=req.tender_metadata,
+        user_email=user.email,
     )
     return UserActionResponse(
         success=True,
@@ -57,7 +58,7 @@ async def remove_from_pipeline(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Soft-deletes a tender from active pipeline tracking while preserving history."""
-    await pipeline_manager.remove_item(portal_id, session=session)
+    await pipeline_manager.remove_item(portal_id, session=session, user_email=user.email)
     return {"success": True, "soft_deleted": True, "message": f"Dossier #{portal_id} supprimé."}
 
 

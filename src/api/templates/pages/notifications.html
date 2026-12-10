@@ -1,0 +1,178 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Centre de Notifications &bull; Bergag{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/pages/notifications.js?v=20261210a"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="notificationsPage()" class="max-w-4xl mx-auto space-y-4">
+    <!-- Header -->
+    <div class="bg-[#11141b] rounded-3xl border border-white/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+            <div class="flex items-center gap-2">
+                <h1 class="text-lg font-extrabold text-white tracking-tight">🔔 Centre de Notifications Avant-Vente</h1>
+                <span x-show="p0UnreadCount > 0" x-cloak
+                      class="px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[11px] font-bold"
+                      x-text="p0UnreadCount + ' urgent(s)'"></span>
+            </div>
+            <p class="text-xs text-slate-400 mt-0.5">
+                Nouvelles opportunités BDC &amp; AO, attributions concurrentes avec prix, annulations et échéances.
+            </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" @click="syncNow()" :disabled="syncing"
+                    class="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-bold disabled:opacity-50 tap-scale">
+                <span x-text="syncing ? 'Analyse...' : '🔄 Analyser maintenant'"></span>
+            </button>
+            <button type="button" @click="markAllRead()" :disabled="unreadCount === 0"
+                    class="px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.08] text-slate-200 text-xs font-semibold disabled:opacity-40 tap-scale">
+                ✓ Tout marquer lu
+            </button>
+            <a href="/profil?tab=alerts"
+               class="px-3 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-200 text-xs font-semibold tap-scale">
+                ⚙️ Mes Règles &amp; Secteurs
+            </a>
+        </div>
+    </div>
+
+    <!-- Filter Bar (LinkedIn / Facebook style tabs + Source/Sector filters) -->
+    <div class="bg-[#11141b] rounded-2xl border border-white/[0.07] p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div class="flex items-center gap-1 overflow-x-auto text-xs font-semibold">
+            <button type="button" @click="tab = 'all'; loadItems()"
+                    :class="tab === 'all' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-white'"
+                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">Tout</button>
+            <button type="button" @click="tab = 'unread'; loadItems()"
+                    :class="tab === 'unread' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-white'"
+                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">
+                Non lus <span x-show="unreadCount > 0" class="ml-1 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px]" x-text="unreadCount"></span>
+            </button>
+            <button type="button" @click="tab = 'dossiers'; loadItems()"
+                    :class="tab === 'dossiers' ? 'bg-amber-500/20 text-amber-200 border border-amber-500/30' : 'text-slate-400 hover:text-white'"
+                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">📌 Mes Dossiers (P0)</button>
+            <button type="button" @click="tab = 'outcomes'; loadItems()"
+                    :class="tab === 'outcomes' ? 'bg-rose-500/20 text-rose-200 border border-rose-500/30' : 'text-slate-400 hover:text-white'"
+                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">🏆 Résultats &amp; Annulations</button>
+            <button type="button" @click="tab = 'matches'; loadItems()"
+                    :class="tab === 'matches' ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/30' : 'text-slate-400 hover:text-white'"
+                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">🎯 Nouvelles Offres</button>
+        </div>
+
+        <div class="flex items-center gap-2 text-xs">
+            <select x-model="sourceFilter" @change="loadItems()"
+                    class="bg-[#0a0c10] border border-white/10 rounded-xl px-2.5 py-1.5 text-slate-200 text-xs">
+                <option value="all">BDC &amp; AO</option>
+                <option value="bdc">BDC uniquement</option>
+                <option value="ao">AO uniquement</option>
+            </select>
+            <select x-model="sectorFilter" @change="loadItems()"
+                    class="bg-[#0a0c10] border border-white/10 rounded-xl px-2.5 py-1.5 text-slate-200 text-xs max-w-[180px]">
+                <option value="all">Tous secteurs</option>
+                <template x-for="sec in sectors" :key="sec.id">
+                    <option :value="sec.id" x-text="(sec.icon || '') + ' ' + sec.name"></option>
+                </template>
+            </select>
+        </div>
+    </div>
+
+    <!-- Feed List -->
+    <div x-show="loading" class="py-12 text-center text-xs text-slate-400">Chargement de votre boîte d'alertes...</div>
+
+    <div x-show="!loading && items.length === 0" x-cloak
+         class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-8 text-center space-y-3">
+        <div class="text-3xl">🔕</div>
+        <div class="text-sm font-bold text-white">Aucune notification dans cette vue</div>
+        <p class="text-xs text-slate-400 max-w-md mx-auto">
+            Configurez vos secteurs prioritaires et mots-clés dans votre profil, ou lancez une analyse immédiate de vos dossiers suivis.
+        </p>
+        <div class="flex justify-center gap-2 pt-2">
+            <button type="button" @click="syncNow()" class="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">Analyser maintenant</button>
+            <a href="/profil?tab=alerts" class="px-4 py-2 rounded-xl bg-white/[0.06] text-slate-200 text-xs font-semibold">Configurer mes règles</a>
+        </div>
+    </div>
+
+    <div x-show="!loading && items.length > 0" class="space-y-2.5">
+        <template x-for="item in items" :key="item.id">
+            <div class="bg-[#11141b] rounded-2xl border p-4 transition-colors space-y-2.5"
+                 :class="{
+                     'border-rose-500/45 bg-rose-950/10': item.priority === 'P0' && !item.is_read,
+                     'border-emerald-500/35 bg-emerald-950/10': item.priority === 'P1' && !item.is_read,
+                     'border-white/[0.12] bg-white/[0.03]': item.priority === 'P2' && !item.is_read,
+                     'border-white/[0.06] opacity-80': item.is_read
+                 }">
+                <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0 flex-1 space-y-1">
+                        <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                            <span x-show="!item.is_read" class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+                            <span class="px-2 py-0.5 rounded-md border"
+                                  :class="$store.notifications.eventBadge(item).cls"
+                                  x-text="$store.notifications.eventBadge(item).label"></span>
+                            <span x-show="item.priority === 'P0'" class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 font-mono">P0 CRITIQUE</span>
+                            <span class="text-slate-500 font-normal" x-text="$store.notifications.formatRelativeTime(item.updated_at || item.created_at)"></span>
+                        </div>
+
+                        <a :href="item.action_url || '#'" @click="markRead(item)"
+                           class="block text-sm font-bold text-white hover:text-emerald-300 transition-colors leading-snug"
+                           x-text="item.title"></a>
+                        <p class="text-xs text-slate-300 leading-relaxed" x-text="item.body"></p>
+
+                        <!-- Structured P0 Outcome Price Strip -->
+                        <template x-if="item.payload && (item.payload.awarded_amount_ttc || item.payload.superseded_by_portal_id)">
+                            <div class="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono">
+                                <template x-if="item.payload.winner_name">
+                                    <span class="px-2.5 py-1 rounded-lg bg-[#0a0c10] border border-white/10 text-amber-300"
+                                          x-text="'🏆 ' + item.payload.winner_name"></span>
+                                </template>
+                                <template x-if="item.payload.awarded_amount_ttc">
+                                    <span class="px-2.5 py-1 rounded-lg bg-[#0a0c10] border border-white/10 text-emerald-300"
+                                          x-text="Math.round(item.payload.awarded_amount_ttc).toLocaleString('fr-FR') + ' MAD TTC'"></span>
+                                </template>
+                                <template x-if="item.payload.bid_delta_mad !== null && item.payload.bid_delta_mad !== undefined">
+                                    <span class="px-2.5 py-1 rounded-lg bg-[#0a0c10] border border-white/10"
+                                          :class="item.payload.bid_delta_mad > 0 ? 'text-rose-300' : 'text-emerald-300'"
+                                          x-text="'Écart vs vous : ' + (item.payload.bid_delta_mad > 0 ? '+' : '') + Math.round(item.payload.bid_delta_mad).toLocaleString('fr-FR') + ' MAD' + (item.payload.bid_delta_pct !== null ? ' (' + (item.payload.bid_delta_mad > 0 ? '+' : '') + item.payload.bid_delta_pct + '%)' : '')"></span>
+                                </template>
+                            </div>
+                        </template>
+
+                        <!-- Expandable Facebook-style Rollup Items -->
+                        <template x-if="item.grouped_count > 1 && item.payload?.items?.length">
+                            <div class="pt-1">
+                                <button type="button" @click="toggleRollup(item.id)"
+                                        class="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300">
+                                    <span x-text="expandedRollups[item.id] ? '▾ Masquer les offres groupées' : '▸ Voir les ' + item.payload.items.length + ' offres incluses'"></span>
+                                </button>
+                                <div x-show="expandedRollups[item.id]" x-cloak class="mt-2 space-y-1 pl-3 border-l border-white/10">
+                                    <template x-for="(sub, sidx) in item.payload.items" :key="sidx">
+                                        <a :href="sub.action_url || '#'"
+                                           class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0a0c10] hover:bg-white/[0.05] text-xs text-slate-200">
+                                            <span class="truncate" x-text="(sub.source_type || 'bdc').toUpperCase() + ' #' + sub.portal_id + ' · ' + sub.title"></span>
+                                            <span x-show="sub.score" class="font-mono text-emerald-400 font-bold shrink-0" x-text="Math.round(sub.score) + '%'"></span>
+                                        </a>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+
+                    <!-- Inline Actions -->
+                    <div class="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 shrink-0">
+                        <a x-show="item.action_url" :href="item.action_url" @click="markRead(item)"
+                           class="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold whitespace-nowrap">
+                            Ouvrir →
+                        </a>
+                        <button x-show="!item.is_read" type="button" @click="markRead(item)"
+                                class="px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.10] text-slate-300 text-[11px]" title="Marquer comme lu">✓</button>
+                        <button x-show="item.portal_id" type="button" @click="muteTender(item)"
+                                class="px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-amber-500/20 text-slate-400 hover:text-amber-300 text-[11px]" title="Couper les alertes sur ce dossier">🔕</button>
+                        <button type="button" @click="archive(item)"
+                                class="px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 text-[11px]" title="Archiver">✕</button>
+                    </div>
+                </div>
+            </div>
+        </template>
+    </div>
+</div>
+{% endblock %}

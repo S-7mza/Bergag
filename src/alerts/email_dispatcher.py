@@ -445,6 +445,79 @@ class EmailDispatcher:
         )
         return ok
 
+    async def send_notification_alert(
+        self,
+        notif_data: Dict[str, Any],
+        recipient_email: str,
+    ) -> bool:
+        """Sends an executive P0/P1 notification alert (award price, cancellation, replacement, or sniper match)."""
+        target = (recipient_email or self.recipient or "unconfigured").strip()
+        prio = notif_data.get("priority", "P1")
+        title = notif_data.get("title", "Alerte Bergag")
+        body = notif_data.get("body", "")
+        payload = notif_data.get("payload") or {}
+        portal_id = notif_data.get("portal_id")
+        app_base_url = (settings.app_url or "https://bergag.nexenflow.com").rstrip("/")
+        action_url = notif_data.get("action_url") or "/notifications"
+        full_url = action_url if action_url.startswith("http") else f"{app_base_url}{action_url}"
+
+        header_bg = "#BE123C" if prio == "P0" else "#059669"
+        facts_rows = ""
+        if payload.get("winner_name"):
+            facts_rows += f"<tr><td style='padding:4px 0;color:#64748B;width:170px;'>🏆 Attributaire :</td><td style='font-weight:700;color:#0F172A;'>{payload['winner_name']}</td></tr>"
+        if payload.get("awarded_amount_ttc") is not None:
+            amt = f"{int(round(float(payload['awarded_amount_ttc']))):,}".replace(",", " ")
+            facts_rows += f"<tr><td style='padding:4px 0;color:#64748B;'>💰 Montant attribué :</td><td style='font-weight:700;color:#059669;'>{amt} MAD TTC</td></tr>"
+        if payload.get("our_bid_mad") is not None:
+            ob = f"{int(round(float(payload['our_bid_mad']))):,}".replace(",", " ")
+            facts_rows += f"<tr><td style='padding:4px 0;color:#64748B;'>📄 Votre offre :</td><td style='font-weight:600;'>{ob} MAD</td></tr>"
+        if payload.get("bid_delta_mad") is not None:
+            d = float(payload["bid_delta_mad"])
+            sign = "+" if d > 0 else ""
+            d_fmt = f"{int(round(d)):,}".replace(",", " ")
+            pct = f" ({sign}{payload['bid_delta_pct']}%)" if payload.get("bid_delta_pct") is not None else ""
+            facts_rows += f"<tr><td style='padding:4px 0;color:#64748B;'>📊 Écart de prix :</td><td style='font-weight:700;color:{'#DC2626' if d > 0 else '#059669'};'>{sign}{d_fmt} MAD{pct}</td></tr>"
+        if payload.get("cancellation_source_ref"):
+            facts_rows += f"<tr><td style='padding:4px 0;color:#64748B;'>🚫 Avis d'annulation :</td><td style='font-weight:600;'>{payload['cancellation_source_ref']}</td></tr>"
+        if payload.get("superseded_by_portal_id"):
+            facts_rows += f"<tr><td style='padding:4px 0;color:#64748B;'>🔄 Remplacé par :</td><td style='font-weight:700;color:#0284C7;'>Consultation #{payload['superseded_by_portal_id']}</td></tr>"
+
+        facts_table = f"<table style='width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;'>{facts_rows}</table>" if facts_rows else ""
+        subject = f"[{prio} Bergag] {title[:90]}"
+        html_body = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F1F5F9;margin:0;padding:20px;">
+<div style="max-width:620px;margin:0 auto;background:#FFFFFF;border-radius:10px;overflow:hidden;border:1px solid #E2E8F0;">
+  <div style="background:{header_bg};color:#FFFFFF;padding:18px 22px;">
+    <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;opacity:0.9;">Bergag Intelligence &bull; Alerte {prio}</div>
+    <h1 style="margin:6px 0 0 0;font-size:18px;line-height:1.35;">{title}</h1>
+  </div>
+  <div style="padding:20px 22px;color:#1E293B;font-size:14px;line-height:1.55;">
+    <p style="margin:0 0 12px 0;">{body}</p>
+    {facts_table}
+    <div style="margin-top:18px;">
+      <a href="{full_url}" style="background:#0F172A;color:#FFFFFF;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:700;font-size:13px;display:inline-block;">Ouvrir dans Bergag →</a>
+    </div>
+  </div>
+</div>
+</body></html>"""
+        text_body = f"[{prio}] {title}\n{body}\nLien : {full_url}\n"
+
+        ok, status, err = await asyncio.to_thread(
+            self._send_sync_with_status, subject, text_body, html_body, target
+        )
+        await email_history_manager.record(
+            email_type="lifecycle_alert",
+            recipient=target,
+            subject=subject,
+            status=status,
+            html_content=html_body,
+            text_content=text_body,
+            portal_ids=[int(portal_id)] if portal_id else [],
+            error_message=err,
+        )
+        return ok
+
     async def send_daily_digest(
         self,
         items: List[Dict[str, Any]],

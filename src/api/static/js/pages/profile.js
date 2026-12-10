@@ -1,5 +1,5 @@
 /**
- * Social-inspired User Profile Hub (/profil)
+ * Social-inspired User Profile & Self-Service Alerts Hub (/profil)
  */
 window.userProfilePage = function () {
     return {
@@ -9,10 +9,57 @@ window.userProfilePage = function () {
         theme: localStorage.getItem('bergag_theme') || 'dark',
         defaultView: localStorage.getItem('bergag_mobile_view') || 'cards',
 
+        // Self-service Alert Rules, Preferences & Watches
+        alertsLoaded: false,
+        alertPrefs: {
+            timezone: 'Africa/Casablanca',
+            quiet_hours_enabled: true,
+            quiet_start: '20:00',
+            quiet_end: '07:30',
+            p0_bypass_quiet_hours: true,
+            digest_enabled: true,
+            digest_hour: 8,
+            email_instant_enabled: true,
+            pwa_push_enabled: true,
+            webhook_url: '',
+        },
+        alertRules: [],
+        allowedSectors: [],
+        watches: [],
+        savingPrefs: false,
+
+        // Rule Editor Modal
+        ruleModalOpen: false,
+        editingRuleId: null,
+        savingRule: false,
+        previewLoading: false,
+        rulePreview: null,
+        ruleForm: {
+            name: '',
+            tier: 'core',
+            profile_ids: [],
+            source_types: ['bdc', 'ao'],
+            min_score_bdc: 75,
+            min_score_ao: 65,
+            regions_text: '',
+            min_estimation_mad: '',
+            max_estimation_mad: '',
+            min_hours_to_deadline: 24,
+            include_keywords_text: '',
+            exclude_keywords_text: '',
+            channels: ['in_app', 'pwa_push', 'email_digest'],
+            grouping_mode: 'rollup',
+            is_active: true,
+        },
+
         async init() {
+            const urlTab = new URLSearchParams(window.location.search).get('tab');
+            if (urlTab && ['access', 'alerts', 'prefs', 'session'].includes(urlTab)) {
+                this.activeTab = urlTab;
+            }
             const ok = await Alpine.store('app').initAuth({ requireAuth: true });
             if (!ok) return;
-            await Promise.all([this.loadPipelineCount(), this.loadProfiles()]);
+            await Promise.all([this.loadPipelineCount(), this.loadProfiles(), this.loadAlertsHub()]);
         },
 
         async loadPipelineCount() {
@@ -32,6 +79,193 @@ window.userProfilePage = function () {
                 if (res.ok) {
                     const data = await res.json();
                     this.availableProfiles = Array.isArray(data) ? data : (Array.isArray(data?.profiles) ? data.profiles : []);
+                }
+            } catch (e) {}
+        },
+
+        async loadAlertsHub() {
+            try {
+                const [prefRes, rulesRes, watchRes] = await Promise.all([
+                    window.BergagAPI.get('/api/notifications/preferences'),
+                    window.BergagAPI.get('/api/notifications/rules'),
+                    window.BergagAPI.get('/api/notifications/watches'),
+                ]);
+                if (prefRes.ok) {
+                    const p = await prefRes.json();
+                    this.alertPrefs = { ...this.alertPrefs, ...p, webhook_url: p.webhook_url || '' };
+                }
+                if (rulesRes.ok) {
+                    const r = await rulesRes.json();
+                    this.alertRules = r.rules || [];
+                    this.allowedSectors = r.allowed_sectors || [];
+                }
+                if (watchRes.ok) {
+                    const w = await watchRes.json();
+                    this.watches = w.watches || [];
+                }
+                this.alertsLoaded = true;
+            } catch (e) {}
+        },
+
+        async savePreferences() {
+            this.savingPrefs = true;
+            try {
+                const payload = {
+                    ...this.alertPrefs,
+                    digest_hour: Number(this.alertPrefs.digest_hour || 8),
+                    webhook_url: (this.alertPrefs.webhook_url || '').trim() || null,
+                };
+                const res = await window.BergagAPI.put('/api/notifications/preferences', payload);
+                if (res.ok) {
+                    Alpine.store('app').showToast('Préférences d\'alertes enregistrées', 'success');
+                }
+            } catch (e) {
+            } finally {
+                this.savingPrefs = false;
+            }
+        },
+
+        openNewRuleModal() {
+            this.editingRuleId = null;
+            this.rulePreview = null;
+            const defSec = Alpine.store('app').currentUser?.default_profile || (this.allowedSectors[0]?.id || 'special_ai_hybrid');
+            this.ruleForm = {
+                name: 'Nouvelle règle de veille',
+                tier: 'core',
+                profile_ids: [defSec],
+                source_types: ['bdc', 'ao'],
+                min_score_bdc: 75,
+                min_score_ao: 65,
+                regions_text: '',
+                min_estimation_mad: '',
+                max_estimation_mad: '',
+                min_hours_to_deadline: 24,
+                include_keywords_text: '',
+                exclude_keywords_text: '',
+                channels: ['in_app', 'pwa_push', 'email_digest'],
+                grouping_mode: 'rollup',
+                is_active: true,
+            };
+            this.ruleModalOpen = true;
+        },
+
+        openEditRuleModal(rule) {
+            this.editingRuleId = rule.id;
+            this.rulePreview = null;
+            this.ruleForm = {
+                name: rule.name,
+                tier: rule.tier || 'core',
+                profile_ids: [...(rule.profile_ids || [])],
+                source_types: [...(rule.source_types || ['bdc', 'ao'])],
+                min_score_bdc: Number(rule.min_score_bdc ?? 75),
+                min_score_ao: Number(rule.min_score_ao ?? 65),
+                regions_text: (rule.regions || []).join(', '),
+                min_estimation_mad: rule.min_estimation_mad ?? '',
+                max_estimation_mad: rule.max_estimation_mad ?? '',
+                min_hours_to_deadline: Number(rule.min_hours_to_deadline ?? 24),
+                include_keywords_text: (rule.include_keywords || []).join(', '),
+                exclude_keywords_text: (rule.exclude_keywords || []).join(', '),
+                channels: [...(rule.channels || ['in_app'])],
+                grouping_mode: rule.grouping_mode || 'rollup',
+                is_active: Boolean(rule.is_active),
+            };
+            this.ruleModalOpen = true;
+        },
+
+        _buildRulePayload() {
+            const splitCsv = (txt) => String(txt || '').split(',').map((s) => s.trim()).filter(Boolean);
+            return {
+                name: this.ruleForm.name.trim(),
+                tier: this.ruleForm.tier,
+                profile_ids: this.ruleForm.profile_ids,
+                source_types: this.ruleForm.source_types.length ? this.ruleForm.source_types : ['bdc', 'ao'],
+                min_score_bdc: Number(this.ruleForm.min_score_bdc || 75),
+                min_score_ao: Number(this.ruleForm.min_score_ao || 65),
+                regions: splitCsv(this.ruleForm.regions_text),
+                min_estimation_mad: this.ruleForm.min_estimation_mad !== '' && this.ruleForm.min_estimation_mad !== null ? Number(this.ruleForm.min_estimation_mad) : null,
+                max_estimation_mad: this.ruleForm.max_estimation_mad !== '' && this.ruleForm.max_estimation_mad !== null ? Number(this.ruleForm.max_estimation_mad) : null,
+                min_hours_to_deadline: Number(this.ruleForm.min_hours_to_deadline || 24),
+                include_keywords: splitCsv(this.ruleForm.include_keywords_text),
+                exclude_keywords: splitCsv(this.ruleForm.exclude_keywords_text),
+                channels: this.ruleForm.channels.length ? this.ruleForm.channels : ['in_app'],
+                grouping_mode: this.ruleForm.grouping_mode,
+                is_active: this.ruleForm.is_active,
+            };
+        },
+
+        toggleRuleArray(arrName, value) {
+            const arr = this.ruleForm[arrName] || [];
+            if (arr.includes(value)) {
+                this.ruleForm[arrName] = arr.filter((x) => x !== value);
+            } else {
+                this.ruleForm[arrName] = [...arr, value];
+            }
+        },
+
+        async previewCurrentRule() {
+            this.previewLoading = true;
+            this.rulePreview = null;
+            try {
+                const res = await window.BergagAPI.post('/api/notifications/rules/preview?days=7', this._buildRulePayload());
+                if (res.ok) {
+                    this.rulePreview = await res.json();
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || 'Impossible de simuler la règle', 'warning');
+                }
+            } catch (e) {
+            } finally {
+                this.previewLoading = false;
+            }
+        },
+
+        async saveRule() {
+            this.savingRule = true;
+            try {
+                const payload = this._buildRulePayload();
+                const res = this.editingRuleId
+                    ? await window.BergagAPI.put(`/api/notifications/rules/${this.editingRuleId}`, payload)
+                    : await window.BergagAPI.post('/api/notifications/rules', payload);
+                if (res.ok) {
+                    this.ruleModalOpen = false;
+                    await this.loadAlertsHub();
+                    Alpine.store('app').showToast('Règle de notification enregistrée', 'success');
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || 'Erreur lors de la sauvegarde', 'error');
+                }
+            } catch (e) {
+            } finally {
+                this.savingRule = false;
+            }
+        },
+
+        async deleteRule(ruleId) {
+            try {
+                const res = await window.BergagAPI.delete(`/api/notifications/rules/${ruleId}`);
+                if (res.ok) {
+                    this.alertRules = this.alertRules.filter((r) => r.id !== ruleId);
+                    Alpine.store('app').showToast('Règle supprimée', 'info');
+                }
+            } catch (e) {}
+        },
+
+        async toggleWatchMute(w) {
+            try {
+                const res = await window.BergagAPI.patch(`/api/notifications/watches/${w.id}/mute`, { muted: !w.muted });
+                if (res.ok) {
+                    w.muted = !w.muted;
+                    Alpine.store('notifications')?.loadWatches();
+                }
+            } catch (e) {}
+        },
+
+        async removeWatch(w) {
+            try {
+                const res = await window.BergagAPI.delete(`/api/notifications/watches/${w.id}`);
+                if (res.ok) {
+                    this.watches = this.watches.filter((x) => x.id !== w.id);
+                    Alpine.store('notifications')?.loadWatches();
                 }
             } catch (e) {}
         },

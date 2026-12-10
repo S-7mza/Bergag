@@ -6,6 +6,13 @@ from src.models.batch import IngestionBatch
 from src.models.preparation import TenderPreparation
 from src.models.share import TenderShareLink
 from src.models.user import User as DBUser, ROLE_PERMISSIONS
+from src.models.notification import (
+    NotificationPreference,
+    NotificationRule,
+    EntityWatch,
+    Notification,
+    NotificationDelivery,
+)
 
 __all__ = [
     "Base",
@@ -27,5 +34,10 @@ __all__ = [
     "TenderShareLink",
     "DBUser",
     "ROLE_PERMISSIONS",
+    "NotificationPreference",
+    "NotificationRule",
+    "EntityWatch",
+    "Notification",
+    "NotificationDelivery",
 ]
 

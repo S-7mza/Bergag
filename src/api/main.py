@@ -46,6 +46,7 @@ from src.api.routes.jobs import router as jobs_router
 from src.api.routes.preparation import router as preparation_router
 from src.api.routes.shares import router as shares_router
 from src.api.routes.subscriptions import router as subscriptions_router
+from src.api.routes.notifications import router as notifications_router
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +206,7 @@ app.include_router(jobs_router)
 app.include_router(preparation_router)
 app.include_router(shares_router)
 app.include_router(subscriptions_router)
+app.include_router(notifications_router)
 
 # Mount static files directory if present
 if STATIC_DIR.exists():
