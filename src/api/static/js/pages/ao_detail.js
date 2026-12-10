@@ -45,6 +45,7 @@ function aoDetailPage(portalId) {
                     return;
                 }
                 this.tender = await res.json();
+                this.pipelineAction = this.tender?.pipeline_action || '';
                 this.loading = false;
 
                 window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}&profile_name=${encodeURIComponent(profile)}`)
@@ -130,27 +131,6 @@ function aoDetailPage(portalId) {
                 this.docPreviewOpen = false;
             } finally {
                 this.docPreviewLoading = false;
-            }
-        },
-
-        async setAction(action) {
-            try {
-                const res = await window.BergagAPI.post('/api/actions', {
-                    profile_id: '00000000-0000-0000-0000-000000000000',
-                    tender_id: this.portalId,
-                    action,
-                });
-                if (res.ok) {
-                    Alpine.store('app').showToast(`Statut AO mis à jour : ${action}`, 'success');
-                } else {
-                    const err = await res.json().catch(() => ({}));
-                    const msg = res.status === 401
-                        ? 'Connexion requise pour qualifier.'
-                        : (err.detail || `Erreur mise à jour statut (HTTP ${res.status}).`);
-                    Alpine.store('app').showToast(msg, res.status === 401 ? 'warning' : 'error');
-                }
-            } catch (e) {
-                Alpine.store('app').showToast('Erreur réseau.', 'error');
             }
         },
     };

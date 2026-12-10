@@ -34,6 +34,7 @@ class TenderFeedItem(BaseModel):
     ao_detail: Optional[Dict[str, Any]] = None
     profile_config: Optional[Dict[str, Any]] = None
     dedicated_risk: Optional[Dict[str, Any]] = None
+    pipeline_action: Optional[str] = None
 
 class TenderDetailResponse(BaseModel):
     portal_id: int
@@ -65,6 +66,7 @@ class TenderDetailResponse(BaseModel):
     ao_detail: Optional[Dict[str, Any]] = None
     profile_config: Optional[Dict[str, Any]] = None
     dedicated_risk: Optional[Dict[str, Any]] = None
+    pipeline_action: Optional[str] = None
 
 class AlignmentFeedbackRequest(BaseModel):
     portal_id: int

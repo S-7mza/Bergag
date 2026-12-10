@@ -287,6 +287,29 @@ class PipelineManager:
 
         return items
 
+    async def get_tender_action(self, portal_id: int, session: Optional[AsyncSession] = None) -> Optional[str]:
+        """Returns the current active pipeline stage for a tender (or None)."""
+        if session:
+            try:
+                stmt = (
+                    select(UserTenderAction.action)
+                    .where(UserTenderAction.tender_id == portal_id)
+                    .order_by(desc(UserTenderAction.actioned_at))
+                    .limit(1)
+                )
+                act = (await session.execute(stmt)).scalar_one_or_none()
+                if act and act != "deleted":
+                    return str(act)
+                if act == "deleted":
+                    return None
+            except Exception as e:
+                logger.debug(f"DB get_tender_action fallback #{portal_id}: {e}")
+
+        mem = self._memory_pipeline.get(int(portal_id))
+        if mem and not mem.get("deleted") and mem.get("action") != "deleted":
+            return mem.get("action")
+        return None
+
     async def remove_item(self, portal_id: int, session: Optional[AsyncSession] = None) -> bool:
         """Soft-deletes a tender from active pipeline tracking while preserving audit history."""
         now_iso = datetime.now(timezone.utc).isoformat()

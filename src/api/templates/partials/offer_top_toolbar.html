@@ -1,0 +1,102 @@
+{% from "partials/_info_toolkit.html" import info_plus %}
+<!-- Shared Floating Command Toolbar (No-print, Desktop & Mobile) -->
+<div class="no-print doc-toolbar sticky top-2 z-30 bg-slate-950/95 backdrop-blur-md border border-slate-800 rounded-xl px-3 py-2 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+    <!-- Left: Back + Doc Identity + Quick AI Score Pill -->
+    <div class="flex items-center justify-between gap-2 min-w-0">
+        <div class="flex items-center gap-2 min-w-0">
+            <a href="/" data-smart-back
+               :aria-label="tender.source_type === 'ao' ? 'Retour aux Appels d\'Offres' : 'Retour aux Opportunités'"
+               class="min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white flex items-center justify-center shrink-0 transition-colors"
+               title="Retour">&larr;</a>
+            <div class="flex items-center gap-1.5 min-w-0">
+                <span class="px-1.5 py-0.5 rounded font-mono font-bold text-[10px] uppercase shrink-0 border"
+                      :class="tender.source_type === 'ao'
+                          ? 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300'
+                          : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'"
+                      x-text="tender.source_type === 'ao' ? (tender.ao_detail?.procedure_type || 'AOO') : 'BDC'"></span>
+                <span class="text-xs font-mono font-bold text-white truncate"
+                      x-text="'#' + (tender.source_type === 'ao' ? (tender.ao_detail?.ref_consultation || tender.portal_id) : tender.portal_id)"></span>
+                <button type="button"
+                        x-show="tender.llm_reasoning || tender.xyz_evaluation"
+                        @click="aiSynthesisModalOpen = true"
+                        title="Ouvrir la Synthèse Moteur IA & facteurs X/Y/Z"
+                        class="px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold border inline-flex items-center gap-1 shrink-0 transition-colors"
+                        :class="tender.decision_verdict === 'GO'
+                            ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
+                            : 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25'">
+                    <span x-text="Math.round(tender.match_score || 0) + '%'"></span>
+                    <span x-show="tender.xyz_evaluation?.priority_tier" x-text="'· ' + tender.xyz_evaluation?.priority_tier"></span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right: Focused 2-Step Workflow + Unified Export/Share Menu -->
+    <div class="flex items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto">
+        <div class="flex items-center gap-1.5">
+            <button type="button" @click="runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
+                    class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0 disabled:opacity-60 transition-all"
+                    :class="(aiValidationHistory?.applied_sections?.length || pipelineAction === 'in_preparation')
+                        ? 'bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300'
+                        : 'bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950'">
+                <span x-text="fullAnalysisRunning ? '⏳' : '⚡'"></span>
+                <span x-text="fullAnalysisRunning ? 'Étude...' : (aiValidationHistory?.applied_sections?.length ? 'Étude IA ✓' : 'Étude IA')"></span>
+            </button>
+
+            <a href="/dossier/{{ portal_id }}/preparer"
+               class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-all"
+               :class="(aiValidationHistory?.applied_sections?.length || pipelineAction === 'in_preparation')
+                   ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 shadow-sm'
+                   : 'bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300'">
+                <span>📝</span> <span>Préparer Offre</span>
+            </a>
+
+            {{ info_plus(
+                "Workflow Avant-Vente (2 étapes)",
+                "1) Étude IA : récupère les pièces/OCR, génère le Prompt IA et met à jour le devis et le score Go/No-Go. 2) Préparer Offre : studio complet de soumission (checklist Décret 2-22-431, sourcing, CVs et export DOCX/XLSX/ZIP).",
+                "2 étapes",
+                "left"
+            ) }}
+        </div>
+
+        <!-- Unified Utilities Dropdown (PDF + Share + Portal Link) -->
+        <div class="relative shrink-0">
+            <button type="button" @click="pdfMenuOpen = !pdfMenuOpen" :disabled="pdfGenerating"
+                    class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-60"
+                    title="Exporter PDF, Partager ou Ouvrir sur le portail">
+                <span x-text="pdfGenerating ? '⏳' : '📤'"></span>
+                <span class="hidden md:inline" x-text="pdfGenerating ? 'PDF...' : 'Export'"></span>
+                <span class="text-[10px] text-slate-400">▾</span>
+            </button>
+            <div x-show="pdfMenuOpen" x-cloak @click.away="pdfMenuOpen = false"
+                 class="absolute right-0 mt-1.5 w-64 rounded-xl bg-[#11141b] border border-white/10 shadow-2xl p-1.5 space-y-1 z-40 text-left">
+                <div class="px-2.5 pt-1 pb-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">Exporter en PDF A4</div>
+                <button type="button" @click="exportPdf('full')"
+                        class="w-full text-left px-3 py-2 rounded-lg hover:bg-emerald-500/15 text-xs text-slate-100 space-y-0.5">
+                    <div class="font-bold">📋 Dossier Complet</div>
+                    <div class="text-[10px] text-slate-400">Toutes les lignes &amp; annexes ouvertes</div>
+                </button>
+                <button type="button" @click="exportPdf('exec')"
+                        class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-xs text-slate-100 space-y-0.5">
+                    <div class="font-bold">⚡ Fiche Exécutive (1–2 p.)</div>
+                    <div class="text-[10px] text-slate-400">Synthèse Go/No-Go, prix &amp; concurrence</div>
+                </button>
+                <button type="button" @click="exportPdf('rfq')"
+                        class="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-500/15 text-xs text-slate-100 space-y-0.5">
+                    <div class="font-bold">🏭 Demande Prix Fournisseur</div>
+                    <div class="text-[10px] text-slate-400">Sans marge ni notes internes</div>
+                </button>
+                <div class="border-t border-white/10 my-1"></div>
+                <button type="button" @click="pdfMenuOpen = false; openShareModal()"
+                        class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-xs text-indigo-200 font-semibold flex items-center gap-2">
+                    <span>🔗</span> <span>Partager en lecture seule</span>
+                </button>
+                <a x-show="tender.portal_url" :href="tender.portal_url" target="_blank" rel="noopener noreferrer"
+                   @click="pdfMenuOpen = false"
+                   class="w-full text-left px-3 py-2 rounded-lg hover:bg-white/[0.06] text-xs text-slate-200 font-semibold flex items-center gap-2">
+                    <span>🏛️</span> <span>Voir sur le Portail ↗</span>
+                </a>
+            </div>
+        </div>
+    </div>
+</div>

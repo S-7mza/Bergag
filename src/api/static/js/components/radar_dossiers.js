@@ -40,6 +40,7 @@ window.BergagDossierMixin = function () {
         analysisWizardEchoWarning: false,
         analysisWizardNoProposalsNotice: false,
         aiSynthesisModalOpen: false,
+        pipelineAction: '',
         aiDraft: {
             apply_line_costs: true,
             line_rows: [],
@@ -983,6 +984,37 @@ window.BergagDossierMixin = function () {
                 } else {
                     const err = await res.json().catch(() => ({}));
                     Alpine.store('app').showToast(err.detail || 'Connexion requise pour voter.', 'warning');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            }
+        },
+
+        async setAction(action) {
+            const pid = this.tender?.portal_id || this.portalId;
+            if (!pid) return;
+            try {
+                const res = await window.BergagAPI.post('/api/actions', {
+                    profile_id: '00000000-0000-0000-0000-000000000000',
+                    tender_id: Number(pid),
+                    action,
+                });
+                if (res.ok) {
+                    this.pipelineAction = action;
+                    if (this.tender) this.tender.pipeline_action = action;
+                    const labels = {
+                        rejected: '⛔ Dossier classé No-Go.',
+                        shortlisted: '🔖 Ajouté aux dossiers À étudier.',
+                        in_preparation: '🚀 En préparation — passez à « Préparer Offre » pour chiffrer & exporter.',
+                        bidded: '✓ Offre marquée comme soumise.',
+                    };
+                    Alpine.store('app').showToast(labels[action] || `Statut mis à jour : ${action}`, action === 'rejected' ? 'info' : 'success');
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    const msg = res.status === 401
+                        ? 'Connexion requise pour qualifier.'
+                        : (err.detail || `Erreur mise à jour statut (HTTP ${res.status}).`);
+                    Alpine.store('app').showToast(msg, res.status === 401 ? 'warning' : 'error');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');

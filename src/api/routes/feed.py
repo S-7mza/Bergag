@@ -1875,6 +1875,8 @@ async def get_tender_detail(
         buyer_stats=buyer_stats_map.get(buyer_name_str),
     )
 
+    pipeline_action = await pipeline_manager.get_tender_action(t.portal_id, session=session)
+
     return TenderDetailResponse(
         portal_id=t.portal_id,
         source_type=t_source,
@@ -1903,6 +1905,7 @@ async def get_tender_detail(
         ao_detail=ao_info_detail,
         profile_config=profile_cfg_payload,
         dedicated_risk=dedicated_risk_out,
+        pipeline_action=pipeline_action,
         line_items=[
             LineItemSchema(
                 item_order=i.item_order,

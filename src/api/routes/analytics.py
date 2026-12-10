@@ -194,7 +194,7 @@ async def get_supplier_awards(
         limit=limit,
     )
 
-@router.get("/competitors/{winner_name}")
+@router.get("/competitors/{winner_name:path}")
 async def get_competitor_profile(
     winner_name: str,
     year: Optional[int] = Query(None, description="Filter by award year"),
