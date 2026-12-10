@@ -10,11 +10,15 @@
         showPassword: false,
         loading: false,
         error: '',
+        safeNextUrl() {
+            const params = new URLSearchParams(window.location.search);
+            const raw = params.get('next') || '/';
+            return (raw.startsWith('/') && !raw.startsWith('//')) ? raw : '/';
+        },
         async init() {
             const ok = await $store.app.initAuth();
             if (ok) {
-                const params = new URLSearchParams(window.location.search);
-                window.location.href = params.get('next') || '/';
+                window.location.href = this.safeNextUrl();
             }
         },
         async submit() {
@@ -32,8 +36,7 @@
                     return;
                 }
                 window.BergagAPI.setToken(data.token);
-                const params = new URLSearchParams(window.location.search);
-                window.location.href = params.get('next') || '/';
+                window.location.href = this.safeNextUrl();
             } catch (e) {
                 this.error = 'Erreur réseau lors de la connexion.';
             } finally {

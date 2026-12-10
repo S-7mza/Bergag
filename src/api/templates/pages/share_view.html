@@ -58,9 +58,10 @@
                 <p class="text-xs text-slate-400">Saisissez le code PIN communiqué avec ce lien pour consulter le dossier.</p>
             </div>
             <form @submit.prevent="unlockWithPin()" class="space-y-3">
-                <input type="password" x-model="pinInput" placeholder="Code PIN..." autofocus
+                <label for="share-pin-input" class="sr-only">Code PIN du dossier</label>
+                <input id="share-pin-input" type="password" inputmode="numeric" autocomplete="one-time-code" x-model="pinInput" placeholder="Code PIN..." autofocus
                        class="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-center font-mono text-sm text-white outline-none focus:border-emerald-500">
-                <div x-show="pinError" class="text-xs text-rose-400 text-center" x-text="pinError"></div>
+                <div x-show="pinError" role="alert" aria-live="polite" class="text-xs text-rose-400 text-center" x-text="pinError"></div>
                 <button type="submit" :disabled="unlocking"
                         class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs">
                     <span x-text="unlocking ? 'Vérification...' : 'Déverrouiller le dossier'"></span>
@@ -72,6 +73,14 @@
     <!-- Loading -->
     <div x-show="shareState === 'ok' && !pinRequired && loading" class="doc-sheet rounded-2xl p-10 text-center text-xs text-slate-400">
         Chargement sécurisé du dossier partagé...
+    </div>
+
+    <!-- Network Error -->
+    <div x-show="shareState === 'ok' && !pinRequired && !loading && loadError" x-cloak role="alert"
+         class="doc-sheet rounded-2xl p-6 text-center space-y-3">
+        <p class="text-xs text-rose-300 font-semibold" x-text="loadError"></p>
+        <button type="button" @click="loadSharedData()"
+                class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold">Réessayer</button>
     </div>
 
     <!-- Main Read-Only Document -->
@@ -136,7 +145,7 @@
                     </div>
                     <div class="doc-inset rounded-xl px-3 py-2">
                         <div class="text-[9px] font-mono uppercase text-slate-500">Documents</div>
-                        <div class="text-xs font-bold font-mono text-indigo-300" x-text="(documents?.length || 0) + ' fichier(s) extrait(s)'"></div>
+                        <div class="text-xs font-bold font-mono text-indigo-300" x-text="(documents?.length || 0) + ((documents?.length || 0) > 1 ? ' fichiers extraits' : ' fichier extrait')"></div>
                     </div>
                 </div>
             </div>
@@ -262,6 +271,7 @@ function sharedTenderView(token, initialState, initialPinRequired) {
         pinError: '',
         unlocking: false,
         loading: false,
+        loadError: '',
         shareMeta: null,
         tender: null,
         analysis: null,
@@ -310,6 +320,7 @@ function sharedTenderView(token, initialState, initialPinRequired) {
 
         async loadSharedData() {
             this.loading = true;
+            this.loadError = '';
             try {
                 const res = await fetch(`/api/share/${encodeURIComponent(this.token)}/data`, { credentials: 'same-origin' });
                 if (res.status === 401) {
@@ -327,7 +338,7 @@ function sharedTenderView(token, initialState, initialPinRequired) {
                 this.documents = data.documents || [];
                 this.zipUrl = data.zip_download_url || null;
             } catch (e) {
-                this.shareState = 'expired';
+                this.loadError = 'Erreur réseau lors du chargement du dossier partagé.';
             } finally {
                 this.loading = false;
             }

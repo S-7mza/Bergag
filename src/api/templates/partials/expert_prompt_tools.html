@@ -120,7 +120,7 @@
         <div x-show="agStudyEditorOpen" x-cloak class="p-3 rounded-xl bg-slate-950 border border-indigo-500/40 space-y-2">
             <div class="flex justify-between items-center">
                 <span class="font-bold text-indigo-300 text-[11px]">Coller le JSON d'étude experte :</span>
-                <button type="button" @click="agStudyEditorOpen = false" class="text-slate-400 hover:text-white">&times;</button>
+                <button type="button" @click="agStudyEditorOpen = false" aria-label="Fermer l'éditeur JSON" class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 px-2 inline-flex items-center justify-center text-slate-400 hover:text-white">&times;</button>
             </div>
             <textarea x-model="agStudyJsonInput" rows="5"
                       placeholder='{"verdict": "GO", "priority_tier": "P1", "opportunity_score": 88, ...}'

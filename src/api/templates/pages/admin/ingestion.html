@@ -295,7 +295,7 @@
                 <template x-for="(ev, evIdx) in filteredLiveEvents" :key="'ev-' + evIdx">
                     <div class="flex items-start gap-2 leading-snug">
                         <span class="text-slate-500 shrink-0 tabular-nums" x-text="formatEventTime(ev.ts)"></span>
-                        <span class="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase shrink-0 border"
+                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 border"
                               :class="ev.level === 'error' ? 'bg-rose-500/15 border-rose-500/35 text-rose-300' : (ev.level === 'warning' ? 'bg-amber-500/15 border-amber-500/35 text-amber-300' : (ev.level === 'success' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300' : 'bg-cyan-500/10 border-cyan-500/25 text-cyan-300'))"
                               x-text="ev.stage || 'info'"></span>
                         <span class="break-words min-w-0 flex-1"
@@ -950,6 +950,7 @@
                 </template>
                 <template x-for="b in filteredBatches" :key="'mob-b-' + b.source_kind + '-' + b.display_id">
                     <div @click="toggleBatchExpand(b.source_kind + '-' + b.display_id)"
+                         role="button" tabindex="0" @keydown.enter="toggleBatchExpand(b.source_kind + '-' + b.display_id)"
                          class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-1.5 text-xs min-w-0 cursor-pointer">
                         <div class="flex items-start justify-between gap-2 min-w-0">
                             <div class="flex items-center gap-1.5 min-w-0">
@@ -1059,7 +1060,7 @@
                                             <div class="flex items-center justify-between gap-2">
                                                 <a :href="'/ao/' + item.portal_id" target="_blank" @click.stop class="text-cyan-300 hover:underline shrink-0" x-text="'#' + item.portal_id"></a>
                                                 <span class="text-slate-400 truncate" x-text="item.reference || ''"></span>
-                                                <span class="shrink-0 px-1.5 py-0.2 rounded"
+                                                <span class="shrink-0 px-1.5 py-0.5 rounded"
                                                       :class="item.counted_in_missing ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-300'"
                                                       x-text="item.reason + (item.counted_in_missing ? ' (+1)' : ' (exclu)')"></span>
                                             </div>
@@ -1223,7 +1224,8 @@
                     <p class="text-xs text-slate-400" x-text="batchConflictModal?.message"></p>
                 </div>
                 <button type="button" @click="batchConflictModal = null" :disabled="conflictActionBusy"
-                        class="text-slate-400 hover:text-white text-lg leading-none px-1">&times;</button>
+                        aria-label="Fermer la fenêtre de conflit de lot"
+                        class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center text-slate-400 hover:text-white text-lg leading-none px-1">&times;</button>
             </div>
 
             <!-- Detailed Running Batch Card -->

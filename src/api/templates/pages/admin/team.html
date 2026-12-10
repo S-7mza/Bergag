@@ -71,7 +71,8 @@
                     <span x-text="copiedCredentials ? '✓ Copié !' : '📋 Copier les accès'"></span>
                 </button>
                 <button type="button" @click="createdCredentials = null"
-                        class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs hover:text-white">&times;</button>
+                        aria-label="Fermer le bandeau des identifiants"
+                        class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs hover:text-white inline-flex items-center justify-center">&times;</button>
             </div>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono bg-[#0a0c10] p-3 rounded-2xl border border-white/[0.06]">
@@ -212,7 +213,7 @@
     </div>
 
     <!-- Add New User & Prepare Profile Wizard Modal -->
-    <div x-show="newUserModalOpen" x-cloak class="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4">
+    <div x-show="newUserModalOpen" x-cloak role="dialog" aria-modal="true" @keydown.escape.window="newUserModalOpen = false" class="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4">
         <div @click.away="newUserModalOpen = false" class="bg-[#11141b] rounded-t-3xl md:rounded-3xl shadow-2xl border border-white/10 max-w-2xl w-full p-5 pb-safe space-y-4 max-h-[92vh] overflow-y-auto">
             <div class="mobile-sheet-handle md:hidden"></div>
             <div class="flex items-center justify-between border-b border-white/[0.07] pb-3">
@@ -220,7 +221,8 @@
                     <h3 class="text-sm font-bold text-white">Créer un Collaborateur &amp; Préparer son Profil</h3>
                     <p class="text-[11px] text-slate-400">Définissez ses droits RBAC (Admin / Analyste / Observateur) et son secteur de veille.</p>
                 </div>
-                <button type="button" @click="newUserModalOpen = false" class="text-slate-400 hover:text-white text-xl leading-none">&times;</button>
+                <button type="button" @click="newUserModalOpen = false" aria-label="Fermer la création de collaborateur"
+                        class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center text-slate-400 hover:text-white text-xl leading-none">&times;</button>
             </div>
 
             <form @submit.prevent="createNewUser()" class="space-y-4 text-xs">

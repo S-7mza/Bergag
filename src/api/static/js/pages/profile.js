@@ -20,7 +20,8 @@ window.userProfilePage = function () {
                 const res = await window.BergagAPI.get('/api/pipeline');
                 if (res.ok) {
                     const data = await res.json();
-                    this.pipelineCount = Array.isArray(data.items) ? data.items.length : 0;
+                    const list = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+                    this.pipelineCount = list.length;
                 }
             } catch (e) {}
         },
@@ -30,7 +31,7 @@ window.userProfilePage = function () {
                 const res = await window.BergagAPI.get('/api/profiles');
                 if (res.ok) {
                     const data = await res.json();
-                    this.availableProfiles = Array.isArray(data.profiles) ? data.profiles : [];
+                    this.availableProfiles = Array.isArray(data) ? data : (Array.isArray(data?.profiles) ? data.profiles : []);
                 }
             } catch (e) {}
         },
@@ -40,11 +41,11 @@ window.userProfilePage = function () {
             localStorage.setItem('bergag_theme', mode);
             const html = document.documentElement;
             if (mode === 'light') {
-                html.classList.remove('dark');
-                html.classList.add('light');
+                html.classList.remove('dark', 'bg-[#0a0c10]');
+                html.classList.add('light', 'bg-slate-100');
             } else {
-                html.classList.remove('light');
-                html.classList.add('dark');
+                html.classList.remove('light', 'bg-slate-100');
+                html.classList.add('dark', 'bg-[#0a0c10]');
             }
             Alpine.store('app').showToast(
                 mode === 'light' ? 'Mode clair activé' : 'Mode sombre activé',

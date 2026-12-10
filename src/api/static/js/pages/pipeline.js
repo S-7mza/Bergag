@@ -47,6 +47,9 @@ function pipelinePage() {
 
         get visiblePipelineItems() {
             if (!this.outcomeFilter || this.outcomeFilter === 'all') return this.pipelineItems;
+            if (this.outcomeFilter === 'annule') {
+                return this.pipelineItems.filter((i) => ['annule', 'replaced'].includes(i.outcome?.status || 'open'));
+            }
             return this.pipelineItems.filter((i) => (i.outcome?.status || 'open') === this.outcomeFilter);
         },
 

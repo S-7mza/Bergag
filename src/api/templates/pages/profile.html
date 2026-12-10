@@ -3,7 +3,7 @@
 {% block title %}Mon Profil &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/profile.js"></script>
+<script src="/static/js/pages/profile.js?v=20261210a"></script>
 {% endblock %}
 
 {% block content %}
@@ -75,18 +75,18 @@
     </div>
 
     <!-- Segmented Tabs (Instagram / LinkedIn Style) -->
-    <div class="bg-[#11141b] p-1 rounded-2xl border border-white/[0.07] grid grid-cols-3 gap-1 text-xs font-semibold">
-        <button type="button" @click="activeTab = 'access'"
+    <div role="tablist" aria-label="Sections du profil" class="bg-[#11141b] p-1 rounded-2xl border border-white/[0.07] grid grid-cols-3 gap-1 text-xs font-semibold">
+        <button type="button" role="tab" :aria-selected="activeTab === 'access'" @click="activeTab = 'access'"
                 :class="activeTab === 'access' ? 'bg-white/[0.10] text-white shadow' : 'text-slate-400 hover:text-slate-200'"
                 class="py-2.5 rounded-xl transition-all tap-scale">
             🔐 Accès
         </button>
-        <button type="button" @click="activeTab = 'prefs'"
+        <button type="button" role="tab" :aria-selected="activeTab === 'prefs'" @click="activeTab = 'prefs'"
                 :class="activeTab === 'prefs' ? 'bg-white/[0.10] text-white shadow' : 'text-slate-400 hover:text-slate-200'"
                 class="py-2.5 rounded-xl transition-all tap-scale">
             🎨 Préférences
         </button>
-        <button type="button" @click="activeTab = 'session'"
+        <button type="button" role="tab" :aria-selected="activeTab === 'session'" @click="activeTab = 'session'"
                 :class="activeTab === 'session' ? 'bg-white/[0.10] text-white shadow' : 'text-slate-400 hover:text-slate-200'"
                 class="py-2.5 rounded-xl transition-all tap-scale">
             ⚡ Raccourcis
@@ -127,10 +127,10 @@
                 <div class="text-xs text-slate-400">Choisir le thème de l'application</div>
             </div>
             <div class="flex bg-[#0a0c10] p-1 rounded-xl border border-white/[0.08] text-xs font-semibold">
-                <button type="button" @click="toggleTheme('dark')"
+                <button type="button" @click="toggleTheme('dark')" :aria-pressed="theme === 'dark'"
                         :class="theme === 'dark' ? 'bg-slate-800 text-white' : 'text-slate-400'"
                         class="px-3 py-1.5 rounded-lg tap-scale">🌙 Sombre</button>
-                <button type="button" @click="toggleTheme('light')"
+                <button type="button" @click="toggleTheme('light')" :aria-pressed="theme === 'light'"
                         :class="theme === 'light' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'"
                         class="px-3 py-1.5 rounded-lg tap-scale">☀️ Clair</button>
             </div>
@@ -142,10 +142,10 @@
                 <div class="text-xs text-slate-400">Format préféré sur mobile</div>
             </div>
             <div class="flex bg-[#0a0c10] p-1 rounded-xl border border-white/[0.08] text-xs font-semibold">
-                <button type="button" @click="setDefaultView('cards')"
+                <button type="button" @click="setDefaultView('cards')" :aria-pressed="defaultView === 'cards'"
                         :class="defaultView === 'cards' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'"
                         class="px-3 py-1.5 rounded-lg tap-scale">Cartes</button>
-                <button type="button" @click="setDefaultView('table')"
+                <button type="button" @click="setDefaultView('table')" :aria-pressed="defaultView === 'table'"
                         :class="defaultView === 'table' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'"
                         class="px-3 py-1.5 rounded-lg tap-scale">Table</button>
             </div>
@@ -167,7 +167,7 @@
             <div x-show="$store.pwa?.diagNote" x-cloak class="text-[11px] text-amber-300/90" x-text="$store.pwa?.diagNote"></div>
             <div x-show="['admin', 'analyst'].includes($store.app.currentUser?.role)" x-cloak class="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-xs">
                 <span class="text-slate-400">Alertes progression lot d'ingestion</span>
-                <button type="button" @click="$store.pwa && $store.pwa.toggleBatchProgressAlerts()"
+                <button type="button" @click="$store.pwa && $store.pwa.toggleBatchProgressAlerts()" :aria-pressed="Boolean($store.pwa?.batchProgressEnabled)"
                         class="px-3 py-1 rounded-full text-[11px] font-bold shrink-0"
                         :class="$store.pwa?.batchProgressEnabled ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-500/40' : 'bg-white/[0.06] text-slate-400'"
                         x-text="$store.pwa?.batchProgressEnabled ? 'Lot ON' : 'Lot OFF'"></button>

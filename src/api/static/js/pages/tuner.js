@@ -219,6 +219,7 @@ function tunerPage() {
         },
 
         async resetTunerSession() {
+            if (!window.confirm("Réinitialiser la session d'entraînement IA pour ce profil ?")) return;
             try {
                 const res = await window.BergagAPI.post('/api/tuner/reset', {
                     profile_id: this.tunerProfileId,
