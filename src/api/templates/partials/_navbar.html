@@ -18,7 +18,8 @@
 
         <!-- User Account Pill + Mobile Live Pulse -->
         <div class="flex items-center gap-2 shrink-0">
-            <!-- Mobile Live Pulse Pill -->
+            {% if active_nav == 'admin' %}
+            <!-- Mobile Live Pulse Pill (Admin Only) -->
             <button type="button" @click="mobileMoreOpen = true" x-show="$store.app.marketPulse" x-cloak
                     class="md:hidden flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[10px] font-semibold text-slate-300 tabular-nums tap-scale">
                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -27,6 +28,7 @@
                     <span class="text-amber-300" x-text="'• ' + $store.app.marketPulse.closing_24h + ' <24h'"></span>
                 </template>
             </button>
+            {% endif %}
 
             <a x-show="$store.app.isAuthenticated" x-cloak href="/profil" title="Mon Profil &amp; Préférences"
                class="flex items-center gap-2 px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/40 transition-colors tap-scale">
@@ -97,6 +99,7 @@
         </nav>
 
         <div class="flex items-center gap-2 flex-shrink-0">
+            {% if active_nav == 'admin' %}
             <div x-show="$store.app.marketPulse" x-cloak
                  class="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.03] border border-white/[0.07] text-[11px] font-medium text-slate-400 tabular-nums">
                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
@@ -120,6 +123,7 @@
                     </span>
                 </template>
             </div>
+            {% endif %}
 
             <!-- Desktop "Plus" App & Alerts Menu -->
             <div class="relative" @click.outside="desktopMoreOpen = false">

@@ -7,91 +7,124 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="pipelinePage()" class="space-y-6">
-    <!-- Pipeline Header & Stage Filters -->
-    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-xl space-y-4">
-        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-            <div>
-                <div class="flex items-center gap-2">
-                    <span class="text-xl">📋</span>
-                    <h1 class="text-base font-bold text-white">Mes Dossiers &bull; Pipeline de Suivi &amp; Chiffrage</h1>
-                    <span class="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-mono font-bold"
-                          x-text="pipelineItems.length + (pipelineItems.length > 1 ? ' consultations' : ' consultation')"></span>
+<div x-data="pipelinePage()" class="space-y-4 sm:space-y-6">
+    <!-- Pipeline Header & Mobile-First Filter Cockpit -->
+    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 sm:p-6 shadow-xl space-y-3.5 sm:space-y-4">
+        <!-- Title + Primary CTAs -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="min-w-0 space-y-1">
+                <div class="flex items-center justify-between sm:justify-start gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="text-lg sm:text-xl shrink-0">📋</span>
+                        <h1 class="text-sm sm:text-base font-bold text-white truncate">
+                            Mes Dossiers <span class="hidden sm:inline">&bull; Pipeline de Suivi &amp; Chiffrage</span>
+                        </h1>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-mono font-bold tabular-nums shrink-0"
+                          x-text="pipelineItems.length + (pipelineItems.length > 1 ? ' dossiers' : ' dossier')"></span>
                 </div>
-                <p class="text-xs text-slate-400 mt-1">Espace collaboratif : qualifiez, chiffrez et suivez vos réponses aux consultations publiques</p>
+                <p class="text-[11px] sm:text-xs text-slate-400 leading-snug">
+                    Qualifiez, chiffrez et suivez vos réponses aux consultations publiques.
+                </p>
             </div>
 
-            <div class="flex items-center gap-2 flex-wrap">
+            <div class="grid grid-cols-2 sm:flex sm:w-auto gap-2 shrink-0">
                 <button type="button" @click="checkAllFollowups()" :disabled="checkingAllFollowup || loadingPipeline"
-                        class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 tap-scale">
+                        class="min-h-[40px] px-3 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-all inline-flex items-center justify-center gap-1.5 tap-scale">
                     <span :class="checkingAllFollowup ? 'animate-spin' : ''">🔍</span>
-                    <span x-text="checkingAllFollowup ? 'Vérification TGR...' : 'Vérifier le suivi TGR'"></span>
+                    <span x-text="checkingAllFollowup ? 'Suivi TGR...' : 'Suivi TGR'" class="sm:hidden"></span>
+                    <span x-text="checkingAllFollowup ? 'Vérification TGR...' : 'Vérifier le suivi TGR'" class="hidden sm:inline"></span>
                 </button>
                 <button type="button" @click="fetchPipeline()" :disabled="loadingPipeline"
-                        class="px-3 py-1.5 bergag-btn-secondary text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 tap-scale">
-                    <span :class="loadingPipeline ? 'animate-spin' : ''">🔄</span> Actualiser
+                        class="min-h-[40px] px-3 py-2 bergag-btn-secondary text-xs font-semibold rounded-xl transition-all inline-flex items-center justify-center gap-1.5 tap-scale">
+                    <span :class="loadingPipeline ? 'animate-spin' : ''">🔄</span>
+                    <span>Actualiser</span>
                 </button>
             </div>
         </div>
 
-        <div class="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
-            <button type="button" @click="pipelineFilter = 'all'; fetchPipeline()"
-                    :class="pipelineFilter === 'all' ? 'bg-emerald-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
-                    class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
-                <span>Tous</span>
-                <span class="px-1.5 py-0.5 rounded-full text-[10px]" :class="pipelineFilter === 'all' ? 'bg-slate-950 text-emerald-400' : 'bg-slate-800 text-slate-300'" x-text="pipelineItems.length"></span>
-            </button>
+        <!-- Stage Tabs: Horizontal Snap Rail on Mobile -->
+        <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-500">
+                <span>Étape du dossier</span>
+                <span class="sm:hidden text-[9px] text-slate-500">Glisser &rarr;</span>
+            </div>
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 text-xs">
+                <button type="button" @click="pipelineFilter = 'all'; fetchPipeline()"
+                        :class="pipelineFilter === 'all' ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-bold shadow-sm' : 'bergag-chip hover:border-slate-600'"
+                        class="min-h-[38px] px-3 py-1.5 rounded-xl border transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tap-scale">
+                    <span>Tous</span>
+                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums"
+                          :class="pipelineFilter === 'all' ? 'bg-slate-950/20 text-slate-950 font-extrabold' : 'bg-slate-800/80 text-slate-300'"
+                          x-text="pipelineItems.length"></span>
+                </button>
 
-            <button type="button" @click="pipelineFilter = 'shortlisted'; fetchPipeline()"
-                    :class="pipelineFilter === 'shortlisted' ? 'bg-emerald-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
-                    class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
-                <span>⭐ Retenus</span>
-                <span class="px-1.5 py-0.5 rounded-full text-[10px]" :class="pipelineFilter === 'shortlisted' ? 'bg-slate-950 text-emerald-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('shortlisted')"></span>
-            </button>
+                <button type="button" @click="pipelineFilter = 'shortlisted'; fetchPipeline()"
+                        :class="pipelineFilter === 'shortlisted' ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-bold shadow-sm' : 'bergag-chip hover:border-slate-600'"
+                        class="min-h-[38px] px-3 py-1.5 rounded-xl border transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tap-scale">
+                    <span>⭐ Retenus</span>
+                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums"
+                          :class="pipelineFilter === 'shortlisted' ? 'bg-slate-950/20 text-slate-950 font-extrabold' : 'bg-slate-800/80 text-slate-300'"
+                          x-text="countPipelineByStage('shortlisted')"></span>
+                </button>
 
-            <button type="button" @click="pipelineFilter = 'in_preparation'; fetchPipeline()"
-                    :class="pipelineFilter === 'in_preparation' ? 'bg-indigo-500 text-white font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
-                    class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
-                <span>📝 En chiffrage</span>
-                <span class="px-1.5 py-0.5 rounded-full text-[10px]" :class="pipelineFilter === 'in_preparation' ? 'bg-slate-950 text-indigo-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('in_preparation')"></span>
-            </button>
+                <button type="button" @click="pipelineFilter = 'in_preparation'; fetchPipeline()"
+                        :class="pipelineFilter === 'in_preparation' ? 'bg-indigo-600 text-white border-indigo-500 font-bold shadow-sm' : 'bergag-chip hover:border-slate-600'"
+                        class="min-h-[38px] px-3 py-1.5 rounded-xl border transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tap-scale">
+                    <span>📝 En chiffrage</span>
+                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums"
+                          :class="pipelineFilter === 'in_preparation' ? 'bg-white/20 text-white font-extrabold' : 'bg-slate-800/80 text-slate-300'"
+                          x-text="countPipelineByStage('in_preparation')"></span>
+                </button>
 
-            <button type="button" @click="pipelineFilter = 'bidded'; fetchPipeline()"
-                    :class="pipelineFilter === 'bidded' ? 'bg-cyan-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
-                    class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
-                <span>🚀 Offre soumise</span>
-                <span class="px-1.5 py-0.5 rounded-full text-[10px]" :class="pipelineFilter === 'bidded' ? 'bg-slate-950 text-cyan-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('bidded')"></span>
-            </button>
+                <button type="button" @click="pipelineFilter = 'bidded'; fetchPipeline()"
+                        :class="pipelineFilter === 'bidded' ? 'bg-cyan-500 text-slate-950 border-cyan-400 font-bold shadow-sm' : 'bergag-chip hover:border-slate-600'"
+                        class="min-h-[38px] px-3 py-1.5 rounded-xl border transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tap-scale">
+                    <span>🚀 Soumis</span>
+                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums"
+                          :class="pipelineFilter === 'bidded' ? 'bg-slate-950/20 text-slate-950 font-extrabold' : 'bg-slate-800/80 text-slate-300'"
+                          x-text="countPipelineByStage('bidded')"></span>
+                </button>
 
-            <button type="button" @click="pipelineFilter = 'won'; fetchPipeline()"
-                    :class="pipelineFilter === 'won' ? 'bg-amber-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
-                    class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
-                <span>🏆 Gagné</span>
-                <span class="px-1.5 py-0.5 rounded-full text-[10px]" :class="pipelineFilter === 'won' ? 'bg-slate-950 text-amber-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('won')"></span>
-            </button>
+                <button type="button" @click="pipelineFilter = 'won'; fetchPipeline()"
+                        :class="pipelineFilter === 'won' ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold shadow-sm' : 'bergag-chip hover:border-slate-600'"
+                        class="min-h-[38px] px-3 py-1.5 rounded-xl border transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tap-scale">
+                    <span>🏆 Gagné</span>
+                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums"
+                          :class="pipelineFilter === 'won' ? 'bg-slate-950/20 text-slate-950 font-extrabold' : 'bg-slate-800/80 text-slate-300'"
+                          x-text="countPipelineByStage('won')"></span>
+                </button>
+            </div>
         </div>
 
-        <!-- Outcome Follow-up Filter Pills -->
-        <div class="flex items-center gap-2 overflow-x-auto pb-1 text-[11px] pt-1 border-t border-slate-800/70">
-            <span class="font-mono uppercase text-slate-500 shrink-0">Suivi Résultat :</span>
-            <button type="button" @click="outcomeFilter = 'all'"
-                    :class="outcomeFilter === 'all' ? 'bg-white text-slate-950 font-bold' : 'bergag-chip'"
-                    class="px-3 py-2 min-h-[44px] sm:min-h-0 sm:py-1 rounded-lg border whitespace-nowrap tap-scale">Tous</button>
-            <button type="button" @click="outcomeFilter = 'attribue'"
-                    :class="outcomeFilter === 'attribue' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 font-bold' : 'bergag-chip'"
-                    class="px-3 py-2 min-h-[44px] sm:min-h-0 sm:py-1 rounded-lg border whitespace-nowrap tap-scale">
-                🏆 Attribués (<span x-text="countByOutcome('attribue')"></span>)
-            </button>
-            <button type="button" @click="outcomeFilter = 'awaiting_result'"
-                    :class="outcomeFilter === 'awaiting_result' ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 font-bold' : 'bergag-chip'"
-                    class="px-3 py-2 min-h-[44px] sm:min-h-0 sm:py-1 rounded-lg border whitespace-nowrap tap-scale">
-                ⏳ En attente (<span x-text="countByOutcome('awaiting_result')"></span>)
-            </button>
-            <button type="button" @click="outcomeFilter = 'annule'"
-                    :class="outcomeFilter === 'annule' ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 font-bold' : 'bergag-chip'"
-                    class="px-3 py-2 min-h-[44px] sm:min-h-0 sm:py-1 rounded-lg border whitespace-nowrap tap-scale">
-                🚫 Annulés (<span x-text="countByOutcome('annule') + countByOutcome('replaced')"></span>)
-            </button>
+        <!-- Outcome Follow-up Filter Pills: 2x2 Grid on Mobile, Inline Row on Desktop -->
+        <div class="pt-2.5 border-t border-slate-800/70 space-y-1.5">
+            <span class="block text-[10px] font-mono uppercase tracking-wider text-slate-500">Suivi Résultat TGR</span>
+            <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 text-[11px]">
+                <button type="button" @click="outcomeFilter = 'all'"
+                        :class="outcomeFilter === 'all' ? 'bg-emerald-600 text-white border-emerald-500 font-bold' : 'bergag-chip'"
+                        class="min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-xl border inline-flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap tap-scale">
+                    <span>Tous</span>
+                </button>
+                <button type="button" @click="outcomeFilter = 'attribue'"
+                        :class="outcomeFilter === 'attribue' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 font-bold' : 'bergag-chip'"
+                        class="min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-xl border inline-flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap tabular-nums tap-scale">
+                    <span>🏆 Attribués</span>
+                    <span class="font-mono opacity-85" x-text="'(' + countByOutcome('attribue') + ')'"></span>
+                </button>
+                <button type="button" @click="outcomeFilter = 'awaiting_result'"
+                        :class="outcomeFilter === 'awaiting_result' ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 font-bold' : 'bergag-chip'"
+                        class="min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-xl border inline-flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap tabular-nums tap-scale">
+                    <span>⏳ En attente</span>
+                    <span class="font-mono opacity-85" x-text="'(' + countByOutcome('awaiting_result') + ')'"></span>
+                </button>
+                <button type="button" @click="outcomeFilter = 'annule'"
+                        :class="outcomeFilter === 'annule' ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 font-bold' : 'bergag-chip'"
+                        class="min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-xl border inline-flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap tabular-nums tap-scale">
+                    <span>🚫 Annulés</span>
+                    <span class="font-mono opacity-85" x-text="'(' + (countByOutcome('annule') + countByOutcome('replaced')) + ')'"></span>
+                </button>
+            </div>
         </div>
     </div>
 
@@ -212,30 +245,38 @@
                     </template>
                 </div>
 
-                <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-800/80">
-                    <select :value="item.action" @change="updatePipelineStage(item.portal_id, $event.target.value)"
-                            :aria-label="'Étape du dossier #' + item.portal_id"
-                            class="bg-slate-950 border border-slate-700 text-xs rounded-xl px-2.5 py-1.5 text-slate-200 outline-none">
-                        <option value="shortlisted">⭐ Retenu</option>
-                        <option value="in_preparation">📝 En chiffrage</option>
-                        <option value="bidded">🚀 Offre soumise</option>
-                        <option value="won">🏆 Gagné</option>
-                        <option value="lost">💔 Perdu</option>
-                        <option value="rejected">❌ Ignoré</option>
-                    </select>
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-slate-800/80">
+                    <div class="flex items-center gap-2 w-full sm:w-auto">
+                        <select :value="item.action" @change="updatePipelineStage(item.portal_id, $event.target.value)"
+                                :aria-label="'Étape du dossier #' + item.portal_id"
+                                class="flex-1 sm:flex-initial min-h-[40px] sm:min-h-0 bg-slate-950 border border-slate-700 text-xs rounded-xl px-2.5 py-1.5 text-slate-200 outline-none">
+                            <option value="shortlisted">⭐ Retenu</option>
+                            <option value="in_preparation">📝 En chiffrage</option>
+                            <option value="bidded">🚀 Offre soumise</option>
+                            <option value="won">🏆 Gagné</option>
+                            <option value="lost">💔 Perdu</option>
+                            <option value="rejected">❌ Ignoré</option>
+                        </select>
+                        <button type="button" @click="deletePipelineItem(item.portal_id, item.title)"
+                                :aria-label="'Supprimer le dossier #' + item.portal_id"
+                                class="sm:hidden min-w-[40px] min-h-[40px] px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-semibold rounded-xl transition-colors inline-flex items-center justify-center shrink-0"
+                                title="Supprimer ce dossier de la liste">
+                            🗑️
+                        </button>
+                    </div>
 
-                    <div class="flex items-center gap-2">
+                    <div class="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
                         <a :href="'/dossier/' + item.portal_id + '/preparer'"
-                           class="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold rounded-xl transition-colors inline-flex items-center gap-1">
+                           class="min-h-[40px] sm:min-h-0 px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold rounded-xl transition-colors inline-flex items-center justify-center gap-1 tap-scale">
                             <span>🛠️</span> Préparer
                         </a>
                         <a :href="(item.source_type === 'ao' ? '/ao/' : '/avis/') + item.portal_id"
-                           class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition-colors">
+                           class="min-h-[40px] sm:min-h-0 px-3 py-1.5 bergag-btn-secondary text-xs font-semibold rounded-xl transition-colors inline-flex items-center justify-center tap-scale">
                             Fiche &rarr;
                         </a>
                         <button type="button" @click="deletePipelineItem(item.portal_id, item.title)"
                                 :aria-label="'Supprimer le dossier #' + item.portal_id"
-                                class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-semibold rounded-xl transition-colors inline-flex items-center justify-center"
+                                class="hidden sm:inline-flex px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-semibold rounded-xl transition-colors items-center justify-center"
                                 title="Supprimer ce dossier de la liste">
                             🗑️
                         </button>
