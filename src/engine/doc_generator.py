@@ -3,80 +3,131 @@
 import io
 import zipfile
 from datetime import datetime
+from html import escape
 from typing import Any, Dict, List, Optional
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt, RGBColor
+from docx.table import Table as DocxTable
+from docx.text.paragraph import Paragraph as DocxParagraph
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import Paragraph as RlParagraph
+from reportlab.platypus import SimpleDocTemplate, Spacer
+from reportlab.platypus import Table as RlTable
+from reportlab.platypus import TableStyle
 
-from src.engine.bid_prep import compute_readiness, normalize_financials
+from src.engine import pdf_dossier as _pdf_helpers
+from src.engine.bid_prep import (
+    compute_readiness,
+    detect_dce_models_in_zip,
+    detect_rc_language_requirement,
+    get_consultation_mode,
+    normalize_financials,
+    resolve_cached_dce_zip,
+    validate_document_fields,
+)
+from src.engine.money import (
+    amount_to_french_words,
+    format_mad,
+    validate_bid_pack_consistency,
+)
+
+# Configurable max file size per portal attachment (exact TGR cap UNVERIFIED against live specs; default 15 MB)
+PORTAL_MAX_FILE_MB = 15
+
+
+def validate_portal_file_size(
+    content: bytes,
+    filename: str,
+    max_mb: int = PORTAL_MAX_FILE_MB,
+) -> None:
+    """Blocks portal exports exceeding the configured max per-file size in megabytes."""
+    limit_bytes = max_mb * 1024 * 1024
+    if len(content) > limit_bytes:
+        actual_mb = len(content) / (1024 * 1024)
+        raise ValueError(
+            f"Fichier trop volumineux pour dépôt portail ({filename} : {actual_mb:.1f} Mo > {max_mb} Mo)."
+        )
+
+
+def _assert_final_allowed(
+    doc_type: str,
+    company: Dict[str, Any],
+    prep: Optional[Dict[str, Any]],
+    final: bool,
+) -> None:
+    if not final:
+        return
+    check = validate_document_fields(doc_type, company, prep)
+    if not check["ok"]:
+        raise ValueError(
+            f"Export final bloqué pour {doc_type} — champs requis manquants : {', '.join(check['blocking'])}"
+        )
+
+
+def _get_dce_models(tender: Any, prep: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    meta_models = dict(((prep or {}).get("analysis_meta") or {}).get("dce_models") or {})
+    if meta_models:
+        return meta_models
+    pid = getattr(tender, "portal_id", None)
+    if pid:
+        zpath = resolve_cached_dce_zip(int(pid))
+        if zpath:
+            return detect_dce_models_in_zip(zpath)
+    return {}
+
+
+def _filter_items_for_lot(items: List[Dict[str, Any]], lot_num: Optional[int]) -> List[Dict[str, Any]]:
+    if lot_num is None:
+        return items
+    matched = [it for it in items if it.get("lot_num") == lot_num]
+    return matched if matched else items
+
+
+def _add_buyer_model_notice(doc: Document, dce_models: Dict[str, str], key: str) -> None:
+    model_name = dce_models.get(key)
+    if not model_name:
+        return
+    p = doc.add_paragraph()
+    r = p.add_run(
+        f"⚠ PRIORITÉ MODÈLE ACHETEUR (P1) : Un modèle officiel a été détecté dans le DCE ({model_name}). "
+        "Utiliser et renseigner ce modèle officiel en priorité pour le dépôt portail."
+    )
+    r.bold = True
+    r.font.size = Pt(9)
+    r.font.color.rgb = RGBColor(146, 64, 14)
+
+
+def _apply_docx_draft_watermark(doc: Document, final: bool) -> None:
+    if final:
+        return
+    try:
+        hdr = doc.sections[0].header
+        hp = hdr.paragraphs[0] if hdr.paragraphs else hdr.add_paragraph()
+        hp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        hr = hp.add_run("BROUILLON — DOCUMENT DE TRAVAIL NON FINALISÉ")
+        hr.bold = True
+        hr.font.size = Pt(9)
+        hr.font.color.rgb = RGBColor(180, 35, 24)
+    except Exception:
+        pass
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    r = p.add_run("⚠ BROUILLON — À VALIDER AVANT DÉPÔT PORTAIL")
+    r.bold = True
+    r.font.size = Pt(10)
+    r.font.color.rgb = RGBColor(180, 35, 24)
 
 
 def _safe_str(val: Any, fallback: str = "[À COMPLÉTER]") -> str:
     s = str(val or "").strip()
     return s if s else fallback
-
-
-def amount_to_french_words(amount: float) -> str:
-    """Converts a numeric MAD amount to uppercase French words (e.g. 'CENT VINGT MILLE DIRHAMS')."""
-    units = ["", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf",
-             "dix", "onze", "douze", "treize", "quatorze", "quinze", "seize", "dix-sept", "dix-huit", "dix-neuf"]
-    tens = ["", "dix", "vingt", "trente", "quarante", "cinquante", "soixante", "soixante-dix", "quatre-vingt", "quatre-vingt-dix"]
-
-    def _under_100(n: int) -> str:
-        if n < 20:
-            return units[n]
-        t, u = divmod(n, 10)
-        if t in (7, 9):
-            base = tens[t - 1]
-            rem = 10 + u
-            if rem == 11 and t == 7:
-                return f"{base} et onze"
-            return f"{base}-{units[rem]}"
-        if u == 0:
-            return "quatre-vingts" if t == 8 else tens[t]
-        if u == 1 and t != 8:
-            return f"{tens[t]} et un"
-        return f"{tens[t]}-{units[u]}"
-
-    def _under_1000(n: int) -> str:
-        h, rem = divmod(n, 100)
-        parts: List[str] = []
-        if h == 1:
-            parts.append("cent")
-        elif h > 1:
-            parts.append(f"{units[h]} cent{'s' if rem == 0 else ''}")
-        if rem > 0:
-            parts.append(_under_100(rem))
-        return " ".join(parts)
-
-    def _int_words(n: int) -> str:
-        if n == 0:
-            return "zéro"
-        parts: List[str] = []
-        millions, rem = divmod(n, 1_000_000)
-        if millions == 1:
-            parts.append("un million")
-        elif millions > 1:
-            parts.append(f"{_under_1000(millions)} millions")
-        thousands, rem = divmod(rem, 1_000)
-        if thousands == 1:
-            parts.append("mille")
-        elif thousands > 1:
-            parts.append(f"{_under_1000(thousands)} mille")
-        if rem > 0:
-            parts.append(_under_1000(rem))
-        return " ".join(parts)
-
-    rounded = round(max(0.0, float(amount or 0.0)), 2)
-    whole = int(rounded)
-    cents = round((rounded - whole) * 100)
-    txt = f"{_int_words(whole)} dirham{'s' if whole != 1 else ''}"
-    if cents > 0:
-        txt += f" et {_int_words(cents)} centime{'s' if cents != 1 else ''}"
-    return txt.upper()
 
 
 def _buyer_name(tender: Any) -> str:
@@ -127,15 +178,46 @@ def _tender_summary_block(doc: Document, tender: Any) -> None:
         tbl.rows[idx].cells[1].text = v
 
 
+def _scrub_docx_metadata(doc: Document) -> None:
+    """Clears tool/local author metadata and doc comments from generated DOCX."""
+    props = doc.core_properties
+    props.author = ""
+    props.last_modified_by = ""
+    props.comments = ""
+    props.keywords = ""
+    props.category = ""
+    props.subject = ""
+
+
+def _scrub_xlsx_metadata(wb: Workbook) -> None:
+    """Clears creator/author metadata, defined names, and cell comments from XLSX."""
+    props = wb.properties
+    props.creator = ""
+    props.lastModifiedBy = ""
+    props.description = ""
+    props.keywords = ""
+    props.category = ""
+    props.subject = ""
+    wb.defined_names.clear()
+    for sheet in wb.worksheets:
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.comment is not None:
+                    cell.comment = None
+
+
 def generate_devis_xlsx(
     tender: Any,
     prep: Dict[str, Any],
     company: Dict[str, Any],
+    final: bool = False,
+    lot_num: Optional[int] = None,
 ) -> bytes:
-    """Generates an Excel (.xlsx) Devis / BPDE with live formulas from sourcing buy prices & margins."""
+    """Generates a portal-safe Excel (.xlsx) Devis / BPDE (no buy prices, margins, or supplier info)."""
+    _assert_final_allowed("devis_xlsx", company, prep, final)
     wb = Workbook()
     ws = wb.active
-    ws.title = "Devis Chiffre"
+    ws.title = f"Devis Lot {lot_num}" if lot_num is not None else "Devis Bordereau"
 
     header_fill = PatternFill("solid", fgColor="0F4C81")
     sub_fill = PatternFill("solid", fgColor="E2E8F0")
@@ -143,16 +225,19 @@ def generate_devis_xlsx(
     white_bold = Font(bold=True, color="FFFFFF", size=10)
     bold = Font(bold=True, size=10)
 
-    ws["A1"] = "ROYAUME DU MAROC — DEVIS / BORDEREAU DES PRIX CHIFFRÉ"
+    lot_suffix = f" — LOT {lot_num}" if lot_num is not None else ""
+    ws["A1"] = f"ROYAUME DU MAROC — DEVIS / BORDEREAU DES PRIX CHIFFRÉ{lot_suffix}"
     ws["A1"].font = Font(bold=True, size=13, color="0F4C81")
     ws["A2"] = f"Soumissionnaire : {_safe_str(company.get('raison_social'))} | ICE : {_safe_str(company.get('ice'))} | RC : {_safe_str(company.get('rc'))}"
     ws["A3"] = f"Acheteur Public : {_buyer_name(tender)}"
     ws["A4"] = f"Consultation : {_safe_str(getattr(tender, 'reference', None))} (#{getattr(tender, 'portal_id', '')}) — {_safe_str(getattr(tender, 'title', None))}"
+    if not final:
+        ws["A5"] = "BROUILLON — DOCUMENT NON FINALISÉ (NE PAS SOUMETTRE EN L'ÉTAT)"
+        ws["A5"].font = Font(bold=True, size=10, color="B42318")
 
     headers = [
         "N°", "Désignation des Prestations", "Spécifications Techniques", "Unité",
-        "Quantité", "Prix Achat Unit. HT (Interne)", "Marge % (Interne)",
-        "Prix Unit. Vente HT (DH)", "TVA %", "Total HT (DH)", "Total TTC (DH)"
+        "Quantité", "Prix Unit. Vente HT (DH)", "TVA %", "Total HT (DH)", "Total TTC (DH)"
     ]
     start_row = 6
     for col_idx, h in enumerate(headers, start=1):
@@ -161,52 +246,135 @@ def generate_devis_xlsx(
         cell.font = white_bold
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-    items = list(prep.get("sourcing_items") or [])
-    normalize_financials(items)
+    items = _filter_items_for_lot(list(prep.get("sourcing_items") or []), lot_num)
+    fin = normalize_financials(items, analysis_meta=prep.get("analysis_meta"))
+    computed = fin.get("computed_lines") or []
     row_idx = start_row + 1
     first_data_row = row_idx
 
     for idx, it in enumerate(items, start=1):
-        qty = float(it.get("quantity") or 1)
-        buy = float(it.get("buy_price_ht") or 0)
-        margin_pct = float(it.get("margin_pct") if it.get("margin_pct") is not None else 25.0) / 100.0
-        sell_ht = float(it.get("sell_price_ht") or 0)
-        tva = float(it.get("tva_rate") if it.get("tva_rate") is not None else 20.0) / 100.0
+        comp = computed[idx - 1] if idx - 1 < len(computed) else {}
+        qty = float(comp.get("quantity") if comp else (it.get("quantity") or 1))
+        sell_ht = float(comp.get("unit_sell_ht") if comp else (it.get("sell_price_ht") or 0))
+        tva = float(comp.get("tva_rate") if comp else (it.get("tva_rate") if it.get("tva_rate") is not None else 20.0)) / 100.0
+        client_spec = it.get("client_spec") or it.get("specs") or "Conforme CPS"
 
         ws.cell(row=row_idx, column=1, value=it.get("item_order") or idx)
         ws.cell(row=row_idx, column=2, value=it.get("designation") or f"Article {idx}")
-        ws.cell(row=row_idx, column=3, value=it.get("specs") or "Conforme CPS")
+        ws.cell(row=row_idx, column=3, value=client_spec)
         ws.cell(row=row_idx, column=4, value=it.get("unit") or "U")
         ws.cell(row=row_idx, column=5, value=qty)
-        ws.cell(row=row_idx, column=6, value=buy)
-        ws.cell(row=row_idx, column=7, value=margin_pct).number_format = "0.0%"
-
-        if buy > 0:
-            ws.cell(row=row_idx, column=8, value=f"=ROUND(F{row_idx}*(1+G{row_idx}),2)").number_format = "#,##0.00"
-        else:
-            ws.cell(row=row_idx, column=8, value=sell_ht).number_format = "#,##0.00"
-
-        ws.cell(row=row_idx, column=9, value=tva).number_format = "0%"
-        ws.cell(row=row_idx, column=10, value=f"=ROUND(E{row_idx}*H{row_idx},2)").number_format = "#,##0.00"
-        ws.cell(row=row_idx, column=11, value=f"=ROUND(J{row_idx}*(1+I{row_idx}),2)").number_format = "#,##0.00"
+        ws.cell(row=row_idx, column=6, value=sell_ht).number_format = "#,##0.00"
+        ws.cell(row=row_idx, column=7, value=tva).number_format = "0%"
+        ws.cell(row=row_idx, column=8, value=f"=ROUND(E{row_idx}*F{row_idx},2)").number_format = "#,##0.00"
+        ws.cell(row=row_idx, column=9, value=f"=ROUND(H{row_idx}*(1+G{row_idx}),2)").number_format = "#,##0.00"
         row_idx += 1
 
     last_data_row = max(first_data_row, row_idx - 1)
-    ws.cell(row=row_idx + 1, column=9, value="TOTAL HT (DH)").font = bold
+    ws.cell(row=row_idx + 1, column=7, value="TOTAL HT (DH)").font = bold
+    ws.cell(row=row_idx + 1, column=8, value=f"=SUM(H{first_data_row}:H{last_data_row})").number_format = "#,##0.00"
+    ws.cell(row=row_idx + 1, column=8).fill = sub_fill
+    ws.cell(row=row_idx + 1, column=8).font = bold
+
+    ws.cell(row=row_idx + 2, column=7, value="TOTAL TVA (DH)").font = bold
+    ws.cell(row=row_idx + 2, column=8, value=fin["total_tva_mad"]).number_format = "#,##0.00"
+    ws.cell(row=row_idx + 2, column=8).font = bold
+
+    ws.cell(row=row_idx + 3, column=7, value="TOTAL TTC (DH)").font = bold
+    ws.cell(row=row_idx + 3, column=9, value=fin["total_sell_ttc"]).number_format = "#,##0.00"
+    ws.cell(row=row_idx + 3, column=9).fill = total_fill
+    ws.cell(row=row_idx + 3, column=9).font = bold
+
+    widths = [6, 38, 34, 10, 10, 20, 10, 18, 18]
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[chr(64 + i)].width = w
+
+    _scrub_xlsx_metadata(wb)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def generate_internal_pricing_xlsx(
+    tender: Any,
+    prep: Dict[str, Any],
+    company: Dict[str, Any],
+    final: bool = False,
+) -> bytes:
+    """Generates the INTERNAL profitability spreadsheet (02_INTERNE) with buy prices, suppliers, and margins."""
+    _assert_final_allowed("internal_xlsx", company, prep, final)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Calcul Interne"
+
+    header_fill = PatternFill("solid", fgColor="7C2D12")
+    sub_fill = PatternFill("solid", fgColor="E2E8F0")
+    total_fill = PatternFill("solid", fgColor="FEF3C7")
+    white_bold = Font(bold=True, color="FFFFFF", size=10)
+    bold = Font(bold=True, size=10)
+
+    ws["A1"] = "DOCUMENT INTERNE CONFIDENTIEL — NE PAS SOUMETTRE AU PORTAIL"
+    ws["A1"].font = Font(bold=True, size=13, color="991B1B")
+    ws["A2"] = f"Entreprise : {_safe_str(company.get('raison_social'))} | Consultation : {_safe_str(getattr(tender, 'reference', None))} (#{getattr(tender, 'portal_id', '')})"
+
+    headers = [
+        "N°", "Désignation", "Fournisseur (Interne)", "Unité", "Quantité",
+        "Prix Achat Unit. HT (Interne)", "Marge % (Interne)", "P.U Vente HT (DH)",
+        "TVA %", "Coût Achat HT (Interne)", "Total Vente HT (DH)", "Total TTC (DH)"
+    ]
+    start_row = 4
+    for col_idx, h in enumerate(headers, start=1):
+        cell = ws.cell(row=start_row, column=col_idx, value=h)
+        cell.fill = header_fill
+        cell.font = white_bold
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    items = list(prep.get("sourcing_items") or [])
+    fin = normalize_financials(items, analysis_meta=prep.get("analysis_meta"))
+    computed = fin.get("computed_lines") or []
+    row_idx = start_row + 1
+    first_data_row = row_idx
+
+    for idx, it in enumerate(items, start=1):
+        comp = computed[idx - 1] if idx - 1 < len(computed) else {}
+        qty = float(comp.get("quantity") if comp else (it.get("quantity") or 1))
+        buy = float(it.get("buy_price_ht") or 0)
+        margin_pct = float(it.get("margin_pct") if it.get("margin_pct") is not None else 25.0) / 100.0
+        sell_ht = float(comp.get("unit_sell_ht") if comp else (it.get("sell_price_ht") or 0))
+        tva = float(comp.get("tva_rate") if comp else (it.get("tva_rate") if it.get("tva_rate") is not None else 20.0)) / 100.0
+
+        ws.cell(row=row_idx, column=1, value=it.get("item_order") or idx)
+        ws.cell(row=row_idx, column=2, value=it.get("designation") or f"Article {idx}")
+        ws.cell(row=row_idx, column=3, value=it.get("supplier_name") or "—")
+        ws.cell(row=row_idx, column=4, value=it.get("unit") or "U")
+        ws.cell(row=row_idx, column=5, value=qty)
+        ws.cell(row=row_idx, column=6, value=buy).number_format = "#,##0.00"
+        ws.cell(row=row_idx, column=7, value=margin_pct).number_format = "0.0%"
+        ws.cell(row=row_idx, column=8, value=sell_ht).number_format = "#,##0.00"
+        ws.cell(row=row_idx, column=9, value=tva).number_format = "0%"
+        ws.cell(row=row_idx, column=10, value=f"=ROUND(E{row_idx}*F{row_idx},2)").number_format = "#,##0.00"
+        ws.cell(row=row_idx, column=11, value=f"=ROUND(E{row_idx}*H{row_idx},2)").number_format = "#,##0.00"
+        ws.cell(row=row_idx, column=12, value=f"=ROUND(K{row_idx}*(1+I{row_idx}),2)").number_format = "#,##0.00"
+        row_idx += 1
+
+    last_data_row = max(first_data_row, row_idx - 1)
+    ws.cell(row=row_idx + 1, column=9, value="COÛT ACHAT HT").font = bold
     ws.cell(row=row_idx + 1, column=10, value=f"=SUM(J{first_data_row}:J{last_data_row})").number_format = "#,##0.00"
     ws.cell(row=row_idx + 1, column=10).fill = sub_fill
-    ws.cell(row=row_idx + 1, column=10).font = bold
 
-    ws.cell(row=row_idx + 2, column=9, value="TOTAL TTC (DH)").font = bold
-    ws.cell(row=row_idx + 2, column=11, value=f"=SUM(K{first_data_row}:K{last_data_row})").number_format = "#,##0.00"
-    ws.cell(row=row_idx + 2, column=11).fill = total_fill
-    ws.cell(row=row_idx + 2, column=11).font = bold
+    ws.cell(row=row_idx + 2, column=9, value="LOGISTIQUE HT").font = bold
+    ws.cell(row=row_idx + 2, column=10, value=fin.get("logistics_cost_mad", 0.0)).number_format = "#,##0.00"
 
-    widths = [6, 38, 34, 10, 10, 16, 12, 18, 10, 16, 16]
+    ws.cell(row=row_idx + 3, column=9, value="MARGE NETTE HT").font = bold
+    ws.cell(row=row_idx + 3, column=11, value=fin.get("gross_margin_mad", 0.0)).number_format = "#,##0.00"
+    ws.cell(row=row_idx + 3, column=11).fill = total_fill
+    ws.cell(row=row_idx + 3, column=11).font = bold
+
+    widths = [6, 36, 22, 10, 10, 16, 12, 16, 10, 16, 16, 16]
     for i, w in enumerate(widths, start=1):
-        col_letter = chr(64 + i)
-        ws.column_dimensions[col_letter].width = w
+        ws.column_dimensions[chr(64 + i)].width = w
 
+    _scrub_xlsx_metadata(wb)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -216,15 +384,30 @@ def generate_devis_docx(
     tender: Any,
     prep: Dict[str, Any],
     company: Dict[str, Any],
+    final: bool = False,
+    lot_num: Optional[int] = None,
 ) -> bytes:
     """Generates an official printable Word (.docx) Devis / Bordereau des Prix - Détail Estimatif."""
+    _assert_final_allowed("devis_docx", company, prep, final)
+    cm = get_consultation_mode(tender, prep)
+    dce_models = _get_dce_models(tender, prep)
     doc = Document()
-    _add_company_header(doc, company, "DEVIS / BORDEREAU DES PRIX - DÉTAIL ESTIMATIF")
+    _apply_docx_draft_watermark(doc, final)
+    lot_suffix = f" — LOT {lot_num}" if lot_num is not None else ""
+    subtitle = (
+        f"DEVIS CONTRADICTOIRE (BON DE COMMANDE — ARTICLE 91){lot_suffix}"
+        if cm["mode"] == "bdc"
+        else f"DEVIS / BORDEREAU DES PRIX - DÉTAIL ESTIMATIF{lot_suffix}"
+    )
+    _add_company_header(doc, company, subtitle)
+    if cm["mode"] == "ao":
+        _add_buyer_model_notice(doc, dce_models, "bpde")
     _tender_summary_block(doc, tender)
     doc.add_paragraph("")
 
-    items = list(prep.get("sourcing_items") or [])
-    fin = normalize_financials(items)
+    items = _filter_items_for_lot(list(prep.get("sourcing_items") or []), lot_num)
+    fin = normalize_financials(items, analysis_meta=prep.get("analysis_meta"))
+    computed = fin.get("computed_lines") or []
 
     tbl = doc.add_table(rows=1, cols=7)
     tbl.style = "Table Grid"
@@ -233,39 +416,48 @@ def generate_devis_docx(
         hdr[i].text = h
 
     for idx, it in enumerate(items, start=1):
-        qty = float(it.get("quantity") or 1)
-        sell_ht = float(it.get("sell_price_ht") or 0)
-        tva = float(it.get("tva_rate") if it.get("tva_rate") is not None else 20.0)
-        line_ht = round(qty * sell_ht, 2)
+        comp = computed[idx - 1] if idx - 1 < len(computed) else {}
+        qty = float(comp.get("quantity") if comp else (it.get("quantity") or 1))
+        sell_ht = float(comp.get("unit_sell_ht") if comp else (it.get("sell_price_ht") or 0))
+        tva = float(comp.get("tva_rate") if comp else (it.get("tva_rate") if it.get("tva_rate") is not None else 20.0))
+        line_ht = float(comp.get("line_sell_ht") if comp else round(qty * sell_ht, 2))
         row = tbl.add_row().cells
         row[0].text = str(it.get("item_order") or idx)
         specs = f"\n{it.get('specs')}" if it.get("specs") else ""
         row[1].text = f"{it.get('designation') or ''}{specs}"
         row[2].text = str(it.get("unit") or "U")
         row[3].text = f"{qty:g}"
-        row[4].text = f"{sell_ht:,.2f}".replace(",", " ")
+        row[4].text = format_mad(sell_ht, include_currency=False)
         row[5].text = f"{tva:.0f}%"
-        row[6].text = f"{line_ht:,.2f}".replace(",", " ")
+        row[6].text = format_mad(line_ht, include_currency=False)
 
-    tva_mad = round(fin["total_sell_ttc"] - fin["total_sell_ht"], 2)
+    tva_mad = fin["total_tva_mad"]
     doc.add_paragraph("")
     p_tot = doc.add_paragraph()
     p_tot.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    tva_lines = ""
+    if len(fin.get("tva_breakdown") or []) > 1:
+        tva_lines = "".join(
+            f"TVA {b['rate']:.0f}% (base {format_mad(b['base_ht'])}) : {format_mad(b['tva_mad'])}\n"
+            for b in fin["tva_breakdown"]
+        )
     p_tot.add_run(
-        f"TOTAL HORS TAXES : {fin['total_sell_ht']:,.2f} DH\n"
-        f"MONTANT TVA : {tva_mad:,.2f} DH\n"
-        f"TOTAL TOUTES TAXES COMPRISES (TTC) : {fin['total_sell_ttc']:,.2f} DH\n"
+        f"TOTAL HORS TAXES : {format_mad(fin['total_sell_ht'])}\n"
+        f"{tva_lines}"
+        f"MONTANT TVA TOTAL : {format_mad(tva_mad)}\n"
+        f"TOTAL TOUTES TAXES COMPRISES (TTC) : {format_mad(fin['total_sell_ttc'])}\n"
     ).bold = True
 
     doc.add_paragraph(
         f"Arrêté le présent devis à la somme Toutes Taxes Comprises de : "
-        f"{amount_to_french_words(fin['total_sell_ttc'])} ({fin['total_sell_ttc']:,.2f} DH TTC)."
+        f"{amount_to_french_words(fin['total_sell_ttc'])} ({format_mad(fin['total_sell_ttc'])} TTC)."
     )
     doc.add_paragraph(
         f"Fait à {_safe_str(company.get('ville'), 'Casablanca')}, le {datetime.now().strftime('%d/%m/%Y')}\n"
         f"Cachet et signature de l'entreprise ({_safe_str(company.get('nom'))} {_safe_str(company.get('prenom'))} — {_safe_str(company.get('representant_qualite'), 'Gérant')})"
     )
 
+    _scrub_docx_metadata(doc)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -275,33 +467,60 @@ def generate_declaration_honneur_docx(
     tender: Any,
     prep: Dict[str, Any],
     company: Dict[str, Any],
+    final: bool = False,
 ) -> bytes:
-    """Generates a Decree 2-22-431 compliant Déclaration sur l'Honneur (.docx)."""
+    """Generates a Decree 2-22-431 (Art. 29 / Arrêté 1689-23 model 9-1) compliant Déclaration sur l'Honneur (.docx)."""
+    _assert_final_allowed("declaration_docx", company, prep, final)
+    cm = get_consultation_mode(tender, prep)
+    dce_models = _get_dce_models(tender, prep)
     doc = Document()
+    _apply_docx_draft_watermark(doc, final)
     _add_company_header(doc, company, "DÉCLARATION SUR L'HONNEUR")
-    doc.add_paragraph("(Établie conformément au Décret n° 2-22-431 du 8 mars 2023 relatif aux marchés publics)")
+    doc.add_paragraph(
+        "(Établie conformément à l'article 29 du décret n° 2-22-431 du 8 mars 2023 relatif aux marchés publics "
+        "— Modèle de référence : arrêté n° 1689-23)"
+    )
+    _add_buyer_model_notice(doc, dce_models, "declaration")
     _tender_summary_block(doc, tender)
     doc.add_paragraph("")
 
+    statut = str(company.get("statut_concurrent") or "standard").strip().lower()
+    participation = str(company.get("participation_mode") or "solo").strip().lower()
+    forme = f" ({company.get('forme_juridique')})" if company.get("forme_juridique") else ""
     full_name = f"{_safe_str(company.get('prenom'), 'Prénom')} {_safe_str(company.get('nom'), 'NOM')}".strip()
     doc.add_paragraph(
         f"Je soussigné(e) : {full_name}, agissant en qualité de {_safe_str(company.get('representant_qualite'), 'Gérant')}, "
-        f"titulaire de la C.I.N n° {_safe_str(company.get('representant_cin'))}, au nom et pour le compte de la société "
-        f"{_safe_str(company.get('raison_social'))}, au capital de {_safe_str(company.get('capital_mad'), '[À COMPLÉTER]')}, "
+        f"titulaire de la C.I.N n° {_safe_str(company.get('representant_cin'))}, au nom et pour le compte de l'entité "
+        f"{_safe_str(company.get('raison_social'))}{forme}, au capital de {_safe_str(company.get('capital_mad'), '[À COMPLÉTER]')}, "
         f"inscrite au Registre de Commerce de {_safe_str(company.get('rc_ville'), 'Casablanca')} sous le n° {_safe_str(company.get('rc'))}, "
         f"affiliée à la C.N.S.S sous le n° {_safe_str(company.get('cnss'))}, Taxe Professionnelle n° {_safe_str(company.get('patente'))}, "
         f"I.F n° {_safe_str(company.get('identifiant_fiscal'))}, ICE n° {_safe_str(company.get('ice'))}, "
         f"faisant élection de domicile à {_safe_str(company.get('adresse'))} ({_safe_str(company.get('ville'), 'Maroc')})."
     )
+    if participation == "groupement":
+        doc.add_paragraph(
+            "Mode de participation : En groupement (Article 150 du décret n° 2-22-431 — joindre la convention de groupement et désignation du mandataire)."
+        )
+    if statut in ("auto_entrepreneur", "cooperative", "etablissement_public", "pme"):
+        doc.add_paragraph(
+            f"Statut déclaré (Article 28/29 du décret n° 2-22-431) : {statut.upper()} — pièces justificatives adaptées à vérifier selon le modèle 9-1."
+        )
 
     doc.add_paragraph("Déclare sur l'honneur :", style="Heading 2")
+    offer_scope = (
+        "dans la présente consultation par Bon de Commande (Article 91)"
+        if cm["mode"] == "bdc"
+        else "au titre d'un même lot dans la présente consultation"
+    )
     clauses = [
         "1. M'engager à couvrir, dans les limites et conditions fixées dans le cahier des charges, par une police d'assurance les risques découlant de mon activité professionnelle ;",
         "2. Remplir les conditions requises par l'article 27 du décret n° 2-22-431 précité ;",
         "3. Être en situation fiscale régulière et avoir souscrit mes déclarations et réglé les sommes exigibles auprès de l'administration fiscale et de la CNSS ;",
         "4. Ne pas être en état de liquidation judiciaire ou de redressement judiciaire (sauf autorisation spéciale de l'autorité judiciaire compétente) ;",
-        "5. Ne pas être représenté par la même personne ou participer dans plus d'une offre au titre d'un même lot dans la présente consultation ;",
-        "6. Certifier l'exactitude des renseignements contenus dans la présente déclaration sur l'honneur et dans les pièces fournies dans mon dossier de candidature.",
+        f"5. Ne pas être représenté par la même personne ou participer dans plus d'une offre {offer_scope} ;",
+        "6. Ne pas faire l'objet d'une décision d'exclusion définitive ou temporaire prononcée conformément à l'article 152 du décret n° 2-22-431 ;",
+        "7. Ne pas me trouver en situation de conflit d'intérêts et m'engager à ne recourir à aucune pratique frauduleuse ou de corruption dans le cadre de la présente procédure (Article 29) ;",
+        "8. Certifier l'exactitude des renseignements contenus dans la présente déclaration sur l'honneur et dans les pièces fournies dans mon dossier.",
     ]
     for c in clauses:
         doc.add_paragraph(c)
@@ -311,6 +530,7 @@ def generate_declaration_honneur_docx(
         "Signature et cachet du soumissionnaire :"
     )
 
+    _scrub_docx_metadata(doc)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -320,21 +540,31 @@ def generate_acte_engagement_docx(
     tender: Any,
     prep: Dict[str, Any],
     company: Dict[str, Any],
+    final: bool = False,
+    lot_num: Optional[int] = None,
 ) -> bytes:
     """Generates a formal Moroccan Acte d'Engagement (.docx) synced with prepared Devis totals."""
+    _assert_final_allowed("acte_docx", company, prep, final)
+    cm = get_consultation_mode(tender, prep)
+    dce_models = _get_dce_models(tender, prep)
     doc = Document()
-    _add_company_header(doc, company, "ACTE D'ENGAGEMENT")
+    _apply_docx_draft_watermark(doc, final)
+    lot_suffix = f" — LOT {lot_num}" if lot_num is not None else ""
+    _add_company_header(doc, company, f"ACTE D'ENGAGEMENT{lot_suffix}")
+    _add_buyer_model_notice(doc, dce_models, "acte")
     _tender_summary_block(doc, tender)
     doc.add_paragraph("")
 
-    fin = normalize_financials(list(prep.get("sourcing_items") or []))
+    items = _filter_items_for_lot(list(prep.get("sourcing_items") or []), lot_num)
+    fin = normalize_financials(items, analysis_meta=prep.get("analysis_meta"))
     ttc = fin["total_sell_ttc"]
     ht = fin["total_sell_ht"]
-    tva_mad = round(ttc - ht, 2)
+    tva_mad = fin["total_tva_mad"]
     full_name = f"{_safe_str(company.get('prenom'), 'Prénom')} {_safe_str(company.get('nom'), 'NOM')}".strip()
 
+    lot_info = f" (Lot {lot_num})" if lot_num is not None else ""
     doc.add_paragraph(
-        f"A) Partie réservée à l'Administration : Consultation {_safe_str(getattr(tender, 'reference', None))} "
+        f"A) Partie réservée à l'Administration : Consultation {_safe_str(getattr(tender, 'reference', None))}{lot_info} "
         f"pour le compte de {_buyer_name(tender)}."
     )
     doc.add_paragraph(
@@ -343,23 +573,38 @@ def generate_acte_engagement_docx(
         f"de la société {_safe_str(company.get('raison_social'))} (ICE : {_safe_str(company.get('ice'))}, RC : {_safe_str(company.get('rc'))}, "
         f"CNSS : {_safe_str(company.get('cnss'))}, Patente : {_safe_str(company.get('patente'))})."
     )
-    doc.add_paragraph(
-        f"Après avoir pris connaissance du dossier de consultation (CPS / RC / BPDE), je m'engage à exécuter les prestations "
-        f"objet de la présente consultation conformément aux clauses techniques et administratives, moyennant les prix unitaires "
-        f"arrêtés au Bordereau des Prix - Détail Estimatif pour un montant total de :\n\n"
-        f"- Montant Hors Taxes (HT) : {ht:,.2f} DH\n"
-        f"- Montant T.V.A : {tva_mad:,.2f} DH\n"
-        f"- Montant Total Toutes Taxes Comprises (TTC) : {ttc:,.2f} DH\n"
-        f"- Soit en lettres : {amount_to_french_words(ttc)}."
+    tva_detail = ""
+    if len(fin.get("tva_breakdown") or []) > 1:
+        tva_detail = " (" + " + ".join(
+            f"TVA {b['rate']:.0f}% : {format_mad(b['tva_mad'])}" for b in fin["tva_breakdown"]
+        ) + ")"
+    ref_clause = (
+        "du devis et de la consultation par Bon de Commande (Article 91 du décret n° 2-22-431)"
+        if cm["mode"] == "bdc"
+        else "du dossier de consultation (CPS / RC / BPDE)"
     )
     doc.add_paragraph(
-        f"L'Administration se libérera des sommes dues par virement au compte bancaire RIB n° {_safe_str(company.get('rib'))}."
+        f"Après avoir pris connaissance {ref_clause}, je m'engage à exécuter les prestations "
+        f"objet de la présente consultation{lot_info} conformément aux clauses techniques et administratives, moyennant les prix unitaires "
+        f"arrêtés au Bordereau des Prix - Détail Estimatif pour un montant total de :\n\n"
+        f"- Montant Hors Taxes (HT) : {format_mad(ht)}\n"
+        f"- Montant T.V.A : {format_mad(tva_mad)}{tva_detail}\n"
+        f"- Montant Total Toutes Taxes Comprises (TTC) : {format_mad(ttc)}\n"
+        f"- Soit en lettres : {amount_to_french_words(ttc)}."
+    )
+    bank_str = f"{_safe_str(company.get('rib'))}"
+    if company.get("banque_nom"):
+        agence = f" ({company.get('banque_agence')})" if company.get("banque_agence") else ""
+        bank_str += f" ouvert auprès de {company.get('banque_nom')}{agence}"
+    doc.add_paragraph(
+        f"L'Administration se libérera des sommes dues par virement au compte bancaire RIB n° {bank_str}."
     )
     doc.add_paragraph(
         f"Fait à {_safe_str(company.get('ville'), 'Casablanca')}, le {datetime.now().strftime('%d/%m/%Y')}\n"
         "Signature et cachet (Mention manuscrite « Lu et accepté ») :"
     )
 
+    _scrub_docx_metadata(doc)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -369,9 +614,12 @@ def generate_dossier_technique_docx(
     tender: Any,
     prep: Dict[str, Any],
     company: Dict[str, Any],
+    final: bool = False,
 ) -> bytes:
     """Generates Dossier Technique (Méthodologie, Alignement Moyens Humains/CVs & Matériel)."""
+    _assert_final_allowed("technique_docx", company, prep, final)
     doc = Document()
+    _apply_docx_draft_watermark(doc, final)
     _add_company_header(doc, company, "DOSSIER TECHNIQUE : MOYENS HUMAINS, MATÉRIELS & ALIGNEMENT")
     _tender_summary_block(doc, tender)
     doc.add_paragraph("")
@@ -394,11 +642,14 @@ def generate_dossier_technique_docx(
             r[0].text = str(cv.get("role") or "")
             r[1].text = f"{cv.get('diploma') or ''}\n{cv.get('requirement') or ''}".strip()
             r[2].text = f"{cv.get('min_years') or 0} an(s)"
-            mode_lbl = {"internal": "Équipe interne", "sourced": "Consultant sourcé", "freelance_to_find": "À finaliser"}.get(
-                cv.get("source_mode") or "", ""
-            )
-            r[3].text = f"{cv.get('candidate_name') or '[À désigner]'}\n({mode_lbl})"
-            r[4].text = "Oui" if cv.get("cv_ready") else "En cours"
+            mode_lbl = {
+                "internal": "Équipe permanente",
+                "sourced": "Expert dédié",
+                "freelance_to_find": "Intervenant affecté",
+            }.get(cv.get("source_mode") or "", "Intervenant affecté")
+            candidate = str(cv.get("candidate_name") or "").strip() or str(cv.get("role") or "Profil qualifié")
+            r[3].text = f"{candidate}\n({mode_lbl})"
+            r[4].text = "Joint au dossier" if cv.get("cv_ready") else "À joindre"
     else:
         doc.add_paragraph("Aucun profil spécifique exigé — encadrement assuré par la direction technique.")
 
@@ -414,24 +665,67 @@ def generate_dossier_technique_docx(
             r[0].text = str(eq.get("name") or "")
             r[1].text = str(eq.get("specs") or "Conforme")
             r[2].text = str(eq.get("quantity") or 1)
-            r[3].text = "Parc propre" if eq.get("source_mode") == "owned" else (eq.get("supplier_name") or "Mobilisé / Location")
+            r[3].text = "Parc propre" if eq.get("source_mode") == "owned" else "Parc mobilisé / Mise à disposition"
     else:
         doc.add_paragraph("Moyens logistiques et outillages standards de l'entreprise mobilisés.")
 
     items = prep.get("sourcing_items") or []
-    doc.add_heading(f"4. Conformité des Prestations & Matériels à Fournir ({len(items)})", level=2)
+    doc.add_heading(f"4. Matrice de Conformité au CPS ({len(items)})", level=2)
     if items:
         t_it = doc.add_table(rows=1, cols=4)
         t_it.style = "Table Grid"
-        for i, h in enumerate(["N°", "Désignation", "Spécifications CPS / Marque proposée", "Qté / Unité"]):
+        for i, h in enumerate(["N°", "Exigence CPS", "Solution proposée", "Justificatif"]):
             t_it.rows[0].cells[i].text = h
         for idx, it in enumerate(items, start=1):
             r = t_it.add_row().cells
             r[0].text = str(it.get("item_order") or idx)
-            r[1].text = str(it.get("designation") or "")
-            r[2].text = f"{it.get('specs') or 'Conforme aux prescriptions'}\n{it.get('notes') or ''}".strip()
-            r[3].text = f"{it.get('quantity') or 1} {it.get('unit') or 'U'}"
+            cps_req = f"{it.get('designation') or ''}\n{it.get('specs') or ''}".strip()
+            r[1].text = f"{cps_req}\n(Qté : {it.get('quantity') or 1} {it.get('unit') or 'U'})".strip()
+            # Trust zone P2 allowlist: only client-visible fields, never internal notes or supplier names.
+            client_parts = [
+                str(it.get("client_spec") or "Conforme aux prescriptions techniques").strip()
+            ]
+            brand = str(it.get("proposed_brand") or "").strip()
+            if brand:
+                client_parts.append(f"Marque / Réf. : {brand}")
+            r[2].text = "\n".join(p for p in client_parts if p)
+            r[3].text = str(it.get("proof_doc") or "Fiche technique / Engagement de conformité").strip()
 
+    meta = prep.get("analysis_meta") or {}
+    sec_num = 5
+
+    # P5: References, Methodology, and SAV sections are included ONLY when requested by RC or user-entered
+    refs = list(meta.get("company_references") or [])
+    if meta.get("rc_requests_references") or refs:
+        doc.add_heading(f"{sec_num}. Références & Attestations de Bonne Exécution", level=2)
+        sec_num += 1
+        if refs:
+            t_ref = doc.add_table(rows=1, cols=5)
+            t_ref.style = "Table Grid"
+            for i, h in enumerate(["Client / Organisme", "Objet", "Année", "Montant", "Justificatif"]):
+                t_ref.rows[0].cells[i].text = h
+            for ref in refs:
+                rr = t_ref.add_row().cells
+                rr[0].text = str(ref.get("client") or "")
+                rr[1].text = str(ref.get("object") or "")
+                rr[2].text = str(ref.get("year") or "")
+                rr[3].text = str(ref.get("amount") or "")
+                rr[4].text = str(ref.get("proof") or "Attestation de bonne exécution")
+        else:
+            doc.add_paragraph("Attestations de bonne exécution exigées par le RC : à joindre depuis le référentiel entreprise.")
+
+    meth_note = str(meta.get("methodology_note") or "").strip()
+    if meta.get("rc_requests_methodology") or meth_note:
+        doc.add_heading(f"{sec_num}. Note Méthodologique & Planning d'Exécution", level=2)
+        sec_num += 1
+        doc.add_paragraph(meth_note or "Méthodologie et planning d'exécution détaillés conformément au RC.")
+
+    sav_note = str(meta.get("sav_note") or "").strip()
+    if meta.get("rc_requests_sav") or sav_note:
+        doc.add_heading(f"{sec_num}. Service Après-Vente & Garantie", level=2)
+        doc.add_paragraph(sav_note or "Conditions de garantie, support et intervention SAV conformes au CPS.")
+
+    _scrub_docx_metadata(doc)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -442,10 +736,13 @@ def generate_rfq_fournisseur_docx(
     prep: Dict[str, Any],
     company: Dict[str, Any],
     item_id: Optional[str] = None,
+    final: bool = False,
 ) -> bytes:
-    """Generates a Supplier RFQ (Demande de Prix) document to request quotes cleanly."""
+    """Generates a Supplier RFQ (Demande de Prix) — zero buyer identity, full vendor response columns."""
+    _assert_final_allowed("rfq_docx", company, prep, final)
     doc = Document()
-    _add_company_header(doc, company, "DEMANDE DE PRIX / DEVIS FOURNISSEUR (RFQ)")
+    _apply_docx_draft_watermark(doc, final)
+    _add_company_header(doc, company, "DEMANDE DE PRIX / CONSULTATION FOURNISSEUR (RFQ)")
 
     items = list(prep.get("sourcing_items") or [])
     if item_id:
@@ -453,30 +750,55 @@ def generate_rfq_fournisseur_docx(
         if filtered:
             items = filtered
 
+    meta = prep.get("analysis_meta") or {}
+    rfq_deadline = meta.get("rfq_deadline")
+    if not rfq_deadline and getattr(tender, "deadline_at", None):
+        rfq_deadline = f"Avant le {tender.deadline_at.strftime('%d/%m/%Y')} (réponse urgente souhaitée sous 48h)"
+    rfq_deadline = rfq_deadline or "Réponse souhaitée sous 48h ouvrées"
+    loc = _safe_str(getattr(tender, "execution_location", None), "Maroc")
+
+    # P2 Trust Zone: NEVER mention the public buyer name in supplier RFQs
     doc.add_paragraph(
-        f"Objet : Consultation d'achat urgente (Réf. interne #{getattr(tender, 'portal_id', '')} — "
-        f"Livraison prévue : {_safe_str(getattr(tender, 'execution_location', None), 'Maroc')})\n"
-        "Merci de nous transmettre votre meilleure offre de prix HT/TTC, fiche technique constructeur, "
-        "délai de disponibilité et conditions de garantie dans les plus brefs délais."
+        f"Référence interne : CONSULT-{getattr(tender, 'portal_id', '')}\n"
+        f"Lieu de livraison prévu : {loc} (Franco de port et d'emballage souhaité)\n"
+        f"Date limite de réponse : {rfq_deadline}\n"
+        "Merci de compléter le tableau ci-dessous avec votre meilleure offre ferme : marque/référence, "
+        "disponibilité, prix unitaire HT, garantie constructeur, fiche technique jointe et conditions franco."
     )
 
-    tbl = doc.add_table(rows=1, cols=5)
+    tbl = doc.add_table(rows=1, cols=11)
     tbl.style = "Table Grid"
-    for i, h in enumerate(["N°", "Article / Désignation", "Spécifications Techniques Exigées", "Unité", "Quantité"]):
+    headers = [
+        "N°",
+        "Article / Désignation",
+        "Spécifications Exigées",
+        "Unité",
+        "Qté",
+        "Marque / Réf. proposée",
+        "Disponibilité / Délai",
+        "P.U HT (DH)",
+        "Garantie",
+        "Fiche Tech.",
+        "Franco (Oui/Non)",
+    ]
+    for i, h in enumerate(headers):
         tbl.rows[0].cells[i].text = h
 
     for idx, it in enumerate(items, start=1):
         r = tbl.add_row().cells
         r[0].text = str(idx)
         r[1].text = str(it.get("designation") or "")
-        r[2].text = str(it.get("specs") or "Voir cahier des charges")
+        r[2].text = str(it.get("specs") or "Voir descriptif")
         r[3].text = str(it.get("unit") or "U")
         r[4].text = str(it.get("quantity") or 1)
+        for col_blank in range(5, 11):
+            r[col_blank].text = ""
 
     doc.add_paragraph(
-        f"\nRéponse souhaitée par e-mail à : {_safe_str(company.get('email'))} | Tél : {_safe_str(company.get('tel'))}."
+        f"\nDevis à retourner par e-mail à : {_safe_str(company.get('email'))} | Tél : {_safe_str(company.get('tel'))}."
     )
 
+    _scrub_docx_metadata(doc)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -486,36 +808,213 @@ def generate_complete_bid_pack_zip(
     tender: Any,
     prep: Dict[str, Any],
     company: Dict[str, Any],
+    final: bool = False,
 ) -> bytes:
     """Bundles all generated bid documents + checklist readiness report into a single .zip archive."""
+    _assert_final_allowed("pack_zip", company, prep, final)
+    validate_bid_pack_consistency(tender, prep, company)
     pid = getattr(tender, "portal_id", 0)
     readiness = compute_readiness(prep, company)
+    cm = get_consultation_mode(tender, prep)
 
     checklist_lines = [
         f"# DOSSIER DE PRÉPARATION #{pid} — {getattr(tender, 'reference', '')}",
+        f"Mode : {cm['mode'].upper()} | Alloti : {'Oui' if cm['allotted'] else 'Non'} ({len(cm['lots'])} lot(s))",
         f"Objet : {getattr(tender, 'title', '')}",
         f"Confiance avant dépôt : {readiness['confidence_pct']}% ({'PRÊT' if readiness['is_ready_to_submit'] else 'INCOMPLET'})",
-        f"Total Chiffré HT : {readiness['financials']['total_sell_ht']:,.2f} DH | TTC : {readiness['financials']['total_sell_ttc']:,.2f} DH",
+        f"Total Chiffré HT : {format_mad(readiness['financials']['total_sell_ht'])} | TTC : {format_mad(readiness['financials']['total_sell_ttc'])}",
         "",
-        "## CHECKLIST",
     ]
-    for c in prep.get("checklist") or []:
-        box = "x" if c.get("status") == "done" else " "
-        blk = " [BLOQUANT]" if c.get("blocking") else ""
-        checklist_lines.append(f"- [{box}] ({c.get('category', '').upper()}){blk} {c.get('title')}")
+    stage_headings = [
+        ("remise", "## 1. PIÈCES À JOINDRE À LA REMISE DES OFFRES"),
+        ("caution_art24", "## 2. GARANTIE / CAUTION PROVISOIRE (ART. 24)"),
+        ("attributaire_art43", "## 3. PIÈCES EXIGÉES DU CONCURRENT ENVISAGÉ ATTRIBUTAIRE (ART. 43)"),
+    ]
+    all_chk = list(prep.get("checklist") or [])
+    grouped_ids = set()
+    for st_key, heading in stage_headings:
+        st_items = [c for c in all_chk if (c.get("stage") or "remise") == st_key]
+        if st_items:
+            checklist_lines.append(heading)
+            for c in st_items:
+                grouped_ids.add(id(c))
+                box = "x" if c.get("status") == "done" else " "
+                blk = " [BLOQUANT]" if c.get("blocking") else ""
+                checklist_lines.append(f"- [{box}] ({c.get('category', '').upper()}){blk} {c.get('title')}")
+                if str(c.get("notes") or "").strip():
+                    checklist_lines.append(f"  Note / Échéance : {c['notes'].strip()}")
+            checklist_lines.append("")
+    extra = [c for c in all_chk if id(c) not in grouped_ids]
+    if extra:
+        checklist_lines.append("## AUTRES ÉLÉMENTS")
+        for c in extra:
+            box = "x" if c.get("status") == "done" else " "
+            blk = " [BLOQUANT]" if c.get("blocking") else ""
+            checklist_lines.append(f"- [{box}] ({c.get('category', '').upper()}){blk} {c.get('title')}")
+            if str(c.get("notes") or "").strip():
+                checklist_lines.append(f"  Note / Échéance : {c['notes'].strip()}")
+
+    if readiness.get("language_warning"):
+        checklist_lines.append(f"\n## ALERTE LANGUE DU RC\n- ⚠️ {readiness['language_warning']}")
+
+    checklist_lines.append(
+        "\n## SIGNATURE ÉLECTRONIQUE & DÉPÔT PORTAIL (DÉMATÉRIALISATION)\n"
+        "- [ ] Convertir et vérifier chaque pièce portail au format PDF (< 15 Mo par fichier).\n"
+        "- [ ] Signer électroniquement chaque document requis avec votre certificat Barid eSign (signature PAdES) avant téléversement sur marchespublics.gov.ma."
+    )
+
     if readiness["blockers"]:
         checklist_lines.append("\n## POINTS BLOQUANTS RESTANTS")
         for b in readiness["blockers"]:
             checklist_lines.append(f"- ⚠️ {b}")
 
+    def _put_portal(zf: zipfile.ZipFile, name: str, data: bytes) -> None:
+        validate_portal_file_size(data, name)
+        zf.writestr(f"01_A_SOUMETTRE_PORTAIL/{name}", data)
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(f"00_CHECKLIST_DOSSIER_{pid}.md", "\n".join(checklist_lines).encode("utf-8"))
-        zf.writestr(f"01_DEVIS_BORDEREAU_{pid}.xlsx", generate_devis_xlsx(tender, prep, company))
-        zf.writestr(f"02_DEVIS_OFFICIEL_{pid}.docx", generate_devis_docx(tender, prep, company))
-        zf.writestr(f"03_DECLARATION_HONNEUR_{pid}.docx", generate_declaration_honneur_docx(tender, prep, company))
-        zf.writestr(f"04_ACTE_ENGAGEMENT_{pid}.docx", generate_acte_engagement_docx(tender, prep, company))
-        zf.writestr(f"05_DOSSIER_TECHNIQUE_CVS_MATERIEL_{pid}.docx", generate_dossier_technique_docx(tender, prep, company))
-        zf.writestr(f"06_DEMANDE_PRIX_FOURNISSEURS_{pid}.docx", generate_rfq_fournisseur_docx(tender, prep, company))
+        if cm["allotted"]:
+            for idx, lot in enumerate(cm["lots"], start=1):
+                lnum = int(lot.get("lot_num") or idx)
+                _put_portal(zf, f"Lot_{lnum}_DEVIS_BORDEREAU_{pid}.xlsx", generate_devis_xlsx(tender, prep, company, final=final, lot_num=lnum))
+                d_doc = generate_devis_docx(tender, prep, company, final=final, lot_num=lnum)
+                _put_portal(zf, f"Lot_{lnum}_DEVIS_OFFICIEL_{pid}.docx", d_doc)
+                _put_portal(zf, f"Lot_{lnum}_DEVIS_OFFICIEL_{pid}.pdf", _docx_bytes_to_pdf(d_doc, f"Devis_Lot_{lnum}_{pid}"))
+                a_doc = generate_acte_engagement_docx(tender, prep, company, final=final, lot_num=lnum)
+                _put_portal(zf, f"Lot_{lnum}_ACTE_ENGAGEMENT_{pid}.docx", a_doc)
+                _put_portal(zf, f"Lot_{lnum}_ACTE_ENGAGEMENT_{pid}.pdf", _docx_bytes_to_pdf(a_doc, f"Acte_Lot_{lnum}_{pid}"))
+        else:
+            _put_portal(zf, f"01_DEVIS_BORDEREAU_{pid}.xlsx", generate_devis_xlsx(tender, prep, company, final=final))
+            d_doc = generate_devis_docx(tender, prep, company, final=final)
+            _put_portal(zf, f"02_DEVIS_OFFICIEL_{pid}.docx", d_doc)
+            _put_portal(zf, f"02_DEVIS_OFFICIEL_{pid}.pdf", _docx_bytes_to_pdf(d_doc, f"Devis_{pid}"))
+            if cm["mode"] == "ao" or (prep.get("analysis_meta") or {}).get("include_acte_engagement", True):
+                a_doc = generate_acte_engagement_docx(tender, prep, company, final=final)
+                _put_portal(zf, f"04_ACTE_ENGAGEMENT_{pid}.docx", a_doc)
+                _put_portal(zf, f"04_ACTE_ENGAGEMENT_{pid}.pdf", _docx_bytes_to_pdf(a_doc, f"Acte_Engagement_{pid}"))
+
+        decl_doc = generate_declaration_honneur_docx(tender, prep, company, final=final)
+        _put_portal(zf, f"03_DECLARATION_HONNEUR_{pid}.docx", decl_doc)
+        _put_portal(zf, f"03_DECLARATION_HONNEUR_{pid}.pdf", _docx_bytes_to_pdf(decl_doc, f"Declaration_Honneur_{pid}"))
+
+        tech_doc = generate_dossier_technique_docx(tender, prep, company, final=final)
+        _put_portal(zf, f"05_DOSSIER_TECHNIQUE_CVS_MATERIEL_{pid}.docx", tech_doc)
+        _put_portal(zf, f"05_DOSSIER_TECHNIQUE_CVS_MATERIEL_{pid}.pdf", _docx_bytes_to_pdf(tech_doc, f"Dossier_Technique_{pid}"))
+
+        zf.writestr(f"02_INTERNE/00_CHECKLIST_DOSSIER_{pid}.md", "\n".join(checklist_lines).encode("utf-8"))
+        zf.writestr(f"02_INTERNE/01_Calcul_Interne_{pid}.xlsx", generate_internal_pricing_xlsx(tender, prep, company, final=final))
+        zf.writestr(f"03_FOURNISSEURS/01_DEMANDE_PRIX_FOURNISSEURS_{pid}.docx", generate_rfq_fournisseur_docx(tender, prep, company, final=final))
 
     return buf.getvalue()
+
+
+def _docx_bytes_to_pdf(docx_bytes: bytes, title: str = "Document") -> bytes:
+    """Renders any portal DOCX byte payload into an A4 ReportLab PDF (zero content drift)."""
+    _pdf_helpers._init_fonts()
+    font_reg = _pdf_helpers._FONT_REGULAR
+    font_bold = _pdf_helpers._FONT_BOLD
+
+    d = Document(io.BytesIO(docx_bytes))
+    buf = io.BytesIO()
+    pdf_doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=16 * mm,
+        rightMargin=16 * mm,
+        topMargin=14 * mm,
+        bottomMargin=16 * mm,
+        title=_pdf_helpers._clean_text(title),
+        author="",
+        creator="",
+    )
+
+    st_body = ParagraphStyle("Body", fontName=font_reg, fontSize=9.5, leading=13, textColor=colors.HexColor("#0f172a"), spaceAfter=4)
+    st_bold = ParagraphStyle("BodyB", parent=st_body, fontName=font_bold)
+    st_h1 = ParagraphStyle("H1", fontName=font_bold, fontSize=13, leading=16, textColor=colors.HexColor("#0f4c81"), spaceBefore=6, spaceAfter=6)
+    st_h2 = ParagraphStyle("H2", fontName=font_bold, fontSize=10.5, leading=14, textColor=colors.HexColor("#0f4c81"), spaceBefore=6, spaceAfter=4)
+    st_warn = ParagraphStyle("Warn", fontName=font_bold, fontSize=9.5, leading=12, textColor=colors.HexColor("#b42318"), spaceAfter=4)
+    st_tbl = ParagraphStyle("Tbl", fontName=font_reg, fontSize=8.5, leading=11, textColor=colors.HexColor("#0f172a"))
+    st_tbl_hdr = ParagraphStyle("TblH", fontName=font_bold, fontSize=8.5, leading=11, textColor=colors.white)
+
+    story: List[Any] = []
+    avail_w = A4[0] - 32 * mm
+    for child in d.element.body:
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "p":
+            para = DocxParagraph(child, d)
+            txt = (para.text or "").strip()
+            if not txt:
+                story.append(Spacer(1, 3 * mm))
+                continue
+            safe = escape(_pdf_helpers._clean_text(txt)).replace("\n", "<br/>")
+            sname = (para.style.name or "") if para.style else ""
+            if "BROUILLON" in txt or "PRIORITÉ MODÈLE ACHETEUR" in txt:
+                style = st_warn
+            elif sname.startswith("Heading 1"):
+                style = st_h1
+            elif sname.startswith("Heading"):
+                style = st_h2
+            elif para.runs and all(r.bold for r in para.runs if r.text.strip()):
+                style = st_bold
+            else:
+                style = st_body
+            story.append(RlParagraph(safe, style))
+        elif tag == "tbl":
+            tbl = DocxTable(child, d)
+            rows_data: List[List[Any]] = []
+            ncols = max((len(r.cells) for r in tbl.rows), default=1)
+            for r_idx, row in enumerate(tbl.rows):
+                cst = st_tbl_hdr if r_idx == 0 else st_tbl
+                rows_data.append([
+                    RlParagraph(escape(_pdf_helpers._clean_text(c.text or "")).replace("\n", "<br/>"), cst)
+                    for c in row.cells
+                ])
+            if rows_data:
+                col_w = [avail_w / ncols] * ncols
+                rl_t = RlTable(rows_data, colWidths=col_w, repeatRows=1)
+                rl_t.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f4c81")),
+                    ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ]))
+                story.append(rl_t)
+                story.append(Spacer(1, 3 * mm))
+
+    story.append(Spacer(1, 4 * mm))
+    story.append(RlParagraph(
+        escape("Rappel dématérialisation : signer électroniquement ce PDF (Barid eSign / PAdES) avant dépôt sur marchespublics.gov.ma."),
+        ParagraphStyle("Foot", fontName=font_reg, fontSize=7.5, leading=10, textColor=colors.HexColor("#64748b")),
+    ))
+    pdf_doc.build(story)
+    return buf.getvalue()
+
+
+def generate_portal_pdf(
+    doc_kind: str,
+    tender: Any,
+    prep: Dict[str, Any],
+    company: Dict[str, Any],
+    final: bool = False,
+    lot_num: Optional[int] = None,
+) -> bytes:
+    """Generates a ready-to-sign A4 PDF for a portal document ('devis', 'declaration', 'acte', 'technique')."""
+    kind = doc_kind.replace("_pdf", "").replace("_docx", "").lower()
+    pid = getattr(tender, "portal_id", 0)
+    if kind == "devis":
+        docx_b = generate_devis_docx(tender, prep, company, final=final, lot_num=lot_num)
+        return _docx_bytes_to_pdf(docx_b, f"Devis_Officiel_{pid}")
+    if kind == "declaration":
+        docx_b = generate_declaration_honneur_docx(tender, prep, company, final=final)
+        return _docx_bytes_to_pdf(docx_b, f"Declaration_Honneur_{pid}")
+    if kind == "acte":
+        docx_b = generate_acte_engagement_docx(tender, prep, company, final=final, lot_num=lot_num)
+        return _docx_bytes_to_pdf(docx_b, f"Acte_Engagement_{pid}")
+    if kind == "technique":
+        docx_b = generate_dossier_technique_docx(tender, prep, company, final=final)
+        return _docx_bytes_to_pdf(docx_b, f"Dossier_Technique_{pid}")
+    raise ValueError(f"Type PDF portail non supporté : {doc_kind}")

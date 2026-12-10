@@ -2763,11 +2763,14 @@
                     }
                 },
 
-                toggleTheme() {
-                    this.themeMode = this.themeMode === 'light' ? 'dark' : 'light';
-                    localStorage.setItem('bergag_theme', this.themeMode);
-                    document.documentElement.classList.remove('dark', 'light');
-                    document.documentElement.classList.add(this.themeMode);
+                toggleTheme(mode) {
+                    const next = (mode === 'dark' || mode === 'light')
+                        ? mode
+                        : (this.themeMode === 'light' ? 'dark' : 'light');
+                    this.themeMode = next;
+                    localStorage.setItem('bergag_theme', next);
+                    document.documentElement.classList.remove('dark', 'light', 'bg-[#0a0c10]', 'bg-slate-100');
+                    document.documentElement.classList.add(next, next === 'light' ? 'bg-slate-100' : 'bg-[#0a0c10]');
                 },
 
                 async fetchAoStatus() {

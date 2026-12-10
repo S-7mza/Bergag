@@ -1,14 +1,19 @@
 """Interactive Tender Preparation Engine (BDC & AO) under Moroccan Decree 2-22-431."""
 
+import hashlib
 import json
 import logging
 import re
 import uuid
+import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus
 
 from src.config.settings import settings
+
+GENERATOR_VERSION = "2026.12.1"
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +154,7 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "technique",
+                "stage": "remise",
                 "title": "Télécharger & lire intégralement RC, CPS et BPDE",
                 "description": "Vérifier critères d'évaluation, variantes autorisées, délais d'exécution et clauses de pénalité.",
                 "blocking": True,
@@ -159,6 +165,7 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "terrain",
+                "stage": "remise",
                 "title": f"Visite des lieux {'OBLIGATOIRE' if visite_oblig else '(vérifier si obligatoire dans RC)'}",
                 "description": f"Date connue : {visite_date or 'Vérifier Art. RC'}. Conserver l'attestation de visite signée.",
                 "blocking": bool(visite_oblig),
@@ -169,18 +176,9 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "admin",
-                "title": "Dossier Administratif : Déclaration sur l'Honneur + Pouvoirs",
-                "description": "Déclaration sur l'honneur conforme Décret 2-22-431, statuts / pouvoir du signataire si nécessaire.",
-                "blocking": True,
-                "status": "todo",
-                "owner": "",
-                "notes": "",
-            },
-            {
-                "id": _new_id("chk"),
-                "category": "admin",
-                "title": "Attestation Fiscale, CNSS (< 1 an) & Extrait RC modèle J",
-                "description": "Contrôler la date de validité (attestation fiscale & CNSS datant de moins d'un an).",
+                "stage": "remise",
+                "title": "Dossier Administratif : Déclaration sur l'Honneur (Art. 29) + Pouvoirs",
+                "description": "Déclaration sur l'honneur conforme Art. 29 Décret 2-22-431 (modèle 9-1), pouvoirs du signataire si requis.",
                 "blocking": True,
                 "status": "todo",
                 "owner": "",
@@ -189,7 +187,8 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "financier",
-                "title": f"Caution Provisoire ({int(caution_mad):,} DH)" if caution_mad else "Caution Provisoire (vérifier montant RC)",
+                "stage": "caution_art24",
+                "title": f"Caution Provisoire Art. 24 ({int(caution_mad):,} DH)" if caution_mad else "Caution Provisoire Art. 24 (vérifier montant RC)",
                 "description": "Demander l'attestation de caution bancaire ou versement CDG par lot avant la date limite.",
                 "blocking": True,
                 "status": "todo",
@@ -199,8 +198,9 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "technique",
+                "stage": "remise",
                 "title": "Dossier Technique : Note méthodologique, CVs, Matériel & Références",
-                "description": "Aligner CVs (diplômes légalisés/CNSS si requis), fiches matériel et attestations de bonne exécution.",
+                "description": "Aligner CVs, fiches matériel et attestations de bonne exécution uniquement si exigés par le RC.",
                 "blocking": True,
                 "status": "todo",
                 "owner": "",
@@ -209,8 +209,9 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "technique",
+                "stage": "remise",
                 "title": "Dossier Additif / Échantillons / Catalogues (si exigé par RC)",
-                "description": "Fiches techniques constructeurs, certificats ISO/agréments ou dépôt d'échantillons avant séance.",
+                "description": "Fiches techniques constructeurs, certificats ou dépôt d'échantillons avant séance.",
                 "blocking": False,
                 "status": "todo",
                 "owner": "",
@@ -219,8 +220,9 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "financier",
+                "stage": "remise",
                 "title": "Offre Financière : BPDE chiffré + Acte d'Engagement concordant",
-                "description": "Vérifier calcul HT/TVA/TTC, montants en chiffres et en lettres, et positionnement vs seuils Décret 2-22-431.",
+                "description": "Vérifier calcul HT/TVA/TTC, montants en chiffres et en lettres par lot.",
                 "blocking": True,
                 "status": "todo",
                 "owner": "",
@@ -229,9 +231,21 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "admin",
+                "stage": "remise",
                 "title": "Dépôt électronique sur marchespublics.gov.ma (Barid eSign)",
-                "description": "Vérifier validité clé de signature électronique & téléverser plis au moins 4h avant l'ouverture.",
+                "description": "Vérifier validité clé de signature électronique & téléverser plis PDF signés avant clôture.",
                 "blocking": True,
+                "status": "todo",
+                "owner": "",
+                "notes": "",
+            },
+            {
+                "id": _new_id("chk"),
+                "category": "admin",
+                "stage": "attributaire_art43",
+                "title": "Pièces Art. 43 (si envisagé attributaire, sauf exigence expresse RC) : Attestation Fiscale, CNSS (< 1 an) & RC modèle J",
+                "description": "Exigées du concurrent envisagé attributaire (Art. 43 Décret 2-22-431). Surveiller dates de validité dans Notes.",
+                "blocking": False,
                 "status": "todo",
                 "owner": "",
                 "notes": "",
@@ -242,7 +256,8 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "technique",
-                "title": "Analyser spécifications articles & pièces jointes (CPS / Fiche technique)",
+                "stage": "remise",
+                "title": "Analyser spécifications articles & pièces jointes (Avis BDC)",
                 "description": "Valider tolérances techniques, marques/équivalences, délais de livraison et garantie exigée.",
                 "blocking": True,
                 "status": "todo",
@@ -252,6 +267,7 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "financier",
+                "stage": "remise",
                 "title": "Sourcer prix fournisseurs / grossistes & vérifier stock disponible",
                 "description": "Obtenir au moins 1 à 2 devis fournisseurs fermes incluant transport & installation sur site.",
                 "blocking": True,
@@ -262,6 +278,7 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "admin",
+                "stage": "remise",
                 "title": "Vérifier plafond BDC Art. 91 (≤ 500 000 DH TTC) & capacité acheteur",
                 "description": "S'assurer que votre devis TTC ne dépasse pas 500 000 DH TTC et que l'acheteur a de la marge Art. 91.",
                 "blocking": True,
@@ -272,7 +289,8 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "financier",
-                "title": "Générer Devis Chiffré & Déclaration sur l'Honneur",
+                "stage": "remise",
+                "title": "Générer Devis Chiffré & Déclaration sur l'Honneur (Art. 29 / Art. 91)",
                 "description": "Exporter le devis conforme au bordereau avec cachet, signature, ICE, RC, CNSS et délais.",
                 "blocking": True,
                 "status": "todo",
@@ -282,8 +300,9 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "admin",
-                "title": "Pièces administratives à jour (Attestation Fiscale, CNSS, RC)",
-                "description": "Garder copies PDF valides prêtes en cas d'attribution (Art. 91 TGR).",
+                "stage": "remise",
+                "title": "Dépôt du devis sur marchespublics.gov.ma avant clôture",
+                "description": "Saisir prix unitaires HT + joindre devis PDF si autorisé avant date & heure limite.",
                 "blocking": True,
                 "status": "todo",
                 "owner": "",
@@ -292,9 +311,10 @@ def build_initial_preparation(
             {
                 "id": _new_id("chk"),
                 "category": "admin",
-                "title": "Dépôt du devis sur marchespublics.gov.ma avant clôture",
-                "description": "Saisir prix unitaires HT + joindre devis PDF si autorisé avant date & heure limite.",
-                "blocking": True,
+                "stage": "attributaire_art43",
+                "title": "Pièces administratives Art. 43 (en cas d'attribution BDC) : Attestation Fiscale, CNSS & RC",
+                "description": "À tenir prêtes avec dates de validité à jour en cas de sélection (Art. 91 / Art. 43).",
+                "blocking": False,
                 "status": "todo",
                 "owner": "",
                 "notes": "",
@@ -333,6 +353,7 @@ def build_initial_preparation(
             sourcing_items.append({
                 "id": _new_id("src"),
                 "item_order": idx,
+                "lot_num": lot.get("lot_num", idx),
                 "designation": l_title,
                 "specs": f"Lot {lot.get('lot_num', idx)}",
                 "unit": "Forfait",
@@ -383,59 +404,35 @@ def build_initial_preparation(
         "equipment_needed": equipment_needed,
         "analysis_meta": {
             "mode": "deterministic",
+            "consultation_mode": source_type,
+            "allotted": source_type == "ao" and len(lots) > 1,
+            "lots": lots,
             "caution_provisoire_mad": caution_mad,
             "visite_obligatoire": visite_oblig,
             "visite_date": visite_date,
             "references_requises": getattr(ao_detail, "references_requises", None) if ao_detail else None,
             "dce_extracted": bool(dce_text_blob and len(dce_text_blob.strip()) > 50),
+            "rc_language_hint": (
+                "Contenu ou mention arabe/bilingue détecté dans le DCE"
+                if (
+                    re.search(r"[\u0600-\u06FF]", combined_text or "")
+                    or re.search(r"\b(langue\s+arabe|bilingue|en\s+arabe|ar\s*/\s*fr)\b", combined_text or "", re.I)
+                )
+                else ""
+            ),
         },
         "notes": "",
     }
 
 
-def normalize_financials(sourcing_items: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Computes live cost, selling HT/TTC, margin MAD & % across all sourcing lines."""
-    total_cost_ht = 0.0
-    total_sell_ht = 0.0
-    total_sell_ttc = 0.0
-    ready_count = 0
+def normalize_financials(
+    sourcing_items: List[Dict[str, Any]],
+    analysis_meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Computes live Decimal cost, selling HT/TTC, per-rate VAT, margin MAD & % via src.engine.money."""
+    from src.engine.money import compute_financials
 
-    for item in sourcing_items or []:
-        qty = float(item.get("quantity") or 0)
-        buy = float(item.get("buy_price_ht") or 0)
-        margin_pct = float(item.get("margin_pct") if item.get("margin_pct") is not None else 25.0)
-        tva = float(item.get("tva_rate") if item.get("tva_rate") is not None else 20.0)
-
-        # Prefer explicit sell_price_ht when user sets custom price > 0 and buy == 0
-        explicit_sell = float(item.get("sell_price_ht") or 0)
-        if buy > 0:
-            unit_sell_ht = round(buy * (1.0 + margin_pct / 100.0), 2)
-            item["sell_price_ht"] = unit_sell_ht
-        else:
-            unit_sell_ht = explicit_sell
-
-        line_cost = qty * buy
-        line_sell_ht = qty * unit_sell_ht
-        line_sell_ttc = line_sell_ht * (1.0 + tva / 100.0)
-
-        total_cost_ht += line_cost
-        total_sell_ht += line_sell_ht
-        total_sell_ttc += line_sell_ttc
-
-        if item.get("source_mode") in ("stock", "quoted", "ordered") or unit_sell_ht > 0:
-            ready_count += 1
-
-    margin_mad = total_sell_ht - total_cost_ht
-    margin_pct_weighted = (margin_mad / total_cost_ht * 100.0) if total_cost_ht > 0 else 0.0
-    return {
-        "total_cost_ht": round(total_cost_ht, 2),
-        "total_sell_ht": round(total_sell_ht, 2),
-        "total_sell_ttc": round(total_sell_ttc, 2),
-        "margin_mad": round(margin_mad, 2),
-        "margin_pct": round(margin_pct_weighted, 1),
-        "sourcing_ready_count": ready_count,
-        "sourcing_total_count": len(sourcing_items or []),
-    }
+    return compute_financials(sourcing_items, analysis_meta=analysis_meta)
 
 
 def sync_pricing_override_to_sourcing(
@@ -524,7 +521,7 @@ def compute_readiness(
     chk_total = len(checklist) or 1
     chk_blocking_open = [c for c in checklist if c.get("blocking") and c.get("status") != "done"]
 
-    fin = normalize_financials(sourcing)
+    fin = normalize_financials(sourcing, analysis_meta=prep.get("analysis_meta"))
     src_total = max(1, len(sourcing))
     src_done = fin["sourcing_ready_count"]
 
@@ -558,6 +555,8 @@ def compute_readiness(
         blockers.append("Alerte Art. 91 : Total Devis TTC dépasse 500 000 DH")
 
     missing_company_fields: List[str] = []
+    per_doc_missing: Dict[str, Dict[str, Any]] = {}
+    company_warnings: List[str] = []
     if company_profile is not None:
         required_legal = [
             ("raison_social", "Raison sociale"),
@@ -569,6 +568,9 @@ def compute_readiness(
         for key, label in required_legal:
             if not str(company_profile.get(key) or "").strip():
                 missing_company_fields.append(label)
+        for dtype in ("devis_xlsx", "devis_docx", "declaration_docx", "acte_docx", "technique_docx", "rfq_docx", "pack_zip"):
+            per_doc_missing[dtype] = validate_document_fields(dtype, company_profile, prep)
+        company_warnings = list(per_doc_missing["pack_zip"]["warning"])
 
     return {
         "confidence_pct": min(100, max(0, confidence_pct)),
@@ -583,8 +585,278 @@ def compute_readiness(
         "eq_total": eq_total,
         "exceeds_art91": exceeds_art91,
         "missing_company_fields": missing_company_fields,
+        "per_doc_missing": per_doc_missing,
+        "company_warnings": company_warnings,
+        "language_warning": detect_rc_language_requirement(None, prep),
         "financials": fin,
     }
+
+
+def detect_rc_language_requirement(
+    tender: Any = None,
+    prep: Optional[Dict[str, Any]] = None,
+    dce_text_blob: str = "",
+) -> Optional[str]:
+    """Detects Arabic or bilingual submission cues from RC/DCE/consultation metadata."""
+    meta = (prep or {}).get("analysis_meta") or {}
+    parts: List[str] = [
+        str(dce_text_blob or ""),
+        str(meta.get("rc_language_hint") or ""),
+        str(meta.get("dce_text_blob") or ""),
+        str(getattr(tender, "title", "") or "") if tender is not None else "",
+    ]
+    for chk in (prep or {}).get("checklist") or []:
+        parts.append(f"{chk.get('title', '')} {chk.get('description', '')}")
+    blob = "\n".join(parts)
+    if re.search(r"[\u0600-\u06FF]", blob) or re.search(
+        r"\b(langue\s+arabe|bilingue|en\s+arabe|r[ée]dig[ée]\s+en\s+arabe|ar\s*/\s*fr|arabe\s+et\s+fran[çc]ais)\b",
+        blob,
+        re.IGNORECASE,
+    ):
+        return (
+            "Attention langue du RC : mention arabe ou bilingue détectée — "
+            "vérifier la langue exigée par le Règlement de Consultation avant dépôt."
+        )
+    return None
+
+
+COMPANY_FIELD_LABELS: Dict[str, str] = {
+    "raison_social": "Raison sociale",
+    "nom": "Nom représentant",
+    "prenom": "Prénom représentant",
+    "representant_qualite": "Qualité représentant",
+    "representant_cin": "CIN représentant",
+    "capital_mad": "Capital social",
+    "identifiant_fiscal": "Identifiant Fiscal (IF)",
+    "ice": "ICE",
+    "rc": "Registre Commerce (RC)",
+    "rc_ville": "Ville RC",
+    "cnss": "CNSS",
+    "patente": "Patente",
+    "adresse": "Adresse",
+    "ville": "Ville",
+    "rib": "RIB",
+    "banque_nom": "Nom de la banque",
+    "banque_agence": "Agence bancaire",
+    "forme_juridique": "Forme juridique",
+    "email": "E-mail",
+    "tel": "Téléphone",
+}
+
+DOCUMENT_REQUIRED_FIELDS: Dict[str, Dict[str, Any]] = {
+    "devis_xlsx": {
+        "blocking": ["raison_social", "ice", "rc"],
+        "warning": ["forme_juridique"],
+        "requires_pricing": True,
+    },
+    "devis_docx": {
+        "blocking": [
+            "raison_social", "ice", "rc", "rc_ville", "cnss", "patente",
+            "identifiant_fiscal", "adresse", "ville", "nom", "prenom", "representant_qualite",
+        ],
+        "warning": ["forme_juridique", "tel", "email"],
+        "requires_pricing": True,
+    },
+    "declaration_docx": {
+        "blocking": [
+            "raison_social", "ice", "rc", "rc_ville", "cnss", "patente",
+            "identifiant_fiscal", "adresse", "ville", "nom", "prenom",
+            "representant_qualite", "representant_cin", "capital_mad",
+        ],
+        "warning": ["forme_juridique", "tel", "email"],
+        "requires_pricing": False,
+    },
+    "acte_docx": {
+        "blocking": [
+            "raison_social", "ice", "rc", "rc_ville", "cnss", "patente",
+            "identifiant_fiscal", "adresse", "ville", "nom", "prenom",
+            "representant_qualite", "rib",
+        ],
+        "warning": ["forme_juridique", "banque_nom", "banque_agence"],
+        "requires_pricing": True,
+    },
+    "technique_docx": {
+        "blocking": [
+            "raison_social", "ice", "rc", "rc_ville", "cnss", "patente",
+            "identifiant_fiscal", "adresse", "ville",
+        ],
+        "warning": ["tel", "email"],
+        "requires_pricing": False,
+    },
+    "rfq_docx": {
+        "blocking": ["raison_social", "email", "tel"],
+        "warning": ["adresse", "ville"],
+        "requires_pricing": False,
+    },
+    "internal_xlsx": {
+        "blocking": ["raison_social"],
+        "warning": [],
+        "requires_pricing": False,
+    },
+    "pack_zip": {
+        "blocking": [
+            "raison_social", "ice", "rc", "rc_ville", "cnss", "patente",
+            "identifiant_fiscal", "adresse", "ville", "nom", "prenom",
+            "representant_qualite", "representant_cin", "capital_mad", "rib",
+        ],
+        "warning": ["forme_juridique", "banque_nom", "banque_agence", "tel", "email"],
+        "requires_pricing": True,
+    },
+}
+
+
+def validate_document_fields(
+    doc_type: str,
+    company: Optional[Dict[str, Any]],
+    prep: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Checks per-document required fields (blocking vs warning) and pricing readiness."""
+    spec = DOCUMENT_REQUIRED_FIELDS.get(doc_type, {"blocking": [], "warning": [], "requires_pricing": False})
+    comp = company or {}
+    blocking: List[str] = []
+    warning: List[str] = []
+
+    for key in spec["blocking"]:
+        if not str(comp.get(key) or "").strip():
+            blocking.append(COMPANY_FIELD_LABELS.get(key, key))
+    for key in spec["warning"]:
+        if not str(comp.get(key) or "").strip():
+            warning.append(COMPANY_FIELD_LABELS.get(key, key))
+
+    if spec.get("requires_pricing") and prep is not None:
+        items = list(prep.get("sourcing_items") or [])
+        unpriced = [
+            it.get("designation") or f"Article {i}"
+            for i, it in enumerate(items, start=1)
+            if float(it.get("sell_price_ht") or 0) <= 0
+        ]
+        if unpriced:
+            blocking.append(f"Chiffrage manquant sur {len(unpriced)} article(s) (ex: {str(unpriced[0])[:40]})")
+
+    return {
+        "ok": len(blocking) == 0,
+        "blocking": blocking,
+        "warning": warning,
+    }
+
+
+def get_consultation_mode(
+    tender: Any,
+    prep: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Resolves explicit consultation mode (ao | bdc) and allotment metadata (lots, allotted)."""
+    meta = (prep or {}).get("analysis_meta") or {}
+    mode = (
+        getattr(tender, "source_type", None)
+        or (prep or {}).get("source_type")
+        or meta.get("consultation_mode")
+        or "bdc"
+    ).lower()
+    ao_detail = getattr(tender, "ao_detail", None)
+    lots = list(meta.get("lots") or (getattr(ao_detail, "lots", None) if ao_detail else None) or [])
+    allotted = (mode == "ao") and (len(lots) > 1 or bool(meta.get("allotted")))
+    return {
+        "mode": mode,
+        "allotted": allotted,
+        "lots": lots,
+    }
+
+
+def resolve_cached_dce_zip(portal_id: int) -> Optional[Path]:
+    """Finds cached DCE zip in data/attachments without hitting the portal."""
+    cache_dir = Path("data/attachments")
+    if not cache_dir.exists():
+        return None
+    for cand in (cache_dir / f"dce_{portal_id}.zip", cache_dir / f"{portal_id}.zip"):
+        if cand.exists():
+            return cand
+    matches = sorted(cache_dir.glob(f"*{portal_id}*.zip"))
+    return matches[0] if matches else None
+
+
+def detect_dce_models_in_zip(zip_path: Any) -> Dict[str, str]:
+    """Detects buyer-supplied models (Acte d'engagement, Déclaration 9-1, BPDE/DPGF) inside a DCE ZIP."""
+    if not zip_path:
+        return {}
+    p = Path(zip_path)
+    if not p.exists() or not p.is_file():
+        return {}
+    found: Dict[str, str] = {}
+    scores: Dict[str, int] = {}
+    patterns = {
+        "acte": re.compile(r"acte.*engagement|engagement", re.IGNORECASE),
+        "declaration": re.compile(r"d[ée]claration.*honneur|mod[èe]le[\s._-]*9[\s._-]*1", re.IGNORECASE),
+        "bpde": re.compile(r"bpde|bordereau.*prix|dpgf|d[ée]tail.*estimatif", re.IGNORECASE),
+    }
+    try:
+        with zipfile.ZipFile(p, "r") as zf:
+            for name in zf.namelist():
+                if name.endswith("/") or "__MACOSX" in name:
+                    continue
+                low = name.lower()
+                if not low.endswith((".docx", ".doc", ".xlsx", ".xls", ".pdf")):
+                    continue
+                ext_priority = 3 if low.endswith(".docx") else (2 if low.endswith((".xlsx", ".doc")) else 1)
+                for key, pat in patterns.items():
+                    if pat.search(name):
+                        if ext_priority > scores.get(key, 0):
+                            found[key] = name
+                            scores[key] = ext_priority
+    except Exception as exc:
+        logger.warning(f"Failed to scan DCE ZIP {p}: {exc}")
+    return found
+
+
+def record_generation_snapshot(
+    prep: Dict[str, Any],
+    doc_type: str,
+    tender: Any,
+    company: Dict[str, Any],
+    output_bytes: bytes,
+    final: bool = False,
+    lot_num: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Records an immutable traceability snapshot (input hash + output SHA-256 + version) in prep."""
+    meta = prep.setdefault("analysis_meta", {})
+    clean_meta = {k: v for k, v in meta.items() if k != "generation_history"}
+    canonical_input = {
+        "portal_id": getattr(tender, "portal_id", prep.get("portal_id")),
+        "reference": getattr(tender, "reference", None),
+        "doc_type": doc_type,
+        "final": bool(final),
+        "lot_num": lot_num,
+        "sourcing_items": prep.get("sourcing_items") or [],
+        "analysis_meta": clean_meta,
+        "company_ids": {
+            k: company.get(k, "")
+            for k in (
+                "raison_social", "ice", "rc", "cnss", "patente",
+                "identifiant_fiscal", "rib", "representant_cin",
+            )
+        },
+    }
+    input_hash = hashlib.sha256(
+        json.dumps(canonical_input, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    ).hexdigest()
+    output_sha256 = hashlib.sha256(output_bytes).hexdigest()
+    fin = normalize_financials([dict(it) for it in (prep.get("sourcing_items") or [])], analysis_meta=clean_meta)
+
+    snap = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "doc_type": doc_type,
+        "final": bool(final),
+        "lot_num": lot_num,
+        "generator_version": GENERATOR_VERSION,
+        "input_hash": input_hash,
+        "output_sha256": output_sha256,
+        "size_bytes": len(output_bytes),
+        "total_sell_ht": fin.get("total_sell_ht", 0.0),
+        "total_sell_ttc": fin.get("total_sell_ttc", 0.0),
+    }
+    history = list(meta.get("generation_history") or [])
+    history.append(snap)
+    meta["generation_history"] = history[-50:]
+    return snap
 
 
 def build_preparation_extraction_prompt(

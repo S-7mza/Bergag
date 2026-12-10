@@ -150,6 +150,41 @@
                         class="px-3 py-1.5 rounded-lg tap-scale">Table</button>
             </div>
         </div>
+
+        <div class="p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-3">
+                <div>
+                    <div class="text-sm font-semibold text-white">Alertes &amp; Diagnostic PWA</div>
+                    <div class="text-xs text-slate-400"
+                         x-text="$store.pwa?.lastCheckText ? ('Dernier scan : ' + $store.pwa.lastCheckText + ($store.pwa?.lastMatchCount !== null ? ' · ' + $store.pwa.lastMatchCount + ' ≥70%' : '')) : 'Notifications opportunités BDC / AO ≥ 70%'"></div>
+                </div>
+                <button type="button" @click="$store.pwa && $store.pwa.checkHighScoreOffers({ forceTest: true })"
+                        :disabled="$store.pwa?.checkingAlerts"
+                        class="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-bold shrink-0 disabled:opacity-50 tap-scale">
+                    <span x-text="$store.pwa?.checkingAlerts ? 'Scan...' : 'Vérifier / Tester'"></span>
+                </button>
+            </div>
+            <div x-show="$store.pwa?.diagNote" x-cloak class="text-[11px] text-amber-300/90" x-text="$store.pwa?.diagNote"></div>
+            <div x-show="['admin', 'analyst'].includes($store.app.currentUser?.role)" x-cloak class="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-xs">
+                <span class="text-slate-400">Alertes progression lot d'ingestion</span>
+                <button type="button" @click="$store.pwa && $store.pwa.toggleBatchProgressAlerts()"
+                        class="px-3 py-1 rounded-full text-[11px] font-bold shrink-0"
+                        :class="$store.pwa?.batchProgressEnabled ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-500/40' : 'bg-white/[0.06] text-slate-400'"
+                        x-text="$store.pwa?.batchProgressEnabled ? 'Lot ON' : 'Lot OFF'"></button>
+            </div>
+        </div>
+
+        <div class="p-4 flex items-center justify-between gap-3">
+            <div>
+                <div class="text-sm font-semibold text-white">Cache Application (PWA)</div>
+                <div class="text-xs text-slate-400">Forcer le rechargement des fichiers locaux</div>
+            </div>
+            <button type="button" @click="$store.pwa && $store.pwa.forceRefreshApp()"
+                    :disabled="$store.pwa?.clearingCache"
+                    class="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-xs font-bold shrink-0 disabled:opacity-50 tap-scale">
+                <span x-text="$store.pwa?.clearingCache ? 'Mise à jour...' : 'Vider le cache'"></span>
+            </button>
+        </div>
     </div>
 
     <!-- Tab 3: Shortcuts & Session -->

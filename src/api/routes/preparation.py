@@ -28,6 +28,7 @@ from src.engine.bid_prep import (
     merge_extracted_requirements,
     normalize_financials,
     parse_json_payload,
+    record_generation_snapshot,
     save_prep_fallback,
     sync_pricing_override_to_sourcing,
     sync_sourcing_to_pricing_override,
@@ -39,7 +40,10 @@ from src.engine.doc_generator import (
     generate_devis_docx,
     generate_devis_xlsx,
     generate_dossier_technique_docx,
+    generate_internal_pricing_xlsx,
+    generate_portal_pdf,
     generate_rfq_fournisseur_docx,
+    validate_portal_file_size,
 )
 from src.models.preparation import TenderPreparation
 from src.models.tender import AoDetail, Tender
@@ -170,7 +174,7 @@ async def _persist_preparation(
     for it in state.get("sourcing_items") or []:
         if not it.get("search_links"):
             it["search_links"] = build_supplier_search_links(it.get("designation", ""), it.get("specs", ""))
-    normalize_financials(state.get("sourcing_items") or [])
+    normalize_financials(state.get("sourcing_items") or [], analysis_meta=state.get("analysis_meta"))
 
     for cv in state.get("profiles_needed") or []:
         if not cv.get("linkedin_query"):
@@ -463,65 +467,98 @@ async def download_preparation_document(
     portal_id: int,
     doc_type: str,
     item_id: Optional[str] = Query(None),
+    lot_num: Optional[int] = Query(None),
+    final: bool = Query(False),
+    format: Optional[str] = Query(None),
     session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Response:
-    """Generates and downloads ready-to-submit XLSX, DOCX, or ZIP Bid Pack documents."""
+    """Generates and downloads ready-to-submit XLSX, DOCX, PDF, or ZIP Bid Pack documents."""
     tender, ao = await _load_tender_and_ao(portal_id, session)
     state = await _load_or_init_preparation(tender, ao, session, updated_by=current_user.email)
     company = load_company_profile()
 
     docx_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    pdf_mime = "application/pdf"
+    lot_prefix = f"Lot_{lot_num}_" if lot_num is not None else ""
+    want_pdf = (format or "").lower() == "pdf" or doc_type.endswith("_pdf")
+    base_type = doc_type.replace("_pdf", "_docx") if doc_type.endswith("_pdf") else doc_type
 
-    if doc_type == "devis_xlsx":
-        content = generate_devis_xlsx(tender, state, company)
-        return Response(
-            content=content,
-            media_type=xlsx_mime,
-            headers={"Content-Disposition": f'attachment; filename="Devis_Bordereau_{portal_id}.xlsx"'},
-        )
-    if doc_type == "devis_docx":
-        content = generate_devis_docx(tender, state, company)
-        return Response(
-            content=content,
-            media_type=docx_mime,
-            headers={"Content-Disposition": f'attachment; filename="Devis_Officiel_{portal_id}.docx"'},
-        )
-    if doc_type == "declaration_docx":
-        content = generate_declaration_honneur_docx(tender, state, company)
-        return Response(
-            content=content,
-            media_type=docx_mime,
-            headers={"Content-Disposition": f'attachment; filename="Declaration_Honneur_{portal_id}.docx"'},
-        )
-    if doc_type == "acte_docx":
-        content = generate_acte_engagement_docx(tender, state, company)
-        return Response(
-            content=content,
-            media_type=docx_mime,
-            headers={"Content-Disposition": f'attachment; filename="Acte_Engagement_{portal_id}.docx"'},
-        )
-    if doc_type == "technique_docx":
-        content = generate_dossier_technique_docx(tender, state, company)
-        return Response(
-            content=content,
-            media_type=docx_mime,
-            headers={"Content-Disposition": f'attachment; filename="Dossier_Technique_CVs_{portal_id}.docx"'},
-        )
-    if doc_type == "rfq_docx":
-        content = generate_rfq_fournisseur_docx(tender, state, company, item_id=item_id)
-        return Response(
-            content=content,
-            media_type=docx_mime,
-            headers={"Content-Disposition": f'attachment; filename="Demande_Prix_Fournisseur_{portal_id}.docx"'},
-        )
-    if doc_type == "pack_zip":
-        content = generate_complete_bid_pack_zip(tender, state, company)
-        return Response(
-            content=content,
-            media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="Dossier_Complet_Soumission_{portal_id}.zip"'},
-        )
+    content: Optional[bytes] = None
+    media_type: Optional[str] = None
+    fname: Optional[str] = None
+    eff_doc_type = doc_type
 
-    raise HTTPException(status_code=400, detail=f"Type de document inconnu : {doc_type}")
+    try:
+        if want_pdf and base_type in ("devis_docx", "declaration_docx", "acte_docx", "technique_docx"):
+            kind = base_type.replace("_docx", "")
+            pdf_names = {
+                "devis": f"{lot_prefix}Devis_Officiel_{portal_id}.pdf",
+                "declaration": f"Declaration_Honneur_{portal_id}.pdf",
+                "acte": f"{lot_prefix}Acte_Engagement_{portal_id}.pdf",
+                "technique": f"Dossier_Technique_CVs_{portal_id}.pdf",
+            }
+            fname = pdf_names[kind]
+            eff_doc_type = f"{kind}_pdf"
+            content = generate_portal_pdf(kind, tender, state, company, final=final, lot_num=lot_num)
+            validate_portal_file_size(content, fname)
+            media_type = pdf_mime
+        elif doc_type == "devis_xlsx":
+            fname = f"{lot_prefix}Devis_Bordereau_{portal_id}.xlsx"
+            content = generate_devis_xlsx(tender, state, company, final=final, lot_num=lot_num)
+            validate_portal_file_size(content, fname)
+            media_type = xlsx_mime
+        elif doc_type == "internal_xlsx":
+            fname = f"Calcul_Interne_{portal_id}.xlsx"
+            content = generate_internal_pricing_xlsx(tender, state, company, final=final)
+            media_type = xlsx_mime
+        elif doc_type == "devis_docx":
+            fname = f"{lot_prefix}Devis_Officiel_{portal_id}.docx"
+            content = generate_devis_docx(tender, state, company, final=final, lot_num=lot_num)
+            validate_portal_file_size(content, fname)
+            media_type = docx_mime
+        elif doc_type == "declaration_docx":
+            fname = f"Declaration_Honneur_{portal_id}.docx"
+            content = generate_declaration_honneur_docx(tender, state, company, final=final)
+            validate_portal_file_size(content, fname)
+            media_type = docx_mime
+        elif doc_type == "acte_docx":
+            fname = f"{lot_prefix}Acte_Engagement_{portal_id}.docx"
+            content = generate_acte_engagement_docx(tender, state, company, final=final, lot_num=lot_num)
+            validate_portal_file_size(content, fname)
+            media_type = docx_mime
+        elif doc_type == "technique_docx":
+            fname = f"Dossier_Technique_CVs_{portal_id}.docx"
+            content = generate_dossier_technique_docx(tender, state, company, final=final)
+            validate_portal_file_size(content, fname)
+            media_type = docx_mime
+        elif doc_type == "rfq_docx":
+            fname = f"Demande_Prix_Fournisseur_{portal_id}.docx"
+            content = generate_rfq_fournisseur_docx(tender, state, company, item_id=item_id, final=final)
+            media_type = docx_mime
+        elif doc_type == "pack_zip":
+            fname = f"Dossier_Complet_Soumission_{portal_id}.zip"
+            content = generate_complete_bid_pack_zip(tender, state, company, final=final)
+            media_type = "application/zip"
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    if content is None or media_type is None or fname is None:
+        raise HTTPException(status_code=400, detail=f"Type de document inconnu : {doc_type}")
+
+    record_generation_snapshot(
+        state,
+        eff_doc_type,
+        tender,
+        company,
+        content,
+        final=final,
+        lot_num=lot_num,
+    )
+    await _persist_preparation(portal_id, state, session, updated_by=current_user.email)
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )

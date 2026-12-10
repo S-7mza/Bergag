@@ -153,8 +153,8 @@ def test_parse_json_import_and_doc_pack_generation():
     zip_bytes = generate_complete_bid_pack_zip(tender, merged, company)
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
         names = zf.namelist()
-        assert len(names) == 7
-        xlsx_name = next(n for n in names if n.endswith(".xlsx"))
+        assert len(names) == 12
+        xlsx_name = next(n for n in names if "01_DEVIS_BORDEREAU" in n and n.endswith(".xlsx"))
         wb = load_workbook(io.BytesIO(zf.read(xlsx_name)))
         assert wb.active["A1"].value.startswith("ROYAUME DU MAROC")
 

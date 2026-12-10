@@ -37,6 +37,12 @@ class CompanyProfilePayload(BaseModel):
     representant_cin: str = Field(default="", max_length=40)
     capital_mad: str = Field(default="", max_length=64)
     rib: str = Field(default="", max_length=80)
+    # Moroccan procurement extensions (Décret 2-22-431 Art. 28, 29, 150 & Arrêté 1689-23)
+    forme_juridique: str = Field(default="", max_length=80)
+    banque_nom: str = Field(default="", max_length=120)
+    banque_agence: str = Field(default="", max_length=120)
+    statut_concurrent: str = Field(default="standard", max_length=40)
+    participation_mode: str = Field(default="solo", max_length=40)
 
 
 def load_company_profile() -> Dict[str, Any]:

@@ -17,6 +17,19 @@ document.addEventListener('alpine:init', () => {
         },
         marketPulse: null,
         toasts: [],
+        theme: (() => {
+            try { return localStorage.getItem('bergag_theme') || 'dark'; } catch (e) { return 'dark'; }
+        })(),
+
+        setTheme(mode) {
+            const next = mode === 'light' ? 'light' : 'dark';
+            this.theme = next;
+            try { localStorage.setItem('bergag_theme', next); } catch (e) {}
+            const html = document.documentElement;
+            html.classList.remove('dark', 'light', 'bg-[#0a0c10]', 'bg-slate-100');
+            html.classList.add(next, next === 'light' ? 'bg-slate-100' : 'bg-[#0a0c10]');
+            this.showToast(next === 'light' ? 'Mode clair (White) activé' : 'Mode sombre (Black) activé', 'info', 2500);
+        },
 
         hasPermission(permission) {
             return Array.isArray(this.currentUser.permissions)

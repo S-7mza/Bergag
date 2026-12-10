@@ -275,10 +275,11 @@
          x-transition:leave="transition ease-in duration-160"
          x-transition:leave-start="translate-y-0"
          x-transition:leave-end="translate-y-full"
-         class="w-full bg-[#11141b] border-t border-white/10 rounded-t-3xl p-4 pb-safe space-y-4 max-h-[85dvh] overflow-y-auto shadow-2xl">
+         class="w-full bg-[#11141b] border-t border-white/10 rounded-t-3xl p-4 pb-safe space-y-3.5 max-h-[85dvh] overflow-y-auto shadow-2xl"
+         x-data="{ adminOpen: false }">
         <div class="mobile-sheet-handle"></div>
 
-        <!-- Live Ingestion Progress Card (Top of Mobile Menu whenever active) -->
+        <!-- Live Ingestion Progress Card (Only when active) -->
         <a x-show="$store.pwa?.activeBatchSummary" x-cloak
            href="/admin/ingestion" @click="mobileMoreOpen = false"
            class="block p-3.5 rounded-2xl bg-indigo-950/50 border border-indigo-500/40 space-y-2 tap-scale">
@@ -301,157 +302,128 @@
             </div>
         </a>
 
-        <!-- Account Summary (Tap to open /profil) -->
-        <div x-show="$store.app.isAuthenticated" class="flex items-center justify-between p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07]">
-            <a href="/profil" class="flex items-center gap-3 min-w-0 flex-1 tap-scale">
-                <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center font-black text-sm uppercase shrink-0"
-                     x-text="($store.app.currentUser.full_name || 'U').substring(0, 2)"></div>
-                <div class="min-w-0">
-                    <div class="text-sm font-bold text-white truncate" x-text="$store.app.currentUser.full_name"></div>
-                    <div class="text-[11px] text-emerald-400 font-semibold" x-text="$store.app.currentUser.role.toUpperCase() + ' • Voir profil ›'"></div>
-                </div>
-            </a>
-            <button type="button" @click="$store.app.logout()" class="px-3 py-2 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30 text-xs font-bold tap-scale shrink-0">
-                Déconnexion
-            </button>
+        <!-- Apparence: Black / White Mode Shortlist -->
+        <div class="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07]">
+            <div class="min-w-0">
+                <div class="text-xs font-bold text-white">Apparence</div>
+                <div class="text-[10px] text-slate-400">Mode d'affichage</div>
+            </div>
+            <div class="flex items-center gap-1 p-1 rounded-xl bg-slate-900 border border-white/[0.08] text-xs font-bold shrink-0">
+                <button type="button" @click="$store.app.setTheme('dark')"
+                        :class="$store.app.theme !== 'light' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400'"
+                        class="px-3 py-1.5 rounded-lg tap-scale inline-flex items-center gap-1.5">
+                    <span>🌙</span><span>Black</span>
+                </button>
+                <button type="button" @click="$store.app.setTheme('light')"
+                        :class="$store.app.theme === 'light' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-400'"
+                        class="px-3 py-1.5 rounded-lg tap-scale inline-flex items-center gap-1.5">
+                    <span>☀️</span><span>White</span>
+                </button>
+            </div>
         </div>
 
-        <!-- Live Market Pulse (Tappable quick jump to feed) -->
-        <div x-show="$store.app.marketPulse" class="grid grid-cols-3 gap-2 text-center">
-            <a href="/?source=bdc" @click="mobileMoreOpen = false" class="p-2.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06] hover:border-emerald-500/30 tap-scale">
-                <div class="text-base font-black text-emerald-400 tabular-nums" x-text="($store.app.marketPulse?.active_bdc || 0).toLocaleString('fr-FR')"></div>
-                <div class="text-[10px] text-slate-400 font-medium">BDC Actifs</div>
-            </a>
-            <a href="/?source=ao" @click="mobileMoreOpen = false" class="p-2.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06] hover:border-cyan-500/30 tap-scale">
-                <div class="text-base font-black text-cyan-400 tabular-nums" x-text="($store.app.marketPulse?.active_ao || 0).toLocaleString('fr-FR')"></div>
-                <div class="text-[10px] text-slate-400 font-medium">AO Actifs</div>
-            </a>
-            <a href="/?urgency=1d" @click="mobileMoreOpen = false" class="p-2.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06] hover:border-amber-500/30 tap-scale">
-                <div class="text-base font-black text-amber-400 tabular-nums" x-text="$store.app.marketPulse?.closing_24h || 0"></div>
-                <div class="text-[10px] text-slate-400 font-medium">Clôture &lt;24h</div>
-            </a>
+        <!-- Notifications >= 70% (Clean 1-row toggle + optional recent matches) -->
+        <div class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] space-y-2">
+            <div class="flex items-center justify-between gap-3">
+                <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                        class="flex items-center gap-2.5 min-w-0 text-left flex-1 tap-scale">
+                    <span class="text-base shrink-0">🔔</span>
+                    <span class="min-w-0">
+                        <span class="block text-xs font-bold text-white truncate">Alertes BDC &amp; AO &ge; 70%</span>
+                        <span class="block text-[10px] text-slate-400 truncate"
+                              x-text="$store.pwa?.notifEnabled ? 'Actives en temps réel' : 'Activer les alertes opportunités'"></span>
+                    </span>
+                </button>
+                <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                        class="px-3 py-1 rounded-full text-[11px] font-bold transition-colors shrink-0 tap-scale"
+                        :class="$store.pwa?.notifEnabled ? 'bg-emerald-500 text-slate-950' : 'bg-white/[0.08] text-slate-300'"
+                        x-text="$store.pwa?.notifEnabled ? 'Actif' : 'Activer'"></button>
+            </div>
+            <div x-show="($store.pwa?.recentAlerts || []).length > 0" x-cloak class="space-y-1 pt-1.5 border-t border-white/[0.06]">
+                <template x-for="al in ($store.pwa?.recentAlerts || []).slice(0, 3)" :key="al.portal_id">
+                    <a :href="al.url" @click="mobileMoreOpen = false"
+                       class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] text-[11px] text-slate-200">
+                        <span class="truncate" x-text="al.source_type.toUpperCase() + ' #' + al.portal_id + ' · ' + (al.title || '')"></span>
+                        <span class="font-mono font-bold text-emerald-400 shrink-0" x-text="Math.round(al.score) + '%'"></span>
+                    </a>
+                </template>
+            </div>
         </div>
 
-        <!-- Outils & Intelligence -->
+        <!-- Raccourcis Métier -->
         <div class="space-y-1.5">
-            <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Outils &amp; Intelligence</div>
+            <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Raccourcis</div>
             <div class="grid grid-cols-2 gap-2">
                 <a x-show="$store.app.hasPermission('tender:pricing_calculator')"
                    href="/chiffrage" @click="mobileMoreOpen = false"
                    class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-100 flex items-center gap-2 tap-scale">
                     <span>💰</span> <span class="truncate">Chiffrage Art. 91</span>
                 </a>
-                <button type="button" x-show="$store.app.currentUser.role !== 'viewer'"
-                        @click="$store.jobs && $store.jobs.triggerRecalculate(); mobileMoreOpen = false"
-                        class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-emerald-300 flex items-center gap-2 text-left tap-scale">
-                    <span>🔄</span> <span class="truncate">Recalculer scores</span>
-                </button>
-                <button type="button" x-show="$store.app.currentUser.role !== 'viewer'"
-                        @click="$store.jobs && $store.jobs.triggerAiDbSync(); mobileMoreOpen = false"
-                        class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-indigo-300 flex items-center gap-2 text-left tap-scale">
-                    <span>🤖</span> <span class="truncate">Diagnostic IA BD</span>
-                </button>
-                <button type="button" x-show="$store.jobs && $store.jobs.hasJobs"
+                <a href="/profil" @click="mobileMoreOpen = false"
+                   class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-100 flex items-center gap-2 tap-scale">
+                    <span>👤</span> <span class="truncate">Profil &amp; App</span>
+                </a>
+                <button type="button" x-show="$store.jobs && $store.jobs.hasJobs" x-cloak
                         @click="$store.jobs.expanded = true; mobileMoreOpen = false"
-                        class="p-3 rounded-2xl bg-[#0a0c10] border border-emerald-500/25 text-xs font-semibold text-emerald-300 flex items-center justify-between gap-1 text-left tap-scale">
-                    <span class="truncate">⚡ Actions</span>
-                    <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15" x-text="$store.jobs?.activeCount || $store.jobs?.jobs?.length || 0"></span>
+                        class="col-span-2 p-3 rounded-2xl bg-[#0a0c10] border border-emerald-500/25 text-xs font-semibold text-emerald-300 flex items-center justify-between gap-2 tap-scale">
+                    <span>⚡ Tâches en cours</span>
+                    <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-500/15" x-text="$store.jobs?.activeCount || $store.jobs?.jobs?.length || 0"></span>
                 </button>
             </div>
-        </div>
 
-        <!-- PWA App Install & >=70% Notifications -->
-        <div class="space-y-1.5 pb-1">
-            <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Application &amp; Alertes PWA</div>
-            <button type="button" @click="$store.pwa && $store.pwa.promptInstall(); mobileMoreOpen = false"
-                    class="w-full flex items-center justify-between p-3.5 rounded-2xl bg-gradient-to-r from-emerald-500/10 to-indigo-500/10 border border-emerald-500/25 text-sm font-semibold text-white tap-scale">
-                <span class="flex items-center gap-3 min-w-0">
-                    <span class="text-base shrink-0">📲</span>
-                    <span class="text-left min-w-0">
-                        <span class="block text-sm font-bold text-white truncate">Télécharger l'App (PWA)</span>
-                        <span class="block text-[11px] font-normal text-slate-400 truncate"
-                              x-text="$store.pwa?.isInstalled ? 'Déjà installée sur cet appareil' : ($store.pwa?.canNativeInstall ? 'Installation locale directe en 1 clic' : 'Installer localement sans store')"></span>
-                    </span>
+            <!-- Install PWA (Hidden automatically once installed) -->
+            <button type="button" x-show="!$store.pwa?.isInstalled" x-cloak
+                    @click="$store.pwa && $store.pwa.promptInstall(); mobileMoreOpen = false"
+                    class="w-full flex items-center justify-between p-3 rounded-2xl bg-gradient-to-r from-emerald-500/10 to-indigo-500/10 border border-emerald-500/25 text-xs font-semibold text-white tap-scale">
+                <span class="flex items-center gap-2.5 min-w-0">
+                    <span>📲</span>
+                    <span class="truncate">Installer l'App (PWA)</span>
                 </span>
-                <span class="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0"
-                      :class="$store.pwa?.isInstalled ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-emerald-500 text-slate-950'"
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500 text-slate-950 shrink-0"
                       x-text="$store.pwa ? $store.pwa.installStatusLabel() : 'Installer'"></span>
             </button>
+        </div>
 
-            <div class="p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.07] space-y-2">
-                <div class="flex items-center justify-between gap-3">
-                    <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
-                            class="flex items-center gap-3 min-w-0 text-left flex-1 tap-scale">
-                        <span class="text-base shrink-0">🔔</span>
-                        <span class="min-w-0">
-                            <span class="block text-sm font-semibold text-white truncate">Notifications BDC &amp; AO &ge; 70%</span>
-                            <span class="block text-[11px] text-slate-400 truncate"
-                                  x-text="$store.pwa?.notifEnabled ? 'Actives pour chaque offre ≥ 70%' : 'Alerte immédiate BDC / AO ≥ 70%'"></span>
-                        </span>
-                    </button>
-                    <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
-                            class="px-3 py-1 rounded-full text-[11px] font-bold transition-colors shrink-0 tap-scale"
-                            :class="$store.pwa?.notifEnabled ? 'bg-emerald-500 text-slate-950' : 'bg-white/[0.08] text-slate-300'"
-                            x-text="$store.pwa?.notifEnabled ? 'Actif' : 'Activer'"></button>
-                </div>
-                <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06] text-[11px]">
-                    <span class="text-slate-500 truncate"
-                          x-text="$store.pwa?.lastCheckText ? ('Scan ' + $store.pwa.lastCheckText + ($store.pwa?.lastMatchCount !== null ? ' · ' + $store.pwa.lastMatchCount + ' ≥70%' : '')) : 'Inclut BDC et Appels d\'Offres ≥ 70%'"></span>
-                    <button type="button" @click="$store.pwa && $store.pwa.checkHighScoreOffers({ forceTest: true })"
-                            :disabled="$store.pwa?.checkingAlerts"
-                            class="text-emerald-400 hover:text-emerald-300 font-semibold shrink-0 disabled:opacity-50">
-                        <span x-text="$store.pwa?.checkingAlerts ? 'Scan...' : 'Vérifier / Tester'"></span>
-                    </button>
-                </div>
-                <div x-show="$store.pwa?.diagNote" x-cloak class="text-[10px] text-amber-300/90 leading-tight" x-text="$store.pwa?.diagNote"></div>
-                <div x-show="['admin', 'analyst'].includes($store.app.currentUser?.role)" x-cloak class="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06] text-[11px]">
-                    <span class="text-slate-400 truncate"
-                          x-text="$store.pwa?.activeBatchSummary ? ('⏳ ' + $store.pwa.activeBatchSummary.domLabel + ' ' + $store.pwa.activeBatchSummary.progress_pct + '% · ' + $store.pwa.activeBatchSummary.batch_id) : 'Progression lot d’ingestion actif'"></span>
-                    <button type="button" @click="$store.pwa && $store.pwa.toggleBatchProgressAlerts()"
-                            class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
-                            :class="$store.pwa?.batchProgressEnabled ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-500/40' : 'bg-white/[0.06] text-slate-400'"
-                            x-text="$store.pwa?.batchProgressEnabled ? 'Lot ON' : 'Lot OFF'"></button>
-                </div>
-                <a x-show="$store.pwa?.activeBatchSummary" x-cloak href="/admin/ingestion" @click="mobileMoreOpen = false"
-                   class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/25 text-[11px] text-indigo-200">
-                    <span class="truncate" x-text="$store.pwa?.activeBatchSummary?.current_step || 'Lot en cours...'"></span>
-                    <span class="font-mono font-bold text-indigo-300 shrink-0" x-text="($store.pwa?.activeBatchSummary?.progress_pct || 0) + '%'"></span>
-                </a>
-                <div x-show="($store.pwa?.recentAlerts || []).length > 0" x-cloak class="space-y-1 pt-1.5 border-t border-white/[0.06]">
-                    <template x-for="al in ($store.pwa?.recentAlerts || []).slice(0, 3)" :key="al.portal_id">
-                        <a :href="al.url" @click="mobileMoreOpen = false"
-                           class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] text-[11px] text-slate-200">
-                            <span class="truncate" x-text="al.source_type.toUpperCase() + ' #' + al.portal_id + ' · ' + (al.title || '')"></span>
-                            <span class="font-mono font-bold text-emerald-400 shrink-0" x-text="Math.round(al.score) + '%'"></span>
-                        </a>
-                    </template>
+        <!-- Compact Market Pulse (Subpages quick jump to Feed) -->
+        <div x-show="$store.app.marketPulse" class="grid grid-cols-3 gap-2 text-center">
+            <a href="/?source=bdc" @click="mobileMoreOpen = false" class="p-2 rounded-2xl bg-[#0a0c10] border border-white/[0.06] tap-scale">
+                <div class="text-sm font-black text-emerald-400 tabular-nums" x-text="($store.app.marketPulse?.active_bdc || 0).toLocaleString('fr-FR')"></div>
+                <div class="text-[10px] text-slate-400">BDC</div>
+            </a>
+            <a href="/?source=ao" @click="mobileMoreOpen = false" class="p-2 rounded-2xl bg-[#0a0c10] border border-white/[0.06] tap-scale">
+                <div class="text-sm font-black text-cyan-400 tabular-nums" x-text="($store.app.marketPulse?.active_ao || 0).toLocaleString('fr-FR')"></div>
+                <div class="text-[10px] text-slate-400">AO</div>
+            </a>
+            <a href="/?urgency=1d" @click="mobileMoreOpen = false" class="p-2 rounded-2xl bg-[#0a0c10] border border-white/[0.06] tap-scale">
+                <div class="text-sm font-black text-amber-400 tabular-nums" x-text="$store.app.marketPulse?.closing_24h || 0"></div>
+                <div class="text-[10px] text-slate-400">&lt;24h</div>
+            </a>
+        </div>
+
+        <!-- Collapsible Administration (Admin Only, collapsed by default) -->
+        <template x-if="$store.app.currentUser.role === 'admin'">
+            <div class="rounded-2xl bg-[#0a0c10] border border-white/[0.07] overflow-hidden">
+                <button type="button" @click="adminOpen = !adminOpen"
+                        class="w-full flex items-center justify-between p-3 text-xs font-bold text-slate-300 tap-scale">
+                    <span class="flex items-center gap-2"><span>⚙️</span><span>Administration (6 modules)</span></span>
+                    <span class="text-slate-500 transition-transform duration-150" :class="adminOpen ? 'rotate-180' : ''">▾</span>
+                </button>
+                <div x-show="adminOpen" x-cloak class="grid grid-cols-2 gap-2 p-2.5 pt-0">
+                    <a href="/admin/ingestion" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">⚡ Couverture &amp; Lots</a>
+                    <a href="/admin/crawler" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🕷️ Crawler WAF</a>
+                    <a href="/admin/profils" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🏷️ Profils YAML</a>
+                    <a href="/admin/equipe" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">👥 Équipe &amp; RBAC</a>
+                    <a href="/admin/emails" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">✉️ E-mails</a>
+                    <a href="/admin/profil-entreprise" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🏢 Entreprise &amp; DCE</a>
                 </div>
             </div>
-            <button type="button"
-                    @click="$store.pwa && $store.pwa.forceRefreshApp(); mobileMoreOpen = false"
-                    :disabled="$store.pwa?.clearingCache"
-                    class="w-full flex items-center justify-between p-3 rounded-2xl bg-[#0a0c10] border border-cyan-500/25 text-xs font-semibold text-cyan-300 tap-scale disabled:opacity-50">
-                <span class="flex items-center gap-2.5"><span>🔄</span> <span x-text="$store.pwa?.clearingCache ? 'Mise à jour...' : 'Mettre à jour l’app (vider le cache)'"></span></span>
-                <span class="text-slate-500">&rsaquo;</span>
-            </button>
-        </div>
+        </template>
 
-        <!-- Tools & Admin Links -->
-        <div class="space-y-1.5">
-            <template x-if="$store.app.currentUser.role === 'admin'">
-                <div class="pt-2 space-y-1.5">
-                    <div class="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Administration</div>
-                    <div class="grid grid-cols-2 gap-2">
-                        <a href="/admin/ingestion" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">⚡ Couverture &amp; Lots</a>
-                        <a href="/admin/crawler" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">🕷️ Crawler WAF</a>
-                        <a href="/admin/profils" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">🏷️ Profils YAML</a>
-                        <a href="/admin/equipe" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">👥 Équipe &amp; RBAC</a>
-                        <a href="/admin/emails" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">✉️ E-mails</a>
-                        <a href="/admin/profil-entreprise" class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] text-xs font-semibold text-slate-200 flex items-center gap-2 tap-scale">🏢 Entreprise &amp; DCE</a>
-                    </div>
-                </div>
-            </template>
-        </div>
+        <!-- Footer Logout -->
+        <button x-show="$store.app.isAuthenticated" type="button" @click="$store.app.logout()"
+                class="w-full py-2.5 rounded-2xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-bold tap-scale">
+            Déconnexion (<span x-text="$store.app.currentUser.full_name || 'Session'"></span>)
+        </button>
     </div>
 </div>
 </div>
