@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
@@ -65,7 +66,13 @@ class AwardsIngestionService:
         buyer_name = (award_data.get("buyer_name") or "Acheteur Inconnu").strip()
         reference = (award_data.get("reference") or "").strip()[:64]
         title = (award_data.get("title") or "").strip()
-        winner_name = (award_data.get("winner_name") or "—").strip()
+        raw_winner = (award_data.get("winner_name") or "—").strip()
+        winner_name = re.sub(
+            r"^(?:\d{1,2}\s*h(?:\s*\d{2})?\s+)?\d{2}/\d{2}/\d{4}\s+",
+            "",
+            raw_winner,
+            flags=re.IGNORECASE,
+        ).strip() or raw_winner
         status = (award_data.get("status") or "Attribué").strip()[:32]
 
         # 1. Resolve Buyer entity

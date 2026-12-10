@@ -297,7 +297,13 @@ def parse_results_page(html: str) -> list[dict[str, Any]]:
 
         winner_el = card.select_one('.bdc-card__winner')
         if winner_el:
-            winner_name = clean_text(winner_el.get_text())
+            raw_winner = clean_text(winner_el.get_text())
+            winner_name = re.sub(
+                r"^(?:\d{1,2}\s*h(?:\s*\d{2})?\s+)?\d{2}/\d{2}/\d{4}\s+",
+                "",
+                raw_winner,
+                flags=re.IGNORECASE,
+            ).strip() or raw_winner
 
         money_el = card.select_one('.bdc-card__money')
         if money_el:

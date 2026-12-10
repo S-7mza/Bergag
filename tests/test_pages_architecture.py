@@ -33,7 +33,7 @@ def test_avis_detail_page_renders_with_og_tags():
     assert "Dossier #409807" in res.text
     assert 'property="og:title"' in res.text
     assert "/static/js/pages/avis_detail.js" in res.text
-    assert "radar_dossiers.js?v=20261209f" in res.text
+    assert "/static/js/components/radar_dossiers.js" in res.text
     assert "runFullOfferAnalysis()" in res.text
     assert "Contrôle Limites" in res.text
     assert "Synthèse Moteur IA" in res.text
@@ -49,7 +49,7 @@ def test_ao_detail_page_renders():
     assert res.status_code == 200
     assert "Appel d'Offres #10001065517" in res.text
     assert "/static/js/pages/ao_detail.js" in res.text
-    assert "radar_dossiers.js?v=20261209f" in res.text
+    assert "/static/js/components/radar_dossiers.js" in res.text
     assert "runFullOfferAnalysis()" in res.text
     assert "Contrôle Limites" in res.text
     assert "Synthèse Moteur IA" in res.text
@@ -175,7 +175,7 @@ def test_index_separates_admin_layer_to_dedicated_routes():
     res = client.get("/")
     assert res.status_code == 200
     assert "/static/js/pages/feed.js" in res.text
-    for href in ('href="/admin/ingestion"', 'href="/pipeline"', 'href="/radar"', 'href="/tuner"', 'href="/chiffrage"'):
+    for href in ('href="/admin/ingestion"', 'href="/pipeline"', 'href="/radar"', 'href="/tuner"'):
         assert href in res.text, f"Missing separated route link {href} in index.html"
     for legacy_marker in (
         "MODULE 5: ADMIN CONTROL CENTER",

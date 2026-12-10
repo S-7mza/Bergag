@@ -228,7 +228,20 @@ async def test_ao_awards_radar_includes_placeholder_and_named_winners():
     assert ao_data["items"][0]["has_named_winner"] is True
     assert ao_data["items"][1]["has_named_winner"] is False
 
+    from src.api.auth import User, get_current_user
     app.dependency_overrides[get_db_session] = lambda: mock_session
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="test-admin",
+        username="admin",
+        email="admin@bergag.ma",
+        full_name="Admin Test",
+        title="Admin",
+        avatar_color="emerald",
+        role="admin",
+        allowed_profiles=["*"],
+        default_profile="it_hardware",
+        permissions=["*"],
+    )
     client = TestClient(app)
     try:
         api_res = client.get("/api/analytics/ao-awards?limit=20")
@@ -242,6 +255,7 @@ async def test_ao_awards_radar_includes_placeholder_and_named_winners():
         assert "selectedBuyer.ao_awards" in page.text
     finally:
         app.dependency_overrides.pop(get_db_session, None)
+        app.dependency_overrides.pop(get_current_user, None)
 
 
 def test_ao_spider_parses_attribution_listing_card_and_variants():
