@@ -173,6 +173,9 @@ class NotificationEngine:
                         {
                             "portal_id": rollup_target.portal_id,
                             "source_type": rollup_target.source_type,
+                            "reference": cur_payload.get("reference"),
+                            "buyer_name": cur_payload.get("buyer_name"),
+                            "deadline_at": cur_payload.get("deadline_at"),
                             "title": cur_payload.get("tender_title") or rollup_target.title,
                             "score": cur_payload.get("score"),
                             "action_url": rollup_target.action_url,
@@ -182,6 +185,9 @@ class NotificationEngine:
                     {
                         "portal_id": portal_id,
                         "source_type": source_type,
+                        "reference": payload_dict.get("reference"),
+                        "buyer_name": payload_dict.get("buyer_name"),
+                        "deadline_at": payload_dict.get("deadline_at"),
                         "title": payload_dict.get("tender_title") or title,
                         "score": payload_dict.get("score"),
                         "action_url": action_url,
@@ -191,11 +197,14 @@ class NotificationEngine:
                 cur_payload["items"] = items[:25]
                 rollup_target.payload = cur_payload
                 sector_label = cur_payload.get("sector_label") or sector or "votre veille"
-                rollup_target.title = f"{rollup_target.grouped_count} nouvelles opportunités — {sector_label}"
-                rollup_target.body = (
-                    f"{rollup_target.grouped_count} consultations correspondent à vos critères dans {sector_label}. "
-                    "Cliquez pour consulter la sélection."
-                )
+                rollup_target.title = f"{rollup_target.grouped_count} nouvelles offres · {sector_label}"
+                preview_refs = [
+                    (x.get("title") or x.get("reference") or f"#{x.get('portal_id')}")[:32]
+                    for x in items[:2]
+                ]
+                more_cnt = len(items) - len(preview_refs)
+                rollup_target.body = " · ".join(preview_refs) + (f" (+{more_cnt} autres)" if more_cnt > 0 else "")
+                rollup_target.action_url = f"/notifications?tab=matches&sector={sector or 'all'}"
                 rollup_target.event_type = "NEW_MATCH_ROLLUP"
                 rollup_target.updated_at = now
                 await session.flush()

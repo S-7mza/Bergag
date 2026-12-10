@@ -126,5 +126,6 @@ async def test_emit_notification_rolls_up_unread_p2_matches():
     assert updated is existing_rollup
     assert updated.grouped_count == 2
     assert updated.event_type == "NEW_MATCH_ROLLUP"
+    assert updated.action_url == "/notifications?tab=matches&sector=it_hardware"
     assert len(updated.payload["items"]) == 2
     mock_session.add.assert_not_called()

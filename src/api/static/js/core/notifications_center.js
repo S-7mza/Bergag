@@ -59,6 +59,7 @@ document.addEventListener('alpine:init', () => {
         syncing: false,
         clearing: false,
         openMenuId: null,
+        expandedGroupId: null,
         _pollTimer: null,
         _started: false,
 
@@ -142,12 +143,27 @@ document.addEventListener('alpine:init', () => {
 
         async openNotification(item) {
             if (!item) return;
+            if (Number(item.grouped_count || 1) > 1 && Array.isArray(item.payload?.items) && item.payload.items.length > 0) {
+                this.expandedGroupId = this.expandedGroupId === item.id ? null : item.id;
+                return;
+            }
             if (!item.is_read) {
                 await this.markRead(item);
             }
             this.popoverOpen = false;
             if (item.action_url) {
                 window.location.href = item.action_url;
+            }
+        },
+
+        async openSubItem(parentItem, sub) {
+            if (parentItem && !parentItem.is_read) {
+                await this.markRead(parentItem);
+            }
+            this.popoverOpen = false;
+            const targetUrl = sub?.action_url || (sub?.portal_id ? (String(sub.source_type || 'bdc').toLowerCase() === 'ao' ? `/ao/${sub.portal_id}` : `/?tender=${sub.portal_id}`) : parentItem?.action_url);
+            if (targetUrl) {
+                window.location.href = targetUrl;
             }
         },
 
@@ -348,7 +364,12 @@ document.addEventListener('alpine:init', () => {
             if (ev === 'DEADLINE_COUNTDOWN') return { label: 'Échéance', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
             if (ev === 'ENTITY_RADAR_SIGNAL') return { label: 'Radar Suivi', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' };
             if (item?.grouped_count > 1) return { label: `${item.grouped_count} Offres`, cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' };
-            return { label: (item?.source_type || 'BDC').toUpperCase(), cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' };
+            const src = (item?.source_type || 'BDC').toUpperCase();
+            const sc = item?.payload?.score;
+            return {
+                label: sc ? `${src} · ${Math.round(Number(sc))}%` : src,
+                cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+            };
         },
     });
 

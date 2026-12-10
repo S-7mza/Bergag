@@ -152,10 +152,14 @@ window.userProfilePage = function () {
         openEditRuleModal(rule) {
             this.editingRuleId = rule.id;
             this.rulePreview = null;
+            const normPids = (rule.profile_ids || []).map((p) => {
+                const s = String(p || '').trim().toLowerCase();
+                return (s === 'all' || s === 'tous' || s === 'all_sectors') ? '*' : s;
+            }).filter(Boolean);
             this.ruleForm = {
                 name: rule.name,
                 tier: rule.tier || 'core',
-                profile_ids: [...(rule.profile_ids || [])],
+                profile_ids: normPids,
                 source_types: [...(rule.source_types || ['bdc', 'ao'])],
                 min_score_bdc: Number(rule.min_score_bdc ?? 75),
                 min_score_ao: Number(rule.min_score_ao ?? 65),

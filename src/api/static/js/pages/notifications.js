@@ -17,6 +17,15 @@ window.notificationsPage = function () {
         expandedRollups: {},
 
         async init() {
+            const qs = new URLSearchParams(window.location.search);
+            const qTab = qs.get('tab');
+            const qSector = qs.get('sector');
+            if (qTab && ['unread', 'dossiers', 'outcomes', 'matches', 'all'].includes(qTab)) {
+                this.tab = qTab;
+            }
+            if (qSector) {
+                this.sectorFilter = qSector;
+            }
             const ok = await Alpine.store('app').initAuth({ requireAuth: true });
             if (!ok) return;
             await Promise.all([this.loadSectors(), this.loadItems()]);
@@ -45,6 +54,11 @@ window.notificationsPage = function () {
                 if (res.ok) {
                     const data = await res.json();
                     this.items = data.items || [];
+                    this.items.forEach((it) => {
+                        if (it.grouped_count > 1) {
+                            this.expandedRollups[it.id] = true;
+                        }
+                    });
                     this.unreadCount = Number(data.unread_count || 0);
                     this.p0UnreadCount = Number(data.p0_unread_count || 0);
                     this.lastSeenAt = data.last_seen_at || null;

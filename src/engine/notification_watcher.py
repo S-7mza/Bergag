@@ -263,23 +263,21 @@ async def watch_tracked_dossiers(
             if is_self:
                 ev_type = "DOSSIER_AWARDED_SELF"
                 dedupe = f"dossier_award_self:{pid_int}"
-                title = f"🏆 Marché attribué à votre société — {_format_mad(awarded_ttc)} MAD TTC"
-                body = f"{src.upper()} {ref_label} ({buyer_label}) : {tender.title[:140]}"
+                title = f"Gagné · {_format_mad(awarded_ttc)} MAD TTC"
+                body = f"{src.upper()} {ref_label} · {buyer_label[:45]}"
                 action_url = "/pipeline"
             else:
                 ev_type = "DOSSIER_AWARDED_COMPETITOR"
                 winner_slug = re.sub(r"[^a-z0-9]+", "-", winner.lower()).strip("-")[:48] or "winner"
                 dedupe = f"dossier_award_comp:{pid_int}:{winner_slug}"
-                title = f"Attribution {src.upper()} {ref_label} : {winner} — {_format_mad(awarded_ttc)} MAD TTC"
-                parts = [f"Acheteur : {buyer_label}"]
-                if devis_count is not None:
-                    parts.append(f"{devis_count} devis reçus")
+                title = f"{winner[:42]} · {_format_mad(awarded_ttc)} MAD TTC"
+                parts = [f"{src.upper()} {ref_label}", buyer_label[:35]]
                 if bid_amt is not None and delta_mad is not None:
                     sign = "+" if delta_mad > 0 else ""
                     pct_txt = f" ({sign}{delta_pct}%)" if delta_pct is not None else ""
-                    parts.append(
-                        f"Votre offre : {_format_mad(bid_amt)} MAD (écart {sign}{_format_mad(delta_mad)} MAD{pct_txt})"
-                    )
+                    parts.append(f"Vous : {_format_mad(bid_amt)} MAD{pct_txt}")
+                elif devis_count is not None:
+                    parts.append(f"{devis_count} devis")
                 body = " · ".join(parts)
                 action_url = f"/radar?competitor={quote(winner)}"
 
@@ -313,11 +311,8 @@ async def watch_tracked_dossiers(
                 "category": "dossier_outcome",
                 "event_type": "DOSSIER_REPLACED",
                 "dedupe_key": f"dossier_replaced:{pid_int}:{new_pid or 'x'}",
-                "title": f"🔄 Annulé et remplacé : {src.upper()} {ref_label} → #{new_pid or ''}",
-                "body": (
-                    f"{buyer_label} a publié un avis de remplacement ({c_ref}). "
-                    f"{outcome.get('cancellation_reason') or tender.title[:120]}"
-                ),
+                "title": f"Remplacé → #{new_pid or ''} ({src.upper()} {ref_label})",
+                "body": f"{buyer_label[:45]} · {tender.title[:65]}",
                 "action_url": _tender_action_url(int(new_pid), src) if new_pid else _tender_action_url(pid_int, src),
                 "payload": {
                     "portal_id": pid_int,
@@ -333,14 +328,14 @@ async def watch_tracked_dossiers(
         elif status == "annule":
             mode = outcome.get("cancellation_mode") or "in_place"
             c_ref = outcome.get("cancellation_source_ref")
-            ref_info = f" (Avis {c_ref})" if c_ref else ""
+            ref_info = f" ({c_ref})" if c_ref else ""
             event_payload = {
                 "priority": "P0",
                 "category": "dossier_outcome",
                 "event_type": "DOSSIER_CANCELLED",
                 "dedupe_key": f"dossier_cancelled:{pid_int}:{mode}",
-                "title": f"🚫 Dossier annulé{ref_info} : {src.upper()} {ref_label}",
-                "body": f"{buyer_label} · {outcome.get('cancellation_reason') or tender.title[:140]}",
+                "title": f"Annulé{ref_info} · {src.upper()} {ref_label}",
+                "body": f"{buyer_label[:45]} · {tender.title[:65]}",
                 "action_url": "/pipeline",
                 "payload": {
                     "portal_id": pid_int,
@@ -359,8 +354,8 @@ async def watch_tracked_dossiers(
                 "category": "dossier_outcome",
                 "event_type": "DOSSIER_INFRUCTUEUX",
                 "dedupe_key": f"dossier_infructueux:{pid_int}",
-                "title": f"⚠️ Déclaré infructueux : {src.upper()} {ref_label}",
-                "body": f"{buyer_label} · Relance probable à surveiller pour {tender.title[:120]}",
+                "title": f"Infructueux · {src.upper()} {ref_label}",
+                "body": f"{buyer_label[:45]} · {tender.title[:65]}",
                 "action_url": "/pipeline",
                 "payload": {
                     "portal_id": pid_int,
@@ -651,8 +646,8 @@ async def evaluate_new_matches_for_users(
             src = t_data["source_type"]
             sec_label = sector_labels.get(sec_slug, sec_slug)
             score_val = round(float(pm.overall_score), 1)
-            dl_str = tender.deadline_at.strftime("%d/%m/%Y %H:%M") if tender.deadline_at else "—"
-            est_txt = f" · Est. {_format_mad(t_data['estimation_mad'])} MAD" if t_data["estimation_mad"] else ""
+            dl_str = tender.deadline_at.strftime("%d/%m %H:%M") if tender.deadline_at else "—"
+            est_txt = f" · {_format_mad(t_data['estimation_mad'])} MAD" if t_data["estimation_mad"] else ""
 
             notif = await NotificationEngine.emit_notification(
                 session,
@@ -662,8 +657,8 @@ async def evaluate_new_matches_for_users(
                 event_type="NEW_MATCH_SNIPER" if best_match.priority == "P1" else "NEW_MATCH_ROLLUP",
                 dedupe_key=f"new_match:{pid}:{sec_slug}",
                 group_key=f"new_match:{sec_slug}:{hour_bucket}" if best_match.priority == "P2" else None,
-                title=f"🎯 {src.upper()} {score_val:.0f}% ({sec_label}) — {tender.reference}",
-                body=f"{t_data['buyer_name']} · Limite {dl_str}{est_txt} · {tender.title[:150]}",
+                title=(tender.title or f"{src.upper()} {tender.reference}")[:85],
+                body=f"{src.upper()} {tender.reference} · {t_data['buyer_name'][:38]} · Lim. {dl_str}{est_txt}",
                 portal_id=pid,
                 source_type=src,
                 sector=sec_slug,

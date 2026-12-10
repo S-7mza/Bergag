@@ -3,7 +3,7 @@
 {% block title %}Centre de Notifications &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/notifications.js?v=20261210a"></script>
+<script src="/static/js/pages/notifications.js?v=20261210d"></script>
 {% endblock %}
 
 {% block content %}
@@ -110,10 +110,13 @@
                             <span class="text-slate-500 font-normal" x-text="$store.notifications.formatRelativeTime(item.updated_at || item.created_at)"></span>
                         </div>
 
-                        <a :href="item.action_url || '#'" @click="markRead(item)"
+                        <a x-show="item.grouped_count <= 1" :href="item.action_url || '#'" @click="markRead(item)"
                            class="block text-sm font-bold text-white hover:text-emerald-300 transition-colors leading-snug"
                            x-text="item.title"></a>
-                        <p class="text-xs text-slate-300 leading-relaxed" x-text="item.body"></p>
+                        <button x-show="item.grouped_count > 1" type="button" @click="toggleRollup(item.id)"
+                                class="block text-left text-sm font-bold text-white hover:text-emerald-300 transition-colors leading-snug"
+                                x-text="item.title"></button>
+                        <p class="text-xs text-slate-300 leading-snug" x-text="item.body"></p>
 
                         <!-- Structured P0 Outcome Price Strip -->
                         <template x-if="item.payload && (item.payload.awarded_amount_ttc || item.payload.superseded_by_portal_id)">
