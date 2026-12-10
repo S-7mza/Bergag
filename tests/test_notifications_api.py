@@ -152,3 +152,14 @@ def test_rule_preview_and_watch_toggle():
         assert tog.json()["watch"]["entity_type"] == "buyer"
     finally:
         app.dependency_overrides.pop(get_db_session, None)
+
+
+def test_home_page_includes_notification_bell_and_p0_strip():
+    client = TestClient(app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert "notifications_center.js" in resp.text
+    assert "$store.notifications.togglePopover()" in resp.text
+    assert "$store.notifications?.latestP0" in resp.text
+    assert "Centre d'alertes" in resp.text
+

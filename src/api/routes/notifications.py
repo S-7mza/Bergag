@@ -280,7 +280,28 @@ async def get_unread_count(
         ).scalar()
         or 0
     )
-    return {"unread_count": unread_count, "p0_unread_count": p0_unread_count}
+    latest_p0 = None
+    if p0_unread_count > 0:
+        p0_row = (
+            await session.execute(
+                select(Notification)
+                .where(
+                    Notification.user_email == clean_email,
+                    Notification.archived_at.is_(None),
+                    Notification.is_read.is_(False),
+                    Notification.priority == "P0",
+                )
+                .order_by(desc(Notification.updated_at), desc(Notification.created_at))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if p0_row is not None:
+            latest_p0 = _serialize_notification(p0_row)
+    return {
+        "unread_count": unread_count,
+        "p0_unread_count": p0_unread_count,
+        "latest_p0": latest_p0,
+    }
 
 
 @router.post("/{notification_id}/read")

@@ -34,8 +34,9 @@
         }
     </script>
 
-    <!-- Core PWA, Jobs Center & Title Preview -->
+    <!-- Core PWA, Notifications Center, Jobs Center & Title Preview -->
     <script src="/static/js/core/pwa.js?v=20261208g"></script>
+    <script src="/static/js/core/notifications_center.js?v=20261210b"></script>
     <script src="/static/js/core/ux_feedback.js?v=20261207a" defer></script>
     <script src="/static/js/core/jobs_center.js?v=20261208g"></script>
 
@@ -426,14 +427,14 @@
 
 
 
-                <!-- Profile Switcher & User Profile Dropdown -->
+                <!-- Profile Switcher, Notification Bell & User Profile Dropdown -->
 
-                <div class="flex items-center gap-3">
+                <div class="flex items-center gap-2 sm:gap-2.5">
 
                     <div class="hidden sm:flex items-center gap-1.5">
                         <div class="relative">
                             <button type="button" @click="sectorDropdownOpen = !sectorDropdownOpen"
-                                    class="flex items-center bg-slate-950 hover:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-800 hover:border-slate-700 text-xs shadow-sm transition-all text-white gap-2 max-w-[270px]">
+                                    class="flex items-center bg-slate-950 hover:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-800 hover:border-slate-700 text-xs shadow-sm transition-all text-white gap-2 max-w-[185px] lg:max-w-[260px]">
                                 <span class="text-slate-500 text-[11px] font-medium shrink-0">Secteur :</span>
                                 <span class="font-semibold truncate flex items-center gap-1.5 text-slate-100" x-text="getProfileLabel(selectedProfile)">
                                     🖥️ Matériel Informatique & Réseaux
@@ -502,7 +503,7 @@
                     <button x-show="currentUser.role === 'admin'" @click="openSectorManager()" title="Gérer les secteurs, catalogues de mots-clés et pondérations de priorités"
                                 class="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-emerald-500/50 hover:bg-emerald-950/20 text-slate-400 hover:text-emerald-400 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm">
                             <span>⚙️</span>
-                            <span class="hidden md:inline">Gérer Mots-Clés</span>
+                            <span class="hidden lg:inline">Gérer Mots-Clés</span>
                         </button>
 
                         <button type="button"
@@ -515,6 +516,125 @@
                     </div>
 
 
+
+                    <!-- Notification Center Bell (36x36px, always visible across mobile/tablet/desktop) -->
+                    <div x-show="isAuthenticated" x-cloak class="relative" @click.outside="if ($store.notifications) { $store.notifications.popoverOpen = false; $store.notifications.openMenuId = null; }">
+                        <button type="button"
+                                @click="$store.notifications && $store.notifications.togglePopover()"
+                                class="relative w-9 h-9 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/40 flex items-center justify-center text-slate-200 transition-colors tap-scale"
+                                title="Centre de Notifications (Nouvelles Offres, Résultats &amp; Annulations)">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2c0 .5-.2 1-.6 1.4L4 17h5m6 0a3 3 0 11-6 0h6z"/>
+                            </svg>
+                            <span x-show="($store.notifications?.unreadCount || 0) > 0" x-cloak
+                                  class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center shadow-lg"
+                                  :class="($store.notifications?.p0UnreadCount || 0) > 0 ? 'bg-rose-500 text-white animate-pulse' : 'bg-emerald-500 text-slate-950'"
+                                  x-text="($store.notifications?.unreadCount || 0) > 99 ? '99+' : ($store.notifications?.unreadCount || 0)"></span>
+                        </button>
+
+                        <!-- Bell Dropdown Popover -->
+                        <div x-show="$store.notifications?.popoverOpen" x-cloak
+                             class="fixed sm:absolute inset-x-3 sm:inset-x-auto sm:right-0 top-14 sm:top-auto sm:mt-2 sm:w-[410px] rounded-2xl bg-[#11141b] border border-white/10 shadow-2xl overflow-hidden z-[80]">
+                            <div class="px-3.5 py-2.5 border-b border-white/[0.07] flex items-center justify-between gap-2 bg-[#0a0c10]/80">
+                                <div class="flex items-center gap-2">
+                                    <span class="text-xs font-extrabold text-white">Notifications</span>
+                                    <span x-show="($store.notifications?.p0UnreadCount || 0) > 0"
+                                          class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-bold"
+                                          x-text="$store.notifications.p0UnreadCount + ' P0'"></span>
+                                </div>
+                                <div class="flex items-center gap-1.5 text-[11px]">
+                                    <button type="button" @click="$store.notifications.syncNow()" :disabled="$store.notifications?.syncing"
+                                            class="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.10] text-emerald-300 font-semibold disabled:opacity-50"
+                                            title="Analyser dossiers &amp; nouvelles offres">
+                                        <span x-text="$store.notifications?.syncing ? '...' : '🔄'"></span>
+                                    </button>
+                                    <button type="button" @click="$store.notifications.markAllRead()" :disabled="($store.notifications?.unreadCount || 0) === 0"
+                                            class="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.10] text-slate-300 font-semibold disabled:opacity-40">
+                                        Tout lu
+                                    </button>
+                                    <a href="/profil?tab=alerts" @click="$store.notifications.popoverOpen = false"
+                                       class="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.10] text-indigo-300 font-semibold" title="Règles &amp; Secteurs">
+                                        ⚙️
+                                    </a>
+                                </div>
+                            </div>
+
+                            <!-- Quick Tabs -->
+                            <div class="px-2.5 py-1.5 border-b border-white/[0.06] flex items-center gap-1 text-[11px] font-semibold bg-[#0e1117]">
+                                <button type="button" @click="$store.notifications.setTab('all')"
+                                        :class="$store.notifications?.tab === 'all' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-white'"
+                                        class="px-2.5 py-1 rounded-lg">Tout</button>
+                                <button type="button" @click="$store.notifications.setTab('unread')"
+                                        :class="$store.notifications?.tab === 'unread' ? 'bg-white/[0.12] text-white' : 'text-slate-400 hover:text-white'"
+                                        class="px-2.5 py-1 rounded-lg">Non lus</button>
+                                <button type="button" @click="$store.notifications.setTab('dossiers')"
+                                        :class="$store.notifications?.tab === 'dossiers' ? 'bg-amber-500/20 text-amber-200' : 'text-slate-400 hover:text-white'"
+                                        class="px-2.5 py-1 rounded-lg">Mes Dossiers</button>
+                                <button type="button" @click="$store.notifications.setTab('matches')"
+                                        :class="$store.notifications?.tab === 'matches' ? 'bg-emerald-500/20 text-emerald-200' : 'text-slate-400 hover:text-white'"
+                                        class="px-2.5 py-1 rounded-lg">Offres</button>
+                            </div>
+
+                            <!-- Items List -->
+                            <div class="max-h-[58vh] overflow-y-auto divide-y divide-white/[0.05]">
+                                <div x-show="$store.notifications?.loading" class="py-8 text-center text-xs text-slate-400">Chargement...</div>
+                                <div x-show="!$store.notifications?.loading && ($store.notifications?.items || []).length === 0" class="py-8 px-4 text-center space-y-2">
+                                    <div class="text-2xl">🔔</div>
+                                    <div class="text-xs font-semibold text-slate-300">Aucune alerte pour le moment</div>
+                                    <button type="button" @click="$store.notifications.syncNow()"
+                                            class="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
+                                        Vérifier mes dossiers &amp; offres
+                                    </button>
+                                </div>
+
+                                <template x-for="it in ($store.notifications?.items || [])" :key="it.id">
+                                    <div class="p-3 hover:bg-white/[0.04] transition-colors relative"
+                                         :class="!it.is_read ? (it.priority === 'P0' ? 'bg-rose-950/15 border-l-2 border-rose-500' : 'bg-emerald-950/10 border-l-2 border-emerald-400') : ''">
+                                        <div class="flex items-start justify-between gap-2">
+                                            <button type="button" @click="$store.notifications.openNotification(it)" class="text-left min-w-0 flex-1 space-y-1">
+                                                <div class="flex items-center gap-1.5 text-[10px] font-bold">
+                                                    <span class="px-1.5 py-0.5 rounded border"
+                                                          :class="$store.notifications.eventBadge(it).cls"
+                                                          x-text="$store.notifications.eventBadge(it).label"></span>
+                                                    <span x-show="$store.notifications.isNewSinceLastSeen(it)" class="text-emerald-400">• Nouveau</span>
+                                                    <span class="text-slate-500 font-normal" x-text="$store.notifications.formatRelativeTime(it.updated_at || it.created_at)"></span>
+                                                </div>
+                                                <div class="text-xs font-bold text-white leading-snug line-clamp-2" x-text="it.title"></div>
+                                                <div class="text-[11px] text-slate-400 line-clamp-2" x-text="it.body"></div>
+                                            </button>
+                                            <div class="relative shrink-0">
+                                                <button type="button" @click.stop="$store.notifications.openMenuId = ($store.notifications.openMenuId === it.id ? null : it.id)"
+                                                        class="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center text-xs"
+                                                        title="Actions">⋯</button>
+                                                <div x-show="$store.notifications.openMenuId === it.id" x-cloak
+                                                     class="absolute right-0 mt-1 w-48 rounded-xl bg-[#0a0c10] border border-white/15 shadow-xl p-1 z-20 text-[11px] font-semibold">
+                                                    <button x-show="!it.is_read" type="button" @click.stop="$store.notifications.markRead(it); $store.notifications.openMenuId = null"
+                                                            class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/[0.07] text-slate-200">✓ Marquer comme lu</button>
+                                                    <button x-show="it.portal_id" type="button" @click.stop="$store.notifications.muteTender(it)"
+                                                            class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/[0.07] text-amber-300">🔕 Couper ce dossier</button>
+                                                    <button type="button" @click.stop="$store.notifications.archive(it)"
+                                                            class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-white/[0.07] text-rose-300">✕ Archiver</button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <!-- Zero-loss OS Push & Scan Status Strip + Full History CTA -->
+                            <div class="px-3 py-2 border-t border-white/[0.07] bg-[#0a0c10]/90 flex items-center justify-between gap-2 text-[10px]">
+                                <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                                        class="flex items-center gap-1.5 text-slate-400 hover:text-white truncate">
+                                    <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="$store.pwa?.notifEnabled ? 'bg-emerald-400' : 'bg-slate-500'"></span>
+                                    <span class="truncate" x-text="$store.pwa?.notifEnabled ? ('Push ON' + ($store.pwa?.lastCheckText ? ' · ' + $store.pwa.lastCheckText : '')) : 'Activer Push OS'"></span>
+                                </button>
+                                <a href="/notifications" @click="$store.notifications.popoverOpen = false"
+                                   class="font-bold text-emerald-400 hover:text-emerald-300 shrink-0">
+                                    Voir tout →
+                                </a>
+                            </div>
+                        </div>
+                    </div>
 
                     <!-- User Account / Authentication Pill -->
 
@@ -647,6 +767,10 @@
                             </button>
 
                             <div class="p-2.5 rounded-xl bg-[#0a0c10] border border-white/[0.07] space-y-2">
+                                <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.06] text-[10px]">
+                                    <a href="/notifications" @click="plusOpen = false" class="font-bold text-emerald-400 hover:text-emerald-300">🔔 Centre d'alertes →</a>
+                                    <a href="/profil?tab=alerts" @click="plusOpen = false" class="font-semibold text-indigo-300 hover:text-indigo-200">⚙️ Règles &amp; Secteurs</a>
+                                </div>
                                 <div class="flex items-center justify-between gap-2">
                                     <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
                                             class="flex items-center gap-2.5 min-w-0 text-left flex-1">
@@ -933,6 +1057,38 @@
             <!-- ========================================== -->
 
             <div x-show="activeModule === 'feed'" x-cloak class="space-y-4">
+
+                <!-- Conditional P0 Critical Dossier Alert Strip (0px when p0UnreadCount === 0) -->
+                <div x-show="($store.notifications?.p0UnreadCount || 0) > 0 && $store.notifications?.latestP0" x-cloak
+                     class="px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-rose-950/75 via-[#11141b] to-amber-950/40 border border-rose-500/45 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div class="flex items-start sm:items-center gap-2.5 min-w-0">
+                        <span class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0 mt-1 sm:mt-0"></span>
+                        <div class="min-w-0">
+                            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span class="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 font-bold uppercase"
+                                      x-text="$store.notifications.eventBadge($store.notifications.latestP0).label"></span>
+                                <span x-show="$store.notifications.p0UnreadCount > 1"
+                                      class="text-amber-300 font-mono font-bold"
+                                      x-text="'+' + ($store.notifications.p0UnreadCount - 1) + ' autre(s) P0'"></span>
+                            </div>
+                            <div class="text-xs font-bold text-white truncate mt-0.5" x-text="$store.notifications.latestP0?.title"></div>
+                            <div class="text-[11px] text-slate-300 truncate" x-text="$store.notifications.latestP0?.body"></div>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button type="button"
+                                @click="$store.notifications.openNotification($store.notifications.latestP0)"
+                                class="px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold whitespace-nowrap tap-scale">
+                            Voir le résultat →
+                        </button>
+                        <button type="button"
+                                @click="$store.notifications.markRead($store.notifications.latestP0)"
+                                class="px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-slate-300 text-xs font-semibold"
+                                title="Marquer comme lu">
+                            ✓
+                        </button>
+                    </div>
+                </div>
 
                 <!-- Hero Segmented Switcher: BDC vs AO (Linear/Stripe Dual-Card Control) -->
                 <div class="flex flex-wrap items-center justify-between gap-3">
@@ -2938,6 +3094,10 @@
 
         <!-- Notifications >= 70% (Clean 1-row toggle + optional recent matches) -->
         <div class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] space-y-2">
+            <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.06] text-[11px]">
+                <a href="/notifications" @click="mobileMoreSheetOpen = false" class="font-bold text-emerald-400">🔔 Centre d'alertes →</a>
+                <a href="/profil?tab=alerts" @click="mobileMoreSheetOpen = false" class="font-semibold text-indigo-300">⚙️ Règles &amp; Secteurs</a>
+            </div>
             <div class="flex items-center justify-between gap-3">
                 <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
                         class="flex items-center gap-2.5 min-w-0 text-left flex-1 tap-scale">

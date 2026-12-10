@@ -122,10 +122,17 @@
                         </template>
                     </div>
 
-                    <a href="/notifications" @click="$store.notifications.popoverOpen = false"
-                       class="block py-2.5 text-center text-xs font-bold text-emerald-400 hover:bg-white/[0.04] border-t border-white/[0.07] bg-[#0a0c10]/70">
-                        Voir toutes les notifications →
-                    </a>
+                    <div class="px-3 py-2 border-t border-white/[0.07] bg-[#0a0c10]/90 flex items-center justify-between gap-2 text-[10px]">
+                        <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
+                                class="flex items-center gap-1.5 text-slate-400 hover:text-white truncate">
+                            <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="$store.pwa?.notifEnabled ? 'bg-emerald-400' : 'bg-slate-500'"></span>
+                            <span class="truncate" x-text="$store.pwa?.notifEnabled ? ('Push ON' + ($store.pwa?.lastCheckText ? ' · ' + $store.pwa.lastCheckText : '')) : 'Activer Push OS'"></span>
+                        </button>
+                        <a href="/notifications" @click="$store.notifications.popoverOpen = false"
+                           class="font-bold text-emerald-400 hover:text-emerald-300 shrink-0">
+                            Voir tout →
+                        </a>
+                    </div>
                 </div>
             </div>
             {% if active_nav == 'admin' %}

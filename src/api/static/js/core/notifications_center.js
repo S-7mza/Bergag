@@ -1,13 +1,57 @@
 /**
  * Shared Alpine.store('notifications') — LinkedIn/Facebook-style Bell Inbox,
  * P0 Outcome Alerts, Rollups, and Entity Watch Toggles.
+ * Works identically on both MPA sub-pages (with BergagAPI + Alpine.store('app'))
+ * and the standalone SPA home page (index.html).
  */
 document.addEventListener('alpine:init', () => {
+    function _getToken() {
+        try {
+            return localStorage.getItem('bergag_token') || '';
+        } catch (e) {
+            return '';
+        }
+    }
+
+    async function _apiFetch(url, options = {}) {
+        const headers = { 'Accept': 'application/json', ...(options.headers || {}) };
+        const tok = _getToken();
+        if (tok && !headers['Authorization']) {
+            headers['Authorization'] = `Bearer ${tok}`;
+        }
+        if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
+            headers['Content-Type'] = 'application/json';
+        }
+        // On MPA pages with BergagAPI, reuse it unless it's background polling where 401 should not force redirect
+        if (window.BergagAPI && options.allowRedirect && typeof window.BergagAPI.request === 'function') {
+            return window.BergagAPI.request(url, { ...options, headers });
+        }
+        return fetch(url, {
+            credentials: 'same-origin',
+            ...options,
+            headers,
+        });
+    }
+
+    function _notifyToast(msg, type = 'info', duration = 3000) {
+        try {
+            const appStore = Alpine.store('app');
+            if (appStore && typeof appStore.showToast === 'function') {
+                appStore.showToast(msg, type, duration);
+                return;
+            }
+            if (typeof window.__BERGAG_SHOW_TOAST__ === 'function') {
+                window.__BERGAG_SHOW_TOAST__(msg, type);
+            }
+        } catch (e) {}
+    }
+
     Alpine.store('notifications', {
         items: [],
         watches: [],
         unreadCount: 0,
         p0UnreadCount: 0,
+        latestP0: null,
         lastSeenAt: null,
         tab: 'all',
         popoverOpen: false,
@@ -20,17 +64,24 @@ document.addEventListener('alpine:init', () => {
         init() {
             if (this._started) return;
             this._started = true;
-            // Start badge polling once authenticated
-            setTimeout(() => this._bootstrap(), 400);
+            setTimeout(() => this._bootstrap(), 350);
+        },
+
+        _hasAuthContext() {
+            const appStore = Alpine.store('app');
+            if (appStore && appStore.isAuthenticated) return true;
+            if (window.__BERGAG_SSR_USER__ && window.__BERGAG_SSR_USER__.email) return true;
+            return Boolean(_getToken());
         },
 
         async _bootstrap() {
-            const appStore = Alpine.store('app');
-            if (!appStore || !appStore.isAuthenticated) {
-                setTimeout(() => this._bootstrap(), 1200);
+            // Try unread-count once if token or cookie session may be active
+            const ok = await this.refreshUnreadCount();
+            if (!ok && !this._hasAuthContext()) {
+                setTimeout(() => this._bootstrap(), 2500);
                 return;
             }
-            await Promise.all([this.refreshUnreadCount(), this.loadWatches()]);
+            await this.loadWatches();
             if (!this._pollTimer) {
                 this._pollTimer = setInterval(() => {
                     if (document.visibilityState === 'visible') {
@@ -42,13 +93,16 @@ document.addEventListener('alpine:init', () => {
 
         async refreshUnreadCount() {
             try {
-                const res = await window.BergagAPI.get('/api/notifications/unread-count');
+                const res = await _apiFetch('/api/notifications/unread-count', { method: 'GET' });
                 if (res.ok) {
                     const data = await res.json();
                     this.unreadCount = Number(data.unread_count || 0);
                     this.p0UnreadCount = Number(data.p0_unread_count || 0);
+                    this.latestP0 = data.latest_p0 || null;
+                    return true;
                 }
             } catch (e) {}
+            return false;
         },
 
         async togglePopover() {
@@ -69,13 +123,15 @@ document.addEventListener('alpine:init', () => {
             this.loading = true;
             try {
                 const params = new URLSearchParams({ tab: this.tab, limit: String(limit) });
-                const res = await window.BergagAPI.get('/api/notifications?' + params.toString());
+                const res = await _apiFetch('/api/notifications?' + params.toString(), { method: 'GET' });
                 if (res.ok) {
                     const data = await res.json();
                     this.items = Array.isArray(data.items) ? data.items : [];
                     this.unreadCount = Number(data.unread_count || 0);
                     this.p0UnreadCount = Number(data.p0_unread_count || 0);
                     this.lastSeenAt = data.last_seen_at || null;
+                    const firstP0 = this.items.find((x) => !x.is_read && x.priority === 'P0');
+                    this.latestP0 = firstP0 || (this.p0UnreadCount === 0 ? null : this.latestP0);
                 }
             } catch (e) {
             } finally {
@@ -97,12 +153,21 @@ document.addEventListener('alpine:init', () => {
         async markRead(item) {
             if (!item || item.is_read) return;
             try {
-                const res = await window.BergagAPI.post(`/api/notifications/${item.id}/read`, {});
+                const res = await _apiFetch(`/api/notifications/${item.id}/read`, {
+                    method: 'POST',
+                    body: JSON.stringify({}),
+                });
                 if (res.ok) {
                     item.is_read = true;
                     this.unreadCount = Math.max(0, this.unreadCount - 1);
                     if (item.priority === 'P0') {
                         this.p0UnreadCount = Math.max(0, this.p0UnreadCount - 1);
+                        if (this.latestP0 && this.latestP0.id === item.id) {
+                            this.latestP0 = this.items.find((x) => !x.is_read && x.priority === 'P0' && x.id !== item.id) || null;
+                            if (!this.latestP0 && this.p0UnreadCount > 0) {
+                                this.refreshUnreadCount();
+                            }
+                        }
                     }
                 }
             } catch (e) {}
@@ -110,12 +175,16 @@ document.addEventListener('alpine:init', () => {
 
         async markAllRead() {
             try {
-                const res = await window.BergagAPI.post('/api/notifications/read-all', {});
+                const res = await _apiFetch('/api/notifications/read-all', {
+                    method: 'POST',
+                    body: JSON.stringify({}),
+                });
                 if (res.ok) {
                     this.items.forEach((it) => { it.is_read = true; });
                     this.unreadCount = 0;
                     this.p0UnreadCount = 0;
-                    Alpine.store('app').showToast('Toutes les notifications marquées comme lues', 'success', 2500);
+                    this.latestP0 = null;
+                    _notifyToast('Toutes les notifications marquées comme lues', 'success', 2500);
                 }
             } catch (e) {}
         },
@@ -123,11 +192,14 @@ document.addEventListener('alpine:init', () => {
         async muteTender(item) {
             if (!item || !item.portal_id) return;
             try {
-                const res = await window.BergagAPI.post(`/api/notifications/mute-tender/${item.portal_id}`, {});
+                const res = await _apiFetch(`/api/notifications/mute-tender/${item.portal_id}`, {
+                    method: 'POST',
+                    body: JSON.stringify({}),
+                });
                 if (res.ok) {
                     this.openMenuId = null;
                     await this.archive(item);
-                    Alpine.store('app').showToast(`Alertes coupées pour le dossier #${item.portal_id}`, 'info', 3000);
+                    _notifyToast(`Alertes coupées pour le dossier #${item.portal_id}`, 'info', 3000);
                 }
             } catch (e) {}
         },
@@ -135,11 +207,20 @@ document.addEventListener('alpine:init', () => {
         async archive(item) {
             if (!item) return;
             try {
-                const res = await window.BergagAPI.post(`/api/notifications/${item.id}/archive`, {});
+                const res = await _apiFetch(`/api/notifications/${item.id}/archive`, {
+                    method: 'POST',
+                    body: JSON.stringify({}),
+                });
                 if (res.ok) {
                     if (!item.is_read) {
                         this.unreadCount = Math.max(0, this.unreadCount - 1);
-                        if (item.priority === 'P0') this.p0UnreadCount = Math.max(0, this.p0UnreadCount - 1);
+                        if (item.priority === 'P0') {
+                            this.p0UnreadCount = Math.max(0, this.p0UnreadCount - 1);
+                            if (this.latestP0 && this.latestP0.id === item.id) {
+                                this.latestP0 = null;
+                                if (this.p0UnreadCount > 0) this.refreshUnreadCount();
+                            }
+                        }
                     }
                     this.items = this.items.filter((x) => x.id !== item.id);
                     this.openMenuId = null;
@@ -151,12 +232,15 @@ document.addEventListener('alpine:init', () => {
             if (this.syncing) return;
             this.syncing = true;
             try {
-                const res = await window.BergagAPI.post('/api/notifications/sync-now', {});
+                const res = await _apiFetch('/api/notifications/sync-now', {
+                    method: 'POST',
+                    body: JSON.stringify({}),
+                });
                 if (res.ok) {
                     const data = await res.json();
-                    await this.fetchInbox({ limit: 18 });
+                    await Promise.all([this.fetchInbox({ limit: 18 }), this.refreshUnreadCount()]);
                     const totalNew = (data.dossiers?.notifications_emitted || 0) + (data.matches?.emitted || 0) + (data.deadlines?.emitted || 0);
-                    Alpine.store('app').showToast(
+                    _notifyToast(
                         totalNew > 0 ? `${totalNew} nouvelle(s) alerte(s) détectée(s)` : 'Veille à jour (aucun nouvel événement)',
                         totalNew > 0 ? 'success' : 'info',
                         3500
@@ -170,7 +254,7 @@ document.addEventListener('alpine:init', () => {
 
         async loadWatches() {
             try {
-                const res = await window.BergagAPI.get('/api/notifications/watches');
+                const res = await _apiFetch('/api/notifications/watches', { method: 'GET' });
                 if (res.ok) {
                     const data = await res.json();
                     this.watches = Array.isArray(data.watches) ? data.watches : [];
@@ -190,15 +274,18 @@ document.addEventListener('alpine:init', () => {
             const cleanKey = String(entityKey || '').trim();
             if (!cleanKey) return;
             try {
-                const res = await window.BergagAPI.post('/api/notifications/watches/toggle', {
-                    entity_type: entityType,
-                    entity_key: cleanKey,
-                    entity_label: entityLabel || cleanKey,
+                const res = await _apiFetch('/api/notifications/watches/toggle', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        entity_type: entityType,
+                        entity_key: cleanKey,
+                        entity_label: entityLabel || cleanKey,
+                    }),
                 });
                 if (res.ok) {
                     const data = await res.json();
                     await this.loadWatches();
-                    Alpine.store('app').showToast(
+                    _notifyToast(
                         data.following ? `Suivi activé : ${entityLabel || cleanKey}` : `Suivi retiré : ${entityLabel || cleanKey}`,
                         data.following ? 'success' : 'info',
                         2800
