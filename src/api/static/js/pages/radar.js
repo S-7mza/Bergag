@@ -125,7 +125,7 @@ function radarPage() {
                     window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString(), { signal }),
                     window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal }),
                     window.BergagAPI.get('/api/analytics/ao-awards?' + aoParams.toString(), { signal }),
-                    window.BergagAPI.get('/api/admin/awards/stats', { signal }),
+                    window.BergagAPI.get('/api/admin/ingestion/awards/stats', { signal }),
                 ]);
 
                 if (signal.aborted || reqSeq !== this._radarRequestSeq) return;
