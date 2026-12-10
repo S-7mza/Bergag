@@ -398,11 +398,13 @@ function dossierPrepPage(portalId) {
             if (!confirm('Réinitialiser la checklist et le sourcing selon les données brutes de la consultation ?')) return;
             try {
                 const res = await window.BergagAPI.post(`/api/dossier/${this.portalId}/preparer/reset`);
-                const data = await res.json();
+                const data = await res.json().catch(() => ({}));
                 if (res.ok) {
                     this.prep = data.preparation;
                     this.readiness = data.readiness;
                     Alpine.store('app').showToast('Préparation réinitialisée.', 'info');
+                } else {
+                    Alpine.store('app').showToast(data.detail || `Erreur réinitialisation (HTTP ${res.status}).`, 'error');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réinitialisation.', 'error');

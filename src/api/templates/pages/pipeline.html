@@ -16,7 +16,7 @@
                     <span class="text-xl">📋</span>
                     <h1 class="text-base font-bold text-white">Mes Dossiers &bull; Pipeline de Suivi &amp; Chiffrage</h1>
                     <span class="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-mono font-bold"
-                          x-text="pipelineItems.length + ' consultation(s)'"></span>
+                          x-text="pipelineItems.length + (pipelineItems.length > 1 ? ' consultations' : ' consultation')"></span>
                 </div>
                 <p class="text-xs text-slate-400 mt-1">Espace collaboratif : qualifiez, chiffrez et suivez vos réponses aux consultations publiques</p>
             </div>
@@ -39,35 +39,35 @@
                     :class="pipelineFilter === 'all' ? 'bg-emerald-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
                     class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
                 <span>Tous</span>
-                <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="pipelineFilter === 'all' ? 'bg-slate-950 text-emerald-400' : 'bg-slate-800 text-slate-300'" x-text="pipelineItems.length"></span>
+                <span class="px-1.5 py-0.5 rounded-full text-[10px]" :class="pipelineFilter === 'all' ? 'bg-slate-950 text-emerald-400' : 'bg-slate-800 text-slate-300'" x-text="pipelineItems.length"></span>
             </button>
 
             <button type="button" @click="pipelineFilter = 'shortlisted'; fetchPipeline()"
                     :class="pipelineFilter === 'shortlisted' ? 'bg-emerald-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
                     class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
                 <span>⭐ Retenus</span>
-                <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="pipelineFilter === 'shortlisted' ? 'bg-slate-950 text-emerald-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('shortlisted')"></span>
+                <span class="px-1.5 py-0.5 rounded-full text-[10px]" :class="pipelineFilter === 'shortlisted' ? 'bg-slate-950 text-emerald-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('shortlisted')"></span>
             </button>
 
             <button type="button" @click="pipelineFilter = 'in_preparation'; fetchPipeline()"
                     :class="pipelineFilter === 'in_preparation' ? 'bg-indigo-500 text-white font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
                     class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
                 <span>📝 En chiffrage</span>
-                <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="pipelineFilter === 'in_preparation' ? 'bg-slate-950 text-indigo-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('in_preparation')"></span>
+                <span class="px-1.5 py-0.5 rounded-full text-[10px]" :class="pipelineFilter === 'in_preparation' ? 'bg-slate-950 text-indigo-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('in_preparation')"></span>
             </button>
 
             <button type="button" @click="pipelineFilter = 'bidded'; fetchPipeline()"
                     :class="pipelineFilter === 'bidded' ? 'bg-cyan-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
                     class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
                 <span>🚀 Offre soumise</span>
-                <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="pipelineFilter === 'bidded' ? 'bg-slate-950 text-cyan-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('bidded')"></span>
+                <span class="px-1.5 py-0.5 rounded-full text-[10px]" :class="pipelineFilter === 'bidded' ? 'bg-slate-950 text-cyan-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('bidded')"></span>
             </button>
 
             <button type="button" @click="pipelineFilter = 'won'; fetchPipeline()"
                     :class="pipelineFilter === 'won' ? 'bg-amber-500 text-slate-950 font-bold shadow' : 'bg-slate-950 text-slate-400 hover:text-white border border-slate-800'"
                     class="px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 whitespace-nowrap">
                 <span>🏆 Gagné</span>
-                <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="pipelineFilter === 'won' ? 'bg-slate-950 text-amber-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('won')"></span>
+                <span class="px-1.5 py-0.5 rounded-full text-[10px]" :class="pipelineFilter === 'won' ? 'bg-slate-950 text-amber-400' : 'bg-slate-800 text-slate-300'" x-text="countPipelineByStage('won')"></span>
             </button>
         </div>
 
@@ -76,27 +76,54 @@
             <span class="font-mono uppercase text-slate-500 shrink-0">Suivi Résultat :</span>
             <button type="button" @click="outcomeFilter = 'all'"
                     :class="outcomeFilter === 'all' ? 'bg-white text-slate-950 font-bold' : 'bergag-chip'"
-                    class="px-2.5 py-1 rounded-lg border whitespace-nowrap tap-scale">Tous</button>
+                    class="px-3 py-2 min-h-[44px] sm:min-h-0 sm:py-1 rounded-lg border whitespace-nowrap tap-scale">Tous</button>
             <button type="button" @click="outcomeFilter = 'attribue'"
                     :class="outcomeFilter === 'attribue' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 font-bold' : 'bergag-chip'"
-                    class="px-2.5 py-1 rounded-lg border whitespace-nowrap tap-scale">
+                    class="px-3 py-2 min-h-[44px] sm:min-h-0 sm:py-1 rounded-lg border whitespace-nowrap tap-scale">
                 🏆 Attribués (<span x-text="countByOutcome('attribue')"></span>)
             </button>
             <button type="button" @click="outcomeFilter = 'awaiting_result'"
                     :class="outcomeFilter === 'awaiting_result' ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 font-bold' : 'bergag-chip'"
-                    class="px-2.5 py-1 rounded-lg border whitespace-nowrap tap-scale">
+                    class="px-3 py-2 min-h-[44px] sm:min-h-0 sm:py-1 rounded-lg border whitespace-nowrap tap-scale">
                 ⏳ En attente (<span x-text="countByOutcome('awaiting_result')"></span>)
             </button>
             <button type="button" @click="outcomeFilter = 'annule'"
                     :class="outcomeFilter === 'annule' ? 'bg-rose-500/20 text-rose-300 border-rose-500/50 font-bold' : 'bergag-chip'"
-                    class="px-2.5 py-1 rounded-lg border whitespace-nowrap tap-scale">
+                    class="px-3 py-2 min-h-[44px] sm:min-h-0 sm:py-1 rounded-lg border whitespace-nowrap tap-scale">
                 🚫 Annulés (<span x-text="countByOutcome('annule') + countByOutcome('replaced')"></span>)
             </button>
         </div>
     </div>
 
+    <!-- Loading Skeleton -->
+    <div x-show="loadingPipeline" x-cloak class="grid grid-cols-1 md:grid-cols-2 gap-4" aria-busy="true">
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-5 h-44 animate-pulse"></div>
+        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-5 h-44 animate-pulse"></div>
+    </div>
+
+    <!-- Error State -->
+    <div x-show="!loadingPipeline && pipelineError" x-cloak role="alert"
+         class="bg-rose-500/10 border border-rose-500/30 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <p class="text-xs text-rose-200 font-medium" x-text="pipelineError"></p>
+        <button type="button" @click="fetchPipeline()"
+                class="px-3 py-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 border border-rose-500/40 rounded-xl text-xs font-semibold">
+            Réessayer le chargement
+        </button>
+    </div>
+
+    <!-- Filtered Empty State -->
+    <div x-show="!loadingPipeline && !pipelineError && pipelineItems.length > 0 && visiblePipelineItems.length === 0" x-cloak
+         class="bg-slate-900 rounded-2xl border border-slate-800 p-8 text-center space-y-3">
+        <h2 class="text-sm font-bold text-white">Aucun dossier ne correspond à ce filtre de résultat</h2>
+        <p class="text-xs text-slate-400">Réinitialisez le filtre « Suivi Résultat » pour afficher vos dossiers de cette étape.</p>
+        <button type="button" @click="outcomeFilter = 'all'"
+                class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold rounded-xl">
+            Afficher tous les résultats
+        </button>
+    </div>
+
     <!-- Empty State -->
-    <div x-show="!loadingPipeline && pipelineItems.length === 0" class="bg-slate-900 rounded-2xl border border-slate-800 p-12 text-center space-y-4">
+    <div x-show="!loadingPipeline && !pipelineError && pipelineItems.length === 0" x-cloak class="bg-slate-900 rounded-2xl border border-slate-800 p-12 text-center space-y-4">
         <div class="w-16 h-16 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-center text-3xl mx-auto">📂</div>
         <div>
             <h2 class="text-sm font-bold text-white">Aucun dossier dans cette étape</h2>
@@ -187,6 +214,7 @@
 
                 <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-800/80">
                     <select :value="item.action" @change="updatePipelineStage(item.portal_id, $event.target.value)"
+                            :aria-label="'Étape du dossier #' + item.portal_id"
                             class="bg-slate-950 border border-slate-700 text-xs rounded-xl px-2.5 py-1.5 text-slate-200 outline-none">
                         <option value="shortlisted">⭐ Retenu</option>
                         <option value="in_preparation">📝 En chiffrage</option>
@@ -206,7 +234,8 @@
                             Fiche &rarr;
                         </a>
                         <button type="button" @click="deletePipelineItem(item.portal_id, item.title)"
-                                class="px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-semibold rounded-xl transition-colors"
+                                :aria-label="'Supprimer le dossier #' + item.portal_id"
+                                class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-semibold rounded-xl transition-colors inline-flex items-center justify-center"
                                 title="Supprimer ce dossier de la liste">
                             🗑️
                         </button>

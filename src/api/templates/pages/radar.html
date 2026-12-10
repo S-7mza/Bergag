@@ -41,7 +41,7 @@
                         :class="radarFilters.sourceType === 'ao' ? 'bg-cyan-500 text-slate-950 font-bold shadow' : 'text-cyan-300/80 hover:text-cyan-200'"
                         class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5">
                     <span>🏛️ Appels d'Offres (AO)</span>
-                    <span class="px-1.5 py-0.2 rounded-full text-[10px] font-mono"
+                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono"
                           :class="radarFilters.sourceType === 'ao' ? 'bg-slate-950/20 text-slate-950' : 'bg-cyan-500/15 text-cyan-300'"
                           x-text="marketRadar.aoAwards.length"></span>
                 </button>
@@ -52,28 +52,28 @@
                 </button>
             </div>
             <span class="text-[11px] font-mono text-slate-400"
-                  x-text="marketRadar.aoAwards.length + ' AO attribué(s) · ' + Math.round(marketRadar.aoAwardsTotalMad || 0).toLocaleString('fr-FR') + ' DH'"></span>
+                  x-text="marketRadar.aoAwards.length + (marketRadar.aoAwards.length > 1 ? ' AO attribués' : ' AO attribué') + ' · ' + Math.round(marketRadar.aoAwardsTotalMad || 0).toLocaleString('fr-FR') + ' DH'"></span>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
             <div>
-                <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Prestataire Attributaire</label>
-                <input type="text" x-model="radarFilters.winner" @keydown.enter="fetchMarketRadar()" placeholder="Ex: OMNIDATA, DISWAY..."
+                <label for="radar-winner" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Prestataire Attributaire</label>
+                <input id="radar-winner" type="search" x-model="radarFilters.winner" @keydown.enter="fetchMarketRadar()" placeholder="Ex: OMNIDATA, DISWAY..."
                        class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 outline-none focus:border-indigo-500/60" />
             </div>
             <div>
-                <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Objet / Créneau</label>
-                <input type="text" x-model="radarFilters.keyword" @keydown.enter="fetchMarketRadar()" placeholder="Ex: informatique, caméra..."
+                <label for="radar-keyword" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Objet / Créneau</label>
+                <input id="radar-keyword" type="search" x-model="radarFilters.keyword" @keydown.enter="fetchMarketRadar()" placeholder="Ex: informatique, caméra..."
                        class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 outline-none focus:border-indigo-500/60" />
             </div>
             <div>
-                <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Acheteur Public</label>
-                <input type="text" x-model="radarFilters.buyer" @keydown.enter="fetchMarketRadar()" placeholder="Ex: Ministère, Commune..."
+                <label for="radar-buyer" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Acheteur Public</label>
+                <input id="radar-buyer" type="search" x-model="radarFilters.buyer" @keydown.enter="fetchMarketRadar()" placeholder="Ex: Ministère, Commune..."
                        class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 outline-none focus:border-indigo-500/60" />
             </div>
             <div>
-                <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Période</label>
-                <select x-model="radarFilters.period" @change="fetchMarketRadar()"
+                <label for="radar-period" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Période</label>
+                <select id="radar-period" x-model="radarFilters.period" @change="fetchMarketRadar()"
                         class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 outline-none">
                     <option value="all">Tout l'historique</option>
                     <option value="3m">3 derniers mois</option>
@@ -84,9 +84,19 @@
             </div>
             <div class="flex gap-2">
                 <button type="button" @click="fetchMarketRadar()" class="flex-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl">Filtrer</button>
-                <button type="button" @click="resetRadarFilters()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-xl">Reset</button>
+                <button type="button" @click="resetRadarFilters()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-xl">Réinitialiser</button>
             </div>
         </div>
+    </div>
+
+    <!-- Inline Error State -->
+    <div x-show="!loadingRadar && radarError" x-cloak role="alert"
+         class="bg-rose-500/10 border border-rose-500/30 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <p class="text-xs text-rose-200 font-medium" x-text="radarError"></p>
+        <button type="button" @click="fetchMarketRadar()"
+                class="px-3 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 border border-rose-500/40 rounded-xl text-xs font-semibold">
+            Réessayer
+        </button>
     </div>
 
     <!-- Split Grid: Competitors & Buyer Velocity -->
@@ -109,6 +119,13 @@
                 </div>
             </div>
             <div class="divide-y divide-slate-800/60 max-h-[540px] overflow-y-auto">
+                <div x-show="loadingRadar" x-cloak class="p-5 space-y-2.5" aria-busy="true">
+                    <div class="h-12 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                    <div class="h-12 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                </div>
+                <div x-show="!loadingRadar && marketRadar.competitors.length === 0" x-cloak class="p-6 text-center text-xs text-slate-400">
+                    Aucun prestataire attributaire trouvé pour ces filtres.
+                </div>
                 <template x-for="c in marketRadar.competitors" :key="c.winner_name">
                     <button type="button" @click="openCompetitorDossier(c.winner_name)"
                             class="w-full text-left px-5 py-3.5 hover:bg-slate-800/40 transition-colors flex items-center justify-between gap-3">
@@ -137,6 +154,13 @@
                 <h2 class="text-sm font-bold text-white">🏛️ Vélocité Acheteurs (Plafond 500k DH)</h2>
             </div>
             <div class="divide-y divide-slate-800/60 max-h-[540px] overflow-y-auto">
+                <div x-show="loadingRadar" x-cloak class="p-5 space-y-2.5" aria-busy="true">
+                    <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                    <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                </div>
+                <div x-show="!loadingRadar && marketRadar.buyers.length === 0" x-cloak class="p-6 text-center text-xs text-slate-400">
+                    Aucun acheteur public trouvé pour ces filtres.
+                </div>
                 <template x-for="b in marketRadar.buyers" :key="b.buyer_name">
                     <button type="button" @click="openBuyerDossier(b.buyer_name)"
                             class="w-full text-left px-5 py-3.5 hover:bg-slate-800/40 transition-colors space-y-1.5">
@@ -159,7 +183,7 @@
                                 <span x-show="b.ao_count > 0" class="text-cyan-300 font-semibold" x-text="' · ' + b.ao_count + ' AO'"></span>
                                 <span x-text="' · ' + Math.round(b.total_spent_mad || 0).toLocaleString('fr-FR') + ' DH'"></span>
                             </span>
-                            <span class="bergag-btn-ghost-pill text-[10px] py-0.5 px-2" x-text="b.competition_verdict === 'monopoly' ? '🔒 Captif · Dossier →' : ((b.distinct_winners_count || 0) + ' sté(s) · Dossier →')"></span>
+                            <span class="bergag-btn-ghost-pill text-[10px] py-0.5 px-2" x-text="b.competition_verdict === 'monopoly' ? '🔒 Captif · Dossier →' : ((b.distinct_winners_count || 0) + ((b.distinct_winners_count || 0) > 1 ? ' stés' : ' sté') + ' · Dossier →')"></span>
                         </div>
                     </button>
                 </template>
@@ -222,7 +246,7 @@
     </div>
 
     <!-- Competitor Dossier Modal (AO vs BDC + Year) -->
-    <div x-show="dossierOpen" x-cloak class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div x-show="dossierOpen" x-cloak role="dialog" aria-modal="true" @keydown.escape.window="dossierOpen = false" class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
         <div @click.away="dossierOpen = false" class="bg-slate-900 rounded-2xl border border-slate-800 max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden">
             <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/70">
                 <div class="min-w-0">
@@ -238,10 +262,17 @@
                     <button type="button" @click="openCompetitorDossier(selectedCompetitor?.winner_name, null)"
                             :class="!competitorYear ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800'"
                             class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold">Tout</button>
-                    <button type="button" @click="dossierOpen = false" class="text-slate-400 hover:text-white text-lg ml-1">&times;</button>
+                    <button type="button" @click="dossierOpen = false" aria-label="Fermer le dossier concurrent"
+                            class="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-slate-400 hover:text-white text-lg ml-1">&times;</button>
                 </div>
             </div>
             <div class="p-5 overflow-y-auto space-y-4">
+                <div x-show="competitorDossierLoading" class="py-8 text-center text-xs text-slate-400" aria-busy="true">Chargement du dossier concurrent...</div>
+                <div x-show="!competitorDossierLoading && selectedCompetitor && selectedCompetitor.found === false" class="py-8 text-center text-xs text-slate-400">
+                    Aucune attribution trouvée pour ce prestataire sur la période sélectionnée.
+                </div>
+                <template x-if="!competitorDossierLoading && selectedCompetitor && selectedCompetitor.found !== false">
+                <div class="space-y-4">
                 <div class="grid grid-cols-2 gap-3 text-xs">
                     <div class="bg-cyan-950/20 p-3 rounded-xl border border-cyan-500/30">
                         <span class="text-cyan-300 block text-[10px] font-mono uppercase">🏛️ Appels d'Offres (AO)</span>
@@ -275,22 +306,28 @@
                         </div>
                     </template>
                 </div>
+                </div>
+                </template>
             </div>
         </div>
     </div>
 
     <!-- Buyer Ligne Budgétaire Dossier Modal -->
-    <div x-show="buyerDossierOpen" x-cloak class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div x-show="buyerDossierOpen" x-cloak role="dialog" aria-modal="true" @keydown.escape.window="buyerDossierOpen = false" class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
         <div @click.away="buyerDossierOpen = false" class="bg-slate-900 rounded-2xl border border-slate-800 max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden">
             <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/70">
                 <div class="min-w-0">
                     <span class="text-[10px] font-mono uppercase text-indigo-400 block">Dossier Acheteur · Lignes Budgétaires Art. 91</span>
                     <h3 class="text-sm font-bold text-white truncate" x-text="selectedBuyer?.buyer_name || 'Chargement...'"></h3>
                 </div>
-                <button type="button" @click="buyerDossierOpen = false" class="text-slate-400 hover:text-white text-lg">&times;</button>
+                <button type="button" @click="buyerDossierOpen = false" aria-label="Fermer le dossier acheteur"
+                        class="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-slate-400 hover:text-white text-lg">&times;</button>
             </div>
             <div class="p-5 overflow-y-auto space-y-3">
                 <div x-show="buyerDossierLoading" class="py-8 text-center text-xs text-slate-400">Chargement...</div>
+                <div x-show="!buyerDossierLoading && selectedBuyer && !selectedBuyer.found" class="py-8 text-center text-xs text-slate-400">
+                    Aucune ligne budgétaire trouvée pour cet acheteur sur la période sélectionnée.
+                </div>
                 <template x-if="!buyerDossierLoading && selectedBuyer?.found">
                     <div class="space-y-3">
                         <template x-for="(lg, lIdx) in (selectedBuyer.lignes_budgetaires || [])" :key="lg.ligne_label">

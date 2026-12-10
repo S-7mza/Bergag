@@ -104,10 +104,12 @@ function avisDetailPage(portalId) {
                 if (res.ok) {
                     this.docPreviewData = await res.json();
                 } else {
-                    Alpine.store('app').showToast('Aperçu texte indisponible.', 'warning');
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || 'Aperçu texte indisponible.', 'warning');
                     this.docPreviewOpen = false;
                 }
             } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau lors de la lecture du document.', 'error');
                 this.docPreviewOpen = false;
             } finally {
                 this.docPreviewLoading = false;
@@ -124,7 +126,11 @@ function avisDetailPage(portalId) {
                 if (res.ok) {
                     Alpine.store('app').showToast(`Statut mis à jour : ${action}`, 'success');
                 } else {
-                    Alpine.store('app').showToast('Connexion requise pour qualifier.', 'warning');
+                    const err = await res.json().catch(() => ({}));
+                    const msg = res.status === 401
+                        ? 'Connexion requise pour qualifier.'
+                        : (err.detail || `Erreur mise à jour statut (HTTP ${res.status}).`);
+                    Alpine.store('app').showToast(msg, res.status === 401 ? 'warning' : 'error');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');

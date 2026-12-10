@@ -7,6 +7,7 @@ function pipelinePage() {
         pipelineFilter: 'all',
         outcomeFilter: 'all',
         loadingPipeline: false,
+        pipelineError: '',
         checkingAllFollowup: false,
         checkingFollowupId: null,
 
@@ -23,6 +24,7 @@ function pipelinePage() {
 
         async fetchPipeline() {
             this.loadingPipeline = true;
+            this.pipelineError = '';
             try {
                 let url = '/api/pipeline';
                 if (this.pipelineFilter && this.pipelineFilter !== 'all') {
@@ -31,9 +33,12 @@ function pipelinePage() {
                 const res = await window.BergagAPI.get(url);
                 if (res.ok) {
                     this.pipelineItems = await res.json();
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    this.pipelineError = err.detail || `Impossible de charger le pipeline (HTTP ${res.status}).`;
                 }
             } catch (e) {
-                console.error('Error fetching pipeline:', e);
+                this.pipelineError = 'Erreur réseau lors du chargement du pipeline.';
                 Alpine.store('app').showToast('Erreur chargement pipeline.', 'error');
             } finally {
                 this.loadingPipeline = false;
@@ -54,7 +59,7 @@ function pipelinePage() {
             this.checkingFollowupId = portalId;
             try {
                 const res = await window.BergagAPI.post(`/api/pipeline/${encodeURIComponent(portalId)}/check-followup?force_live=true`);
-                const data = await res.json();
+                const data = await res.json().catch(() => ({}));
                 if (res.ok && data.outcome) {
                     const target = this.pipelineItems.find((i) => i.portal_id === portalId);
                     if (target) target.outcome = data.outcome;
@@ -65,6 +70,8 @@ function pipelinePage() {
                             ? `🚫 Annulation détectée (${data.outcome.cancellation_mode || 'fiche'})`
                             : (st === 'infructueux' ? '⚠️ Déclaré Infructueux' : '⏳ Toujours en attente de résultat sur TGR'));
                     Alpine.store('app').showToast(msg, st === 'attribue' ? 'success' : 'info');
+                } else if (!res.ok) {
+                    Alpine.store('app').showToast(data.detail || `Erreur vérification TGR (HTTP ${res.status}).`, 'error');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur vérification suivi TGR.', 'error');
@@ -121,7 +128,8 @@ function pipelinePage() {
                     await this.fetchPipeline();
                 } else {
                     if (target && prevStage) target.action = prevStage;
-                    Alpine.store('app').showToast('Erreur mise à jour statut.', 'error');
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || `Erreur mise à jour statut (HTTP ${res.status}).`, 'error');
                 }
             } catch (e) {
                 if (target && prevStage) target.action = prevStage;
@@ -140,7 +148,8 @@ function pipelinePage() {
                     Alpine.store('app').showToast(`🗑️ Dossier #${portalId} supprimé.`, 'info');
                 } else {
                     this.pipelineItems = prev;
-                    Alpine.store('app').showToast('Erreur lors de la suppression.', 'error');
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || `Erreur lors de la suppression (HTTP ${res.status}).`, 'error');
                 }
             } catch (e) {
                 this.pipelineItems = prev;

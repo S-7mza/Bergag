@@ -259,6 +259,41 @@ def _score_passes(score: float, min_score: float, inclusive: bool) -> bool:
     return score >= min_score if inclusive else score > min_score
 
 
+def _check_already_analyzed(
+    client: BergagBatchClient,
+    portal_id: int,
+    *,
+    feed_item: Optional[Dict[str, Any]] = None,
+    work_dir: Optional[Path] = None,
+) -> str:
+    """Returns a non-empty skip reason if the offer was already studied/briefed/applied."""
+    if feed_item and feed_item.get("antigravity_study"):
+        return "already_studied"
+    if work_dir and (work_dir / "results" / f"{portal_id}.applied.json").exists():
+        return "already_applied_local"
+
+    try:
+        brief_resp = client.request("GET", f"/api/tenders/{portal_id}/ai-brief")
+    except Exception:
+        return "api_error_skipped"
+
+    if brief_resp.status_code == 200:
+        brief = brief_resp.json()
+        has_summary = bool((brief.get("summary") or "").strip())
+        has_decision = bool((brief.get("decision") or "").strip())
+        val_hist = brief.get("validation_history") or {}
+        has_applied = bool(val_hist.get("applied_sections"))
+        if has_applied:
+            return "already_applied"
+        if has_summary:
+            return "already_briefed"
+        if has_decision:
+            return "already_decided"
+    elif brief_resp.status_code >= 500:
+        return "api_error_skipped"
+    return ""
+
+
 def fetch_queue(
     client: BergagBatchClient,
     *,
@@ -325,16 +360,12 @@ def fetch_queue(
         pid = int(it["portal_id"])
         already_reason = ""
         if not force:
-            brief_resp = client.request("GET", f"/api/tenders/{pid}/ai-brief")
-            if brief_resp.status_code == 200:
-                brief = brief_resp.json()
-                has_summary = bool((brief.get("summary") or "").strip())
-                val_hist = brief.get("validation_history") or {}
-                has_applied = bool(val_hist.get("applied_sections"))
-                if has_applied:
-                    already_reason = "already_applied"
-                elif has_summary:
-                    already_reason = "already_briefed"
+            already_reason = _check_already_analyzed(
+                client,
+                pid,
+                feed_item=it,
+                work_dir=work_dir,
+            )
         if already_reason:
             skipped.append({"portal_id": pid, "reason": already_reason, "match_score": it.get("match_score")})
             continue
@@ -389,12 +420,23 @@ def prepare_one(
     tjm_mad: float = 1500.0,
     ocr_poll_attempts: int = 20,
     ocr_poll_interval: float = 1.5,
+    force: bool = False,
     work_dir: Path = DEFAULT_WORK_DIR / DEFAULT_PROFILE,
     resolved_sector: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Mirrors the UI Analyse CTA: attachment check/fetch, OCR wait, and AI prompt generation."""
     sec = resolved_sector or resolve_sector(client, sector)
     profile = sec["id"]
+
+    if not force:
+        already_reason = _check_already_analyzed(client, portal_id, work_dir=work_dir)
+        if already_reason:
+            return {
+                "portal_id": portal_id,
+                "profile_id": profile,
+                "skipped": True,
+                "skip_reason": already_reason,
+            }
 
     files_info: Dict[str, Any] = {}
     files_resp = client.request("GET", f"/api/tenders/{portal_id}/attachment/files")
@@ -1128,8 +1170,51 @@ def run_agy_streaming(
         )
 
     prompt = f"run the Bergag batch analyst for sector {sector}"
+    force_flag = "--force" in (extra_prompt or "").lower()
     if extra_prompt.strip():
         prompt = f"{prompt} ({extra_prompt.strip()})"
+
+    # Pre-check pending queue before spinning up an agy CLI agent session
+    if not force_flag:
+        try:
+            cfg = resolve_config()
+            if cfg.get("token") or (cfg.get("username") and cfg.get("password")):
+                pre_client = BergagBatchClient(
+                    cfg["base_url"],
+                    username=cfg["username"],
+                    password=cfg["password"],
+                    token=cfg["token"],
+                    work_dir=base_work_dir,
+                )
+                try:
+                    sec = resolve_sector(pre_client, sector)
+                    wdir = sector_work_dir(base_work_dir, sec["id"], explicit_work_dir=False)
+                    q = fetch_queue(
+                        pre_client,
+                        sector=sector,
+                        min_score=DEFAULT_MIN_SCORE,
+                        source_type="all",
+                        limit=50,
+                        force=False,
+                        work_dir=wdir,
+                        resolved_sector=sec,
+                    )
+                    if q.get("pending_count", 0) == 0:
+                        print(
+                            f"[Bergag Batch] Aucune offre en attente (> 50%) pour le secteur #{sec['number']} "
+                            f"({sec['profile_name']}) : {q.get('skipped_count', 0)} deja traitee(s). Arret sans lancer agy.",
+                            flush=True,
+                        )
+                        return 0
+                    print(
+                        f"[Bergag Batch] File prete pour secteur #{sec['number']} ({sec['profile_name']}) : "
+                        f"{q['pending_count']} a analyser, {q.get('skipped_count', 0)} deja traitee(s).",
+                        flush=True,
+                    )
+                finally:
+                    pre_client.close()
+        except Exception as exc:
+            print(f"[Bergag Batch] Pre-check file ignore ({exc}), lancement agy...", flush=True)
 
     base_work_dir.mkdir(parents=True, exist_ok=True)
     log_path = base_work_dir / "last_run.log"
@@ -1297,6 +1382,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--no-radar", action="store_true")
     p_prep.add_argument("--target-margin-pct", type=float, default=25.0)
     p_prep.add_argument("--tjm-mad", type=float, default=1500.0)
+    p_prep.add_argument("--force", action="store_true", help="Regenerate prompt even if already analyzed")
     p_prep.add_argument("--print-prompt", action="store_true")
 
     p_sub = sub.add_parser("submit-one", help="Save AI response via POST /ai-brief and apply JSON proposals")
@@ -1469,10 +1555,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 include_radar=not args.no_radar,
                 target_margin_pct=args.target_margin_pct,
                 tjm_mad=args.tjm_mad,
+                force=args.force,
                 work_dir=wdir,
                 resolved_sector=sec,
             )
-            if args.print_prompt:
+            if meta.get("skipped"):
+                print(json.dumps(meta, ensure_ascii=False, indent=2))
+            elif args.print_prompt:
                 print(Path(meta["prompt_file"]).read_text(encoding="utf-8"))
             else:
                 print(json.dumps(meta, ensure_ascii=False, indent=2))

@@ -96,11 +96,12 @@ function aoDetailPage(portalId) {
                     headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
                     body: form,
                 });
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.detail || 'Erreur import ZIP');
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.detail || `Erreur import ZIP (HTTP ${res.status})`);
                 this.attachmentFiles = data;
                 if (this.tender) this.tender.cached_zip_available = true;
-                Alpine.store('app').showToast(`✅ DCE importé (${data.file_count || 0} document(s))`, 'success');
+                const count = data.file_count || 0;
+                Alpine.store('app').showToast(`✅ DCE importé (${count} ${count > 1 ? 'documents' : 'document'})`, 'success');
             } catch (e) {
                 Alpine.store('app').showToast('Erreur import DCE : ' + (e.message || e), 'error');
             } finally {
@@ -120,10 +121,12 @@ function aoDetailPage(portalId) {
                 if (res.ok) {
                     this.docPreviewData = await res.json();
                 } else {
-                    Alpine.store('app').showToast('Aperçu texte indisponible pour ce format.', 'warning');
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || 'Aperçu texte indisponible pour ce format.', 'warning');
                     this.docPreviewOpen = false;
                 }
             } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau lors de la lecture du document.', 'error');
                 this.docPreviewOpen = false;
             } finally {
                 this.docPreviewLoading = false;
@@ -140,7 +143,11 @@ function aoDetailPage(portalId) {
                 if (res.ok) {
                     Alpine.store('app').showToast(`Statut AO mis à jour : ${action}`, 'success');
                 } else {
-                    Alpine.store('app').showToast('Connexion requise pour qualifier.', 'warning');
+                    const err = await res.json().catch(() => ({}));
+                    const msg = res.status === 401
+                        ? 'Connexion requise pour qualifier.'
+                        : (err.detail || `Erreur mise à jour statut (HTTP ${res.status}).`);
+                    Alpine.store('app').showToast(msg, res.status === 401 ? 'warning' : 'error');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');

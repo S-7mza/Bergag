@@ -9,6 +9,7 @@ function tunerPage() {
         tunerCards: [],
         tunerStats: null,
         tunerLoading: false,
+        tunerError: '',
         tunerSaving: false,
         tunerShowAllItems: false,
         tunerConfirmationOptions: [],
@@ -52,6 +53,7 @@ function tunerPage() {
 
         async loadTunerCards() {
             this.tunerLoading = true;
+            this.tunerError = '';
             this.tunerShowAllItems = false;
             this.tunerDragX = 0;
             try {
@@ -63,9 +65,12 @@ function tunerPage() {
                     this.tunerCards = data.cards || [];
                     this.tunerStats = data.stats || this.tunerStats;
                 } else {
-                    Alpine.store('app').showToast("Erreur lors du chargement des avis d'entraînement", 'error');
+                    const err = await res.json().catch(() => ({}));
+                    this.tunerError = err.detail || `Erreur lors du chargement des avis d'entraînement (HTTP ${res.status}).`;
+                    Alpine.store('app').showToast(this.tunerError, 'error');
                 }
             } catch (e) {
+                this.tunerError = 'Erreur réseau lors du chargement des avis.';
                 Alpine.store('app').showToast('Erreur réseau : ' + e, 'error');
             } finally {
                 this.tunerLoading = false;
@@ -143,9 +148,12 @@ function tunerPage() {
                     } else {
                         this.tunerConfirmationOptions = [];
                     }
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || `Erreur d'enregistrement du swipe (HTTP ${res.status}).`, 'error');
                 }
             } catch (e) {
-                console.error('Swipe error:', e);
+                Alpine.store('app').showToast("Erreur réseau lors de l'enregistrement du swipe.", 'error');
             }
         },
 
@@ -162,6 +170,9 @@ function tunerPage() {
                     Alpine.store('app').showToast(data.message || 'Règle confirmée !', 'success');
                     this.tunerConfirmationOptions = [];
                     await this.fetchTunerStats();
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || `Erreur confirmation règle (HTTP ${res.status}).`, 'error');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur confirmation : ' + e, 'error');
@@ -178,6 +189,9 @@ function tunerPage() {
                     Alpine.store('app').showToast(data.message || 'Dernier swipe annulé', 'info');
                     this.tunerConfirmationOptions = [];
                     await this.loadTunerCards();
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || `Erreur annulation (HTTP ${res.status}).`, 'error');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur annulation : ' + e, 'error');
@@ -190,12 +204,12 @@ function tunerPage() {
                 const res = await window.BergagAPI.post('/api/tuner/save-logic', {
                     profile_id: this.tunerProfileId,
                 });
-                const data = await res.json();
+                const data = await res.json().catch(() => ({}));
                 if (res.ok) {
                     Alpine.store('app').showToast(data.message || 'Logique enregistrée avec succès !', 'success');
                     await this.fetchTunerStats();
                 } else {
-                    Alpine.store('app').showToast(data.detail || 'Erreur lors de la sauvegarde', 'error');
+                    Alpine.store('app').showToast(data.detail || `Erreur lors de la sauvegarde (HTTP ${res.status})`, 'error');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau : ' + e, 'error');
@@ -213,8 +227,13 @@ function tunerPage() {
                     Alpine.store('app').showToast('Session réinitialisée', 'info');
                     this.tunerConfirmationOptions = [];
                     await this.loadTunerCards();
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || `Erreur réinitialisation (HTTP ${res.status}).`, 'error');
                 }
-            } catch (e) {}
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau lors de la réinitialisation.', 'error');
+            }
         },
     };
 }

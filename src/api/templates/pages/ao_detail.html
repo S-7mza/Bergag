@@ -14,7 +14,7 @@
     <div x-show="loading" class="doc-sheet rounded-2xl p-12 text-center text-xs text-slate-400">
         Chargement du dossier officiel d'Appel d'Offres #{{ portal_id }}...
     </div>
-    <div x-show="!loading && error" x-cloak class="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-6 text-xs text-rose-300 space-y-3">
+    <div x-show="!loading && error" x-cloak role="alert" class="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-6 text-xs text-rose-300 space-y-3">
         <p x-text="error"></p>
         <a href="/" data-smart-back class="inline-flex items-center gap-1.5 text-slate-200 underline">&larr; Retour aux Appels d'Offres</a>
     </div>
@@ -25,7 +25,7 @@
             <div class="no-print doc-toolbar sticky top-2 z-30 bg-slate-950/95 backdrop-blur-md border border-slate-800 rounded-xl px-3 py-2 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div class="flex items-center justify-between gap-2 min-w-0">
                     <div class="flex items-center gap-2 min-w-0">
-                        <a href="/" data-smart-back class="w-8 h-8 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white flex items-center justify-center shrink-0 transition-colors" title="Retour">&larr;</a>
+                        <a href="/" data-smart-back aria-label="Retour aux Appels d'Offres" class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:w-8 sm:h-8 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white flex items-center justify-center shrink-0 transition-colors" title="Retour">&larr;</a>
                         <div class="min-w-0 flex items-center gap-1.5">
                             <span class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono font-bold text-[10px] uppercase shrink-0"
                                   x-text="tender.ao_detail?.procedure_type || 'AOO'"></span>
@@ -475,11 +475,12 @@
     </template>
 
     <!-- Document Text Preview Modal -->
-    <div x-show="docPreviewOpen" x-cloak class="fixed inset-0 z-[75] bg-black/80 flex items-center justify-center p-4">
+    <div x-show="docPreviewOpen" x-cloak role="dialog" aria-modal="true" @keydown.escape.window="docPreviewOpen = false" class="fixed inset-0 z-[75] bg-black/80 flex items-center justify-center p-4">
         <div @click.outside="docPreviewOpen = false" class="bg-slate-900 border border-slate-800 rounded-2xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden">
             <div class="px-5 py-3 border-b border-slate-800 flex items-center justify-between bg-slate-950">
                 <span class="text-xs font-bold text-white" x-text="docPreviewData?.filename || 'Aperçu texte'"></span>
-                <button type="button" @click="docPreviewOpen = false" class="text-slate-400 hover:text-white text-lg">&times;</button>
+                <button type="button" @click="docPreviewOpen = false" aria-label="Fermer l'aperçu texte"
+                        class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 px-2 inline-flex items-center justify-center text-slate-400 hover:text-white text-lg">&times;</button>
             </div>
             <div class="p-4 overflow-y-auto text-xs text-slate-200 font-mono whitespace-pre-wrap" x-text="docPreviewLoading ? (ocrStatus?.status === 'running' ? 'Extraction OCR...' : 'Lecture du document...') : (cleanLines(docPreviewData?.text || '') || '(Aucun texte extractible — PDF scanné sans OCR disponible)')"></div>
         </div>

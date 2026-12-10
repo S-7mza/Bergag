@@ -4,6 +4,7 @@
 function radarPage() {
     return {
         loadingRadar: false,
+        radarError: '',
         _radarAbortController: null,
         _radarRequestSeq: 0,
         awardsStats: null,
@@ -34,6 +35,7 @@ function radarPage() {
         ],
         selectedCompetitor: null,
         dossierOpen: false,
+        competitorDossierLoading: false,
         competitorYear: new Date().getFullYear(),
         competitorSourceFilter: 'all',
         selectedBuyer: null,
@@ -78,6 +80,7 @@ function radarPage() {
             const signal = controller.signal;
 
             this.loadingRadar = true;
+            this.radarError = '';
             this.syncUrl();
             try {
                 const compParams = new URLSearchParams({
@@ -127,6 +130,7 @@ function radarPage() {
 
                 if (signal.aborted || reqSeq !== this._radarRequestSeq) return;
 
+                const failed = [compRes, buyerRes, aoRes].filter((r) => !r.ok);
                 if (compRes.ok) this.marketRadar.competitors = await compRes.json();
                 if (buyerRes.ok) this.marketRadar.buyers = await buyerRes.json();
                 if (aoRes.ok) {
@@ -135,9 +139,12 @@ function radarPage() {
                     this.marketRadar.aoAwardsTotalMad = Number(aoData.total_amount_mad || 0);
                 }
                 if (statsRes.ok) this.awardsStats = await statsRes.json();
+                if (failed.length > 0) {
+                    this.radarError = `Certaines données Radar n'ont pas pu être chargées (HTTP ${failed[0].status}).`;
+                }
             } catch (e) {
                 if (e && e.name === 'AbortError') return;
-                console.error('Error fetching market radar:', e);
+                this.radarError = 'Erreur réseau lors du chargement du Radar.';
                 Alpine.store('app').showToast('Erreur chargement Radar.', 'error');
             } finally {
                 if (reqSeq === this._radarRequestSeq) {
@@ -154,6 +161,8 @@ function radarPage() {
         async openCompetitorDossier(winnerName, yearOverride = undefined) {
             if (!winnerName) return;
             this.dossierOpen = true;
+            this.competitorDossierLoading = true;
+            this.selectedCompetitor = { winner_name: winnerName };
             this.competitorSourceFilter = 'all';
             if (yearOverride !== undefined) this.competitorYear = yearOverride;
             const qs = this.competitorYear ? `?year=${encodeURIComponent(this.competitorYear)}` : '';
@@ -166,6 +175,8 @@ function radarPage() {
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur ouverture dossier concurrent.', 'error');
+            } finally {
+                this.competitorDossierLoading = false;
             }
         },
 

@@ -23,7 +23,7 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2.5 min-w-0 w-full lg:w-auto">
-                <select x-model="tunerProfileId" @change="loadTunerCards()"
+                <select aria-label="Profil sectoriel à entraîner" x-model="tunerProfileId" @change="loadTunerCards()"
                         class="w-full sm:w-auto max-w-full min-w-0 truncate bg-slate-950 border border-slate-700 text-slate-200 text-xs font-semibold rounded-xl px-3 py-2 focus:border-indigo-500 outline-none">
                     <template x-for="p in availableProfiles.filter(x => x.id !== 'all')" :key="p.id">
                         <option :value="p.id" x-text="(p.icon || '🏷️') + ' ' + p.profile_name"></option>
@@ -79,7 +79,16 @@
                 <div class="text-sm font-bold text-slate-300">Échantillonnage actif des avis les plus informatifs...</div>
             </div>
 
-            <div x-show="!tunerLoading && tunerCards.length === 0" class="w-full max-w-2xl bg-slate-900 rounded-3xl border border-slate-800 p-10 text-center space-y-4">
+            <div x-show="!tunerLoading && tunerError" x-cloak role="alert"
+                 class="w-full max-w-2xl bg-rose-500/10 rounded-3xl border border-rose-500/30 p-8 text-center space-y-3">
+                <p class="text-xs text-rose-200 font-semibold" x-text="tunerError"></p>
+                <button type="button" @click="loadTunerCards()"
+                        class="px-4 py-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 border border-rose-500/40 text-xs font-bold rounded-xl">
+                    Réessayer le chargement
+                </button>
+            </div>
+
+            <div x-show="!tunerLoading && !tunerError && tunerCards.length === 0" class="w-full max-w-2xl bg-slate-900 rounded-3xl border border-slate-800 p-10 text-center space-y-4">
                 <div class="text-4xl">🎯</div>
                 <h2 class="text-base font-bold text-white">Lot d'entraînement terminé !</h2>
                 <div class="flex justify-center gap-3">

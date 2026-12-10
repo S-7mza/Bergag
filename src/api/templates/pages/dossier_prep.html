@@ -12,7 +12,7 @@
     <div x-show="loading" class="bg-slate-900 rounded-2xl border border-slate-800 p-12 text-center text-xs text-slate-400">
         Préparation de l'espace soumission #{{ portal_id }}...
     </div>
-    <div x-show="!loading && error" x-cloak class="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-6 text-xs text-rose-300 space-y-3">
+    <div x-show="!loading && error" x-cloak role="alert" class="bg-rose-950/30 border border-rose-500/30 rounded-2xl p-6 text-xs text-rose-300 space-y-3">
         <p x-text="error"></p>
         <a href="/pipeline" data-smart-back class="inline-flex items-center gap-1.5 text-slate-200 underline">&larr; Retour à Mes Dossiers</a>
     </div>
@@ -38,6 +38,8 @@
                         <span x-text="saving ? '⏳...' : '💾 Enregistrer'"></span>
                     </button>
                     <button type="button" @click="headerMenuOpen = !headerMenuOpen"
+                            aria-label="Outils et export du dossier"
+                            :aria-expanded="headerMenuOpen"
                             class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold"
                             title="Outils & Export">•••</button>
 
@@ -87,7 +89,7 @@
                             <button type="button" @click="if ((readiness.blockers || []).length) blockersOpen = !blockersOpen"
                                     class="px-2 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1"
                                     :class="readiness.is_ready_to_submit ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'">
-                                <span x-text="readiness.is_ready_to_submit ? 'Prêt à déposer (100%)' : (readiness.blocking_count + ' bloquant(s) restant(s)')"></span>
+                                <span x-text="readiness.is_ready_to_submit ? 'Prêt à déposer (100%)' : (readiness.blocking_count + (readiness.blocking_count > 1 ? ' bloquants restants' : ' bloquant restant'))"></span>
                                 <span x-show="(readiness.blockers || []).length > 0" x-text="blockersOpen ? '▴' : '▾'"></span>
                             </button>
                         </div>
@@ -665,26 +667,27 @@
     </template>
 
     <!-- External AI Prompt & JSON Paste Modal (Bottom-sheet on mobile) -->
-    <div x-show="showPromptModal" x-cloak @click="showPromptModal = false"
+    <div x-show="showPromptModal" x-cloak role="dialog" aria-modal="true" @keydown.escape.window="showPromptModal = false" @click="showPromptModal = false"
          class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
         <div @click.stop class="w-full max-w-2xl bg-[#11141b] border border-white/10 rounded-t-3xl sm:rounded-3xl p-4 sm:p-5 pb-safe space-y-3.5 shadow-2xl max-h-[90vh] overflow-y-auto text-xs">
             <div class="flex items-center justify-between">
                 <h2 class="text-sm font-bold text-white">🤖 Extraction IA Hybride (Checklist, Produits &amp; CVs)</h2>
-                <button type="button" @click="showPromptModal = false" class="text-slate-400 hover:text-white text-lg px-2">&times;</button>
+                <button type="button" @click="showPromptModal = false" aria-label="Fermer la fenêtre d'extraction IA"
+                        class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center text-slate-400 hover:text-white text-lg px-2">&times;</button>
             </div>
             <p class="text-slate-400 text-[11px]">
                 1) Copiez ce prompt et envoyez-le à votre IA. 2) Collez le JSON retourné ci-dessous pour remplir l'espace.
             </p>
             <div class="space-y-1.5">
                 <div class="flex justify-between items-center">
-                    <span class="font-bold text-indigo-300">Prompt d'extraction prêt à copier</span>
+                    <label for="prep-extraction-prompt" class="font-bold text-indigo-300">Prompt d'extraction prêt à copier</label>
                     <button type="button" @click="copyExtractionPrompt()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold">📋 Copier Prompt</button>
                 </div>
-                <textarea readonly rows="5" x-model="extractionPrompt" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 font-mono text-[10px] text-slate-300"></textarea>
+                <textarea id="prep-extraction-prompt" readonly rows="5" x-model="extractionPrompt" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 font-mono text-[10px] text-slate-300"></textarea>
             </div>
             <div class="space-y-1.5">
-                <label class="font-bold text-emerald-300 block">Coller la réponse JSON ici</label>
-                <textarea rows="5" x-model="pastedJson" placeholder='{"checklist": [...], "sourcing_items": [...], "profiles_needed": [...], "equipment_needed": [...]}'
+                <label for="prep-pasted-json" class="font-bold text-emerald-300 block">Coller la réponse JSON ici</label>
+                <textarea id="prep-pasted-json" rows="5" x-model="pastedJson" placeholder='{"checklist": [...], "sourcing_items": [...], "profiles_needed": [...], "equipment_needed": [...]}'
                           class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 font-mono text-base sm:text-xs text-white outline-none focus:border-emerald-500"></textarea>
             </div>
             <div class="flex justify-end gap-2">

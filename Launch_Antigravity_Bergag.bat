@@ -68,7 +68,7 @@ if not "%AGY_CLI%"=="" (
     echo [INFO] Execution directe avec suivi en temps reel ^(Secteur #%SECTOR%^)...
     echo.
     if not "%PYTHON_EXE%"=="" (
-        "%PYTHON_EXE%" "%SCRIPT_PATH%" agy-run --sector %SECTOR%
+        "%PYTHON_EXE%" "%SCRIPT_PATH%" agy-run --sector %SECTOR% --extra "%EXTRA_ARGS%"
     ) else (
         "%AGY_CLI%" --dangerously-skip-permissions -p "run the Bergag batch analyst for sector %SECTOR%" --output-format text
     )

@@ -324,7 +324,7 @@
 
                     </div>
 
-                    <button @click="removeToast(t.id)" class="shrink-0 text-slate-400 hover:text-white leading-none text-base">&times;</button>
+                    <button type="button" @click="removeToast(t.id)" aria-label="Fermer la notification" class="shrink-0 min-w-[32px] min-h-[32px] inline-flex items-center justify-center text-slate-400 hover:text-white leading-none text-base">&times;</button>
 
                 </div>
 
@@ -662,7 +662,7 @@
                             <span class="inline-flex items-center gap-1.5">
                                 <span class="text-slate-600">&bull;</span>
                                 <button type="button" @click="window.location.href = '/admin/ingestion'"
-                                        class="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-semibold">
+                                        class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold">
                                     +<span x-text="activeAudit.total_unimported_count"></span> manq.
                                 </button>
                             </span>
@@ -940,7 +940,7 @@
 
                                 <span class="truncate max-w-[170px]" x-text="item.buyer"></span>
 
-                                <span class="text-emerald-400 font-mono font-bold px-1.5 py-0.2 rounded bg-emerald-500/10 border border-emerald-500/20" x-text="item.line_items_count + ' art.'"></span>
+                                <span class="text-emerald-400 font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20" x-text="item.line_items_count + ' art.'"></span>
 
                             </div>
 
@@ -1239,7 +1239,7 @@
 
                                     <span>🟢</span> <span>Actifs</span>
 
-                                    <span x-show="activeAudit?.missing_count > 0" class="px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[9px] font-bold" x-text="activeAudit?.missing_count || 0"></span>
+                                    <span x-show="activeAudit?.missing_count > 0" class="px-1.5 py-0.5 bg-rose-500 text-white rounded-full text-[9px] font-bold" x-text="activeAudit?.missing_count || 0"></span>
 
                                 </button>
 
@@ -1727,9 +1727,9 @@
                     <div class="flex items-center gap-2">
                         <div class="relative flex-1">
                             <svg class="w-4 h-4 text-slate-500 absolute left-3.5 top-3 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                            <input type="search" x-model="searchQuery" @input.debounce.250ms="fetchFeed()" placeholder="Rechercher un marché, acheteur..."
-                                   class="w-full bg-[#11141b] border border-white/[0.09] pl-10 pr-8 py-2.5 rounded-2xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 shadow-sm">
-                            <button x-show="searchQuery" @click="searchQuery = ''; fetchFeed()" class="absolute right-3 top-2.5 text-slate-400 text-base leading-none">&times;</button>
+                            <input type="search" aria-label="Rechercher un marché ou un acheteur" x-model="searchQuery" @input.debounce.250ms="fetchFeed()" placeholder="Rechercher un marché, acheteur..."
+                                   class="w-full bg-[#11141b] border border-white/[0.09] pl-10 pr-11 py-2.5 rounded-2xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 shadow-sm">
+                            <button type="button" x-show="searchQuery" @click="searchQuery = ''; fetchFeed()" aria-label="Effacer la recherche" class="absolute right-0.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-slate-400 hover:text-white text-base leading-none">&times;</button>
                         </div>
                         <button type="button" @click="mobileFilterSheetOpen = true"
                                 :class="activeFilterChips.length > 0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-[#11141b] text-slate-200 border-white/[0.09]'"
@@ -1792,14 +1792,14 @@
                         <!-- Search Box -->
                         <div class="relative flex-1 min-w-[240px]">
                             <svg class="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                            <input type="text" x-model="searchQuery" @input.debounce.250ms="fetchFeed()" placeholder="Rechercher par mot-clé, objet, référence, acheteur..."
+                            <input type="search" aria-label="Rechercher par mot-clé, objet, référence ou acheteur" x-model="searchQuery" @input.debounce.250ms="fetchFeed()" placeholder="Rechercher par mot-clé, objet, référence, acheteur..."
                                    class="w-full bg-[#0a0c10] border border-white/[0.08] pl-9 pr-8 py-2 rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 transition-colors">
-                            <button x-show="searchQuery" @click="searchQuery = ''; fetchFeed()" class="absolute right-2.5 top-2 text-slate-500 hover:text-slate-300 text-xs">&times;</button>
+                            <button type="button" x-show="searchQuery" @click="searchQuery = ''; fetchFeed()" aria-label="Effacer la recherche" class="absolute right-2 top-1/2 -translate-y-1/2 px-1.5 py-1 text-slate-500 hover:text-slate-300 text-xs">&times;</button>
                         </div>
 
                         <!-- Sorting Dropdown -->
                         <div class="flex items-center gap-1.5 shrink-0">
-                            <select x-model="sortBy" @change="sortLocalItems(); fetchFeed()" class="w-full sm:w-auto max-w-full min-w-0 truncate bg-[#0a0c10] border border-white/[0.08] text-slate-200 text-xs rounded-lg px-2.5 py-2 outline-none focus:border-emerald-500/60">
+                            <select aria-label="Trier les consultations" x-model="sortBy" @change="sortLocalItems(); fetchFeed()" class="w-full sm:w-auto max-w-full min-w-0 truncate bg-[#0a0c10] border border-white/[0.08] text-slate-200 text-xs rounded-lg px-2.5 py-2 outline-none focus:border-emerald-500/60">
                                 <option value="score_desc">Tri : Plus pertinentes</option>
                                 <option value="ai_score_desc">Tri : Meilleur score IA</option>
                                 <option value="deadline_asc">Tri : Date limite proche</option>
@@ -1814,7 +1814,7 @@
                                 class="px-3 py-2 rounded-lg border text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0">
                             <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
                             <span>Filtres</span>
-                            <span x-show="activeFilterChips.length > 0" class="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-mono tabular-nums" x-text="activeFilterChips.length"></span>
+                            <span x-show="activeFilterChips.length > 0" class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-mono tabular-nums" x-text="activeFilterChips.length"></span>
                         </button>
 
                         <!-- View Mode Switcher -->
@@ -1842,7 +1842,7 @@
                             </button>
                             <button @click="alignmentFilter = (alignmentFilter === 'aligned' ? 'all' : 'aligned'); minScore = 0; fetchFeed()" title="Offres confirmées manuellement par vous" :class="alignmentFilter === 'aligned' ? 'bg-teal-500/15 text-teal-300 font-medium' : 'text-slate-400 hover:text-slate-200'" class="px-2 py-1 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1">
                                 <span>👍 Confirmées</span>
-                                <span x-show="feedStats.aligned > 0" class="px-1 py-0.2 text-[10px] rounded bg-teal-500/20 text-teal-300 font-mono" x-text="feedStats.aligned"></span>
+                                <span x-show="feedStats.aligned > 0" class="px-1 py-0.5 text-[10px] rounded bg-teal-500/20 text-teal-300 font-mono" x-text="feedStats.aligned"></span>
                             </button>
                         </div>
 
@@ -2378,7 +2378,7 @@
                 <!-- NATIVE MOBILE FEED LIST (Always active on < 768px — Zero horizontal clipping) -->
                 <div x-show="!loading" class="md:hidden space-y-2.5">
                     <template x-for="item in visibleItems" :key="'mob-' + item.portal_id">
-                        <div @click="openModal(item.portal_id)"
+                        <div @click="openModal(item.portal_id)" role="button" tabindex="0" @keydown.enter="openModal(item.portal_id)"
                              class="bg-slate-900 rounded-2xl border border-slate-800/90 p-3.5 shadow-sm active:scale-[0.985] transition-transform cursor-pointer space-y-2.5">
                             <!-- Top Row: Score + IA + Tier + Deadline -->
                             <div class="flex items-center justify-between gap-2">
@@ -3643,7 +3643,7 @@
                         <div x-show="agStudyEditorOpen" x-cloak class="p-3 rounded-xl bg-slate-950 border border-indigo-500/40 space-y-2.5">
                             <div class="flex justify-between items-center">
                                 <span class="font-bold text-indigo-300 text-[11px]">Coller le JSON d'étude experte :</span>
-                                <button type="button" @click="agStudyEditorOpen = false" class="text-slate-400 hover:text-white">&times;</button>
+                                <button type="button" @click="agStudyEditorOpen = false" aria-label="Fermer l'éditeur" class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 px-2 inline-flex items-center justify-center text-slate-400 hover:text-white">&times;</button>
                             </div>
                             <textarea x-model="agStudyJsonInput" rows="5"
                                       placeholder='{"verdict": "GO", "priority_tier": "P1", "opportunity_score": 88, "technical_fit_x": 92, "commercial_value_y": 82, "win_probability_z": 85, "why_reasons": ["X: ...", "Y: ...", "Z: ..."], "bid_strategy": "..."}'
@@ -3849,7 +3849,7 @@
                                                     <div class="text-xs font-semibold text-slate-100 group-hover:text-emerald-300 truncate transition-colors" :title="comp.winner_name" x-text="comp.winner_name"></div>
                                                     <div class="text-[10px] text-slate-400 flex items-center gap-1.5 mt-0.5">
                                                         <span x-text="comp.wins_count + (comp.wins_count > 1 ? ' marchés gagnés' : ' marché gagné')"></span>
-                                                        <span x-show="comp.same_buyer_wins > 0" class="px-1.5 py-0.2 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium">Même acheteur</span>
+                                                        <span x-show="comp.same_buyer_wins > 0" class="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium">Même acheteur</span>
                                                     </div>
                                                 </div>
                                                 <div class="text-right font-mono shrink-0">
@@ -4267,7 +4267,7 @@
                             <span class="font-bold text-emerald-300 flex items-center gap-1.5">
                                 <span>🚀</span> Plan d'Action Soumission en 4 Étapes (<span x-text="activeTender?.source_type === 'ao' ? 'AO' : 'BDC'"></span>)
                             </span>
-                            <button type="button" @click="applyChecklistOpen = false" class="text-slate-400 hover:text-white">&times;</button>
+                            <button type="button" @click="applyChecklistOpen = false" aria-label="Fermer la checklist" class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 px-2 inline-flex items-center justify-center text-slate-400 hover:text-white">&times;</button>
                         </div>
                         <div class="space-y-2 text-[11px] text-slate-200">
                             <label class="flex items-start gap-2 cursor-pointer">
@@ -4403,7 +4403,7 @@
                         <button @click="copyDocPreviewText()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold border border-slate-700 flex items-center gap-1 transition-colors">
                             <span>📋</span> Copier Texte
                         </button>
-                        <button @click="docPreviewModalOpen = false" class="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center text-lg">&times;</button>
+                        <button type="button" @click="docPreviewModalOpen = false" aria-label="Fermer l'aperçu du document" class="min-w-[44px] min-h-[44px] sm:w-8 sm:h-8 sm:min-w-0 sm:min-h-0 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center text-lg">&times;</button>
                     </div>
                 </div>
 
@@ -4465,7 +4465,7 @@
                         </div>
                     </div>
 
-                    <button @click="authModalOpen = false" class="text-slate-400 hover:text-white text-lg px-1">&times;</button>
+                    <button type="button" @click="authModalOpen = false" aria-label="Fermer la fenêtre d'authentification" class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center text-slate-400 hover:text-white text-lg px-1">&times;</button>
 
                 </div>
 
