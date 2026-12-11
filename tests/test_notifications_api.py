@@ -164,6 +164,9 @@ def test_home_page_includes_notification_bell_without_p0_strip():
     assert "sm:w-[500px] md:w-[560px]" in resp.text
     assert "latestP0" not in resp.text
     assert "Centre d'alertes" in resp.text
+    # Ensure home bell wrapper does NOT trap clicks outside teleported body popover
+    assert '<div x-show="isAuthenticated" x-cloak class="relative">' in resp.text
+    assert 'closest(\'.bergag-bell-btn, .bergag-notif-popover\')' in resp.text
 
 
 def test_profile_page_exposes_tous_secteurs_uncheck_controls():
