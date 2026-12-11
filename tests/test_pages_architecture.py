@@ -926,10 +926,16 @@ def test_markdown_studio_visualizer_tables_and_charts():
         assert "/static/js/core/markdown.js" in html
         assert "mermaid" in html
         assert 'id="text-studio-md-body"' in html
+        assert "hasAiAnalysis ? openAiAnalysisResults() : runFullOfferAnalysis()" in html
+        assert "Relancer l'étude IA" in html
 
     md_js = client.get("/static/js/core/markdown.js")
     assert md_js.status_code == 200
     assert "BergagMarkdown" in md_js.text
+
+    radar_js = client.get("/static/js/components/radar_dossiers.js").text
+    assert "openAiAnalysisResults()" in radar_js
+    assert "get hasAiAnalysis()" in radar_js
 
     css = client.get("/static/css/app.css")
     assert css.status_code == 200

@@ -34,18 +34,19 @@
     <!-- Right: Focused 2-Step Workflow + Unified Export/Share Menu -->
     <div class="flex items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto">
         <div class="flex items-center gap-1.5">
-            <button type="button" @click="runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
+            <button type="button" @click="hasAiAnalysis ? openAiAnalysisResults() : runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
+                    :title="hasAiAnalysis ? 'Afficher les résultats Markdown de l\'Étude IA' : 'Préparer pièces/OCR et lancer l\'Étude IA'"
                     class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0 disabled:opacity-60 transition-all"
-                    :class="(aiValidationHistory?.applied_sections?.length || pipelineAction === 'in_preparation')
+                    :class="(hasAiAnalysis || pipelineAction === 'in_preparation')
                         ? 'bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300'
                         : 'bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950'">
                 <span x-text="fullAnalysisRunning ? '⏳' : '⚡'"></span>
-                <span x-text="fullAnalysisRunning ? 'Étude...' : (aiValidationHistory?.applied_sections?.length ? 'Étude IA ✓' : 'Étude IA')"></span>
+                <span x-text="fullAnalysisRunning ? 'Étude...' : (hasAiAnalysis ? 'Étude IA ✓' : 'Étude IA')"></span>
             </button>
 
             <a href="/dossier/{{ portal_id }}/preparer"
                class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-all"
-               :class="(aiValidationHistory?.applied_sections?.length || pipelineAction === 'in_preparation')
+               :class="(hasAiAnalysis || pipelineAction === 'in_preparation')
                    ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 shadow-sm'
                    : 'bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300'">
                 <span>📝</span> <span>Préparer Offre</span>

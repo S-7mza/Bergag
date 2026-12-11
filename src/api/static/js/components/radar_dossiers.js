@@ -541,6 +541,25 @@ window.BergagDossierMixin = function () {
         textStudioTab: 'read',    // 'read' | 'edit'
         textStudioDraft: '',
 
+        get hasAiAnalysis() {
+            return Boolean(
+                (this.aoBriefSummary && String(this.aoBriefSummary).trim().length > 0)
+                || (this.aiValidationHistory?.applied_sections?.length > 0)
+            );
+        },
+
+        openAiAnalysisResults() {
+            if (this.aoBriefSummary && String(this.aoBriefSummary).trim().length > 0) {
+                this.openTextStudio('synthesis', 'read');
+                return;
+            }
+            if (this.aiProposals?.has_proposals && typeof this.openAiValidationModal === 'function') {
+                this.openAiValidationModal();
+                return;
+            }
+            this.runFullOfferAnalysis();
+        },
+
         renderTextStudioCharts() {
             const run = () => {
                 const el = document.getElementById('text-studio-md-body');
