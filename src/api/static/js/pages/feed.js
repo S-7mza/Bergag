@@ -3400,55 +3400,11 @@
                 },
 
                 renderAoBriefMarkdown(md) {
-                    const esc = (s) => String(s || '')
-                        .replace(/&/g, '&amp;')
-                        .replace(/</g, '&lt;')
-                        .replace(/>/g, '&gt;');
-                    const fmt = (t) => t
-                        .replace(/\*\*(.+?)\*\*/g, '<strong class="text-white">$1</strong>')
-                        .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 bg-slate-800 text-cyan-300 rounded text-[11px]">$1</code>');
-
-                    const lines = esc(md).split(/\r?\n/);
-                    const out = [];
-                    let i = 0;
-                    while (i < lines.length) {
-                        const line = lines[i];
-                        // Markdown table block
-                        if (line.trim().startsWith('|') && (i + 1) < lines.length && /^\s*\|?[\s:|-]+\|/.test(lines[i + 1])) {
-                            const parseRow = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
-                            const headers = parseRow(line);
-                            i += 2; // skip header & separator
-                            const rows = [];
-                            while (i < lines.length && lines[i].trim().startsWith('|')) {
-                                rows.push(parseRow(lines[i]));
-                                i++;
-                            }
-                            let tbl = '<div class="overflow-x-auto my-2 border border-slate-800 rounded-lg"><table class="w-full text-[11px] text-left border-collapse">';
-                            tbl += '<thead class="bg-slate-900 text-slate-300 border-b border-slate-800"><tr>' + headers.map(h => `<th class="px-2.5 py-1.5 font-bold whitespace-nowrap">${fmt(h)}</th>`).join('') + '</tr></thead>';
-                            tbl += '<tbody class="divide-y divide-slate-800/70">' + rows.map(r => '<tr>' + headers.map((_, ci) => `<td class="px-2.5 py-1.5 text-slate-200">${fmt(r[ci] || '')}</td>`).join('') + '</tr>').join('') + '</tbody></table></div>';
-                            out.push(tbl);
-                            continue;
-                        }
-                        if (line.startsWith('### ')) {
-                            out.push(`<h5 class="text-xs font-bold text-cyan-300 mt-3">${fmt(line.slice(4))}</h5>`);
-                        } else if (line.startsWith('## ')) {
-                            out.push(`<h4 class="text-sm font-bold text-indigo-300 mt-4 border-b border-slate-800 pb-1">${fmt(line.slice(3))}</h4>`);
-                        } else if (line.startsWith('# ')) {
-                            out.push(`<h3 class="text-sm font-bold text-white mt-3">${fmt(line.slice(2))}</h3>`);
-                        } else if (/^\s*[-*] \[x\] /i.test(line)) {
-                            out.push(`<div class="pl-2 text-emerald-300">☑ ${fmt(line.replace(/^\s*[-*] \[x\] /i, ''))}</div>`);
-                        } else if (/^\s*[-*] \[ \] /.test(line)) {
-                            out.push(`<div class="pl-2 text-slate-300">☐ ${fmt(line.replace(/^\s*[-*] \[ \] /, ''))}</div>`);
-                        } else if (/^\s*[-*] /.test(line)) {
-                            out.push(`<div class="pl-3">• ${fmt(line.replace(/^\s*[-*] /, ''))}</div>`);
-                        } else if (!line.trim()) {
-                            out.push('<div class="h-1"></div>');
-                        } else {
-                            out.push(`<div>${fmt(line)}</div>`);
-                        }
-                        i++;
+                    if (window.BergagMarkdown && typeof window.BergagMarkdown.render === 'function') {
+                        return window.BergagMarkdown.render(md);
                     }
-                    return out.join('');
+                    const esc = String(md || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    return `<pre class="whitespace-pre-wrap text-xs">${esc}</pre>`;
                 },
 
                 stopAoDcePolling() {

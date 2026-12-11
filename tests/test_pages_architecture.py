@@ -916,3 +916,62 @@ def test_closed_outcomes_and_pricing_baselines_preserved(monkeypatch):
         pipeline_manager._memory_pipeline.clear()
         pipeline_manager._memory_pipeline.update(saved_mem)
         app.dependency_overrides.clear()
+
+
+def test_markdown_studio_visualizer_tables_and_charts():
+    import subprocess
+
+    for url in ("/avis/409807", "/ao/10001065517"):
+        html = client.get(url).text
+        assert "/static/js/core/markdown.js" in html
+        assert "mermaid" in html
+        assert 'id="text-studio-md-body"' in html
+
+    md_js = client.get("/static/js/core/markdown.js")
+    assert md_js.status_code == 200
+    assert "BergagMarkdown" in md_js.text
+
+    css = client.get("/static/css/app.css")
+    assert css.status_code == 200
+    assert ".bergag-md-table" in css.text
+    assert ".bergag-md-chart" in css.text
+
+    # Functional smoke check with Node.js on sample GFM + Mermaid + ASCII + system_updates JSON
+    js_script = r"""
+global.window = global;
+require('./src/api/static/js/core/markdown.js');
+const sample = [
+  '# 1. Verdict Go / No-Go BDC',
+  'NO-GO – dépôt initial · Confiance : élevée',
+  '',
+  '1. Délai dépassé',
+  '2. Attribution signalée',
+  '',
+  '| Point contrôlé | Constat | Risque |',
+  '| :--- | --- | ---: |',
+  '| Compatibilité E3 | Licence requise | Moyen |',
+  '',
+  '```mermaid',
+  'pie title Budget',
+  '  "Licences" : 85',
+  '```',
+  '',
+  'Marge Cible  ████████░░ 80%',
+  '',
+  '```json',
+  '{"verdict":"NO-GO","system_updates":{"line_costs_ht":{"1":3300}}}',
+  '```',
+].join('\n');
+const out = global.BergagMarkdown.render(sample);
+if (!out.includes('<table class="bergag-md-table">')) throw new Error('Missing table');
+if (!out.includes('<ol class="bergag-md-ol">')) throw new Error('Missing ordered list');
+if (!out.includes('bergag-md-pill-danger')) throw new Error('Missing verdict pill');
+if (!out.includes('bergag-md-pill-warn')) throw new Error('Missing risk cell pill');
+if (!out.includes('<div class="mermaid">')) throw new Error('Missing mermaid chart');
+if (!out.includes('<pre class="bergag-md-ascii">')) throw new Error('Missing ASCII chart block');
+if (!out.includes('<details class="bergag-md-json-collapse">')) throw new Error('Missing collapsible JSON block');
+console.log('MARKDOWN_OK');
+"""
+    proc = subprocess.run(["node", "-e", js_script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"Node test failed: {proc.stderr}"
+    assert "MARKDOWN_OK" in proc.stdout

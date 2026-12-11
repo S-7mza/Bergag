@@ -541,11 +541,26 @@ window.BergagDossierMixin = function () {
         textStudioTab: 'read',    // 'read' | 'edit'
         textStudioDraft: '',
 
+        renderTextStudioCharts() {
+            const run = () => {
+                const el = document.getElementById('text-studio-md-body');
+                if (el && window.BergagMarkdown?.renderChartsIn) {
+                    window.BergagMarkdown.renderChartsIn(el);
+                }
+            };
+            if (typeof this.$nextTick === 'function') {
+                this.$nextTick(run);
+            } else {
+                setTimeout(run, 40);
+            }
+        },
+
         openTextStudio(mode = 'prompt', tab = 'read') {
             this.textStudioMode = mode;
             this.textStudioTab = tab;
             this.textStudioDraft = (mode === 'prompt' ? this.aoPromptText : this.aoBriefSummary) || '';
             this.textStudioModalOpen = true;
+            if (tab === 'read') this.renderTextStudioCharts();
         },
 
         switchTextStudioTab(tab) {
@@ -553,6 +568,7 @@ window.BergagDossierMixin = function () {
                 this.textStudioDraft = (this.textStudioMode === 'prompt' ? this.aoPromptText : this.aoBriefSummary) || '';
             }
             this.textStudioTab = tab;
+            if (tab === 'read') this.renderTextStudioCharts();
         },
 
         async copyTextStudioContent() {
@@ -569,66 +585,11 @@ window.BergagDossierMixin = function () {
         },
 
         renderMarkdown(md) {
-            if (!md) return '<p class="text-slate-400 italic">Aucun contenu disponible.</p>';
-            const esc = String(md)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;');
-            const lines = esc.split(/\r?\n/);
-            const out = [];
-            let inList = false;
-            const inline = (s) => s
-                .replace(/\*\*(.+?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>')
-                .replace(/\*(.+?)\*/g, '<em class="text-slate-300 italic">$1</em>')
-                .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-[11px]">$1</code>');
-
-            for (const raw of lines) {
-                const line = raw.trimEnd();
-                const trimmed = line.trim();
-                if (!trimmed) {
-                    if (inList) { out.push('</ul>'); inList = false; }
-                    continue;
-                }
-                if (/^---+$/.test(trimmed)) {
-                    if (inList) { out.push('</ul>'); inList = false; }
-                    out.push('<hr class="border-slate-800 my-2.5">');
-                    continue;
-                }
-                const h3 = trimmed.match(/^###\s+(.*)$/);
-                if (h3) {
-                    if (inList) { out.push('</ul>'); inList = false; }
-                    out.push(`<h4 class="text-xs sm:text-sm font-bold text-emerald-300 mt-3 mb-1">${inline(h3[1])}</h4>`);
-                    continue;
-                }
-                const h2 = trimmed.match(/^##\s+(.*)$/);
-                if (h2) {
-                    if (inList) { out.push('</ul>'); inList = false; }
-                    out.push(`<h3 class="text-sm sm:text-base font-bold text-indigo-300 mt-3.5 mb-1.5 border-b border-slate-800/80 pb-1">${inline(h2[1])}</h3>`);
-                    continue;
-                }
-                const h1 = trimmed.match(/^#\s+(.*)$/);
-                if (h1) {
-                    if (inList) { out.push('</ul>'); inList = false; }
-                    out.push(`<h2 class="text-base sm:text-lg font-extrabold text-white mt-2 mb-2">${inline(h1[1])}</h2>`);
-                    continue;
-                }
-                const bq = trimmed.match(/^>\s+(.*)$/);
-                if (bq) {
-                    if (inList) { out.push('</ul>'); inList = false; }
-                    out.push(`<blockquote class="border-l-2 border-indigo-500/60 pl-3 py-0.5 my-1.5 text-slate-300 italic">${inline(bq[1])}</blockquote>`);
-                    continue;
-                }
-                const li = trimmed.match(/^[-*•]\s+(.*)$/);
-                if (li) {
-                    if (!inList) { out.push('<ul class="list-disc pl-5 space-y-1 my-1.5 text-slate-200">'); inList = true; }
-                    out.push(`<li>${inline(li[1])}</li>`);
-                    continue;
-                }
-                if (inList) { out.push('</ul>'); inList = false; }
-                out.push(`<p class="my-1.5 leading-relaxed text-slate-200">${inline(trimmed)}</p>`);
+            if (window.BergagMarkdown && typeof window.BergagMarkdown.render === 'function') {
+                return window.BergagMarkdown.render(md);
             }
-            if (inList) out.push('</ul>');
-            return out.join('');
+            if (!md) return '<p class="text-slate-400 italic">Aucun contenu disponible.</p>';
+            return `<pre class="whitespace-pre-wrap text-xs">${String(md).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</pre>`;
         },
 
         applyTextStudioEdit() {
@@ -651,6 +612,7 @@ window.BergagDossierMixin = function () {
                 Alpine.store('app').showToast('✓ Synthèse mise à jour (pensez à Enregistrer).', 'success');
             }
             this.textStudioTab = 'read';
+            this.renderTextStudioCharts();
         },
 
         formatRichText(raw) {
