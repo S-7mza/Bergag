@@ -70,6 +70,43 @@ class NotificationEngine:
     ROLLUP_WINDOW_HOURS = 12
 
     @staticmethod
+    def extract_notified_keys_and_pids(rows: Sequence[Any]) -> tuple[set[str], set[int]]:
+        """Collects all dedupe_keys and portal_ids across standalone & rolled-up notifications."""
+        keys: set[str] = set()
+        pids: set[int] = set()
+        for row in rows or ():
+            if isinstance(row, str):
+                keys.add(row)
+                continue
+            dk = getattr(row, "dedupe_key", None)
+            if dk:
+                keys.add(str(dk))
+            pid = getattr(row, "portal_id", None)
+            if pid is not None:
+                try:
+                    pids.add(int(pid))
+                except (TypeError, ValueError):
+                    pass
+            payload = getattr(row, "payload", None) or {}
+            if isinstance(payload, dict):
+                for rdk in payload.get("dedupe_keys") or ():
+                    if rdk:
+                        keys.add(str(rdk))
+                for sub in payload.get("items") or ():
+                    if not isinstance(sub, dict):
+                        continue
+                    sdk = sub.get("dedupe_key")
+                    if sdk:
+                        keys.add(str(sdk))
+                    spid = sub.get("portal_id")
+                    if spid is not None:
+                        try:
+                            pids.add(int(spid))
+                        except (TypeError, ValueError):
+                            pass
+        return keys, pids
+
+    @staticmethod
     async def get_or_create_preference(
         session: AsyncSession,
         user_email: str,
@@ -167,12 +204,13 @@ class NotificationEngine:
 
             if rollup_target is not None:
                 cur_payload = dict(rollup_target.payload or {})
-                items = list(cur_payload.get("items") or [])
-                if not items:
-                    items.append(
+                raw_items = list(cur_payload.get("items") or [])
+                if not raw_items:
+                    raw_items.append(
                         {
                             "portal_id": rollup_target.portal_id,
                             "source_type": rollup_target.source_type,
+                            "dedupe_key": rollup_target.dedupe_key,
                             "reference": cur_payload.get("reference"),
                             "buyer_name": cur_payload.get("buyer_name"),
                             "deadline_at": cur_payload.get("deadline_at"),
@@ -181,31 +219,75 @@ class NotificationEngine:
                             "action_url": rollup_target.action_url,
                         }
                     )
-                items.append(
-                    {
-                        "portal_id": portal_id,
-                        "source_type": source_type,
-                        "reference": payload_dict.get("reference"),
-                        "buyer_name": payload_dict.get("buyer_name"),
-                        "deadline_at": payload_dict.get("deadline_at"),
-                        "title": payload_dict.get("tender_title") or title,
-                        "score": payload_dict.get("score"),
-                        "action_url": action_url,
-                    }
+
+                deduped_items: List[Dict[str, Any]] = []
+                seen_pids: set[int] = set()
+                seen_keys: set[str] = set(str(k) for k in (cur_payload.get("dedupe_keys") or ()) if k)
+                if rollup_target.dedupe_key:
+                    seen_keys.add(str(rollup_target.dedupe_key))
+                for sub in raw_items:
+                    if not isinstance(sub, dict):
+                        continue
+                    spid = sub.get("portal_id")
+                    sdk = sub.get("dedupe_key")
+                    try:
+                        spid_int = int(spid) if spid is not None else None
+                    except (TypeError, ValueError):
+                        spid_int = None
+                    if spid_int is not None and spid_int in seen_pids:
+                        continue
+                    if sdk and str(sdk) in seen_keys and spid_int is None:
+                        continue
+                    if spid_int is not None:
+                        seen_pids.add(spid_int)
+                    if sdk:
+                        seen_keys.add(str(sdk))
+                    deduped_items.append(sub)
+
+                pid_int: Optional[int] = None
+                if portal_id is not None:
+                    try:
+                        pid_int = int(portal_id)
+                    except (TypeError, ValueError):
+                        pid_int = None
+
+                already_in_rollup = (
+                    (pid_int is not None and pid_int in seen_pids)
+                    or (dedupe_key in seen_keys)
                 )
-                rollup_target.grouped_count = len(items)
-                cur_payload["items"] = items[:25]
+                if not already_in_rollup:
+                    deduped_items.append(
+                        {
+                            "portal_id": portal_id,
+                            "source_type": source_type,
+                            "dedupe_key": dedupe_key,
+                            "reference": payload_dict.get("reference"),
+                            "buyer_name": payload_dict.get("buyer_name"),
+                            "deadline_at": payload_dict.get("deadline_at"),
+                            "title": payload_dict.get("tender_title") or title,
+                            "score": payload_dict.get("score"),
+                            "action_url": action_url,
+                        }
+                    )
+                    seen_keys.add(dedupe_key)
+                elif len(deduped_items) == len(raw_items):
+                    return rollup_target
+
+                rollup_target.grouped_count = len(deduped_items)
+                cur_payload["items"] = deduped_items[:25]
+                cur_payload["dedupe_keys"] = sorted(seen_keys)[:50]
                 rollup_target.payload = cur_payload
                 sector_label = cur_payload.get("sector_label") or sector or "votre veille"
-                rollup_target.title = f"{rollup_target.grouped_count} nouvelles offres · {sector_label}"
-                preview_refs = [
-                    (x.get("title") or x.get("reference") or f"#{x.get('portal_id')}")[:32]
-                    for x in items[:2]
-                ]
-                more_cnt = len(items) - len(preview_refs)
-                rollup_target.body = " · ".join(preview_refs) + (f" (+{more_cnt} autres)" if more_cnt > 0 else "")
-                rollup_target.action_url = f"/notifications?tab=matches&sector={sector or 'all'}"
-                rollup_target.event_type = "NEW_MATCH_ROLLUP"
+                if rollup_target.grouped_count > 1:
+                    rollup_target.title = f"{rollup_target.grouped_count} nouvelles offres · {sector_label}"
+                    preview_refs = [
+                        (x.get("title") or x.get("reference") or f"#{x.get('portal_id')}")[:32]
+                        for x in deduped_items[:2]
+                    ]
+                    more_cnt = len(deduped_items) - len(preview_refs)
+                    rollup_target.body = " · ".join(preview_refs) + (f" (+{more_cnt} autres)" if more_cnt > 0 else "")
+                    rollup_target.action_url = f"/notifications?tab=matches&sector={sector or 'all'}"
+                    rollup_target.event_type = "NEW_MATCH_ROLLUP"
                 rollup_target.updated_at = now
                 await session.flush()
                 return rollup_target

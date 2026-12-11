@@ -39,10 +39,10 @@
                     <div x-show="$store.notifications?.popoverOpen" x-cloak
                          @click.self="if ($store.notifications) { $store.notifications.popoverOpen = false; $store.notifications.openMenuId = null; }"
                          @keydown.escape.window="if ($store.notifications?.popoverOpen) { $store.notifications.popoverOpen = false; $store.notifications.openMenuId = null; }"
-                         class="fixed inset-0 z-[95] bg-black/60 sm:bg-transparent backdrop-blur-[2px] sm:backdrop-blur-none sm:pointer-events-none flex items-start justify-center sm:justify-end pt-16 sm:pt-14 px-3 sm:px-6 pb-4">
+                         class="fixed inset-0 z-[95] bg-slate-950/60 sm:bg-slate-950/20 backdrop-blur-[2px] sm:backdrop-blur-[1px] flex items-start justify-center sm:justify-end pt-16 sm:pt-14 px-3 sm:px-6 pb-4">
                         <div @click.outside="if (!$event.target.closest('.bergag-bell-btn') && $store.notifications) { $store.notifications.popoverOpen = false; $store.notifications.openMenuId = null; }"
-                             class="sm:pointer-events-auto w-full max-w-[440px] sm:w-[500px] md:w-[560px] max-h-[80dvh] flex flex-col rounded-2xl bg-[#11141b] border border-white/10 shadow-2xl overflow-hidden">
-                            <div style="flex-shrink:0;" class="px-3.5 py-2.5 border-b border-white/[0.07] flex items-center justify-between gap-2 bg-[#0a0c10]/80">
+                             class="bergag-notif-popover w-full max-w-[440px] sm:w-[500px] md:w-[560px] max-h-[80dvh] flex flex-col rounded-2xl overflow-hidden">
+                            <div style="flex-shrink:0;" class="bergag-notif-popover-hdr px-3.5 py-2.5 flex items-center justify-between gap-2">
                                 <div class="flex items-center gap-1.5 min-w-0">
                                     <span class="text-xs font-extrabold text-white">Notifications</span>
                                     <span x-show="($store.notifications?.unreadCount || 0) > 0"
@@ -76,7 +76,7 @@
                             </div>
 
                             <!-- Quick Tabs -->
-                            <div style="flex-shrink:0;" class="px-2.5 py-1.5 border-b border-white/[0.06] flex items-center gap-1 text-[11px] font-semibold bg-[#0e1117] overflow-x-auto no-scrollbar">
+                            <div style="flex-shrink:0;" class="bergag-notif-popover-tabs px-2.5 py-1.5 flex items-center gap-1 text-[11px] font-semibold overflow-x-auto no-scrollbar">
                                 <button type="button" @click="$store.notifications.setTab('unread')"
                                         :class="$store.notifications?.tab === 'unread' ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/30' : 'text-slate-400 hover:text-white'"
                                         class="px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0">Nouveautés</button>
@@ -92,7 +92,7 @@
                             </div>
 
                             <!-- Items List -->
-                            <div style="flex:1 1 0%;min-height:0;" class="overflow-y-auto divide-y divide-white/[0.05]">
+                            <div style="flex:1 1 0%;min-height:0;" class="bergag-notif-list overflow-y-auto">
                                 <div x-show="$store.notifications?.loading" class="py-12 text-center text-xs text-slate-400">Chargement...</div>
                                 <div x-show="!$store.notifications?.loading && ($store.notifications?.items || []).length === 0" class="py-10 px-5 text-center space-y-2.5">
                                     <div class="text-2xl">✨</div>

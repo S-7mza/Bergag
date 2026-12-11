@@ -86,14 +86,15 @@
         return 'it_hardware';
     }
 
-    function showToastMessage(msg, type) {
+    function showToastMessage(msg, type, duration = 5000) {
+        const safeDuration = Number(duration) > 0 ? Number(duration) : 5000;
         try {
             if (typeof window.__BERGAG_SHOW_TOAST__ === 'function') {
-                window.__BERGAG_SHOW_TOAST__(msg, type || 'info');
+                window.__BERGAG_SHOW_TOAST__(msg, type || 'info', safeDuration);
                 return;
             }
             if (window.Alpine && window.Alpine.store('app') && typeof window.Alpine.store('app').showToast === 'function') {
-                window.Alpine.store('app').showToast(msg, type || 'info');
+                window.Alpine.store('app').showToast(msg, type || 'info', safeDuration);
                 return;
             }
         } catch (e) {}
@@ -106,7 +107,7 @@
             el.style.cssText = `position:fixed;top:20px;right:20px;z-index:99999;background:${bg};color:#fff;padding:12px 16px;border-radius:12px;font:600 12px/1.4 Inter,sans-serif;box-shadow:0 10px 25px rgba(0,0,0,0.45);max-width:360px;`;
             el.textContent = msg;
             document.body.appendChild(el);
-            setTimeout(() => { if (el.parentNode) el.remove(); }, 5000);
+            setTimeout(() => { if (el.parentNode) el.remove(); }, safeDuration);
         } catch (e2) {}
     }
 
@@ -449,6 +450,9 @@
             if (forceBanner || !osDelivered) {
                 showInAppAlertBanner({ title, body, url });
             }
+            try {
+                window.dispatchEvent(new CustomEvent('bergag:pwa-alert'));
+            } catch (e) {}
             return osDelivered;
         },
 
@@ -472,6 +476,14 @@
                 if (notifRes.ok) {
                     const nPayload = await notifRes.json();
                     const nItems = Array.isArray(nPayload.items) ? nPayload.items : [];
+                    try {
+                        const bellStore = window.Alpine && typeof window.Alpine.store === 'function'
+                            ? window.Alpine.store('notifications')
+                            : null;
+                        if (bellStore && typeof bellStore.applyInboxPayload === 'function') {
+                            bellStore.applyInboxPayload(nPayload);
+                        }
+                    } catch (eSync) {}
                     if (nItems.length > 0) {
                         const mapped = nItems.map((n) => ({
                             portal_id: n.portal_id || n.id,
@@ -574,14 +586,18 @@
                 });
                 if (res.ok) {
                     const data = await res.json();
-                    if (Number(data.emitted || 0) > 0 && window.Alpine && typeof window.Alpine.store === 'function') {
+                    if (window.Alpine && typeof window.Alpine.store === 'function') {
                         const bellStore = window.Alpine.store('notifications');
-                        if (bellStore && typeof bellStore.refreshUnreadCount === 'function') {
-                            bellStore.refreshUnreadCount();
-                            if (bellStore.popoverOpen && typeof bellStore.fetchInbox === 'function') {
-                                bellStore.fetchInbox({ limit: 40 });
-                            }
+                        if (bellStore && typeof bellStore.silentRefresh === 'function') {
+                            await bellStore.silentRefresh({ withItems: true });
+                        } else if (bellStore && typeof bellStore.refreshUnreadCount === 'function') {
+                            await bellStore.refreshUnreadCount();
                         }
+                    }
+                    if (Number(data.emitted || 0) > 0) {
+                        try {
+                            window.dispatchEvent(new CustomEvent('bergag:pwa-alert'));
+                        } catch (eEvt) {}
                     }
                 }
             } catch (e) {}
@@ -1096,7 +1112,7 @@
                         Promise.allSettled(tasks),
                         new Promise((resolve) => setTimeout(resolve, 6500)),
                     ]);
-                    showToastMessage('Données & suivi actualisés.', 'success');
+                    showToastMessage('Données & suivi actualisés.', 'success', 2000);
                 } else {
                     window.location.reload();
                     return;

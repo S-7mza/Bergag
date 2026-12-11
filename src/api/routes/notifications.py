@@ -57,12 +57,34 @@ def _serialize_notification(
         if live_top is not None:
             raw_payload["score"] = live_top
 
+    grouped_count = n.grouped_count
+    title_out = n.title
+    body_out = n.body
+
     if isinstance(raw_payload.get("items"), list):
         norm_items = []
+        seen_sub_pids = set()
+        seen_sub_fallback = set()
         for sub in raw_payload["items"]:
             if isinstance(sub, dict):
                 sub_copy = dict(sub)
                 sub_pid = sub_copy.get("portal_id")
+                if sub_pid is not None:
+                    try:
+                        pid_key = int(sub_pid)
+                        if pid_key in seen_sub_pids:
+                            continue
+                        seen_sub_pids.add(pid_key)
+                    except (TypeError, ValueError):
+                        pass
+                else:
+                    fb_key = (
+                        sub_copy.get("dedupe_key")
+                        or f"{sub_copy.get('reference') or ''}|{sub_copy.get('title') or ''}"
+                    )
+                    if fb_key in seen_sub_fallback:
+                        continue
+                    seen_sub_fallback.add(fb_key)
                 if live_scores and sub_pid is not None:
                     live_sub = live_scores.get((int(sub_pid), row_sector))
                     if live_sub is not None:
@@ -75,6 +97,18 @@ def _serialize_notification(
                 norm_items.append(sub_copy)
             else:
                 norm_items.append(sub)
+        if len(norm_items) != len(raw_payload["items"]) and len(norm_items) > 0:
+            grouped_count = len(norm_items)
+            if isinstance(title_out, str) and re.match(r"^\d+\s+nouvelles offres\b", title_out):
+                title_out = re.sub(r"^\d+", str(grouped_count), title_out, count=1)
+            preview_refs = [
+                (x.get("title") or x.get("reference") or f"#{x.get('portal_id')}")[:32]
+                for x in norm_items[:2]
+                if isinstance(x, dict)
+            ]
+            if preview_refs:
+                more_cnt = len(norm_items) - len(preview_refs)
+                body_out = " · ".join(preview_refs) + (f" (+{more_cnt} autres)" if more_cnt > 0 else "")
         raw_payload["items"] = norm_items
 
     return {
@@ -82,12 +116,12 @@ def _serialize_notification(
         "priority": n.priority,
         "category": n.category,
         "event_type": n.event_type,
-        "grouped_count": n.grouped_count,
+        "grouped_count": grouped_count,
         "portal_id": n.portal_id,
         "source_type": n.source_type,
         "sector": n.sector,
-        "title": n.title,
-        "body": n.body,
+        "title": title_out,
+        "body": body_out,
         "payload": raw_payload,
         "action_url": _normalize_action_url(n.action_url, n.portal_id, n.source_type),
         "is_read": n.is_read,
@@ -1004,17 +1038,18 @@ async def _bridge_items_to_bell(
         return 0
 
     pids = list(score_by_pid.keys())
-    candidate_keys = [f"new_match:{pid}:{chosen_profile}" for pid in pids]
-    existing_keys = set(
-        (
-            await session.execute(
-                select(Notification.dedupe_key).where(
-                    Notification.user_email == clean_email,
-                    Notification.dedupe_key.in_(candidate_keys),
-                )
+    existing_notifs = (
+        await session.execute(
+            select(Notification)
+            .where(
+                Notification.user_email == clean_email,
+                Notification.category == "new_match",
             )
-        ).scalars().all()
-    )
+            .order_by(desc(Notification.created_at))
+            .limit(500)
+        )
+    ).scalars().all()
+    existing_keys, existing_pids = NotificationEngine.extract_notified_keys_and_pids(existing_notifs)
     muted_pids = set(
         (
             await session.execute(
@@ -1031,7 +1066,9 @@ async def _bridge_items_to_bell(
     pending_pids = [
         pid
         for pid in pids
-        if f"new_match:{pid}:{chosen_profile}" not in existing_keys and str(pid) not in muted_pids
+        if f"new_match:{pid}:{chosen_profile}" not in existing_keys
+        and pid not in existing_pids
+        and str(pid) not in muted_pids
     ]
     if not pending_pids:
         return 0

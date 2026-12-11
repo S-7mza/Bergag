@@ -582,6 +582,14 @@ def test_avis_and_ao_detail_pages_show_published_time():
     assert "formatShortDate(tender.published_at, false)" not in ao_html
 
 
+def test_home_theme_switcher_unified_inside_plus_menu():
+    home_html = client.get("/").text
+    assert "Passer au mode sombre (Black)" not in home_html
+    assert "Apparence" in home_html
+    assert "toggleTheme('light')" in home_html
+    assert "toggleTheme('dark')" in home_html
+
+
 def test_admin_ao_awards_catchup_and_jal_backfill_ui_and_routes(monkeypatch):
     from unittest.mock import AsyncMock
     import src.core.redis_bus as redis_bus

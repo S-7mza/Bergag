@@ -128,4 +128,68 @@ async def test_emit_notification_rolls_up_unread_p2_matches():
     assert updated.event_type == "NEW_MATCH_ROLLUP"
     assert updated.action_url == "/notifications?tab=matches&sector=it_hardware"
     assert len(updated.payload["items"]) == 2
+    assert "match:it_hardware:1002" in updated.payload["dedupe_keys"]
     mock_session.add.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_emit_notification_does_not_duplicate_existing_rollup_item():
+    now = datetime(2026, 12, 11, 14, 0, tzinfo=timezone.utc)
+    existing_rollup = Notification(
+        id=uuid.uuid4(),
+        user_email="sales@bergag.ma",
+        priority="P2",
+        category="new_match",
+        event_type="NEW_MATCH_ROLLUP",
+        dedupe_key="new_match:1001:it_hardware",
+        group_key="new_match:it_hardware:2026-12-11-14",
+        grouped_count=6,
+        portal_id=1001,
+        source_type="bdc",
+        sector="it_hardware",
+        title="6 nouvelles offres · Matériel IT",
+        body="Serveurs · Switchs (+4 autres)",
+        payload={
+            "sector_label": "Matériel IT",
+            "items": [
+                {"portal_id": 1001, "title": "Serveurs"},
+                {"portal_id": 1002, "title": "Switchs"},
+                {"portal_id": 1002, "title": "Switchs"},
+                {"portal_id": 1002, "title": "Switchs"},
+            ],
+        },
+        action_url="/notifications?tab=matches&sector=it_hardware",
+        is_read=False,
+    )
+
+    mock_session = AsyncMock()
+    mock_session.execute.side_effect = [
+        _scalar_res(None),             # dedupe check for 1002
+        _scalar_res(None),             # muted check for 1002
+        _scalar_res(existing_rollup),  # existing unread rollup target
+    ]
+
+    updated = await NotificationEngine.emit_notification(
+        mock_session,
+        user_email="sales@bergag.ma",
+        priority="P2",
+        category="new_match",
+        event_type="NEW_MATCH_ROLLUP",
+        dedupe_key="new_match:1002:special_ai_hybrid",
+        group_key="new_match:it_hardware:2026-12-11-14",
+        title="Switchs",
+        body="Score 76%",
+        portal_id=1002,
+        source_type="bdc",
+        sector="it_hardware",
+        payload={"tender_title": "Switchs", "score": 76.0, "sector_label": "Matériel IT"},
+        action_url="/avis/1002",
+        now_utc=now,
+    )
+
+    assert updated is existing_rollup
+    assert updated.grouped_count == 2
+    assert [i["portal_id"] for i in updated.payload["items"]] == [1001, 1002]
+    keys, pids = NotificationEngine.extract_notified_keys_and_pids([updated])
+    assert "new_match:1001:it_hardware" in keys
+    assert pids == {1001, 1002}

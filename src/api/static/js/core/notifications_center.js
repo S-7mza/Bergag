@@ -41,7 +41,7 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
             if (typeof window.__BERGAG_SHOW_TOAST__ === 'function') {
-                window.__BERGAG_SHOW_TOAST__(msg, type);
+                window.__BERGAG_SHOW_TOAST__(msg, type, duration);
             }
         } catch (e) {}
     }
@@ -62,11 +62,35 @@ document.addEventListener('alpine:init', () => {
         expandedGroupId: null,
         _pollTimer: null,
         _started: false,
+        _listenersBound: false,
 
         init() {
             if (this._started) return;
             this._started = true;
+            this._bindRealtimeListeners();
             setTimeout(() => this._bootstrap(), 350);
+        },
+
+        _bindRealtimeListeners() {
+            if (this._listenersBound) return;
+            this._listenersBound = true;
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible' && this._hasAuthContext()) {
+                    this.refreshUnreadCount();
+                }
+            });
+            window.addEventListener('bergag:pwa-alert', () => {
+                if (this._hasAuthContext()) {
+                    this.silentRefresh({ withItems: true });
+                }
+            });
+            if ('serviceWorker' in navigator && typeof navigator.serviceWorker.addEventListener === 'function') {
+                navigator.serviceWorker.addEventListener('message', (ev) => {
+                    if (ev?.data?.type === 'BERGAG_NOTIFICATION_SYNC' && this._hasAuthContext()) {
+                        this.silentRefresh({ withItems: true });
+                    }
+                });
+            }
         },
 
         _hasAuthContext() {
@@ -76,20 +100,63 @@ document.addEventListener('alpine:init', () => {
             return Boolean(_getToken());
         },
 
+        applyInboxPayload(data) {
+            if (!data || typeof data !== 'object') return;
+            const incoming = Array.isArray(data.items) ? data.items : [];
+            if (this.tab === 'unread') {
+                this.items = incoming;
+            }
+            if (data.unread_count !== undefined) {
+                this.unreadCount = Number(data.unread_count || 0);
+            }
+            if (data.p0_unread_count !== undefined) {
+                this.p0UnreadCount = Number(data.p0_unread_count || 0);
+            }
+            if (data.last_seen_at !== undefined) {
+                this.lastSeenAt = data.last_seen_at || null;
+            }
+            const firstP0 = incoming.find((x) => !x.is_read && x.priority === 'P0');
+            this.latestP0 = firstP0 || (this.p0UnreadCount === 0 ? null : this.latestP0);
+        },
+
+        async silentRefresh({ withItems = false } = {}) {
+            try {
+                if (withItems) {
+                    const params = new URLSearchParams({ tab: this.tab, limit: '40' });
+                    const res = await _apiFetch('/api/notifications?' + params.toString(), { method: 'GET' });
+                    if (res.ok) {
+                        const data = await res.json();
+                        this.applyInboxPayload(data);
+                        return true;
+                    }
+                }
+                return await this.refreshUnreadCount();
+            } catch (e) {
+                return false;
+            }
+        },
+
         async _bootstrap() {
-            // Try unread-count once if token or cookie session may be active
+            const prevUnread = this.unreadCount;
             const ok = await this.refreshUnreadCount();
+            if (ok && this.unreadCount > 0 && this.unreadCount !== prevUnread && this.items.length === 0) {
+                this.silentRefresh({ withItems: true });
+            }
             if (!ok && !this._hasAuthContext()) {
                 setTimeout(() => this._bootstrap(), 2500);
-                return;
+            } else {
+                await this.loadWatches();
             }
-            await this.loadWatches();
             if (!this._pollTimer) {
-                this._pollTimer = setInterval(() => {
-                    if (document.visibilityState === 'visible') {
-                        this.refreshUnreadCount();
+                this._pollTimer = setInterval(async () => {
+                    if (document.visibilityState === 'visible' && this._hasAuthContext()) {
+                        const before = this.unreadCount;
+                        const refreshed = await this.refreshUnreadCount();
+                        if (refreshed && this.unreadCount > before) {
+                            this.silentRefresh({ withItems: true });
+                        }
                     }
-                }, 60 * 1000);
+                }, 20 * 1000);
             }
         },
 

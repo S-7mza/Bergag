@@ -756,7 +756,7 @@
                 },
 
                 init() {
-                    window.__BERGAG_SHOW_TOAST__ = (msg, type) => this.showToast(msg, type);
+                    window.__BERGAG_SHOW_TOAST__ = (msg, type, duration) => this.showToast(msg, type, duration);
                     window.__bergagPullRefreshHandler = async () => {
                         if (!this.isAuthenticated) return;
                         const jobs = [this.fetchFeed(), this.fetchMarketPulse()];
@@ -1276,7 +1276,7 @@
 
 
 
-                showToast(message, type = 'success') {
+                showToast(message, type = 'success', duration = 5000) {
 
                     const formatted = this.formatErrorMessage(message);
 
@@ -1284,7 +1284,8 @@
 
                     this.toasts.push({ id, message: formatted, type });
 
-                    setTimeout(() => this.removeToast(id), 5000);
+                    const safeDuration = Number(duration) > 0 ? Number(duration) : 5000;
+                    setTimeout(() => this.removeToast(id), safeDuration);
 
                 },
 

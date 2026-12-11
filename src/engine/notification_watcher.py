@@ -647,20 +647,21 @@ async def evaluate_new_matches_for_users(
 
         user_candidates.sort(key=lambda x: (x[0], x[1]))
 
-        # Filter out already-emitted dedupe keys and muted tenders BEFORE applying the 15-item cap
+        # Filter out already-emitted dedupe keys / rolled-up portal_ids and muted tenders BEFORE applying the 15-item cap
         fresh_candidates = []
         if user_candidates:
-            candidate_keys = [f"new_match:{cand[2]}:{cand[4][1]}" for cand in user_candidates]
-            existing_dedupes = set(
-                (
-                    await session.execute(
-                        select(Notification.dedupe_key).where(
-                            Notification.user_email == u_email,
-                            Notification.dedupe_key.in_(candidate_keys),
-                        )
+            existing_notifs = (
+                await session.execute(
+                    select(Notification)
+                    .where(
+                        Notification.user_email == u_email,
+                        Notification.category == "new_match",
                     )
-                ).scalars().all()
-            )
+                    .order_by(desc(Notification.created_at))
+                    .limit(500)
+                )
+            ).scalars().all()
+            existing_dedupes, existing_pids = NotificationEngine.extract_notified_keys_and_pids(existing_notifs)
             candidate_pids = [str(cand[2]) for cand in user_candidates]
             muted_pids = set(
                 (
@@ -678,6 +679,7 @@ async def evaluate_new_matches_for_users(
                 cand
                 for cand in user_candidates
                 if f"new_match:{cand[2]}:{cand[4][1]}" not in existing_dedupes
+                and int(cand[2]) not in existing_pids
                 and str(cand[2]) not in muted_pids
             ]
 

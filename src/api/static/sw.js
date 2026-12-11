@@ -2,7 +2,7 @@
  * Bergag Progressive Web App Service Worker (root scope "/")
  * Handles installability, lightweight static asset caching, and >=70% BDC/AO OS notifications.
  */
-const SW_CACHE_VERSION = 'bergag-pwa-v6';
+const SW_CACHE_VERSION = 'bergag-pwa-v7';
 const PRECACHE_ASSETS = [
     '/static/manifest.json',
     '/static/css/app.css',
@@ -123,14 +123,23 @@ self.addEventListener('push', (event) => {
             : '/'
     );
     event.waitUntil(
-        self.registration.showNotification(title, {
-            body: payload.body || 'Nouvelle opportunité détectée sur marchespublics.gov.ma',
-            icon: '/static/icons/icon-192.png',
-            badge: '/static/icons/icon-192.png',
-            tag: payload.tag || `bergag-push-${payload.portal_id || 'alert'}`,
-            renotify: true,
-            data: { url: targetUrl },
-        })
+        Promise.all([
+            self.registration.showNotification(title, {
+                body: payload.body || 'Nouvelle opportunité détectée sur marchespublics.gov.ma',
+                icon: '/static/icons/icon-192.png',
+                badge: '/static/icons/icon-192.png',
+                tag: payload.tag || `bergag-push-${payload.portal_id || 'alert'}`,
+                renotify: true,
+                data: { url: targetUrl },
+            }),
+            self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+                windowClients.forEach((client) => {
+                    try {
+                        client.postMessage({ type: 'BERGAG_NOTIFICATION_SYNC', payload });
+                    } catch (e) {}
+                });
+            }).catch(() => null),
+        ])
     );
 });
 

@@ -380,3 +380,55 @@ def test_list_notifications_refreshes_stale_bell_scores_from_feed_cache():
         _FEED_SCORED_CACHE.pop(("special_ai_hybrid", "ao"), None)
         app.dependency_overrides.pop(get_db_session, None)
 
+
+def test_serialize_notification_deduplicates_legacy_rollup_items():
+    from src.api.routes.notifications import _serialize_notification
+
+    corrupted_rollup = Notification(
+        id=uuid.uuid4(),
+        user_email="analyst@bergag.ma",
+        priority="P2",
+        category="new_match",
+        event_type="NEW_MATCH_ROLLUP",
+        dedupe_key="new_match:1001:it_hardware",
+        grouped_count=6,
+        portal_id=1001,
+        source_type="bdc",
+        sector="it_hardware",
+        title="6 nouvelles offres · Matériel IT",
+        body="Avis A · Avis B (+4 autres)",
+        payload={
+            "items": [
+                {"portal_id": 1001, "source_type": "bdc", "title": "Avis A"},
+                {"portal_id": 1002, "source_type": "bdc", "title": "Avis B"},
+                {"portal_id": 1002, "source_type": "bdc", "title": "Avis B"},
+                {"portal_id": 1002, "source_type": "bdc", "title": "Avis B"},
+                {"portal_id": 1002, "source_type": "bdc", "title": "Avis B"},
+                {"portal_id": 1002, "source_type": "bdc", "title": "Avis B"},
+            ]
+        },
+        action_url="/notifications?tab=matches&sector=it_hardware",
+        is_read=False,
+    )
+    ser = _serialize_notification(corrupted_rollup)
+    assert ser["grouped_count"] == 2
+    assert ser["title"] == "2 nouvelles offres · Matériel IT"
+    assert len(ser["payload"]["items"]) == 2
+    assert [x["portal_id"] for x in ser["payload"]["items"]] == [1001, 1002]
+
+
+def test_pwa_and_sw_auto_sync_bell_badge_without_clicking():
+    client = TestClient(app)
+    pwa_js = client.get("/static/js/core/pwa.js").text
+    nc_js = client.get("/static/js/core/notifications_center.js").text
+    sw_js = client.get("/static/sw.js").text
+
+    assert "applyInboxPayload" in pwa_js
+    assert "bergag:pwa-alert" in pwa_js
+    assert "silentRefresh" in pwa_js
+    assert "applyInboxPayload(" in nc_js
+    assert "silentRefresh(" in nc_js
+    assert "bergag:pwa-alert" in nc_js
+    assert "BERGAG_NOTIFICATION_SYNC" in nc_js
+    assert "BERGAG_NOTIFICATION_SYNC" in sw_js
+
