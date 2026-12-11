@@ -215,8 +215,11 @@ document.addEventListener('alpine:init', () => {
             const src = String(target?.source_type || item?.source_type || 'bdc').toLowerCase();
             const popupMatch = rawUrl.match(/[?&]tender=(\d+)/);
             const resolvedPid = popupMatch ? popupMatch[1] : pid;
-            if (popupMatch || (!rawUrl && resolvedPid)) {
-                return src === 'ao' ? `/ao/${resolvedPid}` : `/avis/${resolvedPid}`;
+            const isLegacyAwardRadar = rawUrl.startsWith('/radar?competitor=') && Boolean(resolvedPid);
+            const isAwardOutcome = ['DOSSIER_AWARDED_COMPETITOR', 'DOSSIER_AWARDED_SELF'].includes(target?.event_type || '') && Boolean(resolvedPid);
+            if (popupMatch || isLegacyAwardRadar || isAwardOutcome || (!rawUrl && resolvedPid)) {
+                const isAo = src === 'ao' || Number(resolvedPid) >= 10000000000;
+                return isAo ? `/ao/${resolvedPid}` : `/avis/${resolvedPid}`;
             }
             return rawUrl || item?.action_url || '/notifications';
         },
@@ -432,6 +435,49 @@ document.addEventListener('alpine:init', () => {
             if (diffSec < 3600) return `Il y a ${Math.floor(diffSec / 60)} min`;
             if (diffSec < 86400) return `Il y a ${Math.floor(diffSec / 3600)} h`;
             return `Il y a ${Math.floor(diffSec / 86400)} j`;
+        },
+
+        formatPublishedAt(raw) {
+            if (!raw) return '';
+            const txt = String(raw).trim();
+            if (!txt) return '';
+            if (/^\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}$/.test(txt)) {
+                return txt;
+            }
+            const parsed = new Date(txt);
+            if (isNaN(parsed.getTime())) return txt;
+            try {
+                const parts = new Intl.DateTimeFormat('fr-FR', {
+                    timeZone: 'Africa/Casablanca',
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                }).formatToParts(parsed);
+                const map = {};
+                for (const p of parts) {
+                    if (p.type !== 'literal') map[p.type] = p.value;
+                }
+                if (map.day && map.month && map.year && map.hour && map.minute) {
+                    return `${map.day}/${map.month}/${map.year} ${map.hour}:${map.minute}`;
+                }
+            } catch (e) {}
+            const dd = String(parsed.getDate()).padStart(2, '0');
+            const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+            const yyyy = parsed.getFullYear();
+            const hh = String(parsed.getHours()).padStart(2, '0');
+            const mi = String(parsed.getMinutes()).padStart(2, '0');
+            return `${dd}/${mm}/${yyyy} ${hh}:${mi}`;
+        },
+
+        getPublishedAt(item, sub = null) {
+            if (!item || item.is_read || item.category !== 'new_match') return '';
+            const raw = sub
+                ? (sub.published_at || '')
+                : (item.payload?.published_at || item.payload?.items?.[0]?.published_at || '');
+            return this.formatPublishedAt(raw);
         },
 
         eventBadge(item) {

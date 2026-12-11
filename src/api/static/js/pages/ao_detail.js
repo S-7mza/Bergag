@@ -46,6 +46,12 @@ function aoDetailPage(portalId) {
                 }
                 this.tender = await res.json();
                 this.pipelineAction = this.tender?.pipeline_action || '';
+                if (this.tender?.outcome?.bid_amount_mad) {
+                    this.bidAmountInput = this.tender.outcome.bid_amount_mad;
+                }
+                if (this.tender?.outcome?.status === 'attribue') {
+                    this.accConcurrence = true;
+                }
                 this.loading = false;
 
                 window.BergagAPI.get(`/api/tenders/${this.portalId}/pricing?target_margin_pct=${this.targetMarginPct}&profile_name=${encodeURIComponent(profile)}`)

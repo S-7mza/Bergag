@@ -1,0 +1,153 @@
+<!-- Official Attribution Banner (Visible ONLY when the Avis/AO has an attribution) -->
+<div x-show="tender.outcome && tender.outcome.status === 'attribue'" x-cloak
+     class="mt-2.5 p-3 sm:p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/35 space-y-3 text-xs">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+            <span class="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-mono font-bold text-[10px] uppercase tracking-wider shrink-0">
+                🏆 Marché Attribué
+            </span>
+            <span x-show="tender.outcome?.awarded_at"
+                  class="text-[11px] font-mono text-slate-400"
+                  x-text="'Publié le ' + tender.outcome.awarded_at"></span>
+            <span x-show="postMortemAnalysis?.verdictBadge"
+                  class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
+                  :class="{
+                      'bg-rose-500/15 border-rose-500/40 text-rose-300': postMortemAnalysis?.verdictBadge?.tone === 'danger',
+                      'bg-amber-500/15 border-amber-500/40 text-amber-200': postMortemAnalysis?.verdictBadge?.tone === 'warning',
+                      'bg-sky-500/15 border-sky-500/40 text-sky-200': postMortemAnalysis?.verdictBadge?.tone === 'info',
+                      'bg-emerald-500/15 border-emerald-500/40 text-emerald-200': postMortemAnalysis?.verdictBadge?.tone === 'ok'
+                  }"
+                  x-text="postMortemAnalysis?.verdictBadge?.text"></span>
+        </div>
+        <div class="font-mono font-black text-sm text-emerald-300 tabular-nums shrink-0"
+             x-text="tender.outcome?.awarded_amount_ttc ? (Math.round(tender.outcome.awarded_amount_ttc).toLocaleString('fr-FR') + ' DH TTC') : 'Montant non publié'"></div>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-200 min-w-0">
+            <span>
+                Attributaire :
+                <strong class="text-white font-bold" x-text="tender.outcome?.winner_name || 'Non précisé'"></strong>
+            </span>
+            <span x-show="tender.outcome?.devis_count"
+                  class="font-mono text-slate-300"
+                  x-text="'· ' + tender.outcome.devis_count + ' devis reçus'"></span>
+            <span x-show="postMortemAnalysis?.myBidGapTtc !== null && postMortemAnalysis?.myBidGapTtc !== undefined"
+                  class="font-mono font-semibold"
+                  :class="postMortemAnalysis?.myBidGapTtc > 0 ? 'text-amber-300' : 'text-emerald-300'"
+                  x-text="'· Écart votre offre : ' + (postMortemAnalysis?.myBidGapTtc > 0 ? '+' : '') + Math.round(postMortemAnalysis?.myBidGapTtc || 0).toLocaleString('fr-FR') + ' DH (' + (postMortemAnalysis?.myBidGapPct > 0 ? '+' : '') + (postMortemAnalysis?.myBidGapPct ?? 0) + '%)'"></span>
+        </div>
+        <div class="no-print flex flex-wrap items-center gap-2 shrink-0">
+            <button type="button" x-show="postMortemAnalysis?.hasAwardedPrice"
+                    @click="accPricing = true; matchWinnerPrice(); $nextTick(() => document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
+                    class="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold transition-colors">
+                🎯 Simuler marge gagnante
+            </button>
+            <a x-show="tender.outcome?.winner_name"
+               :href="'/radar?competitor=' + encodeURIComponent(tender.outcome?.winner_name || '')"
+               class="text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 underline decoration-indigo-500/40">
+                Voir fiche concurrent →
+            </a>
+        </div>
+    </div>
+
+    <!-- Post-Mortem Price & Implied Margin Breakdown (Always visible when awarded price is known) -->
+    <div x-show="postMortemAnalysis?.hasAwardedPrice" x-cloak
+         class="pt-2.5 border-t border-emerald-500/20 space-y-2">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]">
+            <div class="rounded-lg bg-slate-950/75 border border-slate-800/90 p-2">
+                <span class="block text-[9px] uppercase text-slate-400">Plancher Coût (0%)</span>
+                <span class="font-bold text-slate-100 block" x-text="formatMadAmount(postMortemAnalysis?.simFloorTtc)"></span>
+                <span class="text-[9px] text-slate-400 block" x-text="'HT : ' + formatMadAmount(postMortemAnalysis?.simCostHt)"></span>
+            </div>
+            <div class="rounded-lg bg-slate-950/75 border border-indigo-500/30 p-2">
+                <span class="block text-[9px] uppercase text-indigo-300" x-text="postMortemAnalysis?.refLabel + ' (' + postMortemAnalysis?.refMarginPct + '%)'"></span>
+                <span class="font-bold text-indigo-200 block" x-text="formatMadAmount(postMortemAnalysis?.refRecTtc)"></span>
+                <span x-show="postMortemAnalysis?.gapVsRefPct !== null"
+                      class="text-[9px] block font-semibold"
+                      :class="postMortemAnalysis?.gapVsRefPct < 0 ? 'text-amber-300' : 'text-emerald-300'"
+                      x-text="'Gagnant : ' + (postMortemAnalysis?.gapVsRefPct > 0 ? '+' : '') + postMortemAnalysis?.gapVsRefPct + '%'"></span>
+            </div>
+            <div class="rounded-lg bg-slate-950/75 border border-slate-800/90 p-2">
+                <span class="block text-[9px] uppercase text-slate-400">Votre Offre Soumise</span>
+                <template x-if="postMortemAnalysis?.myBidTtc">
+                    <div>
+                        <span class="font-bold text-cyan-300 block" x-text="formatMadAmount(postMortemAnalysis?.myBidTtc)"></span>
+                        <button type="button" @click="editPostMortemBidOpen = !editPostMortemBidOpen"
+                                class="no-print text-[9px] text-slate-400 hover:text-white underline">Modifier</button>
+                    </div>
+                </template>
+                <template x-if="!postMortemAnalysis?.myBidTtc">
+                    <div class="pt-0.5">
+                        <button type="button" @click="editPostMortemBidOpen = !editPostMortemBidOpen"
+                                class="no-print px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] text-cyan-300 font-semibold">
+                            + Saisir offre
+                        </button>
+                    </div>
+                </template>
+            </div>
+            <div class="rounded-lg bg-slate-950/75 border p-2"
+                 :class="(postMortemAnalysis?.winnerImpliedMarginPct ?? 0) < 0 ? 'border-rose-500/45' : ((postMortemAnalysis?.winnerImpliedMarginPct ?? 0) < 10 ? 'border-amber-500/45' : 'border-emerald-500/40')">
+                <span class="block text-[9px] uppercase text-slate-400">Marge Implicite Gagnant</span>
+                <span class="font-black text-sm block"
+                      :class="(postMortemAnalysis?.winnerImpliedMarginPct ?? 0) < 0 ? 'text-rose-300' : ((postMortemAnalysis?.winnerImpliedMarginPct ?? 0) < 10 ? 'text-amber-300' : 'text-emerald-300')"
+                      x-text="postMortemAnalysis?.winnerImpliedMarginPct !== null ? ((postMortemAnalysis?.winnerImpliedMarginPct > 0 ? '+' : '') + postMortemAnalysis?.winnerImpliedMarginPct + '%') : '—'"></span>
+                <span class="text-[9px] text-slate-400 block"
+                      x-text="postMortemAnalysis?.winnerImpliedMarginDh !== null ? ((postMortemAnalysis?.winnerImpliedMarginDh > 0 ? '+' : '') + formatMadAmount(postMortemAnalysis?.winnerImpliedMarginDh) + ' HT') : ''"></span>
+            </div>
+        </div>
+
+        <div x-show="postMortemAnalysis?.gapVsAoEstPct !== null" class="text-[10px] font-mono text-slate-300 flex flex-wrap items-center gap-2">
+            <span x-text="'Est. MO officielle : ' + formatMadAmount(postMortemAnalysis?.aoEstMad)"></span>
+            <span class="px-1.5 py-0.5 rounded border"
+                  :class="(postMortemAnalysis?.gapVsAoEstPct ?? 0) < -20 ? 'bg-amber-500/15 border-amber-500/35 text-amber-200' : ((postMortemAnalysis?.gapVsAoEstPct ?? 0) > 20 ? 'bg-rose-500/15 border-rose-500/35 text-rose-200' : 'bg-slate-900 border-slate-700 text-slate-200')"
+                  x-text="'Écart attributaire / Est. MO : ' + ((postMortemAnalysis?.gapVsAoEstPct ?? 0) > 0 ? '+' : '') + postMortemAnalysis?.gapVsAoEstPct + '%'"></span>
+        </div>
+
+        <!-- Inline Bid Amount Editor for Post-Mortem -->
+        <div x-show="editPostMortemBidOpen" x-cloak class="no-print flex flex-wrap items-center gap-2 pt-1">
+            <label class="text-[10px] text-cyan-300 font-bold">Montant de votre offre TTC (DH) :</label>
+            <input type="number" min="0" step="any" x-model="bidAmountInput" placeholder="Ex: 78500"
+                   class="w-36 px-2.5 py-1 rounded-lg bg-slate-950 border border-cyan-500/40 font-mono text-xs text-white outline-none">
+            <button type="button" @click="recordPostMortemBid()" :disabled="bidAmountSaving"
+                    class="px-2.5 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-[11px] disabled:opacity-50">
+                <span x-text="bidAmountSaving ? '⏳...' : '💾 Enregistrer'"></span>
+            </button>
+            <button type="button" @click="editPostMortemBidOpen = false"
+                    class="px-2 py-1 rounded-lg bg-slate-900 text-slate-400 hover:text-white text-[11px]">Annuler</button>
+        </div>
+    </div>
+</div>
+
+<!-- Non-Attribution Closed Outcome Banner (Cancelled / Infructueux / Replaced) -->
+<div x-show="tender.outcome && ['annule', 'infructueux', 'replaced'].includes(tender.outcome.status)" x-cloak
+     class="mt-2.5 p-3 sm:p-3.5 rounded-xl border space-y-2 text-xs"
+     :class="tender.outcome?.status === 'infructueux' ? 'bg-amber-500/10 border-amber-500/35' : 'bg-rose-500/10 border-rose-500/35'">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+            <span class="px-2 py-0.5 rounded-md font-mono font-bold text-[10px] uppercase tracking-wider border"
+                  :class="tender.outcome?.status === 'infructueux' ? 'bg-amber-500/20 border-amber-500/40 text-amber-200' : 'bg-rose-500/20 border-rose-500/40 text-rose-200'"
+                  x-text="tender.outcome?.status === 'infructueux' ? '⚠️ Marché Infructueux' : (tender.outcome?.status === 'replaced' ? '🔄 Annulé &amp; Remplacé' : '🚫 Consultation Annulée')"></span>
+            <span x-show="tender.outcome?.last_checked_at" class="text-[10px] font-mono text-slate-400"
+                  x-text="'Vérifié le ' + tender.outcome.last_checked_at"></span>
+        </div>
+        <a x-show="tender.outcome?.superseded_by_portal_id"
+           :href="(tender.source_type === 'ao' ? '/ao/' : '/avis/') + tender.outcome.superseded_by_portal_id"
+           class="no-print px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-200 font-semibold text-[11px]">
+            Voir consultation de remplacement →
+        </a>
+    </div>
+    <p x-show="tender.outcome?.cancellation_reason" class="text-[11px] text-slate-200 leading-snug"
+       x-text="tender.outcome.cancellation_reason"></p>
+</div>
+
+<!-- Closed & Awaiting Outcome Strip (Deadline passed, analysis & pricing still fully open) -->
+<div x-show="isClosedTender && (!tender.outcome || !['attribue', 'annule', 'infructueux', 'replaced'].includes(tender.outcome.status))" x-cloak
+     class="mt-2.5 px-3 py-2 rounded-xl bg-slate-900/80 border border-slate-700/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
+    <div class="flex items-center gap-2">
+        <span class="px-2 py-0.5 rounded-md bg-purple-500/15 border border-purple-500/35 text-purple-200 font-mono font-bold text-[10px] uppercase">⏳ Clôturé</span>
+        <span>Délai expiré (résultat en attente) — Le chiffrage et l'analyse IA restent utilisables ci-dessous.</span>
+    </div>
+    <span x-show="tender.outcome?.bid_amount_mad" class="font-mono text-cyan-300 font-semibold"
+          x-text="'Votre offre : ' + formatMadAmount(tender.outcome?.bid_amount_mad)"></span>
+</div>

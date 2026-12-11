@@ -214,6 +214,7 @@ class NotificationEngine:
                             "reference": cur_payload.get("reference"),
                             "buyer_name": cur_payload.get("buyer_name"),
                             "deadline_at": cur_payload.get("deadline_at"),
+                            "published_at": cur_payload.get("published_at"),
                             "title": cur_payload.get("tender_title") or rollup_target.title,
                             "score": cur_payload.get("score"),
                             "action_url": rollup_target.action_url,
@@ -264,11 +265,14 @@ class NotificationEngine:
                             "reference": payload_dict.get("reference"),
                             "buyer_name": payload_dict.get("buyer_name"),
                             "deadline_at": payload_dict.get("deadline_at"),
+                            "published_at": payload_dict.get("published_at"),
                             "title": payload_dict.get("tender_title") or title,
                             "score": payload_dict.get("score"),
                             "action_url": action_url,
                         }
                     )
+                    if payload_dict.get("published_at"):
+                        cur_payload["published_at"] = payload_dict.get("published_at")
                     seen_keys.add(dedupe_key)
                 elif len(deduped_items) == len(raw_items):
                     return rollup_target

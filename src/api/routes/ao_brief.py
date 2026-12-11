@@ -1120,6 +1120,21 @@ async def apply_ao_ai_proposals(
                 default_tva_rate=float(payload.tva_rate or 20.0),
                 saved_override=ov_obj,
             )
+            prep_state["analysis_meta"]["ai_pricing_snapshot"] = {
+                "source_label": "Reco IA (Étude)",
+                "base_cost_ht": updated_pricing.get("base_cost_ht"),
+                "logistics_cost_mad": updated_pricing.get("logistics_cost_mad"),
+                "target_margin_pct": updated_pricing.get("target_margin_pct"),
+                "tva_rate": updated_pricing.get("tva_rate"),
+                "floor_price_ttc": updated_pricing.get("floor_price_ttc"),
+                "recommended_bid_ttc": updated_pricing.get("recommended_bid_ttc"),
+                "line_costs_ht": {
+                    str(ln.get("key")): ln.get("unit_cost_ht")
+                    for ln in (updated_pricing.get("line_estimates") or [])
+                },
+                "updated_by": user.email,
+                "applied_at": datetime.now(timezone.utc).isoformat(),
+            }
 
         # Apply AI Checklist items (deduplicated, matching bid_prep.py Prep Studio schema)
         if payload.apply_checklist and payload.checklist_items:

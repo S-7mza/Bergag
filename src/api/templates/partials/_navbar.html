@@ -121,6 +121,11 @@
                                                     </div>
                                                     <div class="text-xs font-bold text-white leading-snug line-clamp-1" x-text="it.title"></div>
                                                     <div class="text-[11px] text-slate-400 line-clamp-1" x-text="it.body"></div>
+                                                    <div x-show="$store.notifications?.getPublishedAt(it)"
+                                                         class="flex items-center gap-1 pt-0.5 text-[9px] leading-tight font-mono text-slate-400">
+                                                        <span class="opacity-80">Date mise en ligne</span>
+                                                        <span class="font-semibold text-slate-300" x-text="$store.notifications?.getPublishedAt(it)"></span>
+                                                    </div>
                                                 </button>
                                             </template>
                                             <template x-if="!(it.grouped_count > 1 && (it.payload?.items || []).length > 0)">
@@ -135,6 +140,11 @@
                                                     </div>
                                                     <div class="text-xs font-bold text-white leading-snug line-clamp-1" x-text="it.title"></div>
                                                     <div class="text-[11px] text-slate-400 line-clamp-1" x-text="it.body"></div>
+                                                    <div x-show="$store.notifications?.getPublishedAt(it)"
+                                                         class="flex items-center gap-1 pt-0.5 text-[9px] leading-tight font-mono text-slate-400">
+                                                        <span class="opacity-80">Date mise en ligne</span>
+                                                        <span class="font-semibold text-slate-300" x-text="$store.notifications?.getPublishedAt(it)"></span>
+                                                    </div>
                                                 </a>
                                             </template>
                                             <div class="relative shrink-0">
@@ -165,6 +175,11 @@
                                                         <div class="font-semibold text-slate-100 truncate" x-text="sub.title || ('Consultation #' + sub.portal_id)"></div>
                                                         <div class="text-[10px] text-slate-400 truncate"
                                                              x-text="(sub.source_type || 'bdc').toUpperCase() + ' ' + (sub.reference || '#' + sub.portal_id) + (sub.buyer_name ? ' · ' + sub.buyer_name : '')"></div>
+                                                        <div x-show="$store.notifications?.getPublishedAt(it, sub)"
+                                                             class="flex items-center gap-1 mt-0.5 text-[9px] leading-tight font-mono text-slate-400">
+                                                            <span class="opacity-80">Date mise en ligne</span>
+                                                            <span class="font-semibold text-slate-300" x-text="$store.notifications?.getPublishedAt(it, sub)"></span>
+                                                        </div>
                                                     </div>
                                                     <span x-show="sub.score" class="font-mono font-bold text-emerald-400 text-[10px] shrink-0" x-text="Math.round(sub.score) + '%'"></span>
                                                 </a>
@@ -265,7 +280,7 @@
                href="/tuner"
                class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-indigo-500/15 text-indigo-200' if active_nav == 'tuner' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
                 <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
-                <span>Préférences IA</span>
+                <span>Calibrage</span>
             </a>
         </nav>
 

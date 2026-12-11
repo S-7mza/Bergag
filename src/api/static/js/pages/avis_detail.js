@@ -48,6 +48,12 @@ function avisDetailPage(portalId) {
                 }
                 this.tender = await res.json();
                 this.pipelineAction = this.tender?.pipeline_action || '';
+                if (this.tender?.outcome?.bid_amount_mad) {
+                    this.bidAmountInput = this.tender.outcome.bid_amount_mad;
+                }
+                if (this.tender?.outcome?.status === 'attribue') {
+                    this.accConcurrence = true;
+                }
 
                 const pDef = this.tender?.profile_config?.pricing_defaults;
                 if (pDef && pDef.default_margin_pct !== undefined) {

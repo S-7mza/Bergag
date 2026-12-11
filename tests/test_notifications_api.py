@@ -432,3 +432,120 @@ def test_pwa_and_sw_auto_sync_bell_badge_without_clicking():
     assert "BERGAG_NOTIFICATION_SYNC" in nc_js
     assert "BERGAG_NOTIFICATION_SYNC" in sw_js
 
+
+def test_competitor_award_notification_links_to_avis_or_ao_page():
+    from src.api.routes.notifications import _serialize_notification
+
+    legacy_award_bdc = Notification(
+        id=uuid.uuid4(),
+        user_email="analyst@bergag.ma",
+        priority="P0",
+        category="dossier_outcome",
+        event_type="DOSSIER_AWARDED_COMPETITOR",
+        dedupe_key="dossier_award_comp:423653:concurrent",
+        grouped_count=1,
+        portal_id=423653,
+        source_type="bdc",
+        title="CONCURRENT SARL · 140 000 MAD TTC",
+        body="BDC 12/2026 · Acheteur Public",
+        payload={"portal_id": 423653, "winner_name": "CONCURRENT SARL", "awarded_amount_ttc": 140000.0},
+        action_url="/radar?competitor=CONCURRENT%20SARL",
+        is_read=False,
+    )
+    ser = _serialize_notification(legacy_award_bdc)
+    assert ser["action_url"] == "/avis/423653"
+
+    legacy_award_ao = Notification(
+        id=uuid.uuid4(),
+        user_email="analyst@bergag.ma",
+        priority="P0",
+        category="dossier_outcome",
+        event_type="DOSSIER_AWARDED_COMPETITOR",
+        dedupe_key="dossier_award_comp:10001058786:concurrent",
+        grouped_count=1,
+        portal_id=10001058786,
+        source_type="ao",
+        title="CONCURRENT SARL · 490 000 MAD TTC",
+        body="AO 99/2026 · Ministère",
+        payload={"portal_id": 10001058786, "winner_name": "CONCURRENT SARL", "awarded_amount_ttc": 490000.0},
+        action_url="/radar?competitor=CONCURRENT%20SARL",
+        is_read=False,
+    )
+    ser_ao = _serialize_notification(legacy_award_ao)
+    assert ser_ao["action_url"] == "/ao/10001058786"
+
+    client = TestClient(app)
+    nc_js = client.get("/static/js/core/notifications_center.js").text
+    assert "isLegacyAwardRadar" in nc_js
+    assert "DOSSIER_AWARDED_COMPETITOR" in nc_js
+
+
+def test_new_match_notification_includes_and_renders_published_at():
+    from src.api.routes.notifications import _serialize_notification
+
+    n_iso = Notification(
+        id=uuid.uuid4(),
+        user_email="analyst@bergag.ma",
+        priority="P1",
+        category="new_match",
+        event_type="NEW_MATCH_SNIPER",
+        dedupe_key="new_match:425999:it_hardware",
+        grouped_count=1,
+        portal_id=425999,
+        source_type="bdc",
+        sector="it_hardware",
+        title="Fourniture PC portables",
+        body="BDC 99/2026 · ENSA",
+        payload={
+            "portal_id": 425999,
+            "score": 88.0,
+            "published_at": "2026-12-10T09:24:00+00:00",
+        },
+        action_url="/avis/425999",
+        is_read=False,
+    )
+    ser = _serialize_notification(n_iso)
+    assert ser["payload"]["published_at"] == "10/12/2026 10:24"
+
+    legacy_rollup = Notification(
+        id=uuid.uuid4(),
+        user_email="analyst@bergag.ma",
+        priority="P2",
+        category="new_match",
+        event_type="NEW_MATCH_ROLLUP",
+        dedupe_key="new_match:425998:it_hardware",
+        grouped_count=2,
+        portal_id=425998,
+        source_type="ao",
+        sector="it_hardware",
+        title="2 nouvelles offres · Matériel IT",
+        body="AO 1 · AO 2",
+        payload={
+            "portal_id": 425998,
+            "items": [
+                {"portal_id": 425998, "source_type": "ao", "title": "AO 1"},
+                {"portal_id": 425997, "source_type": "bdc", "title": "BDC 2"},
+            ],
+        },
+        action_url="/notifications?tab=matches&sector=it_hardware",
+        is_read=False,
+    )
+    ser_legacy = _serialize_notification(
+        legacy_rollup,
+        live_published_at={425998: "10/12/2026 10:24", 425997: "09/12/2026 16:05"},
+    )
+    assert ser_legacy["payload"]["published_at"] == "10/12/2026 10:24"
+    assert ser_legacy["payload"]["items"][0]["published_at"] == "10/12/2026 10:24"
+    assert ser_legacy["payload"]["items"][1]["published_at"] == "09/12/2026 16:05"
+
+    client = TestClient(app)
+    nc_js = client.get("/static/js/core/notifications_center.js").text
+    assert "formatPublishedAt(" in nc_js
+    assert "getPublishedAt(" in nc_js
+    home_html = client.get("/").text
+    assert "Date mise en ligne" in home_html
+    assert "getPublishedAt(" in home_html
+    notif_html = client.get("/notifications").text
+    assert "Date mise en ligne" in notif_html
+    assert "getPublishedAt(" in notif_html
+

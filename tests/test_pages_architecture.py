@@ -590,6 +590,103 @@ def test_home_theme_switcher_unified_inside_plus_menu():
     assert "toggleTheme('dark')" in home_html
 
 
+def test_detail_pages_show_attribution_only_when_awarded():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from src.database.session import get_db_session
+
+    avis_html = client.get("/avis/423653").text
+    ao_html = client.get("/ao/10001058786").text
+    assert "tender.outcome && tender.outcome.status === 'attribue'" in avis_html
+    assert "tender.outcome && tender.outcome.status === 'attribue'" in ao_html
+    assert "Marché Attribué" in avis_html
+    assert "Marché Attribué" in ao_html
+
+    now = datetime.now(timezone.utc)
+    fake_tender = SimpleNamespace(
+        portal_id=423653,
+        source_type="bdc",
+        reference="BDC-42/2026",
+        title="Fourniture serveurs",
+        buyer=SimpleNamespace(official_name="ENSA Test"),
+        buyer_id=None,
+        execution_location="Berrechid",
+        main_category="Fournitures",
+        prestation_type="Informatique",
+        published_at=now - timedelta(days=5),
+        deadline_at=now - timedelta(days=1),
+        status="active",
+        attachment_url=None,
+        attachment_available=False,
+        line_items=[],
+    )
+    fake_award = SimpleNamespace(
+        status="Attribué",
+        winner_name="DISWAY MAROC SA",
+        amount_ttc=195000.0,
+        devis_received_count=6,
+        published_at=now,
+        tender_id=423653,
+    )
+
+    res_tender = MagicMock()
+    res_tender.scalar_one_or_none.return_value = fake_tender
+    res_outcome = MagicMock()
+    res_outcome.scalar_one_or_none.return_value = None
+    res_award = MagicMock()
+    res_award.scalar_one_or_none.return_value = fake_award
+
+    # Note: intermediate helpers (fetch_market_context_for_tender, fetch_buyer_single_devis_stats, fetch_same_day_burst_counts, get_tender_action)
+    # catch empty mock results cleanly when scalars/all return defaults; let's route via targeted mock helper
+    mock_session = AsyncMock()
+    default_scalars = MagicMock()
+    default_scalars.all.return_value = []
+    default_scalars.first.return_value = None
+    default_res = MagicMock()
+    default_res.scalars.return_value = default_scalars
+    default_res.scalar_one_or_none.return_value = None
+    default_res.scalar.return_value = None
+    default_res.all.return_value = []
+
+    call_count = 0
+
+    def _exec_side_effect(stmt, *args, **kwargs):
+        nonlocal call_count
+        idx = call_count
+        call_count += 1
+        if idx == 0:
+            return res_tender
+        sql_txt = str(stmt)
+        if "FROM tender_outcomes" in sql_txt:
+            return res_outcome
+        if "FROM awards" in sql_txt:
+            return res_award
+        if "FROM tenders" in sql_txt and "tenders.portal_id =" in sql_txt:
+            return res_tender
+        return default_res
+
+    mock_session.execute.side_effect = _exec_side_effect
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+    try:
+        res = client.get("/api/tenders/423653?profile_name=special_ai_hybrid")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["outcome"] is not None
+        assert body["outcome"]["status"] == "attribue"
+        assert body["outcome"]["winner_name"] == "DISWAY MAROC SA"
+        assert body["outcome"]["awarded_amount_ttc"] == 195000.0
+        assert body["outcome"]["devis_count"] == 6
+
+        # Without attribution, outcome must stay None
+        res_award.scalar_one_or_none.return_value = None
+        res_no_aw = client.get("/api/tenders/423653?profile_name=special_ai_hybrid")
+        assert res_no_aw.status_code == 200
+        assert res_no_aw.json()["outcome"] is None
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_admin_ao_awards_catchup_and_jal_backfill_ui_and_routes(monkeypatch):
     from unittest.mock import AsyncMock
     import src.core.redis_bus as redis_bus
@@ -682,3 +779,140 @@ def test_recalculate_scores_live_progress_ui_and_task_steps(monkeypatch):
     assert all(st["status"] == "done" for st in res["steps"])
     assert recorded_states[-1]["status"] == "complete"
     assert recorded_states[-1]["progress"] == 100
+
+
+def test_closed_avis_and_ao_postmortem_price_margin_ui():
+    for url in ("/avis/409807", "/ao/10001065517"):
+        html = client.get(url).text
+        assert "Marge Implicite Gagnant" in html
+        assert "matchWinnerPrice()" in html
+        assert "loadPricingBaseline('ai')" in html
+        assert "recordPostMortemBid()" in html
+        assert "Caler Marge Gagnant" in html
+        assert "postMortemAnalysis" in html
+
+    radar_js = client.get("/static/js/components/radar_dossiers.js").text
+    assert "get postMortemAnalysis()" in radar_js
+    assert "get isClosedTender()" in radar_js
+    assert "matchWinnerPrice()" in radar_js
+
+
+def test_closed_outcomes_and_pricing_baselines_preserved(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from src.database.session import get_db_session
+    from src.engine.pipeline_manager import pipeline_manager
+
+    now = datetime.now(timezone.utc)
+    fake_tender = SimpleNamespace(
+        portal_id=499999,
+        source_type="bdc",
+        reference="BDC-99/2026",
+        title="Acquisition postes de travail",
+        buyer=SimpleNamespace(official_name="Ministère Test"),
+        buyer_id=None,
+        execution_location="Rabat",
+        main_category="Fournitures",
+        prestation_type="Informatique",
+        published_at=now - timedelta(days=10),
+        deadline_at=now - timedelta(days=2),
+        status="annule",
+        attachment_url=None,
+        attachment_available=False,
+        line_items=[
+            SimpleNamespace(
+                item_order=1,
+                designation="PC Portable i7",
+                technical_specs="16 Go RAM",
+                unit="U",
+                quantity=10.0,
+                tva_rate=20.0,
+                warranty_required="12 mois",
+            )
+        ],
+    )
+    fake_prep = SimpleNamespace(
+        portal_id=499999,
+        analysis_meta={
+            "pricing_override": {
+                "line_costs_ht": {"1": 7200.0},
+                "logistics_cost_mad": 1000.0,
+                "target_margin_pct": 18.0,
+                "tva_rate": 20.0,
+            },
+            "ai_pricing_snapshot": {
+                "source_label": "Reco IA (Étude)",
+                "base_cost_ht": 80000.0,
+                "logistics_cost_mad": 1500.0,
+                "target_margin_pct": 25.0,
+                "tva_rate": 20.0,
+                "floor_price_ttc": 97800.0,
+                "recommended_bid_ttc": 122250.0,
+                "line_costs_ht": {"1": 8000.0},
+            },
+        },
+    )
+
+    res_tender = MagicMock()
+    res_tender.scalar_one_or_none.return_value = fake_tender
+    res_prep = MagicMock()
+    res_prep.scalar_one_or_none.return_value = fake_prep
+    default_res = MagicMock()
+    default_res.scalar_one_or_none.return_value = None
+    default_res.scalars.return_value.all.return_value = []
+    default_res.all.return_value = []
+
+    async def fake_execute(stmt, *args, **kwargs):
+        sql_txt = str(stmt)
+        if "FROM tender_preparations" in sql_txt:
+            return res_prep
+        if "FROM tenders" in sql_txt and "tenders.portal_id =" in sql_txt:
+            return res_tender
+        return default_res
+
+    mock_session = AsyncMock()
+    mock_session.execute = AsyncMock(side_effect=fake_execute)
+
+    async def override_get_db():
+        yield mock_session
+
+    # Preserve pipeline_manager state safely across test
+    saved_mem = dict(pipeline_manager._memory_pipeline)
+    monkeypatch.setattr(pipeline_manager, "_save_to_storage", lambda: None)
+    app.dependency_overrides[get_db_session] = override_get_db
+    try:
+        # 1. Cancelled tender exposes closed outcome with saved bid_amount_mad
+        pipeline_manager._memory_pipeline[499999] = {
+            "portal_id": 499999,
+            "action": "bidded",
+            "bid_amount_mad": 91000.0,
+        }
+        detail_res = client.get("/api/tenders/499999?profile_name=special_ai_hybrid")
+        assert detail_res.status_code == 200
+        detail_body = detail_res.json()
+        assert detail_body["outcome"] is not None
+        assert detail_body["outcome"]["status"] == "annule"
+        assert detail_body["outcome"]["bid_amount_mad"] == 91000.0
+
+        # 2. /pricing returns both auto_baseline and ai_baseline alongside user override
+        pricing_res = client.get("/api/tenders/499999/pricing?profile_name=special_ai_hybrid")
+        assert pricing_res.status_code == 200
+        p_body = pricing_res.json()
+        assert p_body["estimation_source"] == "user_override"
+        assert p_body["auto_baseline"]["recommended_bid_ttc"] > 0
+        assert p_body["auto_baseline"]["line_costs_ht"]["1"] != 7200.0
+        assert p_body["ai_baseline"]["available"] is True
+        assert p_body["ai_baseline"]["recommended_bid_ttc"] == 122250.0
+        assert p_body["ai_baseline"]["line_costs_ht"]["1"] == 8000.0
+
+        # 3. Updating stage without bid_amount_mad preserves existing bid_amount_mad
+        import asyncio
+        updated_entry = asyncio.run(
+            pipeline_manager.record_action(portal_id=499999, action="lost", session=None)
+        )
+        assert updated_entry["bid_amount_mad"] == 91000.0
+    finally:
+        pipeline_manager._memory_pipeline.clear()
+        pipeline_manager._memory_pipeline.update(saved_mem)
+        app.dependency_overrides.clear()

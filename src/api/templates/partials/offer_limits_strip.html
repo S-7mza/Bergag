@@ -25,16 +25,23 @@
     </div>
 
     <div x-show="limitsExpanded" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
-        <!-- 1. Délai / Visite -->
+        <!-- 1. Délai / Visite (or Issue & Calendrier when closed) -->
         <div class="rounded-xl border p-2.5 space-y-0.5"
-             :class="(isUrgent48h(tender.deadline_at) || tender.ao_detail?.visite_obligatoire)
-                 ? 'bg-rose-950/20 border-rose-500/40 text-rose-200'
-                 : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200'">
-            <div class="text-[9px] font-mono uppercase tracking-wider opacity-80">1. Délai &amp; Visite</div>
+             :class="isClosedTender
+                 ? 'bg-slate-900/70 border-slate-700/80 text-slate-200'
+                 : ((isUrgent48h(tender.deadline_at) || tender.ao_detail?.visite_obligatoire)
+                     ? 'bg-rose-950/20 border-rose-500/40 text-rose-200'
+                     : 'bg-emerald-950/15 border-emerald-500/30 text-emerald-200')">
+            <div class="text-[9px] font-mono uppercase tracking-wider opacity-80"
+                 x-text="isClosedTender ? '1. Issue &amp; Calendrier' : '1. Délai &amp; Visite'"></div>
             <div class="font-bold leading-snug"
-                 x-text="tender.ao_detail?.visite_obligatoire
-                     ? ('⚠️ Visite obligatoire' + (tender.ao_detail?.visite_date ? ' (' + tender.ao_detail.visite_date + ')' : ''))
-                     : (isUrgent48h(tender.deadline_at) ? ('🔥 Tendu : ' + formatCountdown(tender.deadline_at)) : ('✓ Délai : ' + formatCountdown(tender.deadline_at)))"></div>
+                 x-text="isClosedTender
+                     ? (tender.outcome?.status === 'attribue'
+                         ? '🏆 Attribué (' + (tender.outcome?.awarded_at || 'Clôturé') + ')'
+                         : (tender.outcome?.status === 'annule' ? '🚫 Annulé' : (tender.outcome?.status === 'infructueux' ? '⚠️ Infructueux' : '🔒 Clôturé')))
+                     : (tender.ao_detail?.visite_obligatoire
+                         ? ('⚠️ Visite obligatoire' + (tender.ao_detail?.visite_date ? ' (' + tender.ao_detail.visite_date + ')' : ''))
+                         : (isUrgent48h(tender.deadline_at) ? ('🔥 Tendu : ' + formatCountdown(tender.deadline_at)) : ('✓ Délai : ' + formatCountdown(tender.deadline_at))))"></div>
             <div class="text-[10px] opacity-80 truncate"
                  x-text="'Fenêtre : ' + formatPublicationWindow(tender)"></div>
         </div>

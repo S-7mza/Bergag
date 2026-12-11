@@ -1877,6 +1877,57 @@ async def get_tender_detail(
 
     pipeline_action = await pipeline_manager.get_tender_action(t.portal_id, session=session)
 
+    attribution_outcome: Optional[Dict[str, Any]] = None
+    try:
+        from src.engine.dossier_followup import DossierFollowupService, _serialize_outcome
+        from src.models.tender import Award, TenderOutcome
+
+        out_row = (
+            await session.execute(
+                select(TenderOutcome).where(TenderOutcome.tender_id == t.portal_id).limit(1)
+            )
+        ).scalar_one_or_none()
+        aw_row = (
+            await session.execute(
+                select(Award)
+                .where(Award.tender_id == t.portal_id)
+                .order_by(desc(Award.amount_ttc))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if aw_row is None and not (ao_info_detail and ao_info_detail.get("winner_name")):
+            aw_row = await DossierFollowupService._find_unlinked_award_for_tender(session, t)
+
+        mem_entry = (
+            pipeline_manager._memory_pipeline.get(t.portal_id)
+            or pipeline_manager._memory_pipeline.get(str(t.portal_id))
+            or {}
+        )
+        bid_amt = mem_entry.get("bid_amount_mad")
+        serialized_out = _serialize_outcome(
+            out_row,
+            tender=t,
+            award=aw_row,
+            bid_amount_mad=bid_amt,
+        )
+        if serialized_out.get("status") != "attribue" and ao_info_detail and (
+            ao_info_detail.get("winner_name") or ao_info_detail.get("awarded_amount_mad")
+        ):
+            w_name = ao_info_detail.get("winner_name")
+            aw_amt = ao_info_detail.get("awarded_amount_mad")
+            serialized_out["status"] = "attribue"
+            serialized_out["winner_name"] = serialized_out.get("winner_name") or w_name
+            if serialized_out.get("awarded_amount_ttc") is None and aw_amt is not None:
+                serialized_out["awarded_amount_ttc"] = float(aw_amt)
+            if serialized_out.get("awarded_amount_ttc") is not None and bid_amt is not None and float(bid_amt) > 0:
+                serialized_out["bid_amount_mad"] = round(float(bid_amt), 2)
+                serialized_out["bid_delta_mad"] = round(float(bid_amt) - float(serialized_out["awarded_amount_ttc"]), 2)
+
+        if serialized_out.get("status") in ("attribue", "infructueux", "annule", "replaced"):
+            attribution_outcome = serialized_out
+    except Exception:
+        attribution_outcome = None
+
     return TenderDetailResponse(
         portal_id=t.portal_id,
         source_type=t_source,
@@ -1906,6 +1957,7 @@ async def get_tender_detail(
         profile_config=profile_cfg_payload,
         dedicated_risk=dedicated_risk_out,
         pipeline_action=pipeline_action,
+        outcome=attribution_outcome,
         line_items=[
             LineItemSchema(
                 item_order=i.item_order,
@@ -1929,26 +1981,141 @@ class PricingOverridePayload(BaseModel):
     reset: bool = False
 
 
-async def _load_pricing_override(portal_id: int, session: AsyncSession) -> Optional[Dict[str, Any]]:
+async def _load_pricing_meta(
+    portal_id: int, session: AsyncSession
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     from src.engine.bid_prep import load_prep_fallback
     from src.models.preparation import TenderPreparation
 
+    saved_ov: Optional[Dict[str, Any]] = None
+    ai_snapshot: Optional[Dict[str, Any]] = None
     try:
         prep = (
             await session.execute(select(TenderPreparation).where(TenderPreparation.portal_id == portal_id))
         ).scalar_one_or_none()
         if prep and isinstance(prep.analysis_meta, dict):
             ov = prep.analysis_meta.get("pricing_override")
+            snap = prep.analysis_meta.get("ai_pricing_snapshot")
             if isinstance(ov, dict):
-                return ov
+                saved_ov = ov
+            if isinstance(snap, dict):
+                ai_snapshot = snap
     except Exception:
         pass
-    fb = load_prep_fallback(portal_id)
-    if isinstance(fb, dict) and isinstance(fb.get("analysis_meta"), dict):
-        ov = fb["analysis_meta"].get("pricing_override")
-        if isinstance(ov, dict):
-            return ov
-    return None
+    if saved_ov is None or ai_snapshot is None:
+        fb = load_prep_fallback(portal_id)
+        if isinstance(fb, dict) and isinstance(fb.get("analysis_meta"), dict):
+            if saved_ov is None and isinstance(fb["analysis_meta"].get("pricing_override"), dict):
+                saved_ov = fb["analysis_meta"].get("pricing_override")
+            if ai_snapshot is None and isinstance(fb["analysis_meta"].get("ai_pricing_snapshot"), dict):
+                ai_snapshot = fb["analysis_meta"].get("ai_pricing_snapshot")
+    return saved_ov, ai_snapshot
+
+
+async def _load_pricing_override(portal_id: int, session: AsyncSession) -> Optional[Dict[str, Any]]:
+    saved_ov, _ = await _load_pricing_meta(portal_id, session)
+    return saved_ov
+
+
+def _build_baseline_summary(payload: Dict[str, Any], source_label: str) -> Dict[str, Any]:
+    return {
+        "available": True,
+        "source_label": source_label,
+        "base_cost_ht": payload.get("base_cost_ht"),
+        "logistics_cost_mad": payload.get("logistics_cost_mad"),
+        "floor_price_ttc": payload.get("floor_price_ttc"),
+        "recommended_bid_ttc": payload.get("recommended_bid_ttc"),
+        "target_margin_pct": payload.get("target_margin_pct"),
+        "tva_rate": payload.get("tva_rate"),
+        "estimation_source": payload.get("estimation_source"),
+        "line_costs_ht": {
+            str(ln.get("key")): ln.get("unit_cost_ht")
+            for ln in (payload.get("line_estimates") or [])
+        },
+    }
+
+
+def _attach_pricing_baselines(
+    payload: Dict[str, Any],
+    *,
+    t: Tender,
+    ao_estimation_mad: Optional[float],
+    eff_margin: float,
+    default_logistics_mad: float,
+    default_tva_rate: float,
+    saved_override: Optional[Dict[str, Any]],
+    ai_snapshot: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    auto_payload = (
+        _compute_tender_pricing_payload(
+            t=t,
+            ao_estimation_mad=ao_estimation_mad,
+            target_margin_pct=eff_margin,
+            default_logistics_mad=default_logistics_mad,
+            default_tva_rate=default_tva_rate,
+            saved_override=None,
+        )
+        if saved_override is not None
+        else payload
+    )
+    payload["auto_baseline"] = _build_baseline_summary(
+        auto_payload,
+        "Est. MO" if ao_estimation_mad else "Auto Bergag",
+    )
+
+    if isinstance(ai_snapshot, dict) and (
+        ai_snapshot.get("recommended_bid_ttc") is not None or ai_snapshot.get("base_cost_ht") is not None
+    ):
+        payload["ai_baseline"] = {
+            "available": True,
+            **ai_snapshot,
+            "source_label": ai_snapshot.get("source_label") or "Reco IA (Étude)",
+        }
+        return payload
+
+    if isinstance(saved_override, dict) and saved_override.get("source") == "ai_validation":
+        payload["ai_baseline"] = _build_baseline_summary(payload, "Reco IA (Étude)")
+        return payload
+
+    # Fallback: derive AI baseline from saved Synthèse & Notes IA if proposals exist
+    try:
+        from src.engine.ai_proposals import extract_ai_proposals
+        from src.engine.ao_brief import load_ao_brief
+
+        brief = load_ao_brief(t.portal_id) or {}
+        summary_txt = str(brief.get("summary") or "").strip()
+        if summary_txt:
+            props = extract_ai_proposals(
+                summary=summary_txt,
+                current_pricing=auto_payload,
+                current_tender={"portal_id": t.portal_id, "reference": t.reference, "title": t.title},
+            )
+            line_rows = ((props.get("line_costs") or {}).get("rows") or []) if isinstance(props, dict) else []
+            prop_log = (props.get("logistics") or {}).get("proposed_mad") if isinstance(props, dict) else None
+            prop_margin = (props.get("margin") or {}).get("proposed_pct") if isinstance(props, dict) else None
+            has_ai_nums = bool(line_rows) or (props.get("logistics") or {}).get("available") or (props.get("margin") or {}).get("available")
+            if has_ai_nums:
+                ai_ov = {
+                    "line_costs_ht": {str(r["key"]): float(r["proposed_unit_ht"]) for r in line_rows if r.get("proposed_unit_ht") is not None},
+                    "logistics_cost_mad": float(prop_log) if prop_log is not None else default_logistics_mad,
+                    "target_margin_pct": float(prop_margin) if prop_margin is not None else eff_margin,
+                    "tva_rate": default_tva_rate,
+                }
+                ai_payload = _compute_tender_pricing_payload(
+                    t=t,
+                    ao_estimation_mad=ao_estimation_mad,
+                    target_margin_pct=eff_margin,
+                    default_logistics_mad=default_logistics_mad,
+                    default_tva_rate=default_tva_rate,
+                    saved_override=ai_ov,
+                )
+                payload["ai_baseline"] = _build_baseline_summary(ai_payload, "Reco IA (Synthèse)")
+                return payload
+    except Exception:
+        pass
+
+    payload["ai_baseline"] = None
+    return payload
 
 
 def _compute_tender_pricing_payload(
@@ -2022,7 +2189,7 @@ async def get_tender_pricing_intelligence(
             pass
 
     eff_margin = float(target_margin_pct) if target_margin_pct is not None else default_margin
-    saved_override = await _load_pricing_override(portal_id, session)
+    saved_override, ai_snapshot = await _load_pricing_meta(portal_id, session)
     payload = _compute_tender_pricing_payload(
         t=t,
         ao_estimation_mad=ao_estimation_mad,
@@ -2030,6 +2197,16 @@ async def get_tender_pricing_intelligence(
         default_logistics_mad=default_logistics,
         default_tva_rate=default_tva,
         saved_override=saved_override,
+    )
+    _attach_pricing_baselines(
+        payload,
+        t=t,
+        ao_estimation_mad=ao_estimation_mad,
+        eff_margin=eff_margin,
+        default_logistics_mad=default_logistics,
+        default_tva_rate=default_tva,
+        saved_override=saved_override,
+        ai_snapshot=ai_snapshot,
     )
 
     # Query historical comparables using a meaningful domain keyword (not boilerplate like 'Fourniture'/'Achat')
@@ -2141,6 +2318,16 @@ async def save_tender_pricing_override(
         default_logistics_mad=1500.0,
         default_tva_rate=20.0,
         saved_override=override_obj,
+    )
+    _attach_pricing_baselines(
+        payload,
+        t=t,
+        ao_estimation_mad=ao_estimation_mad,
+        eff_margin=eff_margin,
+        default_logistics_mad=1500.0,
+        default_tva_rate=20.0,
+        saved_override=override_obj,
+        ai_snapshot=meta.get("ai_pricing_snapshot") if isinstance(meta.get("ai_pricing_snapshot"), dict) else None,
     )
     payload["saved"] = True
     payload["historical_comparables"] = []

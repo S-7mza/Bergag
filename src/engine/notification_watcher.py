@@ -4,6 +4,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,6 +38,17 @@ AMENDMENT_WATCH_FIELDS = {
     "lots",
     "status",
 }
+
+
+_MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
+
+
+def _format_published_at(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(_MOROCCO_TZ).strftime("%d/%m/%Y %H:%M")
 
 
 def _norm_company(name: Optional[str]) -> str:
@@ -265,7 +277,7 @@ async def watch_tracked_dossiers(
                 dedupe = f"dossier_award_self:{pid_int}"
                 title = f"Gagné · {_format_mad(awarded_ttc)} MAD TTC"
                 body = f"{src.upper()} {ref_label} · {buyer_label[:45]}"
-                action_url = "/pipeline"
+                action_url = _tender_action_url(pid_int, src)
             else:
                 ev_type = "DOSSIER_AWARDED_COMPETITOR"
                 winner_slug = re.sub(r"[^a-z0-9]+", "-", winner.lower()).strip("-")[:48] or "winner"
@@ -279,7 +291,7 @@ async def watch_tracked_dossiers(
                 elif devis_count is not None:
                     parts.append(f"{devis_count} devis")
                 body = " · ".join(parts)
-                action_url = f"/radar?competitor={quote(winner)}"
+                action_url = _tender_action_url(pid_int, src)
 
             event_payload = {
                 "priority": "P0",
@@ -714,6 +726,7 @@ async def evaluate_new_matches_for_users(
                     "sector_label": sec_label,
                     "rule_name": best_match.rule_name,
                     "deadline_at": dl_str,
+                    "published_at": _format_published_at(getattr(tender, "published_at", None)),
                     "estimation_mad": t_data["estimation_mad"],
                 },
                 action_url=_tender_action_url(pid, src),
@@ -789,6 +802,8 @@ async def evaluate_new_matches_for_users(
                 target_comp = w.entity_key.strip().lower()
                 for aw in recent_awards:
                     if target_comp and target_comp in (aw.winner_name or "").lower():
+                        aw_pid = int(aw.tender_id) if aw.tender_id else None
+                        aw_src = (getattr(aw, "source_type", None) or ("ao" if (aw_pid and aw_pid >= 10_000_000_000) else "bdc")).lower()
                         res = await NotificationEngine.emit_notification(
                             session,
                             user_email=w.user_email,
@@ -798,14 +813,15 @@ async def evaluate_new_matches_for_users(
                             dedupe_key=f"watch_comp:{aw.id}",
                             title=f"👁️ Concurrent suivi ({aw.winner_name}) a remporté {_format_mad(float(aw.amount_ttc) if aw.amount_ttc else None)} MAD",
                             body=f"{aw.buyer_name_raw} · {aw.reference} · {aw.title_raw[:130]}",
-                            portal_id=int(aw.tender_id) if aw.tender_id else None,
+                            portal_id=aw_pid,
+                            source_type=aw_src if aw_pid else None,
                             payload={
                                 "entity_type": "competitor",
                                 "winner_name": aw.winner_name,
                                 "amount_ttc": float(aw.amount_ttc) if aw.amount_ttc else None,
                                 "buyer_name": aw.buyer_name_raw,
                             },
-                            action_url=f"/radar?competitor={quote(aw.winner_name)}",
+                            action_url=_tender_action_url(aw_pid, aw_src) if aw_pid else f"/radar?competitor={quote(aw.winner_name)}",
                             channels=["in_app"],
                             now_utc=now,
                         )

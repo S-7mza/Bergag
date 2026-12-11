@@ -110,7 +110,7 @@ async def test_watch_tracked_dossiers_emits_competitor_award_with_price_delta():
     assert "195 000 MAD TTC" in ev["title"]
     assert ev["payload"]["bid_delta_mad"] == 15000.0
     assert ev["payload"]["bid_delta_pct"] == 7.7
-    assert "competitor=DISWAY%20MAROC%20SA" in ev["action_url"]
+    assert ev["action_url"] == "/ao/77001"
 
 
 @pytest.mark.asyncio

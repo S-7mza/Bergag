@@ -337,7 +337,7 @@ window.userProfilePage = function () {
                 'pipeline:manage': 'Gérer Mes Dossiers (Pipeline)',
                 'radar:view_all': 'Accès complet Radar Acheteurs',
                 'radar:view_competitors': 'Accès Radar Concurrence',
-                'tuner:feedback': 'Entraîner l\'IA (Swipe & Tune)',
+                'tuner:feedback': 'Calibrer les règles (Swipe & Tune)',
                 'crawler:trigger': 'Déclencher le Crawler WAF',
                 'admin:users': 'Gérer l\'équipe & RBAC',
                 'admin:profiles': 'Configurer les profils YAML',

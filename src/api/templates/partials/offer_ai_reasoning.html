@@ -9,7 +9,7 @@
             <div style="flex-shrink:0;" class="px-4 py-3 border-b border-slate-800 bg-slate-950 flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 min-w-0">
                     <span x-text="tender.decision_verdict === 'GO' ? '✅' : '💡'"></span>
-                    <span class="text-xs font-black text-white truncate">Synthèse Moteur IA</span>
+                    <span class="text-xs font-black text-white truncate">Synthèse d'Évaluation</span>
                     <span x-show="tender.xyz_evaluation?.priority_tier"
                           class="px-1.5 py-0.5 rounded font-mono text-[10px] font-black border"
                           :class="tender.xyz_evaluation?.priority_tier === 'P1'

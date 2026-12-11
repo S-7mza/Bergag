@@ -1659,8 +1659,8 @@
 
                     if (this.sortBy && this.sortBy !== 'score_desc') {
                         const sortLabels = {
-                            'ai_score_desc': 'Tri: 🤖 Top Score IA (Décroissant)',
-                            'ai_score_asc': 'Tri: 🤖 Score IA (Croissant)',
+                            'ai_score_desc': 'Tri: 🎯 Score Technique (Décroissant)',
+                            'ai_score_asc': 'Tri: 🎯 Score Technique (Croissant)',
                             'score_asc': 'Tri: 🎯 Score Réglementaire (Croissant)',
                             'deadline_asc': 'Tri: ⏳ Plus Urgent',
                             'deadline_desc': 'Tri: ⏳ Plus Lointain',

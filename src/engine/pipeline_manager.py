@@ -66,13 +66,20 @@ class PipelineManager:
         now_iso = datetime.now(timezone.utc).isoformat()
         action_id = str(uuid.uuid4())
 
+        existing_entry = self._memory_pipeline.get(portal_id) or self._memory_pipeline.get(str(portal_id)) or {}
+        eff_bid_amount = (
+            float(bid_amount_mad)
+            if bid_amount_mad is not None
+            else existing_entry.get("bid_amount_mad")
+        )
+
         # Build pipeline record
         entry = {
             "action_id": action_id,
             "portal_id": portal_id,
             "action": action,
             "user_notes": user_notes or "",
-            "bid_amount_mad": float(bid_amount_mad) if bid_amount_mad is not None else None,
+            "bid_amount_mad": eff_bid_amount,
             "actioned_at": now_iso,
             "profile_id": profile_id or "00000000-0000-0000-0000-000000000000"
         }
@@ -89,14 +96,13 @@ class PipelineManager:
                 "source_type": tender_metadata.get("source_type", "bdc"),
                 "match_score": tender_metadata.get("match_score", 85.0)
             })
-        elif portal_id in self._memory_pipeline:
+        elif existing_entry:
             # Preserve existing metadata
-            existing = self._memory_pipeline[portal_id]
             for key in ["reference", "title", "buyer_name", "execution_location", "deadline_at", "main_category", "source_type", "match_score"]:
-                if key in existing:
-                    entry[key] = existing[key]
-            if user_notes is None and existing.get("user_notes"):
-                entry["user_notes"] = existing["user_notes"]
+                if key in existing_entry:
+                    entry[key] = existing_entry[key]
+            if user_notes is None and existing_entry.get("user_notes"):
+                entry["user_notes"] = existing_entry["user_notes"]
         entry["deleted"] = False
 
         if session and not entry.get("title"):

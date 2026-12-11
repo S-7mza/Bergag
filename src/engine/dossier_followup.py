@@ -80,14 +80,16 @@ def _serialize_outcome(
             if dl <= now_utc:
                 status = "awaiting_result"
 
+    bid_amt_clean = round(float(bid_amount_mad), 2) if bid_amount_mad is not None and float(bid_amount_mad) > 0 else None
     bid_delta_mad = None
-    if awarded_amount is not None and bid_amount_mad is not None and bid_amount_mad > 0:
-        bid_delta_mad = round(float(bid_amount_mad) - float(awarded_amount), 2)
+    if awarded_amount is not None and bid_amt_clean is not None:
+        bid_delta_mad = round(bid_amt_clean - float(awarded_amount), 2)
 
     return {
         "status": status,
         "winner_name": winner_name,
         "awarded_amount_ttc": awarded_amount,
+        "bid_amount_mad": bid_amt_clean,
         "bid_delta_mad": bid_delta_mad,
         "devis_count": devis_count,
         "awarded_at": awarded_at,

@@ -173,6 +173,9 @@ window.BergagDossierMixin = function () {
         calculatedQuoteTtc: 0,
         calculatedGrossMargin: 0,
         pricingSaving: false,
+        bidAmountInput: '',
+        bidAmountSaving: false,
+        editPostMortemBidOpen: false,
 
         applyPricingPayload(data) {
             if (!data) return;
@@ -184,6 +187,9 @@ window.BergagDossierMixin = function () {
             this.tvaRate = Number(data.tva_rate ?? 20);
             if (data.estimation_source === 'user_override' && data.target_margin_pct !== undefined) {
                 this.targetMarginPct = Number(data.target_margin_pct);
+            }
+            if (!this.bidAmountInput && this.tender?.outcome?.bid_amount_mad) {
+                this.bidAmountInput = this.tender.outcome.bid_amount_mad;
             }
             this.recalculatePricing();
         },
@@ -212,7 +218,7 @@ window.BergagDossierMixin = function () {
             if (this.pricing) this.pricing.base_cost_ht = this.baseCostHt;
 
             const log = Math.max(0, Number(this.logisticsCostMad || 0));
-            const margin = Math.max(0, Number(this.targetMarginPct ?? 25)) / 100;
+            const margin = Math.max(-90, Number(this.targetMarginPct ?? 25)) / 100;
             const tva = Math.max(0, Number(this.tvaRate ?? 20)) / 100;
             const subtotalHt = this.baseCostHt + log;
             this.calculatedFloorTtc = subtotalHt * (1 + tva);
@@ -231,7 +237,7 @@ window.BergagDossierMixin = function () {
                 const res = await window.BergagAPI.put(`/api/tenders/${this.portalId}/pricing`, {
                     line_costs_ht: lineCosts,
                     logistics_cost_mad: Math.max(0, Number(this.logisticsCostMad || 0)),
-                    target_margin_pct: Math.max(0, Number(this.targetMarginPct ?? 25)),
+                    target_margin_pct: Math.max(0, Math.min(80, Number(this.targetMarginPct ?? 25))),
                     tva_rate: Math.max(0, Number(this.tvaRate ?? 20)),
                 });
                 if (res.ok) {
@@ -256,12 +262,206 @@ window.BergagDossierMixin = function () {
                 const res = await window.BergagAPI.put(`/api/tenders/${this.portalId}/pricing`, { reset: true });
                 if (res.ok) {
                     const updated = await res.json();
+                    if (updated?.target_margin_pct !== undefined) {
+                        this.targetMarginPct = Number(updated.target_margin_pct);
+                    }
                     this.applyPricingPayload(updated);
                     Alpine.store('app').showToast('↺ Chiffrage réinitialisé sur estimation auto.', 'info');
                 }
             } finally {
                 this.pricingSaving = false;
             }
+        },
+
+        get isClosedTender() {
+            const t = this.tender;
+            if (!t) return false;
+            const outStatus = String(t.outcome?.status || '').toLowerCase();
+            if (['attribue', 'annule', 'infructueux', 'replaced'].includes(outStatus)) return true;
+            const st = String(t.status || '').toLowerCase();
+            if (['attribue', 'awarded', 'annule', 'annulé', 'cancelled', 'infructueux', 'clôturé', 'cloture', 'closed'].includes(st)) {
+                return true;
+            }
+            const verdict = String(t.decision_verdict || '').toUpperCase();
+            if (verdict === 'CLÔTURÉ' || verdict === 'ANNULÉ') return true;
+            const dlMs = this._parseDeadlineMs(t.deadline_at);
+            return !isNaN(dlMs) && dlMs <= Date.now();
+        },
+
+        lineAiCostHt(ln) {
+            if (!ln) return null;
+            const val = this.pricing?.ai_baseline?.line_costs_ht?.[String(ln.key)];
+            return (val !== undefined && val !== null) ? Number(val) : null;
+        },
+
+        lineAutoCostHt(ln) {
+            if (!ln) return null;
+            const val = this.pricing?.auto_baseline?.line_costs_ht?.[String(ln.key)];
+            return (val !== undefined && val !== null) ? Number(val) : null;
+        },
+
+        loadPricingBaseline(which) {
+            const base = which === 'ai' ? this.pricing?.ai_baseline : this.pricing?.auto_baseline;
+            if (!base) return;
+            const lineMap = base.line_costs_ht || {};
+            if (Array.isArray(this.pricingLines)) {
+                this.pricingLines.forEach((ln) => {
+                    const k = String(ln.key);
+                    if (lineMap[k] !== undefined && lineMap[k] !== null) {
+                        ln.unit_cost_ht = Number(lineMap[k]);
+                    }
+                });
+            }
+            if (base.logistics_cost_mad !== undefined && base.logistics_cost_mad !== null) {
+                this.logisticsCostMad = Number(base.logistics_cost_mad);
+            }
+            if (base.target_margin_pct !== undefined && base.target_margin_pct !== null) {
+                this.targetMarginPct = Number(base.target_margin_pct);
+            }
+            if (base.tva_rate !== undefined && base.tva_rate !== null) {
+                this.tvaRate = Number(base.tva_rate);
+            }
+            this.recalculatePricing();
+            Alpine.store('app').showToast(
+                which === 'ai'
+                    ? '🤖 Paramètres IA chargés dans le simulateur (lecture libre).'
+                    : '⚙️ Estimation auto rechargée dans le simulateur (lecture libre).',
+                'info'
+            );
+        },
+
+        matchWinnerPrice() {
+            const awardedTtc = Number(this.tender?.outcome?.awarded_amount_ttc || 0);
+            const subtotalHt = Number(this.baseCostHt || 0) + Number(this.logisticsCostMad || 0);
+            const tva = Math.max(0, Number(this.tvaRate ?? 20)) / 100;
+            if (awardedTtc <= 0 || subtotalHt <= 0) return;
+            const awardedHt = awardedTtc / (1 + tva);
+            const impliedPct = Math.round((((awardedHt / subtotalHt) - 1) * 100) * 10) / 10;
+            this.targetMarginPct = Math.max(-90, Math.min(200, impliedPct));
+            this.recalculatePricing();
+            Alpine.store('app').showToast(
+                `🎯 Marge calée sur le prix attributaire : ${impliedPct > 0 ? '+' : ''}${impliedPct}%`,
+                impliedPct < 0 ? 'warning' : 'success'
+            );
+        },
+
+        get postMortemAnalysis() {
+            const t = this.tender;
+            const out = t?.outcome || null;
+            const awardedTtc = out?.awarded_amount_ttc ? Number(out.awarded_amount_ttc) : null;
+            const tvaPct = Math.max(0, Number(this.tvaRate ?? this.pricing?.tva_rate ?? 20));
+            const awardedHt = awardedTtc && awardedTtc > 0 ? (awardedTtc / (1 + tvaPct / 100)) : null;
+
+            const simCostHt = Math.max(0, Number(this.baseCostHt || 0) + Number(this.logisticsCostMad || 0));
+            const simFloorTtc = Number(this.calculatedFloorTtc || 0);
+            const simQuoteTtc = Number(this.calculatedQuoteTtc || 0);
+
+            const aiBase = this.pricing?.ai_baseline?.available ? this.pricing.ai_baseline : null;
+            const autoBase = this.pricing?.auto_baseline || null;
+            const refBase = aiBase || autoBase;
+            const hasExplicitAiRec = Boolean(aiBase);
+            const refLabel = aiBase ? (aiBase.source_label || 'Reco IA') : (autoBase?.source_label || 'Est. Bergag');
+            const refCostHt = refBase
+                ? (Number(refBase.base_cost_ht || 0) + Number(refBase.logistics_cost_mad || 0))
+                : simCostHt;
+            const refFloorTtc = refBase?.floor_price_ttc ? Number(refBase.floor_price_ttc) : simFloorTtc;
+            const refRecTtc = refBase?.recommended_bid_ttc
+                ? Number(refBase.recommended_bid_ttc)
+                : Number(this.pricing?.recommended_bid_ttc || simQuoteTtc || 0);
+            const refMarginPct = refBase?.target_margin_pct !== undefined
+                ? Number(refBase.target_margin_pct)
+                : Number(this.pricing?.target_margin_pct ?? this.targetMarginPct ?? 25);
+
+            const myBidRaw = out?.bid_amount_mad ?? (Number(this.bidAmountInput || 0) > 0 ? Number(this.bidAmountInput) : null);
+            const myBidTtc = myBidRaw && Number(myBidRaw) > 0 ? Number(myBidRaw) : null;
+            const aoEstMad = t?.ao_detail?.estimation_mad ? Number(t.ao_detail.estimation_mad) : null;
+
+            let winnerImpliedMarginPct = null;
+            let winnerImpliedMarginDh = null;
+            if (awardedHt !== null && simCostHt > 0) {
+                winnerImpliedMarginDh = Math.round(awardedHt - simCostHt);
+                winnerImpliedMarginPct = Math.round((((awardedHt - simCostHt) / simCostHt) * 100) * 10) / 10;
+            }
+
+            let winnerRefMarginPct = null;
+            if (awardedHt !== null && refCostHt > 0) {
+                winnerRefMarginPct = Math.round((((awardedHt - refCostHt) / refCostHt) * 100) * 10) / 10;
+            }
+
+            const gapVsRefTtc = (awardedTtc && refRecTtc > 0) ? Math.round(awardedTtc - refRecTtc) : null;
+            const gapVsRefPct = (awardedTtc && refRecTtc > 0)
+                ? Math.round((((awardedTtc - refRecTtc) / refRecTtc) * 100) * 10) / 10
+                : null;
+
+            const gapVsSimTtc = (awardedTtc && simQuoteTtc > 0) ? Math.round(awardedTtc - simQuoteTtc) : null;
+            const gapVsSimPct = (awardedTtc && simQuoteTtc > 0)
+                ? Math.round((((awardedTtc - simQuoteTtc) / simQuoteTtc) * 100) * 10) / 10
+                : null;
+
+            const gapVsAoEstPct = (awardedTtc && aoEstMad && aoEstMad > 0)
+                ? Math.round((((awardedTtc - aoEstMad) / aoEstMad) * 100) * 10) / 10
+                : null;
+
+            const myBidGapTtc = (awardedTtc && myBidTtc) ? Math.round(myBidTtc - awardedTtc) : null;
+            const myBidGapPct = (awardedTtc && myBidTtc)
+                ? Math.round((((myBidTtc - awardedTtc) / awardedTtc) * 100) * 10) / 10
+                : null;
+
+            let verdictBadge = null;
+            if (winnerImpliedMarginPct !== null) {
+                if (winnerImpliedMarginPct < 0) {
+                    verdictBadge = {
+                        tone: 'danger',
+                        text: `Sous notre coût plancher HT (${winnerImpliedMarginPct}%)`,
+                    };
+                } else if (winnerImpliedMarginPct < 10) {
+                    verdictBadge = {
+                        tone: 'warning',
+                        text: `Marge agressive (+${winnerImpliedMarginPct}% vs ${refMarginPct}% cible)`,
+                    };
+                } else if (gapVsRefPct !== null && gapVsRefPct <= 5) {
+                    verdictBadge = {
+                        tone: 'info',
+                        text: `Proche ${refLabel} (+${winnerImpliedMarginPct}% marge)`,
+                    };
+                } else {
+                    verdictBadge = {
+                        tone: 'ok',
+                        text: `Marge confortable (+${winnerImpliedMarginPct}% estimée)`,
+                    };
+                }
+            }
+
+            return {
+                hasAwardedPrice: Boolean(awardedTtc && awardedTtc > 0),
+                awardedTtc,
+                awardedHt: awardedHt !== null ? Math.round(awardedHt) : null,
+                tvaPct,
+                simCostHt: Math.round(simCostHt),
+                simFloorTtc: Math.round(simFloorTtc),
+                simQuoteTtc: Math.round(simQuoteTtc),
+                hasExplicitAiRec,
+                refLabel,
+                refCostHt: Math.round(refCostHt),
+                refFloorTtc: Math.round(refFloorTtc),
+                refRecTtc: Math.round(refRecTtc),
+                refMarginPct,
+                autoRecTtc: autoBase?.recommended_bid_ttc ? Math.round(Number(autoBase.recommended_bid_ttc)) : null,
+                aiRecTtc: aiBase?.recommended_bid_ttc ? Math.round(Number(aiBase.recommended_bid_ttc)) : null,
+                myBidTtc: myBidTtc ? Math.round(myBidTtc) : null,
+                aoEstMad: aoEstMad ? Math.round(aoEstMad) : null,
+                winnerImpliedMarginPct,
+                winnerImpliedMarginDh,
+                winnerRefMarginPct,
+                gapVsRefTtc,
+                gapVsRefPct,
+                gapVsSimTtc,
+                gapVsSimPct,
+                gapVsAoEstPct,
+                myBidGapTtc,
+                myBidGapPct,
+                verdictBadge,
+            };
         },
 
         // Modal navigation history stack (Back / Forward across Buyer <-> Competitor <-> Closed Avis popups)
@@ -994,14 +1194,26 @@ window.BergagDossierMixin = function () {
             const pid = this.tender?.portal_id || this.portalId;
             if (!pid) return;
             try {
-                const res = await window.BergagAPI.post('/api/actions', {
+                const payload = {
                     profile_id: '00000000-0000-0000-0000-000000000000',
                     tender_id: Number(pid),
                     action,
-                });
+                };
+                if (action === 'bidded' && Number(this.calculatedQuoteTtc || 0) > 0) {
+                    payload.bid_amount_mad = Math.round(Number(this.calculatedQuoteTtc) * 100) / 100;
+                }
+                const res = await window.BergagAPI.post('/api/actions', payload);
                 if (res.ok) {
                     this.pipelineAction = action;
                     if (this.tender) this.tender.pipeline_action = action;
+                    if (payload.bid_amount_mad && this.tender) {
+                        if (!this.tender.outcome) this.tender.outcome = { status: 'open' };
+                        this.tender.outcome.bid_amount_mad = payload.bid_amount_mad;
+                        this.bidAmountInput = payload.bid_amount_mad;
+                        if (this.tender.outcome.awarded_amount_ttc) {
+                            this.tender.outcome.bid_delta_mad = Math.round(payload.bid_amount_mad - Number(this.tender.outcome.awarded_amount_ttc));
+                        }
+                    }
                     const labels = {
                         rejected: '⛔ Dossier classé No-Go.',
                         shortlisted: '🔖 Ajouté aux dossiers À étudier.',
@@ -1018,6 +1230,45 @@ window.BergagDossierMixin = function () {
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
+            }
+        },
+
+        async recordPostMortemBid() {
+            const pid = this.tender?.portal_id || this.portalId;
+            const bidVal = Math.round(Number(this.bidAmountInput || 0) * 100) / 100;
+            if (!pid || !bidVal || bidVal <= 0) {
+                Alpine.store('app').showToast('Saisissez un montant TTC valide (> 0 DH).', 'warning');
+                return;
+            }
+            this.bidAmountSaving = true;
+            try {
+                const actionToSave = (this.pipelineAction && this.pipelineAction !== 'rejected') ? this.pipelineAction : 'bidded';
+                const res = await window.BergagAPI.post('/api/actions', {
+                    profile_id: '00000000-0000-0000-0000-000000000000',
+                    tender_id: Number(pid),
+                    action: actionToSave,
+                    bid_amount_mad: bidVal,
+                });
+                if (res.ok) {
+                    this.pipelineAction = actionToSave;
+                    if (this.tender) {
+                        this.tender.pipeline_action = actionToSave;
+                        if (!this.tender.outcome) this.tender.outcome = { status: this.isClosedTender ? 'awaiting_result' : 'open' };
+                        this.tender.outcome.bid_amount_mad = bidVal;
+                        if (this.tender.outcome.awarded_amount_ttc) {
+                            this.tender.outcome.bid_delta_mad = Math.round(bidVal - Number(this.tender.outcome.awarded_amount_ttc));
+                        }
+                    }
+                    this.editPostMortemBidOpen = false;
+                    Alpine.store('app').showToast('💾 Votre offre soumise a été enregistrée pour le comparatif.', 'success');
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    Alpine.store('app').showToast(err.detail || 'Connexion requise pour enregistrer votre offre.', 'warning');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.bidAmountSaving = false;
             }
         },
 

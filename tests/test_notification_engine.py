@@ -152,7 +152,7 @@ async def test_emit_notification_does_not_duplicate_existing_rollup_item():
         payload={
             "sector_label": "Matériel IT",
             "items": [
-                {"portal_id": 1001, "title": "Serveurs"},
+                {"portal_id": 1001, "title": "Serveurs", "published_at": "10/12/2026 09:15"},
                 {"portal_id": 1002, "title": "Switchs"},
                 {"portal_id": 1002, "title": "Switchs"},
                 {"portal_id": 1002, "title": "Switchs"},
@@ -190,6 +190,7 @@ async def test_emit_notification_does_not_duplicate_existing_rollup_item():
     assert updated is existing_rollup
     assert updated.grouped_count == 2
     assert [i["portal_id"] for i in updated.payload["items"]] == [1001, 1002]
+    assert updated.payload["items"][0]["published_at"] == "10/12/2026 09:15"
     keys, pids = NotificationEngine.extract_notified_keys_and_pids([updated])
     assert "new_match:1001:it_hardware" in keys
     assert pids == {1001, 1002}

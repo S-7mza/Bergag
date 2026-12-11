@@ -3,6 +3,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, field_validator
@@ -28,19 +29,47 @@ from src.models.tender import AoDetail, Tender
 from src.profiles.loader import DEFAULT_SECTOR_ICONS, load_all_profiles, resolve_profile_slug
 
 router = APIRouter(prefix="/api/notifications", tags=["Notification Center"])
+_MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
+
+
+def _format_published_at(raw_val: Any) -> Optional[str]:
+    if not raw_val:
+        return None
+    if isinstance(raw_val, datetime):
+        dt = raw_val if raw_val.tzinfo else raw_val.replace(tzinfo=timezone.utc)
+        return dt.astimezone(_MOROCCO_TZ).strftime("%d/%m/%Y %H:%M")
+    txt = str(raw_val).strip()
+    if not txt:
+        return None
+    if re.match(r"^\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}$", txt):
+        return txt
+    try:
+        dt = datetime.fromisoformat(txt.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(_MOROCCO_TZ).strftime("%d/%m/%Y %H:%M")
+    except ValueError:
+        return txt
 
 
 def _normalize_action_url(
     raw_url: Optional[str],
     portal_id: Optional[int],
     source_type: Optional[str],
+    event_type: Optional[str] = None,
 ) -> Optional[str]:
-    """Converts legacy `/?tender=<id>` popup URLs to dedicated `/avis/<id>` or `/ao/<id>` pages."""
+    """Ensures tender notifications link directly to `/avis/<id>` or `/ao/<id>` instead of popups or generic radar links."""
     src = (source_type or "bdc").strip().lower()
     m = re.search(r"[?&]tender=(\d+)", raw_url or "")
     pid = int(m.group(1)) if m else portal_id
-    if m or (not raw_url and pid is not None):
-        return f"/ao/{pid}" if src == "ao" else f"/avis/{pid}"
+    if pid is not None:
+        inferred_src = "ao" if (src == "ao" or pid >= 10_000_000_000) else "bdc"
+        is_legacy_award_link = (raw_url or "").startswith("/radar?competitor=") or event_type in (
+            "DOSSIER_AWARDED_COMPETITOR",
+            "DOSSIER_AWARDED_SELF",
+        )
+        if m or not raw_url or is_legacy_award_link:
+            return f"/ao/{pid}" if inferred_src == "ao" else f"/avis/{pid}"
     return raw_url
 
 
@@ -48,6 +77,7 @@ def _serialize_notification(
     n: Notification,
     *,
     live_scores: Optional[Dict[Tuple[int, str], float]] = None,
+    live_published_at: Optional[Dict[int, str]] = None,
     default_sector: str = "special_ai_hybrid",
 ) -> Dict[str, Any]:
     raw_payload = dict(n.payload or {})
@@ -56,6 +86,12 @@ def _serialize_notification(
         live_top = live_scores.get((int(n.portal_id), row_sector))
         if live_top is not None:
             raw_payload["score"] = live_top
+    if n.portal_id is not None and not raw_payload.get("published_at") and live_published_at:
+        live_pub = live_published_at.get(int(n.portal_id))
+        if live_pub:
+            raw_payload["published_at"] = live_pub
+    if raw_payload.get("published_at"):
+        raw_payload["published_at"] = _format_published_at(raw_payload.get("published_at"))
 
     grouped_count = n.grouped_count
     title_out = n.title
@@ -89,6 +125,12 @@ def _serialize_notification(
                     live_sub = live_scores.get((int(sub_pid), row_sector))
                     if live_sub is not None:
                         sub_copy["score"] = live_sub
+                if sub_pid is not None and not sub_copy.get("published_at") and live_published_at:
+                    live_sub_pub = live_published_at.get(int(sub_pid))
+                    if live_sub_pub:
+                        sub_copy["published_at"] = live_sub_pub
+                if sub_copy.get("published_at"):
+                    sub_copy["published_at"] = _format_published_at(sub_copy.get("published_at"))
                 sub_copy["action_url"] = _normalize_action_url(
                     sub_copy.get("action_url"),
                     sub_pid,
@@ -123,7 +165,12 @@ def _serialize_notification(
         "title": title_out,
         "body": body_out,
         "payload": raw_payload,
-        "action_url": _normalize_action_url(n.action_url, n.portal_id, n.source_type),
+        "action_url": _normalize_action_url(
+            n.action_url,
+            n.portal_id,
+            n.source_type,
+            event_type=n.event_type,
+        ),
         "is_read": n.is_read,
         "read_at": n.read_at.isoformat() if n.read_at else None,
         "created_at": n.created_at.isoformat() if n.created_at else None,
@@ -163,6 +210,7 @@ async def _resolve_live_match_scores(
     *,
     rows: List[Notification],
     default_sector: str,
+    out_published_at: Optional[Dict[int, str]] = None,
 ) -> Dict[Tuple[int, str], float]:
     """Resolves live ScoringCascade `match_score` values so Bell badges never show stale AI/XYZ numbers."""
     needed: Dict[Tuple[int, str], str] = {}
@@ -198,6 +246,10 @@ async def _resolve_live_match_scores(
                         sc_val = getattr(it, "match_score", None)
                         if pid_val is not None and sc_val is not None:
                             feed_lookup[(int(pid_val), sec)] = round(float(sc_val), 1)
+                        if out_published_at is not None and pid_val is not None:
+                            pub_val = _format_published_at(getattr(it, "published_at", None))
+                            if pub_val:
+                                out_published_at[int(pid_val)] = pub_val
         for pair in list(needed.keys()):
             if pair in feed_lookup:
                 resolved[pair] = feed_lookup[pair]
@@ -222,6 +274,11 @@ async def _resolve_live_match_scores(
             )
         ).scalars().all()
         tenders_by_pid = {int(t.portal_id): t for t in tenders}
+        if out_published_at is not None:
+            for t in tenders:
+                pub_str = _format_published_at(getattr(t, "published_at", None))
+                if pub_str:
+                    out_published_at[int(t.portal_id)] = pub_str
         if tenders_by_pid:
             engine = ScoringCascadeEngine()
             profiles_cache: Dict[str, Any] = {}
@@ -456,15 +513,22 @@ async def list_notifications(
         await session.commit()
 
     default_sec = resolve_profile_slug(user.default_profile) or "special_ai_hybrid"
+    live_published_at: Dict[int, str] = {}
     live_scores = await _resolve_live_match_scores(
         session,
         rows=rows,
         default_sector=default_sec,
+        out_published_at=live_published_at,
     )
 
     return {
         "items": [
-            _serialize_notification(r, live_scores=live_scores, default_sector=default_sec)
+            _serialize_notification(
+                r,
+                live_scores=live_scores,
+                live_published_at=live_published_at,
+                default_sector=default_sec,
+            )
             for r in rows
         ],
         "unread_count": unread_count,
@@ -1166,6 +1230,7 @@ async def _bridge_items_to_bell(
                 "sector_label": sec_label,
                 "rule_name": mr.rule_name,
                 "deadline_at": dl_str,
+                "published_at": _format_published_at(getattr(tender, "published_at", None)),
                 "estimation_mad": est_mad,
             },
             action_url=action_url,

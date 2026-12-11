@@ -4,8 +4,8 @@
 {% block title %}Appel d'Offres #{{ portal_id }} &bull; Dossier Officiel &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261210a"></script>
-<script src="/static/js/pages/ao_detail.js?v=20261210b"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261211a"></script>
+<script src="/static/js/pages/ao_detail.js?v=20261211a"></script>
 {% endblock %}
 
 {% block content %}
@@ -114,6 +114,8 @@
                               class="px-2.5 py-1 rounded-lg doc-inset font-bold text-emerald-400"
                               x-text="'Est. MO : ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH'"></span>
                     </div>
+
+                    {% include "partials/offer_attribution_banner.html" %}
                 </div>
 
                     <!-- ZONE 1B: FACTUAL LIMITS & ELIGIBILITY GATE -->
@@ -188,7 +190,7 @@
                 </section>
 
                 <!-- STAGE 3 CARD: CHIFFRAGE, BENCHMARK MARCHÉ & STUDIO EXPERT -->
-                <section class="doc-sheet print-hide-rfq rounded-2xl overflow-hidden border-t-2 border-t-amber-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-3.5 text-xs">
+                <section id="chiffrage-stage" class="doc-sheet print-hide-rfq rounded-2xl overflow-hidden border-t-2 border-t-amber-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-3.5 text-xs">
                     <div class="no-print flex items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
                         <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300">
                             03 · Chiffrage, Benchmark &amp; Studio Expert
