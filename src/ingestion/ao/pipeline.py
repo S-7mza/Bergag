@@ -1324,14 +1324,20 @@ class AoIngestionPipeline:
                 try:
                     from src.engine.ai_matching_agent import ai_matching_agent
                     async with async_session_factory() as score_sess:
-                        await ai_matching_agent.sync_avis_diagnoses_to_db(
-                            session=score_sess,
-                            profile_name="software_data",
-                            limit=500,
-                            force_refresh=False,
-                        )
+                        for prof_slug in ("special_ai_hybrid", "software_data"):
+                            await ai_matching_agent.sync_avis_diagnoses_to_db(
+                                session=score_sess,
+                                profile_name=prof_slug,
+                                limit=500,
+                                force_refresh=False,
+                            )
                 except Exception as e_sc:
                     logger.debug(f"Post-AO AI scoring deferred: {e_sc}")
+                try:
+                    from src.core.redis_bus import QUEUE_FAST, enqueue_job
+                    await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
+                except Exception:
+                    pass
         except asyncio.CancelledError:
             was_cancelled = True
             was_paused = True

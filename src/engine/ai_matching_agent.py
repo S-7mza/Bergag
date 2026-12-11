@@ -258,8 +258,9 @@ class AIAvisMatchingAgent:
         import uuid
         from src.models.profile import CompanyProfile, ProfileMatch
         from src.profiles.loader import load_profile
+        from src.engine.scoring_cascade import ScoringCascadeEngine
 
-        # 1. Resolve or create the CompanyProfile database entity
+        # 1. Resolve or create the CompanyProfile database entity (match exact profile_name before shared tenant_id)
         try:
             profile_obj = load_profile(profile_name)
             profile_yaml = Path(f"src/profiles/configs/{profile_name}.yaml").read_text(encoding="utf-8")
@@ -272,8 +273,8 @@ class AIAvisMatchingAgent:
 
         prof_stmt = select(CompanyProfile).where(
             or_(
-                CompanyProfile.tenant_id == target_tenant,
-                CompanyProfile.profile_name.ilike(f"%{profile_name}%")
+                CompanyProfile.profile_name == target_name,
+                CompanyProfile.profile_name.ilike(profile_name),
             )
         )
         prof_res = await session.execute(prof_stmt)
@@ -326,10 +327,19 @@ class AIAvisMatchingAgent:
 
         # 4. Loop on the avis notice after notice
         import asyncio as _asyncio
+        cascade_engine = ScoringCascadeEngine()
         for idx, t in enumerate(tenders, start=1):
             portal_id = t.portal_id
             tender_dict = self._serialize_tender(t)
             diag = AIAvisDiagnostician.diagnose_tender(tender_dict, profile=profile_obj)
+
+            cascade_score = 0.0
+            if profile_obj is not None:
+                try:
+                    cascade_res = await cascade_engine.evaluate_tender(tender_dict, profile_obj)
+                    cascade_score = float(cascade_res.overall_score or 0.0)
+                except Exception:
+                    cascade_score = 0.0
 
             # Dual-persistence cache scoped per profile_name
             diag_dump = diag.model_dump()
@@ -337,7 +347,9 @@ class AIAvisMatchingAgent:
 
             rating_distribution[diag.rating_label] = rating_distribution.get(diag.rating_label, 0) + 1
 
-            overall_val = Decimal(str(diag.matching_rate))
+            combined_score = round(max(float(diag.matching_rate), cascade_score), 2)
+            overall_val = Decimal(str(combined_score))
+            ai_rate_val = Decimal(str(diag.matching_rate))
             sem_val = Decimal(str(diag.sub_scores.get("software_programming", 0.0)))
             feas_val = Decimal("100.00" if diag.deliverability_feasibility == "HIGH" else ("60.00" if diag.deliverability_feasibility == "MEDIUM" else "30.00"))
             comm_val = Decimal("100.00" if diag.hardware_dependency == "NONE" else ("60.00" if diag.hardware_dependency == "LOW" else "25.00"))
@@ -366,7 +378,7 @@ class AIAvisMatchingAgent:
                     feasibility_score=feas_val,
                     commercial_score=comm_val,
                     decision_recommendation=diag.verdict,
-                    ai_matching_rate=overall_val,
+                    ai_matching_rate=ai_rate_val,
                     line_item_matches=line_item_data,
                     red_flags=diag.red_flags_and_gaps,
                     ai_diagnosis=diag_dump,
@@ -382,7 +394,7 @@ class AIAvisMatchingAgent:
                 match_row.feasibility_score = feas_val
                 match_row.commercial_score = comm_val
                 match_row.decision_recommendation = diag.verdict
-                match_row.ai_matching_rate = overall_val
+                match_row.ai_matching_rate = ai_rate_val
                 match_row.line_item_matches = line_item_data
                 match_row.red_flags = diag.red_flags_and_gaps
                 match_row.ai_diagnosis = diag_dump

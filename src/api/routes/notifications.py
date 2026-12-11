@@ -3,15 +3,18 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.api.auth import User, get_current_user, user_can_access_profile
 from src.database.session import get_db_session
+from src.engine.notification_engine import NotificationEngine
 from src.engine.notification_rules import (
     ensure_user_notification_defaults,
+    match_user_rules_for_tender,
     preview_rule_matches,
 )
 from src.models.notification import (
@@ -20,7 +23,8 @@ from src.models.notification import (
     NotificationPreference,
     NotificationRule,
 )
-from src.profiles.loader import DEFAULT_SECTOR_ICONS, load_all_profiles
+from src.models.tender import AoDetail, Tender
+from src.profiles.loader import DEFAULT_SECTOR_ICONS, load_all_profiles, resolve_profile_slug
 
 router = APIRouter(prefix="/api/notifications", tags=["Notification Center"])
 
@@ -152,6 +156,17 @@ class WatchCreateRequest(BaseModel):
 
 class WatchMuteRequest(BaseModel):
     muted: bool = True
+
+
+class BridgeAlertItem(BaseModel):
+    portal_id: int
+    score: float = Field(default=70.0, ge=0.0, le=100.0)
+    source_type: Optional[str] = None
+
+
+class BridgeFeedAlertsRequest(BaseModel):
+    profile_name: Optional[str] = None
+    items: List[BridgeAlertItem] = Field(default_factory=list, max_length=30)
 
 
 @router.get("")
@@ -764,6 +779,191 @@ async def delete_entity_watch(
     return {"success": True}
 
 
+async def _bridge_items_to_bell(
+    session: AsyncSession,
+    *,
+    user: User,
+    profile_name: Optional[str],
+    items: List[Dict[str, Any]],
+) -> int:
+    """Persists unseen >=70% feed alerts into the user's Bell Notification Center idempotently."""
+    clean_email = user.email.strip().lower()
+    if not clean_email or not items:
+        return 0
+
+    chosen_profile = resolve_profile_slug(profile_name) or resolve_profile_slug(user.default_profile) or "special_ai_hybrid"
+    if not user_can_access_profile(user, chosen_profile):
+        allowed = [resolve_profile_slug(p) for p in (user.allowed_profiles or []) if p and p != "*"]
+        chosen_profile = allowed[0] if allowed else (resolve_profile_slug(user.default_profile) or "special_ai_hybrid")
+
+    score_by_pid: Dict[int, float] = {}
+    for it in items[:20]:
+        try:
+            pid = int(it["portal_id"])
+            score_by_pid[pid] = max(score_by_pid.get(pid, 0.0), float(it.get("score") or 70.0))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not score_by_pid:
+        return 0
+
+    await ensure_user_notification_defaults(
+        session,
+        user_email=clean_email,
+        default_profile=chosen_profile,
+        allowed_profiles=user.allowed_profiles,
+    )
+    rules = list(
+        (
+            await session.execute(
+                select(NotificationRule).where(
+                    NotificationRule.user_email == clean_email,
+                    NotificationRule.is_active.is_(True),
+                )
+            )
+        ).scalars().all()
+    )
+    if not rules:
+        return 0
+
+    pids = list(score_by_pid.keys())
+    candidate_keys = [f"new_match:{pid}:{chosen_profile}" for pid in pids]
+    existing_keys = set(
+        (
+            await session.execute(
+                select(Notification.dedupe_key).where(
+                    Notification.user_email == clean_email,
+                    Notification.dedupe_key.in_(candidate_keys),
+                )
+            )
+        ).scalars().all()
+    )
+    muted_pids = set(
+        (
+            await session.execute(
+                select(EntityWatch.entity_key).where(
+                    EntityWatch.user_email == clean_email,
+                    EntityWatch.entity_type == "tender",
+                    EntityWatch.entity_key.in_([str(p) for p in pids]),
+                    EntityWatch.muted.is_(True),
+                )
+            )
+        ).scalars().all()
+    )
+
+    pending_pids = [
+        pid
+        for pid in pids
+        if f"new_match:{pid}:{chosen_profile}" not in existing_keys and str(pid) not in muted_pids
+    ]
+    if not pending_pids:
+        return 0
+
+    now = datetime.now(timezone.utc)
+    rows = (
+        await session.execute(
+            select(Tender, AoDetail)
+            .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+            .options(selectinload(Tender.buyer))
+            .where(Tender.portal_id.in_(pending_pids), Tender.status == "active")
+        )
+    ).all()
+
+    sector_labels = {
+        p.profile_id: f"{p.icon or DEFAULT_SECTOR_ICONS.get(p.profile_id or '', '🏷️')} {p.profile_name}"
+        for p in load_all_profiles()
+        if p.profile_id
+    }
+    sec_label = sector_labels.get(chosen_profile, chosen_profile)
+    hour_bucket = now.strftime("%Y-%m-%d-%H")
+    emitted = 0
+
+    for tender, ao in rows:
+        pid = int(tender.portal_id)
+        if tender.deadline_at is not None:
+            dl_cmp = tender.deadline_at if tender.deadline_at.tzinfo else tender.deadline_at.replace(tzinfo=timezone.utc)
+            if dl_cmp <= now:
+                continue
+        src = (getattr(tender, "source_type", "bdc") or "bdc").lower()
+        buyer_name = tender.buyer.official_name if tender.buyer else ""
+        est_mad = float(ao.estimation_mad) if ao and ao.estimation_mad is not None else None
+        score_val = round(score_by_pid.get(pid, 70.0), 1)
+        t_data = {
+            "portal_id": pid,
+            "source_type": src,
+            "reference": tender.reference,
+            "title": tender.title,
+            "buyer_name": buyer_name,
+            "execution_location": tender.execution_location or "",
+            "deadline_at": tender.deadline_at,
+            "estimation_mad": est_mad,
+        }
+        mr = match_user_rules_for_tender(
+            rules,
+            t_data,
+            score=score_val,
+            profile_id=chosen_profile,
+            now_utc=now,
+        )
+        if mr is None:
+            continue
+
+        dl_str = tender.deadline_at.strftime("%d/%m %H:%M") if tender.deadline_at else "—"
+        est_txt = f" · {round(est_mad):,} MAD".replace(",", " ") if est_mad else ""
+        action_url = f"/ao/{pid}" if src == "ao" else f"/avis/{pid}"
+        notif = await NotificationEngine.emit_notification(
+            session,
+            user_email=clean_email,
+            priority=mr.priority,
+            category="new_match",
+            event_type="NEW_MATCH_SNIPER" if mr.priority == "P1" else "NEW_MATCH_ROLLUP",
+            dedupe_key=f"new_match:{pid}:{chosen_profile}",
+            group_key=f"new_match:{chosen_profile}:{hour_bucket}" if mr.priority == "P2" else None,
+            title=(tender.title or f"{src.upper()} {tender.reference}")[:85],
+            body=f"{src.upper()} {tender.reference} · {buyer_name[:38]} · Lim. {dl_str}{est_txt}",
+            portal_id=pid,
+            source_type=src,
+            sector=chosen_profile,
+            payload={
+                "portal_id": pid,
+                "reference": tender.reference,
+                "tender_title": tender.title,
+                "buyer_name": buyer_name,
+                "score": score_val,
+                "sector": chosen_profile,
+                "sector_label": sec_label,
+                "rule_name": mr.rule_name,
+                "deadline_at": dl_str,
+                "estimation_mad": est_mad,
+            },
+            action_url=action_url,
+            channels=mr.channels,
+            now_utc=now,
+        )
+        if notif is not None:
+            emitted += 1
+
+    if emitted > 0:
+        await session.commit()
+    return emitted
+
+
+@router.post("/bridge-alerts")
+async def bridge_feed_alerts_to_notifications(
+    req: BridgeFeedAlertsRequest,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Bridges unseen >=70% feed popup alerts into persisted Bell Notification Center rows."""
+    raw_items = [it.model_dump() for it in req.items]
+    emitted = await _bridge_items_to_bell(
+        session,
+        user=user,
+        profile_name=req.profile_name,
+        items=raw_items,
+    )
+    return {"success": True, "emitted": emitted}
+
+
 @router.post("/sync-now")
 async def sync_notifications_now(
     user: User = Depends(get_current_user),
@@ -793,4 +993,32 @@ async def sync_notifications_now(
     dossiers = await watch_tracked_dossiers(session)
     deadlines = await check_deadline_countdowns(session)
     matches = await evaluate_new_matches_for_users(session, hours_lookback=24, since_utc=since_dt)
+
+    # Also bridge unseen >=70% live feed alerts if DB ProfileMatch hasn't caught up yet
+    bridged = 0
+    if int(matches.get("emitted", 0)) == 0:
+        try:
+            from src.api.routes.feed import get_high_score_alerts
+
+            feed_res = await get_high_score_alerts(
+                response=Response(),
+                profile_name=user.default_profile or "special_ai_hybrid",
+                min_score=70.0,
+                limit=15,
+                session=session,
+                user=user,
+            )
+            feed_items = feed_res.get("items") or []
+            if feed_items:
+                bridged = await _bridge_items_to_bell(
+                    session,
+                    user=user,
+                    profile_name=feed_res.get("profile_used"),
+                    items=feed_items,
+                )
+                if bridged > 0:
+                    matches["emitted"] = int(matches.get("emitted", 0)) + bridged
+        except Exception:
+            pass
+
     return {"success": True, "dossiers": dossiers, "deadlines": deadlines, "matches": matches}

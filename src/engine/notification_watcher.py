@@ -18,11 +18,11 @@ from src.engine.notification_rules import (
     match_user_rules_for_tender,
 )
 from src.engine.pipeline_manager import pipeline_manager
-from src.models.notification import EntityWatch, NotificationPreference, NotificationRule
+from src.models.notification import EntityWatch, Notification, NotificationPreference, NotificationRule
 from src.models.profile import CompanyProfile, ProfileMatch
 from src.models.tender import AoDetail, Award, Tender, TenderChangeLog, TenderOutcome
 from src.models.user import User as DBUser
-from src.profiles.loader import DEFAULT_SECTOR_ICONS, load_all_profiles
+from src.profiles.loader import DEFAULT_SECTOR_ICONS, load_all_profiles, resolve_profile_slug
 
 logger = logging.getLogger(__name__)
 
@@ -533,7 +533,7 @@ async def evaluate_new_matches_for_users(
     cutoff = since_utc if since_utc is not None else (now - timedelta(hours=max(1, hours_lookback)))
     if cutoff.tzinfo is None:
         cutoff = cutoff.replace(tzinfo=timezone.utc)
-    pub_floor = now - timedelta(days=7)
+    pub_floor = now - timedelta(days=30)
     users = await resolve_active_notification_users(session)
     if not users:
         return {"evaluated_tenders": 0, "emitted": 0}
@@ -580,7 +580,11 @@ async def evaluate_new_matches_for_users(
         stmt = stmt.where(Tender.portal_id.in_(pids_list))
     else:
         stmt = stmt.where(
-            Tender.created_at >= cutoff,
+            or_(
+                Tender.created_at >= cutoff,
+                ProfileMatch.evaluated_at >= cutoff,
+            ),
+            or_(Tender.deadline_at.is_(None), Tender.deadline_at > now),
             or_(Tender.published_at.is_(None), Tender.published_at >= pub_floor),
         )
     stmt = stmt.order_by(desc(ProfileMatch.overall_score)).limit(500)
@@ -590,12 +594,13 @@ async def evaluate_new_matches_for_users(
     evaluated_portals: Set[int] = set()
     hour_bucket = now.strftime("%Y-%m-%d-%H")
 
-    # Group matches by tender so each user gets at most 1 notification per tender (highest matching priority)
+    # Group matches by tender using canonical profile slugs so CompanyProfile display names match rule profile_ids
     per_tender: Dict[int, List[Tuple[ProfileMatch, str, Tender, Optional[AoDetail]]]] = {}
     for pm, cp, tender, ao in rows:
         pid = int(tender.portal_id)
         evaluated_portals.add(pid)
-        per_tender.setdefault(pid, []).append((pm, (cp.profile_name or "").strip().lower(), tender, ao))
+        sec_slug = resolve_profile_slug(cp.profile_name)
+        per_tender.setdefault(pid, []).append((pm, sec_slug, tender, ao))
 
     for u in users:
         u_email = u["email"]
@@ -641,7 +646,42 @@ async def evaluate_new_matches_for_users(
                 user_candidates.append((prio_rank, -float(pm_best.overall_score), pid, best_match, best_ctx))
 
         user_candidates.sort(key=lambda x: (x[0], x[1]))
-        for _, _, pid, best_match, best_ctx in user_candidates[:15]:
+
+        # Filter out already-emitted dedupe keys and muted tenders BEFORE applying the 15-item cap
+        fresh_candidates = []
+        if user_candidates:
+            candidate_keys = [f"new_match:{cand[2]}:{cand[4][1]}" for cand in user_candidates]
+            existing_dedupes = set(
+                (
+                    await session.execute(
+                        select(Notification.dedupe_key).where(
+                            Notification.user_email == u_email,
+                            Notification.dedupe_key.in_(candidate_keys),
+                        )
+                    )
+                ).scalars().all()
+            )
+            candidate_pids = [str(cand[2]) for cand in user_candidates]
+            muted_pids = set(
+                (
+                    await session.execute(
+                        select(EntityWatch.entity_key).where(
+                            EntityWatch.user_email == u_email,
+                            EntityWatch.entity_type == "tender",
+                            EntityWatch.entity_key.in_(candidate_pids),
+                            EntityWatch.muted.is_(True),
+                        )
+                    )
+                ).scalars().all()
+            )
+            fresh_candidates = [
+                cand
+                for cand in user_candidates
+                if f"new_match:{cand[2]}:{cand[4][1]}" not in existing_dedupes
+                and str(cand[2]) not in muted_pids
+            ]
+
+        for _, _, pid, best_match, best_ctx in fresh_candidates[:15]:
             pm, sec_slug, tender, ao, t_data = best_ctx
             src = t_data["source_type"]
             sec_label = sector_labels.get(sec_slug, sec_slug)

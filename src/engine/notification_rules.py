@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 from src.models.notification import NotificationPreference, NotificationRule
 from src.models.profile import CompanyProfile, ProfileMatch
 from src.models.tender import AoDetail, Tender
+from src.profiles.loader import resolve_profile_slug
 
 logger = logging.getLogger(__name__)
 
@@ -242,10 +243,11 @@ async def ensure_user_notification_defaults(
     )
 
     created_rules = 0
-    if not existing_rules:
-        scope = [p for p in (allowed_profiles or ["*"]) if p]
-        primary_sector = default_profile or (scope[0] if scope and scope[0] != "*" else "special_ai_hybrid")
+    updated_rules = False
+    scope = [p for p in (allowed_profiles or ["*"]) if p]
+    primary_sector = (default_profile or (scope[0] if scope and scope[0] != "*" else "special_ai_hybrid")).strip().lower()
 
+    if not existing_rules:
         core_rule = NotificationRule(
             id=uuid.uuid4(),
             user_email=clean_email,
@@ -253,10 +255,10 @@ async def ensure_user_notification_defaults(
             tier="core",
             profile_ids=[primary_sector],
             source_types=["bdc", "ao"],
-            min_score_bdc=Decimal("75.00"),
+            min_score_bdc=Decimal("70.00"),
             min_score_ao=Decimal("65.00"),
             regions=[],
-            min_hours_to_deadline=24,
+            min_hours_to_deadline=2,
             include_keywords=[],
             exclude_keywords=[],
             channels=["in_app", "pwa_push", "email_digest"],
@@ -277,10 +279,10 @@ async def ensure_user_notification_defaults(
                 tier="adjacent",
                 profile_ids=adj_profiles,
                 source_types=["bdc", "ao"],
-                min_score_bdc=Decimal("90.00"),
-                min_score_ao=Decimal("85.00"),
+                min_score_bdc=Decimal("85.00"),
+                min_score_ao=Decimal("80.00"),
                 regions=[],
-                min_hours_to_deadline=24,
+                min_hours_to_deadline=2,
                 include_keywords=[],
                 exclude_keywords=[],
                 channels=["in_app", "email_digest"],
@@ -289,8 +291,27 @@ async def ensure_user_notification_defaults(
             )
             session.add(adj_rule)
             created_rules += 1
+    else:
+        # Keep untouched auto-seeded core/adjacent defaults aligned with >=70% PWA alerts & active sector switches
+        for r in existing_rules:
+            if r.name == "Secteur Principal — Sniper BDC & AO":
+                cur_pids = [str(p).strip().lower() for p in (r.profile_ids or []) if str(p).strip()]
+                can_access_primary = "*" in scope or primary_sector in {s.strip().lower() for s in scope}
+                if can_access_primary and "*" not in cur_pids and primary_sector not in cur_pids:
+                    r.profile_ids = [*cur_pids, primary_sector]
+                    updated_rules = True
+                if r.min_score_bdc == Decimal("75.00") and int(r.min_hours_to_deadline or 0) == 24:
+                    r.min_score_bdc = Decimal("70.00")
+                    r.min_hours_to_deadline = 2
+                    updated_rules = True
+            elif r.name == "Secteurs Adjacents — Haute Pertinence":
+                if r.min_score_bdc == Decimal("90.00") and int(r.min_hours_to_deadline or 0) == 24:
+                    r.min_score_bdc = Decimal("85.00")
+                    r.min_score_ao = Decimal("80.00")
+                    r.min_hours_to_deadline = 2
+                    updated_rules = True
 
-    if created_pref or created_rules > 0:
+    if created_pref or created_rules > 0 or updated_rules:
         await session.commit()
 
     return {"created_pref": created_pref, "created_rules": created_rules}
@@ -335,7 +356,7 @@ async def preview_rule_matches(
     ao_count = 0
 
     for pm, cp, tender, ao in rows:
-        pid_slug = (cp.profile_name or "").strip().lower()
+        pid_slug = resolve_profile_slug(cp.profile_name)
         if not allow_all and pid_slug not in allowed_set:
             continue
         if int(tender.portal_id) in seen_portals:

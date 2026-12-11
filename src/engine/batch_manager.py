@@ -2125,11 +2125,12 @@ class IngestionBatchManager:
 
         if not os.environ.get("PYTEST_CURRENT_TEST"):
             try:
-                from src.core.redis_bus import bump_feed_cache_epoch, set_cached_json
+                from src.core.redis_bus import QUEUE_FAST, bump_feed_cache_epoch, enqueue_job, set_cached_json
                 await set_cached_json("bergag:market_pulse", None, ttl_seconds=1)
                 await set_cached_json("bergag:audit_active:bdc:false", None, ttl_seconds=1)
                 await set_cached_json("bergag:audit_active:bdc:true", None, ttl_seconds=1)
                 await bump_feed_cache_epoch(None)
+                await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
             except Exception as e_red:
                 logger.debug(f"[BatchManager] Redis post-ingestion invalidation skipped: {e_red}")
             try:

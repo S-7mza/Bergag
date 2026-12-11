@@ -502,7 +502,11 @@
             });
             if (res.ok) {
                 const payload = await res.json();
-                return { status: 200, items: Array.isArray(payload.items) ? payload.items : [] };
+                const items = Array.isArray(payload.items) ? payload.items : [];
+                if (items.length > 0) {
+                    await this._bridgeToBellCenter(headers, payload.profile_used || profile, items);
+                }
+                return { status: 200, items };
             }
             if (res.status === 401) {
                 return { status: 401, items: [] };
@@ -545,7 +549,40 @@
                     };
                 })
                 .filter((x) => x.score >= MIN_SCORE_THRESHOLD);
+            if (parsed.length > 0) {
+                await this._bridgeToBellCenter(headers, profile, parsed.slice(0, 15));
+            }
             return { status: 200, items: parsed };
+        },
+
+        async _bridgeToBellCenter(baseHeaders, profile, items) {
+            try {
+                const res = await fetch('/api/notifications/bridge-alerts', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        profile_name: profile,
+                        items: items.slice(0, 15).map((it) => ({
+                            portal_id: Number(it.portal_id),
+                            score: Number(it.score || 70),
+                            source_type: it.source_type || 'bdc',
+                        })),
+                    }),
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (Number(data.emitted || 0) > 0 && window.Alpine && typeof window.Alpine.store === 'function') {
+                        const bellStore = window.Alpine.store('notifications');
+                        if (bellStore && typeof bellStore.refreshUnreadCount === 'function') {
+                            bellStore.refreshUnreadCount();
+                            if (bellStore.popoverOpen && typeof bellStore.fetchInbox === 'function') {
+                                bellStore.fetchInbox({ limit: 40 });
+                            }
+                        }
+                    }
+                }
+            } catch (e) {}
         },
 
         async checkHighScoreOffers({ forceTest = false, notifyOnEnable = false } = {}) {

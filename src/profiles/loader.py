@@ -85,6 +85,29 @@ def load_all_profiles() -> list[CompanyProfileSchema]:
     _ALL_PROFILES_CACHE = (sig, profiles)
     return list(profiles)
 
+def resolve_profile_slug(name_or_slug: Optional[str]) -> str:
+    """Maps a CompanyProfile display name, unique tenant_id, or slug to its canonical profile_id slug."""
+    raw = (name_or_slug or "").strip()
+    if not raw:
+        return ""
+    low = raw.lower()
+    profiles = load_all_profiles()
+    tenant_counts: Dict[str, int] = {}
+    for p in profiles:
+        tid = (p.tenant_id or "").strip().lower()
+        if tid:
+            tenant_counts[tid] = tenant_counts.get(tid, 0) + 1
+    for p in profiles:
+        pid = (p.profile_id or "").strip().lower()
+        pname = (p.profile_name or "").strip().lower()
+        tid = (p.tenant_id or "").strip().lower()
+        if low == pid or low == pname:
+            return pid
+        if tid and low == tid and tenant_counts.get(tid, 0) == 1:
+            return pid
+    return low
+
+
 def save_profile(profile_data: Dict[str, Any], slug: str) -> CompanyProfileSchema:
     """Saves or updates a sector profile YAML file on disk"""
     PROFILES_DIR.mkdir(parents=True, exist_ok=True)

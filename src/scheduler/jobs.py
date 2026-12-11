@@ -981,6 +981,13 @@ async def dispatch_unified_arq_tick(
         dispatched_slots.add(countdown_slot)
         dispatched_now.append(countdown_slot)
 
+    # 10. Hourly :20 (08:20-23:20): Evaluate notification rules, entity watches & dossier outcomes
+    notif_slot = f"notify_eval:{today_str}-{now_local.hour:02d}"
+    if 8 <= now_local.hour <= 23 and now_local.minute >= 20 and notif_slot not in dispatched_slots:
+        await enq("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
+        dispatched_slots.add(notif_slot)
+        dispatched_now.append(notif_slot)
+
     return dispatched_now
 
 

@@ -574,8 +574,8 @@ async def _try_precomputed_profile_feed(
             await session.execute(
                 select(CompanyProfile.id).where(
                     or_(
-                        CompanyProfile.tenant_id == profile.tenant_id,
                         CompanyProfile.profile_name == profile.profile_name,
+                        CompanyProfile.profile_name == profile_name,
                     )
                 ).limit(1)
             )

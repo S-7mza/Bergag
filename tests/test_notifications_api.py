@@ -190,3 +190,89 @@ def test_clear_all_notifications_archives_and_advances_cursor():
     finally:
         app.dependency_overrides.pop(get_db_session, None)
 
+
+def test_bridge_feed_alerts_emits_bell_notification_and_updates_unread():
+    from datetime import timedelta
+    from src.models.tender import Buyer, Tender
+
+    now = datetime.now(timezone.utc)
+    tender = Tender(
+        portal_id=425550,
+        source_type="bdc",
+        reference="84-BC-ENSA-2026",
+        compound_natural_key="ensa:84:2026",
+        title="Station de calcul haute performance GPU & IA",
+        execution_location="Berrechid",
+        deadline_at=now + timedelta(hours=12),
+        status="active",
+    )
+    tender.buyer = Buyer(slug="ensa-berrechid", official_name="ENSA Berrechid", buyer_type="etablissement")
+
+    core_rule = NotificationRule(
+        id=uuid.uuid4(),
+        user_email="analyst@bergag.ma",
+        name="Secteur Principal — Sniper BDC & AO",
+        tier="core",
+        profile_ids=["special_ai_hybrid"],
+        source_types=["bdc", "ao"],
+        min_score_bdc=Decimal("70.00"),
+        min_score_ao=Decimal("65.00"),
+        regions=[],
+        min_hours_to_deadline=2,
+        include_keywords=[],
+        exclude_keywords=[],
+        channels=["in_app"],
+        grouping_mode="rollup",
+        is_active=True,
+    )
+
+    def _scal_res(vals, one=None):
+        r = MagicMock()
+        s = MagicMock()
+        s.all.return_value = vals
+        r.scalars.return_value = s
+        r.all.return_value = vals
+        r.scalar_one_or_none.return_value = one
+        return r
+
+    mock_session = AsyncMock()
+    mock_session.add = MagicMock()
+    # get_current_user lookup -> rules -> existing_keys -> muted_pids -> joined (Tender, AoDetail) rows
+    mock_session.execute.side_effect = [
+        _scal_res([], one=None),
+        _scal_res([core_rule]),
+        _scal_res([]),
+        _scal_res([]),
+        _scal_res([(tender, None)]),
+    ]
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+    client = TestClient(app)
+    try:
+        tok = create_session_token("analyst@bergag.ma", "analyst")
+        with patch("src.api.routes.notifications.ensure_user_notification_defaults", AsyncMock()), \
+             patch("src.api.routes.notifications.NotificationEngine.emit_notification", AsyncMock(return_value=MagicMock())) as mock_emit:
+            resp = client.post(
+                "/api/notifications/bridge-alerts",
+                json={
+                    "profile_name": "special_ai_hybrid",
+                    "items": [{"portal_id": 425550, "score": 74.0, "source_type": "bdc"}],
+                },
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["success"] is True
+        assert body["emitted"] == 1
+        mock_emit.assert_awaited_once()
+        assert mock_emit.await_args.kwargs["dedupe_key"] == "new_match:425550:special_ai_hybrid"
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+
+
+def test_pwa_js_bridges_fallback_alerts_to_bell_center():
+    client = TestClient(app)
+    pwa_js = client.get("/static/js/core/pwa.js").text
+    assert "/api/notifications/bridge-alerts" in pwa_js
+    assert "_bridgeToBellCenter" in pwa_js
+    assert "refreshUnreadCount" in pwa_js
+
