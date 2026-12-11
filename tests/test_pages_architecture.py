@@ -572,6 +572,16 @@ def test_ao_tender_detail_endpoint_normalizes_dce_url_without_name_error():
         app.dependency_overrides.clear()
 
 
+def test_avis_and_ao_detail_pages_show_published_time():
+    avis_html = client.get("/avis/409807").text
+    assert "formatShortDate(tender.published_at)" in avis_html
+    assert "formatShortDate(tender.published_at, false)" not in avis_html
+
+    ao_html = client.get("/ao/10001058786").text
+    assert "formatShortDate(tender.published_at)" in ao_html
+    assert "formatShortDate(tender.published_at, false)" not in ao_html
+
+
 def test_admin_ao_awards_catchup_and_jal_backfill_ui_and_routes(monkeypatch):
     from unittest.mock import AsyncMock
     import src.core.redis_bus as redis_bus
@@ -635,7 +645,7 @@ def test_recalculate_scores_live_progress_ui_and_task_steps(monkeypatch):
     home = client.get("/")
     assert home.status_code == 200
     assert "$store.jobs" in home.text
-    assert "feed.js?v=20261208a" in home.text
+    assert "/static/js/pages/feed.js" in home.text
 
     feed_js = client.get("/static/js/pages/feed.js").text
     assert "pollRecalculateJob" in feed_js

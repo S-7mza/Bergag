@@ -374,6 +374,22 @@
                             </template>
                         </div>
                     </div>
+
+                    <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#0a0c10] border border-white/[0.07]">
+                        <span class="text-xs font-bold text-white">Apparence</span>
+                        <div class="flex items-center gap-1 p-0.5 rounded-lg bg-slate-900 border border-white/[0.08] text-[11px] font-bold">
+                            <button type="button" @click="$store.app.setTheme('light')"
+                                    :class="$store.app.theme !== 'dark' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-400'"
+                                    class="px-2.5 py-1 rounded-md inline-flex items-center gap-1">
+                                <span>☀️</span><span>White</span>
+                            </button>
+                            <button type="button" @click="$store.app.setTheme('dark')"
+                                    :class="$store.app.theme === 'dark' ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400'"
+                                    class="px-2.5 py-1 rounded-md inline-flex items-center gap-1">
+                                <span>🌙</span><span>Black</span>
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
 

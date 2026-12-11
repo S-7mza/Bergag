@@ -314,3 +314,69 @@ def test_bell_notifications_use_direct_page_urls_instead_of_popup():
     assert "$store.notifications.resolveUrl(it)" in home_html
     assert "$store.notifications.resolveUrl(it, sub)" in home_html
 
+
+def test_list_notifications_refreshes_stale_bell_scores_from_feed_cache():
+    from types import SimpleNamespace
+    from src.api.routes.feed import _FEED_SCORED_CACHE
+
+    n_match = Notification(
+        id=uuid.uuid4(),
+        user_email="analyst@bergag.ma",
+        priority="P1",
+        category="new_match",
+        event_type="NEW_MATCH_SNIPER",
+        dedupe_key="new_match:425550:special_ai_hybrid",
+        grouped_count=2,
+        portal_id=425550,
+        source_type="bdc",
+        sector="special_ai_hybrid",
+        title="Station GPU",
+        body="ENSA",
+        payload={
+            "score": 82.0,  # stale inflated score
+            "items": [
+                {"portal_id": 425550, "source_type": "bdc", "score": 82.0, "action_url": "/avis/425550"},
+                {"portal_id": 990001, "source_type": "ao", "score": 55.0, "action_url": "/ao/990001"},
+            ],
+        },
+        action_url="/avis/425550",
+        is_read=False,
+    )
+    pref = NotificationPreference(user_email="analyst@bergag.ma")
+
+    def _scal_res(vals, one=None, cnt=0):
+        r = MagicMock()
+        s = MagicMock()
+        s.all.return_value = vals
+        r.scalars.return_value = s
+        r.scalar_one_or_none.return_value = one
+        r.scalar.return_value = cnt
+        return r
+
+    mock_session = AsyncMock()
+    mock_session.execute.side_effect = [
+        _scal_res([], one=None),         # get_current_user
+        _scal_res([n_match]),            # rows
+        _scal_res([], cnt=1),            # unread_count
+        _scal_res([], cnt=0),            # p0_unread_count
+        _scal_res([], one=pref),         # pref
+    ]
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+
+    _FEED_SCORED_CACHE[("special_ai_hybrid", "bdc")] = (9999999999.0, [SimpleNamespace(portal_id=425550, match_score=64.0)])
+    _FEED_SCORED_CACHE[("special_ai_hybrid", "ao")] = (9999999999.0, [SimpleNamespace(portal_id=990001, match_score=78.5)])
+
+    client = TestClient(app)
+    try:
+        tok = create_session_token("analyst@bergag.ma", "analyst")
+        resp = client.get("/api/notifications?tab=unread", headers={"Authorization": f"Bearer {tok}"})
+        assert resp.status_code == 200
+        item = resp.json()["items"][0]
+        assert item["payload"]["score"] == 64.0
+        assert item["payload"]["items"][0]["score"] == 64.0
+        assert item["payload"]["items"][1]["score"] == 78.5
+    finally:
+        _FEED_SCORED_CACHE.pop(("special_ai_hybrid", "bdc"), None)
+        _FEED_SCORED_CACHE.pop(("special_ai_hybrid", "ao"), None)
+        app.dependency_overrides.pop(get_db_session, None)
+

@@ -6,7 +6,7 @@ window.userProfilePage = function () {
         activeTab: 'access',
         pipelineCount: 0,
         availableProfiles: [],
-        theme: localStorage.getItem('bergag_theme') || 'dark',
+        theme: localStorage.getItem('bergag_theme') || 'light',
         defaultView: localStorage.getItem('bergag_mobile_view') || 'cards',
 
         // Self-service Alert Rules, Preferences & Watches

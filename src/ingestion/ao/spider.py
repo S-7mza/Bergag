@@ -317,13 +317,13 @@ class AoIngestionSpider:
                     inline_award_amt = _parse_mad_amount(m_box_amt.group(1))
 
                 m_pub = re.search(
-                    r"(?:Date\s+de\s+(?:mise\s+en\s+ligne|publication)|Publi[eé]\s+le)\s*[:\-]?\s*(\d{2}/\d{2}/\d{4}(?:\s+\d{2}:\d{2})?)",
+                    r"(?:Date\s+de\s+(?:mise\s+en\s+ligne|publication)|Publi[eé]\s+le)\s*[:\-]?\s*(\d{1,2}/\d{1,2}/\d{4}(?:\s*(?:à|a)?\s*\d{1,2}[:h]\d{2})?)",
                     card_text,
                     re.IGNORECASE,
                 )
                 from zoneinfo import ZoneInfo
                 morocco_tz = ZoneInfo("Africa/Casablanca")
-                parsed_pub = _parse_ao_deadline(m_pub.group(1)) if m_pub else None
+                parsed_pub = parse_date(m_pub.group(1)) if m_pub else None
                 if isinstance(parsed_pub, str):
                     try:
                         parsed_pub = datetime.fromisoformat(parsed_pub.replace("Z", "+00:00"))

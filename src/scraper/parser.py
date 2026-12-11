@@ -32,8 +32,8 @@ def parse_date(date_str: str | None) -> str | None:
     if not date_str:
         return None
     cleaned = clean_text(date_str)
-    # 1. Match numeric dd/mm/yyyy (optional hh:mm)
-    match = re.search(r'(\d{1,2})/(\d{1,2})/(\d{4})(?:\s*(?:à|a)?\s*(\d{1,2}):(\d{2}))?', cleaned)
+    # 1. Match numeric dd/mm/yyyy (optional hh:mm or hh'h'mm)
+    match = re.search(r'(\d{1,2})/(\d{1,2})/(\d{4})(?:\s*(?:à|a)?\s*(\d{1,2})[:h](\d{2}))?', cleaned)
     if match:
         day, month, year, hour, minute = match.groups()
         try:
@@ -47,8 +47,8 @@ def parse_date(date_str: str | None) -> str | None:
         except ValueError:
             return None
 
-    # 2. Match text dd month yyyy (optional hh:mm)
-    match_french = re.search(r'(\d{1,2})\s+([a-zA-ZéûÉÛ\.]+)\s+(\d{4})(?:\s*(?:à|a)?\s*(\d{1,2}):(\d{2}))?', cleaned, re.IGNORECASE)
+    # 2. Match text dd month yyyy (optional hh:mm or hh'h'mm)
+    match_french = re.search(r'(\d{1,2})\s+([a-zA-ZéûÉÛ\.]+)\s+(\d{4})(?:\s*(?:à|a)?\s*(\d{1,2})[:h](\d{2}))?', cleaned, re.IGNORECASE)
     if match_french:
         day, month_raw, year, hour, minute = match_french.groups()
         month_key = month_raw.lower().replace('.', '').strip()

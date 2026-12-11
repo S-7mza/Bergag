@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="fr" class="dark min-h-full bg-[#0a0c10] text-slate-100">
+<html lang="fr" class="light min-h-full bg-slate-100 text-slate-900">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="theme-color" content="#0a0c10">
+    <meta name="theme-color" content="#f1f5f9">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -42,15 +42,19 @@
     <script>
         window.__BERGAG_SSR_USER__ = {{ (ssr_user.model_dump() if ssr_user is defined and ssr_user else none) | tojson }};
         try {
-            if (localStorage.getItem('bergag_theme') === 'light') {
-                document.documentElement.classList.remove('dark', 'bg-[#0a0c10]');
-                document.documentElement.classList.add('light', 'bg-slate-100');
+            var savedTheme = localStorage.getItem('bergag_theme') || 'light';
+            if (savedTheme === 'dark') {
+                document.documentElement.classList.remove('light', 'bg-slate-100', 'text-slate-900');
+                document.documentElement.classList.add('dark', 'bg-[#0a0c10]', 'text-slate-100');
+            } else {
+                document.documentElement.classList.remove('dark', 'bg-[#0a0c10]', 'text-slate-100');
+                document.documentElement.classList.add('light', 'bg-slate-100', 'text-slate-900');
             }
         } catch (e) {}
     </script>
     <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
     <script src="/static/js/core/api.js?v=20261209a"></script>
-    <script src="/static/js/core/store.js?v=20261202c"></script>
+    <script src="/static/js/core/store.js?v=20261211a"></script>
     <script src="/static/js/core/notifications_center.js?v=20261210d"></script>
     <script src="/static/js/core/jobs_center.js?v=20261208g"></script>
     <script src="/static/js/core/pwa.js?v=20261208g"></script>

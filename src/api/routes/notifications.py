@@ -2,7 +2,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, field_validator
@@ -44,16 +44,32 @@ def _normalize_action_url(
     return raw_url
 
 
-def _serialize_notification(n: Notification) -> Dict[str, Any]:
+def _serialize_notification(
+    n: Notification,
+    *,
+    live_scores: Optional[Dict[Tuple[int, str], float]] = None,
+    default_sector: str = "special_ai_hybrid",
+) -> Dict[str, Any]:
     raw_payload = dict(n.payload or {})
+    row_sector = resolve_profile_slug(n.sector or raw_payload.get("sector")) or default_sector
+    if live_scores and n.portal_id is not None and (n.category == "new_match" or "score" in raw_payload):
+        live_top = live_scores.get((int(n.portal_id), row_sector))
+        if live_top is not None:
+            raw_payload["score"] = live_top
+
     if isinstance(raw_payload.get("items"), list):
         norm_items = []
         for sub in raw_payload["items"]:
             if isinstance(sub, dict):
                 sub_copy = dict(sub)
+                sub_pid = sub_copy.get("portal_id")
+                if live_scores and sub_pid is not None:
+                    live_sub = live_scores.get((int(sub_pid), row_sector))
+                    if live_sub is not None:
+                        sub_copy["score"] = live_sub
                 sub_copy["action_url"] = _normalize_action_url(
                     sub_copy.get("action_url"),
-                    sub_copy.get("portal_id"),
+                    sub_pid,
                     sub_copy.get("source_type") or n.source_type,
                 )
                 norm_items.append(sub_copy)
@@ -79,6 +95,123 @@ def _serialize_notification(n: Notification) -> Dict[str, Any]:
         "created_at": n.created_at.isoformat() if n.created_at else None,
         "updated_at": n.updated_at.isoformat() if n.updated_at else None,
     }
+
+
+def _tender_to_scoring_dict(t: Tender) -> Dict[str, Any]:
+    return {
+        "portal_id": int(t.portal_id),
+        "source_type": (getattr(t, "source_type", "bdc") or "bdc").lower(),
+        "reference": t.reference,
+        "title": t.title,
+        "buyer_name": t.buyer.official_name if t.buyer else "Acheteur Inconnu",
+        "execution_location": t.execution_location or "",
+        "main_category": t.main_category,
+        "prestation_type": t.prestation_type,
+        "published_at": t.published_at.isoformat() if t.published_at else "",
+        "deadline_at": t.deadline_at.isoformat() if t.deadline_at else "",
+        "status": t.status,
+        "line_items": [
+            {
+                "item_order": getattr(li, "item_order", 1),
+                "designation": getattr(li, "designation", ""),
+                "technical_specs": getattr(li, "technical_specs", ""),
+                "unit": getattr(li, "unit", "U"),
+                "quantity": float(li.quantity) if getattr(li, "quantity", None) is not None else 1.0,
+                "tva_rate": float(getattr(li, "tva_rate", 20.0) or 20.0),
+            }
+            for li in (getattr(t, "line_items", None) or [])
+        ],
+    }
+
+
+async def _resolve_live_match_scores(
+    session: AsyncSession,
+    *,
+    rows: List[Notification],
+    default_sector: str,
+) -> Dict[Tuple[int, str], float]:
+    """Resolves live ScoringCascade `match_score` values so Bell badges never show stale AI/XYZ numbers."""
+    needed: Dict[Tuple[int, str], str] = {}
+    for n in rows:
+        payload = n.payload or {}
+        if n.category != "new_match" and "score" not in payload:
+            continue
+        sec = resolve_profile_slug(n.sector or payload.get("sector")) or default_sector
+        src = (n.source_type or "bdc").lower()
+        if n.portal_id is not None:
+            needed[(int(n.portal_id), sec)] = src
+        for sub in (payload.get("items") or []):
+            if isinstance(sub, dict) and sub.get("portal_id") is not None:
+                needed[(int(sub["portal_id"]), sec)] = (sub.get("source_type") or src).lower()
+
+    if not needed:
+        return {}
+
+    resolved: Dict[Tuple[int, str], float] = {}
+
+    # 1. Fast path: O(1) lookup from in-memory Feed score cache when already populated
+    try:
+        from src.api.routes.feed import _FEED_SCORED_CACHE
+
+        feed_lookup: Dict[Tuple[int, str], float] = {}
+        target_secs = {sec for _, sec in needed.keys()}
+        for sec in target_secs:
+            for src_kind in ("bdc", "ao"):
+                cached_entry = _FEED_SCORED_CACHE.get((sec, src_kind))
+                if cached_entry and isinstance(cached_entry[1], list):
+                    for it in cached_entry[1]:
+                        pid_val = getattr(it, "portal_id", None)
+                        sc_val = getattr(it, "match_score", None)
+                        if pid_val is not None and sc_val is not None:
+                            feed_lookup[(int(pid_val), sec)] = round(float(sc_val), 1)
+        for pair in list(needed.keys()):
+            if pair in feed_lookup:
+                resolved[pair] = feed_lookup[pair]
+    except Exception:
+        pass
+
+    missing_pairs = [p for p in needed.keys() if p not in resolved]
+    if not missing_pairs:
+        return resolved
+
+    # 2. Fallback: evaluate authoritative ScoringCascadeEngine directly on DB Tender + line_items
+    try:
+        from src.engine.scoring_cascade import ScoringCascadeEngine
+        from src.profiles.loader import load_profile
+
+        missing_pids = sorted({pid for pid, _ in missing_pairs})
+        tenders = (
+            await session.execute(
+                select(Tender)
+                .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                .where(Tender.portal_id.in_(missing_pids))
+            )
+        ).scalars().all()
+        tenders_by_pid = {int(t.portal_id): t for t in tenders}
+        if tenders_by_pid:
+            engine = ScoringCascadeEngine()
+            profiles_cache: Dict[str, Any] = {}
+            for pid, sec in missing_pairs:
+                t = tenders_by_pid.get(pid)
+                if t is None:
+                    continue
+                if sec not in profiles_cache:
+                    try:
+                        profiles_cache[sec] = load_profile(sec)
+                    except Exception:
+                        profiles_cache[sec] = None
+                prof_obj = profiles_cache[sec]
+                if prof_obj is None:
+                    continue
+                try:
+                    c_res = await engine.evaluate_tender(_tender_to_scoring_dict(t), prof_obj)
+                    resolved[(pid, sec)] = round(float(c_res.overall_score or 0.0), 1)
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
+    return resolved
 
 
 def _serialize_rule(r: NotificationRule) -> Dict[str, Any]:
@@ -192,6 +325,7 @@ class WatchMuteRequest(BaseModel):
 class BridgeAlertItem(BaseModel):
     portal_id: int
     score: float = Field(default=70.0, ge=0.0, le=100.0)
+    match_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
     source_type: Optional[str] = None
 
 
@@ -287,8 +421,18 @@ async def list_notifications(
         pref.last_seen_at = datetime.now(timezone.utc)
         await session.commit()
 
+    default_sec = resolve_profile_slug(user.default_profile) or "special_ai_hybrid"
+    live_scores = await _resolve_live_match_scores(
+        session,
+        rows=rows,
+        default_sector=default_sec,
+    )
+
     return {
-        "items": [_serialize_notification(r) for r in rows],
+        "items": [
+            _serialize_notification(r, live_scores=live_scores, default_sector=default_sec)
+            for r in rows
+        ],
         "unread_count": unread_count,
         "p0_unread_count": p0_unread_count,
         "last_seen_at": last_seen_iso,
@@ -828,10 +972,13 @@ async def _bridge_items_to_bell(
         chosen_profile = allowed[0] if allowed else (resolve_profile_slug(user.default_profile) or "special_ai_hybrid")
 
     score_by_pid: Dict[int, float] = {}
+    match_score_by_pid: Dict[int, float] = {}
     for it in items[:20]:
         try:
             pid = int(it["portal_id"])
             score_by_pid[pid] = max(score_by_pid.get(pid, 0.0), float(it.get("score") or 70.0))
+            if it.get("match_score") is not None:
+                match_score_by_pid[pid] = round(float(it["match_score"]), 1)
         except (KeyError, TypeError, ValueError):
             continue
     if not score_by_pid:
@@ -894,7 +1041,7 @@ async def _bridge_items_to_bell(
         await session.execute(
             select(Tender, AoDetail)
             .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
-            .options(selectinload(Tender.buyer))
+            .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
             .where(Tender.portal_id.in_(pending_pids), Tender.status == "active")
         )
     ).all()
@@ -908,6 +1055,15 @@ async def _bridge_items_to_bell(
     hour_bucket = now.strftime("%Y-%m-%d-%H")
     emitted = 0
 
+    from src.engine.scoring_cascade import ScoringCascadeEngine
+    from src.profiles.loader import load_profile
+
+    cascade_engine = ScoringCascadeEngine()
+    try:
+        prof_schema = load_profile(chosen_profile)
+    except Exception:
+        prof_schema = None
+
     for tender, ao in rows:
         pid = int(tender.portal_id)
         if tender.deadline_at is not None:
@@ -917,7 +1073,16 @@ async def _bridge_items_to_bell(
         src = (getattr(tender, "source_type", "bdc") or "bdc").lower()
         buyer_name = tender.buyer.official_name if tender.buyer else ""
         est_mad = float(ao.estimation_mad) if ao and ao.estimation_mad is not None else None
-        score_val = round(score_by_pid.get(pid, 70.0), 1)
+        trigger_score = round(score_by_pid.get(pid, 70.0), 1)
+        avis_match_score = match_score_by_pid.get(pid)
+        if prof_schema is not None and (avis_match_score is None or getattr(tender, "line_items", None)):
+            try:
+                c_res = await cascade_engine.evaluate_tender(_tender_to_scoring_dict(tender), prof_schema)
+                avis_match_score = round(float(c_res.overall_score or 0.0), 1)
+            except Exception:
+                pass
+        score_val = avis_match_score if avis_match_score is not None else trigger_score
+        eval_score = max(score_val, trigger_score)
         t_data = {
             "portal_id": pid,
             "source_type": src,
@@ -931,7 +1096,7 @@ async def _bridge_items_to_bell(
         mr = match_user_rules_for_tender(
             rules,
             t_data,
-            score=score_val,
+            score=eval_score,
             profile_id=chosen_profile,
             now_utc=now,
         )

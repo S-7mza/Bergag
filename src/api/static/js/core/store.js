@@ -18,7 +18,7 @@ document.addEventListener('alpine:init', () => {
         marketPulse: null,
         toasts: [],
         theme: (() => {
-            try { return localStorage.getItem('bergag_theme') || 'dark'; } catch (e) { return 'dark'; }
+            try { return localStorage.getItem('bergag_theme') || 'light'; } catch (e) { return 'light'; }
         })(),
 
         setTheme(mode) {

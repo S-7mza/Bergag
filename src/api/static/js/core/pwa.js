@@ -545,6 +545,7 @@
                         title: it.title,
                         buyer_name: it.buyer_name,
                         score: Math.round(best * 10) / 10,
+                        match_score: Math.round(Number(it.match_score ?? 0) * 10) / 10,
                         url: src === 'ao' ? `/ao/${it.portal_id}` : `/avis/${it.portal_id}`,
                     };
                 })
@@ -566,6 +567,7 @@
                         items: items.slice(0, 15).map((it) => ({
                             portal_id: Number(it.portal_id),
                             score: Number(it.score || 70),
+                            match_score: it.match_score !== undefined && it.match_score !== null ? Number(it.match_score) : null,
                             source_type: it.source_type || 'bdc',
                         })),
                     }),

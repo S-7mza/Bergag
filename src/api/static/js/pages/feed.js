@@ -251,7 +251,7 @@
 
                 adminSection: 'ingestion',
 
-                themeMode: localStorage.getItem('bergag_theme') || 'dark',
+                themeMode: localStorage.getItem('bergag_theme') || 'light',
 
                 sourceType: 'bdc',
 

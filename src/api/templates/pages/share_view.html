@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" class="dark h-full bg-[#0a0c10] text-slate-100">
+<html lang="fr" class="light h-full bg-slate-100 text-slate-900">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -8,6 +8,20 @@
     <title>Dossier Partagé (Lecture Seule) &bull; Bergag</title>
     <link rel="stylesheet" href="/static/css/app.css?v=20261204b">
     <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        (function() {
+            try {
+                var savedTheme = localStorage.getItem('bergag_theme') || 'light';
+                var html = document.documentElement;
+                html.classList.remove('dark', 'light', 'bg-[#0a0c10]', 'bg-slate-100', 'text-slate-100', 'text-slate-900');
+                if (savedTheme === 'dark') {
+                    html.classList.add('dark', 'bg-[#0a0c10]', 'text-slate-100');
+                } else {
+                    html.classList.add('light', 'bg-slate-100', 'text-slate-900');
+                }
+            } catch (e) {}
+        })();
+    </script>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
 </head>
 <body class="min-h-full bg-[#0a0c10] text-slate-100 font-sans antialiased">

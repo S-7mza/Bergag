@@ -333,13 +333,13 @@ class AIAvisMatchingAgent:
             tender_dict = self._serialize_tender(t)
             diag = AIAvisDiagnostician.diagnose_tender(tender_dict, profile=profile_obj)
 
-            cascade_score = 0.0
+            cascade_score: Optional[float] = None
             if profile_obj is not None:
                 try:
                     cascade_res = await cascade_engine.evaluate_tender(tender_dict, profile_obj)
                     cascade_score = float(cascade_res.overall_score or 0.0)
                 except Exception:
-                    cascade_score = 0.0
+                    cascade_score = None
 
             # Dual-persistence cache scoped per profile_name
             diag_dump = diag.model_dump()
@@ -347,8 +347,9 @@ class AIAvisMatchingAgent:
 
             rating_distribution[diag.rating_label] = rating_distribution.get(diag.rating_label, 0) + 1
 
-            combined_score = round(max(float(diag.matching_rate), cascade_score), 2)
-            overall_val = Decimal(str(combined_score))
+            # Store authoritative ScoringCascade overall_score (same as Feed & /avis/{id} match_score)
+            avis_score = round(cascade_score if cascade_score is not None else float(diag.matching_rate), 2)
+            overall_val = Decimal(str(avis_score))
             ai_rate_val = Decimal(str(diag.matching_rate))
             sem_val = Decimal(str(diag.sub_scores.get("software_programming", 0.0)))
             feas_val = Decimal("100.00" if diag.deliverability_feasibility == "HIGH" else ("60.00" if diag.deliverability_feasibility == "MEDIUM" else "30.00"))
