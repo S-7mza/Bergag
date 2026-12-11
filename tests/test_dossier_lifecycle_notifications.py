@@ -174,7 +174,7 @@ async def test_watch_tracked_dossiers_emits_replaced_and_amended():
     ev_types = {c["event_type"] for c in emitted_calls}
     assert ev_types == {"DOSSIER_REPLACED", "DOSSIER_AMENDED"}
     rep = next(c for c in emitted_calls if c["event_type"] == "DOSSIER_REPLACED")
-    assert rep["action_url"] == "/?tender=77999"
+    assert rep["action_url"] == "/avis/77999"
 
 
 @pytest.mark.asyncio

@@ -276,3 +276,41 @@ def test_pwa_js_bridges_fallback_alerts_to_bell_center():
     assert "_bridgeToBellCenter" in pwa_js
     assert "refreshUnreadCount" in pwa_js
 
+
+def test_bell_notifications_use_direct_page_urls_instead_of_popup():
+    from src.api.routes.notifications import _serialize_notification
+
+    legacy_bdc = Notification(
+        id=uuid.uuid4(),
+        user_email="analyst@bergag.ma",
+        priority="P1",
+        category="new_match",
+        event_type="NEW_MATCH_SNIPER",
+        dedupe_key="k1",
+        grouped_count=2,
+        portal_id=425550,
+        source_type="bdc",
+        title="Station GPU",
+        body="ENSA",
+        payload={
+            "items": [
+                {"portal_id": 425550, "source_type": "bdc", "action_url": "/?tender=425550"},
+                {"portal_id": 990001, "source_type": "ao", "action_url": "/?tender=990001"},
+            ]
+        },
+        action_url="/?tender=425550",
+        is_read=False,
+    )
+    ser = _serialize_notification(legacy_bdc)
+    assert ser["action_url"] == "/avis/425550"
+    assert ser["payload"]["items"][0]["action_url"] == "/avis/425550"
+    assert ser["payload"]["items"][1]["action_url"] == "/ao/990001"
+
+    client = TestClient(app)
+    nc_js = client.get("/static/js/core/notifications_center.js").text
+    assert "resolveUrl(" in nc_js
+    assert "/?tender=" not in nc_js
+    home_html = client.get("/").text
+    assert "$store.notifications.resolveUrl(it)" in home_html
+    assert "$store.notifications.resolveUrl(it, sub)" in home_html
+

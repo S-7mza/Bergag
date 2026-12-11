@@ -130,7 +130,7 @@ async def resolve_active_notification_users(session: AsyncSession) -> List[Dict[
 
 def _tender_action_url(portal_id: int, source_type: Optional[str]) -> str:
     src = (source_type or "bdc").lower()
-    return f"/ao/{portal_id}" if src == "ao" else f"/?tender={portal_id}"
+    return f"/ao/{portal_id}" if src == "ao" else f"/avis/{portal_id}"
 
 
 async def watch_tracked_dossiers(

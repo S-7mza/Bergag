@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -29,7 +30,37 @@ from src.profiles.loader import DEFAULT_SECTOR_ICONS, load_all_profiles, resolve
 router = APIRouter(prefix="/api/notifications", tags=["Notification Center"])
 
 
+def _normalize_action_url(
+    raw_url: Optional[str],
+    portal_id: Optional[int],
+    source_type: Optional[str],
+) -> Optional[str]:
+    """Converts legacy `/?tender=<id>` popup URLs to dedicated `/avis/<id>` or `/ao/<id>` pages."""
+    src = (source_type or "bdc").strip().lower()
+    m = re.search(r"[?&]tender=(\d+)", raw_url or "")
+    pid = int(m.group(1)) if m else portal_id
+    if m or (not raw_url and pid is not None):
+        return f"/ao/{pid}" if src == "ao" else f"/avis/{pid}"
+    return raw_url
+
+
 def _serialize_notification(n: Notification) -> Dict[str, Any]:
+    raw_payload = dict(n.payload or {})
+    if isinstance(raw_payload.get("items"), list):
+        norm_items = []
+        for sub in raw_payload["items"]:
+            if isinstance(sub, dict):
+                sub_copy = dict(sub)
+                sub_copy["action_url"] = _normalize_action_url(
+                    sub_copy.get("action_url"),
+                    sub_copy.get("portal_id"),
+                    sub_copy.get("source_type") or n.source_type,
+                )
+                norm_items.append(sub_copy)
+            else:
+                norm_items.append(sub)
+        raw_payload["items"] = norm_items
+
     return {
         "id": str(n.id),
         "priority": n.priority,
@@ -41,8 +72,8 @@ def _serialize_notification(n: Notification) -> Dict[str, Any]:
         "sector": n.sector,
         "title": n.title,
         "body": n.body,
-        "payload": n.payload or {},
-        "action_url": n.action_url,
+        "payload": raw_payload,
+        "action_url": _normalize_action_url(n.action_url, n.portal_id, n.source_type),
         "is_read": n.is_read,
         "read_at": n.read_at.isoformat() if n.read_at else None,
         "created_at": n.created_at.isoformat() if n.created_at else None,

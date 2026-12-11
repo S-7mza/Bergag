@@ -141,6 +141,19 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
+        resolveUrl(item, sub = null) {
+            const target = sub || item;
+            const rawUrl = String(target?.action_url || '');
+            const pid = target?.portal_id || item?.portal_id;
+            const src = String(target?.source_type || item?.source_type || 'bdc').toLowerCase();
+            const popupMatch = rawUrl.match(/[?&]tender=(\d+)/);
+            const resolvedPid = popupMatch ? popupMatch[1] : pid;
+            if (popupMatch || (!rawUrl && resolvedPid)) {
+                return src === 'ao' ? `/ao/${resolvedPid}` : `/avis/${resolvedPid}`;
+            }
+            return rawUrl || item?.action_url || '/notifications';
+        },
+
         async openNotification(item) {
             if (!item) return;
             if (Number(item.grouped_count || 1) > 1 && Array.isArray(item.payload?.items) && item.payload.items.length > 0) {
@@ -151,8 +164,9 @@ document.addEventListener('alpine:init', () => {
                 await this.markRead(item);
             }
             this.popoverOpen = false;
-            if (item.action_url) {
-                window.location.href = item.action_url;
+            const targetUrl = this.resolveUrl(item);
+            if (targetUrl) {
+                window.location.href = targetUrl;
             }
         },
 
@@ -161,7 +175,7 @@ document.addEventListener('alpine:init', () => {
                 await this.markRead(parentItem);
             }
             this.popoverOpen = false;
-            const targetUrl = sub?.action_url || (sub?.portal_id ? (String(sub.source_type || 'bdc').toLowerCase() === 'ao' ? `/ao/${sub.portal_id}` : `/?tender=${sub.portal_id}`) : parentItem?.action_url);
+            const targetUrl = this.resolveUrl(parentItem, sub);
             if (targetUrl) {
                 window.location.href = targetUrl;
             }

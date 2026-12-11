@@ -146,7 +146,7 @@
                                 </button>
                                 <div x-show="expandedRollups[item.id]" x-cloak class="mt-2 space-y-1 pl-3 border-l border-white/10">
                                     <template x-for="(sub, sidx) in item.payload.items" :key="sidx">
-                                        <a :href="sub.action_url || '#'"
+                                        <a :href="$store.notifications ? $store.notifications.resolveUrl(item, sub) : (sub.action_url || '#')"
                                            class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0a0c10] hover:bg-white/[0.05] text-xs text-slate-200">
                                             <span class="truncate" x-text="(sub.source_type || 'bdc').toUpperCase() + ' #' + sub.portal_id + ' · ' + sub.title"></span>
                                             <span x-show="sub.score" class="font-mono text-emerald-400 font-bold shrink-0" x-text="Math.round(sub.score) + '%'"></span>
@@ -159,7 +159,7 @@
 
                     <!-- Inline Actions -->
                     <div class="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 shrink-0">
-                        <a x-show="item.action_url" :href="item.action_url" @click="markRead(item)"
+                        <a x-show="item.action_url" :href="$store.notifications ? $store.notifications.resolveUrl(item) : item.action_url" @click="markRead(item)"
                            class="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold whitespace-nowrap">
                             Ouvrir →
                         </a>
