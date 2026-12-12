@@ -79,6 +79,13 @@ def test_like_wildcards_are_escaped_in_nature_fallback():
     assert "\\%" in [str(v) for v in expr.compile().params.values()][0]
 
 
+def test_is_ao_award_expr_is_null_safe_for_unlinked_bdcs():
+    from src.engine.competitor_radar import _is_ao_award_expr
+
+    negated_sql = str((~_is_ao_award_expr()).compile()).lower()
+    assert "coalesce" in negated_sql
+
+
 @pytest.mark.asyncio
 async def test_top_competitors_merge_spacing_variants():
     def _row(name, wins, amt):

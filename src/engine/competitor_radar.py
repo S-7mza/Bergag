@@ -1,7 +1,10 @@
+import inspect
 import logging
 import re
+import time
 from datetime import datetime, timedelta, timezone
-from typing import List, Dict, Any, Optional
+from decimal import Decimal
+from typing import List, Dict, Any, Optional, Tuple
 from sqlalchemy import select, func, desc, extract, or_, and_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import AoDetail, Award, Tender
@@ -33,10 +36,10 @@ def _named_winner_expr():
 
 
 def _is_ao_award_expr():
-    """SQLAlchemy boolean expression identifying AO awards via Tender.source_type or AO: key prefix."""
+    """SQLAlchemy NULL-safe expression identifying AO awards via Tender.source_type or AO: key prefix."""
     return or_(
-        Tender.source_type == "ao",
-        Award.compound_ref_key.like("AO:%"),
+        func.coalesce(Tender.source_type, "") == "ao",
+        func.coalesce(Award.compound_ref_key, "").like("AO:%"),
     )
 
 
@@ -589,7 +592,38 @@ def _match_radar_sector(nature: Optional[str]) -> Optional[Dict[str, Any]]:
     return None
 
 
-def build_nature_filter_expr(nature: Optional[str]):
+_NULL_SECTOR_CACHE: Tuple[float, bool] = (0.0, True)
+
+
+def _is_postgres_session(session: Any) -> bool:
+    try:
+        bind = session.get_bind() if hasattr(session, "get_bind") else None
+        if inspect.iscoroutine(bind):
+            bind.close()
+            return False
+        return bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql"
+    except Exception:
+        return False
+
+
+async def _has_null_sector_slug(session: AsyncSession) -> bool:
+    """Checks on PostgreSQL (60s cached) whether any Award row still lacks `sector_slug`."""
+    global _NULL_SECTOR_CACHE
+    if not _is_postgres_session(session):
+        return True
+    now = time.monotonic()
+    if (now - _NULL_SECTOR_CACHE[0]) < 60.0:
+        return _NULL_SECTOR_CACHE[1]
+    try:
+        hit = (await session.execute(select(Award.id).where(Award.sector_slug.is_(None)).limit(1))).first()
+        has_null = hit is not None
+        _NULL_SECTOR_CACHE = (now, has_null)
+        return has_null
+    except Exception:
+        return True
+
+
+def build_nature_filter_expr(nature: Optional[str], include_legacy_fallback: bool = True):
     """
     Sector filter shared by every Radar query on `Award`.
     Uses the persisted `Award.sector_slug` (single source of truth). Rows not enriched yet
@@ -602,6 +636,8 @@ def build_nature_filter_expr(nature: Optional[str]):
     if matched is not None:
         if matched["slug"] == UNCLASSIFIED_SECTOR_SLUG:
             return Award.sector_slug == UNCLASSIFIED_SECTOR_SLUG
+        if not include_legacy_fallback:
+            return Award.sector_slug == matched["slug"]
         legacy = or_(*[Award.title_raw.ilike(f"%{_escape_like(kw)}%", escape="\\") for kw in matched["keywords"] if kw.strip()])
         return or_(
             Award.sector_slug == matched["slug"],
@@ -651,9 +687,16 @@ class CompetitorRadar:
         procurement nature/section, time window, source_type (all/ao/bdc), and sort metric.
         """
         is_ao_expr = _is_ao_award_expr()
+        is_pg = _is_postgres_session(self.session)
+        group_expr = (
+            func.coalesce(func.nullif(Award.winner_key, ""), Award.winner_name)
+            if is_pg
+            else Award.winner_name
+        )
+        winner_col = func.max(Award.winner_name).label("winner_name") if is_pg else Award.winner_name
         stmt = (
             select(
-                Award.winner_name,
+                winner_col,
                 func.count(Award.id).label("total_wins"),
                 func.sum(Award.amount_ttc).label("total_awarded_mad"),
                 func.avg(Award.amount_ttc).label("avg_contract_mad"),
@@ -681,7 +724,8 @@ class CompetitorRadar:
             st_clean in ("ao", "bdc"),
         ])
 
-        nature_expr = build_nature_filter_expr(nature_clean)
+        has_null_sec = await _has_null_sector_slug(self.session) if is_pg else True
+        nature_expr = build_nature_filter_expr(nature_clean, include_legacy_fallback=has_null_sec)
         if nature_expr is not None:
             stmt = stmt.where(nature_expr)
 
@@ -710,10 +754,11 @@ class CompetitorRadar:
         }
         order_col = sort_map.get(sort_by, desc("total_awarded_mad"))
 
+        sql_limit = max((limit + offset) * 3, 150) if is_pg else max(limit + offset, 1500)
         stmt = (
-            stmt.group_by(Award.winner_name)
+            stmt.group_by(group_expr)
             .order_by(order_col, desc("total_wins"))
-            .limit(max(limit + offset, 1500))
+            .limit(sql_limit)
         )
 
         res = await self.session.execute(stmt)
@@ -1297,6 +1342,33 @@ class CompetitorRadar:
     ) -> Dict[str, Any]:
         """Aggregates volume, average ticket, competition (`avg_devis`), and 12-month seasonality per sector."""
         is_ao_expr = _is_ao_award_expr()
+        st_clean = (source_type or "bdc").strip().lower()
+        base_filters = [
+            Award.status == "Attribué",
+            _named_winner_expr(),
+        ]
+        if st_clean == "ao":
+            base_filters.append(is_ao_expr)
+        elif st_clean == "bdc":
+            base_filters.append(~is_ao_expr)
+
+        if title_keyword and title_keyword.strip():
+            base_filters.append(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+        if buyer_keyword and buyer_keyword.strip():
+            base_filters.append(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+        if winner_keyword and winner_keyword.strip():
+            base_filters.append(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+        if year:
+            yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
+            yr_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+            base_filters.extend([Award.published_at >= yr_start, Award.published_at < yr_end])
+        elif months and months > 0:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
+            base_filters.append(Award.published_at >= cutoff)
+
+        if _is_postgres_session(self.session):
+            return await self._get_sector_overview_pg_agg(base_filters)
+
         stmt = (
             select(
                 Award.title_raw,
@@ -1308,39 +1380,56 @@ class CompetitorRadar:
                 Award.sector_slug,
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-            .where(Award.status == "Attribué")
-            # Same scope as the competitor list: named winners only
-            .where(_named_winner_expr())
+            .where(*base_filters)
         )
-        st_clean = (source_type or "bdc").strip().lower()
-        if st_clean == "ao":
-            stmt = stmt.where(is_ao_expr)
-        elif st_clean == "bdc":
-            stmt = stmt.where(~is_ao_expr)
 
-        if title_keyword and title_keyword.strip():
-            stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
-        if buyer_keyword and buyer_keyword.strip():
-            stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
-        if winner_keyword and winner_keyword.strip():
-            stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
-        if year:
-            yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
-            yr_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
-            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
-        elif months and months > 0:
-            cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
-            stmt = stmt.where(Award.published_at >= cutoff)
-
-        # No row cap: a silent LIMIT would make sector totals depend on arbitrary row order.
         rows = (await self.session.execute(stmt)).all()
         sector_map: Dict[str, Dict[str, Any]] = {}
         all_winners: set[str] = set()
         all_buyers: set[str] = set()
-        all_devis: List[int] = []
+        totals = self._fold_overview_rows(rows, sector_map, all_winners, all_buyers)
+        return self._finalize_sector_overview(
+            sector_map=sector_map,
+            total_awards=totals["total_awards"],
+            priced_awards=totals["priced_awards"],
+            total_mad=totals["total_mad"],
+            all_devis_sum=totals["devis_sum"],
+            all_devis_cnt=totals["devis_cnt"],
+            distinct_winners=len(all_winners),
+            distinct_buyers=len(all_buyers),
+        )
+
+    @staticmethod
+    def _new_sector_bucket(sec: str) -> Dict[str, Any]:
+        return {
+            "nature": sec,
+            "awards_count": 0,
+            "priced_count": 0,
+            "total_mad": 0.0,
+            "winners": set(),
+            "buyers": set(),
+            "distinct_winners_count": None,
+            "distinct_buyers_count": None,
+            "devis_sum": 0.0,
+            "devis_cnt": 0,
+            "months_mad": [0.0] * 12,
+            "months_cnt": [0] * 12,
+            "months_devis_sum": [0.0] * 12,
+            "months_devis_cnt": [0] * 12,
+        }
+
+    def _fold_overview_rows(
+        self,
+        rows: List[Any],
+        sector_map: Dict[str, Dict[str, Any]],
+        all_winners: set[str],
+        all_buyers: set[str],
+    ) -> Dict[str, Any]:
         total_mad = 0.0
         total_awards = 0
         priced_awards = 0
+        devis_sum = 0.0
+        devis_cnt = 0
 
         for row in rows:
             slug_raw = None
@@ -1359,25 +1448,11 @@ class CompetitorRadar:
                 b_raw = getattr(row, "buyer_name_raw", None)
                 pub_raw = getattr(row, "published_at", None)
                 dev_raw = getattr(row, "devis_received_count", None)
+                slug_raw = getattr(row, "sector_slug", None)
 
             amt = float(amt_raw or 0.0)
-            # Persisted sector first (single source of truth), classifier only for not-yet-enriched rows
             sec = sector_label_for_slug(slug_raw) if isinstance(slug_raw, str) and slug_raw else classify_award_nature(t_raw)
-            bucket = sector_map.setdefault(
-                sec,
-                {
-                    "nature": sec,
-                    "awards_count": 0,
-                    "priced_count": 0,
-                    "total_mad": 0.0,
-                    "winners": set(),
-                    "buyers": set(),
-                    "devis": [],
-                    "months_mad": [0.0] * 12,
-                    "months_cnt": [0] * 12,
-                    "months_devis": [[] for _ in range(12)],
-                },
-            )
+            bucket = sector_map.setdefault(sec, self._new_sector_bucket(sec))
             bucket["awards_count"] += 1
             bucket["total_mad"] += amt
             total_awards += 1
@@ -1387,8 +1462,10 @@ class CompetitorRadar:
                 priced_awards += 1
 
             if isinstance(dev_raw, int) and dev_raw > 0:
-                bucket["devis"].append(dev_raw)
-                all_devis.append(dev_raw)
+                bucket["devis_sum"] += dev_raw
+                bucket["devis_cnt"] += 1
+                devis_sum += dev_raw
+                devis_cnt += 1
 
             if isinstance(pub_raw, datetime):
                 m_idx = int(pub_raw.month) - 1
@@ -1396,7 +1473,8 @@ class CompetitorRadar:
                     bucket["months_mad"][m_idx] += amt
                     bucket["months_cnt"][m_idx] += 1
                     if isinstance(dev_raw, int) and dev_raw > 0:
-                        bucket["months_devis"][m_idx].append(dev_raw)
+                        bucket["months_devis_sum"][m_idx] += dev_raw
+                        bucket["months_devis_cnt"][m_idx] += 1
 
             w_clean = (w_raw or "").strip()
             if not is_non_company_winner(w_clean):
@@ -1408,6 +1486,25 @@ class CompetitorRadar:
                 bucket["buyers"].add(b_clean)
                 all_buyers.add(b_clean)
 
+        return {
+            "total_awards": total_awards,
+            "priced_awards": priced_awards,
+            "total_mad": total_mad,
+            "devis_sum": devis_sum,
+            "devis_cnt": devis_cnt,
+        }
+
+    def _finalize_sector_overview(
+        self,
+        sector_map: Dict[str, Dict[str, Any]],
+        total_awards: int,
+        priced_awards: int,
+        total_mad: float,
+        all_devis_sum: float,
+        all_devis_cnt: int,
+        distinct_winners: int,
+        distinct_buyers: int,
+    ) -> Dict[str, Any]:
         sectors = []
         for s in sector_map.values():
             cnt = s["awards_count"]
@@ -1424,8 +1521,8 @@ class CompetitorRadar:
             scored_months = []
             for idx in range(12):
                 if m_cnt[idx] > 0:
-                    d_list = s["months_devis"][idx]
-                    avg_d_m = (sum(d_list) / len(d_list)) if d_list else 2.5
+                    d_c = s["months_devis_cnt"][idx]
+                    avg_d_m = (s["months_devis_sum"][idx] / d_c) if d_c > 0 else 2.5
                     scored_months.append((idx + 1, m_mad[idx] / max(1.0, avg_d_m)))
             if scored_months:
                 sweet_month = max(scored_months, key=lambda pair: pair[1])[0]
@@ -1434,7 +1531,9 @@ class CompetitorRadar:
                 round((m_mad[idx] / dated_mad) * 100.0, 1) if dated_mad > 0 else 0.0
                 for idx in range(12)
             ]
-            s_devis = s["devis"]
+            d_cnt = s["devis_cnt"]
+            dw_cnt = s["distinct_winners_count"] if s["distinct_winners_count"] is not None else len(s["winners"])
+            db_cnt = s["distinct_buyers_count"] if s["distinct_buyers_count"] is not None else len(s["buyers"])
             sectors.append({
                 "nature": s["nature"],
                 "awards_count": cnt,
@@ -1442,9 +1541,9 @@ class CompetitorRadar:
                 "avg_ticket_mad": round(s_mad / s["priced_count"], 2) if s["priced_count"] > 0 else 0.0,
                 "priced_count": s["priced_count"],
                 "share_pct": round((s_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0,
-                "distinct_winners": len(s["winners"]),
-                "distinct_buyers": len(s["buyers"]),
-                "avg_devis": round(sum(s_devis) / len(s_devis), 1) if s_devis else None,
+                "distinct_winners": dw_cnt,
+                "distinct_buyers": db_cnt,
+                "avg_devis": round(s["devis_sum"] / d_cnt, 1) if d_cnt > 0 else None,
                 "peak_month": peak_month,
                 "sweet_spot_month": sweet_month,
                 "q4_share_pct": q4_share,
@@ -1458,12 +1557,146 @@ class CompetitorRadar:
             "unpriced_awards": total_awards - priced_awards,
             "total_mad": round(total_mad, 2),
             "avg_ticket_mad": round(total_mad / priced_awards, 2) if priced_awards > 0 else 0.0,
-            "avg_devis": round(sum(all_devis) / len(all_devis), 1) if all_devis else None,
-            "distinct_winners": len(all_winners),
-            "distinct_buyers": len(all_buyers),
+            "avg_devis": round(all_devis_sum / all_devis_cnt, 1) if all_devis_cnt > 0 else None,
+            "distinct_winners": distinct_winners,
+            "distinct_buyers": distinct_buyers,
             "sectors": sectors,
             "catalog": get_radar_sector_tags(),
         }
+
+    async def _get_sector_overview_pg_agg(self, base_filters: List[Any]) -> Dict[str, Any]:
+        """PostgreSQL SQL-side aggregate path (~160 summary rows instead of scanning full table into Python)."""
+        canon_w_expr = func.coalesce(func.nullif(Award.winner_key, ""), func.lower(Award.winner_name))
+        mo_expr = extract("month", Award.published_at)
+
+        monthly_stmt = (
+            select(
+                Award.sector_slug.label("sector_slug"),
+                mo_expr.label("mo"),
+                func.count(Award.id).label("cnt"),
+                func.coalesce(func.sum(Award.amount_ttc), 0).label("sum_mad"),
+                func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_cnt"),
+                func.sum(case((Award.devis_received_count > 0, Award.devis_received_count), else_=0)).label("sum_devis"),
+                func.sum(case((Award.devis_received_count > 0, 1), else_=0)).label("cnt_devis"),
+            )
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(*base_filters)
+            .where(Award.sector_slug.isnot(None))
+            .group_by(Award.sector_slug, mo_expr)
+        )
+        distinct_stmt = (
+            select(
+                Award.sector_slug.label("sector_slug"),
+                func.count(func.distinct(canon_w_expr)).label("dw"),
+                func.count(func.distinct(func.lower(Award.buyer_name_raw))).label("db"),
+            )
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(*base_filters)
+            .where(Award.sector_slug.isnot(None))
+            .group_by(Award.sector_slug)
+        )
+        global_stmt = (
+            select(
+                func.count(func.distinct(canon_w_expr)).label("dw"),
+                func.count(func.distinct(func.lower(Award.buyer_name_raw))).label("db"),
+                func.sum(case((Award.sector_slug.is_(None), 1), else_=0)).label("null_slugs"),
+            )
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(*base_filters)
+        )
+
+        m_rows = (await self.session.execute(monthly_stmt)).all()
+        d_rows = (await self.session.execute(distinct_stmt)).all()
+        g_row = (await self.session.execute(global_stmt)).first()
+
+        sector_map: Dict[str, Dict[str, Any]] = {}
+        total_awards = 0
+        priced_awards = 0
+        total_mad = 0.0
+        all_devis_sum = 0.0
+        all_devis_cnt = 0
+
+        for r in m_rows:
+            sec = sector_label_for_slug(r.sector_slug)
+            bucket = sector_map.setdefault(sec, self._new_sector_bucket(sec))
+            cnt = int(r.cnt or 0)
+            mad = float(r.sum_mad or 0.0)
+            pcnt = int(r.priced_cnt or 0)
+            d_sum = float(r.sum_devis or 0.0)
+            d_cnt = int(r.cnt_devis or 0)
+
+            bucket["awards_count"] += cnt
+            bucket["total_mad"] += mad
+            bucket["priced_count"] += pcnt
+            bucket["devis_sum"] += d_sum
+            bucket["devis_cnt"] += d_cnt
+
+            total_awards += cnt
+            total_mad += mad
+            priced_awards += pcnt
+            all_devis_sum += d_sum
+            all_devis_cnt += d_cnt
+
+            if getattr(r, "mo", None) is not None:
+                m_idx = int(r.mo) - 1
+                if 0 <= m_idx < 12:
+                    bucket["months_mad"][m_idx] += mad
+                    bucket["months_cnt"][m_idx] += cnt
+                    bucket["months_devis_sum"][m_idx] += d_sum
+                    bucket["months_devis_cnt"][m_idx] += d_cnt
+
+        for r in d_rows:
+            sec = sector_label_for_slug(r.sector_slug)
+            bucket = sector_map.setdefault(sec, self._new_sector_bucket(sec))
+            bucket["distinct_winners_count"] = (bucket["distinct_winners_count"] or 0) + int(r.dw or 0)
+            bucket["distinct_buyers_count"] = (bucket["distinct_buyers_count"] or 0) + int(r.db or 0)
+
+        dw_global = int(getattr(g_row, "dw", 0) or 0) if g_row is not None else 0
+        db_global = int(getattr(g_row, "db", 0) or 0) if g_row is not None else 0
+        null_slugs = int(getattr(g_row, "null_slugs", 0) or 0) if g_row is not None else 0
+
+        if null_slugs > 0:
+            null_stmt = (
+                select(
+                    Award.title_raw,
+                    Award.amount_ttc,
+                    Award.winner_name,
+                    Award.buyer_name_raw,
+                    Award.published_at,
+                    Award.devis_received_count,
+                    Award.sector_slug,
+                )
+                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                .where(*base_filters)
+                .where(Award.sector_slug.is_(None))
+            )
+            null_rows = (await self.session.execute(null_stmt)).all()
+            extra_w: set[str] = set()
+            extra_b: set[str] = set()
+            extra_totals = self._fold_overview_rows(null_rows, sector_map, extra_w, extra_b)
+            total_awards += extra_totals["total_awards"]
+            priced_awards += extra_totals["priced_awards"]
+            total_mad += extra_totals["total_mad"]
+            all_devis_sum += extra_totals["devis_sum"]
+            all_devis_cnt += extra_totals["devis_cnt"]
+            for bucket in sector_map.values():
+                if bucket["distinct_winners_count"] is not None and bucket["winners"]:
+                    bucket["distinct_winners_count"] += len(bucket["winners"])
+                    bucket["winners"].clear()
+                if bucket["distinct_buyers_count"] is not None and bucket["buyers"]:
+                    bucket["distinct_buyers_count"] += len(bucket["buyers"])
+                    bucket["buyers"].clear()
+
+        return self._finalize_sector_overview(
+            sector_map=sector_map,
+            total_awards=total_awards,
+            priced_awards=priced_awards,
+            total_mad=total_mad,
+            all_devis_sum=all_devis_sum,
+            all_devis_cnt=all_devis_cnt,
+            distinct_winners=dw_global,
+            distinct_buyers=db_global,
+        )
 
 
     async def get_data_quality(self, source_type: str = "bdc", top_unclassified: int = 15) -> Dict[str, Any]:
