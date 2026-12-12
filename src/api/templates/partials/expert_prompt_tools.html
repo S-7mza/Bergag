@@ -413,18 +413,35 @@
                             </label>
                             <div class="divide-y divide-slate-800/70 rounded-lg border border-slate-800 overflow-hidden bg-slate-950/60">
                                 <template x-for="lr in aiDraft.line_rows" :key="'wizlr-' + lr.key">
-                                    <div class="p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                        <div class="min-w-0">
-                                            <div class="font-semibold text-slate-200 truncate" x-text="'#' + lr.item_order + ' · ' + lr.designation"></div>
-                                            <div class="text-[10px] text-slate-400"
-                                                 x-text="'Qté: ' + lr.quantity + ' · Actuel : ' + Math.round(lr.current_unit_ht || 0).toLocaleString('fr-FR') + ' DH HT'"></div>
+                                    <div x-data="{ showDetail: false }"
+                                         @mouseenter="showDetail = true"
+                                         @mouseleave="showDetail = false"
+                                         class="p-2.5 space-y-1.5 transition-colors hover:bg-slate-900/50">
+                                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                            <div class="min-w-0 cursor-pointer"
+                                                 @click="showDetail = !showDetail"
+                                                 :title="lr.details || lr.designation || ''">
+                                                <div class="flex items-center gap-1.5 min-w-0">
+                                                    <span class="font-semibold text-slate-200 truncate" x-text="'#' + lr.item_order + ' · ' + lr.designation"></span>
+                                                    <span class="px-1.5 py-0.5 rounded bg-slate-800/90 text-[9px] text-cyan-300 font-mono shrink-0"
+                                                          title="Survoler (bureau) ou toucher (mobile) pour voir le détail">ℹ️ Détail</span>
+                                                </div>
+                                                <div class="text-[10px] text-slate-400"
+                                                     x-text="'Qté: ' + lr.quantity + (lr.unit ? (' ' + lr.unit) : '') + ' · Actuel : ' + Math.round(lr.current_unit_ht || 0).toLocaleString('fr-FR') + ' DH HT'"></div>
+                                            </div>
+                                            <div class="flex items-center gap-2 shrink-0">
+                                                <span class="text-[10px] text-indigo-300">Coût IA :</span>
+                                                <input type="number" min="0" step="100" x-model.number="lr.proposed_unit_ht"
+                                                       :disabled="!aiDraft.apply_line_costs"
+                                                       class="w-28 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-right font-mono font-bold text-emerald-300 disabled:opacity-45 outline-none focus:border-emerald-500">
+                                                <span class="text-[10px] font-mono text-slate-400">DH HT</span>
+                                            </div>
                                         </div>
-                                        <div class="flex items-center gap-2 shrink-0">
-                                            <span class="text-[10px] text-indigo-300">Coût IA :</span>
-                                            <input type="number" min="0" step="100" x-model.number="lr.proposed_unit_ht"
-                                                   :disabled="!aiDraft.apply_line_costs"
-                                                   class="w-28 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-right font-mono font-bold text-emerald-300 disabled:opacity-45 outline-none focus:border-emerald-500">
-                                            <span class="text-[10px] font-mono text-slate-400">DH HT</span>
+                                        <div x-show="showDetail" x-cloak
+                                             class="px-2.5 py-2 rounded-lg bg-slate-900/95 border border-cyan-500/30 text-[11px] text-slate-200 space-y-0.5">
+                                            <div class="font-semibold text-cyan-300" x-text="'#' + lr.item_order + ' · ' + lr.designation"></div>
+                                            <div x-show="lr.details" class="text-slate-300 leading-snug" x-text="lr.details"></div>
+                                            <div x-show="lr.rationale" class="text-[10px] text-slate-400 italic" x-text="lr.rationale"></div>
                                         </div>
                                     </div>
                                 </template>
@@ -728,18 +745,35 @@
                         </label>
                         <div class="divide-y divide-slate-800/70 rounded-lg border border-slate-800 overflow-hidden bg-slate-950/60">
                             <template x-for="lr in aiDraft.line_rows" :key="'ailr-' + lr.key">
-                                <div class="p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                    <div class="min-w-0">
-                                        <div class="font-semibold text-slate-200 truncate" x-text="'#' + lr.item_order + ' · ' + lr.designation"></div>
-                                        <div class="text-[10px] text-slate-400"
-                                             x-text="'Qté: ' + lr.quantity + ' · Actuel système : ' + Math.round(lr.current_unit_ht || 0).toLocaleString('fr-FR') + ' DH HT'"></div>
+                                <div x-data="{ showDetail: false }"
+                                     @mouseenter="showDetail = true"
+                                     @mouseleave="showDetail = false"
+                                     class="p-2.5 space-y-1.5 transition-colors hover:bg-slate-900/50">
+                                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                        <div class="min-w-0 cursor-pointer"
+                                             @click="showDetail = !showDetail"
+                                             :title="lr.details || lr.designation || ''">
+                                            <div class="flex items-center gap-1.5 min-w-0">
+                                                <span class="font-semibold text-slate-200 truncate" x-text="'#' + lr.item_order + ' · ' + lr.designation"></span>
+                                                <span class="px-1.5 py-0.5 rounded bg-slate-800/90 text-[9px] text-cyan-300 font-mono shrink-0"
+                                                      title="Survoler (bureau) ou toucher (mobile) pour voir le détail">ℹ️ Détail</span>
+                                            </div>
+                                            <div class="text-[10px] text-slate-400"
+                                                 x-text="'Qté: ' + lr.quantity + (lr.unit ? (' ' + lr.unit) : '') + ' · Actuel système : ' + Math.round(lr.current_unit_ht || 0).toLocaleString('fr-FR') + ' DH HT'"></div>
+                                        </div>
+                                        <div class="flex items-center gap-2 shrink-0">
+                                            <span class="text-[10px] text-indigo-300">Coût IA :</span>
+                                            <input type="number" min="0" step="100" x-model.number="lr.proposed_unit_ht"
+                                                   :disabled="!aiDraft.apply_line_costs"
+                                                   class="w-28 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-right font-mono font-bold text-emerald-300 disabled:opacity-45 outline-none focus:border-emerald-500">
+                                            <span class="text-[10px] font-mono text-slate-400">DH HT</span>
+                                        </div>
                                     </div>
-                                    <div class="flex items-center gap-2 shrink-0">
-                                        <span class="text-[10px] text-indigo-300">Coût IA :</span>
-                                        <input type="number" min="0" step="100" x-model.number="lr.proposed_unit_ht"
-                                               :disabled="!aiDraft.apply_line_costs"
-                                               class="w-28 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-right font-mono font-bold text-emerald-300 disabled:opacity-45 outline-none focus:border-emerald-500">
-                                        <span class="text-[10px] font-mono text-slate-400">DH HT</span>
+                                    <div x-show="showDetail" x-cloak
+                                         class="px-2.5 py-2 rounded-lg bg-slate-900/95 border border-cyan-500/30 text-[11px] text-slate-200 space-y-0.5">
+                                        <div class="font-semibold text-cyan-300" x-text="'#' + lr.item_order + ' · ' + lr.designation"></div>
+                                        <div x-show="lr.details" class="text-slate-300 leading-snug" x-text="lr.details"></div>
+                                        <div x-show="lr.rationale" class="text-[10px] text-slate-400 italic" x-text="lr.rationale"></div>
                                     </div>
                                 </div>
                             </template>

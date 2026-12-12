@@ -219,8 +219,30 @@ def extract_ai_proposals(
 
     # 1. Line-item costs & margin from JSON system_updates (positive real numbers) or Markdown Section 3 table
     md_rows = _parse_markdown_devis_table(summary)
+    md_by_key = {str(mr["key"]): mr for mr in md_rows}
+    sourcing_raw_pre = sys_upd.get("sourcing_specs") if isinstance(sys_upd.get("sourcing_specs"), list) else []
+    src_by_key = {
+        str(sr.get("line") or sr.get("item_order") or (idx + 1)): sr
+        for idx, sr in enumerate(sourcing_raw_pre)
+        if isinstance(sr, dict)
+    }
     existing_lines = list(pricing.get("line_items") or [])
     cur_line_map = {str(ln.get("item_order") or (idx + 1)): ln for idx, ln in enumerate(existing_lines)}
+
+    def _row_details(key_s: str, cur_ln: Dict[str, Any], desig: str) -> str:
+        parts: List[str] = []
+        for candidate in (
+            cur_ln.get("technical_specs"),
+            cur_ln.get("specs"),
+            cur_ln.get("description"),
+            md_by_key.get(key_s, {}).get("designation"),
+            src_by_key.get(key_s, {}).get("designation"),
+            src_by_key.get(key_s, {}).get("spec"),
+        ):
+            txt = str(candidate or "").strip()
+            if txt and txt != desig and txt not in parts and not _is_placeholder_text(txt):
+                parts.append(txt)
+        return " · ".join(parts)[:320]
 
     raw_line_costs = sys_upd.get("line_costs_ht") if isinstance(sys_upd.get("line_costs_ht"), dict) else {}
     json_line_rows: List[Dict[str, Any]] = []
@@ -231,12 +253,20 @@ def extract_ai_proposals(
         if pu_cost is None or pu_cost <= 0:
             continue
         cur_ln = cur_line_map.get(key_s, {})
-        qty = float(cur_ln.get("quantity") or 1.0)
+        qty = float(cur_ln.get("quantity") or md_by_key.get(key_s, {}).get("quantity") or 1.0)
         cur_pu = float(cur_ln.get("unit_cost_ht") or 0.0)
+        desig = (
+            str(cur_ln.get("designation") or "").strip()
+            or str(md_by_key.get(key_s, {}).get("designation") or "").strip()
+            or str(src_by_key.get(key_s, {}).get("designation") or "").strip()
+            or f"Article {key_s}"
+        )
         json_line_rows.append({
             "key": key_s,
             "item_order": cur_ln.get("item_order") or key_s,
-            "designation": cur_ln.get("designation") or f"Article {key_s}",
+            "designation": desig,
+            "unit": str(cur_ln.get("unit") or "").strip(),
+            "details": _row_details(key_s, cur_ln, desig),
             "quantity": qty,
             "current_unit_ht": round(cur_pu, 2),
             "proposed_unit_ht": round(pu_cost, 2),
