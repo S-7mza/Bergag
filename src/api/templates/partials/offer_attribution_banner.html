@@ -8,7 +8,7 @@
             </span>
             <span x-show="tender.outcome?.awarded_at"
                   class="text-[11px] font-mono text-slate-400"
-                  x-text="'Publié le ' + tender.outcome.awarded_at"></span>
+                  x-text="'Publié le ' + (tender?.outcome?.awarded_at || '')"></span>
             <span x-show="postMortemAnalysis?.verdictBadge"
                   class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
                   :class="{
@@ -31,7 +31,7 @@
             </span>
             <span x-show="tender.outcome?.devis_count"
                   class="font-mono text-slate-300"
-                  x-text="'· ' + tender.outcome.devis_count + ' devis reçus'"></span>
+                  x-text="'· ' + (tender?.outcome?.devis_count || 0) + ' devis reçus'"></span>
             <span x-show="postMortemAnalysis?.myBidGapTtc !== null && postMortemAnalysis?.myBidGapTtc !== undefined"
                   class="font-mono font-semibold"
                   :class="postMortemAnalysis?.myBidGapTtc > 0 ? 'text-amber-300' : 'text-emerald-300'"
@@ -129,16 +129,16 @@
                   :class="tender.outcome?.status === 'infructueux' ? 'bg-amber-500/20 border-amber-500/40 text-amber-200' : 'bg-rose-500/20 border-rose-500/40 text-rose-200'"
                   x-text="tender.outcome?.status === 'infructueux' ? '⚠️ Marché Infructueux' : (tender.outcome?.status === 'replaced' ? '🔄 Annulé &amp; Remplacé' : '🚫 Consultation Annulée')"></span>
             <span x-show="tender.outcome?.last_checked_at" class="text-[10px] font-mono text-slate-400"
-                  x-text="'Vérifié le ' + tender.outcome.last_checked_at"></span>
+                  x-text="'Vérifié le ' + (tender?.outcome?.last_checked_at || '')"></span>
         </div>
         <a x-show="tender.outcome?.superseded_by_portal_id"
-           :href="(tender.source_type === 'ao' ? '/ao/' : '/avis/') + tender.outcome.superseded_by_portal_id"
+           :href="(tender?.source_type === 'ao' ? '/ao/' : '/avis/') + (tender?.outcome?.superseded_by_portal_id || '')"
            class="no-print px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-200 font-semibold text-[11px]">
             Voir consultation de remplacement →
         </a>
     </div>
     <p x-show="tender.outcome?.cancellation_reason" class="text-[11px] text-slate-200 leading-snug"
-       x-text="tender.outcome.cancellation_reason"></p>
+       x-text="tender?.outcome?.cancellation_reason || ''"></p>
 </div>
 
 <!-- Closed & Awaiting Outcome Strip (Deadline passed, analysis & pricing still fully open) -->
