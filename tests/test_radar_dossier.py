@@ -421,6 +421,60 @@ async def test_buyer_radar_seasonality_handles_postgres_decimal_avg_devis():
 
 
 @pytest.mark.asyncio
+async def test_buyer_radar_seasonality_publication_basis_and_normalized_coverage():
+    mock_session = AsyncMock()
+    # Jan has 50 awards in just 2 active days (partial backfill -> 25/day), Dec has 300 in 30 active days (10/day)
+    row_jan = MagicMock(
+        month=1,
+        awards_count=50,
+        monthly_mad=500000.0,
+        avg_devis=3.0,
+        unique_buyers=20,
+        active_days=2,
+    )
+    row_dec = MagicMock(
+        month=12,
+        awards_count=300,
+        monthly_mad=3000000.0,
+        avg_devis=5.0,
+        unique_buyers=80,
+        active_days=30,
+    )
+    res_season = MagicMock()
+    res_season.all.return_value = [row_jan, row_dec]
+    mock_session.execute.return_value = res_season
+
+    radar = BuyerRadar(mock_session)
+    res = await radar.get_seasonality_radar(
+        nature="Matériel IT & Réseaux",
+        year=2026,
+        source_type="ao",
+        date_basis="publication",
+    )
+
+    executed_stmt = mock_session.execute.call_args[0][0]
+    compiled_sql = str(executed_stmt).lower()
+    assert "tenders.published_at" in compiled_sql
+    assert res["date_basis"] == "publication"
+    assert len(res["monthly_distribution"]) == 12
+
+    jan = next(m for m in res["monthly_distribution"] if m["month"] == 1)
+    dec = next(m for m in res["monthly_distribution"] if m["month"] == 12)
+    assert jan["active_days"] == 2
+    assert jan["day_coverage_pct"] == pytest.approx(6.5, abs=0.1)  # 2 / 31
+    assert jan["awards_per_day"] == 25.0
+    assert jan["avg_ticket_mad"] == 10000.0
+    assert dec["active_days"] == 30
+    assert dec["day_coverage_pct"] == pytest.approx(96.8, abs=0.1)  # 30 / 31
+    assert dec["awards_per_day"] == 10.0
+
+    # Raw count is Q4-heavy (300/350 = 85.7%), while normalized daily pace reveals Jan's 25/j vs Dec's 10/j (28.6%)
+    assert res["q4_awards_pct"] == pytest.approx(85.7, abs=0.1)
+    assert res["q4_normalized_count_pct"] == pytest.approx(28.6, abs=0.1)
+    assert "Publication (tenders)" in res["seasonality_insight"]
+
+
+@pytest.mark.asyncio
 async def test_competitor_dashboard_decision_analytics_and_sector_scope():
     mock_session = AsyncMock()
 
@@ -590,6 +644,10 @@ def test_radar_before_sales_endpoints_and_ui_markers():
             "Élasticité Prix selon Nombre de Devis",
             "Trajectoire Pluriannuelle",
             "Comparatif Direct",
+            "Attribution (award)",
+            "Publication (tender)",
+            "Moy/marché",
+            "Rythme/j",
         ]:
             assert marker in radar_html
 
@@ -597,6 +655,8 @@ def test_radar_before_sales_endpoints_and_ui_markers():
         assert "/api/analytics/competitors-compare" in radar_js
         assert "applyQuestionPreset" in radar_js
         assert "compareWithRival" in radar_js
+        assert "seasonalityDateBasis" in radar_js
+        assert "fetchSeasonalityOnly" in radar_js
     finally:
         app.dependency_overrides.clear()
 

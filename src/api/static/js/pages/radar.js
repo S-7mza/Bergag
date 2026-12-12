@@ -26,13 +26,20 @@ function radarPage() {
             },
             seasonality: {
                 monthly_distribution: [],
+                date_basis: 'award',
                 q4_concentration_pct: 0,
                 q4_awards_pct: 0,
+                q4_normalized_count_pct: 0,
+                q4_normalized_mad_pct: 0,
+                avg_day_coverage_pct: 0,
                 covered_months: 0,
                 seasonality_insight: '',
             },
         },
         seasonalityMetric: 'mad',
+        seasonalityDateBasis: 'award',
+        seasonalityYear: '',
+        seasonalityLoading: false,
         radarFilters: {
             winner: '',
             keyword: '',
@@ -177,13 +184,19 @@ function radarPage() {
             return labels[Number(m) - 1] || String(m);
         },
 
+        seasonalityRawValue(m) {
+            if (!m) return 0;
+            if (this.seasonalityMetric === 'count') return Number(m.awards_count || 0);
+            if (this.seasonalityMetric === 'avg_ticket') return Number(m.avg_ticket_mad || 0);
+            if (this.seasonalityMetric === 'daily_rate') return Number(m.awards_per_day || 0);
+            return Number(m.total_mad || m.monthly_mad || 0);
+        },
+
         maxSeasonalityMad() {
             const dist = this.marketRadar.seasonality?.monthly_distribution || [];
             let maxVal = 1;
             for (const row of dist) {
-                const v = this.seasonalityMetric === 'count'
-                    ? Number(row.awards_count || 0)
-                    : Number(row.total_mad || row.monthly_mad || 0);
+                const v = this.seasonalityRawValue(row);
                 if (v > maxVal) maxVal = v;
             }
             return maxVal;
@@ -195,12 +208,35 @@ function radarPage() {
 
         seasonalityBarHeight(m) {
             if (!this.seasonalityMonthHasData(m)) return 4;
-            const val = this.seasonalityMetric === 'count'
-                ? Number(m?.awards_count || 0)
-                : Number(m?.total_mad || m?.monthly_mad || 0);
+            const val = this.seasonalityRawValue(m);
             const maxVal = this.maxSeasonalityMad();
             if (val <= 0 || maxVal <= 0) return 4;
             return Math.max(10, Math.round((val / maxVal) * 100));
+        },
+
+        seasonalitySubLabel(m) {
+            if (!this.seasonalityMonthHasData(m)) return '';
+            if (this.seasonalityMetric === 'count') return m.awards_count ? String(m.awards_count) : '';
+            if (this.seasonalityMetric === 'daily_rate') {
+                return m.awards_per_day ? (m.awards_per_day + '/j') : '';
+            }
+            if (this.seasonalityMetric === 'avg_ticket') {
+                const avg = Number(m.avg_ticket_mad || 0);
+                if (avg <= 0) return '';
+                return avg >= 1000 ? Math.round(avg / 1000) + 'k' : String(Math.round(avg));
+            }
+            return m.avg_devis ? (m.avg_devis + 'd') : '';
+        },
+
+        seasonalityBarTooltip(m) {
+            const lbl = this.monthShortLabel(m.month);
+            const mad = this.formatCompactMad(m.total_mad || m.monthly_mad);
+            const cnt = m.awards_count || 0;
+            const avgT = this.formatCompactMad(m.avg_ticket_mad || 0);
+            const rate = m.awards_per_day ? (m.awards_per_day + '/j') : '—';
+            const cov = m.day_coverage_pct != null ? ('Couverture ' + m.day_coverage_pct + '% (' + (m.active_days || 0) + '/' + (m.days_in_month || 30) + 'j)') : '';
+            const dev = (m.avg_devis || '—') + ' devis moy.';
+            return `${lbl}: ${mad} · ${cnt} marchés · Moy: ${avgT} · Rythme: ${rate} · ${dev}${cov ? ' · ' + cov : ''}`;
         },
 
         seasonalityActiveMonthsCount() {
@@ -208,6 +244,38 @@ function radarPage() {
             if (typeof cov === 'number') return cov;
             const dist = this.marketRadar.seasonality?.monthly_distribution || [];
             return dist.filter((m) => this.seasonalityMonthHasData(m)).length;
+        },
+
+        buildSeasonalityParams(sourceType) {
+            const params = new URLSearchParams({
+                source_type: sourceType || this.radarFilters.sourceType || 'bdc',
+                date_basis: this.seasonalityDateBasis || 'award',
+            });
+            if (this.radarFilters.keyword.trim()) params.set('keyword', this.radarFilters.keyword.trim());
+            if (this.radarFilters.buyer.trim()) params.set('buyer', this.radarFilters.buyer.trim());
+            if (this.radarFilters.winner.trim()) params.set('winner', this.radarFilters.winner.trim());
+            if (this.radarFilters.nature && this.radarFilters.nature !== 'all') params.set('nature', this.radarFilters.nature);
+            if (this.seasonalityYear) {
+                params.set('year', this.seasonalityYear);
+            } else if (this.radarFilters.period === 'year_2026') {
+                params.set('year', '2026');
+            }
+            return params;
+        },
+
+        async fetchSeasonalityOnly() {
+            this.seasonalityLoading = true;
+            try {
+                const params = this.buildSeasonalityParams(this.radarFilters.sourceType || 'bdc');
+                const res = await window.BergagAPI.get('/api/analytics/seasonality?' + params.toString());
+                if (res && res.ok) {
+                    this.marketRadar.seasonality = await res.json();
+                }
+            } catch (e) {
+                console.warn('Seasonality refresh failed', e);
+            } finally {
+                this.seasonalityLoading = false;
+            }
         },
 
         async fetchMarketRadar() {
@@ -231,7 +299,7 @@ function radarPage() {
                     sort_by: this.radarFilters.sortBy || 'amount',
                 });
                 const sectorParams = new URLSearchParams({ source_type: sourceType });
-                const seasonParams = new URLSearchParams({ source_type: sourceType });
+                const seasonParams = this.buildSeasonalityParams(sourceType);
                 const aoParams = new URLSearchParams({ limit: '50' });
                 const buyerParams = new URLSearchParams({
                     alert: this.radarFilters.buyerAlert || 'all',
@@ -242,7 +310,6 @@ function radarPage() {
                     const kw = this.radarFilters.keyword.trim();
                     compParams.set('keyword', kw);
                     sectorParams.set('keyword', kw);
-                    seasonParams.set('keyword', kw);
                     aoParams.set('keyword', kw);
                     buyerParams.set('keyword', kw);
                 }
@@ -250,7 +317,6 @@ function radarPage() {
                     const bu = this.radarFilters.buyer.trim();
                     compParams.set('buyer', bu);
                     sectorParams.set('buyer', bu);
-                    seasonParams.set('buyer', bu);
                     aoParams.set('buyer', bu);
                     buyerParams.set('buyer', bu);
                 }
@@ -258,13 +324,11 @@ function radarPage() {
                     const wi = this.radarFilters.winner.trim();
                     compParams.set('winner', wi);
                     sectorParams.set('winner', wi);
-                    seasonParams.set('winner', wi);
                     aoParams.set('winner', wi);
                     buyerParams.set('winner', wi);
                 }
                 if (this.radarFilters.nature && this.radarFilters.nature !== 'all') {
                     compParams.set('nature', this.radarFilters.nature);
-                    seasonParams.set('nature', this.radarFilters.nature);
                     aoParams.set('nature', this.radarFilters.nature);
                     buyerParams.set('nature', this.radarFilters.nature);
                 }
@@ -276,7 +340,6 @@ function radarPage() {
                 else if (period === 'year_2026') {
                     compParams.set('year', '2026');
                     sectorParams.set('year', '2026');
-                    seasonParams.set('year', '2026');
                     aoParams.set('year', '2026');
                     buyerParams.set('year', '2026');
                 }

@@ -548,19 +548,14 @@ def _escape_like(text: str) -> str:
     return (text or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def build_nature_filter_expr(nature: Optional[str]):
-    """
-    Sector filter shared by every Radar query.
-    Uses the persisted `Award.sector_slug` (single source of truth). Rows not enriched yet
-    (`sector_slug IS NULL`) fall back to the legacy keyword match until the backfill has run.
-    """
+def _match_radar_sector(nature: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Resolves a sector filter label, slug, short label, or alias to its catalog dict."""
     nature_clean = (nature or "").strip()
     if not nature_clean or nature_clean.lower() == "all":
         return None
     low = nature_clean.lower()
     if low in (UNCLASSIFIED_SECTOR_LABEL.lower(), UNCLASSIFIED_SECTOR_SLUG, "autre / divers"):
-        return Award.sector_slug == UNCLASSIFIED_SECTOR_SLUG
-    matched = None
+        return {"slug": UNCLASSIFIED_SECTOR_SLUG, "keywords": []}
     for sec in get_radar_sector_catalog():
         aliases = [a.lower() for a in sec.get("legacy_aliases", [])]
         if (
@@ -570,15 +565,45 @@ def build_nature_filter_expr(nature: Optional[str]):
             or low in aliases
             or low in sec["label"].lower()
         ):
-            matched = sec
-            break
+            return sec
+    return None
+
+
+def build_nature_filter_expr(nature: Optional[str]):
+    """
+    Sector filter shared by every Radar query on `Award`.
+    Uses the persisted `Award.sector_slug` (single source of truth). Rows not enriched yet
+    (`sector_slug IS NULL`) fall back to the legacy keyword match until the backfill has run.
+    """
+    nature_clean = (nature or "").strip()
+    if not nature_clean or nature_clean.lower() == "all":
+        return None
+    matched = _match_radar_sector(nature_clean)
     if matched is not None:
+        if matched["slug"] == UNCLASSIFIED_SECTOR_SLUG:
+            return Award.sector_slug == UNCLASSIFIED_SECTOR_SLUG
         legacy = or_(*[Award.title_raw.ilike(f"%{_escape_like(kw)}%", escape="\\") for kw in matched["keywords"] if kw.strip()])
         return or_(
             Award.sector_slug == matched["slug"],
             and_(Award.sector_slug.is_(None), legacy),
         )
     return Award.title_raw.ilike(f"%{_escape_like(nature_clean)}%", escape="\\")
+
+
+def build_tender_nature_filter_expr(nature: Optional[str]):
+    """Sector filter for `Tender` queries (uses linked `Award.sector_slug` or `Tender.title` keywords)."""
+    nature_clean = (nature or "").strip()
+    if not nature_clean or nature_clean.lower() == "all":
+        return None
+    matched = _match_radar_sector(nature_clean)
+    if matched is not None:
+        if matched["slug"] == UNCLASSIFIED_SECTOR_SLUG:
+            return Award.sector_slug == UNCLASSIFIED_SECTOR_SLUG
+        kw_exprs = [Tender.title.ilike(f"%{_escape_like(kw)}%", escape="\\") for kw in matched["keywords"] if kw.strip()]
+        if kw_exprs:
+            return or_(Award.sector_slug == matched["slug"], *kw_exprs)
+        return Award.sector_slug == matched["slug"]
+    return Tender.title.ilike(f"%{_escape_like(nature_clean)}%", escape="\\")
 
 class CompetitorRadar:
     """

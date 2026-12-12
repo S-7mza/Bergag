@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261212h"></script>
+<script src="/static/js/pages/radar.js?v=20261212i"></script>
 {% endblock %}
 
 {% block content %}
@@ -575,16 +575,58 @@
                 </div>
             </div>
 
-            <!-- Seasonality Chart (Business-Scoped + Competition Intensity) -->
+            <!-- Seasonality Chart (Business-Scoped + Dual Date Basis + Normalized Coverage) -->
             <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg flex flex-col">
-                <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                    <div class="flex items-center gap-2 min-w-0">
-                        <h2 class="text-xs sm:text-sm font-bold text-white truncate">📅 Saisonnalité Budgétaire (12 mois)</h2>
-                        <span class="px-2 py-0.5 rounded-lg bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 text-[10px] font-semibold truncate max-w-[160px]"
-                              x-text="radarFilters.nature === 'all' ? 'Tous secteurs' : radarFilters.nature"></span>
+                <div class="px-4 py-3 border-b border-slate-800 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <h2 class="text-xs sm:text-sm font-bold text-white truncate">📅 Saisonnalité Budgétaire (12 mois)</h2>
+                            <span class="px-2 py-0.5 rounded-lg bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 text-[10px] font-semibold truncate max-w-[150px]"
+                                  x-text="radarFilters.nature === 'all' ? 'Tous secteurs' : radarFilters.nature"></span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <span x-show="marketRadar.seasonality?.sweet_spot_month"
+                                  class="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-[10px] font-bold"
+                                  x-text="'Fenêtre: ' + monthShortLabel(marketRadar.seasonality?.sweet_spot_month)"></span>
+                            <span class="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-[10px] font-bold"
+                                  :title="'T4 Volume: ' + (marketRadar.seasonality?.q4_concentration_pct || 0) + '% · T4 Marchés: ' + (marketRadar.seasonality?.q4_awards_pct ?? '—') + '% · T4 Rythme/j: ' + (marketRadar.seasonality?.q4_normalized_count_pct ?? '—') + '%'"
+                                  x-text="seasonalityMetric === 'daily_rate' && marketRadar.seasonality?.q4_normalized_count_pct != null
+                                      ? ('T4 norm: ' + marketRadar.seasonality.q4_normalized_count_pct + '%')
+                                      : (seasonalityMetric === 'count' && marketRadar.seasonality?.q4_awards_pct != null
+                                          ? ('T4: ' + marketRadar.seasonality.q4_awards_pct + '%')
+                                          : ('T4: ' + (marketRadar.seasonality?.q4_concentration_pct || 0) + '%'))"></span>
+                        </div>
                     </div>
-                    <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-                        <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[10px] font-semibold">
+
+                    <!-- 2 Dedicated Date Filters (Award vs Tender Publication + Year) & Normalized Metric Mode -->
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 font-semibold" role="group" aria-label="Base de date saisonnalité">
+                                <button type="button"
+                                        @click="seasonalityDateBasis = 'award'; fetchSeasonalityOnly()"
+                                        :disabled="seasonalityLoading"
+                                        :class="seasonalityDateBasis === 'award' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                                        title="Date de publication du résultat d'attribution (awards.published_at)"
+                                        class="px-2 py-0.5 rounded-md transition-colors">Attribution (award)</button>
+                                <button type="button"
+                                        @click="seasonalityDateBasis = 'publication'; fetchSeasonalityOnly()"
+                                        :disabled="seasonalityLoading"
+                                        :class="seasonalityDateBasis === 'publication' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-slate-400 hover:text-slate-200 border border-transparent'"
+                                        title="Date de mise en ligne / publication de l'avis ou AO (tenders.published_at)"
+                                        class="px-2 py-0.5 rounded-md transition-colors">Publication (tender)</button>
+                            </div>
+                            <select aria-label="Année saisonnalité"
+                                    x-model="seasonalityYear"
+                                    @change="fetchSeasonalityOnly()"
+                                    class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[10px] font-mono text-slate-200 outline-none">
+                                <option value="">Toutes années</option>
+                                <option value="2026">2026</option>
+                                <option value="2025">2025</option>
+                            </select>
+                            <span x-show="seasonalityLoading" x-cloak class="text-indigo-300 font-mono">⏳</span>
+                        </div>
+
+                        <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 font-semibold" role="group" aria-label="Métrique saisonnalité">
                             <button type="button"
                                     @click="seasonalityMetric = 'mad'"
                                     :class="seasonalityMetric === 'mad' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'"
@@ -593,13 +635,17 @@
                                     @click="seasonalityMetric = 'count'"
                                     :class="seasonalityMetric === 'count' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'"
                                     class="px-2 py-0.5 rounded-md transition-colors">Marchés</button>
+                            <button type="button"
+                                    @click="seasonalityMetric = 'avg_ticket'"
+                                    :class="seasonalityMetric === 'avg_ticket' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'"
+                                    title="Montant moyen par marché (neutre au backfill partiel)"
+                                    class="px-2 py-0.5 rounded-md transition-colors">Moy/marché</button>
+                            <button type="button"
+                                    @click="seasonalityMetric = 'daily_rate'"
+                                    :class="seasonalityMetric === 'daily_rate' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'"
+                                    title="Rythme normalisé par jour actif dans le mois (marchés/jour)"
+                                    class="px-2 py-0.5 rounded-md transition-colors">Rythme/j</button>
                         </div>
-                        <span x-show="marketRadar.seasonality?.sweet_spot_month"
-                              class="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-[10px] font-bold"
-                              x-text="'Fenêtre: ' + monthShortLabel(marketRadar.seasonality?.sweet_spot_month)"></span>
-                        <span class="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-[10px] font-bold"
-                              :title="'T4 Volume: ' + (marketRadar.seasonality?.q4_concentration_pct || 0) + '% · T4 Marchés: ' + (marketRadar.seasonality?.q4_awards_pct ?? '—') + '%'"
-                              x-text="'T4: ' + (seasonalityMetric === 'count' && marketRadar.seasonality?.q4_awards_pct != null ? marketRadar.seasonality.q4_awards_pct : (marketRadar.seasonality?.q4_concentration_pct || 0)) + '%'"></span>
                     </div>
                 </div>
                 <div class="p-4 space-y-3 flex-1 flex flex-col justify-between">
@@ -607,7 +653,7 @@
                         <template x-for="m in (marketRadar.seasonality?.monthly_distribution || [])" :key="m.month">
                             <div class="flex flex-col items-center justify-end h-full gap-0.5">
                                 <div class="w-full rounded-t-md transition-all"
-                                     :title="monthShortLabel(m.month) + ': ' + formatCompactMad(m.total_mad || m.monthly_mad) + ' (' + (m.awards_count || 0) + ' marchés · ' + (m.avg_devis || '—') + ' devis moy.)'"
+                                     :title="seasonalityBarTooltip(m)"
                                      :class="!seasonalityMonthHasData(m)
                                          ? 'bg-slate-800/50'
                                          : (Number(marketRadar.seasonality?.sweet_spot_month) === Number(m.month)
@@ -616,16 +662,17 @@
                                      :style="'height:' + seasonalityBarHeight(m) + '%'"></div>
                                 <span class="text-[9px] font-mono text-slate-300 leading-none" x-text="monthShortLabel(m.month).slice(0, 1)"></span>
                                 <span class="text-[8px] font-mono text-slate-500 leading-none"
-                                      x-text="seasonalityMetric === 'count' ? (m.awards_count ? m.awards_count : '') : (m.avg_devis ? (m.avg_devis + 'd') : '')"></span>
+                                      x-text="seasonalitySubLabel(m)"></span>
                             </div>
                         </template>
                     </div>
                     <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400 border-t border-slate-800/70 pt-2">
-                        <span x-text="seasonalityMetric === 'count' ? 'Vert/Ambre = Nb marchés · Cyan = Fenêtre faible concurrence' : 'Vert/Ambre = Volume · Cyan = Fenêtre faible concurrence · Xd = Devis moy.'"></span>
+                        <span x-text="seasonalityMetric === 'count' ? 'Vert/Ambre = Nb marchés · Cyan = Fenêtre faible concurrence' : (seasonalityMetric === 'avg_ticket' ? 'Ticket moyen par contrat (neutre au backfill partiel)' : (seasonalityMetric === 'daily_rate' ? 'Rythme normalisé (marchés / jour actif dans le mois)' : 'Vert/Ambre = Volume · Cyan = Fenêtre faible concurrence · Xd = Devis moy.'))"></span>
                         <div class="flex items-center gap-2">
-                            <span x-show="(marketRadar.seasonality?.monthly_distribution || []).length === 12 && seasonalityActiveMonthsCount() < 12"
-                                  class="px-1.5 py-0.5 rounded bg-slate-800/90 text-amber-300 border border-amber-500/25"
-                                  x-text="seasonalityActiveMonthsCount() + '/12 mois en base'"></span>
+                            <span x-show="marketRadar.seasonality?.avg_day_coverage_pct != null && marketRadar.seasonality.avg_day_coverage_pct > 0"
+                                  class="px-1.5 py-0.5 rounded bg-slate-800/90 border"
+                                  :class="marketRadar.seasonality.avg_day_coverage_pct < 50 ? 'text-amber-300 border-amber-500/25' : 'text-emerald-300 border-emerald-500/25'"
+                                  x-text="'Couv: ' + marketRadar.seasonality.avg_day_coverage_pct + '%/j (' + seasonalityActiveMonthsCount() + '/12m)'"></span>
                             <span x-show="marketRadar.seasonality?.peak_month" class="text-amber-300 font-bold"
                                   x-text="'Pic : ' + monthShortLabel(marketRadar.seasonality?.peak_month)"></span>
                         </div>

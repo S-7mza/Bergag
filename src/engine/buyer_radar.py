@@ -1,13 +1,15 @@
+import calendar
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Dict, Any, Optional
 from sqlalchemy import select, func, desc, extract
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.models.tender import Award, Buyer, Tender
+from src.models.tender import AoDetail, Award, Buyer, Tender
 from src.engine.competitor_radar import (
     AO_PLACEHOLDER_WINNER,
     build_nature_filter_expr,
+    build_tender_nature_filter_expr,
     classify_award_nature,
     _is_ao_award_expr,
     _resolve_award_source_type,
@@ -552,15 +554,21 @@ class BuyerRadar:
         winner_keyword: Optional[str] = None,
         year: Optional[int] = None,
         source_type: str = "all",
+        date_basis: str = "award",
     ) -> Dict[str, Any]:
         """
-        Analyzes monthly award volume, average ticket, and competition intensity (`avg_devis`),
-        scoped optionally by business type (`nature`), keyword, buyer, winner, year, or contract type.
-        Uses `mv_awards_seasonality` when unscoped on PostgreSQL.
+        Analyzes monthly volume, average ticket, competition intensity (`avg_devis`),
+        and normalized daily coverage (`awards_per_day`, `day_coverage_pct`) using either:
+        - `date_basis='award'`: `Award.published_at` (résultats attribués)
+        - `date_basis='publication'`: `Tender.published_at` (consultations publiées)
         """
         st_clean = (source_type or "all").strip().lower()
-        nature_expr = build_nature_filter_expr(nature)
+        db_clean = (date_basis or "award").strip().lower()
+        is_pub_basis = db_clean in ("publication", "tender", "tender_published_at", "pub")
+        resolved_basis = "publication" if is_pub_basis else "award"
+        nature_expr = build_tender_nature_filter_expr(nature) if is_pub_basis else build_nature_filter_expr(nature)
         has_filters = any([
+            is_pub_basis,
             nature_expr is not None,
             bool(title_keyword and title_keyword.strip()),
             bool(buyer_keyword and buyer_keyword.strip()),
@@ -569,34 +577,64 @@ class BuyerRadar:
             st_clean in ("bdc", "ao"),
         ])
 
-        is_ao_expr = _is_ao_award_expr()
-        stmt = (
-            select(
-                extract("month", Award.published_at).label("month"),
-                func.count(Award.id).label("awards_count"),
-                func.sum(Award.amount_ttc).label("monthly_mad"),
-                func.avg(Award.devis_received_count).label("avg_devis"),
-                func.count(func.distinct(Award.buyer_name_raw)).label("unique_buyers"),
+        if is_pub_basis:
+            stmt = (
+                select(
+                    extract("month", Tender.published_at).label("month"),
+                    func.count(func.distinct(Tender.portal_id)).label("awards_count"),
+                    func.sum(func.coalesce(Award.amount_ttc, AoDetail.estimation_mad, 0)).label("monthly_mad"),
+                    func.avg(Award.devis_received_count).label("avg_devis"),
+                    func.count(func.distinct(Buyer.official_name)).label("unique_buyers"),
+                    func.count(func.distinct(func.date(Tender.published_at))).label("active_days"),
+                )
+                .join(Buyer, Tender.buyer_id == Buyer.id)
+                .outerjoin(Award, Award.tender_id == Tender.portal_id)
+                .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+                .where(Tender.published_at.isnot(None))
             )
-            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-            .where(Award.status == "Attribué")
-            .where(Award.published_at.isnot(None))
-        )
-        if st_clean == "ao":
-            stmt = stmt.where(is_ao_expr)
-        elif st_clean == "bdc":
-            stmt = stmt.where(~is_ao_expr)
-        if nature_expr is not None:
-            stmt = stmt.where(nature_expr)
-        if title_keyword and title_keyword.strip():
-            stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
-        if buyer_keyword and buyer_keyword.strip():
-            stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
-        if winner_keyword and winner_keyword.strip():
-            stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
-        if year:
-            yr_start, yr_end = _year_bounds(int(year))
-            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
+            if st_clean in ("ao", "bdc"):
+                stmt = stmt.where(Tender.source_type == st_clean)
+            if nature_expr is not None:
+                stmt = stmt.where(nature_expr)
+            if title_keyword and title_keyword.strip():
+                stmt = stmt.where(Tender.title.ilike(f"%{title_keyword.strip()}%"))
+            if buyer_keyword and buyer_keyword.strip():
+                stmt = stmt.where(Buyer.official_name.ilike(f"%{buyer_keyword.strip()}%"))
+            if winner_keyword and winner_keyword.strip():
+                stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+            if year:
+                yr_start, yr_end = _year_bounds(int(year))
+                stmt = stmt.where(Tender.published_at >= yr_start, Tender.published_at < yr_end)
+        else:
+            is_ao_expr = _is_ao_award_expr()
+            stmt = (
+                select(
+                    extract("month", Award.published_at).label("month"),
+                    func.count(Award.id).label("awards_count"),
+                    func.sum(Award.amount_ttc).label("monthly_mad"),
+                    func.avg(Award.devis_received_count).label("avg_devis"),
+                    func.count(func.distinct(Award.buyer_name_raw)).label("unique_buyers"),
+                    func.count(func.distinct(func.date(Award.published_at))).label("active_days"),
+                )
+                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                .where(Award.status == "Attribué")
+                .where(Award.published_at.isnot(None))
+            )
+            if st_clean == "ao":
+                stmt = stmt.where(is_ao_expr)
+            elif st_clean == "bdc":
+                stmt = stmt.where(~is_ao_expr)
+            if nature_expr is not None:
+                stmt = stmt.where(nature_expr)
+            if title_keyword and title_keyword.strip():
+                stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+            if buyer_keyword and buyer_keyword.strip():
+                stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+            if winner_keyword and winner_keyword.strip():
+                stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+            if year:
+                yr_start, yr_end = _year_bounds(int(year))
+                stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
 
         stmt = stmt.group_by("month").order_by("month")
         res = await self.session.execute(stmt)
@@ -608,17 +646,40 @@ class BuyerRadar:
         total_spend = 0.0
         total_awards = 0
 
+        ref_year = int(year) if year else datetime.now(timezone.utc).year
+
         if not rows:
             if has_filters:
                 return {
-                    "monthly_distribution": [{"month": m, "awards_count": 0, "total_mad": 0.0, "avg_ticket_mad": 0.0, "avg_devis": None, "unique_buyers": 0} for m in range(1, 13)],
+                    "monthly_distribution": [
+                        {
+                            "month": m,
+                            "awards_count": 0,
+                            "total_mad": 0.0,
+                            "avg_ticket_mad": 0.0,
+                            "avg_devis": None,
+                            "unique_buyers": 0,
+                            "active_days": 0,
+                            "days_in_month": calendar.monthrange(ref_year, m)[1],
+                            "day_coverage_pct": 0.0,
+                            "awards_per_day": 0.0,
+                            "mad_per_day": 0.0,
+                        }
+                        for m in range(1, 13)
+                    ],
+                    "date_basis": resolved_basis,
                     "q4_concentration_pct": 0.0,
+                    "q4_awards_pct": 0.0,
+                    "q4_normalized_count_pct": 0.0,
+                    "q4_normalized_mad_pct": 0.0,
+                    "avg_day_coverage_pct": 0.0,
+                    "covered_months": 0,
                     "peak_month": None,
                     "sweet_spot_month": None,
                     "total_awards": 0,
                     "total_mad": 0.0,
                     "is_filtered_empty": True,
-                    "seasonality_insight": "Aucune attribution historique trouvée pour cette combinaison secteur / filtres.",
+                    "seasonality_insight": "Aucune donnée trouvée pour cette combinaison secteur / base date / année.",
                 }
             # Moroccan TGR budgetary cycle benchmark
             monthly_stats = [
@@ -640,6 +701,7 @@ class BuyerRadar:
             q4_concentration_pct = (q4_spend / total_spend * 100.0)
             return {
                 "monthly_distribution": monthly_stats,
+                "date_basis": resolved_basis,
                 "q4_concentration_pct": round(q4_concentration_pct, 1),
                 "peak_month": 12,
                 "sweet_spot_month": 11,
@@ -670,6 +732,11 @@ class BuyerRadar:
             )
             ub_raw = getattr(r, "unique_buyers", None)
             ub = int(ub_raw) if isinstance(ub_raw, (int, float, Decimal)) else 0
+            ad_raw = getattr(r, "active_days", None)
+            active_days = int(ad_raw) if isinstance(ad_raw, (int, float, Decimal)) else (1 if cnt > 0 else 0)
+            days_in_m = calendar.monthrange(ref_year, m)[1]
+            cov_pct = round(min(100.0, (active_days / days_in_m) * 100.0), 1) if active_days > 0 else 0.0
+            eff_days = max(1, active_days) if cnt > 0 else 0
 
             total_spend += mad
             total_awards += cnt
@@ -684,6 +751,11 @@ class BuyerRadar:
                 "avg_ticket_mad": round(mad / cnt, 2) if cnt > 0 else 0.0,
                 "avg_devis": avg_d,
                 "unique_buyers": ub,
+                "active_days": active_days,
+                "days_in_month": days_in_m,
+                "day_coverage_pct": cov_pct,
+                "awards_per_day": round(cnt / eff_days, 1) if eff_days > 0 else 0.0,
+                "mad_per_day": round(mad / eff_days, 2) if eff_days > 0 else 0.0,
             }
             monthly_stats.append(entry)
             row_by_month[m] = entry
@@ -698,13 +770,18 @@ class BuyerRadar:
                     "avg_ticket_mad": 0.0,
                     "avg_devis": None,
                     "unique_buyers": 0,
+                    "active_days": 0,
+                    "days_in_month": calendar.monthrange(ref_year, m)[1],
+                    "day_coverage_pct": 0.0,
+                    "awards_per_day": 0.0,
+                    "mad_per_day": 0.0,
                 })
                 for m in range(1, 13)
             ]
 
         active_months = [x for x in monthly_stats if x["awards_count"] > 0]
         peak_entry = max(active_months, key=lambda x: (x["total_mad"], x["awards_count"])) if active_months else None
-        # Sweet spot: active months with above-median spend scored by spend / avg_devis
+        # Sweet spot: active months scored by spend / avg_devis
         sweet_entry = None
         if active_months:
             with_devis = [x for x in active_months if x.get("avg_devis")]
@@ -715,8 +792,24 @@ class BuyerRadar:
 
         q4_concentration_pct = (q4_spend / total_spend * 100.0) if total_spend > 0 else 0.0
         q4_awards_pct = (q4_awards / total_awards * 100.0) if total_awards > 0 else 0.0
+
+        sum_daily_cnt = sum(x["awards_per_day"] for x in active_months)
+        q4_daily_cnt = sum(x["awards_per_day"] for x in active_months if x["month"] in (10, 11, 12))
+        q4_normalized_count_pct = (q4_daily_cnt / sum_daily_cnt * 100.0) if sum_daily_cnt > 0 else 0.0
+
+        sum_daily_mad = sum(x["mad_per_day"] for x in active_months)
+        q4_daily_mad = sum(x["mad_per_day"] for x in active_months if x["month"] in (10, 11, 12))
+        q4_normalized_mad_pct = (q4_daily_mad / sum_daily_mad * 100.0) if sum_daily_mad > 0 else 0.0
+
+        avg_day_coverage_pct = (
+            round(sum(x["day_coverage_pct"] for x in monthly_stats) / len(monthly_stats), 1)
+            if monthly_stats
+            else 0.0
+        )
+
         if has_filters:
             scope_lbl = nature or title_keyword or buyer_keyword or winner_keyword or st_clean.upper()
+            basis_lbl = "Publication (tenders)" if is_pub_basis else "Attribution (awards)"
             month_names = ["", "Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"]
             pk_name = month_names[peak_entry["month"]] if peak_entry else "—"
             sw_txt = (
@@ -724,10 +817,15 @@ class BuyerRadar:
                 if sweet_entry and sweet_entry.get("avg_devis")
                 else ""
             )
-            cov_txt = f" ({len(active_months)}/12 mois indexés)" if len(active_months) < 12 else ""
+            cov_txt = (
+                f" · Couverture moy. {avg_day_coverage_pct:.0f}%/j ({len(active_months)}/12 mois) ; "
+                f"T4 normalisé = {q4_normalized_count_pct:.1f}% des rythmes/j"
+                if len(active_months) > 0
+                else ""
+            )
             insight = (
-                f"{scope_lbl} : pic budgétaire en {pk_name} et {q4_concentration_pct:.1f}% du volume "
-                f"({q4_awards_pct:.1f}% des marchés) concentré sur Oct–Déc{cov_txt}{sw_txt}."
+                f"{scope_lbl} [{basis_lbl}] : pic en {pk_name}, {q4_concentration_pct:.1f}% du volume "
+                f"({q4_awards_pct:.1f}% des marchés) sur Oct–Déc{cov_txt}{sw_txt}."
             )
         else:
             insight = (
@@ -737,8 +835,12 @@ class BuyerRadar:
 
         return {
             "monthly_distribution": monthly_stats,
+            "date_basis": resolved_basis,
             "q4_concentration_pct": round(q4_concentration_pct, 1),
             "q4_awards_pct": round(q4_awards_pct, 1),
+            "q4_normalized_count_pct": round(q4_normalized_count_pct, 1),
+            "q4_normalized_mad_pct": round(q4_normalized_mad_pct, 1),
+            "avg_day_coverage_pct": avg_day_coverage_pct,
             "covered_months": len(active_months),
             "peak_month": peak_entry["month"] if peak_entry else None,
             "sweet_spot_month": sweet_entry["month"] if sweet_entry else None,

@@ -518,18 +518,20 @@ async def get_seasonality_radar(
     winner: Optional[str] = Query(None, description="Filter by winning company"),
     year: Optional[int] = Query(None, description="Filter by award year"),
     source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
+    date_basis: str = Query("award", description="Date basis: award (Award.published_at) or publication (Tender.published_at)"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
-    Returns monthly award volume distribution, competition intensity (avg devis),
-    and Q4 budget acceleration metrics, optionally scoped by business sector.
+    Returns monthly award/tender volume distribution, competition intensity (avg devis),
+    normalized daily coverage, and Q4 acceleration metrics.
     """
     from src.core.redis_bus import get_cached_json, set_cached_json
     norm_nature = None if (not nature or nature.strip().lower() == "all") else nature.strip()
+    norm_basis = "publication" if (date_basis or "").strip().lower() in ("publication", "tender", "tender_published_at", "pub") else "award"
     cache_key = (
         f"bergag:radar:seasonality:{norm_nature or ''}:{keyword or ''}:"
-        f"{buyer or ''}:{winner or ''}:{year or ''}:{source_type}"
+        f"{buyer or ''}:{winner or ''}:{year or ''}:{source_type}:{norm_basis}"
     )
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     if use_cache:
@@ -545,6 +547,7 @@ async def get_seasonality_radar(
         winner_keyword=winner,
         year=year,
         source_type=source_type,
+        date_basis=norm_basis,
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=300)
