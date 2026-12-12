@@ -11,7 +11,10 @@ from src.engine.competitor_radar import (
     build_nature_filter_expr,
     build_tender_nature_filter_expr,
     classify_award_nature,
+    sector_label_for_slug,
+    _has_null_sector_slug,
     _is_ao_award_expr,
+    _is_postgres_session,
     _resolve_award_source_type,
 )
 
@@ -112,7 +115,9 @@ class BuyerRadar:
         those approaching the 500,000 MAD statutory limit (Article 91).
         """
         target_year = year or datetime.now().year
-        nature_expr = build_nature_filter_expr(nature)
+        is_pg = _is_postgres_session(self.session)
+        has_null_sec = await _has_null_sector_slug(self.session) if is_pg else True
+        nature_expr = build_nature_filter_expr(nature, include_legacy_fallback=has_null_sec)
         has_filters = any([
             buyer_keyword,
             title_keyword,
@@ -225,6 +230,7 @@ class BuyerRadar:
                     Award.title_raw,
                     Award.winner_name,
                     Award.amount_ttc,
+                    Award.sector_slug,
                 )
                 .outerjoin(Tender, Award.tender_id == Tender.portal_id)
                 .where(Award.buyer_name_raw.in_(buyer_names))
@@ -241,17 +247,21 @@ class BuyerRadar:
                 detail_stmt = detail_stmt.where(nature_expr)
             detail_res = await self.session.execute(detail_stmt)
             for row in detail_res.all():
+                s_slug = None
                 if isinstance(row, tuple) or hasattr(row, "_mapping"):
                     b_raw, t_raw, w_name, amt = row[0], row[1], row[2], row[3]
+                    s_slug = row[4] if len(row) > 4 else None
                 else:
                     b_raw = getattr(row, "buyer_name_raw", None)
                     t_raw = getattr(row, "title_raw", None)
                     w_name = getattr(row, "winner_name", None)
                     amt = getattr(row, "amount_ttc", 0.0)
+                    s_slug = getattr(row, "sector_slug", None)
                 if not isinstance(b_raw, str) or not isinstance(t_raw, str):
                     continue
                 buyer_awards_map.setdefault(b_raw, []).append({
                     "title": t_raw,
+                    "sector_slug": s_slug if isinstance(s_slug, str) else None,
                     "winner_name": w_name if isinstance(w_name, str) else "",
                     "amount_ttc": float(amt or 0.0),
                 })
@@ -286,10 +296,11 @@ class BuyerRadar:
             spent = float(r.total_spent_mad or 0.0)
             b_items = buyer_awards_map.get(r.buyer_name_raw, [])
 
-            # Group by ligne budgétaire (prestation nature)
+            # Group by ligne budgétaire (persisted sector_slug O(1) lookup first, regex fallback only if NULL)
             lines_map: Dict[str, List[Dict[str, Any]]] = {}
             for item in b_items:
-                lbl = classify_award_nature(item["title"])
+                slug = item.get("sector_slug")
+                lbl = sector_label_for_slug(slug) if slug else classify_award_nature(item["title"])
                 lines_map.setdefault(lbl, []).append(item)
 
             top_ligne = None
@@ -566,7 +577,13 @@ class BuyerRadar:
         db_clean = (date_basis or "award").strip().lower()
         is_pub_basis = db_clean in ("publication", "tender", "tender_published_at", "pub")
         resolved_basis = "publication" if is_pub_basis else "award"
-        nature_expr = build_tender_nature_filter_expr(nature) if is_pub_basis else build_nature_filter_expr(nature)
+        is_pg = _is_postgres_session(self.session)
+        has_null_sec = await _has_null_sector_slug(self.session) if (is_pg and not is_pub_basis) else True
+        nature_expr = (
+            build_tender_nature_filter_expr(nature)
+            if is_pub_basis
+            else build_nature_filter_expr(nature, include_legacy_fallback=has_null_sec)
+        )
         has_filters = any([
             is_pub_basis,
             nature_expr is not None,

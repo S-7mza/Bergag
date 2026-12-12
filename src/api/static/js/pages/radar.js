@@ -70,6 +70,7 @@ function radarPage() {
         compareLoading: false,
         compareTargetName: '',
         dataQuality: null,
+        _dqCache: {},
         dataQualityOpen: false,
         activeQuestionPreset: '',
         companySubTab: 'overview',
@@ -344,12 +345,14 @@ function radarPage() {
                     buyerParams.set('year', '2026');
                 }
 
+                const needStats = this.awardsStats === null;
+                const needBuyers = sourceType !== 'ao';
                 const requests = [
                     window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString(), { signal }),
-                    window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal }),
+                    needBuyers ? window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal }) : Promise.resolve(null),
                     window.BergagAPI.get('/api/analytics/sector-overview?' + sectorParams.toString(), { signal }),
                     window.BergagAPI.get('/api/analytics/seasonality?' + seasonParams.toString(), { signal }),
-                    window.BergagAPI.get('/api/admin/ingestion/awards/stats', { signal }),
+                    needStats ? window.BergagAPI.get('/api/admin/ingestion/awards/stats', { signal }) : Promise.resolve(null),
                 ];
                 if (sourceType !== 'bdc') {
                     requests.push(window.BergagAPI.get('/api/analytics/ao-awards?' + aoParams.toString(), { signal }));
@@ -360,9 +363,13 @@ function radarPage() {
 
                 if (signal.aborted || reqSeq !== this._radarRequestSeq) return;
 
-                const failed = [compRes, buyerRes].filter((r) => !r.ok);
-                if (compRes.ok) this.marketRadar.competitors = await compRes.json();
-                if (buyerRes.ok) this.marketRadar.buyers = await buyerRes.json();
+                const failed = [compRes, buyerRes].filter((r) => r && !r.ok);
+                if (compRes && compRes.ok) this.marketRadar.competitors = await compRes.json();
+                if (buyerRes && buyerRes.ok) {
+                    this.marketRadar.buyers = await buyerRes.json();
+                } else if (!needBuyers) {
+                    this.marketRadar.buyers = [];
+                }
                 if (sectorRes && sectorRes.ok) {
                     const secData = await sectorRes.json();
                     this.marketRadar.sectorOverview = secData;
@@ -398,9 +405,18 @@ function radarPage() {
         },
 
         async fetchDataQuality(sourceType = 'bdc') {
+            const st = sourceType || 'bdc';
+            if (this._dqCache[st]) {
+                this.dataQuality = this._dqCache[st];
+                return;
+            }
             try {
-                const res = await window.BergagAPI.get('/api/analytics/data-quality?source_type=' + encodeURIComponent(sourceType || 'bdc'));
-                if (res.ok) this.dataQuality = await res.json();
+                const res = await window.BergagAPI.get('/api/analytics/data-quality?source_type=' + encodeURIComponent(st));
+                if (res.ok) {
+                    const data = await res.json();
+                    this._dqCache[st] = data;
+                    this.dataQuality = data;
+                }
             } catch (e) {
                 // Trust strip is informative only; never block the Radar.
             }

@@ -75,7 +75,20 @@ async def get_market_pulse(
                 active_ao = int(tender_agg[1] or 0)
                 closing_24h = int(tender_agg[2] or 0)
 
-            total_awards = (await session.execute(select(func.count(Award.id)))).scalar() or 0
+            total_awards = 0
+            try:
+                bind = session.get_bind() if hasattr(session, "get_bind") else None
+                if bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
+                    from sqlalchemy import text
+                    mv_total = (
+                        await session.execute(text("SELECT total_awards FROM mv_awards_global_stats LIMIT 1"))
+                    ).scalar()
+                    if mv_total is not None:
+                        total_awards = int(mv_total)
+            except Exception:
+                total_awards = 0
+            if not total_awards:
+                total_awards = (await session.execute(select(func.count(Award.id)))).scalar() or 0
 
             latest_fetch = (
                 await session.execute(select(func.max(RawIngestionLog.fetched_at)))
@@ -139,7 +152,7 @@ async def get_top_competitors(
         source_type=source_type,
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=120)
+        await set_cached_json(cache_key, res, ttl_seconds=300)
     return res
 
 
@@ -182,7 +195,7 @@ async def get_sector_market_overview(
         source_type=source_type,
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=120)
+        await set_cached_json(cache_key, res, ttl_seconds=300)
     return res
 
 
@@ -256,7 +269,7 @@ async def get_radar_data_quality(
             return cached
     res = await CompetitorRadar(session).get_data_quality(source_type=source_type)
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=300)
+        await set_cached_json(cache_key, res, ttl_seconds=900)
     return res
 
 
@@ -482,7 +495,7 @@ async def get_buyer_spending_velocity(
         limit=limit,
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=120)
+        await set_cached_json(cache_key, res, ttl_seconds=300)
     return res
 
 @router.get("/buyers/{buyer_name:path}")

@@ -534,6 +534,60 @@ async def test_buyer_radar_seasonality_publication_basis_and_normalized_coverage
 
 
 @pytest.mark.asyncio
+async def test_radar_pg_sector_agg_fast_path_and_clean_sector_filter():
+    from src.engine.competitor_radar import build_nature_filter_expr
+
+    # Pure index-friendly sector_slug filter when no NULL fallback is needed
+    pure_expr = build_nature_filter_expr("Software, Web & Data / IA", include_legacy_fallback=False)
+    pure_sql = str(pure_expr).lower()
+    assert "awards.sector_slug =" in pure_sql
+    assert "title_raw" not in pure_sql
+
+    # PostgreSQL SQL-side aggregate path in get_sector_market_overview
+    mock_pg_session = AsyncMock()
+    mock_bind = MagicMock()
+    mock_bind.dialect.name = "postgresql"
+    mock_pg_session.get_bind = MagicMock(return_value=mock_bind)
+
+    res_monthly = MagicMock()
+    res_monthly.all.return_value = [
+        MagicMock(
+            sector_slug="software_data", mo=5, cnt=4,
+            sum_mad=Decimal("400000"), priced_cnt=4, sum_devis=8, cnt_devis=4,
+        ),
+        MagicMock(
+            sector_slug="software_data", mo=11, cnt=6,
+            sum_mad=Decimal("900000"), priced_cnt=6, sum_devis=18, cnt_devis=6,
+        ),
+    ]
+    res_distinct = MagicMock()
+    res_distinct.all.return_value = [
+        MagicMock(sector_slug="software_data", dw=5, db=3),
+    ]
+    res_global = MagicMock()
+    res_global.first.return_value = MagicMock(dw=5, db=3, null_slugs=0)
+
+    mock_pg_session.execute.side_effect = [res_monthly, res_distinct, res_global]
+
+    radar = CompetitorRadar(mock_pg_session)
+    overview = await radar.get_sector_market_overview(source_type="bdc")
+
+    assert mock_pg_session.execute.call_count == 3  # no raw full-table row scan
+    assert overview["total_awards"] == 10
+    assert overview["total_mad"] == 1300000.0
+    assert overview["avg_ticket_mad"] == 130000.0
+    assert overview["avg_devis"] == 2.6
+    assert overview["distinct_winners"] == 5
+    assert overview["distinct_buyers"] == 3
+    assert len(overview["sectors"]) == 1
+    sec = overview["sectors"][0]
+    assert sec["nature"] == "Software, Web & Data / IA"
+    assert sec["peak_month"] == 11
+    assert sec["sweet_spot_month"] == 11
+    assert sec["q4_share_pct"] == pytest.approx(69.2, abs=0.1)
+
+
+@pytest.mark.asyncio
 async def test_competitor_dashboard_decision_analytics_and_sector_scope():
     mock_session = AsyncMock()
 
