@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 from bs4 import BeautifulSoup
 
+from src.ingestion.utils import is_non_company_winner
 from src.scraper.client import PortalHttpClient
 from src.scraper.parser import clean_text, parse_date
 
@@ -89,7 +90,7 @@ def _clean_award_winner_text(raw: str) -> str:
     # Remove embedded dates / times / commission boilerplate
     s = re.sub(r"^.*?(?:\d{2}/\d{2}/\d{4}|\d{4}\s+à\s+\d{1,2}h\d{2}|Dix\s+Heures)(?:\s+à\b)?\s*", "", s, flags=re.IGNORECASE).strip()
     s = re.sub(r"^(?:et|du|au|à|pour\s+le\s+compte\s+de|lot\s+unique\)|unique\))\s+", "", s, flags=re.IGNORECASE).strip(" |-:;.")
-    if not s or len(s) < 2 or _RESULT_BOILERPLATE_RE.match(s):
+    if not s or len(s) < 2 or _RESULT_BOILERPLATE_RE.match(s) or is_non_company_winner(s):
         return ""
     if re.fullmatch(r"[\d\s.,/:-]+", s) or re.fullmatch(r"[àa\s\d/:-]+", s, re.IGNORECASE):
         return ""
@@ -298,13 +299,13 @@ class AoIngestionSpider:
                 card_text = clean_text(box.get_text(" ", strip=True))
                 inline_winner = None
                 m_box_win = re.search(
-                    r"(?:entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|titulaire(?:\s+du\s+march[ée])?|attributaire)\s*[:\-]\s*([^|\n\r;]{3,140}?)(?=\s*(?:\||$|;|\bmontant\b|\bestimation\b|\bdate\b|\br[ée]f))",
+                    r"(?:entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|titulaire(?:\s+du\s+march[ée])?|\battributaire\b)\s*[:\-]\s*([^|\n\r;]{3,140}?)(?=\s*(?:\||$|;|\bmontant\b|\bestimation\b|\bdate\b|\br[ée]f))",
                     card_text,
                     re.IGNORECASE,
                 )
                 if m_box_win:
-                    cand_w = clean_text(m_box_win.group(1))
-                    if cand_w and cand_w not in ("-", "—", "N/A"):
+                    cand_w = _clean_award_winner_text(m_box_win.group(1))
+                    if cand_w and not is_non_company_winner(cand_w):
                         inline_winner = cand_w[:255]
 
                 inline_award_amt = None
@@ -631,22 +632,23 @@ class AoIngestionSpider:
         if winner_el:
             raw_w = clean_text(winner_el.get_text(" ", strip=True))
             raw_w = re.sub(
-                r"^(?:entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|attributaire|titulaire(?:\s+du\s+march[ée])?|entreprise\s+retenue)\s*[:\-]\s*",
+                r"^(?:entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|\battributaire\b|titulaire(?:\s+du\s+march[ée])?|entreprise\s+retenue)\s*[:\-]\s*",
                 "",
                 raw_w,
                 flags=re.IGNORECASE,
             ).strip()
-            if raw_w and raw_w not in ("-", "—", "N/A"):
-                winner_name = raw_w[:255]
+            cleaned_w = _clean_award_winner_text(raw_w)
+            if cleaned_w and not is_non_company_winner(cleaned_w):
+                winner_name = cleaned_w[:255]
         if not winner_name:
             m_win = re.search(
-                r"(?:entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|attributaire|titulaire\s+du\s+march[ée]|entreprise\s+retenue)\s*[:\-]\s*([^|\n\r;]{3,140}?)(?=\s*(?:\||$|;|\bmontant\b|\bestimation\b|\bdate\b|\br[ée]f))",
+                r"(?:entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|\battributaire\b|titulaire\s+du\s+march[ée]|entreprise\s+retenue)\s*[:\-]\s*([^|\n\r;]{3,140}?)(?=\s*(?:\||$|;|\bmontant\b|\bestimation\b|\bdate\b|\br[ée]f))",
                 full_text,
                 re.IGNORECASE,
             )
             if m_win:
-                cand = clean_text(m_win.group(1))
-                if cand and cand not in ("-", "—", "N/A"):
+                cand = _clean_award_winner_text(m_win.group(1))
+                if cand and not is_non_company_winner(cand):
                     winner_name = cand[:255]
         if winner_name:
             data["winner_name"] = winner_name

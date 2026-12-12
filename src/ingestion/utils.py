@@ -6,6 +6,49 @@ _LEGAL_TOKENS = {
     "sarl", "sarlau", "au", "sa", "sas", "snc", "gie", "suarl",
 }
 
+_NON_COMPANY_WINNER_PHRASES = (
+    "economiquement la plus avantageuse",
+    "offre financiere la plus avantageuse",
+    "offre la plus avantageuse",
+    "offre la moins disante",
+    "moins-disant",
+    "moins disant",
+    "mieux-disant",
+    "mieux disant",
+    "critere d'attribution",
+    "mode d'attribution",
+    "mode de passation",
+    "voir avis ao",
+    "non precise",
+    "offre retenue",
+    "montant de l'offre",
+    "travaux de la commission",
+    "ouverture des plis",
+    "sans suite",
+    "infructueux",
+)
+
+
+def is_non_company_winner(name: str | None) -> bool:
+    """Returns True when a `winner_name` value is empty, a placeholder, or an attribution rule phrase."""
+    if not name:
+        return True
+    raw = str(name).strip()
+    if not raw or raw in ("-", "—", "N/A", "NA", "None", "null"):
+        return True
+    plain = "".join(
+        c for c in unicodedata.normalize("NFKD", raw.lower().replace("’", "'").replace("`", "'"))
+        if not unicodedata.combining(c)
+    )
+    plain = re.sub(r"\s+", " ", plain).strip()
+    if plain in ("", "-", "na", "n/a", "none", "null", "neant", "acheteur public", "annule"):
+        return True
+    if any(p in plain for p in _NON_COMPANY_WINNER_PHRASES):
+        return True
+    if re.fullmatch(r"[\d\s.,/:-]+", plain):
+        return True
+    return False
+
 
 def normalize_company_key(name: str) -> str:
     """Normalizes Moroccan company names into a canonical deduplication key."""

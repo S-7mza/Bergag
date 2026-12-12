@@ -5,11 +5,31 @@ from typing import List, Dict, Any, Optional
 from sqlalchemy import select, func, desc, extract, or_, and_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import AoDetail, Award, Tender
-from src.ingestion.utils import normalize_company_key, company_group_key
+from src.ingestion.utils import normalize_company_key, company_group_key, is_non_company_winner
 
 AO_PLACEHOLDER_WINNER = "Attribué (Voir Avis AO)"
 # Dossier loads every award of a company up to this safety cap (flagged via `rows_truncated`).
 PROFILE_ROW_CAP = 5000
+
+
+def _named_winner_expr():
+    """SQLAlchemy filter keeping real company winners and excluding placeholders/evaluation criteria."""
+    return and_(
+        Award.winner_name != "",
+        Award.winner_name != "-",
+        Award.winner_name != "—",
+        Award.winner_name != AO_PLACEHOLDER_WINNER,
+        ~Award.winner_name.ilike("%plus avantageuse%"),
+        ~Award.winner_name.ilike("%moins disant%"),
+        ~Award.winner_name.ilike("%moins-disant%"),
+        ~Award.winner_name.ilike("%mieux disant%"),
+        ~Award.winner_name.ilike("%mieux-disant%"),
+        ~Award.winner_name.ilike("%critère d%attribution%"),
+        ~Award.winner_name.ilike("%critere d%attribution%"),
+        ~Award.winner_name.ilike("%mode d%attribution%"),
+        ~Award.winner_name.ilike("%offre retenue%"),
+        ~Award.winner_name.ilike("%voir avis ao%"),
+    )
 
 
 def _is_ao_award_expr():
@@ -645,9 +665,7 @@ class CompetitorRadar:
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
-            .where(Award.winner_name != "")
-            .where(Award.winner_name != "—")
-            .where(Award.winner_name != AO_PLACEHOLDER_WINNER)
+            .where(_named_winner_expr())
         )
 
         st_clean = (source_type or "all").strip().lower()
@@ -717,6 +735,8 @@ class CompetitorRadar:
         merged: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             raw_name = (r.winner_name or "").strip()
+            if is_non_company_winner(raw_name):
+                continue
             canon = company_group_key(raw_name) or raw_name.lower()
             cur = merged.get(canon)
             t_wins = int(r.total_wins or 0)
@@ -775,6 +795,8 @@ class CompetitorRadar:
         optionally scoped by business type (`nature`), object keyword, buyer, or year.
         """
         clean_winner = winner_name.strip()
+        if is_non_company_winner(clean_winner):
+            return {"found": False, "winner_name": clean_winner}
         winner_key = company_group_key(clean_winner)
         # Same definition as the competitor list: canonical key (all spellings) OR literal name match
         winner_match = Award.winner_name.ilike(_escape_like(clean_winner), escape="\\")
@@ -959,9 +981,7 @@ class CompetitorRadar:
                 .outerjoin(Tender, Award.tender_id == Tender.portal_id)
                 .where(Award.buyer_name_raw.in_(target_buyers))
                 .where(Award.status == "Attribué")
-                .where(Award.winner_name != "")
-                .where(Award.winner_name != "—")
-                .where(Award.winner_name != AO_PLACEHOLDER_WINNER)
+                .where(_named_winner_expr())
                 .where(~winner_match)
             )
             if title_keyword and title_keyword.strip():
@@ -1244,8 +1264,9 @@ class CompetitorRadar:
         for a, t_pid in rows:
             amt = float(a.amount_ttc or 0.0)
             total_mad += amt
-            w_name = (a.winner_name or "").strip() or AO_PLACEHOLDER_WINNER
-            has_named = w_name not in ("", "—", AO_PLACEHOLDER_WINNER)
+            raw_w = (a.winner_name or "").strip()
+            has_named = not is_non_company_winner(raw_w)
+            w_name = raw_w if has_named else AO_PLACEHOLDER_WINNER
             items.append({
                 "award_id": str(a.id),
                 "tender_id": t_pid or a.tender_id,
@@ -1289,9 +1310,7 @@ class CompetitorRadar:
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
             # Same scope as the competitor list: named winners only
-            .where(Award.winner_name != "")
-            .where(Award.winner_name != "—")
-            .where(Award.winner_name != AO_PLACEHOLDER_WINNER)
+            .where(_named_winner_expr())
         )
         st_clean = (source_type or "bdc").strip().lower()
         if st_clean == "ao":
@@ -1380,7 +1399,7 @@ class CompetitorRadar:
                         bucket["months_devis"][m_idx].append(dev_raw)
 
             w_clean = (w_raw or "").strip()
-            if w_clean and w_clean not in ("—", AO_PLACEHOLDER_WINNER):
+            if not is_non_company_winner(w_clean):
                 canon_w = company_group_key(w_clean) or w_clean.lower()
                 bucket["winners"].add(canon_w)
                 all_winners.add(canon_w)
@@ -1454,7 +1473,7 @@ class CompetitorRadar:
         """
         is_ao_expr = _is_ao_award_expr()
         version = sector_catalog_version()
-        named = and_(Award.winner_name != "", Award.winner_name != "—", Award.winner_name != AO_PLACEHOLDER_WINNER)
+        named = _named_winner_expr()
 
         base = (
             select(

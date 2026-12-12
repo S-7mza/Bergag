@@ -180,6 +180,65 @@ def test_ao_spider_parses_award_winner_and_amount():
 
 
 @pytest.mark.asyncio
+async def test_ao_non_company_criterion_phrase_rejected_from_companies():
+    from src.ingestion.utils import is_non_company_winner
+
+    bad_phrase = "L’offre financière économiquement la plus avantageuse"
+    assert is_non_company_winner(bad_phrase) is True
+    assert is_non_company_winner("L'offre la moins disante") is True
+    assert is_non_company_winner("GEOMATIQUE MAROC SA") is False
+
+    # Spider must never capture attribution criteria text into winner_name
+    html = """
+    <html><body>
+        <div id="ctl0_CONTENU_PAGE_panelObjet">Système d'information</div>
+        <div id="ctl0_CONTENU_PAGE_modeAttributaire">L’offre financière économiquement la plus avantageuse</div>
+    </body></html>
+    """
+    spider = AoIngestionSpider(client=None)
+    parsed = spider.parse_ao_detail(html, ref_consultation=55502, org_acronyme="mef")
+    assert not parsed.get("winner_name")
+
+    # CompetitorRadar must exclude non-company criteria from company rankings & profile dossiers
+    mock_session = AsyncMock()
+    res_mock = MagicMock()
+    res_mock.all.return_value = [
+        MagicMock(
+            winner_name=bad_phrase,
+            total_wins=7,
+            ao_wins=7,
+            bdc_wins=0,
+            total_awarded_mad=0.0,
+            ao_total_mad=0.0,
+            bdc_total_mad=0.0,
+            avg_contract_mad=0.0,
+            total_devis=0,
+        ),
+        MagicMock(
+            winner_name="OMNIDATA MAROC SA",
+            total_wins=3,
+            ao_wins=3,
+            bdc_wins=0,
+            total_awarded_mad=2500000.0,
+            ao_total_mad=2500000.0,
+            bdc_total_mad=0.0,
+            avg_contract_mad=833333.33,
+            total_devis=0,
+        ),
+    ]
+    mock_session.execute.return_value = res_mock
+
+    radar = CompetitorRadar(mock_session)
+    top = await radar.get_top_competitors(source_type="ao", limit=10)
+    assert [c["winner_name"] for c in top] == ["OMNIDATA MAROC SA"]
+    compiled_params = " ".join(str(v).lower() for v in mock_session.execute.call_args[0][0].compile().params.values())
+    assert "%plus avantageuse%" in compiled_params
+
+    profile = await radar.get_competitor_profile(bad_phrase)
+    assert profile["found"] is False
+
+
+@pytest.mark.asyncio
 async def test_daily_ingestion_volume_endpoint():
     from src.api.routes.batches import get_daily_ingestion_volume
 

@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.ingestion.utils import slugify
+from src.ingestion.utils import is_non_company_winner, slugify
 from src.ingestion.ao.dce_inbox import save_ao_extra_cache
 from src.ingestion.coordinator import IngestionCoordinator, ao_active_cutoff_utc
 from src.models.raw import RawIngestionLog
@@ -237,7 +237,8 @@ class AoIngestionService:
         ).scalar_one_or_none()
         raw_amt = ao_data.get("awarded_amount_mad") or ao_data.get("estimation_mad")
         amt = Decimal(str(raw_amt)) if raw_amt is not None else Decimal("0.00")
-        real_winner = (ao_data.get("winner_name") or "").strip()
+        raw_winner = (ao_data.get("winner_name") or "").strip()
+        real_winner = "" if is_non_company_winner(raw_winner) else raw_winner
 
         if existing_aw is None:
             self.session.add(Award(
@@ -256,8 +257,10 @@ class AoIngestionService:
             existing_w = (existing_aw.winner_name or "").strip()
             if existing_w.lower().endswith("acheteur public"):
                 existing_aw.winner_name = re.sub(r"\s+acheteur\s+public$", "", existing_w, flags=re.IGNORECASE).strip() or existing_w
-            if real_winner and existing_aw.winner_name in ("", "—", "Attribué (Voir Avis AO)"):
+            if real_winner and is_non_company_winner(existing_aw.winner_name):
                 existing_aw.winner_name = real_winner
+            elif not real_winner and is_non_company_winner(existing_aw.winner_name):
+                existing_aw.winner_name = "Attribué (Voir Avis AO)"
             if amt > 0 and (existing_aw.amount_ttc or Decimal("0.00")) <= 0:
                 existing_aw.amount_ttc = amt
             save_ao_extra_cache(portal_id, ao_data)
