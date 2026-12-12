@@ -365,6 +365,13 @@ function radarPage() {
             });
         },
 
+        async searchByKeyword() {
+            if (this.mobileTab === 'company') {
+                this.mobileTab = (this.previousRadarTab && this.previousRadarTab !== 'company') ? this.previousRadarTab : 'buyers';
+            }
+            await this.fetchMarketRadar();
+        },
+
         scheduleCompanySearch() {
             clearTimeout(this._companySuggestTimer);
             const q = String(this.companyQuery || '').trim();
@@ -381,6 +388,13 @@ function radarPage() {
             if (!q) {
                 this.companySuggestions = [];
                 this.companySuggestOpen = false;
+                if (openTopOnExact) {
+                    this.mobileTab = 'company';
+                    this.syncUrl();
+                    const inp = typeof document !== 'undefined' ? document.getElementById('radar-company-search') : null;
+                    if (inp) inp.focus();
+                    Alpine.store('app').showToast("Saisissez le nom d'une société ou choisissez-en une ci-dessous.", 'info');
+                }
                 return;
             }
             this.companySuggestLoading = true;
