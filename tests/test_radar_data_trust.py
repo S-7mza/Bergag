@@ -392,3 +392,16 @@ def test_line_cost_breakdown_prompt_parse_and_ui():
         assert "lineBreakdown(ln)" in html
     finally:
         app.dependency_overrides.clear()
+
+
+def test_medical_repair_not_hijacked_by_nettoyage_maintenance():
+    title = (
+        "Réparation en échange standard d’optique Panoview plus HD au profit de la "
+        "polyclinique CNSS DERB GHALLEF."
+    )
+    res = classify_award_sector(title)
+    assert res["slug"] == "medical_pharma"
+    assert res["label"] == "Médical & Pharmacie"
+
+    generic_rep = classify_award_sector("Réparation d'un appareil spécifique non listé")
+    assert generic_rep["slug"] != "nettoyage_gardiennage"
