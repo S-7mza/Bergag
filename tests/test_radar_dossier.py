@@ -289,3 +289,45 @@ def test_ao_spider_parses_attribution_listing_card_and_variants():
     assert parsed_detail.get("awarded_amount_mad") == 1890000.0
 
 
+@pytest.mark.asyncio
+async def test_sector_market_overview_and_mobile_radar_ui():
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+
+    res_rows = MagicMock()
+    res_rows.all.return_value = [
+        ("Achat de PC portables et switches réseau", Decimal("200000"), "OMNIDATA SA", "ENSA Berrechid"),
+        ("Fourniture serveurs firewall et caméras IP", Decimal("300000"), "DISWAY SA", "CHU Rabat"),
+        ("Contrat de maintenance et gardiennage annuel", Decimal("100000"), "SECURITAS SARL", "ENSA Berrechid"),
+    ]
+    mock_session = AsyncMock()
+    mock_session.execute.return_value = res_rows
+
+    radar = CompetitorRadar(mock_session)
+    overview = await radar.get_sector_market_overview(source_type="bdc")
+
+    assert overview["total_awards"] == 3
+    assert overview["total_mad"] == 600000.0
+    assert overview["avg_ticket_mad"] == 200000.0
+    assert overview["distinct_winners"] == 3
+    assert overview["distinct_buyers"] == 2
+    assert len(overview["sectors"]) == 2
+    assert overview["sectors"][0]["nature"] == "Matériel IT, Réseau & Sécurité"
+    assert overview["sectors"][0]["total_mad"] == 500000.0
+    assert overview["sectors"][0]["avg_ticket_mad"] == 250000.0
+
+    client = TestClient(app)
+    page_html = client.get("/radar").text
+    assert "showHeaderInfo" in page_html
+    assert "mobileTab" in page_html
+    assert "formatCompactMad" in page_html
+    assert "radarFilters.buyerAlert" in page_html
+    assert "radarFilters.sortBy" in page_html
+
+    radar_js = client.get("/static/js/pages/radar.js").text
+    assert "sourceType: 'bdc'" in radar_js
+    assert "/api/analytics/sector-overview" in radar_js
+    assert "/api/analytics/seasonality" in radar_js
+
+
+
