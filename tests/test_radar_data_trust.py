@@ -206,5 +206,9 @@ def test_data_quality_endpoint_and_ui_markers():
         assert res.json()["total_awards"] == 10
         assert "Fiabilité" in client.get("/radar").text
         assert "/api/analytics/data-quality" in client.get("/static/js/pages/radar.js").text
+
+        dossiers_js = client.get("/static/js/components/radar_dossiers.js").text
+        assert "lignes_budgetaires?.[0]" not in dossiers_js
+        assert "(0 BDC)" in dossiers_js
     finally:
         app.dependency_overrides.clear()

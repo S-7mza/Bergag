@@ -870,14 +870,20 @@ window.BergagDossierMixin = function () {
             const isAo = (tender?.source_type || 'bdc') === 'ao';
             const dom = tender?.dedicated_risk?.dominant_winner;
             const drScore = Number(tender?.dedicated_risk?.score || 0);
+            const seg = hint?.matching_ligne;
+            const segLabelHint = hint?.matching_ligne_label || '';
+            const capPct = seg ? Number(seg.exhaustion_pct || 0) : 0;
+            const capLabel = seg?.ligne_label || (segLabelHint ? `${segLabelHint} (0 BDC)` : 'Segment non isolé');
+            const capExact = Boolean(seg || segLabelHint);
+
             if (dom && dom.name) {
                 return {
                     isAlert: true,
                     concTitle: `⚠️ ${dom.name} (${dom.share_pct}%)`,
                     concSub: `${dom.wins}/${dom.total} marchés attribués chez cet acheteur →`,
-                    capPct: hint?.matching_ligne?.exhaustion_pct ?? hint?.lignes_budgetaires?.[0]?.exhaustion_pct ?? 0,
-                    capLabel: hint?.matching_ligne?.ligne_label || hint?.lignes_budgetaires?.[0]?.ligne_label || 'Ligne budgétaire',
-                    capExact: Boolean(hint?.matching_ligne),
+                    capPct,
+                    capLabel,
+                    capExact,
                 };
             }
             if (isAo) {
@@ -909,11 +915,6 @@ window.BergagDossierMixin = function () {
                 };
             }
 
-            const seg = hint?.matching_ligne;
-            const fallbackLine = hint?.lignes_budgetaires?.[0];
-            const lineUsed = seg || fallbackLine;
-            const capPct = Number(lineUsed?.exhaustion_pct || 0);
-            const capLabel = lineUsed?.ligne_label || 'Ligne Art. 91';
             const globalWin = Number(hint?.overall_concentration?.distinct_winners_count || 0);
             if (seg) {
                 const segWin = Number(seg.distinct_winners_count || 0);
@@ -933,11 +934,11 @@ window.BergagDossierMixin = function () {
             if (hint?.found) {
                 return {
                     isAlert: drScore >= 35,
-                    concTitle: `Acheteur : ${globalWin} titulaire(s) global`,
-                    concSub: `${hint.total_bdc_count || 0} BDC tous secteurs (segment non isolé) →`,
-                    capPct,
+                    concTitle: segLabelHint ? `✓ 0 BDC antérieur (${segLabelHint})` : `Acheteur : ${globalWin} titulaire(s) global`,
+                    concSub: `${hint.total_bdc_count || 0} BDC tous secteurs →`,
+                    capPct: 0,
                     capLabel,
-                    capExact: false,
+                    capExact,
                 };
             }
             return {

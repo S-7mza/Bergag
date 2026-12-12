@@ -49,8 +49,8 @@
         <!-- 2. Plafond Art. 91 (BDC segment matching) ou Caution / Estimation (AO) -->
         <div class="rounded-xl border p-2.5 space-y-0.5 cursor-pointer transition-colors"
              role="button" tabindex="0"
-             @click="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_ligne?.ligne_label)"
-             @keydown.enter.prevent="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_ligne?.ligne_label)"
+             @click="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_ligne?.ligne_label || buyerArt91Hint?.matching_ligne_label)"
+             @keydown.enter.prevent="tender.source_type === 'ao' ? openBuyerDossier(tender.buyer_name) : openBuyerDossier(tender.buyer_name, undefined, false, buyerArt91Hint?.matching_ligne?.ligne_label || buyerArt91Hint?.matching_ligne_label)"
              :class="tender.source_type === 'ao'
                  ? (tender.ao_detail?.caution_provisoire_mad ? 'bg-amber-950/20 border-amber-500/35 text-amber-200 hover:border-amber-400' : 'bg-slate-900/70 border-slate-800 text-slate-200 hover:border-indigo-400')
                  : (buyerSegmentSummary(tender, buyerArt91Hint, similarAwards).capPct >= 85
