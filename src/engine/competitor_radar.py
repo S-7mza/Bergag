@@ -461,14 +461,14 @@ _GENERIC_CROSS_SECTOR_TOKENS = frozenset({
 
 def _radar_kw_matches(text_lower: str, raw_kw: str) -> bool:
     """Matches a Radar sector keyword with word-boundary guards against substring false positives."""
-    clean_kw = raw_kw.strip().lower()
+    clean_kw = raw_kw.strip().lower().replace("’", "'")
     if not clean_kw:
         return False
-    # Normalize apostrophes/dashes lightly
+    norm_text = text_lower.replace("’", "'")
     escaped = re.escape(clean_kw)
     if len(clean_kw) <= 5:
-        return bool(re.search(rf"(?<!\w){escaped}(?!\w)", text_lower))
-    return bool(re.search(rf"(?<!\w){escaped}", text_lower))
+        return bool(re.search(rf"(?<!\w){escaped}(?!\w)", norm_text))
+    return bool(re.search(rf"(?<!\w){escaped}", norm_text))
 
 
 UNCLASSIFIED_SECTOR_SLUG = "autre"

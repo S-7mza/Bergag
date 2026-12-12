@@ -166,3 +166,7 @@ radar:
     - "entretien"
     - "réparation"
     - "reparation"
+    - "pesticides"
+    - "insecticides"
+    - "plants"
+    - "semences"
