@@ -149,7 +149,7 @@
                                 <div class="text-xs sm:text-sm font-black text-white truncate"
                                      x-text="'Assistant Analyse Offre #' + (tender?.portal_id || '')"></div>
                                 <div class="text-[10px] text-slate-400 truncate"
-                                     x-text="analysisWizardStep === 1 ? 'Étape 1/3 · Générer et copier le Prompt IA' : (analysisWizardStep === 2 ? 'Étape 2/3 · Coller la réponse IA et enregistrer' : 'Étape 3/3 · Vérifier et appliquer les chiffres')"></div>
+                                     x-text="analysisWizardStep === 1 ? ((fullAnalysisStep === 'awaiting_dce' || (tender?.source_type === 'ao' && !attachmentFiles?.available && !aoPromptText)) ? 'Étape 1/3 · Télécharger le DCE (.ZIP), importer &amp; OCR auto' : 'Étape 1/3 · Générer et copier le Prompt IA') : (analysisWizardStep === 2 ? 'Étape 2/3 · Coller la réponse IA et enregistrer' : 'Étape 3/3 · Vérifier et appliquer les chiffres')"></div>
                             </div>
                         </div>
                         <button type="button" @click="closeAnalysisWizard()"
@@ -191,11 +191,60 @@
 
                     <!-- STEP 1: PROMPT GENERATION & COPY -->
                     <div x-show="analysisWizardStep === 1" class="space-y-3">
+                        <!-- Guided Step 1 for AO without local DCE: Download -> Company Info -> Upload ZIP -> Auto-OCR -->
+                        <div x-show="tender?.source_type === 'ao' && !attachmentFiles?.available && !aoPromptText && !fullAnalysisRunning" x-cloak
+                             class="rounded-2xl border border-cyan-500/40 bg-slate-900/80 p-4 space-y-3">
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <div class="text-xs sm:text-sm font-black text-white">📥 Étape 1 · Ingestion DCE &amp; OCR Automatique</div>
+                                    <p class="text-[11px] text-slate-400 mt-0.5">
+                                        Les pièces officielles (RC, CPS, BPDE) ne sont pas encore importées pour cet AO. Suivez ces 2 actions pour lancer l'OCR et générer le Prompt IA complet :
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+                                    <div class="text-[11px] font-bold text-cyan-300">1. Télécharger le .ZIP sur le portail</div>
+                                    <p class="text-[10px] text-slate-400 leading-relaxed">
+                                        Ouvrez le lien Atexo, renseignez les coordonnées de votre société puis téléchargez le dossier DCE (.zip).
+                                    </p>
+                                    <a :href="tender?.ao_detail?.dce_url || ('/api/tenders/' + (tender?.portal_id || '') + '/attachment/download')"
+                                       target="_blank" rel="noopener noreferrer"
+                                       class="w-full px-3 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/45 text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                                        <span>📥</span> Télécharger DCE ↗
+                                    </a>
+                                </div>
+
+                                <div class="p-3 rounded-xl bg-slate-950/90 border border-indigo-500/35 space-y-2">
+                                    <div class="text-[11px] font-bold text-indigo-300">2. Importer le .ZIP (OCR auto ensuite)</div>
+                                    <p class="text-[10px] text-slate-400 leading-relaxed">
+                                        Dès l'import, l'OCR extrait toutes les pages PDF et génère le Prompt IA automatiquement.
+                                    </p>
+                                    <label class="w-full px-3 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-sm">
+                                        <span x-text="attachmentUploading ? '⏳ Import &amp; lancement OCR...' : '📤 Importer le .ZIP DCE'"></span>
+                                        <input type="file" accept=".zip,application/zip" class="hidden" @change="uploadDceZip($event)">
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center justify-end pt-1">
+                                <button type="button" @click="runFullOfferAnalysis({ skipDceCheck: true })"
+                                        class="text-[11px] text-slate-400 hover:text-slate-200 underline">
+                                    Continuer sans DCE (métadonnées seules) →
+                                </button>
+                            </div>
+                        </div>
+
                         <!-- Live prep progress while runFullOfferAnalysis is running -->
                         <div x-show="fullAnalysisRunning && !aoPromptText" class="rounded-xl border border-indigo-500/35 bg-slate-900/70 p-4 space-y-2.5">
-                            <div class="flex items-center gap-2 text-indigo-200 font-bold text-xs">
-                                <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
-                                <span x-text="fullAnalysisStep === 'files' ? 'Récupération des pièces jointes...' : (fullAnalysisStep === 'ocr' ? 'Extraction texte & OCR des PDF...' : (fullAnalysisStep === 'market' ? 'Calcul corridor marché & Art. 91...' : 'Génération du Prompt IA...'))"></span>
+                            <div class="flex items-center justify-between gap-2 text-indigo-200 font-bold text-xs">
+                                <div class="flex items-center gap-2 min-w-0">
+                                    <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping shrink-0"></span>
+                                    <span class="truncate" x-text="fullAnalysisStep === 'files' ? 'Récupération des pièces jointes...' : (fullAnalysisStep === 'ocr' ? ('Extraction texte & OCR des PDF' + (ocrStatus?.files_total ? (' (' + (ocrStatus.files_ready || 0) + '/' + ocrStatus.files_total + ')') : '...')) : (fullAnalysisStep === 'market' ? 'Calcul corridor marché & Art. 91...' : 'Génération du Prompt IA...'))"></span>
+                                </div>
+                                <span x-show="ocrStatus?.chars_extracted" class="font-mono text-[10px] text-emerald-300 shrink-0"
+                                      x-text="(ocrStatus.chars_extracted >= 1000 ? (Math.round(ocrStatus.chars_extracted / 100) / 10 + 'k') : ocrStatus.chars_extracted) + ' car.'"></span>
                             </div>
                             <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] font-mono">
                                 <div class="px-2 py-1 rounded-lg border" :class="fullAnalysisStep === 'files' ? 'border-amber-400 text-amber-200 bg-amber-500/10' : 'border-emerald-500/35 text-emerald-300 bg-emerald-500/10'">1. Pièces</div>
@@ -502,6 +551,11 @@
                         </div>
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" x-show="textStudioMode === 'synthesis'"
+                                @click="textStudioModalOpen = false; runFullOfferAnalysis()"
+                                class="px-2.5 py-1 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-[11px] font-black shrink-0">
+                            ⚡ Ré-analyser
+                        </button>
                         <div class="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-[11px]">
                             <button type="button" @click="switchTextStudioTab('read')"
                                     :class="textStudioTab === 'read' ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white'"

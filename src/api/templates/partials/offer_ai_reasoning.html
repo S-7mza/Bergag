@@ -65,9 +65,9 @@
             <div style="flex-shrink:0;" class="px-4 py-3 border-t border-slate-800 bg-slate-950 flex items-center justify-between gap-2">
                 <button type="button" @click="aiSynthesisModalOpen = false"
                         class="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold">Fermer</button>
-                <button type="button" @click="aiSynthesisModalOpen = false; runFullOfferAnalysis()"
+                <button type="button" @click="aiSynthesisModalOpen = false; (hasAiAnalysis ? openAiAnalysisResults() : runFullOfferAnalysis())"
                         class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">
-                    <span x-text="aoPromptText ? '✨ Ouvrir Étude IA' : '⚡ Étude IA (Prompt)'"></span>
+                    <span x-text="hasAiAnalysis ? '⚡ Consulter Étude IA' : (aoPromptText ? '✨ Ouvrir Étude IA' : '⚡ Étude IA (Prompt)')"></span>
                 </button>
             </div>
         </div>

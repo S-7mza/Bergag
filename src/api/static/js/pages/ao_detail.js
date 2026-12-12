@@ -90,33 +90,6 @@ function aoDetailPage(portalId) {
             return est * (1 - (Number(this.targetMarginPct) - 20) / 100);
         },
 
-        async uploadDceZip(event) {
-            const file = event?.target?.files?.[0];
-            if (!file) return;
-            this.attachmentUploading = true;
-            try {
-                const tok = localStorage.getItem('bergag_token') || '';
-                const form = new FormData();
-                form.append('file', file);
-                const res = await fetch(`/api/tenders/${this.portalId}/attachment/upload`, {
-                    method: 'POST',
-                    headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
-                    body: form,
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(data.detail || `Erreur import ZIP (HTTP ${res.status})`);
-                this.attachmentFiles = data;
-                if (this.tender) this.tender.cached_zip_available = true;
-                const count = data.file_count || 0;
-                Alpine.store('app').showToast(`✅ DCE importé (${count} ${count > 1 ? 'documents' : 'document'})`, 'success');
-            } catch (e) {
-                Alpine.store('app').showToast('Erreur import DCE : ' + (e.message || e), 'error');
-            } finally {
-                this.attachmentUploading = false;
-                if (event?.target) event.target.value = '';
-            }
-        },
-
         async openTextPreview(rawPath) {
             this.docPreviewOpen = true;
             this.docPreviewLoading = true;

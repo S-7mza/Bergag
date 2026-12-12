@@ -301,6 +301,8 @@ def _inspect_ocr_status_sync(cache_file: Path) -> Dict[str, Any]:
 
     files_total = 0
     files_ready = 0
+    pages_total = 0
+    pages_read = 0
     chars_extracted = 0
     ocr_applied = False
     is_scanned = False
@@ -328,6 +330,8 @@ def _inspect_ocr_status_sync(cache_file: Path) -> Dict[str, Any]:
                     if cached is not None and (cached.text or "").strip():
                         files_ready += 1
                         chars_extracted += len(cached.text.strip())
+                        pages_total += int(getattr(cached, "pages_total", 0) or 0)
+                        pages_read += int(getattr(cached, "pages_read", 0) or 0)
                         ocr_applied = ocr_applied or cached.ocr_applied
                         is_scanned = is_scanned or cached.is_scanned
                 else:
@@ -338,6 +342,8 @@ def _inspect_ocr_status_sync(cache_file: Path) -> Dict[str, Any]:
     return {
         "files_total": files_total,
         "files_ready": files_ready,
+        "pages_total": pages_total,
+        "pages_read": pages_read,
         "chars_extracted": chars_extracted,
         "ocr_applied": ocr_applied,
         "is_scanned": is_scanned,
@@ -358,6 +364,8 @@ async def get_tender_ocr_status(portal_id: int) -> Dict[str, Any]:
             "has_zip": False,
             "files_total": 0,
             "files_ready": 0,
+            "pages_total": 0,
+            "pages_read": 0,
             "chars_extracted": 0,
             "ocr_applied": False,
             "ocr_available": HAS_TESSERACT,
@@ -391,6 +399,8 @@ async def get_tender_ocr_status(portal_id: int) -> Dict[str, Any]:
         "has_zip": True,
         "files_total": files_total,
         "files_ready": files_ready,
+        "pages_total": info.get("pages_total", 0),
+        "pages_read": info.get("pages_read", 0),
         "chars_extracted": chars_extracted,
         "ocr_applied": ocr_applied,
         "is_scanned": is_scanned,

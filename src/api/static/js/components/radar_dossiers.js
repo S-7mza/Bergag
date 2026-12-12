@@ -1864,6 +1864,64 @@ window.BergagDossierMixin = function () {
             }
         },
 
+        formatOcrBadge() {
+            const st = this.ocrStatus;
+            if (st && st.status === 'ready') {
+                const prefix = st.ocr_applied ? '✓ OCR' : '✓ Texte';
+                const fTotal = Number(st.files_total || 0);
+                const fReady = Number(st.files_ready || 0);
+                const pRead = Number(st.pages_read || 0);
+                const pTotal = Number(st.pages_total || 0);
+                const chars = Number(st.chars_extracted || 0);
+                const charsLbl = chars >= 1000 ? `${Math.round(chars / 100) / 10}k car.` : `${chars} car.`;
+                const countPart = fTotal > 0 ? ` (${fReady}/${fTotal})` : '';
+                const pagePart = pRead > 0 ? (pTotal > 0 ? ` · ${pRead}/${pTotal} p.` : ` · ${pRead} p.`) : ' read';
+                return `${prefix}${countPart}${pagePart} - ${charsLbl}`;
+            }
+            if (st && st.status === 'running') {
+                const fTotal = Number(st.files_total || 0);
+                const fReady = Number(st.files_ready || 0);
+                return fTotal > 0 ? `⏳ OCR (${fReady}/${fTotal})...` : '⏳ OCR...';
+            }
+            return this.attachmentFiles?.available ? 'Prêt' : 'Non chargé';
+        },
+
+        async uploadDceZip(event) {
+            const file = event?.target?.files?.[0];
+            if (!file) return;
+            const pid = this.portalId || this.tender?.portal_id;
+            if (!pid) return;
+            this.attachmentUploading = true;
+            try {
+                const tok = localStorage.getItem('bergag_token') || '';
+                const form = new FormData();
+                form.append('file', file);
+                const res = await fetch(`/api/tenders/${pid}/attachment/upload`, {
+                    method: 'POST',
+                    headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
+                    body: form,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.detail || `Erreur import ZIP (HTTP ${res.status})`);
+                this.attachmentFiles = data;
+                if (this.tender) {
+                    this.tender.cached_zip_available = true;
+                    this.tender.attachment_available = true;
+                }
+                const count = data.file_count || 0;
+                Alpine.store('app').showToast(`✅ DCE importé (${count} ${count > 1 ? 'documents' : 'document'}) · OCR en cours...`, 'success');
+                if (this.pollOcrStatus) this.pollOcrStatus(pid);
+                if (this.analysisWizardOpen && this.analysisWizardStep === 1 && (this.fullAnalysisStep === 'awaiting_dce' || !this.aoPromptText)) {
+                    this.runFullOfferAnalysis({ skipDceCheck: true });
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur import DCE : ' + (e.message || e), 'error');
+            } finally {
+                this.attachmentUploading = false;
+                if (event?.target) event.target.value = '';
+            }
+        },
+
         async fetchOcrStatus(portalId) {
             const pid = portalId || this.tender?.portal_id;
             if (!pid) return null;
@@ -1894,7 +1952,7 @@ window.BergagDossierMixin = function () {
             return status;
         },
 
-        async runFullOfferAnalysis() {
+        async runFullOfferAnalysis(options = {}) {
             const portalId = this.tender?.portal_id;
             if (!portalId || this.fullAnalysisRunning) return;
             this.fullAnalysisRunning = true;
@@ -1933,6 +1991,19 @@ window.BergagDossierMixin = function () {
                     if (!this.attachmentFiles?.available && (this.tender?.source_type || 'bdc') !== 'ao') {
                         await this.fetchSingleTenderOnServer({ silent: true });
                     }
+                }
+                if ((this.tender?.source_type || 'bdc') === 'ao' && !this.attachmentFiles?.available && !options?.skipDceCheck) {
+                    this.fullAnalysisStep = 'awaiting_dce';
+                    this.fullAnalysisRunning = false;
+                    if (jobsStore) {
+                        jobsStore.updateLocalAction(jobKey, {
+                            status: 'running',
+                            progress: 20,
+                            message: 'En attente du DCE (.ZIP)...',
+                            steps: [...steps],
+                        });
+                    }
+                    return;
                 }
                 steps[0].status = 'done';
                 steps[1].status = 'in_progress';

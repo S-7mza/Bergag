@@ -10,9 +10,7 @@
                       : (ocrStatus?.status === 'running'
                           ? 'bg-amber-500/15 border-amber-500/35 text-amber-300 animate-pulse'
                           : 'bg-slate-800 border-slate-700 text-slate-400')"
-                  x-text="ocrStatus?.status === 'ready'
-                      ? ((ocrStatus.ocr_applied ? '✓ OCR ' : '✓ Texte ') + (ocrStatus.chars_extracted >= 1000 ? (Math.round(ocrStatus.chars_extracted / 100) / 10 + 'k') : ocrStatus.chars_extracted) + ' car.')
-                      : (ocrStatus?.status === 'running' ? '⏳ OCR...' : (attachmentFiles?.available ? 'Prêt' : 'Non chargé'))"></span>
+                  x-text="formatOcrBadge()"></span>
             {{ info_plus(
                 "Lecture CPS, RC, BPDE & OCR",
                 "Ouvrez chaque PDF directement ou cliquez sur 📖 OCR pour lire le texte extrait. Pour les AO, téléchargez le .ZIP sur Atexo puis importez-le ici pour alimenter automatiquement le Prompt IA.",

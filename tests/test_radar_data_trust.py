@@ -210,5 +210,12 @@ def test_data_quality_endpoint_and_ui_markers():
         dossiers_js = client.get("/static/js/components/radar_dossiers.js").text
         assert "lignes_budgetaires?.[0]" not in dossiers_js
         assert "(0 BDC)" in dossiers_js
+        assert "formatOcrBadge()" in dossiers_js
+        assert "awaiting_dce" in dossiers_js
+
+        avis_html = client.get("/avis/1").text
+        assert "Consulter Étude IA" in avis_html
+        assert "⚡ Ré-analyser" in avis_html
+        assert "Ingestion DCE" in avis_html
     finally:
         app.dependency_overrides.clear()

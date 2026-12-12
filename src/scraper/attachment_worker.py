@@ -163,6 +163,8 @@ class ExtractedFile:
     tables: List[List[List[str]]] = field(default_factory=list) # List of tables, each table is rows of cells
     is_scanned: bool = False
     ocr_applied: bool = False
+    pages_total: int = 0
+    pages_read: int = 0
 
 @dataclass
 class ArchiveExtractionResult:
@@ -297,6 +299,8 @@ class AttachmentWorker:
                 tables=payload.get("tables") or [],
                 is_scanned=bool(payload.get("is_scanned", False)),
                 ocr_applied=bool(payload.get("ocr_applied", False)),
+                pages_total=int(payload.get("pages_total", 0) or 0),
+                pages_read=int(payload.get("pages_read", 0) or 0),
             )
         except Exception:
             return None
@@ -317,6 +321,8 @@ class AttachmentWorker:
                         "tables": ef.tables,
                         "is_scanned": ef.is_scanned,
                         "ocr_applied": ef.ocr_applied,
+                        "pages_total": ef.pages_total,
+                        "pages_read": ef.pages_read,
                     },
                     ensure_ascii=False,
                 ),
@@ -455,6 +461,8 @@ class AttachmentWorker:
             tables=extracted_tables,
             is_scanned=is_scanned,
             ocr_applied=ocr_applied,
+            pages_total=num_pages,
+            pages_read=len(text_pages),
         )
         if use_cache and (allow_ocr or not is_scanned):
             self._write_pdf_cache(pdf_bytes, ef)
