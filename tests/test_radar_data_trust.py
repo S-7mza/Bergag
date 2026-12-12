@@ -219,3 +219,44 @@ def test_data_quality_endpoint_and_ui_markers():
         assert "Ingestion DCE" in avis_html
     finally:
         app.dependency_overrides.clear()
+
+
+def test_ao_spider_references_regex_avoids_boilerplate_and_ai_proposals_updates_it():
+    from src.ingestion.ao.spider import AoIngestionSpider
+    from src.engine.ai_proposals import extract_ai_proposals
+
+    spider = AoIngestionSpider(MagicMock())
+    boilerplate_html = """
+    <html><body>
+        <div id="ctl0_CONTENU_PAGE_panelObjet">Fourniture de serveurs et switches</div>
+        <div>Référence de l'avis : AO-10/2026 · Attestation fiscale et attestation CNSS exigées</div>
+    </body></html>
+    """
+    parsed_clean = spider.parse_ao_detail(boilerplate_html, ref_consultation=1001, org_acronyme="mef")
+    assert parsed_clean.get("references_requises") == []
+
+    real_ref_html = """
+    <html><body>
+        <div id="ctl0_CONTENU_PAGE_panelObjet">Développement plateforme</div>
+        <div>Le soumissionnaire doit fournir des attestations de référence similaires.</div>
+    </body></html>
+    """
+    parsed_ref = spider.parse_ao_detail(real_ref_html, ref_consultation=1002, org_acronyme="mef")
+    assert "Attestations de référence similaires exigées" in (parsed_ref.get("references_requises") or [])
+
+    ai_summary = """
+## 1. Synthèse
+Pas d'attestation de référence exigée dans le RC.
+```json
+{"verdict":"GO","priority_tier":"P1","opportunity_score":80,"technical_fit_x":80,"commercial_value_y":80,"win_probability_z":80,"why_reasons":["X: OK"],"bid_strategy":"GO","system_updates":{"references_requises":[]}}
+```
+"""
+    props = extract_ai_proposals(
+        summary=ai_summary,
+        current_pricing={},
+        current_study={},
+        current_tender={"references_requises": ["Attestations de référence similaires exigées"]},
+    )
+    assert props["references_requises"]["available"] is True
+    assert props["references_requises"]["changed"] is True
+    assert props["references_requises"]["proposed"] == []

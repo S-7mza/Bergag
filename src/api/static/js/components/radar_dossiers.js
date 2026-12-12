@@ -1416,7 +1416,10 @@ window.BergagDossierMixin = function () {
                     this.aoBriefSummary = data.summary || '';
                     this.aoBriefUpdatedAt = data.updated_at || null;
                     this.aoBriefEditMode = !this.aoBriefSummary;
-                    this.aiValidationHistory = data.validation_history || null;
+                    if (Array.isArray(data.updated_references) && this.tender?.ao_detail) {
+                    this.tender.ao_detail.references_requises = data.updated_references;
+                }
+                this.aiValidationHistory = data.validation_history || null;
                     this.aiProposals = data.proposals || null;
                     if (this.aiProposals?.has_proposals) {
                         this._initAiProposalDraft(this.aiProposals);
@@ -1431,6 +1434,7 @@ window.BergagDossierMixin = function () {
             const lg = proposals.logistics || {};
             const mg = proposals.margin || {};
             const st = proposals.study || null;
+            const refsProp = proposals.references_requises || {};
             this.aiDraft = {
                 apply_line_costs: Boolean(lc.available && lc.changed),
                 line_rows: (lc.rows || []).map((r) => ({ ...r, enabled: true })),
@@ -1440,6 +1444,8 @@ window.BergagDossierMixin = function () {
                 target_margin_pct: Number(mg.proposed_pct ?? mg.current_pct ?? 25),
                 apply_study: Boolean(st),
                 study: st ? { ...st, why_reasons: [...(st.why_reasons || [])] } : null,
+                apply_references: Boolean(refsProp.available && refsProp.changed),
+                references_requises: Array.isArray(refsProp.proposed) ? [...refsProp.proposed] : [],
                 apply_checklist: Array.isArray(proposals.checklist_items) && proposals.checklist_items.length > 0,
                 checklist_rows: (proposals.checklist_items || []).map((txt) => ({ label: txt, checked: true })),
                 apply_sourcing: Array.isArray(proposals.sourcing_items) && proposals.sourcing_items.length > 0,
@@ -1467,6 +1473,7 @@ window.BergagDossierMixin = function () {
                 d.apply_logistics = Boolean(p.logistics?.available);
                 d.apply_margin = Boolean(p.margin?.available);
                 d.apply_study = Boolean(d.study);
+                d.apply_references = Boolean(p.references_requises?.available);
                 d.apply_checklist = d.checklist_rows.length > 0;
                 d.apply_sourcing = d.sourcing_rows.length > 0;
                 d.checklist_rows.forEach((r) => { r.checked = true; });
@@ -1476,6 +1483,7 @@ window.BergagDossierMixin = function () {
                 d.apply_logistics = Boolean(p.logistics?.available);
                 d.apply_margin = Boolean(p.margin?.available);
                 d.apply_study = false;
+                d.apply_references = false;
                 d.apply_checklist = false;
                 d.apply_sourcing = false;
             } else {
@@ -1483,6 +1491,7 @@ window.BergagDossierMixin = function () {
                 d.apply_logistics = false;
                 d.apply_margin = false;
                 d.apply_study = false;
+                d.apply_references = false;
                 d.apply_checklist = false;
                 d.apply_sourcing = false;
             }
@@ -1496,6 +1505,7 @@ window.BergagDossierMixin = function () {
             if (d.apply_logistics) n += 1;
             if (d.apply_margin) n += 1;
             if (d.apply_study && d.study) n += 1;
+            if (d.apply_references) n += 1;
             if (d.apply_checklist && d.checklist_rows.some((r) => r.checked)) n += 1;
             if (d.apply_sourcing && d.sourcing_rows.some((r) => r.checked)) n += 1;
             return n;
@@ -1737,6 +1747,8 @@ window.BergagDossierMixin = function () {
                 checklist_items: (d.checklist_rows || []).filter((r) => r.checked).map((r) => r.label),
                 apply_sourcing: Boolean(d.apply_sourcing),
                 sourcing_items: (d.sourcing_rows || []).filter((r) => r.checked),
+                apply_references: Boolean(d.apply_references),
+                references_requises: d.apply_references ? (d.references_requises || []) : null,
             };
 
             this.aiValidationApplying = true;
@@ -1763,6 +1775,9 @@ window.BergagDossierMixin = function () {
                         win_probability_z: data.updated_study.win_probability_z,
                         priority_tier: data.updated_study.priority_tier,
                     };
+                }
+                if (Array.isArray(data.updated_references) && this.tender?.ao_detail) {
+                    this.tender.ao_detail.references_requises = data.updated_references;
                 }
                 this.aiValidationHistory = data.validation_history || null;
                 this.aiValidationOpen = false;

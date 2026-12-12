@@ -618,7 +618,10 @@ class AoIngestionSpider:
             refs.append(f"Qualifications : {data['qualifications']}")
         if data.get("agrements"):
             refs.append(f"Agréments : {data['agrements']}")
-        if not refs and ("attestation" in low or "référence" in low):
+        if not refs and re.search(
+            r"\battestations?\s+de\s+r[ée]f[ée]rence|\br[ée]f[ée]rences?\s+(?:similaires?|techniques?|professionnelles?)\b",
+            low,
+        ):
             refs.append("Attestations de référence similaires exigées")
         data["references_requises"] = refs
 

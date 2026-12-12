@@ -400,6 +400,17 @@ def extract_ai_proposals(
             "estimated_pu_ht": pu_est,
         })
 
+    # 7. Confirmed / corrected references_requises (from RC/CPS verification; [] clears false positives)
+    has_refs_update = isinstance(sys_upd.get("references_requises"), list)
+    cur_refs = [str(x).strip() for x in (tender.get("references_requises") or []) if str(x).strip()]
+    prop_refs: List[str] = []
+    if has_refs_update:
+        for r_item in sys_upd["references_requises"]:
+            r_txt = str(r_item or "").strip()
+            if r_txt and not _is_placeholder_text(r_txt):
+                prop_refs.append(r_txt[:220])
+    refs_changed = has_refs_update and (prop_refs != cur_refs)
+
     # Determine whether meaningful improvements exist
     line_changed = any(abs(r["proposed_unit_ht"] - r["current_unit_ht"]) >= 10.0 for r in proposed_line_rows)
     logistics_changed = prop_logistics is not None and abs(prop_logistics - cur_logistics) >= 50.0
@@ -418,11 +429,19 @@ def extract_ai_proposals(
         sections_available.append("checklist")
     if sourcing_items:
         sections_available.append("sourcing")
+    if has_refs_update:
+        sections_available.append("references_requises")
 
     return {
         "has_proposals": bool(sections_available),
         "sections": sections_available,
-        "has_diff": bool(line_changed or logistics_changed or margin_changed or prop_study or checklist_items or sourcing_items),
+        "has_diff": bool(line_changed or logistics_changed or margin_changed or prop_study or checklist_items or sourcing_items or refs_changed),
+        "references_requises": {
+            "available": has_refs_update,
+            "changed": refs_changed,
+            "current": cur_refs,
+            "proposed": prop_refs,
+        },
         "line_costs": {
             "available": bool(proposed_line_rows),
             "changed": line_changed,

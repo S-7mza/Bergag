@@ -453,7 +453,7 @@ Cite les articles/fichiers précis lorsque disponibles et signale **explicitemen
 
 ## 1. Verdict Go / No-Go, Éligibilité Multi-Pièces & Contradictions
 - **Décision recommandée** : `GO` / `GO SOUS RÉSERVE` / `NO-GO` + **Indice de confiance** (`Élevée` / `Moyenne` / `Insuffisante — pièces manquantes`).
-- **Critères Éliminatoires (Avis + Additifs + RC)** : date limite & visite obligatoire, caution provisoire exacte par lot, **CA minimum / capacité financière**, **agréments / qualifications / ISO**, **CVs & profils exigés**, **échantillons ou démo obligatoires**.
+- **Critères Éliminatoires (Avis + Additifs + RC)** : date limite & visite obligatoire, caution provisoire exacte par lot, **CA minimum / capacité financière**, **agréments / qualifications / ISO**, **attestations de référence similaires (confirme dans le RC/CPS si elles sont réellement exigées ou non, et corrige `system_updates.references_requises`)**, **CVs & profils exigés**, **échantillons ou démo obligatoires**.
 - **Contradictions inter-documents & Additifs** : écarts éventuels entre Avis, RC, CPS, BPDE ou Additifs + pièces scannées à relire manuellement.
 
 ## 2. Analyse Technique & Clauses du CPS
@@ -476,7 +476,7 @@ Cite les articles/fichiers précis lorsque disponibles et signale **explicitemen
 ## 6. Résumé JSON & Synchronisation Système (Obligatoire pour validation automatique)
 Fournis ce bloc JSON complet à la fin de ta réponse en **remplaçant chaque valeur par tes vrais montants calculés en Sections 2–5** (ne laisse aucun `0` ni libellé générique d'exemple) :
 ```json
-{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"logistics_ht":"<frais_cachés_et_effort_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Détail chiffré transport + effort J/H + SAV","checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
+{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"logistics_ht":"<frais_cachés_et_effort_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Détail chiffré transport + effort J/H + SAV","references_requises":["<exigence réelle vérifiée dans RC/CPS, ou [] si aucune>"],"checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
 ```
 """
 
@@ -659,7 +659,7 @@ Compare avec le corridor historique ci-dessus :
 ## 6. Résumé JSON & Synchronisation Système (Obligatoire pour validation automatique)
 Fournis ce bloc JSON complet à la fin de ta réponse en **remplaçant chaque valeur par tes vrais montants calculés en Sections 2–5** (ne laisse aucun `0` ni libellé générique d'exemple) :
 ```json
-{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"logistics_ht":"<frais_cachés_et_effort_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Détail chiffré transport + effort J/H + SAV","checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
+{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"logistics_ht":"<frais_cachés_et_effort_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Détail chiffré transport + effort J/H + SAV","references_requises":["<exigence réelle vérifiée dans RC/CPS, ou [] si aucune>"],"checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
 ```
 """
 
@@ -683,6 +683,8 @@ class ApplyAiProposalsRequest(BaseModel):
     checklist_items: List[str] = []
     apply_sourcing: bool = False
     sourcing_items: List[Dict[str, Any]] = []
+    apply_references: bool = False
+    references_requises: Optional[List[str]] = None
 
 
 async def _ensure_bdc_zip_cached(
@@ -936,10 +938,12 @@ async def _build_brief_proposals_safe(
         res_t = await session.execute(select(Tender).where(Tender.portal_id == portal_id))
         t_row = res_t.scalar_one_or_none()
         if t_row is not None:
+            ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
             cur_tender = {
                 "portal_id": portal_id,
                 "match_score": getattr(t_row, "match_score", 0.0) or 0.0,
                 "decision_verdict": getattr(t_row, "decision_verdict", "") or "",
+                "references_requises": (getattr(ao_row, "references_requises", None) or []) if ao_row is not None else [],
             }
     except Exception:
         pass
@@ -1252,6 +1256,16 @@ async def apply_ao_ai_proposals(
         updated_study = saved_study.model_dump()
         applied_sections.append("study")
 
+    updated_references: Optional[List[str]] = None
+    if payload.apply_references and payload.references_requises is not None:
+        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        if ao_row is not None:
+            cleaned_refs = [str(r).strip()[:220] for r in payload.references_requises if str(r).strip()]
+            ao_row.references_requises = cleaned_refs
+            await session.commit()
+            updated_references = cleaned_refs
+            applied_sections.append("references")
+
     # Record validation audit history onto ao_brief_{portal_id}.json
     existing_brief = load_ao_brief(portal_id)
     brief_decision = existing_brief.get("decision") or ""
@@ -1277,4 +1291,5 @@ async def apply_ao_ai_proposals(
         "validation_history": val_hist,
         "updated_pricing": updated_pricing,
         "updated_study": updated_study,
+        "updated_references": updated_references,
     }

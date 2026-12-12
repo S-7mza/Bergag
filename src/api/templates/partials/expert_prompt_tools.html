@@ -448,6 +448,19 @@
                             </div>
                         </div>
 
+                        <!-- Exigences Références / Qualifications (RC/CPS) -->
+                        <div x-show="aiProposals?.references_requises?.available" x-cloak
+                             class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-1.5">
+                            <label class="flex items-start gap-2 cursor-pointer">
+                                <input type="checkbox" x-model="aiDraft.apply_references" class="accent-emerald-500 w-4 h-4 mt-0.5">
+                                <div class="min-w-0 flex-1">
+                                    <div class="font-bold text-white">Exigences Références &amp; Qualifications (vérifiées RC/CPS)</div>
+                                    <div class="text-[10px] text-slate-400"
+                                         x-text="'Actuel : ' + ((aiProposals?.references_requises?.current || []).length ? aiProposals.references_requises.current.join(' · ') : 'Aucune') + ' → Confirmé IA : ' + ((aiDraft.references_requises || []).length ? aiDraft.references_requises.join(' · ') : 'Aucune exigence de référence similaire')"></div>
+                                </div>
+                            </label>
+                        </div>
+
                         <!-- 2. Frais Cachés & Logistique -->
                         <div x-show="aiProposals?.logistics?.available" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
                             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
