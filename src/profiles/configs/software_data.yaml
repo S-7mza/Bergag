@@ -286,3 +286,38 @@ scoring_weights:
   semantic_similarity: 0.30
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.15
+
+radar:
+  enabled: true
+  order: 10
+  display_label: "Software, Web & Data / IA"
+  short_label: "Software & IA"
+  legacy_aliases:
+    - "Développement & Solutions IT"
+    - "special_ai_hybrid"
+  keywords:
+    - "développement"
+    - "developpement"
+    - "logiciel"
+    - "application"
+    - "plateforme"
+    - "site web"
+    - "portail"
+    - "progiciel"
+    - "erp"
+    - "crm"
+    - "système d'information"
+    - "systeme d'information"
+    - "base de données"
+    - "digitalisation"
+    - "dématérialisation"
+    - "dematerialisation"
+    - "cloud"
+    - "intelligence artificielle"
+    - "api"
+    - "saas"
+    - "licence"
+    - "maintenance applicative"
+    - "hébergement web"
+    - "hebergement web"
+    - "ged"

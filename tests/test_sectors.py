@@ -221,3 +221,122 @@ def test_all_sectors_feed_and_detail(client):
     finally:
         app.dependency_overrides.pop(get_db_session, None)
 
+
+def test_inactive_high_volume_bdc_reserve_yaml_profiles_and_admin_crud(client):
+    """Verifies inactive high-volume BDC YAML reserve profiles, default creation, cloning, raw YAML edit, and activation toggle."""
+    from src.api.auth import create_session_token
+    from src.engine.competitor_radar import get_radar_sector_catalog
+    from src.profiles.loader import PROFILES_DIR, delete_profile
+
+    expected_reserve = {
+        "restauration_alimentaire",
+        "textile_habillement_epi",
+        "equipement_agriculture_irrig",
+        "chimie_labo_traitement_eau",
+        "incendie_securite_industrielle",
+        "froid_cuisines_equipement_hotelier",
+        "outillage_quincaillerie_atelier",
+    }
+
+    active_only = load_all_profiles(include_inactive=False)
+    active_slugs = {p.profile_id for p in active_only}
+    assert expected_reserve.isdisjoint(active_slugs)
+
+    all_with_inactive = load_all_profiles(include_inactive=True)
+    all_slugs = {p.profile_id for p in all_with_inactive}
+    assert expected_reserve.issubset(all_slugs)
+
+    for slug in expected_reserve:
+        prof = load_profile(slug)
+        assert prof.is_active is False
+        assert len(prof.catalog) >= 2
+        assert len(prof.macro_filters.categories) >= 1
+        assert len(prof.radar.keywords) >= 5
+
+    # Inactive reserve profiles must NOT appear in active Radar sectors until activated
+    radar_slugs = {s["slug"] for s in get_radar_sector_catalog()}
+    assert expected_reserve.isdisjoint(radar_slugs)
+
+    admin_tok = create_session_token("admin@bergag.ma", "admin")
+    hdrs = {"Authorization": f"Bearer {admin_tok}"}
+
+    res_admin_list = client.get("/api/profiles?include_inactive=true", headers=hdrs)
+    assert res_admin_list.status_code == 200
+    admin_ids = {p["id"] for p in res_admin_list.json()}
+    assert expected_reserve.issubset(admin_ids)
+
+    test_slug = "test_tmp_geomatique_bdc"
+    cloned_slug = "test_tmp_geomatique_clone"
+    try:
+        # 1. Create new inactive YAML profile with defaults
+        create_res = client.post(
+            "/api/profiles",
+            headers=hdrs,
+            json={
+                "id": test_slug,
+                "profile_name": "Géomatique & Topographie Drone",
+                "is_active": False,
+                "positive_keywords": "drone topographique, lidar, orthophoto",
+                "negative_keywords": "gardiennage",
+            },
+        )
+        assert create_res.status_code == 200
+        created = create_res.json()
+        assert created["file_name"] == f"{test_slug}.yaml"
+        assert created["is_active"] is False
+        assert (PROFILES_DIR / f"{test_slug}.yaml").exists()
+        loaded_new = load_profile(test_slug)
+        assert loaded_new.pricing_defaults.default_margin_pct == 25.0
+        assert len(loaded_new.catalog) >= 1
+
+        # 2. Clone from existing YAML profile
+        clone_res = client.post(
+            "/api/profiles",
+            headers=hdrs,
+            json={
+                "id": cloned_slug,
+                "profile_name": "Géomatique Clone Actif",
+                "template_profile_id": test_slug,
+                "is_active": True,
+            },
+        )
+        assert clone_res.status_code == 200
+        assert clone_res.json()["is_active"] is True
+        assert cloned_slug in {p.profile_id for p in load_all_profiles(include_inactive=False)}
+
+        # 3. Activate via PATCH /status then inspect raw YAML
+        patch_res = client.patch(
+            f"/api/profiles/{test_slug}/status",
+            headers=hdrs,
+            json={"is_active": True},
+        )
+        assert patch_res.status_code == 200
+        assert patch_res.json()["is_active"] is True
+        assert test_slug in {p.profile_id for p in load_all_profiles(include_inactive=False)}
+
+        yaml_get = client.get(f"/api/profiles/{test_slug}/yaml", headers=hdrs)
+        assert yaml_get.status_code == 200
+        raw_yaml = yaml_get.json()["yaml_content"]
+        assert "Géomatique & Topographie Drone" in raw_yaml
+
+        yaml_put = client.put(
+            f"/api/profiles/{test_slug}/yaml",
+            headers=hdrs,
+            json={"yaml_content": raw_yaml.replace("is_active: true", "is_active: false")},
+        )
+        assert yaml_put.status_code == 200
+        assert yaml_put.json()["profile"]["is_active"] is False
+
+        # 4. Admin UI exposes Studio controls
+        admin_html = client.get("/admin/profils").text
+        assert "openCreateModal" in admin_html
+        assert "toggleProfileStatus" in admin_html
+        assert "openEditModal" in admin_html
+        admin_js = client.get("/static/js/pages/admin_profiles.js").text
+        assert "include_inactive=true" in admin_js
+        assert "saveRawYaml" in admin_js
+    finally:
+        delete_profile(test_slug)
+        delete_profile(cloned_slug)
+
+

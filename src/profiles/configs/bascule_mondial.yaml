@@ -265,3 +265,27 @@ pricing_defaults:
   default_base_cost_ht: 45000.0
 
 show_hardware_dependency: false
+
+radar:
+  enabled: true
+  order: 40
+  display_label: "Pesage & Métrologie"
+  short_label: "Pesage"
+  legacy_aliases: []
+  keywords:
+    - "pont bascule"
+    - "pont-bascule"
+    - "pesage"
+    - "balance"
+    - "bascule"
+    - "pesée"
+    - "pesee"
+    - "métrologie"
+    - "metrologie"
+    - "étalonnage"
+    - "etalonnage"
+    - "dynamomètre"
+    - "dynamometre"
+    - "capteur de poids"
+    - "pèse-essieu"
+    - "pese-essieu"

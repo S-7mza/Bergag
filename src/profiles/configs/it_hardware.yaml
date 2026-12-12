@@ -1,6 +1,7 @@
 version: "1.0"
 tenant_id: "it-hardware-morocco"
 profile_name: "Matériel Informatique, Bureautique & Réseaux"
+icon: "🖥️"
 contact_email: "contact@it-example.ma"
 
 macro_filters:
@@ -184,3 +185,46 @@ scoring_weights:
   semantic_similarity: 0.30
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.10
+
+radar:
+  enabled: true
+  order: 30
+  display_label: "Matériel IT & Réseaux"
+  short_label: "Matériel IT"
+  legacy_aliases:
+    - "Matériel IT, Réseau & Sécurité"
+  keywords:
+    - "informatique"
+    - "ordinateur"
+    - "pc "
+    - "laptop"
+    - "serveur"
+    - "imprimante"
+    - "scanner"
+    - "photocopieur"
+    - "multifonction"
+    - "réseau"
+    - "reseau"
+    - "switch"
+    - "routeur"
+    - "câblage"
+    - "cablage"
+    - "onduleur"
+    - "téléphonie"
+    - "telephonie"
+    - "pare-feu"
+    - "firewall"
+    - "datacenter"
+    - "wi-fi"
+    - "wifi"
+    - "sauvegarde"
+    - "gpu"
+    - "workstation"
+    - "station de calcul"
+    - "station de travail"
+    - "tablette"
+    - "vidéoprojecteur"
+    - "videoprojecteur"
+    - "data show"
+    - "écran"
+    - "ecran"

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional
 from sqlalchemy import select, func, desc, extract, or_, case
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.models.tender import Award, Tender
+from src.models.tender import AoDetail, Award, Tender
 from src.ingestion.utils import normalize_company_key
 
 AO_PLACEHOLDER_WINNER = "Attribué (Voir Avis AO)"
@@ -45,99 +45,360 @@ def _summarize_split(items: List[Dict[str, Any]], include_devis: bool = False) -
         "top_natures": top_natures,
     }
     if include_devis:
-        devis_vals = [int(i["devis_count"]) for i in items if i.get("devis_count")]
+        devis_vals = [int(i["devis_count"]) for i in items if isinstance(i.get("devis_count"), int) and i["devis_count"] > 0]
         summary["avg_devis"] = round(sum(devis_vals) / len(devis_vals), 1) if devis_vals else None
     return summary
 
+
+def _percentile(sorted_vals: List[float], pct: float) -> float:
+    """Computes interpolated percentile (0..100) from an ascending sorted list."""
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return round(float(sorted_vals[0]), 2)
+    rank = (max(0.0, min(100.0, pct)) / 100.0) * (len(sorted_vals) - 1)
+    lo = int(rank)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = rank - lo
+    return round(sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * frac, 2)
+
+
+def _compute_price_corridor(amounts: List[float]) -> Dict[str, Any]:
+    """Computes min, P25, median, average, P75, and max awarded amount corridor."""
+    vals = sorted(float(a) for a in amounts if a and a > 0)
+    if not vals:
+        return {
+            "sample_size": 0,
+            "min_mad": 0.0,
+            "p25_mad": 0.0,
+            "median_mad": 0.0,
+            "avg_mad": 0.0,
+            "p75_mad": 0.0,
+            "max_mad": 0.0,
+        }
+    return {
+        "sample_size": len(vals),
+        "min_mad": round(vals[0], 2),
+        "p25_mad": _percentile(vals, 25.0),
+        "median_mad": _percentile(vals, 50.0),
+        "avg_mad": round(sum(vals) / len(vals), 2),
+        "p75_mad": _percentile(vals, 75.0),
+        "max_mad": round(vals[-1], 2),
+    }
+
+
+def _compute_ticket_distribution(wins: List[Dict[str, Any]], total_mad: float) -> List[Dict[str, Any]]:
+    """Buckets contract amounts into five BDC/AO size bands for quick positioning analysis."""
+    bands = [
+        ("< 50k DH", 0.0, 50000.0),
+        ("50k–150k DH", 50000.0, 150000.0),
+        ("150k–300k DH", 150000.0, 300000.0),
+        ("300k–500k (Art. 91)", 300000.0, 500000.01),
+        ("> 500k (AO)", 500000.01, float("inf")),
+    ]
+    buckets = [{"label": lbl, "count": 0, "total_mad": 0.0, "share_pct": 0.0} for lbl, _, _ in bands]
+    positive_wins = [w for w in wins if float(w.get("amount_ttc") or 0.0) > 0]
+    total_cnt = len(positive_wins)
+    for w in positive_wins:
+        amt = float(w.get("amount_ttc") or 0.0)
+        for idx, (_, lo, hi) in enumerate(bands):
+            if lo <= amt < hi:
+                buckets[idx]["count"] += 1
+                buckets[idx]["total_mad"] = round(buckets[idx]["total_mad"] + amt, 2)
+                break
+    for b in buckets:
+        b["share_pct"] = round((b["count"] / total_cnt) * 100.0, 1) if total_cnt else 0.0
+    return buckets
+
+
+def _compute_company_dashboard_analytics(
+    *,
+    wins: List[Dict[str, Any]],
+    raw_dates: List[datetime],
+    total_mad: float,
+    nature_breakdown: List[Dict[str, Any]],
+    top_client_buyers_detail: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Computes before-sales decision KPIs, monthly cadence, concentration, and tactical insights."""
+    amounts = [float(w.get("amount_ttc") or 0.0) for w in wins]
+    price_corridor = _compute_price_corridor(amounts)
+    ticket_distribution = _compute_ticket_distribution(wins, total_mad)
+
+    # Enrich nature shares & avg ticket
+    total_wins = len(wins)
+    for nat in nature_breakdown:
+        cnt = int(nat.get("count") or 0)
+        n_mad = float(nat.get("total_mad") or 0.0)
+        nat["avg_mad"] = round(n_mad / cnt, 2) if cnt else 0.0
+        nat["share_pct"] = round((n_mad / total_mad) * 100.0, 1) if total_mad > 0 else (
+            round((cnt / total_wins) * 100.0, 1) if total_wins else 0.0
+        )
+
+    # Enrich buyer shares & concentration (top1 / top3 share of company turnover)
+    for b in top_client_buyers_detail:
+        b_cnt = int(b.get("wins_count") or 0)
+        b_mad = float(b.get("total_mad") or 0.0)
+        b["avg_mad"] = round(b_mad / b_cnt, 2) if b_cnt else 0.0
+        b["share_pct"] = round((b_mad / total_mad) * 100.0, 1) if total_mad > 0 else (
+            round((b_cnt / total_wins) * 100.0, 1) if total_wins else 0.0
+        )
+
+    top1_buyer = top_client_buyers_detail[0] if top_client_buyers_detail else None
+    top1_share_pct = round(float(top1_buyer.get("share_pct") or 0.0), 1) if top1_buyer else 0.0
+    top3_share_pct = round(sum(float(b.get("share_pct") or 0.0) for b in top_client_buyers_detail[:3]), 1)
+    repeat_buyers_count = sum(1 for b in top_client_buyers_detail if int(b.get("wins_count") or 0) >= 2)
+    buyer_concentration = {
+        "top1_buyer_name": top1_buyer.get("buyer_name") if top1_buyer else None,
+        "top1_share_pct": top1_share_pct,
+        "top3_share_pct": min(100.0, top3_share_pct),
+        "repeat_buyers_count": repeat_buyers_count,
+    }
+
+    # Competitive intensity (how many quotes/devis this company typically faces & beats)
+    devis_vals = [
+        int(w["devis_count"])
+        for w in wins
+        if isinstance(w.get("devis_count"), int) and w["devis_count"] > 0
+    ]
+    d_n = len(devis_vals)
+    single_wins = sum(1 for d in devis_vals if d == 1)
+    low_comp_wins = sum(1 for d in devis_vals if d <= 2)
+    high_comp_wins = sum(1 for d in devis_vals if d >= 5)
+    avg_devis = round(sum(devis_vals) / d_n, 1) if d_n else None
+    single_pct = round((single_wins / d_n) * 100.0, 1) if d_n else 0.0
+    high_comp_pct = round((high_comp_wins / d_n) * 100.0, 1) if d_n else 0.0
+
+    if d_n == 0:
+        comp_style, comp_label = "unknown", "Données devis N/C"
+    elif single_pct >= 45.0:
+        comp_style, comp_label = "captive_specialist", "Ancrage Acheteur / Mono-devis"
+    elif high_comp_pct >= 40.0 or (avg_devis is not None and avg_devis >= 5.0):
+        comp_style, comp_label = "price_fighter", "Combatif Prix (Forte Concurrence)"
+    else:
+        comp_style, comp_label = "balanced", "Positionnement Équilibré"
+
+    competition_profile = {
+        "devis_sample_size": d_n,
+        "avg_devis_count": avg_devis,
+        "single_devis_wins": single_wins,
+        "single_devis_pct": single_pct,
+        "low_comp_wins": low_comp_wins,
+        "low_comp_pct": round((low_comp_wins / d_n) * 100.0, 1) if d_n else 0.0,
+        "high_comp_wins": high_comp_wins,
+        "high_comp_pct": high_comp_pct,
+        "competitiveness_style": comp_style,
+        "style_label": comp_label,
+    }
+
+    # AO discount vs official MO estimation (when both AO estimation & awarded TTC exist)
+    discounts = sorted(
+        float(w["discount_vs_est_pct"])
+        for w in wins
+        if w.get("discount_vs_est_pct") is not None
+    )
+    ao_discount_stats = {
+        "sample_size": len(discounts),
+        "avg_discount_pct": round(sum(discounts) / len(discounts), 1) if discounts else None,
+        "median_discount_pct": round(_percentile(discounts, 50.0), 1) if discounts else None,
+        "min_discount_pct": round(discounts[0], 1) if discounts else None,
+        "max_discount_pct": round(discounts[-1], 1) if discounts else None,
+    }
+
+    # Monthly trend & 90-day momentum
+    monthly = [{"month": m, "count": 0, "total_mad": 0.0} for m in range(1, 13)]
+    for m_idx, w in enumerate(wins):
+        dt = w.get("_pub_dt")
+        if isinstance(dt, datetime):
+            mon = int(dt.month)
+            if 1 <= mon <= 12:
+                monthly[mon - 1]["count"] += 1
+                monthly[mon - 1]["total_mad"] = round(monthly[mon - 1]["total_mad"] + float(w.get("amount_ttc") or 0.0), 2)
+
+    q4_mad = sum(monthly[m]["total_mad"] for m in (9, 10, 11))
+    q4_share_pct = round((q4_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0
+    peak_entry = max(monthly, key=lambda x: (x["total_mad"], x["count"]))
+    now_utc = datetime.now(timezone.utc)
+    cutoff_90 = now_utc - timedelta(days=90)
+    wins_90d = 0
+    mad_90d = 0.0
+    valid_dts: List[datetime] = []
+    for w in wins:
+        dt = w.get("_pub_dt")
+        if isinstance(dt, datetime):
+            dt_aware = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            valid_dts.append(dt_aware)
+            if dt_aware >= cutoff_90:
+                wins_90d += 1
+                mad_90d += float(w.get("amount_ttc") or 0.0)
+    last_win_dt = max(valid_dts) if valid_dts else None
+    monthly_trend = {
+        "months": monthly,
+        "peak_month": peak_entry["month"] if peak_entry["count"] > 0 else None,
+        "peak_month_mad": peak_entry["total_mad"] if peak_entry["count"] > 0 else 0.0,
+        "q4_share_pct": q4_share_pct,
+        "wins_90d": wins_90d,
+        "mad_90d": round(mad_90d, 2),
+        "last_win_at": last_win_dt.strftime("%d/%m/%Y") if last_win_dt else None,
+    }
+
+    # Actionable Before-Sales Tactical Takeaways (strictly number-driven)
+    insights: List[Dict[str, str]] = []
+    if price_corridor["sample_size"] >= 2:
+        med = round(price_corridor["median_mad"])
+        p25 = round(price_corridor["p25_mad"])
+        p75 = round(price_corridor["p75_mad"])
+        insights.append({
+            "tone": "indigo",
+            "icon": "🎯",
+            "title": f"Zone de prix cœur : {p25:,} – {p75:,} DH".replace(",", " "),
+            "detail": f"Médiane à {med:,} DH TTC sur {price_corridor['sample_size']} marché(s) chiffré(s).".replace(",", " "),
+        })
+    if d_n >= 2:
+        if comp_style == "captive_specialist":
+            insights.append({
+                "tone": "amber",
+                "icon": "🔒",
+                "title": f"{single_pct}% de gains à 1 seul devis ({single_wins}/{d_n})",
+                "detail": "Forte captivité relationnelle ; privilégier la vérification du CPS et du sourcing exclusif avant de répondre.",
+            })
+        elif comp_style == "price_fighter":
+            insights.append({
+                "tone": "rose",
+                "icon": "⚔️",
+                "title": f"Concurrent agressif : moy. {avg_devis} devis affrontés",
+                "detail": f"Remporte {high_comp_pct}% de ses BDC face à ≥5 concurrents ; prévoir un chiffrage serré pour l'emporter.",
+            })
+        else:
+            insights.append({
+                "tone": "emerald",
+                "icon": "⚖️",
+                "title": f"Concurrence modérée : moy. {avg_devis} devis par BDC",
+                "detail": f"{high_comp_wins} marché(s) gagné(s) en forte concurrence (≥5 devis).",
+            })
+    if ao_discount_stats["sample_size"] >= 1 and ao_discount_stats["median_discount_pct"] is not None:
+        med_disc = ao_discount_stats["median_discount_pct"]
+        insights.append({
+            "tone": "amber" if med_disc < -12 else "indigo",
+            "icon": "📉",
+            "title": f"Décote AO médiane : {'+' if med_disc > 0 else ''}{med_disc}% vs Est. MO",
+            "detail": f"Calculée sur {ao_discount_stats['sample_size']} AO avec estimation officielle publiée.",
+        })
+    if top1_buyer and top1_share_pct >= 35.0:
+        insights.append({
+            "tone": "amber" if top1_share_pct >= 55.0 else "indigo",
+            "icon": "🏛️",
+            "title": f"Dépendance acheteur : {top1_share_pct}% chez {top1_buyer['buyer_name'][:42]}",
+            "detail": f"Top 3 acheteurs représentent {buyer_concentration['top3_share_pct']}% du volume total.",
+        })
+
+    return {
+        "price_corridor": price_corridor,
+        "competition_profile": competition_profile,
+        "ao_discount_stats": ao_discount_stats,
+        "buyer_concentration": buyer_concentration,
+        "monthly_trend": monthly_trend,
+        "ticket_distribution": ticket_distribution,
+        "before_sales_insights": insights,
+    }
+
 logger = logging.getLogger(__name__)
 
-NATURE_RULES = [
-    (
-        "Développement & Solutions IT",
-        [
-            "développement", "developpement", "logiciel", "application", "plateforme",
-            "site web", "portail", "progiciel", "erp", "crm", "système d'information",
-            "systeme d'information", "base de données", "digitalisation", "cloud",
-            "intelligence artificielle", "api", "saas", "maintenance applicative",
-        ],
-    ),
-    (
-        "Matériel IT, Réseau & Sécurité",
-        [
-            "informatique", "ordinateur", "pc ", "serveur", "imprimante", "scanner",
-            "vidéosurveillance", "videosurveillance", "caméra", "camera", "contrôle d'accès",
-            "controle d'acces", "réseau", "reseau", "switch", "routeur", "câblage",
-            "cablage", "onduleur", "téléphonie", "telephonie", "audiovisuel",
-            "pare-feu", "firewall", "datacenter", "wi-fi", "wifi", "sauvegarde", "gpu",
-            "station de calcul", "station de travail", "workstation", "carte graphique", "cuda",
-        ],
-    ),
-    (
-        "Études Techniques & Génie Civil",
-        [
-            "assainissement", "voirie", "hydraulique", "topograph", "géotechnique",
-            "geotechnique", "architecture", "maîtrise d'œuvre", "maitrise d'oeuvre",
-            "génie civil", "genie civil", "bâtiment", "batiment", "reconfiguration",
-        ],
-    ),
-    (
-        "Études, Conseil & Audit",
-        [
-            "étude", "etude", "conseil", "audit", "expertise", "assistance technique",
-            "accompagnement", "diagnostic", "contrôle technique", "controle technique",
-            "analyse", "laboratoire", "essai", "métrologie", "metrologie", "smsi",
-        ],
-    ),
-    (
-        "Travaux & Aménagement",
-        [
-            "travaux", "aménagement", "amenagement", "réhabilitation", "rehabilitation",
-            "construction", "rénovation", "renovation", "installation", "pose ",
-            "peinture", "plomberie", "électricité", "electricite", "climatisation",
-            "étanchéité", "etancheite", "génie civil", "genie civil", "menuiserie",
-        ],
-    ),
-    (
-        "Services & Maintenance",
-        [
-            "prestation", "service", "maintenance", "entretien", "réparation", "reparation",
-            "nettoyage", "gardiennage", "transport", "restauration", "hébergement",
-            "hebergement", "formation", "assurance", "location", "impression",
-            "événement", "evenement", "organisation", "nettoiement", "hygiène", "hygiene",
-        ],
-    ),
-    (
-        "Achat Produits & Équipements",
-        [
-            "achat", "acquisition", "fourniture", "équipement", "equipement",
-            "matériel", "materiel", "mobilier", "véhicule", "vehicule", "voiture",
-            "carburant", "réactif", "reactif", "consommable", "produit", "outillage",
-            "appareil", "kit", "tenue", "papeterie", "bureau", "médicament", "medicament",
-        ],
-    ),
-]
+_GENERIC_RADAR_STOPWORDS = frozenset({
+    "achat", "acquisition", "fourniture", "fournitures", "materiel", "matériel",
+    "equipement", "équipement", "equipements", "équipements", "prestation",
+    "prestations", "service", "services", "divers", "installation", "produit", "produits",
+})
+
+
+def _extract_profile_radar_keywords(prof: Any) -> List[str]:
+    """Extracts Radar keywords from YAML `radar.keywords` or falls back to `catalog[].synonyms_fr`."""
+    r_cfg = getattr(prof, "radar", None)
+    explicit = [str(kw).lower() for kw in (getattr(r_cfg, "keywords", None) or []) if str(kw).strip()]
+    if explicit:
+        return explicit
+    derived: List[str] = []
+    seen: set[str] = set()
+    for item in (getattr(prof, "catalog", None) or []):
+        for syn in (getattr(item, "synonyms_fr", None) or []):
+            kw = str(syn).strip().lower()
+            if len(kw) < 4 or kw in _GENERIC_RADAR_STOPWORDS or kw in seen:
+                continue
+            seen.add(kw)
+            derived.append(kw)
+    return derived
+
+
+def get_radar_sector_catalog() -> List[Dict[str, Any]]:
+    """Loads active Radar sectors & keywords dynamically from `src/profiles/configs/*.yaml`."""
+    from src.profiles.loader import load_all_profiles
+
+    sectors: List[Dict[str, Any]] = []
+    for prof in load_all_profiles():
+        r_cfg = getattr(prof, "radar", None)
+        if r_cfg is not None and not r_cfg.enabled:
+            continue
+        keywords = _extract_profile_radar_keywords(prof)
+        if not keywords:
+            continue
+        label = (r_cfg.display_label if r_cfg and r_cfg.display_label else prof.profile_name) or (prof.profile_id or "Autre")
+        short_label = r_cfg.short_label if r_cfg and r_cfg.short_label else label
+        order = int(r_cfg.order) if r_cfg else 100
+        sectors.append({
+            "slug": prof.profile_id or "",
+            "icon": prof.icon or "🏷️",
+            "label": label,
+            "short_label": short_label,
+            "order": order,
+            "legacy_aliases": list(r_cfg.legacy_aliases) if r_cfg else [],
+            "keywords": keywords,
+        })
+    sectors.sort(key=lambda s: (s["order"], s["slug"]))
+    return sectors
+
+
+def get_radar_sector_tags() -> List[Dict[str, str]]:
+    """Returns canonical Radar sector pills derived dynamically from YAML configs."""
+    tags: List[Dict[str, str]] = [
+        {"id": "all", "slug": "all", "label": "Tous secteurs", "short_label": "Tous secteurs"}
+    ]
+    for sec in get_radar_sector_catalog():
+        tags.append({
+            "id": sec["label"],
+            "slug": sec["slug"],
+            "label": f"{sec['icon']} {sec['label']}",
+            "short_label": f"{sec['icon']} {sec['short_label']}",
+        })
+    return tags
 
 
 def classify_award_nature(title_raw: Optional[str]) -> str:
-    """Classifies an award title into a procurement nature (product, service, IT dev, etc.)."""
+    """Classifies an award title into a canonical YAML-configured procurement sector."""
     if not title_raw:
         return "Autre / Divers"
     low = title_raw.lower()
-    for nature, keywords in NATURE_RULES:
-        if any(kw in low for kw in keywords):
-            return nature
+    for sec in get_radar_sector_catalog():
+        if any(kw in low for kw in sec["keywords"]):
+            return sec["label"]
     return "Autre / Divers"
 
 
 def build_nature_filter_expr(nature: Optional[str]):
-    """Builds a SQLAlchemy OR filter on Award.title_raw matching a NATURE_RULES section."""
+    """Builds a SQLAlchemy OR filter on Award.title_raw matching a YAML-configured sector or alias."""
     nature_clean = (nature or "").strip()
     if not nature_clean or nature_clean.lower() == "all":
         return None
+    low = nature_clean.lower()
     matched_kws = None
-    for rule_name, kws in NATURE_RULES:
-        if rule_name.lower() == nature_clean.lower() or nature_clean.lower() in rule_name.lower():
-            matched_kws = kws
+    for sec in get_radar_sector_catalog():
+        aliases = [a.lower() for a in sec.get("legacy_aliases", [])]
+        if (
+            low == sec["label"].lower()
+            or low == sec["slug"].lower()
+            or low == sec["short_label"].lower()
+            or low in aliases
+            or low in sec["label"].lower()
+        ):
+            matched_kws = sec["keywords"]
             break
     if matched_kws:
         return or_(*[Award.title_raw.ilike(f"%{kw.strip()}%") for kw in matched_kws])
@@ -364,6 +625,13 @@ class CompetitorRadar:
             rows = [(a, None) for a in scalars_rows] if isinstance(scalars_rows, list) else []
 
         if not rows:
+            empty_dash = _compute_company_dashboard_analytics(
+                wins=[],
+                raw_dates=[],
+                total_mad=0.0,
+                nature_breakdown=[],
+                top_client_buyers_detail=[],
+            )
             return {
                 "winner_name": winner_name,
                 "found": False,
@@ -375,6 +643,7 @@ class CompetitorRadar:
                 "ao_summary": _summarize_split([]),
                 "bdc_summary": _summarize_split([], include_devis=True),
                 "top_client_buyers_detail": [],
+                **empty_dash,
             }
 
         normalized_rows = [
@@ -388,22 +657,51 @@ class CompetitorRadar:
         nature_stats: Dict[str, Dict[str, Any]] = {}
         buyer_stats: Dict[str, Dict[str, Any]] = {}
 
+        ao_tender_ids = []
+        for a, t_src in normalized_rows:
+            src_type = _resolve_award_source_type(a, t_src)
+            if src_type == "ao" and isinstance(getattr(a, "tender_id", None), int):
+                ao_tender_ids.append(int(a.tender_id))
+
+        ao_est_map: Dict[int, float] = {}
+        if ao_tender_ids:
+            est_res = await self.session.execute(
+                select(AoDetail.tender_id, AoDetail.estimation_mad).where(AoDetail.tender_id.in_(ao_tender_ids))
+            )
+            for row in (est_res.all() or []):
+                tid_r = getattr(row, "tender_id", None)
+                est_r = getattr(row, "estimation_mad", None)
+                if isinstance(tid_r, int) and est_r is not None and float(est_r) > 0:
+                    ao_est_map[tid_r] = float(est_r)
+
         for a, t_src in normalized_rows:
             nature = classify_award_nature(a.title_raw)
             src_type = _resolve_award_source_type(a, t_src)
             amt = float(a.amount_ttc or 0.0)
+            pub_dt = a.published_at if isinstance(getattr(a, "published_at", None), datetime) else None
+            tid_int = a.tender_id if isinstance(getattr(a, "tender_id", None), int) else None
+            est_mad = ao_est_map.get(tid_int) if tid_int is not None else None
+            discount_vs_est = (
+                round(((amt - est_mad) / est_mad) * 100.0, 1)
+                if (est_mad and est_mad > 0 and amt > 0)
+                else None
+            )
+            devis_cnt = a.devis_received_count if isinstance(getattr(a, "devis_received_count", None), int) else None
             wins.append({
                 "award_id": str(a.id),
-                "tender_id": a.tender_id,
+                "tender_id": tid_int,
                 "reference": a.reference,
                 "title": a.title_raw,
                 "nature": nature,
                 "source_type": src_type,
                 "buyer": a.buyer_name_raw,
                 "amount_ttc": amt,
-                "devis_count": a.devis_received_count,
-                "awarded_at": a.published_at.strftime("%d/%m/%Y") if a.published_at else "",
-                "award_year": a.published_at.year if a.published_at else None,
+                "estimation_mad": est_mad,
+                "discount_vs_est_pct": discount_vs_est,
+                "devis_count": devis_cnt,
+                "awarded_at": pub_dt.strftime("%d/%m/%Y") if pub_dt else "",
+                "award_year": pub_dt.year if pub_dt else None,
+                "_pub_dt": pub_dt,
             })
             if nature not in nature_stats:
                 nature_stats[nature] = {"nature": nature, "count": 0, "ao_count": 0, "bdc_count": 0, "total_mad": 0.0}
@@ -501,7 +799,17 @@ class CompetitorRadar:
         rivals_summary = sorted(
             rivals_map.values(),
             key=lambda x: (-x["wins_count"], -x["total_mad"]),
-        )[:6]
+        )[:8]
+
+        dash_analytics = _compute_company_dashboard_analytics(
+            wins=wins,
+            raw_dates=[w["_pub_dt"] for w in wins if isinstance(w.get("_pub_dt"), datetime)],
+            total_mad=float(total_mad),
+            nature_breakdown=nature_breakdown,
+            top_client_buyers_detail=top_client_buyers_detail,
+        )
+        for w in wins:
+            w.pop("_pub_dt", None)
 
         return {
             "winner_name": winner_name,
@@ -520,6 +828,7 @@ class CompetitorRadar:
             "recent_wins": wins,
             "rival_awards_at_buyers": rival_awards,
             "rivals_summary": rivals_summary,
+            **dash_analytics,
         }
 
     async def get_supplier_awards(
@@ -833,5 +1142,6 @@ class CompetitorRadar:
             "distinct_winners": len(all_winners),
             "distinct_buyers": len(all_buyers),
             "sectors": sectors,
+            "catalog": get_radar_sector_tags(),
         }
 

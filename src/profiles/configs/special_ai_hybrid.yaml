@@ -251,3 +251,11 @@ scoring_weights:
   semantic_similarity: 0.30
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.15
+
+radar:
+  enabled: false
+  order: 0
+  display_label: "Solutions Numériques & IA"
+  short_label: "Numérique & IA"
+  legacy_aliases:
+    - "special_ai_hybrid"

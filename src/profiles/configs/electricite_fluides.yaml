@@ -156,3 +156,32 @@ scoring_weights:
   semantic_similarity: 0.30
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.10
+
+radar:
+  enabled: true
+  order: 70
+  display_label: "Électricité, Clim & Fluides"
+  short_label: "Élec & Clim"
+  legacy_aliases: []
+  keywords:
+    - "électricité"
+    - "electricite"
+    - "électrique"
+    - "electrique"
+    - "éclairage"
+    - "eclairage"
+    - "photovoltaïque"
+    - "photovoltaique"
+    - "solaire"
+    - "climatisation"
+    - "climatiseur"
+    - "cvc"
+    - "ventilation"
+    - "plomberie"
+    - "groupe électrogène"
+    - "groupe electrogene"
+    - "transformateur"
+    - "basse tension"
+    - "moyenne tension"
+    - "chaudière"
+    - "chaudiere"

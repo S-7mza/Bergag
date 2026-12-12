@@ -136,3 +136,33 @@ scoring_weights:
   semantic_similarity: 0.30
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.10
+
+radar:
+  enabled: true
+  order: 100
+  display_label: "Maintenance, Nettoyage & Gardiennage"
+  short_label: "Nettoyage & Maint."
+  legacy_aliases:
+    - "Services & Maintenance"
+  keywords:
+    - "nettoyage"
+    - "nettoiement"
+    - "gardiennage"
+    - "surveillance des locaux"
+    - "agent de sécurité"
+    - "jardinage"
+    - "espace vert"
+    - "espaces verts"
+    - "hygiène"
+    - "hygiene"
+    - "dératisation"
+    - "deratisation"
+    - "désinfection"
+    - "desinfection"
+    - "désinsectisation"
+    - "entretien des locaux"
+    - "collecte des déchets"
+    - "maintenance"
+    - "entretien"
+    - "réparation"
+    - "reparation"

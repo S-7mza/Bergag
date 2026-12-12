@@ -1,6 +1,7 @@
 version: "1.0"
 tenant_id: "cctv-security-morocco"
 profile_name: "CCTV & Physical Security Systems"
+icon: "📹"
 contact_email: "contact@security-example.ma"
 
 macro_filters:
@@ -122,3 +123,29 @@ scoring_weights:
   semantic_similarity: 0.30
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.10
+
+radar:
+  enabled: true
+  order: 20
+  display_label: "Vidéosurveillance & Sécurité"
+  short_label: "Vidéosurveillance"
+  legacy_aliases: []
+  keywords:
+    - "vidéosurveillance"
+    - "videosurveillance"
+    - "caméra"
+    - "camera"
+    - "contrôle d'accès"
+    - "controle d'acces"
+    - "détection incendie"
+    - "detection incendie"
+    - "alarme"
+    - "anti-intrusion"
+    - "télésurveillance"
+    - "telesurveillance"
+    - "pointeuse"
+    - "biométrique"
+    - "biometrique"
+    - "nvr"
+    - "dvr"
+    - "extincteur"

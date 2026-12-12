@@ -144,3 +144,34 @@ scoring_weights:
   semantic_similarity: 0.30
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.10
+
+radar:
+  enabled: true
+  order: 50
+  display_label: "Médical & Pharmacie"
+  short_label: "Médical"
+  legacy_aliases: []
+  keywords:
+    - "médicament"
+    - "medicament"
+    - "médical"
+    - "medical"
+    - "biomédical"
+    - "biomedical"
+    - "réactif"
+    - "reactif"
+    - "laboratoire"
+    - "chirurg"
+    - "pharmaceut"
+    - "hôpital"
+    - "hopital"
+    - "sanitaire"
+    - "radiologie"
+    - "échographe"
+    - "echographe"
+    - "stérilisation"
+    - "sterilisation"
+    - "pansement"
+    - "dentaire"
+    - "oxygène médical"
+    - "oxygene medical"

@@ -143,6 +143,14 @@ async def get_top_competitors(
     return res
 
 
+@router.get("/sectors")
+async def get_radar_sectors() -> List[Dict[str, str]]:
+    """Returns canonical procurement sector pills synced between Radar backend & UI."""
+    from src.engine.competitor_radar import get_radar_sector_tags
+
+    return get_radar_sector_tags()
+
+
 @router.get("/sector-overview")
 async def get_sector_market_overview(
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),

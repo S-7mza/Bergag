@@ -1004,3 +1004,28 @@ def test_profile_pill_and_auth_modal_synced_across_home_and_other_pages():
     assert store_js.status_code == 200
     assert "openAuthModal()" in store_js.text
     assert "submitAuthLogin()" in store_js.text
+
+
+def test_radar_company_dashboard_view_and_search_wired():
+    res = client.get("/radar")
+    assert res.status_code == 200
+    html = res.text
+    assert 'id="radar-company-search"' in html
+    assert "mobileTab === 'company'" in html
+    assert "Prix Médian &amp; IQR" in html
+    assert "Concurrence (Devis)" in html
+    assert "Tranches de Montants" in html
+    assert "Spécialisation Secteurs" in html
+    assert "Rivaux Directs" in html
+    assert "filteredCompanyWins" in html
+    assert "x-show=\"mobileTab === 'buyers'\"" in html
+    assert "x-show=\"mobileTab === 'competitors'\"" in html
+    assert "hidden lg:block" not in html
+    assert 'id="radar-sector-filters" class="flex flex-wrap items-center gap-1.5"' in html
+    assert 'id="radar-sector-filters" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar' not in html
+
+    radar_js = client.get("/static/js/pages/radar.js").text
+    assert "searchCompanies(" in radar_js
+    assert "get filteredCompanyWins()" in radar_js
+    assert "params.get('competitor')" in radar_js
+    assert "openCompetitorDossier(" in radar_js

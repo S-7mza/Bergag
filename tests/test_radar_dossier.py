@@ -87,10 +87,13 @@ async def test_competitor_ao_vs_bdc_split():
     res_profile = MagicMock()
     res_profile.all.return_value = [(aw_ao, "ao"), (aw_bdc, "bdc")]
 
+    res_est = MagicMock()
+    res_est.all.return_value = []
+
     res_rivals = MagicMock()
     res_rivals.all.return_value = []
 
-    mock_session.execute.side_effect = [res_years, res_profile, res_rivals]
+    mock_session.execute.side_effect = [res_years, res_profile, res_est, res_rivals]
     dossier = await radar.get_competitor_profile("TECH MAROC SARL", year=2026)
 
     assert dossier["found"] is True
@@ -109,10 +112,10 @@ async def test_buyer_ligne_budgetaire_and_concentration():
     mock_session = AsyncMock()
 
     aw1 = _make_award(1, "1/2026", "Agence Régionale X", "Acquisition d'ordinateurs et serveurs informatiques", "MONOPOLE IT", 180000.0, now_2026, devis_count=2)
-    aw2 = _make_award(2, "2/2026", "Agence Régionale X", "Fourniture de caméras de vidéosurveillance et switch réseau", "MONOPOLE IT", 150000.0, now_2026, devis_count=1)
+    aw2 = _make_award(2, "2/2026", "Agence Régionale X", "Fourniture de routeurs Wi-Fi et switch réseau", "MONOPOLE IT", 150000.0, now_2026, devis_count=1)
     aw3 = _make_award(3, "3/2026", "Agence Régionale X", "Achat d'imprimantes et onduleurs informatique", "MONOPOLE IT", 120000.0, now_2026, devis_count=3)
     aw4 = _make_award(4, "4/2026", "Agence Régionale X", "Travaux d'aménagement et peinture des bureaux", "BATI NORD", 90000.0, now_2026, devis_count=5)
-    aw5 = _make_award(5, "5/2026", "Agence Régionale X", "Travaux de climatisation et plomberie", "CLIM SUD", 70000.0, now_2026, devis_count=4)
+    aw5 = _make_award(5, "5/2026", "Agence Régionale X", "Travaux de réhabilitation et étanchéité", "CLIM SUD", 70000.0, now_2026, devis_count=4)
 
     res_years = MagicMock()
     res_years.all.return_value = [MagicMock(yr=2026)]
@@ -135,7 +138,7 @@ async def test_buyer_ligne_budgetaire_and_concentration():
     )
 
     assert dossier["found"] is True
-    assert dossier["matching_ligne_label"] == "Matériel IT, Réseau & Sécurité"
+    assert dossier["matching_ligne_label"] == "Matériel IT & Réseaux"
     assert dossier["matching_ligne"] is not None
     assert dossier["matching_ligne"]["competition_verdict"] == "monopoly"
     assert dossier["total_ao_count"] == 0
@@ -146,7 +149,7 @@ async def test_buyer_ligne_budgetaire_and_concentration():
     assert dossier["reconciliation"]["active_tenders_count"] == 3
 
     line1 = dossier["lignes_budgetaires"][0]
-    assert line1["ligne_label"] == "Matériel IT, Réseau & Sécurité"
+    assert line1["ligne_label"] == "Matériel IT & Réseaux"
     assert line1["exhaustion_pct"] == 90.0
     assert line1["remaining_mad"] == 50000.0
     assert line1["cap_status"] == "critical"
@@ -156,7 +159,7 @@ async def test_buyer_ligne_budgetaire_and_concentration():
     assert len(line1["bdcs"]) == 3
 
     line2 = dossier["lignes_budgetaires"][1]
-    assert line2["ligne_label"] == "Travaux & Aménagement"
+    assert line2["ligne_label"] == "BTP, Travaux & Aménagement"
     assert line2["exhaustion_pct"] == 32.0
     assert line2["competition_verdict"] == "competitive"
     assert line2["distinct_winners_count"] == 2
@@ -297,8 +300,8 @@ async def test_sector_market_overview_and_mobile_radar_ui():
     res_rows = MagicMock()
     res_rows.all.return_value = [
         ("Achat de PC portables et switches réseau", Decimal("200000"), "OMNIDATA SA", "ENSA Berrechid"),
-        ("Fourniture serveurs firewall et caméras IP", Decimal("300000"), "DISWAY SA", "CHU Rabat"),
-        ("Contrat de maintenance et gardiennage annuel", Decimal("100000"), "SECURITAS SARL", "ENSA Berrechid"),
+        ("Fourniture serveurs firewall et routeurs Wi-Fi", Decimal("300000"), "DISWAY SA", "CHU Rabat"),
+        ("Prestation de gardiennage et nettoyage des locaux", Decimal("100000"), "SECURITAS SARL", "ENSA Berrechid"),
     ]
     mock_session = AsyncMock()
     mock_session.execute.return_value = res_rows
@@ -312,22 +315,49 @@ async def test_sector_market_overview_and_mobile_radar_ui():
     assert overview["distinct_winners"] == 3
     assert overview["distinct_buyers"] == 2
     assert len(overview["sectors"]) == 2
-    assert overview["sectors"][0]["nature"] == "Matériel IT, Réseau & Sécurité"
+    assert overview["sectors"][0]["nature"] == "Matériel IT & Réseaux"
     assert overview["sectors"][0]["total_mad"] == 500000.0
     assert overview["sectors"][0]["avg_ticket_mad"] == 250000.0
+    assert len(overview["catalog"]) == 13  # 'all' + 12 canonical procurement sectors
 
     client = TestClient(app)
+    sectors_res = client.get("/api/analytics/sectors")
+    assert sectors_res.status_code == 200
+    assert len(sectors_res.json()) == 13
+
     page_html = client.get("/radar").text
     assert "showHeaderInfo" in page_html
     assert "mobileTab" in page_html
     assert "formatCompactMad" in page_html
     assert "radarFilters.buyerAlert" in page_html
     assert "radarFilters.sortBy" in page_html
+    assert "radar-sectors-data" in page_html
+
+    import json, re
+    m = re.search(r'<script id="radar-sectors-data" type="application/json">(.*?)</script>', page_html, re.S)
+    assert m is not None
+    embedded_sectors = json.loads(m.group(1))
+    assert len(embedded_sectors) == 13
+    assert any("Vidéosurveillance" in s["label"] for s in embedded_sectors)
+    assert any("Médical" in s["label"] for s in embedded_sectors)
 
     radar_js = client.get("/static/js/pages/radar.js").text
     assert "sourceType: 'bdc'" in radar_js
     assert "/api/analytics/sector-overview" in radar_js
     assert "/api/analytics/seasonality" in radar_js
+    assert "/api/analytics/sectors" in radar_js
+
+    # Verify sectors are loaded dynamically from src/profiles/configs/*.yaml (not hardcoded)
+    from src.engine.competitor_radar import get_radar_sector_catalog
+    from src.profiles.loader import load_all_profiles
+
+    all_profiles = load_all_profiles()
+    assert len(all_profiles) >= 13
+    yaml_catalog = get_radar_sector_catalog()
+    assert len(yaml_catalog) == 12
+    assert all(sec["keywords"] and sec["label"] and sec["short_label"] for sec in yaml_catalog)
+    assert all(sec["slug"] != "special_ai_hybrid" for sec in yaml_catalog)
+
 
 
 

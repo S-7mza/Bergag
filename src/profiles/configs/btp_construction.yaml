@@ -190,3 +190,37 @@ scoring_weights:
   semantic_similarity: 0.30
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.10
+
+radar:
+  enabled: true
+  order: 90
+  display_label: "BTP, Travaux & Aménagement"
+  short_label: "BTP & Travaux"
+  legacy_aliases:
+    - "Travaux & Aménagement"
+  keywords:
+    - "travaux"
+    - "aménagement"
+    - "amenagement"
+    - "réhabilitation"
+    - "rehabilitation"
+    - "construction"
+    - "rénovation"
+    - "renovation"
+    - "génie civil"
+    - "genie civil"
+    - "bâtiment"
+    - "batiment"
+    - "voirie"
+    - "assainissement"
+    - "hydraulique"
+    - "peinture"
+    - "étanchéité"
+    - "etancheite"
+    - "menuiserie"
+    - "carrelage"
+    - "maçonnerie"
+    - "maconnerie"
+    - "forage"
+    - "clôture"
+    - "cloture"

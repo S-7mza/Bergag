@@ -130,3 +130,32 @@ scoring_weights:
   semantic_similarity: 0.35
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.10
+
+radar:
+  enabled: true
+  order: 80
+  display_label: "Études, Conseil & Audit"
+  short_label: "Études & Audit"
+  legacy_aliases:
+    - "Études Techniques & Génie Civil"
+  keywords:
+    - "étude"
+    - "etude"
+    - "conseil"
+    - "audit"
+    - "expertise"
+    - "assistance technique"
+    - "accompagnement"
+    - "diagnostic"
+    - "contrôle technique"
+    - "controle technique"
+    - "topograph"
+    - "géotechnique"
+    - "geotechnique"
+    - "architecture"
+    - "maîtrise d'œuvre"
+    - "maitrise d'oeuvre"
+    - "formation"
+    - "séminaire"
+    - "coaching"
+    - "smsi"

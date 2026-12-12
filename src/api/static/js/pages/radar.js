@@ -40,20 +40,30 @@ function radarPage() {
             sourceType: 'bdc',
             sortBy: 'amount',
         },
-        natureTags: [
-            { id: 'all', label: 'Tous secteurs' },
-            { id: 'Matériel IT, Réseau & Sécurité', label: '🖥️ Matériel IT, Réseau & Sécurité' },
-            { id: 'Développement & Solutions IT', label: '💻 Développement & Solutions IT' },
-            { id: 'Achat Produits & Équipements', label: '📦 Achat Produits & Équipements' },
-            { id: 'Services & Maintenance', label: '🛠️ Services & Maintenance' },
-            { id: 'Travaux & Aménagement', label: '🏗️ Travaux & Aménagement' },
-            { id: 'Études, Conseil & Audit', label: '📊 Études, Conseil & Audit' },
-        ],
+        natureTags: (() => {
+            try {
+                const el = typeof document !== 'undefined' ? document.getElementById('radar-sectors-data') : null;
+                if (el && el.textContent) {
+                    const parsed = JSON.parse(el.textContent);
+                    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+                }
+            } catch (e) {}
+            return [{ id: 'all', slug: 'all', label: 'Tous secteurs', short_label: 'Tous secteurs' }];
+        })(),
         selectedCompetitor: null,
         dossierOpen: false,
         competitorDossierLoading: false,
-        competitorYear: new Date().getFullYear(),
+        competitorYear: null,
         competitorSourceFilter: 'all',
+        companySubTab: 'overview',
+        companyWinSearch: '',
+        companyNatureFilter: 'all',
+        previousRadarTab: 'competitors',
+        companyQuery: '',
+        companySuggestions: [],
+        companySuggestOpen: false,
+        companySuggestLoading: false,
+        _companySuggestTimer: null,
         selectedBuyer: null,
         buyerDossierOpen: false,
         buyerDossierLoading: false,
@@ -65,17 +75,39 @@ function radarPage() {
             const ok = await Alpine.store('app').initAuth({ requireAuth: true, allowedRoles: ['admin', 'analyst'] });
             if (!ok) return;
 
+            if (this.natureTags.length <= 1) {
+                try {
+                    const secRes = await window.BergagAPI.get('/api/analytics/sectors');
+                    if (secRes.ok) {
+                        const secTags = await secRes.json();
+                        if (Array.isArray(secTags) && secTags.length > 0) this.natureTags = secTags;
+                    }
+                } catch (e) {}
+            }
+
             const params = new URLSearchParams(window.location.search);
+            const deepCompetitor = (params.get('competitor') || params.get('company') || '').trim();
             if (params.get('winner')) this.radarFilters.winner = params.get('winner');
             if (params.get('keyword')) this.radarFilters.keyword = params.get('keyword');
             if (params.get('buyer')) this.radarFilters.buyer = params.get('buyer');
-            if (params.get('nature')) this.radarFilters.nature = params.get('nature');
+            if (params.get('nature')) {
+                const rawNat = params.get('nature').trim();
+                const foundTag = this.natureTags.find(
+                    (t) => t.id === rawNat || t.slug === rawNat || t.id.toLowerCase() === rawNat.toLowerCase()
+                );
+                this.radarFilters.nature = foundTag ? foundTag.id : rawNat;
+            }
             if (params.get('source_type')) this.radarFilters.sourceType = params.get('source_type');
-            if (params.get('tab') && ['buyers', 'competitors', 'market'].includes(params.get('tab'))) {
+            if (params.get('tab') && ['buyers', 'competitors', 'company', 'market'].includes(params.get('tab'))) {
                 this.mobileTab = params.get('tab');
             }
 
-            await this.fetchMarketRadar();
+            const tasks = [this.fetchMarketRadar()];
+            if (deepCompetitor) {
+                this.companyQuery = deepCompetitor;
+                tasks.push(this.openCompetitorDossier(deepCompetitor, null));
+            }
+            await Promise.all(tasks);
         },
 
         syncUrl() {
@@ -85,6 +117,9 @@ function radarPage() {
             if (this.radarFilters.buyer.trim()) params.set('buyer', this.radarFilters.buyer.trim());
             if (this.radarFilters.nature && this.radarFilters.nature !== 'all') params.set('nature', this.radarFilters.nature);
             if (this.radarFilters.sourceType && this.radarFilters.sourceType !== 'bdc') params.set('source_type', this.radarFilters.sourceType);
+            if (this.selectedCompetitor?.winner_name && this.mobileTab === 'company') {
+                params.set('competitor', this.selectedCompetitor.winner_name);
+            }
             if (this.mobileTab && this.mobileTab !== 'buyers') params.set('tab', this.mobileTab);
             const qs = params.toString();
             history.replaceState(null, '', qs ? `/radar?${qs}` : '/radar');
@@ -227,7 +262,11 @@ function radarPage() {
                 if (compRes.ok) this.marketRadar.competitors = await compRes.json();
                 if (buyerRes.ok) this.marketRadar.buyers = await buyerRes.json();
                 if (sectorRes && sectorRes.ok) {
-                    this.marketRadar.sectorOverview = await sectorRes.json();
+                    const secData = await sectorRes.json();
+                    this.marketRadar.sectorOverview = secData;
+                    if (Array.isArray(secData?.catalog) && secData.catalog.length > 0) {
+                        this.natureTags = secData.catalog;
+                    }
                 }
                 if (seasonRes && seasonRes.ok) {
                     this.marketRadar.seasonality = await seasonRes.json();
@@ -269,23 +308,159 @@ function radarPage() {
             this.fetchMarketRadar();
         },
 
+        companyInitials(name) {
+            const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+            if (!parts.length) return 'ST';
+            if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+            return (parts[0][0] + parts[1][0]).toUpperCase();
+        },
+
+        companyStyleBadge(comp) {
+            const style = comp?.competition_profile?.competitiveness_style || 'unknown';
+            if (style === 'price_fighter') {
+                return { icon: '⚔️', label: comp?.competition_profile?.style_label || 'Combatif Prix', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35' };
+            }
+            if (style === 'captive_specialist') {
+                return { icon: '🔒', label: comp?.competition_profile?.style_label || 'Ancrage Acheteur', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' };
+            }
+            if (style === 'balanced') {
+                return { icon: '⚖️', label: comp?.competition_profile?.style_label || 'Équilibré', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' };
+            }
+            return { icon: '🏢', label: 'Société', cls: 'bg-slate-800 text-slate-300 border-slate-700' };
+        },
+
+        maxCompanyMonthlyMad() {
+            const months = this.selectedCompetitor?.monthly_trend?.months || [];
+            let maxVal = 1;
+            for (const m of months) {
+                const v = Number(m.total_mad || 0);
+                if (v > maxVal) maxVal = v;
+            }
+            return maxVal;
+        },
+
+        maxTicketBucketCount() {
+            const buckets = this.selectedCompetitor?.ticket_distribution || [];
+            let maxVal = 1;
+            for (const b of buckets) {
+                const v = Number(b.count || 0);
+                if (v > maxVal) maxVal = v;
+            }
+            return maxVal;
+        },
+
+        get filteredCompanyWins() {
+            const wins = this.selectedCompetitor?.recent_wins || [];
+            const src = this.competitorSourceFilter || 'all';
+            const nat = this.companyNatureFilter || 'all';
+            const q = String(this.companyWinSearch || '').trim().toLowerCase();
+            return wins.filter((w) => {
+                if (src !== 'all' && w.source_type !== src) return false;
+                if (nat !== 'all' && w.nature !== nat) return false;
+                if (q) {
+                    const hay = `${w.title || ''} ${w.buyer || ''} ${w.reference || ''} ${w.nature || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+        },
+
+        scheduleCompanySearch() {
+            clearTimeout(this._companySuggestTimer);
+            const q = String(this.companyQuery || '').trim();
+            if (q.length < 2) {
+                this.companySuggestions = [];
+                this.companySuggestOpen = false;
+                return;
+            }
+            this._companySuggestTimer = setTimeout(() => this.searchCompanies(false), 220);
+        },
+
+        async searchCompanies(openTopOnExact = true) {
+            const q = String(this.companyQuery || '').trim();
+            if (!q) {
+                this.companySuggestions = [];
+                this.companySuggestOpen = false;
+                return;
+            }
+            this.companySuggestLoading = true;
+            try {
+                const params = new URLSearchParams({
+                    winner: q,
+                    limit: '10',
+                    page: '1',
+                    source_type: 'all',
+                    sort_by: 'amount',
+                });
+                const res = await window.BergagAPI.get('/api/analytics/competitors?' + params.toString());
+                if (res.ok) {
+                    const rows = await res.json();
+                    this.companySuggestions = Array.isArray(rows) ? rows : [];
+                    this.companySuggestOpen = this.companySuggestions.length > 0;
+                    if (openTopOnExact && this.companySuggestions.length > 0) {
+                        const exact = this.companySuggestions.find(
+                            (r) => String(r.winner_name || '').trim().toLowerCase() === q.toLowerCase()
+                        );
+                        if (exact || this.companySuggestions.length === 1) {
+                            const pick = exact || this.companySuggestions[0];
+                            this.companySuggestOpen = false;
+                            await this.openCompetitorDossier(pick.winner_name, null);
+                        }
+                    } else if (openTopOnExact && this.companySuggestions.length === 0) {
+                        // Direct exact lookup fallback in case it appears outside top limit
+                        await this.openCompetitorDossier(q, null);
+                    }
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur recherche société.', 'error');
+            } finally {
+                this.companySuggestLoading = false;
+            }
+        },
+
+        backToRadarLists() {
+            this.mobileTab = (this.previousRadarTab && this.previousRadarTab !== 'company') ? this.previousRadarTab : 'competitors';
+            this.syncUrl();
+        },
+
         async openCompetitorDossier(winnerName, yearOverride = undefined) {
             if (!winnerName) return;
-            this.dossierOpen = true;
+            const cleanName = String(winnerName).trim();
+            if (this.mobileTab !== 'company') {
+                this.previousRadarTab = this.mobileTab || 'competitors';
+            }
+            this.buyerDossierOpen = false;
+            this.dossierOpen = false;
+            this.companySuggestOpen = false;
+            this.companyQuery = cleanName;
+            this.mobileTab = 'company';
             this.competitorDossierLoading = true;
-            this.selectedCompetitor = { winner_name: winnerName };
+            this.selectedCompetitor = { winner_name: cleanName };
             this.competitorSourceFilter = 'all';
+            this.companyNatureFilter = 'all';
+            this.companyWinSearch = '';
+            this.companySubTab = 'overview';
             if (yearOverride !== undefined) this.competitorYear = yearOverride;
+            this.syncUrl();
+
             const qs = this.competitorYear ? `?year=${encodeURIComponent(this.competitorYear)}` : '';
             try {
-                const res = await window.BergagAPI.get(`/api/analytics/competitors/${encodeURIComponent(winnerName)}${qs}`);
+                const res = await window.BergagAPI.get(`/api/analytics/competitors/${encodeURIComponent(cleanName)}${qs}`);
                 if (res.ok) {
                     this.selectedCompetitor = await res.json();
                 } else {
-                    this.selectedCompetitor = { winner_name: winnerName, found: false, recent_wins: [], years_available: [] };
+                    this.selectedCompetitor = {
+                        winner_name: cleanName,
+                        found: false,
+                        recent_wins: [],
+                        years_available: [],
+                        nature_breakdown: [],
+                        top_client_buyers_detail: [],
+                        before_sales_insights: [],
+                    };
                 }
             } catch (e) {
-                Alpine.store('app').showToast('Erreur ouverture dossier concurrent.', 'error');
+                Alpine.store('app').showToast('Erreur ouverture dashboard société.', 'error');
             } finally {
                 this.competitorDossierLoading = false;
             }

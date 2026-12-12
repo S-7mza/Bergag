@@ -39,11 +39,22 @@ class PricingDefaults(BaseModel):
     default_tva_rate: float = 20.0
     default_base_cost_ht: float = 25000.0
 
+
+class RadarConfig(BaseModel):
+    enabled: bool = True
+    display_label: str | None = None
+    short_label: str | None = None
+    order: int = 100
+    legacy_aliases: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+
+
 class CompanyProfileSchema(BaseModel):
     version: str = "1.0"
     tenant_id: str
     profile_id: str | None = None
     profile_name: str
+    is_active: bool = True
     icon: str | None = None
     description: str | None = None
     contact_email: str | None = None
@@ -53,5 +64,6 @@ class CompanyProfileSchema(BaseModel):
     negative_constraints: NegativeConstraints
     scoring_weights: ScoringWeights
     pricing_defaults: PricingDefaults = Field(default_factory=PricingDefaults)
+    radar: RadarConfig = Field(default_factory=RadarConfig)
     show_hardware_dependency: bool | None = None
     expert_prompt: str | None = None

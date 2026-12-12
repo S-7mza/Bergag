@@ -144,3 +144,32 @@ scoring_weights:
   semantic_similarity: 0.30
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.10
+
+radar:
+  enabled: true
+  order: 60
+  display_label: "Véhicules & Carburant"
+  short_label: "Véhicules"
+  legacy_aliases: []
+  keywords:
+    - "véhicule"
+    - "vehicule"
+    - "voiture"
+    - "camion"
+    - "engin"
+    - "utilitaire"
+    - "ambulance"
+    - "motocycle"
+    - "pièce de rechange"
+    - "pieces de rechange"
+    - "pneumatique"
+    - "pneu"
+    - "carburant"
+    - "gasoil"
+    - "essence"
+    - "lubrifiant"
+    - "vignette carburant"
+    - "location de voiture"
+    - "location de véhicule"
+    - "transport du personnel"
+    - "parc auto"

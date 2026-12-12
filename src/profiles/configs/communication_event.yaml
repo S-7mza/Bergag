@@ -147,3 +147,34 @@ scoring_weights:
   semantic_similarity: 0.30
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.10
+
+radar:
+  enabled: true
+  order: 120
+  display_label: "Com., Événementiel & Restauration"
+  short_label: "Com. & Évents"
+  legacy_aliases: []
+  keywords:
+    - "impression"
+    - "imprimerie"
+    - "événement"
+    - "evenement"
+    - "événementiel"
+    - "evenementiel"
+    - "communication"
+    - "audiovisuel"
+    - "sonorisation"
+    - "signalétique"
+    - "signaletique"
+    - "restauration"
+    - "traiteur"
+    - "pause-café"
+    - "pause café"
+    - "hébergement"
+    - "hebergement"
+    - "hôtellerie"
+    - "hotellerie"
+    - "billetterie"
+    - "banderole"
+    - "dépliant"
+    - "depliant"

@@ -93,7 +93,13 @@ async def radar_page(
     ssr_user: Optional[User] = Depends(get_optional_current_user),
 ):
     """Market Radar & Competitor Intelligence page."""
-    return templates.TemplateResponse(request, "pages/radar.html", _page_ctx(ssr_user, active_nav="radar"))
+    from src.engine.competitor_radar import get_radar_sector_tags
+
+    return templates.TemplateResponse(
+        request,
+        "pages/radar.html",
+        _page_ctx(ssr_user, active_nav="radar", radar_sectors=get_radar_sector_tags()),
+    )
 
 
 @router.get("/tuner", response_class=HTMLResponse)

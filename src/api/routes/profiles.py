@@ -2,12 +2,22 @@ import logging
 import re
 from datetime import datetime
 from typing import Any, Dict, List
-from fastapi import APIRouter, Depends, HTTPException
+
+import yaml
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from src.api.auth import User, get_current_user, require_role, user_can_access_profile
 from src.engine.scoring_cascade import ScoringCascadeEngine
-from src.profiles.loader import DEFAULT_SECTOR_ICONS, delete_profile, load_all_profiles, load_profile, save_profile
-from src.profiles.schema import CatalogItem, CompanyProfileSchema, MacroFilters, NegativeConstraints, ScoringWeights
+from src.profiles.loader import (
+    DEFAULT_SECTOR_ICONS,
+    PROFILES_DIR,
+    delete_profile,
+    load_all_profiles,
+    load_profile,
+    save_profile,
+    set_profile_active,
+)
+from src.profiles.schema import CompanyProfileSchema, MacroFilters, NegativeConstraints, ScoringWeights
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Sector Profiles"])
@@ -24,31 +34,94 @@ ALL_SECTORS_PROFILE = CompanyProfileSchema(
         prestation_types=[],
         geographic_coverage={"mode": "national"},
         financial_bands={"min_amount_mad": 0.0, "max_amount_mad": 500000.0},
-        minimum_deadline_hours=0
+        minimum_deadline_hours=0,
     ),
     catalog=[],
     negative_constraints=NegativeConstraints(keywords=[], disallowed_buyer_types=[]),
-    scoring_weights=ScoringWeights(line_item_coverage=0.25, semantic_similarity=0.25, feasibility_proximity=0.25, commercial_attractiveness=0.25)
+    scoring_weights=ScoringWeights(
+        line_item_coverage=0.25,
+        semantic_similarity=0.25,
+        feasibility_proximity=0.25,
+        commercial_attractiveness=0.25,
+    ),
 )
 
+_DEFAULT_MACRO_FILTERS: Dict[str, Any] = {
+    "categories": ["Fournitures", "Services", "Travaux"],
+    "prestation_types": [],
+    "geographic_coverage": {"mode": "national", "preferred_regions": ["Casablanca-Settat", "Rabat-Salé-Kénitra"], "max_travel_distance_km": 600},
+    "financial_bands": {"min_amount_mad": 5000.0, "max_amount_mad": 500000.0},
+    "minimum_deadline_hours": 24,
+}
+_DEFAULT_SCORING_WEIGHTS: Dict[str, Any] = {
+    "line_item_coverage": 0.45,
+    "semantic_similarity": 0.30,
+    "feasibility_proximity": 0.15,
+    "commercial_attractiveness": 0.10,
+    "ai_engine_weight": 0.35,
+    "cascade_weight": 0.65,
+}
+_DEFAULT_PRICING: Dict[str, Any] = {
+    "default_margin_pct": 25.0,
+    "min_margin_pct": 10.0,
+    "max_margin_pct": 55.0,
+    "default_logistics_mad": 1500.0,
+    "default_tva_rate": 20.0,
+    "default_base_cost_ht": 25000.0,
+}
+
+
+def _sanitize_slug(raw: str) -> str:
+    slug = re.sub(r"[^a-z0-9_]", "_", (raw or "").strip().lower()).strip("_")
+    slug = re.sub(r"_+", "_", slug)
+    return slug
+
+
+def _invalidate_profile_runtime_caches(profile_id: str) -> None:
+    try:
+        from src.api.routes.feed import invalidate_feed_cache
+
+        _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
+        if isinstance(_STAGE23_CACHE, dict):
+            _STAGE23_CACHE.clear()
+        invalidate_feed_cache(profile_id)
+    except Exception:
+        pass
+
+
+def _split_kws(val: Any) -> List[str]:
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if str(x).strip()]
+    if isinstance(val, str):
+        return [x.strip() for x in re.split(r"[,;\n]+", val) if x.strip()]
+    return []
+
+
 @router.get("/profiles")
-async def get_available_profiles(user: User = Depends(get_current_user)):
-    """Lists all authorized company profiles with rich metadata, catalog item counts, keywords, and AI scoring weights"""
-    profiles = load_all_profiles()
+async def get_available_profiles(
+    include_inactive: bool = Query(False, description="Include inactive draft YAML profiles (admin only)"),
+    user: User = Depends(get_current_user),
+):
+    """Lists all authorized company profiles with YAML metadata, keywords, active state, and AI scoring weights."""
+    allow_inactive = bool(include_inactive and getattr(user, "role", "") == "admin")
+    profiles = load_all_profiles(include_inactive=allow_inactive)
     res = []
     if user_can_access_profile(user, "all"):
         res.append({
             "id": "all",
             "tenant_id": "all",
             "profile_name": "Tous les Secteurs",
+            "is_active": True,
             "icon": "🌐",
-            "description": "Mode Global : Recherche transversale multi-secteurs sans restrictions de profil",
+            "description": "Mode Global : Recherche transversale multi-secteurs sans restrictions ni contraintes de profil",
             "categories": ["Fournitures", "Services", "Travaux"],
             "catalog_count": 0,
             "keywords_count": 0,
             "negative_keywords_count": 0,
             "scoring_mode": "cascade",
             "scoring_weights": {},
+            "pricing_defaults": {},
+            "radar": {"enabled": False},
             "positive_keywords_sample": [],
             "negative_keywords_sample": [],
             "file_name": "global",
@@ -69,6 +142,7 @@ async def get_available_profiles(user: User = Depends(get_current_user)):
             "id": pid,
             "tenant_id": p.tenant_id,
             "profile_name": p.profile_name,
+            "is_active": bool(getattr(p, "is_active", True)),
             "icon": p.icon or DEFAULT_SECTOR_ICONS.get(p.profile_id or "", "🏷️"),
             "description": p.description or f"Secteur {p.profile_name}",
             "categories": p.macro_filters.categories,
@@ -77,15 +151,18 @@ async def get_available_profiles(user: User = Depends(get_current_user)):
             "negative_keywords_count": len(p.negative_constraints.keywords),
             "scoring_mode": getattr(p, "scoring_mode", "cascade"),
             "scoring_weights": p.scoring_weights.model_dump() if p.scoring_weights else {},
+            "pricing_defaults": p.pricing_defaults.model_dump() if getattr(p, "pricing_defaults", None) else {},
+            "radar": p.radar.model_dump() if getattr(p, "radar", None) else {},
             "positive_keywords_sample": list(dict.fromkeys(pos_kws))[:8],
             "negative_keywords_sample": list(p.negative_constraints.keywords)[:8],
             "file_name": f"{pid}.yaml",
         })
     return res
 
+
 @router.get("/profiles/{profile_id}")
 async def get_profile_detail(profile_id: str, user: User = Depends(get_current_user)):
-    """Returns full details of an authorized sector profile including catalog items and weights"""
+    """Returns full details of an authorized sector profile including catalog items and weights."""
     if not user_can_access_profile(user, profile_id):
         raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{profile_id}' pour votre compte.")
     if profile_id.lower().strip() in ("all", "tous", "all_sectors", "*"):
@@ -103,59 +180,170 @@ async def get_profile_detail(profile_id: str, user: User = Depends(get_current_u
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"Secteur '{profile_id}' non trouvé")
 
+
+@router.get("/profiles/{profile_id}/yaml")
+async def get_profile_yaml(
+    profile_id: str,
+    user: User = Depends(require_role(["admin"])),
+):
+    """Returns the raw YAML file content and parsed schema for an admin YAML editor."""
+    clean_slug = _sanitize_slug(profile_id)
+    if not clean_slug or clean_slug in ("all", "tous", "all_sectors"):
+        raise HTTPException(status_code=400, detail="Profil système sans fichier YAML.")
+    yaml_path = PROFILES_DIR / f"{clean_slug}.yaml"
+    if not yaml_path.exists():
+        raise HTTPException(status_code=404, detail=f"Fichier '{clean_slug}.yaml' introuvable")
+    prof = load_profile(clean_slug)
+    return {
+        "id": clean_slug,
+        "file_name": f"{clean_slug}.yaml",
+        "yaml_content": yaml_path.read_text(encoding="utf-8"),
+        "profile": prof.model_dump(),
+    }
+
+
+@router.put("/profiles/{profile_id}/yaml")
+async def update_profile_raw_yaml(
+    profile_id: str,
+    payload: Dict[str, Any],
+    user: User = Depends(require_role(["admin"])),
+):
+    """Validates and writes raw YAML content directly to `src/profiles/configs/<profile_id>.yaml`."""
+    clean_slug = _sanitize_slug(profile_id)
+    if not clean_slug or clean_slug in ("all", "tous", "all_sectors"):
+        raise HTTPException(status_code=400, detail="Profil système non modifiable.")
+    raw_yaml = payload.get("yaml_content")
+    if not isinstance(raw_yaml, str) or not raw_yaml.strip():
+        raise HTTPException(status_code=400, detail="Contenu YAML requis.")
+    try:
+        parsed = yaml.safe_load(raw_yaml)
+        if not isinstance(parsed, dict):
+            raise ValueError("Le document YAML doit être un objet clé/valeur.")
+        if "tenant_id" not in parsed:
+            parsed["tenant_id"] = f"{clean_slug}-morocco"
+        if "profile_name" not in parsed:
+            parsed["profile_name"] = clean_slug.replace("_", " ").title()
+        saved = save_profile(parsed, clean_slug)
+        _invalidate_profile_runtime_caches(clean_slug)
+        return {
+            "success": True,
+            "message": f"Fichier {clean_slug}.yaml validé et sauvegardé",
+            "profile": saved.model_dump(),
+        }
+    except Exception as e:
+        logger.error(f"Error saving raw YAML for {clean_slug}: {e}")
+        raise HTTPException(status_code=400, detail=f"YAML invalide : {str(e)}")
+
+
+@router.patch("/profiles/{profile_id}/status")
+async def toggle_profile_status(
+    profile_id: str,
+    payload: Dict[str, Any],
+    user: User = Depends(require_role(["admin"])),
+):
+    """Activates or deactivates a YAML sector profile (`is_active: true/false`)."""
+    clean_slug = _sanitize_slug(profile_id)
+    if not clean_slug or clean_slug in ("all", "tous", "all_sectors"):
+        raise HTTPException(status_code=400, detail="Profil système non modifiable.")
+    if "is_active" not in payload:
+        raise HTTPException(status_code=400, detail="Le champ 'is_active' est obligatoire.")
+    try:
+        saved = set_profile_active(clean_slug, bool(payload["is_active"]))
+        _invalidate_profile_runtime_caches(clean_slug)
+        state_lbl = "activé" if saved.is_active else "désactivé"
+        return {
+            "success": True,
+            "id": clean_slug,
+            "is_active": saved.is_active,
+            "message": f"Secteur '{saved.profile_name}' {state_lbl}",
+            "profile": saved.model_dump(),
+        }
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Secteur '{clean_slug}' introuvable")
+
+
 @router.put("/profiles/{profile_id}")
 async def update_profile_configuration(
     profile_id: str,
     payload: Dict[str, Any],
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_role(["admin"])),
 ):
-    """Updates an existing sector profile, modifying its keywords, weights, categories, or negative constraints (Admin only)"""
+    """Updates an existing sector profile YAML, preserving existing sections when omitted."""
     if profile_id.lower().strip() in ("all", "tous", "all_sectors", "*"):
         raise HTTPException(status_code=400, detail="Le profil global 'Tous les Secteurs' est un profil système non modifiable.")
+    clean_slug = _sanitize_slug(profile_id)
     try:
-        # Preserve or assign tenant_id & profile_id
-        if "tenant_id" not in payload:
-            payload["tenant_id"] = f"{profile_id}-tenant"
-        if "profile_name" not in payload:
-            payload["profile_name"] = profile_id.replace("_", " ").title()
+        existing_data: Dict[str, Any] = {}
+        try:
+            existing_data = load_profile(clean_slug).model_dump(exclude={"profile_id"})
+        except FileNotFoundError:
+            existing_data = {}
 
-        saved = save_profile(payload, profile_id)
-        # Invalidate evaluation caches & 24h scored feed cache for this profile
-        from src.api.routes.feed import invalidate_feed_cache
-        _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
-        if isinstance(_STAGE23_CACHE, dict):
-            _STAGE23_CACHE.clear()
-        invalidate_feed_cache(profile_id)
+        merged = dict(existing_data)
+        for k, v in payload.items():
+            if k not in ("id", "profile_id", "positive_keywords", "negative_keywords"):
+                merged[k] = v
+
+        if "tenant_id" not in merged:
+            merged["tenant_id"] = f"{clean_slug}-tenant"
+        if "profile_name" not in merged:
+            merged["profile_name"] = clean_slug.replace("_", " ").title()
+        if "macro_filters" not in merged:
+            merged["macro_filters"] = dict(_DEFAULT_MACRO_FILTERS)
+        if "catalog" not in merged:
+            merged["catalog"] = []
+        if "negative_constraints" not in merged:
+            merged["negative_constraints"] = {"keywords": [], "disallowed_buyer_types": []}
+        if "scoring_weights" not in merged:
+            merged["scoring_weights"] = dict(_DEFAULT_SCORING_WEIGHTS)
+
+        pos_kws = _split_kws(payload.get("positive_keywords"))
+        if pos_kws:
+            custom_item = {
+                "id": "user_priority_focus",
+                "label": "Mots-clés prioritaires",
+                "weight": 1.3,
+                "synonyms_fr": pos_kws,
+                "synonyms_ar": [],
+                "technical_keywords": pos_kws,
+            }
+            merged["catalog"] = [custom_item] + [
+                c for c in merged.get("catalog", []) if isinstance(c, dict) and c.get("id") != "user_priority_focus"
+            ]
+
+        if "negative_keywords" in payload:
+            merged["negative_constraints"]["keywords"] = _split_kws(payload.get("negative_keywords"))
+
+        saved = save_profile(merged, clean_slug)
+        _invalidate_profile_runtime_caches(clean_slug)
 
         return {
             "success": True,
             "message": f"Secteur '{saved.profile_name}' mis à jour avec succès",
-            "profile": saved.model_dump()
+            "profile": saved.model_dump(),
         }
     except Exception as e:
         logger.error(f"Error updating profile {profile_id}: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail=f"Erreur mise à jour secteur: {str(e)}")
+
 
 @router.post("/profiles")
 async def create_new_sector_profile(
     payload: Dict[str, Any],
     user: User = Depends(require_role(["admin"])),
 ):
-    """Creates a new sector profile with optional template cloning, keywords, weights, and categories (Admin only)."""
+    """Creates a new sector YAML profile with complete defaults or cloned from an existing YAML (Admin only)."""
     name = (payload.get("profile_name") or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Le nom du secteur est obligatoire")
 
-    slug = (payload.get("id") or "").strip().lower() or re.sub(r"[^a-z0-9_]", "_", name.lower()).strip("_")
+    slug = _sanitize_slug(payload.get("id") or "") or _sanitize_slug(name)
     if not slug or slug in ("all", "tous", "all_sectors"):
         slug = f"sector_{int(datetime.now().timestamp())}"
 
-    def _split_kws(val: Any) -> List[str]:
-        if isinstance(val, list):
-            return [str(x).strip() for x in val if str(x).strip()]
-        if isinstance(val, str):
-            return [x.strip() for x in re.split(r"[,;\n]+", val) if x.strip()]
-        return []
+    target_path = PROFILES_DIR / f"{slug}.yaml"
+    if target_path.exists() and not payload.get("overwrite"):
+        raise HTTPException(status_code=409, detail=f"Le fichier '{slug}.yaml' existe déjà. Choisissez un autre identifiant.")
 
     template_id = (payload.get("template_profile_id") or "").strip()
     base_data: Dict[str, Any] = {}
@@ -166,34 +354,38 @@ async def create_new_sector_profile(
         except FileNotFoundError:
             base_data = {}
 
+    is_active = bool(payload["is_active"]) if "is_active" in payload else True
+
+    default_radar = dict(base_data.get("radar") or {})
+    incoming_radar = payload.get("radar") if isinstance(payload.get("radar"), dict) else {}
+    radar_kws = _split_kws(incoming_radar.get("keywords")) or _split_kws(payload.get("positive_keywords")) or list(default_radar.get("keywords") or [])
+    radar_payload = {
+        "enabled": incoming_radar.get("enabled", default_radar.get("enabled", True)),
+        "display_label": incoming_radar.get("display_label") or name,
+        "short_label": incoming_radar.get("short_label") or (name[:22].strip()),
+        "order": int(incoming_radar.get("order", default_radar.get("order", 150))),
+        "legacy_aliases": list(incoming_radar.get("legacy_aliases") or []),
+        "keywords": radar_kws,
+    }
+
     profile_payload: Dict[str, Any] = {
         "version": base_data.get("version", "1.0"),
-        "tenant_id": payload.get("tenant_id") or f"{slug}-tenant",
+        "tenant_id": payload.get("tenant_id") or f"{slug}-morocco",
         "profile_name": name,
+        "is_active": is_active,
         "icon": payload.get("icon") or base_data.get("icon") or "🏷️",
-        "description": payload.get("description") or base_data.get("description") or f"Profil dédié : {name}",
-        "contact_email": payload.get("contact_email") or base_data.get("contact_email"),
-        "scoring_mode": payload.get("scoring_mode") or base_data.get("scoring_mode") or "hybrid",
-        "macro_filters": payload.get("macro_filters") or base_data.get("macro_filters") or {
-            "categories": ["Fournitures", "Services", "Travaux"],
-            "prestation_types": [],
-            "geographic_coverage": {"mode": "national"},
-            "financial_bands": {"min_amount_mad": 5000.0, "max_amount_mad": 500000.0},
-            "minimum_deadline_hours": 24,
-        },
+        "description": payload.get("description") or base_data.get("description") or f"Profil sectoriel : {name}",
+        "contact_email": payload.get("contact_email") or base_data.get("contact_email") or "contact@morocco-procure.ma",
+        "scoring_mode": payload.get("scoring_mode") or base_data.get("scoring_mode") or "cascade_only",
+        "macro_filters": payload.get("macro_filters") or base_data.get("macro_filters") or dict(_DEFAULT_MACRO_FILTERS),
         "catalog": payload.get("catalog") if "catalog" in payload else list(base_data.get("catalog") or []),
         "negative_constraints": payload.get("negative_constraints") or base_data.get("negative_constraints") or {
             "keywords": [],
             "disallowed_buyer_types": [],
         },
-        "scoring_weights": payload.get("scoring_weights") or base_data.get("scoring_weights") or {
-            "line_item_coverage": 0.45,
-            "semantic_similarity": 0.30,
-            "feasibility_proximity": 0.15,
-            "commercial_attractiveness": 0.10,
-            "ai_engine_weight": 0.35,
-            "cascade_weight": 0.65,
-        },
+        "scoring_weights": payload.get("scoring_weights") or base_data.get("scoring_weights") or dict(_DEFAULT_SCORING_WEIGHTS),
+        "pricing_defaults": payload.get("pricing_defaults") or base_data.get("pricing_defaults") or dict(_DEFAULT_PRICING),
+        "radar": radar_payload,
     }
 
     if "categories" in payload and isinstance(payload["categories"], list) and payload["categories"]:
@@ -212,6 +404,16 @@ async def create_new_sector_profile(
         profile_payload["catalog"] = [custom_item] + [
             c for c in profile_payload["catalog"] if isinstance(c, dict) and c.get("id") != "user_priority_focus"
         ]
+    elif not profile_payload["catalog"]:
+        starter_kws = [w for w in re.split(r"[\s,;&/]+", name.lower()) if len(w) >= 3]
+        profile_payload["catalog"] = [{
+            "id": "core_scope",
+            "label": name,
+            "weight": 1.0,
+            "synonyms_fr": starter_kws or [name.lower()],
+            "synonyms_ar": [],
+            "technical_keywords": [],
+        }]
 
     neg_kws = _split_kws(payload.get("negative_keywords"))
     if neg_kws:
@@ -223,19 +425,26 @@ async def create_new_sector_profile(
 
     try:
         saved = save_profile(profile_payload, slug)
+        _invalidate_profile_runtime_caches(slug)
         return {
             "success": True,
-            "message": f"Nouveau secteur '{saved.profile_name}' créé avec succès",
+            "message": f"Nouveau secteur '{saved.profile_name}' créé ({slug}.yaml)",
             "profile_id": slug,
+            "file_name": f"{slug}.yaml",
+            "is_active": saved.is_active,
             "profile": saved.model_dump(),
         }
     except Exception as e:
         logger.error(f"Error creating profile: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail=f"Erreur création secteur: {str(e)}")
 
+
 @router.delete("/profiles/{profile_id}")
-async def remove_sector_profile(profile_id: str):
-    """Deletes a custom sector profile (standard profiles cannot be deleted)"""
+async def remove_sector_profile(
+    profile_id: str,
+    user: User = Depends(require_role(["admin"])),
+):
+    """Deletes a custom sector profile YAML (core system profiles cannot be deleted)."""
     protected = {"all", "it_hardware", "software_data", "cctv_security"}
     if profile_id in protected:
         raise HTTPException(status_code=403, detail="Les secteurs standards du système ne peuvent pas être supprimés")
@@ -243,6 +452,6 @@ async def remove_sector_profile(profile_id: str):
     success = delete_profile(profile_id)
     if not success:
         raise HTTPException(status_code=404, detail=f"Secteur '{profile_id}' introuvable")
+    _invalidate_profile_runtime_caches(profile_id)
 
     return {"success": True, "message": f"Secteur '{profile_id}' supprimé avec succès"}
-

@@ -57,12 +57,13 @@ def load_profile(profile_path: Path | str) -> CompanyProfileSchema:
     _PROFILE_MTIME_CACHE[path] = (mtime, prof)
     return prof
 
-def load_all_profiles() -> list[CompanyProfileSchema]:
+def load_all_profiles(include_inactive: bool = False) -> list[CompanyProfileSchema]:
     global _ALL_PROFILES_CACHE
     yaml_files = sorted(PROFILES_DIR.glob("*.yaml")) if PROFILES_DIR.exists() else []
     sig = tuple((p.name, p.stat().st_mtime) for p in yaml_files)
     if _ALL_PROFILES_CACHE and _ALL_PROFILES_CACHE[0] == sig:
-        return list(_ALL_PROFILES_CACHE[1])
+        cached_list = list(_ALL_PROFILES_CACHE[1])
+        return cached_list if include_inactive else [p for p in cached_list if getattr(p, "is_active", True)]
 
     profiles = []
     # Preferred display order
@@ -83,7 +84,7 @@ def load_all_profiles() -> list[CompanyProfileSchema]:
         if yaml_file.name not in seen:
             profiles.append(load_profile(yaml_file))
     _ALL_PROFILES_CACHE = (sig, profiles)
-    return list(profiles)
+    return list(profiles) if include_inactive else [p for p in profiles if getattr(p, "is_active", True)]
 
 def resolve_profile_slug(name_or_slug: Optional[str]) -> str:
     """Maps a CompanyProfile display name, unique tenant_id, or slug to its canonical profile_id slug."""
@@ -91,7 +92,7 @@ def resolve_profile_slug(name_or_slug: Optional[str]) -> str:
     if not raw:
         return ""
     low = raw.lower()
-    profiles = load_all_profiles()
+    profiles = load_all_profiles(include_inactive=True)
     tenant_counts: Dict[str, int] = {}
     for p in profiles:
         tid = (p.tenant_id or "").strip().lower()
@@ -127,6 +128,15 @@ def save_profile(profile_data: Dict[str, Any], slug: str) -> CompanyProfileSchem
 
     invalidate_profile_loader_cache()
     return validated
+
+def set_profile_active(slug: str, is_active: bool) -> CompanyProfileSchema:
+    """Toggles `is_active` in an existing sector YAML file and persists it cleanly."""
+    clean_slug = slug.strip().lower().replace(" ", "_")
+    prof = load_profile(clean_slug)
+    data = prof.model_dump(exclude={"profile_id"})
+    data["is_active"] = bool(is_active)
+    return save_profile(data, clean_slug)
+
 
 def delete_profile(slug: str) -> bool:
     """Deletes a custom profile configuration file"""

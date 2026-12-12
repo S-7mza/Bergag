@@ -1,11 +1,59 @@
 /**
- * Page controller for /admin/profils (Declarative YAML Sector Profiles & AI Scoring).
+ * Page controller for /admin/profils (Declarative YAML Sector Profiles Studio).
  */
 function adminProfilesPage() {
     return {
         availableProfiles: [],
         selectedProfile: localStorage.getItem('bergag_selected_profile') || 'it_hardware',
+        statusFilter: 'all',
         loading: false,
+        saving: false,
+
+        // Create / Clone Modal state
+        createOpen: false,
+        createForm: {
+            template_profile_id: '',
+            profile_name: '',
+            id: '',
+            icon: '🏷️',
+            description: '',
+            is_active: true,
+            scoring_mode: 'cascade_only',
+            categories: ['Fournitures', 'Services', 'Travaux'],
+            positive_keywords: '',
+            negative_keywords: '',
+            min_amount_mad: 5000,
+            max_amount_mad: 500000,
+            default_margin_pct: 25,
+            default_tva_rate: 20,
+            radar_enabled: true,
+            radar_short_label: '',
+        },
+
+        // Edit Modal state (Params + Raw YAML)
+        editOpen: false,
+        editTab: 'params',
+        editingProfileId: '',
+        editingRawYaml: '',
+        editForm: {
+            profile_name: '',
+            icon: '🏷️',
+            is_active: true,
+            description: '',
+            scoring_mode: 'cascade_only',
+            categories: ['Fournitures', 'Services', 'Travaux'],
+            positive_keywords: '',
+            negative_keywords: '',
+            min_amount_mad: 5000,
+            max_amount_mad: 500000,
+            default_margin_pct: 25,
+            default_tva_rate: 20,
+            ai_engine_weight: 0.0,
+            cascade_weight: 1.0,
+            radar_enabled: true,
+            radar_display_label: '',
+            radar_short_label: '',
+        },
 
         async init() {
             const ok = await Alpine.store('app').initAuth({ requireAdmin: true });
@@ -14,16 +62,35 @@ function adminProfilesPage() {
             }
         },
 
+        get sectorProfiles() {
+            return (this.availableProfiles || []).filter((p) => p.id !== 'all');
+        },
+
+        get activeProfilesCount() {
+            return this.sectorProfiles.filter((p) => p.is_active !== false).length;
+        },
+
+        get inactiveProfilesCount() {
+            return this.sectorProfiles.filter((p) => p.is_active === false).length;
+        },
+
+        get filteredProfiles() {
+            const list = this.sectorProfiles;
+            if (this.statusFilter === 'active') return list.filter((p) => p.is_active !== false);
+            if (this.statusFilter === 'inactive') return list.filter((p) => p.is_active === false);
+            return list;
+        },
+
         async fetchProfiles() {
             this.loading = true;
             try {
-                const res = await window.BergagAPI.get('/api/profiles');
+                const res = await window.BergagAPI.get('/api/profiles?include_inactive=true');
                 if (res.ok) {
                     this.availableProfiles = await res.json();
                 }
             } catch (e) {
                 console.error('Error fetching profiles:', e);
-                Alpine.store('app').showToast('Erreur lors du chargement des profils.', 'error');
+                Alpine.store('app').showToast('Erreur lors du chargement des profils YAML.', 'error');
             } finally {
                 this.loading = false;
             }
@@ -33,6 +100,313 @@ function adminProfilesPage() {
             this.selectedProfile = profileId;
             localStorage.setItem('bergag_selected_profile', profileId);
             window.location.href = `/?profile=${encodeURIComponent(profileId)}`;
+        },
+
+        async toggleProfileStatus(prof, targetState) {
+            if (!prof || !prof.id) return;
+            this.saving = true;
+            try {
+                const res = await window.BergagAPI.request(`/api/profiles/${encodeURIComponent(prof.id)}/status`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ is_active: Boolean(targetState) }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    Alpine.store('app').showToast(data.message || 'Statut YAML mis à jour.', 'success');
+                    await this.fetchProfiles();
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur changement de statut.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        suggestSlug(name) {
+            return String(name || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '_')
+                .replace(/^_+|_+$/g, '')
+                .slice(0, 48);
+        },
+
+        onCreateNameChange() {
+            if (!this._manualSlugEdited) {
+                this.createForm.id = this.suggestSlug(this.createForm.profile_name);
+            }
+        },
+
+        _manualSlugEdited: false,
+
+        async openCreateModal(templateId = '') {
+            this._manualSlugEdited = false;
+            this.createForm = {
+                template_profile_id: templateId || '',
+                profile_name: '',
+                id: '',
+                icon: '🏷️',
+                description: '',
+                is_active: true,
+                scoring_mode: 'cascade_only',
+                categories: ['Fournitures', 'Services', 'Travaux'],
+                positive_keywords: '',
+                negative_keywords: '',
+                min_amount_mad: 5000,
+                max_amount_mad: 500000,
+                default_margin_pct: 25,
+                default_tva_rate: 20,
+                radar_enabled: true,
+                radar_short_label: '',
+            };
+            if (templateId) {
+                await this.applyCreateTemplate(templateId);
+            }
+            this.createOpen = true;
+        },
+
+        async applyCreateTemplate(templateId) {
+            if (!templateId) return;
+            try {
+                const res = await window.BergagAPI.get(`/api/profiles/${encodeURIComponent(templateId)}`);
+                if (!res.ok) return;
+                const d = await res.json();
+                this.createForm.icon = d.icon || '🏷️';
+                this.createForm.scoring_mode = d.scoring_mode || 'cascade_only';
+                this.createForm.categories = Array.isArray(d.macro_filters?.categories)
+                    ? [...d.macro_filters.categories]
+                    : ['Fournitures', 'Services', 'Travaux'];
+                this.createForm.min_amount_mad = d.macro_filters?.financial_bands?.min_amount_mad ?? 5000;
+                this.createForm.max_amount_mad = d.macro_filters?.financial_bands?.max_amount_mad ?? 500000;
+                this.createForm.default_margin_pct = d.pricing_defaults?.default_margin_pct ?? 25;
+                this.createForm.default_tva_rate = d.pricing_defaults?.default_tva_rate ?? 20;
+                this.createForm.negative_keywords = (d.negative_constraints?.keywords || []).join(', ');
+                this.createForm.radar_enabled = d.radar?.enabled !== false;
+                if (!this.createForm.profile_name) {
+                    this.createForm.profile_name = `${d.profile_name} (Variante)`;
+                    this.createForm.id = `${this.suggestSlug(templateId)}_custom`;
+                }
+            } catch (e) {}
+        },
+
+        toggleCreateCategory(cat) {
+            const idx = this.createForm.categories.indexOf(cat);
+            if (idx >= 0) {
+                if (this.createForm.categories.length > 1) this.createForm.categories.splice(idx, 1);
+            } else {
+                this.createForm.categories.push(cat);
+            }
+        },
+
+        toggleEditCategory(cat) {
+            const idx = this.editForm.categories.indexOf(cat);
+            if (idx >= 0) {
+                if (this.editForm.categories.length > 1) this.editForm.categories.splice(idx, 1);
+            } else {
+                this.editForm.categories.push(cat);
+            }
+        },
+
+        async submitCreateProfile() {
+            const name = (this.createForm.profile_name || '').trim();
+            if (!name) {
+                Alpine.store('app').showToast('Nom du secteur obligatoire.', 'warning');
+                return;
+            }
+            this.saving = true;
+            try {
+                const payload = {
+                    profile_name: name,
+                    id: (this.createForm.id || '').trim() || undefined,
+                    template_profile_id: this.createForm.template_profile_id || undefined,
+                    icon: (this.createForm.icon || '🏷️').trim(),
+                    description: (this.createForm.description || '').trim() || undefined,
+                    is_active: Boolean(this.createForm.is_active),
+                    scoring_mode: this.createForm.scoring_mode,
+                    categories: [...this.createForm.categories],
+                    positive_keywords: this.createForm.positive_keywords,
+                    negative_keywords: this.createForm.negative_keywords,
+                    macro_filters: {
+                        categories: [...this.createForm.categories],
+                        prestation_types: [],
+                        geographic_coverage: { mode: 'national' },
+                        financial_bands: {
+                            min_amount_mad: Number(this.createForm.min_amount_mad || 0),
+                            max_amount_mad: Number(this.createForm.max_amount_mad || 500000),
+                        },
+                        minimum_deadline_hours: 24,
+                    },
+                    pricing_defaults: {
+                        default_margin_pct: Number(this.createForm.default_margin_pct ?? 25),
+                        min_margin_pct: 10,
+                        max_margin_pct: 55,
+                        default_logistics_mad: 1500,
+                        default_tva_rate: Number(this.createForm.default_tva_rate ?? 20),
+                        default_base_cost_ht: 25000,
+                    },
+                    radar: {
+                        enabled: Boolean(this.createForm.radar_enabled),
+                        display_label: name,
+                        short_label: (this.createForm.radar_short_label || name).trim().slice(0, 24),
+                    },
+                };
+                const res = await window.BergagAPI.post('/api/profiles', payload);
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    this.createOpen = false;
+                    Alpine.store('app').showToast(data.message || 'Profil YAML créé.', 'success');
+                    this.statusFilter = payload.is_active ? 'active' : 'inactive';
+                    await this.fetchProfiles();
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur création YAML.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau lors de la création.', 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        async openEditModal(prof) {
+            if (!prof || !prof.id) return;
+            this.editingProfileId = prof.id;
+            this.editTab = 'params';
+            this.editOpen = true;
+            try {
+                const res = await window.BergagAPI.get(`/api/profiles/${encodeURIComponent(prof.id)}/yaml`);
+                if (!res.ok) {
+                    Alpine.store('app').showToast('Impossible de lire le fichier YAML.', 'error');
+                    this.editOpen = false;
+                    return;
+                }
+                const data = await res.json();
+                this.editingRawYaml = data.yaml_content || '';
+                const p = data.profile || {};
+                this.editForm = {
+                    profile_name: p.profile_name || '',
+                    icon: p.icon || '🏷️',
+                    is_active: p.is_active !== false,
+                    description: p.description || '',
+                    scoring_mode: p.scoring_mode || 'cascade_only',
+                    categories: Array.isArray(p.macro_filters?.categories) ? [...p.macro_filters.categories] : ['Fournitures'],
+                    positive_keywords: '',
+                    negative_keywords: (p.negative_constraints?.keywords || []).join(', '),
+                    min_amount_mad: p.macro_filters?.financial_bands?.min_amount_mad ?? 5000,
+                    max_amount_mad: p.macro_filters?.financial_bands?.max_amount_mad ?? 500000,
+                    default_margin_pct: p.pricing_defaults?.default_margin_pct ?? 25,
+                    default_tva_rate: p.pricing_defaults?.default_tva_rate ?? 20,
+                    ai_engine_weight: p.scoring_weights?.ai_engine_weight ?? 0,
+                    cascade_weight: p.scoring_weights?.cascade_weight ?? 1,
+                    radar_enabled: p.radar?.enabled !== false,
+                    radar_display_label: p.radar?.display_label || '',
+                    radar_short_label: p.radar?.short_label || '',
+                };
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur chargement YAML.', 'error');
+                this.editOpen = false;
+            }
+        },
+
+        async saveEditedParams() {
+            this.saving = true;
+            try {
+                const curRes = await window.BergagAPI.get(`/api/profiles/${encodeURIComponent(this.editingProfileId)}`);
+                const cur = curRes.ok ? await curRes.json() : {};
+                const payload = {
+                    profile_name: this.editForm.profile_name,
+                    icon: this.editForm.icon,
+                    is_active: Boolean(this.editForm.is_active),
+                    description: this.editForm.description,
+                    scoring_mode: this.editForm.scoring_mode,
+                    macro_filters: {
+                        ...(cur.macro_filters || {}),
+                        categories: [...this.editForm.categories],
+                        financial_bands: {
+                            min_amount_mad: Number(this.editForm.min_amount_mad ?? 5000),
+                            max_amount_mad: Number(this.editForm.max_amount_mad ?? 500000),
+                        },
+                    },
+                    pricing_defaults: {
+                        ...(cur.pricing_defaults || {}),
+                        default_margin_pct: Number(this.editForm.default_margin_pct ?? 25),
+                        default_tva_rate: Number(this.editForm.default_tva_rate ?? 20),
+                    },
+                    scoring_weights: {
+                        ...(cur.scoring_weights || {}),
+                        ai_engine_weight: Number(this.editForm.ai_engine_weight ?? 0),
+                        cascade_weight: Number(this.editForm.cascade_weight ?? 1),
+                    },
+                    radar: {
+                        ...(cur.radar || {}),
+                        enabled: Boolean(this.editForm.radar_enabled),
+                        display_label: (this.editForm.radar_display_label || '').trim() || null,
+                        short_label: (this.editForm.radar_short_label || '').trim() || null,
+                    },
+                    negative_keywords: this.editForm.negative_keywords,
+                };
+                if ((this.editForm.positive_keywords || '').trim()) {
+                    payload.positive_keywords = this.editForm.positive_keywords;
+                }
+                const res = await window.BergagAPI.put(`/api/profiles/${encodeURIComponent(this.editingProfileId)}`, payload);
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    this.editOpen = false;
+                    Alpine.store('app').showToast(data.message || 'Paramètres YAML sauvegardés.', 'success');
+                    await this.fetchProfiles();
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde YAML.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        async saveRawYaml() {
+            this.saving = true;
+            try {
+                const res = await window.BergagAPI.put(`/api/profiles/${encodeURIComponent(this.editingProfileId)}/yaml`, {
+                    yaml_content: this.editingRawYaml,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    this.editOpen = false;
+                    Alpine.store('app').showToast(data.message || 'YAML sauvegardé.', 'success');
+                    await this.fetchProfiles();
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'YAML invalide.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        async deleteProfile(prof) {
+            if (!prof || !prof.id) return;
+            if (!window.confirm(`Supprimer définitivement le fichier ${prof.file_name || prof.id + '.yaml'} ?`)) {
+                return;
+            }
+            this.saving = true;
+            try {
+                const res = await window.BergagAPI.request(`/api/profiles/${encodeURIComponent(prof.id)}`, { method: 'DELETE' });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    Alpine.store('app').showToast(data.message || 'Profil supprimé.', 'success');
+                    await this.fetchProfiles();
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Suppression refusée.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.saving = false;
+            }
         },
     };
 }

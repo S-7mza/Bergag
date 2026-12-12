@@ -119,3 +119,34 @@ scoring_weights:
   semantic_similarity: 0.30
   feasibility_proximity: 0.15
   commercial_attractiveness: 0.10
+
+radar:
+  enabled: true
+  order: 110
+  display_label: "Bureau, Papeterie & Mobilier"
+  short_label: "Bureau & Mobilier"
+  legacy_aliases:
+    - "Achat Produits & Équipements"
+  keywords:
+    - "mobilier"
+    - "papeterie"
+    - "fourniture de bureau"
+    - "fournitures de bureau"
+    - "matériel de bureau"
+    - "materiel de bureau"
+    - "équipement de bureau"
+    - "equipement de bureau"
+    - "ramette"
+    - "fournitures scolaires"
+    - "toner"
+    - "cartouche"
+    - "fauteuil"
+    - "chaise"
+    - "armoire"
+    - "rayonnage"
+    - "classeur"
+    - "registre"
+    - "enveloppe"
+    - "cachet"
+    - "effets vestimentaires"
+    - "tenue de travail"

@@ -201,10 +201,12 @@ async def test_competitor_profile_nature_classification_and_sorting():
     from src.engine.competitor_radar import classify_award_nature
     from src.models.tender import Award
 
-    assert classify_award_nature("Développement d'une plateforme web") == "Développement & Solutions IT"
-    assert classify_award_nature("Achat de matériel informatique") == "Matériel IT, Réseau & Sécurité"
-    assert classify_award_nature("Acquisition de mobilier de bureau") == "Achat Produits & Équipements"
-    assert classify_award_nature("Prestation de nettoyage des locaux") == "Services & Maintenance"
+    assert classify_award_nature("Développement d'une plateforme web") == "Software, Web & Data / IA"
+    assert classify_award_nature("Achat de matériel informatique") == "Matériel IT & Réseaux"
+    assert classify_award_nature("Acquisition de mobilier de bureau") == "Bureau, Papeterie & Mobilier"
+    assert classify_award_nature("Prestation de nettoyage des locaux") == "Maintenance, Nettoyage & Gardiennage"
+    assert classify_award_nature("Fourniture de caméras de vidéosurveillance") == "Vidéosurveillance & Sécurité"
+    assert classify_award_nature("Achat de véhicules utilitaires et carburant") == "Véhicules & Carburant"
 
     mock_session = AsyncMock()
     a1 = MagicMock(
@@ -247,6 +249,84 @@ async def test_competitor_profile_nature_classification_and_sorting():
     natures = [w["nature"] for w in profile["recent_wins"]]
     assert natures == sorted(natures)
     assert len(profile["nature_breakdown"]) == 3
+    assert profile["price_corridor"]["median_mad"] == 50000.0
+    assert profile["price_corridor"]["p25_mad"] == 40000.0
+    assert profile["price_corridor"]["p75_mad"] == 85000.0
+    assert profile["competition_profile"]["avg_devis_count"] == 4.7
+    assert profile["competition_profile"]["competitiveness_style"] == "balanced"
+    assert profile["buyer_concentration"]["top1_buyer_name"] == "MINISTERE Y"
+    assert profile["buyer_concentration"]["top1_share_pct"] == 60.0
+    assert len(profile["ticket_distribution"]) == 5
+    assert len(profile["monthly_trend"]["months"]) == 12
+    assert len(profile["before_sales_insights"]) >= 2
+
+
+@pytest.mark.asyncio
+async def test_company_dashboard_price_fighter_and_ao_discount_insights():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from src.models.tender import Award
+
+    now = datetime.now(timezone.utc)
+    a_ao = MagicMock(
+        spec=Award,
+        id="aw-1",
+        tender_id=100010999,
+        compound_ref_key="AO:MIN:01:2026",
+        reference="AO 01/2026",
+        title_raw="Fourniture serveurs Datacenter",
+        buyer_name_raw="MINISTERE SANTE",
+        amount_ttc=850000.0,
+        devis_received_count=None,
+        published_at=now - timedelta(days=10),
+    )
+    a_bdc1 = MagicMock(
+        spec=Award,
+        id="aw-2",
+        tender_id=400101,
+        compound_ref_key="mef:02:2026",
+        reference="BDC 02/2026",
+        title_raw="Postes de travail",
+        buyer_name_raw="MINISTERE FINANCES",
+        amount_ttc=120000.0,
+        devis_received_count=9,
+        published_at=now - timedelta(days=5),
+    )
+    a_bdc2 = MagicMock(
+        spec=Award,
+        id="aw-3",
+        tender_id=400102,
+        compound_ref_key="mef:03:2026",
+        reference="BDC 03/2026",
+        title_raw="Switchs réseau",
+        buyer_name_raw="MINISTERE FINANCES",
+        amount_ttc=95000.0,
+        devis_received_count=7,
+        published_at=now - timedelta(days=20),
+    )
+
+    mock_session = AsyncMock()
+    years_res = MagicMock()
+    years_res.all.return_value = [SimpleNamespace(yr=now.year)]
+    main_res = MagicMock()
+    main_res.all.return_value = [(a_ao, "ao"), (a_bdc1, "bdc"), (a_bdc2, "bdc")]
+    est_res = MagicMock()
+    est_res.all.return_value = [SimpleNamespace(tender_id=100010999, estimation_mad=1000000.0)]
+    rival_res = MagicMock()
+    rival_res.all.return_value = []
+
+    mock_session.execute.side_effect = [years_res, main_res, est_res, rival_res]
+
+    radar = CompetitorRadar(mock_session)
+    profile = await radar.get_competitor_profile("AGGRESSIVE IT")
+
+    assert profile["found"] is True
+    assert profile["competition_profile"]["competitiveness_style"] == "price_fighter"
+    assert profile["competition_profile"]["high_comp_pct"] == 100.0
+    assert profile["ao_discount_stats"]["sample_size"] == 1
+    assert profile["ao_discount_stats"]["median_discount_pct"] == -15.0
+    assert profile["monthly_trend"]["wins_90d"] == 3
+    assert any("Décote AO médiane" in ins["title"] for ins in profile["before_sales_insights"])
 
 
 @pytest.mark.asyncio
