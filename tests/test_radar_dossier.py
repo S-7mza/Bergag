@@ -254,6 +254,9 @@ async def test_ao_awards_radar_includes_placeholder_and_named_winners():
         page = client.get("/radar")
         assert page.status_code == 200
         assert "radarFilters.sourceType" in page.text
+        assert "BDC seuls" in page.text
+        assert "AO seuls" in page.text
+        assert "BDC + AO" in page.text
         assert "marketRadar.aoAwards" in page.text
         assert "selectedBuyer.ao_awards" in page.text
     finally:

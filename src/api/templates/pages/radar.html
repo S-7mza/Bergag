@@ -129,16 +129,32 @@
 
         <!-- Global Sector Filter Grid (All sectors visible cleanly via flex-wrap; zero hidden horizontal scroll) -->
         <div class="space-y-1.5 pt-0.5">
-            <div class="flex items-center justify-between gap-2 text-[10px]">
-                <span class="font-mono font-bold uppercase tracking-wider text-slate-400">
-                    Secteurs (<span x-text="natureTags.length"></span>)
-                </span>
-                <button type="button"
-                        x-show="radarFilters.nature !== 'all'" x-cloak
-                        @click="radarFilters.nature = 'all'; fetchMarketRadar()"
-                        class="font-semibold text-indigo-300 hover:text-indigo-200">
-                    ✕ Tous secteurs
-                </button>
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                <div class="flex items-center gap-2">
+                    <span class="font-mono font-bold uppercase tracking-wider text-slate-400">
+                        Secteurs (<span x-text="natureTags.length"></span>)
+                    </span>
+                    <button type="button"
+                            x-show="radarFilters.nature !== 'all'" x-cloak
+                            @click="radarFilters.nature = 'all'; fetchMarketRadar()"
+                            class="font-semibold text-indigo-300 hover:text-indigo-200">
+                        ✕ Tous secteurs
+                    </button>
+                </div>
+                <div class="inline-flex items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[10px] font-semibold" role="group" aria-label="Périmètre contrats">
+                    <button type="button"
+                            @click="radarFilters.sourceType = 'bdc'; fetchMarketRadar()"
+                            :class="radarFilters.sourceType === 'bdc' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                            class="px-2 py-0.5 rounded-md transition-colors">BDC seuls</button>
+                    <button type="button"
+                            @click="radarFilters.sourceType = 'ao'; fetchMarketRadar()"
+                            :class="radarFilters.sourceType === 'ao' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                            class="px-2 py-0.5 rounded-md transition-colors">AO seuls</button>
+                    <button type="button"
+                            @click="radarFilters.sourceType = 'all'; fetchMarketRadar()"
+                            :class="radarFilters.sourceType === 'all' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                            class="px-2 py-0.5 rounded-md transition-colors">BDC + AO</button>
+                </div>
             </div>
             <div id="radar-sector-filters" class="flex flex-wrap items-center gap-1.5">
                 <template x-for="tag in natureTags" :key="tag.id">
@@ -317,7 +333,11 @@
     <div x-show="mobileTab === 'buyers'" class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
             <div class="px-3.5 py-3 sm:px-5 sm:py-3.5 border-b border-slate-800 space-y-2">
                 <div class="flex items-center justify-between gap-2">
-                    <h2 class="text-xs sm:text-sm font-bold text-white truncate">🏛️ Acheteurs &amp; Marge Art. 91</h2>
+                    <div class="flex items-center gap-2 min-w-0">
+                        <h2 class="text-xs sm:text-sm font-bold text-white truncate">🏛️ Acheteurs &amp; Marge Art. 91</h2>
+                        <span x-show="radarFilters.sourceType === 'ao'" x-cloak
+                              class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[9px] font-mono text-slate-300 shrink-0">Plafond BDC uniquement</span>
+                    </div>
                     <span class="text-[10px] font-mono text-slate-400 shrink-0" x-text="marketRadar.buyers.length + ' résultats'"></span>
                 </div>
                 <!-- Wired Buyer Alert Filter Chips -->
@@ -399,7 +419,12 @@
     <div x-show="mobileTab === 'competitors'" x-cloak class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
             <div class="px-3.5 py-3 sm:px-5 sm:py-3.5 border-b border-slate-800 space-y-2">
                 <div class="flex items-center justify-between gap-2">
-                    <h2 class="text-xs sm:text-sm font-bold text-white truncate">🏆 Top Attributaires &amp; Prix Moyens</h2>
+                    <div class="flex items-center gap-2 min-w-0">
+                        <h2 class="text-xs sm:text-sm font-bold text-white truncate">🏆 Top Attributaires &amp; Prix Moyens</h2>
+                        <span class="px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold shrink-0"
+                              :class="radarFilters.sourceType === 'ao' ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300' : (radarFilters.sourceType === 'all' ? 'bg-indigo-500/15 border-indigo-500/35 text-indigo-300' : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300')"
+                              x-text="radarFilters.sourceType === 'ao' ? 'AO seuls' : (radarFilters.sourceType === 'all' ? 'BDC + AO' : 'BDC seuls')"></span>
+                    </div>
                     <span class="text-[10px] font-mono text-slate-400 shrink-0" x-text="marketRadar.competitors.length + ' sociétés'"></span>
                 </div>
                 <!-- Wired Competitor Sort Chips -->
@@ -409,7 +434,8 @@
                             class="px-2.5 py-1 rounded-lg border text-[10px] whitespace-nowrap shrink-0 transition-colors">CA Total</button>
                     <button type="button" @click="radarFilters.sortBy = 'wins'; fetchMarketRadar()"
                             :class="radarFilters.sortBy === 'wins' ? 'bg-indigo-600 text-white border-indigo-500 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'"
-                            class="px-2.5 py-1 rounded-lg border text-[10px] whitespace-nowrap shrink-0 transition-colors">Nb BDC gagnés</button>
+                            class="px-2.5 py-1 rounded-lg border text-[10px] whitespace-nowrap shrink-0 transition-colors"
+                            x-text="radarFilters.sourceType === 'ao' ? 'Nb AO gagnés' : (radarFilters.sourceType === 'all' ? 'Nb marchés' : 'Nb BDC gagnés')"></button>
                     <button type="button" @click="radarFilters.sortBy = 'avg_amount'; fetchMarketRadar()"
                             :class="radarFilters.sortBy === 'avg_amount' ? 'bg-indigo-600 text-white border-indigo-500 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'"
                             class="px-2.5 py-1 rounded-lg border text-[10px] whitespace-nowrap shrink-0 transition-colors">Ticket moyen</button>
@@ -442,14 +468,18 @@
                             <div class="min-w-0">
                                 <span class="block text-[9px] uppercase tracking-wider text-slate-500">Volume attribué</span>
                                 <span class="block font-mono font-bold text-[11px] text-emerald-400 tabular-nums whitespace-nowrap"
-                                      x-text="formatCompactMad(radarFilters.sourceType === 'bdc' ? (c.bdc_total_mad ?? c.total_awarded_mad) : c.total_awarded_mad)"></span>
+                                      x-text="formatCompactMad(radarFilters.sourceType === 'bdc' ? (c.bdc_total_mad ?? c.total_awarded_mad) : (radarFilters.sourceType === 'ao' ? (c.ao_total_mad ?? c.total_awarded_mad) : c.total_awarded_mad))"></span>
                             </div>
                             <div class="min-w-0">
                                 <span class="block text-[9px] uppercase tracking-wider text-slate-500">Contrats</span>
                                 <span class="block font-mono font-semibold text-[11px] text-slate-200 tabular-nums whitespace-nowrap"
                                       x-text="radarFilters.sourceType === 'bdc'
                                           ? ((c.bdc_wins ?? c.total_wins ?? 0) + ' BDC')
-                                          : ((c.bdc_wins ?? 0) + ' BDC' + (c.ao_wins > 0 ? (' · ' + c.ao_wins + ' AO') : ''))"></span>
+                                          : (radarFilters.sourceType === 'ao'
+                                              ? ((c.ao_wins ?? c.total_wins ?? 0) + ' AO')
+                                              : (((c.bdc_wins || 0) > 0 && (c.ao_wins || 0) > 0)
+                                                  ? (c.bdc_wins + ' BDC · ' + c.ao_wins + ' AO')
+                                                  : ((c.ao_wins || 0) > 0 ? (c.ao_wins + ' AO') : ((c.bdc_wins ?? c.total_wins ?? 0) + ' BDC'))))"></span>
                             </div>
                             <div class="min-w-0 text-right">
                                 <span class="block text-[9px] uppercase tracking-wider text-slate-500">Ticket moy.</span>
