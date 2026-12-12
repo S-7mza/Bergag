@@ -245,6 +245,29 @@ def extract_ai_proposals(
         return " · ".join(parts)[:320]
 
     raw_line_costs = sys_upd.get("line_costs_ht") if isinstance(sys_upd.get("line_costs_ht"), dict) else {}
+    raw_breakdowns = sys_upd.get("line_breakdown") if isinstance(sys_upd.get("line_breakdown"), dict) else {}
+
+    def _clean_breakdown(raw_list: Any) -> List[Dict[str, Any]]:
+        comps: List[Dict[str, Any]] = []
+        if not isinstance(raw_list, list):
+            return comps
+        for c in raw_list[:15]:
+            if not isinstance(c, dict):
+                continue
+            label = str(c.get("component") or c.get("label") or "").strip()
+            amt = _parse_mad_number(c.get("amount_ht"))
+            if not label or _is_placeholder_text(label) or amt is None or amt < 0:
+                continue
+            basis = str(c.get("basis") or "").strip()
+            rat = str(c.get("rationale") or "").strip()
+            comps.append({
+                "component": label[:140],
+                "kind": str(c.get("kind") or "autre").strip()[:30],
+                "amount_ht": round(float(amt), 2),
+                "basis": "" if _is_placeholder_text(basis) else basis[:140],
+                "rationale": "" if _is_placeholder_text(rat) else rat[:220],
+            })
+        return comps
     json_line_rows: List[Dict[str, Any]] = []
     for k, val in raw_line_costs.items():
         key_s = str(k)
@@ -261,6 +284,7 @@ def extract_ai_proposals(
             or str(src_by_key.get(key_s, {}).get("designation") or "").strip()
             or f"Article {key_s}"
         )
+        breakdown = _clean_breakdown(raw_breakdowns.get(key_s))
         json_line_rows.append({
             "key": key_s,
             "item_order": cur_ln.get("item_order") or key_s,
@@ -270,6 +294,8 @@ def extract_ai_proposals(
             "quantity": qty,
             "current_unit_ht": round(cur_pu, 2),
             "proposed_unit_ht": round(pu_cost, 2),
+            "breakdown": breakdown,
+            "breakdown_total_ht": round(sum(c["amount_ht"] for c in breakdown), 2),
             "rationale": str(sys_upd.get("cost_rationale") or "Estimation chiffrage IA").strip(),
         })
 

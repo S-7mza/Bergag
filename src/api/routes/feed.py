@@ -2032,6 +2032,11 @@ def _build_baseline_summary(payload: Dict[str, Any], source_label: str) -> Dict[
             str(ln.get("key")): ln.get("unit_cost_ht")
             for ln in (payload.get("line_estimates") or [])
         },
+        "line_breakdowns": {
+            str(ln.get("key")): ln.get("breakdown")
+            for ln in (payload.get("line_estimates") or [])
+            if ln.get("breakdown")
+        },
     }
 
 
@@ -2097,6 +2102,7 @@ def _attach_pricing_baselines(
             if has_ai_nums:
                 ai_ov = {
                     "line_costs_ht": {str(r["key"]): float(r["proposed_unit_ht"]) for r in line_rows if r.get("proposed_unit_ht") is not None},
+                    "line_breakdowns": {str(r["key"]): r["breakdown"] for r in line_rows if r.get("breakdown")},
                     "logistics_cost_mad": float(prop_log) if prop_log is not None else default_logistics_mad,
                     "target_margin_pct": float(prop_margin) if prop_margin is not None else eff_margin,
                     "tva_rate": default_tva_rate,

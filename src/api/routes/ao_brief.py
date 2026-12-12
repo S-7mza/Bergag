@@ -465,6 +465,7 @@ Cite les articles/fichiers précis lorsque disponibles et signale **explicitemen
 
 ## 3. Validation de l'Estimation, Charges Externes & Stratégie Prix (Décret 2-22-431)
 - **L'estimation Administration ({est_line}) est-elle réaliste ?** Estime poste par poste les coûts réels au Maroc : matériel/licences HT + effort J/H (× {tjm_mad:,.0f} DH/j).
+- **Décomposition obligatoire du coût de chaque ligne / lot (prestations de services comme études, topographie, formation, maintenance, développement, installation… ET fournitures)** : pour **chaque ligne du bordereau**, ventile le coût réel en composantes séparées dont la somme est **exactement égale au total HT de la ligne** (Qté × coût unitaire). Types : `produit` (matériel/licences/fournitures), `main_oeuvre` (jours × TJM par profil), `sous_traitance`, `frais_administratifs` (timbres, redevances, dépôts plateformes, légalisations), `deplacement`, `reproduction` (tirages, impressions, supports numériques), `autre`. Pour chaque composante donne la **base de calcul** (ex. « 4 j × 1 500 DH »).
 - **Tableau obligatoire des Charges Externes & Indirectes (HT)** — **sépare chaque charge externe sur sa propre ligne** (hors coût d'achat produits/services) avec total :
   | Poste de Charge Externe | Justification terrain / RC-CPS | Montant HT (MAD) |
   |---|---|---:|
@@ -488,7 +489,7 @@ Cite les articles/fichiers précis lorsque disponibles et signale **explicitemen
 ## 6. Résumé JSON & Synchronisation Système (Obligatoire pour validation automatique)
 Fournis ce bloc JSON complet à la fin de ta réponse en **remplaçant chaque valeur par tes vrais montants calculés en Sections 2–5** (ne laisse aucun `0` ni libellé générique d'exemple) :
 ```json
-{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"external_charges":[{{"category":"transport","label":"Transport & Livraison sur site","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"import","label":"Import / Dédouanement / ANRT","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"sav","label":"Garantie & SAV","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"finance","label":"Cautions, timbre & BFR","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"imprevus","label":"Imprévus & aléas","amount_ht":"<mad>","rationale":"<detail>"}}],"logistics_ht":"<total_exact_charges_externes_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Synthèse charges externes + effort J/H","references_requises":["<exigence réelle vérifiée dans RC/CPS, ou [] si aucune>"],"checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
+{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"line_breakdown":{{"1":[{{"component":"<composante>","kind":"main_oeuvre","amount_ht":"<mad_total_ligne>","basis":"<ex: 4 j x 1500>","rationale":"<detail>"}}]}},"external_charges":[{{"category":"transport","label":"Transport & Livraison sur site","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"import","label":"Import / Dédouanement / ANRT","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"sav","label":"Garantie & SAV","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"finance","label":"Cautions, timbre & BFR","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"imprevus","label":"Imprévus & aléas","amount_ht":"<mad>","rationale":"<detail>"}}],"logistics_ht":"<total_exact_charges_externes_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Synthèse charges externes + effort J/H","references_requises":["<exigence réelle vérifiée dans RC/CPS, ou [] si aucune>"],"checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
 ```
 """
 
@@ -645,6 +646,7 @@ Réponds directement de façon concise, chiffrée et réaliste pour le marché m
 ## 2. Estimation Effort, Coûts Unitaires Réels & Frais Cachés
 Détaille le coût de revient réel (HT) :
 - **Prix d'achat matériel / fournitures / licences au Maroc (HT)** : estimation unitaire réaliste vérifiée (attention : le corridor marché ci-dessus indique des montants globaux, pas unitaires).
+- **Décomposition obligatoire du coût de chaque ligne (prestations de services comme études, topographie, formation, maintenance, développement, installation… ET fournitures)** : pour **chaque ligne du bordereau**, ventile le coût unitaire réel en composantes séparées dont la somme est **exactement égale au total HT de la ligne** (Qté × coût unitaire). Types de composantes à considérer : `produit` (matériel/licences/fournitures), `main_oeuvre` (jours × TJM par profil : ingénieur, technicien, dessinateur…), `sous_traitance`, `frais_administratifs` (timbres, redevances, dépôts plateformes type Rokhas/cadastre, légalisations), `deplacement` (déplacements, hébergement), `reproduction` (tirages, impressions, clés USB), `autre`. Pour chaque composante donne la **base de calcul** (ex. « 4 j × 1 500 DH »).
 - **Effort mise en œuvre (Jours/Homme)** : jours × {tjm_mad:,.0f} MAD HT/j (étude, paramétrage, installation, tests, recette).
 - **Tableau obligatoire des Charges Externes & Indirectes (HT)** — **sépare chaque charge externe sur sa propre ligne** (transport/livraison `{getattr(tender, "execution_location", None) or "site"}`, frais d'import/dédouanement, installation/petits accessoires, garantie/SAV 12–36 mois, frais financiers/timbre/BFR, imprévus) suivi du **Total Charges Externes (HT)** :
   | Poste de Charge Externe | Justification | Montant HT (MAD) |
@@ -679,7 +681,7 @@ Compare avec le corridor historique ci-dessus :
 ## 6. Résumé JSON & Synchronisation Système (Obligatoire pour validation automatique)
 Fournis ce bloc JSON complet à la fin de ta réponse en **remplaçant chaque valeur par tes vrais montants calculés en Sections 2–5** (ne laisse aucun `0` ni libellé générique d'exemple) :
 ```json
-{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"external_charges":[{{"category":"transport","label":"Transport & Livraison sur site","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"import","label":"Import / Dédouanement / ANRT","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"sav","label":"Garantie & SAV","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"finance","label":"Cautions, timbre & BFR","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"imprevus","label":"Imprévus & aléas","amount_ht":"<mad>","rationale":"<detail>"}}],"logistics_ht":"<total_exact_charges_externes_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Synthèse charges externes + effort J/H","references_requises":["<exigence réelle vérifiée dans RC/CPS, ou [] si aucune>"],"checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
+{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"line_breakdown":{{"1":[{{"component":"<composante>","kind":"main_oeuvre","amount_ht":"<mad_total_ligne>","basis":"<ex: 4 j x 1500>","rationale":"<detail>"}}]}},"external_charges":[{{"category":"transport","label":"Transport & Livraison sur site","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"import","label":"Import / Dédouanement / ANRT","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"sav","label":"Garantie & SAV","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"finance","label":"Cautions, timbre & BFR","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"imprevus","label":"Imprévus & aléas","amount_ht":"<mad>","rationale":"<detail>"}}],"logistics_ht":"<total_exact_charges_externes_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Synthèse charges externes + effort J/H","references_requises":["<exigence réelle vérifiée dans RC/CPS, ou [] si aucune>"],"checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
 ```
 """
 
@@ -695,6 +697,7 @@ class ApplyAiProposalsRequest(BaseModel):
     apply_logistics: bool = False
     logistics_cost_mad: Optional[float] = None
     external_charges: Optional[List[Dict[str, Any]]] = None
+    line_breakdowns: Optional[Dict[str, List[Dict[str, Any]]]] = None
     apply_margin: bool = False
     target_margin_pct: Optional[float] = None
     tva_rate: float = 20.0
@@ -1105,6 +1108,22 @@ async def apply_ao_ai_proposals(
         if payload.apply_line_costs or payload.apply_logistics or payload.apply_margin:
             existing_ov = dict(prep_state["analysis_meta"].get("pricing_override") or await _load_pricing_override(portal_id, session) or {})
             line_costs = dict(existing_ov.get("line_costs_ht") or {})
+            line_breakdowns = dict(existing_ov.get("line_breakdowns") or {})
+            if payload.apply_line_costs and payload.line_breakdowns:
+                for bk, comps in payload.line_breakdowns.items():
+                    clean_comps = [
+                        {
+                            "component": str(c.get("component") or "").strip()[:140],
+                            "kind": str(c.get("kind") or "autre").strip()[:30],
+                            "amount_ht": round(max(0.0, float(c.get("amount_ht") or 0.0)), 2),
+                            "basis": str(c.get("basis") or "").strip()[:140],
+                            "rationale": str(c.get("rationale") or "").strip()[:220],
+                        }
+                        for c in (comps or [])
+                        if isinstance(c, dict) and str(c.get("component") or "").strip()
+                    ]
+                    if clean_comps:
+                        line_breakdowns[str(bk)] = clean_comps
             if payload.apply_line_costs and payload.line_costs_ht:
                 for k, v in payload.line_costs_ht.items():
                     if v is not None and float(v) >= 0:
@@ -1141,6 +1160,7 @@ async def apply_ao_ai_proposals(
 
             ov_obj = {
                 "line_costs_ht": line_costs,
+                "line_breakdowns": line_breakdowns,
                 "logistics_cost_mad": eff_logistics,
                 "external_charges": eff_ext_charges,
                 "target_margin_pct": eff_margin,
@@ -1176,6 +1196,8 @@ async def apply_ao_ai_proposals(
                     str(ln.get("key")): ln.get("unit_cost_ht")
                     for ln in (updated_pricing.get("line_estimates") or [])
                 },
+                "line_breakdowns": line_breakdowns,
+                "external_charges": eff_ext_charges,
                 "updated_by": user.email,
                 "applied_at": datetime.now(timezone.utc).isoformat(),
             }
@@ -1376,3 +1398,4 @@ async def get_ai_brief_image(portal_id: int, filename: str):
     if not fpath.is_file():
         raise HTTPException(status_code=404, detail="Image introuvable.")
     return FileResponse(fpath)
+

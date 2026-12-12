@@ -205,6 +205,7 @@ class CostEstimator:
         """
         items = list(line_items or [])
         saved_line_map: Dict[str, float] = {}
+        saved_breakdowns: Dict[str, List[Dict[str, Any]]] = {}
         custom_logistics: Optional[float] = None
         custom_margin: Optional[float] = None
         custom_tva: Optional[float] = None
@@ -219,6 +220,11 @@ class CostEstimator:
                             saved_line_map[str(k)] = val
                     except (TypeError, ValueError):
                         pass
+            raw_bds = saved_override.get("line_breakdowns") or {}
+            if isinstance(raw_bds, dict):
+                for k, v in raw_bds.items():
+                    if isinstance(v, list) and v:
+                        saved_breakdowns[str(k)] = [b for b in v if isinstance(b, dict)]
             if saved_override.get("logistics_cost_mad") is not None:
                 try:
                     custom_logistics = max(0.0, float(saved_override["logistics_cost_mad"]))
@@ -289,6 +295,7 @@ class CostEstimator:
                 "confidence": conf,
                 "rationale": rat,
                 "is_overridden": key in saved_line_map,
+                "breakdown": saved_breakdowns.get(key) or [],
             })
         else:
             raw_heuristics: List[Tuple[str, Any, float, float, float, float, str, str, str]] = []
@@ -362,6 +369,7 @@ class CostEstimator:
                     "confidence": eff_conf,
                     "rationale": eff_rat,
                     "is_overridden": key in saved_line_map,
+                    "breakdown": saved_breakdowns.get(key) or [],
                 })
 
         if custom_logistics is not None:

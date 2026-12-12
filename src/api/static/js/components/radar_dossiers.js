@@ -300,6 +300,28 @@ window.BergagDossierMixin = function () {
             return (val !== undefined && val !== null) ? Number(val) : null;
         },
 
+        lineBreakdown(ln) {
+            if (!ln) return [];
+            if (Array.isArray(ln.breakdown) && ln.breakdown.length > 0) {
+                return ln.breakdown;
+            }
+            const base = this.pricing?.ai_baseline?.line_breakdowns?.[String(ln.key)];
+            return Array.isArray(base) ? base : [];
+        },
+
+        breakdownKindLabel(kind) {
+            const map = {
+                produit: 'Produit',
+                main_oeuvre: "Main d'œuvre",
+                sous_traitance: 'Sous-traitance',
+                frais_administratifs: 'Frais admin.',
+                deplacement: 'Déplacement',
+                reproduction: 'Reproduction',
+                autre: 'Autre',
+            };
+            return map[String(kind || '').toLowerCase()] || 'Composante';
+        },
+
         loadPricingBaseline(which) {
             const base = which === 'ai' ? this.pricing?.ai_baseline : this.pricing?.auto_baseline;
             if (!base) return;
@@ -1797,15 +1819,20 @@ window.BergagDossierMixin = function () {
             if (!portalId || !this.aiDraft) return;
             const d = this.aiDraft;
             const lineCosts = {};
+            const lineBreakdowns = {};
             if (d.apply_line_costs) {
                 (d.line_rows || []).forEach((r) => {
                     const val = Number(r.proposed_unit_ht);
                     if (!Number.isNaN(val) && val >= 0) lineCosts[String(r.key)] = val;
+                    if (Array.isArray(r.breakdown) && r.breakdown.length > 0) {
+                        lineBreakdowns[String(r.key)] = r.breakdown;
+                    }
                 });
             }
             const reqBody = {
                 apply_line_costs: Boolean(d.apply_line_costs && Object.keys(lineCosts).length > 0),
                 line_costs_ht: lineCosts,
+                line_breakdowns: Object.keys(lineBreakdowns).length > 0 ? lineBreakdowns : null,
                 apply_logistics: Boolean(d.apply_logistics),
                 logistics_cost_mad: d.apply_logistics ? Number(d.logistics_mad || 0) : null,
                 external_charges: (d.apply_logistics && Array.isArray(d.external_charges) && d.external_charges.length) ? d.external_charges : null,

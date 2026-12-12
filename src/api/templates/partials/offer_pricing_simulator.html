@@ -84,7 +84,7 @@
             <!-- Mobile: Stacked Interactive Pricing Cards -->
             <div class="sm:hidden divide-y divide-slate-800/70">
                 <template x-for="(ln, idx) in pricingLines" :key="'mpln-' + ln.key">
-                    <div class="p-3 space-y-2.5 bg-slate-950/50">
+                    <div x-data="{ showCostDetail: false }" class="p-3 space-y-2.5 bg-slate-950/50">
                         <div class="flex items-start justify-between gap-2">
                             <div class="flex flex-wrap items-center gap-1.5 min-w-0">
                                 <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 font-mono text-[10px] font-bold text-slate-400"
@@ -114,18 +114,51 @@
                                            class="flex-1 min-w-0 min-h-[42px] px-2.5 py-1.5 bg-transparent text-right font-mono text-base font-bold text-white outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none">
                                     <span class="bergag-editable-addon px-2.5 flex items-center text-[10px] font-mono font-bold shrink-0 select-none">DH</span>
                                 </div>
-                                <div x-show="lineAiCostHt(ln) !== null || (lineAutoCostHt(ln) !== null && lineAutoCostHt(ln) !== Number(ln.unit_cost_ht))"
+                                <div x-show="lineAiCostHt(ln) !== null || (lineAutoCostHt(ln) !== null && lineAutoCostHt(ln) !== Number(ln.unit_cost_ht)) || lineBreakdown(ln).length > 0"
                                      class="flex flex-wrap items-center gap-2 text-[9px] font-mono">
                                     <span x-show="lineAiCostHt(ln) !== null" class="text-indigo-300"
                                           x-text="'IA: ' + formatMadAmount(lineAiCostHt(ln))"></span>
                                     <span x-show="lineAutoCostHt(ln) !== null && lineAutoCostHt(ln) !== Number(ln.unit_cost_ht)" class="text-slate-400"
                                           x-text="'Auto: ' + formatMadAmount(lineAutoCostHt(ln))"></span>
+                                    <button type="button"
+                                            x-show="lineBreakdown(ln).length > 0"
+                                            @click="showCostDetail = !showCostDetail"
+                                            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 font-semibold transition-colors">
+                                        <span>🔍 Détail du prix</span>
+                                        <span x-text="'(' + lineBreakdown(ln).length + ')'"></span>
+                                        <span x-text="showCostDetail ? '▲' : '▼'"></span>
+                                    </button>
                                 </div>
                             </div>
                             <div class="col-span-5 text-right space-y-1 pb-1.5">
                                 <span class="text-[10px] text-slate-400 font-semibold block">Sous-total HT</span>
                                 <span class="text-sm font-mono font-black text-slate-100 tabular-nums block"
                                       x-text="'= ' + formatMadAmount(Number(ln.quantity || 1) * Number(ln.unit_cost_ht || 0))"></span>
+                            </div>
+                        </div>
+
+                        <!-- Détail du calcul du prix (Mobile) -->
+                        <div x-show="showCostDetail && lineBreakdown(ln).length > 0" x-cloak
+                             class="rounded-lg border border-cyan-500/30 bg-slate-900/90 p-2.5 space-y-1.5">
+                            <div class="text-[10px] font-mono uppercase tracking-wider text-cyan-300 font-bold">
+                                Décomposition du coût HT (IA)
+                            </div>
+                            <div class="divide-y divide-slate-800/70">
+                                <template x-for="(bd, bidx) in lineBreakdown(ln)" :key="'mbd-' + ln.key + '-' + bidx">
+                                    <div class="py-1.5 flex items-start justify-between gap-2 text-[11px]">
+                                        <div class="min-w-0 space-y-0.5">
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <span class="px-1.5 py-0.2 rounded bg-slate-800 text-cyan-300 font-mono text-[9px]"
+                                                      x-text="breakdownKindLabel(bd.kind)"></span>
+                                                <span class="font-semibold text-slate-200" x-text="bd.component"></span>
+                                            </div>
+                                            <div x-show="bd.basis" class="text-[10px] font-mono text-indigo-300" x-text="bd.basis"></div>
+                                            <div x-show="bd.rationale" class="text-[10px] text-slate-400 leading-snug" x-text="bd.rationale"></div>
+                                        </div>
+                                        <span class="font-mono font-bold text-emerald-300 whitespace-nowrap shrink-0"
+                                              x-text="formatMadAmount(bd.amount_ht)"></span>
+                                    </div>
+                                </template>
                             </div>
                         </div>
                     </div>
@@ -144,15 +177,23 @@
                             <th class="px-2.5 py-2 text-right w-28">Sous-total HT</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-slate-800/60">
-                        <template x-for="(ln, idx) in pricingLines" :key="'pln-' + ln.key">
+                    <template x-for="(ln, idx) in pricingLines" :key="'pln-' + ln.key">
+                        <tbody x-data="{ showCostDetail: false }" class="border-b border-slate-800/60">
                             <tr class="align-top">
                                 <td class="px-2.5 py-2 font-mono font-bold text-slate-400" x-text="String(ln.item_order || (idx + 1)).padStart(2, '0')"></td>
-                                <td class="px-2.5 py-2 space-y-0.5 min-w-[180px]">
+                                <td class="px-2.5 py-2 space-y-1 min-w-[180px]">
                                     <div class="font-semibold text-slate-200 line-clamp-2 leading-snug" x-text="ln.designation"></div>
                                     <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
                                         <span class="px-1.5 py-0.2 rounded bg-slate-800 text-indigo-300 font-mono" x-text="ln.category"></span>
                                         <span class="text-slate-500" x-text="ln.rationale"></span>
+                                        <button type="button"
+                                                x-show="lineBreakdown(ln).length > 0"
+                                                @click="showCostDetail = !showCostDetail"
+                                                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 font-mono text-[10px] font-semibold transition-colors">
+                                            <span>🔍 Détail du prix</span>
+                                            <span x-text="'(' + lineBreakdown(ln).length + ')'"></span>
+                                            <span x-text="showCostDetail ? '▲' : '▼'"></span>
+                                        </button>
                                     </div>
                                 </td>
                                 <td class="px-2.5 py-2 text-center font-mono text-slate-300 whitespace-nowrap"
@@ -179,8 +220,32 @@
                                 <td class="px-2.5 py-2 text-right font-mono font-bold text-slate-200 tabular-nums whitespace-nowrap"
                                     x-text="'= ' + formatMadAmount(Number(ln.quantity || 1) * Number(ln.unit_cost_ht || 0))"></td>
                             </tr>
-                        </template>
-                    </tbody>
+                            <tr x-show="showCostDetail && lineBreakdown(ln).length > 0" x-cloak class="bg-slate-900/75">
+                                <td colspan="5" class="px-3 py-2.5">
+                                    <div class="rounded-lg border border-cyan-500/30 bg-slate-950/70 p-2.5 space-y-1.5">
+                                        <div class="text-[10px] font-mono uppercase tracking-wider text-cyan-300 font-bold">
+                                            Décomposition du coût HT · Comment ce prix est construit
+                                        </div>
+                                        <div class="divide-y divide-slate-800/60">
+                                            <template x-for="(bd, bidx) in lineBreakdown(ln)" :key="'dbd-' + ln.key + '-' + bidx">
+                                                <div class="py-1.5 grid grid-cols-12 gap-2 items-center text-[11px]">
+                                                    <div class="col-span-4 flex items-center gap-1.5 min-w-0">
+                                                        <span class="px-1.5 py-0.2 rounded bg-slate-800 text-cyan-300 font-mono text-[9px] shrink-0"
+                                                              x-text="breakdownKindLabel(bd.kind)"></span>
+                                                        <span class="font-semibold text-slate-200 truncate" x-text="bd.component"></span>
+                                                    </div>
+                                                    <div class="col-span-3 font-mono text-[10px] text-indigo-300" x-text="bd.basis || '—'"></div>
+                                                    <div class="col-span-3 text-[10px] text-slate-400" x-text="bd.rationale || ''"></div>
+                                                    <div class="col-span-2 text-right font-mono font-bold text-emerald-300 whitespace-nowrap"
+                                                         x-text="formatMadAmount(bd.amount_ht)"></div>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </template>
                 </table>
             </div>
         </div>

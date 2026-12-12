@@ -324,3 +324,71 @@ def test_ai_proposals_itemized_external_charges_sum_and_prompt_markers():
     assert props["logistics"]["proposed_mad"] == 7000.0
     assert len(props["logistics"]["external_charges"]) == 3
     assert props["logistics"]["external_charges"][0]["label"] == "Transport & Livraison"
+
+
+def test_line_cost_breakdown_prompt_parse_and_ui():
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.api.auth import User, get_current_user
+    from src.api.routes.ao_brief import build_bdc_ai_prompt
+    from src.engine.ai_proposals import extract_ai_proposals
+    from src.engine.cost_estimator import CostEstimator
+    from src.models.tender import Tender
+    from datetime import datetime, timezone
+
+    t = Tender(
+        portal_id=425681,
+        reference="BDC-62/2026",
+        title="Morcellement et mise en concordance de terrain",
+        status="Ouvert",
+        published_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    prompt = build_bdc_ai_prompt(tender=t, buyer_name="Commune Test", radar_awards=[], similarity_data={}, dce_bundle={})
+    assert "line_breakdown" in prompt
+
+    summary = """
+```json
+{"verdict":"GO","priority_tier":"P1","opportunity_score":80,"technical_fit_x":80,"commercial_value_y":80,"win_probability_z":80,"why_reasons":["X: OK"],"bid_strategy":"GO","system_updates":{"line_costs_ht":{"1":15400},"line_breakdown":{"1":[{"component":"Ingénieur Géomètre Topographe","kind":"main_oeuvre","amount_ht":9000,"basis":"6 j × 1 500 DH/j","rationale":"Levé, bornage et dossier Rokhas"},{"component":"Dépôt Rokhas & Cadastre","kind":"frais_administratifs","amount_ht":4400,"basis":"Forfait dossier","rationale":"Frais de dépôt et suivi"},{"component":"Tirages & Clé USB","kind":"reproduction","amount_ht":2000,"basis":"10 ex + 3 tirages","rationale":"DWG/DXF/PDF"}]}}}
+```
+"""
+    current_pricing = {
+        "line_estimates": [
+            {"key": "1", "item_order": 1, "designation": "Morcellement Z62", "unit": "F", "quantity": 1, "unit_cost_ht": 480.0}
+        ]
+    }
+    props = extract_ai_proposals(summary=summary, current_pricing=current_pricing, current_study={}, current_tender={})
+    rows = props["line_costs"]["rows"]
+    assert len(rows) == 1
+    assert rows[0]["proposed_unit_ht"] == 15400.0
+    assert len(rows[0]["breakdown"]) == 3
+    assert rows[0]["breakdown"][0]["kind"] == "main_oeuvre"
+    assert rows[0]["breakdown_total_ht"] == 15400.0
+
+    from types import SimpleNamespace
+    est = CostEstimator.estimate_tender(
+        portal_id=425681,
+        source_type="BDC",
+        title="Morcellement Z62",
+        line_items=[
+            SimpleNamespace(item_order=1, designation="Morcellement Z62", technical_specs="", unit="F", quantity=1.0)
+        ],
+        saved_override={
+            "line_costs_ht": {"1": 15400.0},
+            "line_breakdowns": {"1": rows[0]["breakdown"]},
+        },
+    )
+    assert est["line_estimates"][0]["unit_cost_ht"] == 15400.0
+    assert len(est["line_estimates"][0]["breakdown"]) == 3
+
+    user = User(
+        id="1", email="a@b.ma", full_name="A", title="Analyst", role="analyst",
+        avatar_color="#6366f1", permissions=["view:radar"], is_active=True,
+    )
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        client = TestClient(app)
+        html = client.get("/avis/1").text
+        assert "Détail du prix" in html
+        assert "lineBreakdown(ln)" in html
+    finally:
+        app.dependency_overrides.clear()
