@@ -239,6 +239,10 @@ negative_constraints:
     - "traiteur"
     - "pause café"
     - "denrées alimentaires"
+    - "etat-civil"
+    - "etat civil"
+    - "état civil"
+    - "d'état civil"
   disallowed_buyer_types: []
 
 scoring_weights:
