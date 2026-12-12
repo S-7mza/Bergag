@@ -359,5 +359,210 @@ async def test_sector_market_overview_and_mobile_radar_ui():
     assert all(sec["slug"] != "special_ai_hybrid" for sec in yaml_catalog)
 
 
+@pytest.mark.asyncio
+async def test_buyer_radar_seasonality_scoped_by_sector():
+    mock_session = AsyncMock()
+    row_may = MagicMock(month=5, awards_count=6, monthly_mad=480000.0, avg_devis=2.0, unique_buyers=4)
+    row_nov = MagicMock(month=11, awards_count=10, monthly_mad=1400000.0, avg_devis=2.5, unique_buyers=7)
+    row_dec = MagicMock(month=12, awards_count=12, monthly_mad=1600000.0, avg_devis=5.0, unique_buyers=8)
+    res_season = MagicMock()
+    res_season.all.return_value = [row_may, row_nov, row_dec]
+    mock_session.execute.return_value = res_season
+
+    radar = BuyerRadar(mock_session)
+    res = await radar.get_seasonality_radar(nature="Matériel IT & Réseaux", source_type="bdc")
+
+    assert len(res["monthly_distribution"]) == 12
+    assert res["peak_month"] == 12
+    assert res["sweet_spot_month"] == 11  # 1.4M / 2.5 = 560k > 1.6M / 5.0 = 320k
+    assert res["q4_concentration_pct"] == 86.2
+    assert "Matériel IT & Réseaux" in res["seasonality_insight"]
+    nov_entry = next(m for m in res["monthly_distribution"] if m["month"] == 11)
+    assert nov_entry["avg_devis"] == 2.5
+    assert nov_entry["unique_buyers"] == 7
+
+
+@pytest.mark.asyncio
+async def test_competitor_dashboard_decision_analytics_and_sector_scope():
+    mock_session = AsyncMock()
+
+    aw1 = _make_award(
+        10, "BDC-10/2025", "Ministère IT",
+        "Acquisition ordinateurs portables et serveurs",
+        "OMNIDATA SA", 200000.0, datetime(2025, 4, 10, tzinfo=timezone.utc),
+        tender_id=8001, compound_ref_key="CA:10:2025", devis_count=1,
+    )
+    aw2 = _make_award(
+        11, "BDC-11/2026", "CHU Rabat",
+        "Fourniture switches réseau et routeurs Wi-Fi",
+        "OMNIDATA SA", 260000.0, datetime(2026, 3, 12, tzinfo=timezone.utc),
+        tender_id=None, compound_ref_key="CA:11:2026", devis_count=2,
+    )
+    aw3 = _make_award(
+        12, "BDC-12/2026", "ENSA Berrechid",
+        "Fourniture PC bureautique et imprimantes réseau",
+        "OMNIDATA SA", 100000.0, datetime(2026, 5, 18, tzinfo=timezone.utc),
+        tender_id=None, compound_ref_key="CA:12:2026", devis_count=6,
+    )
+    # Out-of-sector award filtered out when nature="Matériel IT & Réseaux"
+    aw_other = _make_award(
+        13, "BDC-13/2026", "Commune Z",
+        "Prestation de nettoyage et gardiennage",
+        "OMNIDATA SA", 90000.0, datetime(2026, 5, 20, tzinfo=timezone.utc),
+        tender_id=None, compound_ref_key="CA:13:2026", devis_count=3,
+    )
+
+    rival_it = _make_award(
+        20, "BDC-20/2026", "CHU Rabat",
+        "Achat ordinateurs portables et écrans",
+        "DISWAY SA", 180000.0, datetime(2026, 4, 2, tzinfo=timezone.utc),
+        tender_id=None, compound_ref_key="CA:20:2026", devis_count=2,
+    )
+    rival_btp = _make_award(
+        21, "BDC-21/2026", "CHU Rabat",
+        "Travaux de peinture et réhabilitation",
+        "BATI PRO SARL", 350000.0, datetime(2026, 4, 5, tzinfo=timezone.utc),
+        tender_id=None, compound_ref_key="CA:21:2026", devis_count=3,
+    )
+
+    res_years = MagicMock()
+    res_years.all.return_value = [MagicMock(yr=2026), MagicMock(yr=2025)]
+    res_profile = MagicMock()
+    res_profile.all.return_value = [(aw1, "bdc"), (aw2, "bdc"), (aw3, "bdc")]
+    res_rivals = MagicMock()
+    res_rivals.all.return_value = [(rival_it, "bdc"), (rival_btp, "bdc")]
+
+    mock_session.execute.side_effect = [res_years, res_profile, res_rivals]
+    radar = CompetitorRadar(mock_session)
+    dossier = await radar.get_competitor_profile("OMNIDATA SA", nature="Matériel IT & Réseaux")
+
+    # Verify SQL WHERE included sector keyword filter on the profile query
+    profile_stmt_sql = str(mock_session.execute.call_args_list[1].args[0]).lower()
+    assert "lower(awards.title_raw) like" in profile_stmt_sql
+
+    assert dossier["found"] is True
+    assert dossier["total_recorded_wins"] == 3
+    assert dossier["yearly_trend"]["yoy_delta_pct"] == 80.0  # 360k vs 200k
+    assert dossier["yearly_trend"]["momentum"] == "growing"
+    brackets = {b["key"]: b for b in dossier["devis_price_brackets"]}
+    assert brackets["low"]["count"] == 2
+    assert brackets["high"]["count"] == 1
+    assert dossier["price_compression_pct"] is not None and dossier["price_compression_pct"] < 0
+
+    rivals = dossier["rivals_summary"]
+    assert rivals[0]["winner_name"] == "DISWAY SA"
+    assert rivals[0]["same_sector"] is True
+    assert rivals[1]["winner_name"] == "BATI PRO SARL"
+    assert rivals[1]["same_sector"] is False
+
+
+def test_radar_before_sales_endpoints_and_ui_markers():
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.database.session import get_db_session
+    from src.api.auth import User, get_current_user
+
+    aw_a = _make_award(
+        31, "BDC-31/2026", "CHU Rabat",
+        "Acquisition caméras de vidéosurveillance IP et NVR",
+        "ALPHA SEC SARL", 180000.0, datetime(2026, 11, 5, tzinfo=timezone.utc),
+        tender_id=None, compound_ref_key="CA:31:2026", devis_count=2,
+    )
+    aw_b = _make_award(
+        32, "BDC-32/2026", "CHU Rabat",
+        "Installation système de vidéosurveillance CCTV",
+        "BETA CAM SARL", 220000.0, datetime(2026, 11, 8, tzinfo=timezone.utc),
+        tender_id=None, compound_ref_key="CA:32:2026", devis_count=4,
+    )
+
+    class _FakeSession:
+        def __init__(self, mode: str):
+            self.mode = mode
+            self.call_idx = 0
+
+        async def execute(self, stmt):
+            res = MagicMock()
+            if self.mode == "seasonality":
+                res.all.return_value = [
+                    MagicMock(month=11, awards_count=4, monthly_mad=400000.0, avg_devis=2.5, unique_buyers=2)
+                ]
+            elif self.mode == "matrix":
+                res.all.return_value = [
+                    ("Achat caméras vidéosurveillance IP", Decimal("180000"), "ALPHA SEC SARL", "CHU Rabat", datetime(2026, 11, 5, tzinfo=timezone.utc), 2),
+                    ("Installation vidéosurveillance CCTV", Decimal("220000"), "BETA CAM SARL", "CHU Rabat", datetime(2026, 11, 8, tzinfo=timezone.utc), 4),
+                ]
+            elif self.mode == "compare":
+                # Two sequential get_competitor_profile calls (neither has tender_id so 3 executes each: years, profile, rivals)
+                idx = self.call_idx % 3
+                is_first = self.call_idx < 3
+                self.call_idx += 1
+                if idx == 0:
+                    res.all.return_value = [MagicMock(yr=2026)]
+                elif idx == 1:
+                    res.all.return_value = [(aw_a if is_first else aw_b, "bdc")]
+                else:
+                    res.all.return_value = []
+            return res
+
+    fake_user = User(
+        id="1",
+        email="analyst@bergag.ma",
+        full_name="Analyst",
+        title="Before-Sales",
+        role="analyst",
+        avatar_color="#6366f1",
+        permissions=["view:radar"],
+        is_active=True,
+    )
+    app.dependency_overrides[get_current_user] = lambda: fake_user
+
+    try:
+        app.dependency_overrides[get_db_session] = lambda: _FakeSession("seasonality")
+        client = TestClient(app)
+        s_res = client.get("/api/analytics/seasonality?nature=Vidéosurveillance&source_type=bdc")
+        assert s_res.status_code == 200
+        s_json = s_res.json()
+        assert len(s_json["monthly_distribution"]) == 12
+        assert s_json["sweet_spot_month"] == 11
+
+        app.dependency_overrides[get_db_session] = lambda: _FakeSession("matrix")
+        m_res = client.get("/api/analytics/seasonality-by-sector?source_type=bdc")
+        assert m_res.status_code == 200
+        m_json = m_res.json()
+        assert len(m_json["sectors"]) == 1
+        assert m_json["sectors"][0]["peak_month"] == 11
+        assert len(m_json["sectors"][0]["monthly_shares"]) == 12
+        assert m_json["sectors"][0]["avg_devis"] == 3.0
+
+        app.dependency_overrides[get_db_session] = lambda: _FakeSession("compare")
+        c_res = client.get("/api/analytics/competitors-compare?winner_a=ALPHA%20SEC%20SARL&winner_b=BETA%20CAM%20SARL")
+        assert c_res.status_code == 200
+        c_json = c_res.json()
+        assert c_json["winner_a"]["winner_name"] == "ALPHA SEC SARL"
+        assert c_json["winner_b"]["winner_name"] == "BETA CAM SARL"
+        assert len(c_json["shared_buyers"]) == 1
+        assert c_json["shared_buyers"][0]["buyer"] == "CHU Rabat"
+        assert c_json["median_gap_pct"] == 22.2
+
+        radar_html = client.get("/radar").text
+        for marker in [
+            "Matrice Saisonnière par Secteur",
+            "applyQuestionPreset(",
+            "compareWithRival(",
+            "Élasticité Prix selon Nombre de Devis",
+            "Trajectoire Pluriannuelle",
+            "Comparatif Direct",
+        ]:
+            assert marker in radar_html
+
+        radar_js = client.get("/static/js/pages/radar.js").text
+        assert "/api/analytics/competitors-compare" in radar_js
+        assert "applyQuestionPreset" in radar_js
+        assert "compareWithRival" in radar_js
+    finally:
+        app.dependency_overrides.clear()
+
+
+
 
 

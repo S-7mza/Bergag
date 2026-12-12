@@ -329,6 +329,39 @@ async def test_company_dashboard_price_fighter_and_ao_discount_insights():
     assert any("Décote AO médiane" in ins["title"] for ins in profile["before_sales_insights"])
 
 
+def test_classify_award_nature_avoids_institutional_and_substring_false_positives():
+    from src.engine.competitor_radar import build_nature_filter_expr, classify_award_nature
+
+    # Regression: ADS cleaning titles must NEVER classify as Software/IA via "agence de développement social"
+    assert (
+        classify_award_nature("Réalisation des prestations de nettoyage des locaux de l’agence de développement social.")
+        == "Maintenance, Nettoyage & Gardiennage"
+    )
+    # Regression: "papier" must NEVER match "api", and "agence de développement agricole" must not trigger Software
+    assert (
+        classify_award_nature("Fourniture de papier A4 et fournitures de bureau pour l'agence de développement agricole")
+        == "Bureau, Papeterie & Mobilier"
+    )
+    # Regression: domain-specific IT nouns beat generic "maintenance"
+    assert (
+        classify_award_nature("Maintenance des ordinateurs portables et serveurs informatiques")
+        == "Matériel IT & Réseaux"
+    )
+    # Regression: "réseau d'assainissement" stays BTP rather than IT Hardware
+    assert (
+        classify_award_nature("Travaux d'aménagement du réseau d'assainissement")
+        == "BTP, Travaux & Aménagement"
+    )
+
+    # SQL filter for Software must not emit bare '%développement%' or '%api%'
+    expr = build_nature_filter_expr("Software, Web & Data / IA")
+    bound_vals = [clause.right.value.lower() for clause in expr.clauses]
+    assert "%développement%" not in bound_vals
+    assert "%api%" not in bound_vals
+    assert "%développement logiciel%" in bound_vals
+    assert "% erp %" in bound_vals
+
+
 @pytest.mark.asyncio
 async def test_competitor_get_award_detail_linked_and_unlinked():
     import uuid

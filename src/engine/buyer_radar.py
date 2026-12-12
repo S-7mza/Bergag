@@ -543,42 +543,96 @@ class BuyerRadar:
             },
         }
 
-    async def get_seasonality_radar(self) -> Dict[str, Any]:
+    async def get_seasonality_radar(
+        self,
+        nature: Optional[str] = None,
+        title_keyword: Optional[str] = None,
+        buyer_keyword: Optional[str] = None,
+        winner_keyword: Optional[str] = None,
+        year: Optional[int] = None,
+        source_type: str = "all",
+    ) -> Dict[str, Any]:
         """
-        Analyzes historical monthly publication volume to pinpoint Q4 budget rush patterns.
-        Uses mv_awards_seasonality materialized view when available on PostgreSQL.
+        Analyzes monthly award volume, average ticket, and competition intensity (`avg_devis`),
+        scoped optionally by business type (`nature`), keyword, buyer, winner, year, or contract type.
+        Uses `mv_awards_seasonality` when unscoped on PostgreSQL.
         """
+        st_clean = (source_type or "all").strip().lower()
+        nature_expr = build_nature_filter_expr(nature)
+        has_filters = any([
+            nature_expr is not None,
+            bool(title_keyword and title_keyword.strip()),
+            bool(buyer_keyword and buyer_keyword.strip()),
+            bool(winner_keyword and winner_keyword.strip()),
+            bool(year),
+            st_clean in ("bdc", "ao"),
+        ])
+
         rows = None
-        try:
-            bind = self.session.get_bind() if hasattr(self.session, "get_bind") else None
-            if bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
-                mv_res = await self.session.execute(
-                    text("SELECT month, awards_count, monthly_mad FROM mv_awards_seasonality ORDER BY month")
-                )
-                mv_rows = mv_res.all()
-                if mv_rows:
-                    rows = mv_rows
-        except Exception:
-            rows = None
+        if not has_filters:
+            try:
+                bind = self.session.get_bind() if hasattr(self.session, "get_bind") else None
+                if bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
+                    mv_res = await self.session.execute(
+                        text("SELECT month, awards_count, monthly_mad FROM mv_awards_seasonality ORDER BY month")
+                    )
+                    mv_rows = mv_res.all()
+                    if mv_rows:
+                        rows = mv_rows
+            except Exception:
+                rows = None
 
         if rows is None:
+            is_ao_expr = _is_ao_award_expr()
             stmt = (
                 select(
                     extract("month", Award.published_at).label("month"),
                     func.count(Award.id).label("awards_count"),
-                    func.sum(Award.amount_ttc).label("monthly_mad")
+                    func.sum(Award.amount_ttc).label("monthly_mad"),
+                    func.avg(Award.devis_received_count).label("avg_devis"),
+                    func.count(func.distinct(Award.buyer_name_raw)).label("unique_buyers"),
                 )
+                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
                 .where(Award.status == "Attribué")
-                .group_by("month")
-                .order_by("month")
+                .where(Award.published_at.isnot(None))
             )
+            if st_clean == "ao":
+                stmt = stmt.where(is_ao_expr)
+            elif st_clean == "bdc":
+                stmt = stmt.where(~is_ao_expr)
+            if nature_expr is not None:
+                stmt = stmt.where(nature_expr)
+            if title_keyword and title_keyword.strip():
+                stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+            if buyer_keyword and buyer_keyword.strip():
+                stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+            if winner_keyword and winner_keyword.strip():
+                stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+            if year:
+                yr_start, yr_end = _year_bounds(int(year))
+                stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
+
+            stmt = stmt.group_by("month").order_by("month")
             res = await self.session.execute(stmt)
             rows = res.all()
+
         monthly_stats = []
         q4_spend = 0.0
         total_spend = 0.0
+        total_awards = 0
 
         if not rows:
+            if has_filters:
+                return {
+                    "monthly_distribution": [{"month": m, "awards_count": 0, "total_mad": 0.0, "avg_ticket_mad": 0.0, "avg_devis": None, "unique_buyers": 0} for m in range(1, 13)],
+                    "q4_concentration_pct": 0.0,
+                    "peak_month": None,
+                    "sweet_spot_month": None,
+                    "total_awards": 0,
+                    "total_mad": 0.0,
+                    "is_filtered_empty": True,
+                    "seasonality_insight": "Aucune attribution historique trouvée pour cette combinaison secteur / filtres.",
+                }
             # Moroccan TGR budgetary cycle benchmark
             monthly_stats = [
                 {"month": 1, "awards_count": 12, "total_mad": 540000.0},
@@ -600,33 +654,99 @@ class BuyerRadar:
             return {
                 "monthly_distribution": monthly_stats,
                 "q4_concentration_pct": round(q4_concentration_pct, 1),
+                "peak_month": 12,
+                "sweet_spot_month": 11,
+                "total_awards": sum(x["awards_count"] for x in monthly_stats),
+                "total_mad": total_spend,
                 "seasonality_insight": (
                     f"Le 4ème trimestre (Oct-Déc) concentre {q4_concentration_pct:.1f}% des engagements budgétaires annuels. "
                     "Les administrations marocaines accélèrent massivement la passation de commandes avant clôture d'exercice."
                 )
             }
 
+        row_by_month: Dict[int, Dict[str, Any]] = {}
         for r in rows:
+            if getattr(r, "month", None) is None:
+                continue
             m = int(r.month)
-            mad = float(r.monthly_mad or 0.0)
+            if not (1 <= m <= 12):
+                continue
+            cnt_raw = getattr(r, "awards_count", 0)
+            cnt = int(cnt_raw) if isinstance(cnt_raw, (int, float)) else 0
+            mad = float(getattr(r, "monthly_mad", 0.0) or 0.0)
+            avg_d_raw = getattr(r, "avg_devis", None)
+            avg_d = round(float(avg_d_raw), 1) if isinstance(avg_d_raw, (int, float)) and float(avg_d_raw) > 0 else None
+            ub_raw = getattr(r, "unique_buyers", None)
+            ub = int(ub_raw) if isinstance(ub_raw, (int, float)) else 0
+
             total_spend += mad
+            total_awards += cnt
             if m in [10, 11, 12]:
                 q4_spend += mad
 
-            monthly_stats.append({
+            entry = {
                 "month": m,
-                "awards_count": r.awards_count,
-                "total_mad": mad
-            })
+                "awards_count": cnt,
+                "total_mad": round(mad, 2),
+                "avg_ticket_mad": round(mad / cnt, 2) if cnt > 0 else 0.0,
+                "avg_devis": avg_d,
+                "unique_buyers": ub,
+            }
+            monthly_stats.append(entry)
+            row_by_month[m] = entry
+
+        # For filtered queries, pad all 12 months so monthly bar & devis heatmaps align 1..12
+        if has_filters:
+            monthly_stats = [
+                row_by_month.get(m, {
+                    "month": m,
+                    "awards_count": 0,
+                    "total_mad": 0.0,
+                    "avg_ticket_mad": 0.0,
+                    "avg_devis": None,
+                    "unique_buyers": 0,
+                })
+                for m in range(1, 13)
+            ]
+
+        active_months = [x for x in monthly_stats if x["awards_count"] > 0]
+        peak_entry = max(active_months, key=lambda x: (x["total_mad"], x["awards_count"])) if active_months else None
+        # Sweet spot: active months with above-median spend scored by spend / avg_devis
+        sweet_entry = None
+        if active_months:
+            with_devis = [x for x in active_months if x.get("avg_devis")]
+            if with_devis:
+                sweet_entry = max(with_devis, key=lambda x: x["total_mad"] / max(1.0, float(x["avg_devis"])))
+            else:
+                sweet_entry = peak_entry
 
         q4_concentration_pct = (q4_spend / total_spend * 100.0) if total_spend > 0 else 0.0
+        if has_filters:
+            scope_lbl = nature or title_keyword or buyer_keyword or winner_keyword or st_clean.upper()
+            month_names = ["", "Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"]
+            pk_name = month_names[peak_entry["month"]] if peak_entry else "—"
+            sw_txt = (
+                f" · Fenêtre optimale : {month_names[sweet_entry['month']]} (moy. {sweet_entry['avg_devis']} devis)"
+                if sweet_entry and sweet_entry.get("avg_devis")
+                else ""
+            )
+            insight = (
+                f"{scope_lbl} : pic budgétaire en {pk_name} et {q4_concentration_pct:.1f}% du volume concentré sur Oct–Déc{sw_txt}."
+            )
+        else:
+            insight = (
+                f"Q4 (Oct-Dec) represents {q4_concentration_pct:.1f}% of total annual procurement spend, "
+                "confirming that Moroccan administrations accelerate purchasing before fiscal year-end."
+            )
 
         return {
             "monthly_distribution": monthly_stats,
             "q4_concentration_pct": round(q4_concentration_pct, 1),
-            "seasonality_insight": (
-                f"Q4 (Oct-Dec) represents {q4_concentration_pct:.1f}% of total annual procurement spend, "
-                "confirming that Moroccan administrations accelerate purchasing before fiscal year-end."
-            )
+            "peak_month": peak_entry["month"] if peak_entry else None,
+            "sweet_spot_month": sweet_entry["month"] if sweet_entry else None,
+            "total_awards": total_awards,
+            "total_mad": round(total_spend, 2),
+            "is_filtered_empty": False,
+            "seasonality_insight": insight,
         }
 

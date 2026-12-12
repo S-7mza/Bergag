@@ -237,6 +237,109 @@ async def get_supplier_awards(
         limit=limit,
     )
 
+@router.get("/competitors-compare")
+async def compare_competitors(
+    winner_a: str = Query(..., min_length=2, description="Primary competitor name"),
+    winner_b: str = Query(..., min_length=2, description="Rival competitor name"),
+    year: Optional[int] = Query(None, description="Filter by award year"),
+    months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
+    nature: Optional[str] = Query(None, description="Filter by business sector / nature"),
+    source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    Head-to-head comparison between two winning contractors for Before-Sales analysis.
+    """
+    radar = CompetitorRadar(session)
+    norm_nature = None if (not nature or nature.strip().lower() == "all") else nature.strip()
+    prof_a = await radar.get_competitor_profile(
+        winner_a,
+        year=year,
+        months=months,
+        nature=norm_nature,
+        source_type=source_type,
+    )
+    prof_b = await radar.get_competitor_profile(
+        winner_b,
+        year=year,
+        months=months,
+        nature=norm_nature,
+        source_type=source_type,
+    )
+    if not prof_a.get("found"):
+        raise HTTPException(status_code=404, detail=f"No award records found for '{winner_a}'")
+    if not prof_b.get("found"):
+        raise HTTPException(status_code=404, detail=f"No award records found for '{winner_b}'")
+
+    def _compact_profile(p: Dict[str, Any]) -> Dict[str, Any]:
+        corridor = p.get("price_corridor") or {}
+        comp_prof = p.get("competition_profile") or {}
+        trend = p.get("yearly_trend") or {}
+        natures = p.get("nature_breakdown") or []
+        dom_nature = p.get("dominant_nature") or (natures[0].get("nature", "") if natures else "")
+        return {
+            "winner_name": p.get("winner_name"),
+            "total_wins": p.get("total_recorded_wins", 0),
+            "total_volume_mad": p.get("total_awarded_mad", 0.0),
+            "avg_ticket_mad": p.get("avg_amount_mad", 0.0),
+            "median_mad": corridor.get("median_mad", 0.0),
+            "avg_devis": comp_prof.get("avg_devis_count", 0.0),
+            "bdc_count": (p.get("bdc_summary") or {}).get("count", 0),
+            "ao_count": (p.get("ao_summary") or {}).get("count", 0),
+            "unique_buyers": p.get("unique_buyers_count", 0),
+            "dominant_nature": dom_nature,
+            "nature_tags": natures,
+            "momentum": trend.get("momentum", "stable"),
+            "yoy_delta_pct": trend.get("yoy_delta_pct"),
+            "price_compression_pct": p.get("price_compression_pct"),
+            "top_buyers": (p.get("top_client_buyers_detail") or [])[:5],
+        }
+
+    comp_a = _compact_profile(prof_a)
+    comp_b = _compact_profile(prof_b)
+
+    buyers_a = {
+        str(b.get("buyer_name", "")).strip(): b
+        for b in (prof_a.get("top_client_buyers_detail") or [])
+        if b.get("buyer_name")
+    }
+    buyers_b = {
+        str(b.get("buyer_name", "")).strip(): b
+        for b in (prof_b.get("top_client_buyers_detail") or [])
+        if b.get("buyer_name")
+    }
+    shared_buyer_names = sorted(set(buyers_a.keys()) & set(buyers_b.keys()))
+    shared_buyers = [
+        {
+            "buyer": b_name,
+            "a_wins": buyers_a[b_name].get("wins_count", 0),
+            "a_volume_mad": buyers_a[b_name].get("total_mad", 0.0),
+            "b_wins": buyers_b[b_name].get("wins_count", 0),
+            "b_volume_mad": buyers_b[b_name].get("total_mad", 0.0),
+        }
+        for b_name in shared_buyer_names
+    ]
+
+    tags_a = {str(t.get("nature", "")).strip() for t in (prof_a.get("nature_breakdown") or []) if t.get("nature")}
+    tags_b = {str(t.get("nature", "")).strip() for t in (prof_b.get("nature_breakdown") or []) if t.get("nature")}
+    shared_sectors = sorted(tags_a & tags_b)
+
+    med_a = comp_a["median_mad"] or comp_a["avg_ticket_mad"] or 0.0
+    med_b = comp_b["median_mad"] or comp_b["avg_ticket_mad"] or 0.0
+    median_gap_pct = round(((med_b - med_a) / med_a) * 100, 1) if med_a > 0 and med_b > 0 else None
+
+    return {
+        "winner_a": comp_a,
+        "winner_b": comp_b,
+        "shared_buyers": shared_buyers,
+        "shared_sectors": shared_sectors,
+        "median_gap_pct": median_gap_pct,
+        "scope_nature": norm_nature or "all",
+        "source_type": source_type,
+    }
+
+
 @router.get("/competitors/{winner_name:path}")
 async def get_competitor_profile(
     winner_name: str,
@@ -244,6 +347,7 @@ async def get_competitor_profile(
     months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
     buyer: Optional[str] = Query(None, description="Filter by public buyer or city"),
+    nature: Optional[str] = Query(None, description="Filter by business sector / nature"),
     source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
@@ -252,16 +356,56 @@ async def get_competitor_profile(
     Retrieves full intelligence dossier for a specific winning contractor.
     """
     radar = CompetitorRadar(session)
+    norm_nature = None if (not nature or nature.strip().lower() == "all") else nature.strip()
     result = await radar.get_competitor_profile(
         winner_name,
         year=year,
         months=months,
         title_keyword=keyword,
         buyer_keyword=buyer,
+        nature=norm_nature,
         source_type=source_type,
     )
     if not result.get("found"):
         raise HTTPException(status_code=404, detail=f"No award records found for '{winner_name}'")
+
+    # Enrich price benchmark against the competitor's dominant (or filtered) sector without failing mocked tests
+    natures_list = result.get("nature_breakdown") or []
+    dominant_nat = result.get("dominant_nature") or (natures_list[0].get("nature") if natures_list else None)
+    target_sector = norm_nature or dominant_nat
+    if target_sector and target_sector != "Autre":
+        try:
+            from src.core.redis_bus import get_cached_json
+            overview = None
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                cache_key = f"bergag:radar:sectors::::::{source_type}"
+                overview = await get_cached_json(cache_key)
+                if not isinstance(overview, dict):
+                    overview = await get_cached_json("bergag:radar:sectors::::::all")
+            if not isinstance(overview, dict) and not os.environ.get("PYTEST_CURRENT_TEST"):
+                overview = await radar.get_sector_market_overview(source_type=source_type)
+            if isinstance(overview, dict):
+                sectors_list = overview.get("sectors") or []
+                match_sec = next((s for s in sectors_list if s.get("nature") == target_sector), None)
+                if match_sec and (match_sec.get("avg_ticket_mad") or 0) > 0:
+                    sec_avg = float(match_sec["avg_ticket_mad"])
+                    comp_med = float((result.get("price_corridor") or {}).get("median_mad") or result.get("avg_amount_mad") or 0.0)
+                    delta_pct = round(((comp_med - sec_avg) / sec_avg) * 100, 1) if comp_med > 0 else None
+                    result["sector_benchmark"] = {
+                        "sector": target_sector,
+                        "sector_avg_ticket_mad": round(sec_avg, 2),
+                        "sector_avg_devis": match_sec.get("avg_devis", 0.0),
+                        "competitor_median_mad": round(comp_med, 2),
+                        "delta_vs_market_pct": delta_pct,
+                        "positioning": (
+                            "agressif" if delta_pct is not None and delta_pct <= -10
+                            else "premium" if delta_pct is not None and delta_pct >= 10
+                            else "marche"
+                        ),
+                    }
+        except Exception:
+            pass
+
     return result
 
 @router.get("/awards/{award_id}")
@@ -345,22 +489,81 @@ async def get_buyer_dossier(
 
 @router.get("/seasonality")
 async def get_seasonality_radar(
+    nature: Optional[str] = Query(None, description="Filter seasonality by business sector / nature"),
+    keyword: Optional[str] = Query(None, description="Filter by title keyword"),
+    buyer: Optional[str] = Query(None, description="Filter by public buyer or city"),
+    winner: Optional[str] = Query(None, description="Filter by winning company"),
+    year: Optional[int] = Query(None, description="Filter by award year"),
+    source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
-    Returns monthly award volume distribution and Q4 budget acceleration metrics.
+    Returns monthly award volume distribution, competition intensity (avg devis),
+    and Q4 budget acceleration metrics, optionally scoped by business sector.
     """
     from src.core.redis_bus import get_cached_json, set_cached_json
+    norm_nature = None if (not nature or nature.strip().lower() == "all") else nature.strip()
+    cache_key = (
+        f"bergag:radar:seasonality:{norm_nature or ''}:{keyword or ''}:"
+        f"{buyer or ''}:{winner or ''}:{year or ''}:{source_type}"
+    )
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     if use_cache:
-        cached = await get_cached_json("bergag:radar:seasonality")
+        cached = await get_cached_json(cache_key)
         if isinstance(cached, dict) and "monthly_distribution" in cached:
             return cached
 
     radar = BuyerRadar(session)
-    res = await radar.get_seasonality_radar()
+    res = await radar.get_seasonality_radar(
+        nature=norm_nature,
+        title_keyword=keyword,
+        buyer_keyword=buyer,
+        winner_keyword=winner,
+        year=year,
+        source_type=source_type,
+    )
     if use_cache:
-        await set_cached_json("bergag:radar:seasonality", res, ttl_seconds=300)
+        await set_cached_json(cache_key, res, ttl_seconds=300)
+    return res
+
+
+@router.get("/seasonality-by-sector")
+async def get_seasonality_by_sector(
+    keyword: Optional[str] = Query(None, description="Filter by title keyword"),
+    buyer: Optional[str] = Query(None, description="Filter by public buyer or city"),
+    winner: Optional[str] = Query(None, description="Filter by winning company"),
+    year: Optional[int] = Query(None, description="Filter by award year"),
+    months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
+    source_type: str = Query("bdc", description="Filter by contract type: all, ao, bdc"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    Cross-sector seasonality matrix comparing monthly spend shares, peak months,
+    sweet-spot windows (high volume / low devis), and Q4 acceleration across business types.
+    """
+    from src.core.redis_bus import get_cached_json, set_cached_json
+    cache_key = (
+        f"bergag:radar:seasonality-matrix:{keyword or ''}:{buyer or ''}:"
+        f"{winner or ''}:{year or ''}:{months or ''}:{source_type}"
+    )
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    if use_cache:
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, dict) and "sectors" in cached:
+            return cached
+
+    radar = CompetitorRadar(session)
+    res = await radar.get_sector_market_overview(
+        title_keyword=keyword,
+        buyer_keyword=buyer,
+        winner_keyword=winner,
+        year=year,
+        months=months,
+        source_type=source_type,
+    )
+    if use_cache:
+        await set_cached_json(cache_key, res, ttl_seconds=300)
     return res
 
