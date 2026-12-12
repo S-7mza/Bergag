@@ -184,6 +184,46 @@
                                 class="no-print text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 underline decoration-cyan-500/40"
                                 x-text="showAllItems ? 'Réduire les lots' : ('Afficher les ' + tender.ao_detail.lots.length + ' lots')"></button>
 
+                        <!-- Fallback when AO has no separate Lots array: show Line Items (if any) or Lot Unique summary -->
+                        <div x-show="!(tender.ao_detail?.lots?.length) && (tender.line_items || []).length > 0" x-cloak
+                             class="doc-registry rounded-xl overflow-hidden divide-y divide-slate-800/70">
+                            <template x-for="(li, idx) in (tender.line_items || []).slice(0, showAllItems ? 999 : 8)" :key="'ao-li-' + idx">
+                                <div class="doc-registry-cell p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div class="min-w-0 flex-1">
+                                        <span class="font-mono text-[10px] font-bold text-cyan-300 mr-1.5"
+                                              x-text="'N° ' + String(li.item_order || (idx + 1)).padStart(2, '0')"></span>
+                                        <span class="font-semibold text-slate-100" x-text="li.designation || li.title"></span>
+                                    </div>
+                                    <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 font-mono text-[10px] font-bold text-emerald-300 shrink-0"
+                                          x-text="(li.quantity ?? '—') + ' × ' + (li.unit || 'U')"></span>
+                                </div>
+                            </template>
+                        </div>
+
+                        <div x-show="!(tender.ao_detail?.lots?.length) && !(tender.line_items || []).length" x-cloak
+                             class="doc-registry rounded-xl overflow-hidden">
+                            <div class="doc-registry-cell p-3.5 space-y-2">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <span class="px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/30 font-mono text-[10px] font-bold text-cyan-300">
+                                        Lot 01 · Lot Unique
+                                    </span>
+                                    <div class="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tabular-nums">
+                                        <span x-show="tender.ao_detail?.estimation_mad"
+                                              class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 font-bold text-emerald-300"
+                                              x-text="'Est. ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH TTC'"></span>
+                                        <span x-show="tender.ao_detail?.caution_provisoire_mad"
+                                              class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 font-semibold text-amber-300"
+                                              x-text="'Caut. ' + Math.round(tender.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH'"></span>
+                                    </div>
+                                </div>
+                                <div class="text-[12px] font-medium text-slate-100 leading-snug"
+                                     x-text="tender.ao_detail?.objet_complet || tender.title || 'Objet à consulter dans le CPS / RC'"></div>
+                                <div x-show="tender.ao_detail?.domaines_activite || tender.category"
+                                     class="text-[10px] font-mono text-slate-400"
+                                     x-text="'Domaine : ' + (tender.ao_detail?.domaines_activite || tender.category)"></div>
+                            </div>
+                        </div>
+
                         <!-- Zone 2B: Direct DCE / CPS / RC Documents Explorer right under Lots -->
                         {% include "partials/offer_cps_explorer.html" %}
                     </div>
