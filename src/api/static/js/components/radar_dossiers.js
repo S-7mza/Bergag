@@ -1622,9 +1622,9 @@ window.BergagDossierMixin = function () {
         openAnalysisWizard(step = 1) {
             this.analysisWizardEchoWarning = false;
             this.analysisWizardNoProposalsNotice = false;
-            this.analysisWizardStep = [1, 2, 3].includes(Number(step)) ? Number(step) : 1;
+            this.analysisWizardStep = [1, 2, 3, 4].includes(Number(step)) ? Number(step) : 1;
             this.analysisWizardOpen = true;
-            if (this.analysisWizardStep === 2 && this.$nextTick) {
+            if (this.analysisWizardStep === 3 && this.$nextTick) {
                 this.$nextTick(() => {
                     try { this.$refs?.wizardBriefTextarea?.focus(); } catch (e) {}
                 });
@@ -1643,7 +1643,7 @@ window.BergagDossierMixin = function () {
                 setTimeout(() => {
                     this.analysisWizardEchoWarning = false;
                     this.analysisWizardNoProposalsNotice = false;
-                    this.analysisWizardStep = 2;
+                    this.analysisWizardStep = 4;
                     if (this.$nextTick) {
                         this.$nextTick(() => {
                             try { this.$refs?.wizardBriefTextarea?.focus(); } catch (e) {}
@@ -1691,7 +1691,7 @@ window.BergagDossierMixin = function () {
                             this.aoBriefDecision = this.aiProposals.detected_verdict === 'GO' ? 'GO' : (this.aiProposals.detected_verdict === 'NO-GO' ? 'NO-GO' : 'STUDY');
                         }
                         if (this.analysisWizardOpen) {
-                            this.analysisWizardStep = 3;
+                            this.analysisWizardStep = 4;
                         } else {
                             this.aiValidationOpen = true;
                         }
@@ -2049,8 +2049,8 @@ window.BergagDossierMixin = function () {
                 this.fullAnalysisStep = 'done';
                 steps[3].status = 'done';
                 if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'complete', progress: 100, message: `Analyse #${portalId} prête`, steps: [...steps] });
-                if (this.aoPromptText && !this.analysisWizardOpen) {
-                    this.openAnalysisWizard(1);
+                if (this.aoPromptText) {
+                    this.openAnalysisWizard(2);
                 }
             } catch (e) {
                 if (jobsStore) jobsStore.updateLocalAction(jobKey, { status: 'failed', progress: 100, message: 'Erreur analyse #' + portalId });

@@ -149,38 +149,46 @@
                                 <div class="text-xs sm:text-sm font-black text-white truncate"
                                      x-text="'Assistant Analyse Offre #' + (tender?.portal_id || '')"></div>
                                 <div class="text-[10px] text-slate-400 truncate"
-                                     x-text="analysisWizardStep === 1 ? ((fullAnalysisStep === 'awaiting_dce' || (tender?.source_type === 'ao' && !attachmentFiles?.available && !aoPromptText)) ? 'Étape 1/3 · Télécharger le DCE (.ZIP), importer &amp; OCR auto' : 'Étape 1/3 · Générer et copier le Prompt IA') : (analysisWizardStep === 2 ? 'Étape 2/3 · Coller la réponse IA et enregistrer' : 'Étape 3/3 · Vérifier et appliquer les chiffres')"></div>
+                                     x-text="analysisWizardStep === 1 ? 'Étape 1/4 · Télécharger le DCE (.ZIP), importer &amp; OCR' : (analysisWizardStep === 2 ? 'Étape 2/4 · Générer et copier le Prompt IA' : (analysisWizardStep === 3 ? 'Étape 3/4 · Coller la réponse IA et enregistrer' : 'Étape 4/4 · Vérifier et appliquer les chiffres'))"></div>
                             </div>
                         </div>
                         <button type="button" @click="closeAnalysisWizard()"
                                 class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/45 text-rose-200 text-xs font-bold shrink-0">✕ Fermer</button>
                     </div>
 
-                    <!-- Interactive 3-Step Progress Bar -->
-                    <div class="grid grid-cols-3 gap-1.5 text-[11px]">
+                    <!-- Interactive 4-Step Progress Bar -->
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
                         <button type="button" @click="analysisWizardStep = 1"
                                 class="px-2.5 py-1.5 rounded-xl border font-bold flex items-center justify-center gap-1.5 transition-colors truncate"
                                 :class="analysisWizardStep === 1
-                                    ? 'bg-indigo-600/25 border-indigo-400 text-white'
-                                    : (aoPromptText ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20' : 'bg-slate-900 border-slate-800 text-slate-400')">
-                            <span x-text="aoPromptText && analysisWizardStep > 1 ? '✓' : '1.'"></span>
-                            <span class="truncate">Prompt IA</span>
+                                    ? 'bg-cyan-600/25 border-cyan-400 text-white'
+                                    : (attachmentFiles?.available && ocrStatus?.status === 'ready' ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20' : 'bg-slate-900 border-slate-800 text-slate-400')">
+                            <span x-text="attachmentFiles?.available && ocrStatus?.status === 'ready' && analysisWizardStep > 1 ? '✓' : '1.'"></span>
+                            <span class="truncate">Pièces &amp; OCR</span>
                         </button>
                         <button type="button" @click="analysisWizardStep = 2"
                                 class="px-2.5 py-1.5 rounded-xl border font-bold flex items-center justify-center gap-1.5 transition-colors truncate"
                                 :class="analysisWizardStep === 2
                                     ? 'bg-indigo-600/25 border-indigo-400 text-white'
-                                    : (aoBriefSummary && analysisWizardStep > 2 ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20' : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700')">
-                            <span x-text="aoBriefSummary && analysisWizardStep > 2 ? '✓' : '2.'"></span>
+                                    : (aoPromptText && analysisWizardStep > 2 ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20' : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700')">
+                            <span x-text="aoPromptText && analysisWizardStep > 2 ? '✓' : '2.'"></span>
+                            <span class="truncate">Prompt IA</span>
+                        </button>
+                        <button type="button" @click="analysisWizardStep = 3"
+                                class="px-2.5 py-1.5 rounded-xl border font-bold flex items-center justify-center gap-1.5 transition-colors truncate"
+                                :class="analysisWizardStep === 3
+                                    ? 'bg-indigo-600/25 border-indigo-400 text-white'
+                                    : (aoBriefSummary && analysisWizardStep > 3 ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/20' : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700')">
+                            <span x-text="aoBriefSummary && analysisWizardStep > 3 ? '✓' : '3.'"></span>
                             <span class="truncate">Réponse IA</span>
                         </button>
-                        <button type="button" @click="if (aiProposals?.has_proposals) { _initAiProposalDraft(aiProposals); analysisWizardStep = 3; }"
+                        <button type="button" @click="if (aiProposals?.has_proposals) { _initAiProposalDraft(aiProposals); analysisWizardStep = 4; }"
                                 :disabled="!aiProposals?.has_proposals"
                                 class="px-2.5 py-1.5 rounded-xl border font-bold flex items-center justify-center gap-1.5 transition-colors truncate disabled:opacity-45"
-                                :class="analysisWizardStep === 3
+                                :class="analysisWizardStep === 4
                                     ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
                                     : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'">
-                            <span>3.</span>
+                            <span>4.</span>
                             <span class="truncate">Valider &amp; Chiffrer</span>
                         </button>
                     </div>
@@ -189,52 +197,103 @@
                 <!-- Scrollable Wizard Step Body -->
                 <div style="flex:1 1 0%;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;" class="p-4 sm:p-5 space-y-3.5 text-xs">
 
-                    <!-- STEP 1: PROMPT GENERATION & COPY -->
+                    <!-- STEP 1: DEDICATED FILES INGESTION & OCR -->
                     <div x-show="analysisWizardStep === 1" class="space-y-3">
-                        <!-- Guided Step 1 for AO without local DCE: Download -> Company Info -> Upload ZIP -> Auto-OCR -->
-                        <div x-show="fullAnalysisStep === 'awaiting_dce' || (tender?.source_type === 'ao' && !attachmentFiles?.available && !aoPromptText && !fullAnalysisRunning)" x-cloak
-                             class="rounded-2xl border border-cyan-500/40 bg-slate-900/80 p-4 space-y-3">
-                            <div class="flex items-start justify-between gap-2">
+                        <div class="rounded-2xl border border-cyan-500/40 bg-slate-900/80 p-4 space-y-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
                                 <div>
                                     <div class="text-xs sm:text-sm font-black text-white">📥 Étape 1 · Ingestion DCE &amp; OCR Automatique</div>
-                                    <p class="text-[11px] text-slate-400 mt-0.5">
-                                        Les pièces officielles (RC, CPS, BPDE) ne sont pas encore importées pour cet AO. Suivez ces 2 actions pour lancer l'OCR et générer le Prompt IA complet :
-                                    </p>
+                                    <p class="text-[11px] text-slate-400 mt-0.5"
+                                       x-text="tender?.source_type === 'ao' ? 'Téléchargez le dossier DCE sur Atexo, importez le .ZIP ici : l\'OCR démarre automatiquement.' : 'Chargez les pièces officielles TGR pour lancer l\'OCR avant de générer le Prompt IA.'"></p>
+                                </div>
+                                <span class="px-2.5 py-1 rounded-full text-[10px] font-mono font-bold border"
+                                      :class="ocrStatus?.status === 'ready' ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300' : (ocrStatus?.status === 'running' ? 'bg-amber-500/15 border-amber-500/35 text-amber-300 animate-pulse' : 'bg-slate-800 border-slate-700 text-slate-300')"
+                                      x-text="formatOcrBadge()"></span>
+                            </div>
+
+                            <template x-if="tender?.source_type === 'ao'">
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+                                        <div class="text-[11px] font-bold text-cyan-300">1. Télécharger le .ZIP sur le portail</div>
+                                        <p class="text-[10px] text-slate-400 leading-relaxed">
+                                            Ouvrez le lien Atexo, renseignez les coordonnées de votre société puis téléchargez le dossier DCE (.zip).
+                                        </p>
+                                        <a :href="tender?.ao_detail?.dce_url || ('/api/tenders/' + (tender?.portal_id || '') + '/attachment/download')"
+                                           target="_blank" rel="noopener noreferrer"
+                                           class="w-full px-3 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/45 text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                                            <span>📥</span> Télécharger DCE ↗
+                                        </a>
+                                    </div>
+
+                                    <div class="p-3 rounded-xl bg-slate-950/90 border border-indigo-500/35 space-y-2">
+                                        <div class="text-[11px] font-bold text-indigo-300">2. Importer le .ZIP (OCR auto ensuite)</div>
+                                        <p class="text-[10px] text-slate-400 leading-relaxed">
+                                            Dès l'import, l'OCR extrait toutes les pages PDF et vous passe automatiquement au Prompt IA.
+                                        </p>
+                                        <label class="w-full px-3 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-sm">
+                                            <span x-text="attachmentUploading ? '⏳ Import &amp; lancement OCR...' : (attachmentFiles?.available ? '🔄 Ré-importer un .ZIP DCE' : '📤 Importer le .ZIP DCE')"></span>
+                                            <input type="file" accept=".zip,application/zip" class="hidden" @change="uploadDceZip($event)">
+                                        </label>
+                                    </div>
+                                </div>
+                            </template>
+
+                            <template x-if="tender?.source_type !== 'ao'">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <button type="button" @click="fetchSingleTenderOnServer()" :disabled="attachmentFetchingServer"
+                                            class="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-bold">
+                                        <span x-text="attachmentFetchingServer ? '⏳ Chargement...' : (attachmentFiles?.available ? '🔄 Actualiser PJ &amp; OCR' : '🔄 Charger PJ &amp; lancer OCR')"></span>
+                                    </button>
+                                </div>
+                            </template>
+
+                            <!-- Live OCR Progress Bar (shown whenever archive has documents) -->
+                            <div x-show="attachmentFiles?.files?.length && ocrStatus?.files_total" x-cloak
+                                 class="p-3 rounded-xl bg-slate-950/85 border space-y-2"
+                                 :class="ocrStatus?.status === 'ready' ? 'border-emerald-500/35' : 'border-amber-500/35'">
+                                <div class="flex items-center justify-between gap-2 text-[11px]">
+                                    <div class="flex items-center gap-2 font-bold"
+                                         :class="ocrStatus?.status === 'ready' ? 'text-emerald-300' : 'text-amber-200'">
+                                        <span x-show="ocrStatus?.status === 'running'" class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+                                        <span x-text="ocrStatus?.status === 'ready' ? '✓ Extraction &amp; OCR terminés' : ('⏳ OCR en cours : ' + (ocrStatus?.files_ready || 0) + '/' + (ocrStatus?.files_total || 0) + ' document(s)')"></span>
+                                    </div>
+                                    <span class="font-mono text-[10px] text-slate-300"
+                                          x-text="Math.round(((ocrStatus?.files_ready || 0) / Math.max(1, ocrStatus?.files_total || 1)) * 100) + '%' + (ocrStatus?.chars_extracted ? (' · ' + (ocrStatus.chars_extracted >= 1000 ? (Math.round(ocrStatus.chars_extracted / 100) / 10 + 'k') : ocrStatus.chars_extracted) + ' car.') : '')"></span>
+                                </div>
+                                <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                                    <div class="h-full rounded-full transition-all duration-300"
+                                         :class="ocrStatus?.status === 'ready' ? 'bg-emerald-500' : 'bg-amber-400'"
+                                         :style="'width:' + Math.max(ocrStatus?.status === 'running' ? 12 : 0, Math.round(((ocrStatus?.files_ready || 0) / Math.max(1, ocrStatus?.files_total || 1)) * 100)) + '%'"></div>
                                 </div>
                             </div>
 
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
-                                    <div class="text-[11px] font-bold text-cyan-300">1. Télécharger le .ZIP sur le portail</div>
-                                    <p class="text-[10px] text-slate-400 leading-relaxed">
-                                        Ouvrez le lien Atexo, renseignez les coordonnées de votre société puis téléchargez le dossier DCE (.zip).
-                                    </p>
-                                    <a :href="tender?.ao_detail?.dce_url || ('/api/tenders/' + (tender?.portal_id || '') + '/attachment/download')"
-                                       target="_blank" rel="noopener noreferrer"
-                                       class="w-full px-3 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/45 text-xs font-bold inline-flex items-center justify-center gap-1.5">
-                                        <span>📥</span> Télécharger DCE ↗
-                                    </a>
+                            <!-- Uploaded Files Visualization -->
+                            <div x-show="attachmentFiles?.files?.length" x-cloak class="space-y-1.5">
+                                <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400"
+                                     x-text="'📁 Pièces importées (' + (attachmentFiles?.files?.length || 0) + ')'"></div>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-0.5">
+                                    <template x-for="f in (attachmentFiles?.files || [])" :key="'w1-' + f.raw_path">
+                                        <div class="p-2 rounded-xl bg-slate-950/90 border border-slate-800 flex items-center justify-between gap-2">
+                                            <div class="min-w-0">
+                                                <a :href="f.click_url" :target="f.is_browser_renderable ? '_blank' : '_self'"
+                                                   class="text-[11px] font-semibold text-white hover:text-emerald-400 truncate block"
+                                                   x-text="f.filename"></a>
+                                                <span class="text-[10px] font-mono text-slate-400" x-text="f.size_formatted"></span>
+                                            </div>
+                                            <button type="button" x-show="f.is_text_previewable && typeof openTextPreview === 'function'"
+                                                    @click="openTextPreview(f.raw_path)"
+                                                    class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-semibold text-cyan-300 shrink-0">
+                                                📖 Lire
+                                            </button>
+                                        </div>
+                                    </template>
                                 </div>
-
-                                <div class="p-3 rounded-xl bg-slate-950/90 border border-indigo-500/35 space-y-2">
-                                    <div class="text-[11px] font-bold text-indigo-300">2. Importer le .ZIP (OCR auto ensuite)</div>
-                                    <p class="text-[10px] text-slate-400 leading-relaxed">
-                                        Dès l'import, l'OCR extrait toutes les pages PDF et génère le Prompt IA automatiquement.
-                                    </p>
-                                    <label class="w-full px-3 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-sm">
-                                        <span x-text="attachmentUploading ? '⏳ Import &amp; lancement OCR...' : '📤 Importer le .ZIP DCE'"></span>
-                                        <input type="file" accept=".zip,application/zip" class="hidden" @change="uploadDceZip($event)">
-                                    </label>
-                                </div>
-                            </div>
-
-                            <div class="flex items-center justify-end pt-1">
-                                <button type="button" @click="runFullOfferAnalysis({ skipDceCheck: true })"
-                                        class="text-[11px] text-slate-400 hover:text-slate-200 underline">
-                                    Continuer sans DCE (métadonnées seules) →
-                                </button>
                             </div>
                         </div>
+                    </div>
+
+                    <!-- STEP 2: PROMPT GENERATION & COPY -->
+                    <div x-show="analysisWizardStep === 3" class="space-y-3">
 
                         <!-- Live prep progress while runFullOfferAnalysis is running -->
                         <div x-show="fullAnalysisRunning && !aoPromptText" class="rounded-xl border border-indigo-500/35 bg-slate-900/70 p-4 space-y-2.5">
@@ -296,7 +355,7 @@
                     </div>
 
                     <!-- STEP 2: PASTE AI RESULTS & SAVE -->
-                    <div x-show="analysisWizardStep === 2" class="space-y-3">
+                    <div x-show="analysisWizardStep === 3" class="space-y-3">
                         <div class="rounded-xl border border-indigo-500/30 bg-indigo-950/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                             <span class="text-[11px] text-indigo-200 font-medium">
                                 Collez la réponse complète de votre IA (Markdown + bloc JSON Section 6), puis cliquez sur <strong>Enregistrer</strong>.
@@ -328,7 +387,7 @@
                     </div>
 
                     <!-- STEP 3: REVIEW & VALIDATE AI FIGURES -->
-                    <div x-show="analysisWizardStep === 3" class="space-y-3.5">
+                    <div x-show="analysisWizardStep === 4" class="space-y-3.5">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <span class="text-[11px] text-slate-300">Vérifiez ou ajustez chaque valeur proposée avant de mettre à jour le dossier :</span>
                             <div class="flex flex-wrap items-center gap-1.5">
@@ -470,14 +529,26 @@
 
                 <!-- Sticky Step-Specific Footer -->
                 <div style="flex-shrink:0;" class="px-3.5 sm:px-5 py-3 border-t border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2">
-                    <!-- Footer Step 1 -->
+                    <!-- Footer Step 1: Pièces & OCR -->
                     <template x-if="analysisWizardStep === 1">
                         <div class="w-full flex flex-wrap items-center justify-between gap-2">
                             <button type="button" @click="closeAnalysisWizard()"
                                     class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">Fermer</button>
+                            <button type="button" @click="openAnalysisWizard(2); if (!aoPromptText) runFullOfferAnalysis({ skipDceCheck: true })"
+                                    class="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-black">
+                                <span x-text="attachmentFiles?.available ? 'Continuer : Générer Prompt IA →' : 'Continuer sans DCE (Étape 2) →'"></span>
+                            </button>
+                        </div>
+                    </template>
+
+                    <!-- Footer Step 2: Prompt IA -->
+                    <template x-if="analysisWizardStep === 2">
+                        <div class="w-full flex flex-wrap items-center justify-between gap-2">
+                            <button type="button" @click="analysisWizardStep = 1"
+                                    class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">← Pièces &amp; OCR</button>
                             <div class="flex items-center gap-2">
-                                <button type="button" @click="openAnalysisWizard(2)"
-                                        class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold">Passer à l'étape 2 →</button>
+                                <button type="button" @click="openAnalysisWizard(3)"
+                                        class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold">Passer à l'étape 3 →</button>
                                 <button type="button" @click="copyPromptAndAdvance()" :disabled="!aoPromptText"
                                         class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
                                     📋 Copier le Prompt →
@@ -486,10 +557,10 @@
                         </div>
                     </template>
 
-                    <!-- Footer Step 2 -->
-                    <template x-if="analysisWizardStep === 2">
+                    <!-- Footer Step 3: Réponse IA -->
+                    <template x-if="analysisWizardStep === 3">
                         <div class="w-full flex flex-wrap items-center justify-between gap-2">
-                            <button type="button" @click="analysisWizardStep = 1"
+                            <button type="button" @click="analysisWizardStep = 2"
                                     class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">← Revoir le Prompt</button>
                             <button type="button" @click="saveAoBrief()" :disabled="aoBriefSaving || !(aoBriefSummary || '').trim()"
                                     class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
@@ -498,8 +569,8 @@
                         </div>
                     </template>
 
-                    <!-- Footer Step 3 -->
-                    <template x-if="analysisWizardStep === 3">
+                    <!-- Footer Step 4: Valider & Chiffrer -->
+                    <template x-if="analysisWizardStep === 4">
                         <div class="w-full flex flex-wrap items-center justify-between gap-3">
                             <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono">
                                 <div>
@@ -519,7 +590,7 @@
                                 </div>
                             </div>
                             <div class="flex items-center gap-2">
-                                <button type="button" @click="analysisWizardStep = 2"
+                                <button type="button" @click="analysisWizardStep = 3"
                                         class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">← Modifier</button>
                                 <button type="button" @click="applyAiProposals()" :disabled="aiValidationApplying || selectedAiProposalCount() === 0"
                                         class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black">
