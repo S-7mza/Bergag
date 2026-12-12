@@ -359,15 +359,25 @@
                     <div x-show="analysisWizardStep === 3" class="space-y-3">
                         <div class="rounded-xl border border-indigo-500/30 bg-indigo-950/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                             <span class="text-[11px] text-indigo-200 font-medium">
-                                Collez la réponse complète de votre IA (Markdown + bloc JSON Section 6), puis cliquez sur <strong>Enregistrer</strong>.
+                                Collez la réponse IA (Markdown, sélection HTML ou capture d'écran) + Section 6 JSON, puis cliquez sur <strong>Enregistrer</strong>.
                             </span>
-                            <select x-model="aoBriefDecision"
-                                    class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-200 outline-none">
-                                <option value="">Verdict : Auto (détecté)</option>
-                                <option value="GO">GO</option>
-                                <option value="STUDY">À étudier</option>
-                                <option value="NO-GO">NO-GO</option>
-                            </select>
+                            <div class="flex items-center gap-1.5">
+                                <div class="inline-flex rounded-lg bg-slate-950 border border-slate-700 p-0.5 text-[10px]">
+                                    <button type="button" @click="briefPreviewMode = false"
+                                            :class="!briefPreviewMode ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-white'"
+                                            class="px-2 py-0.5 rounded-md">✏️ Coller / Éditer</button>
+                                    <button type="button" @click="briefPreviewMode = true"
+                                            :class="briefPreviewMode ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'"
+                                            class="px-2 py-0.5 rounded-md">👁️ Aperçu</button>
+                                </div>
+                                <select x-model="aoBriefDecision"
+                                        class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-200 outline-none">
+                                    <option value="">Verdict : Auto (détecté)</option>
+                                    <option value="GO">GO</option>
+                                    <option value="STUDY">À étudier</option>
+                                    <option value="NO-GO">NO-GO</option>
+                                </select>
+                            </div>
                         </div>
 
                         <div x-show="analysisWizardEchoWarning" x-cloak
@@ -382,9 +392,14 @@
                                     class="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-bold text-[10px]">Terminer</button>
                         </div>
 
-                        <textarea x-ref="wizardBriefTextarea" x-model="aoBriefSummary" rows="14"
-                                  placeholder="Collez ici la réponse générée par votre IA (avec la Section 6 JSON pour l'extraction automatique des prix, marges et scores)..."
+                        <textarea x-show="!briefPreviewMode" x-ref="wizardBriefTextarea" x-model="aoBriefSummary" rows="14"
+                                  @paste="handleRichBriefPaste($event, 'aoBriefSummary')"
+                                  placeholder="Collez ici la réponse IA (Ctrl+V depuis ChatGPT/Claude/Gemini : titres, tableaux, liens et images sont conservés automatiquement)..."
                                   class="w-full p-3.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 font-mono outline-none focus:border-emerald-500"></textarea>
+
+                        <div x-show="briefPreviewMode" x-cloak
+                             class="p-4 rounded-xl bg-slate-950/80 border border-slate-800 max-h-[420px] overflow-y-auto select-text"
+                             x-html="renderMarkdown(aoBriefSummary)"></div>
                     </div>
 
                     <!-- STEP 3: REVIEW & VALIDATE AI FIGURES -->
@@ -462,22 +477,41 @@
                         </div>
 
                         <!-- 2. Frais Cachés & Logistique -->
-                        <div x-show="aiProposals?.logistics?.available" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5">
+                        <div x-show="aiProposals?.logistics?.available" class="rounded-xl border border-slate-800 bg-slate-900/50 p-3.5 space-y-2.5">
                             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                 <label class="flex items-start gap-2 cursor-pointer min-w-0">
                                     <input type="checkbox" x-model="aiDraft.apply_logistics" class="accent-emerald-500 w-4 h-4 mt-0.5">
                                     <div class="min-w-0">
-                                        <div class="font-bold text-white">2. Frais cachés, ingénierie (J/H) &amp; logistique HT</div>
+                                        <div class="font-bold text-white">2. Charges externes, transport, SAV &amp; frais financiers (HT)</div>
                                         <div class="text-[10px] text-slate-400"
                                              x-text="'Actuel : ' + Math.round(aiProposals?.logistics?.current_mad || 0).toLocaleString('fr-FR') + ' DH · ' + (aiProposals?.logistics?.rationale || '')"></div>
                                     </div>
                                 </label>
                                 <div class="flex items-center gap-2 shrink-0">
+                                    <span class="text-[10px] font-mono text-slate-400">Total HT :</span>
                                     <input type="number" min="0" step="100" x-model.number="aiDraft.logistics_mad"
                                            :disabled="!aiDraft.apply_logistics"
                                            class="w-28 px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-right font-mono font-bold text-amber-300 disabled:opacity-45 outline-none focus:border-amber-500">
                                     <span class="text-[10px] font-mono text-slate-400">DH HT</span>
                                 </div>
+                            </div>
+                            <div x-show="aiDraft.external_charges?.length > 0" x-cloak
+                                 class="divide-y divide-slate-800/70 rounded-lg border border-slate-800 overflow-hidden bg-slate-950/60">
+                                <template x-for="(ec, eidx) in (aiDraft.external_charges || [])" :key="'wiz-ec-' + eidx">
+                                    <div class="px-2.5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                                        <div class="min-w-0">
+                                            <div class="font-semibold text-slate-200 truncate" x-text="ec.label"></div>
+                                            <div x-show="ec.rationale" class="text-[10px] text-slate-400 truncate" x-text="ec.rationale"></div>
+                                        </div>
+                                        <div class="flex items-center gap-1.5 shrink-0">
+                                            <input type="number" min="0" step="50" x-model.number="ec.amount_ht"
+                                                   @input="recalcExternalChargesTotal()"
+                                                   :disabled="!aiDraft.apply_logistics"
+                                                   class="w-24 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-right font-mono font-bold text-cyan-300 disabled:opacity-45 outline-none focus:border-cyan-500">
+                                            <span class="text-[10px] font-mono text-slate-400">DH</span>
+                                        </div>
+                                    </div>
+                                </template>
                             </div>
                         </div>
 

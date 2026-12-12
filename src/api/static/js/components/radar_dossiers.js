@@ -540,6 +540,67 @@ window.BergagDossierMixin = function () {
         textStudioMode: 'prompt', // 'prompt' | 'synthesis'
         textStudioTab: 'read',    // 'read' | 'edit'
         textStudioDraft: '',
+        briefPreviewMode: false,
+
+        _insertAtCursor(el, fieldName, snippet) {
+            const cur = String(this[fieldName] || '');
+            const start = typeof el?.selectionStart === 'number' ? el.selectionStart : cur.length;
+            const end = typeof el?.selectionEnd === 'number' ? el.selectionEnd : cur.length;
+            this[fieldName] = cur.slice(0, start) + snippet + cur.slice(end);
+            if (el && typeof el.setSelectionRange === 'function') {
+                setTimeout(() => {
+                    const pos = start + snippet.length;
+                    try { el.setSelectionRange(pos, pos); } catch (e) {}
+                }, 0);
+            }
+        },
+
+        async handleRichBriefPaste(event, targetField = 'aoBriefSummary') {
+            const cb = event?.clipboardData;
+            if (!cb) return;
+            const el = event.target;
+            const pid = this.portalId || this.tender?.portal_id;
+
+            // 1. Pasted screenshot / image file
+            const items = Array.from(cb.items || []);
+            const imgItem = items.find((it) => it.kind === 'file' && /^image\//i.test(it.type));
+            if (imgItem && pid) {
+                const file = imgItem.getAsFile();
+                if (file) {
+                    event.preventDefault();
+                    try {
+                        const tok = localStorage.getItem('bergag_token') || '';
+                        const form = new FormData();
+                        form.append('file', file, file.name || 'capture.png');
+                        const res = await fetch(`/api/tenders/${pid}/ai-brief/image`, {
+                            method: 'POST',
+                            headers: tok ? { 'Authorization': `Bearer ${tok}` } : {},
+                            body: form,
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok || !data.url) throw new Error(data.detail || 'Upload image échoué');
+                        this._insertAtCursor(el, targetField, `\n![capture](${data.url})\n`);
+                        Alpine.store('app').showToast('🖼️ Image importée et insérée en Markdown !', 'success');
+                    } catch (e) {
+                        Alpine.store('app').showToast('Erreur collage image : ' + (e.message || e), 'error');
+                    }
+                    return;
+                }
+            }
+
+            // 2. Rich HTML copied from ChatGPT / Claude / Gemini (convert unless plain text is already raw Markdown)
+            const html = cb.getData('text/html') || '';
+            const plain = cb.getData('text/plain') || '';
+            const looksLikeMarkdown = /(^#{1,6}\s|^\|.*\|$|```|\[[^\]]+\]\(https?:\/\/)/m.test(plain);
+            if (html && !looksLikeMarkdown && window.BergagMarkdown?.htmlToMarkdown) {
+                const md = window.BergagMarkdown.htmlToMarkdown(html);
+                if (md && md.trim()) {
+                    event.preventDefault();
+                    this._insertAtCursor(el, targetField, md);
+                    Alpine.store('app').showToast('✨ Mise en forme, tableaux & liens convertis en Markdown !', 'success');
+                }
+            }
+        },
 
         get hasAiAnalysis() {
             return Boolean(
@@ -1440,6 +1501,7 @@ window.BergagDossierMixin = function () {
                 line_rows: (lc.rows || []).map((r) => ({ ...r, enabled: true })),
                 apply_logistics: Boolean(lg.available && lg.changed),
                 logistics_mad: Number(lg.proposed_mad ?? lg.current_mad ?? 1500),
+                external_charges: Array.isArray(lg.external_charges) ? lg.external_charges.map((c) => ({ ...c })) : [],
                 apply_margin: Boolean(mg.available && mg.changed),
                 target_margin_pct: Number(mg.proposed_pct ?? mg.current_pct ?? 25),
                 apply_study: Boolean(st),
@@ -1509,6 +1571,14 @@ window.BergagDossierMixin = function () {
             if (d.apply_checklist && d.checklist_rows.some((r) => r.checked)) n += 1;
             if (d.apply_sourcing && d.sourcing_rows.some((r) => r.checked)) n += 1;
             return n;
+        },
+
+        recalcExternalChargesTotal() {
+            const d = this.aiDraft;
+            if (!d || !Array.isArray(d.external_charges) || !d.external_charges.length) return;
+            d.logistics_mad = Math.round(
+                d.external_charges.reduce((sum, c) => sum + Math.max(0, Number(c.amount_ht || 0)), 0) * 100
+            ) / 100;
         },
 
         aiLiveQuotePreview() {
@@ -1738,6 +1808,7 @@ window.BergagDossierMixin = function () {
                 line_costs_ht: lineCosts,
                 apply_logistics: Boolean(d.apply_logistics),
                 logistics_cost_mad: d.apply_logistics ? Number(d.logistics_mad || 0) : null,
+                external_charges: (d.apply_logistics && Array.isArray(d.external_charges) && d.external_charges.length) ? d.external_charges : null,
                 apply_margin: Boolean(d.apply_margin),
                 target_margin_pct: d.apply_margin ? Number(d.target_margin_pct ?? 25) : null,
                 tva_rate: Number(this.tvaRate ?? 20),

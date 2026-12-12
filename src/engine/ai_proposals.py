@@ -309,9 +309,32 @@ def extract_ai_proposals(
                 "rationale": "Estimation globale IA",
             })
 
-    # 2. Logistics / Hidden costs / Effort (ignore 0 placeholders in JSON, check Markdown fallback)
+    # 2. External charges (itemized transport, import, SAV, finance, imprevus) & total logistics_ht
+    raw_ext = sys_upd.get("external_charges") if isinstance(sys_upd.get("external_charges"), list) else []
+    external_charges: List[Dict[str, Any]] = []
+    for idx, ch in enumerate(raw_ext[:12]):
+        if not isinstance(ch, dict):
+            continue
+        amt_ch = _parse_mad_number(ch.get("amount_ht"))
+        lbl_ch = str(ch.get("label") or ch.get("category") or f"Charge {idx + 1}").strip()
+        if _is_placeholder_text(lbl_ch) or amt_ch is None or amt_ch < 0:
+            continue
+        rat_ch = str(ch.get("rationale") or "").strip()
+        if _is_placeholder_text(rat_ch):
+            rat_ch = ""
+        external_charges.append({
+            "category": str(ch.get("category") or "autre").strip()[:40],
+            "label": lbl_ch[:140],
+            "amount_ht": round(float(amt_ch), 2),
+            "rationale": rat_ch[:220],
+        })
+
     cur_logistics = round(float(pricing.get("logistics_cost_mad") if pricing.get("logistics_cost_mad") is not None else 1500.0), 2)
     prop_logistics = _parse_mad_number(sys_upd.get("logistics_ht"))
+    if external_charges:
+        ext_sum = round(sum(c["amount_ht"] for c in external_charges), 2)
+        if ext_sum > 0 and (prop_logistics is None or prop_logistics <= 0 or abs(prop_logistics - ext_sum) > 1.0):
+            prop_logistics = ext_sum
     if prop_logistics is not None and prop_logistics <= 0:
         prop_logistics = None
     if prop_logistics is None and summary:
@@ -449,12 +472,13 @@ def extract_ai_proposals(
             "estimation_source": pricing.get("estimation_source") or "auto",
         },
         "logistics": {
-            "available": prop_logistics is not None,
-            "changed": logistics_changed,
+            "available": prop_logistics is not None or bool(external_charges),
+            "changed": logistics_changed or bool(external_charges),
             "current_mad": cur_logistics,
             "proposed_mad": round(prop_logistics, 2) if prop_logistics is not None else cur_logistics,
             "effort_jh": effort_jh,
             "rationale": logistics_rationale,
+            "external_charges": external_charges,
         },
         "margin": {
             "available": prop_margin is not None,

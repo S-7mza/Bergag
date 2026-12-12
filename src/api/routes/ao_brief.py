@@ -3,12 +3,14 @@ import io
 import json
 import logging
 import re
+import uuid
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -461,8 +463,18 @@ Cite les articles/fichiers précis lorsque disponibles et signale **explicitemen
 - **Délai d'exécution, Planning & Lieux de déploiement** : faisabilité terrain réelle.
 - **Pièges contractuels** : pénalités de retard (taux/plafond), **retenue de garantie (7–10%)**, **prix fermes vs révisables**, sous-traitance, clause de transfert IP / code source.
 
-## 3. Validation de l'Estimation, Coûts Cachés & Stratégie Prix (Décret 2-22-431)
-- **L'estimation Administration ({est_line}) est-elle réaliste ?** Estime poste par poste les coûts réels au Maroc : matériel/licences HT + effort J/H (× {tjm_mad:,.0f} DH/j) + frais financiers indirects (**frais de cautions, retenue de garantie, timbre/enregistrement, BFR paiement public 60–90j, SAV/garantie**).
+## 3. Validation de l'Estimation, Charges Externes & Stratégie Prix (Décret 2-22-431)
+- **L'estimation Administration ({est_line}) est-elle réaliste ?** Estime poste par poste les coûts réels au Maroc : matériel/licences HT + effort J/H (× {tjm_mad:,.0f} DH/j).
+- **Tableau obligatoire des Charges Externes & Indirectes (HT)** — **sépare chaque charge externe sur sa propre ligne** (hors coût d'achat produits/services) avec total :
+  | Poste de Charge Externe | Justification terrain / RC-CPS | Montant HT (MAD) |
+  |---|---|---:|
+  | Transport, livraison & déplacements sur site | ... | ... |
+  | Import, dédouanement, transit / homologation ANRT (si applicable) | ... | ... |
+  | Installation, petits accessoires & mise en service | ... | ... |
+  | Garantie, SAV & maintenance (12–36 mois) | ... | ... |
+  | Frais financiers (cautions, retenue de garantie, timbre, BFR 60–90j) | ... | ... |
+  | Imprévus & aléas fournisseur / change | ... | ... |
+  | **TOTAL CHARGES EXTERNES (HT)** | | **<somme exacte>** |
 - **Positionnement Prix & Seuils légaux** : calcul d'une offre cible compétitive (globale et par lot) en vérifiant les bornes d'offre excessive (`+20%`) et anormalement basse (`-20% / -25%`).
 - **Barème d'évaluation (si Mieux-disant)** : pondération exacte `Note Technique / Note Financière` et note technique éliminatoire.
 
@@ -476,7 +488,7 @@ Cite les articles/fichiers précis lorsque disponibles et signale **explicitemen
 ## 6. Résumé JSON & Synchronisation Système (Obligatoire pour validation automatique)
 Fournis ce bloc JSON complet à la fin de ta réponse en **remplaçant chaque valeur par tes vrais montants calculés en Sections 2–5** (ne laisse aucun `0` ni libellé générique d'exemple) :
 ```json
-{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"logistics_ht":"<frais_cachés_et_effort_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Détail chiffré transport + effort J/H + SAV","references_requises":["<exigence réelle vérifiée dans RC/CPS, ou [] si aucune>"],"checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
+{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"external_charges":[{{"category":"transport","label":"Transport & Livraison sur site","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"import","label":"Import / Dédouanement / ANRT","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"sav","label":"Garantie & SAV","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"finance","label":"Cautions, timbre & BFR","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"imprevus","label":"Imprévus & aléas","amount_ht":"<mad>","rationale":"<detail>"}}],"logistics_ht":"<total_exact_charges_externes_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Synthèse charges externes + effort J/H","references_requises":["<exigence réelle vérifiée dans RC/CPS, ou [] si aucune>"],"checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
 ```
 """
 
@@ -634,7 +646,15 @@ Réponds directement de façon concise, chiffrée et réaliste pour le marché m
 Détaille le coût de revient réel (HT) :
 - **Prix d'achat matériel / fournitures / licences au Maroc (HT)** : estimation unitaire réaliste vérifiée (attention : le corridor marché ci-dessus indique des montants globaux, pas unitaires).
 - **Effort mise en œuvre (Jours/Homme)** : jours × {tjm_mad:,.0f} MAD HT/j (étude, paramétrage, installation, tests, recette).
-- **Frais cachés & logistiques (HT)** : transport/déplacement ({getattr(tender, "execution_location", None) or "site"}), frais d'import, support/garantie 12–36 mois, BFR paiement public, imprévus.
+- **Tableau obligatoire des Charges Externes & Indirectes (HT)** — **sépare chaque charge externe sur sa propre ligne** (transport/livraison `{getattr(tender, "execution_location", None) or "site"}`, frais d'import/dédouanement, installation/petits accessoires, garantie/SAV 12–36 mois, frais financiers/timbre/BFR, imprévus) suivi du **Total Charges Externes (HT)** :
+  | Poste de Charge Externe | Justification | Montant HT (MAD) |
+  |---|---|---:|
+  | Transport & livraison sur site | ... | ... |
+  | Import / dédouanement (si applicable) | ... | ... |
+  | Garantie & SAV | ... | ... |
+  | Frais financiers & BFR | ... | ... |
+  | Imprévus & aléas | ... | ... |
+  | **TOTAL CHARGES EXTERNES (HT)** | | **<somme exacte>** |
 - **Total Prix Plancher (Seuil 0%)** : Total HT et Total TTC.
 
 ## 3. Proposition de Devis Client Détaillé
@@ -659,7 +679,7 @@ Compare avec le corridor historique ci-dessus :
 ## 6. Résumé JSON & Synchronisation Système (Obligatoire pour validation automatique)
 Fournis ce bloc JSON complet à la fin de ta réponse en **remplaçant chaque valeur par tes vrais montants calculés en Sections 2–5** (ne laisse aucun `0` ni libellé générique d'exemple) :
 ```json
-{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"logistics_ht":"<frais_cachés_et_effort_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Détail chiffré transport + effort J/H + SAV","references_requises":["<exigence réelle vérifiée dans RC/CPS, ou [] si aucune>"],"checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
+{{"verdict":"GO","priority_tier":"P1","opportunity_score":75,"technical_fit_x":80,"commercial_value_y":75,"win_probability_z":70,"why_reasons":["X: raison technique précise","Y: raison financière précise","Z: raison concurrence/délai"],"bid_strategy":"Stratégie synthétique en 1 phrase","system_updates":{{"line_costs_ht":{{"1":"<coût_unitaire_réel_HT>"}},"external_charges":[{{"category":"transport","label":"Transport & Livraison sur site","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"import","label":"Import / Dédouanement / ANRT","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"sav","label":"Garantie & SAV","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"finance","label":"Cautions, timbre & BFR","amount_ht":"<mad>","rationale":"<detail>"}},{{"category":"imprevus","label":"Imprévus & aléas","amount_ht":"<mad>","rationale":"<detail>"}}],"logistics_ht":"<total_exact_charges_externes_HT>","effort_jh":"<jours_homme>","target_margin_pct":"<marge_cible_pct>","scenario_name":"Équilibré","logistics_rationale":"Synthèse charges externes + effort J/H","references_requises":["<exigence réelle vérifiée dans RC/CPS, ou [] si aucune>"],"checklist":["<vérification concrète issue du DCE>"],"sourcing_specs":[{{"line":1,"spec":"<composant critique à sourcer>","estimated_pu_ht":"<pu_ht>"}}]}}}}
 ```
 """
 
@@ -674,6 +694,7 @@ class ApplyAiProposalsRequest(BaseModel):
     line_costs_ht: Dict[str, float] = {}
     apply_logistics: bool = False
     logistics_cost_mad: Optional[float] = None
+    external_charges: Optional[List[Dict[str, Any]]] = None
     apply_margin: bool = False
     target_margin_pct: Optional[float] = None
     tva_rate: float = 20.0
@@ -1091,9 +1112,27 @@ async def apply_ao_ai_proposals(
                 applied_sections.append("line_costs")
 
             eff_logistics = existing_ov.get("logistics_cost_mad")
-            if payload.apply_logistics and payload.logistics_cost_mad is not None and float(payload.logistics_cost_mad) >= 0:
-                eff_logistics = round(float(payload.logistics_cost_mad), 2)
-                applied_sections.append("logistics")
+            eff_ext_charges = existing_ov.get("external_charges")
+            if payload.apply_logistics:
+                if payload.external_charges is not None:
+                    eff_ext_charges = [
+                        {
+                            "category": str(c.get("category") or "autre").strip()[:40],
+                            "label": str(c.get("label") or "Charge externe").strip()[:140],
+                            "amount_ht": round(max(0.0, float(c.get("amount_ht") or 0.0)), 2),
+                            "rationale": str(c.get("rationale") or "").strip()[:220],
+                        }
+                        for c in payload.external_charges
+                        if isinstance(c, dict)
+                    ]
+                    sum_ext = round(sum(c["amount_ht"] for c in eff_ext_charges), 2)
+                    if sum_ext > 0 or eff_logistics is None:
+                        eff_logistics = sum_ext
+                if payload.logistics_cost_mad is not None and float(payload.logistics_cost_mad) >= 0:
+                    if not eff_ext_charges:
+                        eff_logistics = round(float(payload.logistics_cost_mad), 2)
+                if eff_logistics is not None:
+                    applied_sections.append("logistics")
 
             eff_margin = existing_ov.get("target_margin_pct")
             if payload.apply_margin and payload.target_margin_pct is not None:
@@ -1103,6 +1142,7 @@ async def apply_ao_ai_proposals(
             ov_obj = {
                 "line_costs_ht": line_costs,
                 "logistics_cost_mad": eff_logistics,
+                "external_charges": eff_ext_charges,
                 "target_margin_pct": eff_margin,
                 "tva_rate": round(float(payload.tva_rate or existing_ov.get("tva_rate") or 20.0), 2),
                 "updated_by": user.email,
@@ -1293,3 +1333,46 @@ async def apply_ao_ai_proposals(
         "updated_study": updated_study,
         "updated_references": updated_references,
     }
+
+
+AI_BRIEF_IMAGES_DIR = Path("data/ai_brief_images")
+_ALLOWED_IMG_EXT = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+}
+
+
+@router.post("/api/tenders/{portal_id}/ai-brief/image")
+@router.post("/api/ao/{portal_id}/ai-brief/image")
+async def upload_ai_brief_image(
+    portal_id: int,
+    file: UploadFile = File(...),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Stores a pasted screenshot/image from an AI brief and returns its renderable URL."""
+    ctype = (file.content_type or "").lower().split(";")[0].strip()
+    ext = _ALLOWED_IMG_EXT.get(ctype)
+    if not ext:
+        raise HTTPException(status_code=400, detail="Format image non supporté (PNG, JPG, WEBP, GIF).")
+    raw = await file.read()
+    if not raw or len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image vide ou > 5 Mo.")
+    target_dir = AI_BRIEF_IMAGES_DIR / str(portal_id)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    fname = f"{uuid.uuid4().hex[:16]}.{ext}"
+    (target_dir / fname).write_bytes(raw)
+    return {"url": f"/api/tenders/{portal_id}/ai-brief/image/{fname}", "filename": fname}
+
+
+@router.get("/api/tenders/{portal_id}/ai-brief/image/{filename}")
+async def get_ai_brief_image(portal_id: int, filename: str):
+    """Serves a stored AI brief screenshot/image."""
+    if not re.fullmatch(r"[a-f0-9]+\.(?:png|jpg|jpeg|webp|gif)", filename):
+        raise HTTPException(status_code=400, detail="Nom de fichier invalide.")
+    fpath = AI_BRIEF_IMAGES_DIR / str(portal_id) / filename
+    if not fpath.is_file():
+        raise HTTPException(status_code=404, detail="Image introuvable.")
+    return FileResponse(fpath)

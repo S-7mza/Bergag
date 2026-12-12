@@ -260,3 +260,67 @@ Pas d'attestation de référence exigée dans le RC.
     assert props["references_requises"]["available"] is True
     assert props["references_requises"]["changed"] is True
     assert props["references_requises"]["proposed"] == []
+
+
+def test_ai_brief_image_upload_and_rich_paste_markers():
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.api.auth import User, get_current_user
+
+    user = User(
+        id="1", email="a@b.ma", full_name="A", title="Analyst", role="analyst",
+        avatar_color="#6366f1", permissions=["view:radar"], is_active=True,
+    )
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        client = TestClient(app)
+        png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82"
+        up = client.post(
+            "/api/tenders/999001/ai-brief/image",
+            files={"file": ("shot.png", png_bytes, "image/png")},
+        )
+        assert up.status_code == 200
+        url = up.json()["url"]
+        assert url.startswith("/api/tenders/999001/ai-brief/image/")
+        got = client.get(url)
+        assert got.status_code == 200
+        assert got.content == png_bytes
+
+        md_js = client.get("/static/js/core/markdown.js").text
+        assert "htmlToMarkdown" in md_js
+        assert "sanitizeImageUrl" in md_js
+
+        dossiers_js = client.get("/static/js/components/radar_dossiers.js").text
+        assert "handleRichBriefPaste" in dossiers_js
+        assert "briefPreviewMode" in client.get("/avis/1").text
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_ai_proposals_itemized_external_charges_sum_and_prompt_markers():
+    from src.engine.ai_proposals import extract_ai_proposals
+    from src.api.routes.ao_brief import build_ao_ai_prompt
+    from src.models.tender import Tender
+    from datetime import datetime, timezone
+
+    t = Tender(
+        portal_id=12345,
+        reference="AO-12/2026",
+        title="Fourniture serveurs",
+        status="Ouvert",
+        published_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    prompt = build_ao_ai_prompt(tender=t, ao_detail=None, buyer_name="Buyer Test", radar_awards=[], dce_bundle={})
+    assert "TOTAL CHARGES EXTERNES (HT)" in prompt
+    assert "external_charges" in prompt
+
+    summary = """
+```json
+{"verdict":"GO","priority_tier":"P1","opportunity_score":80,"technical_fit_x":80,"commercial_value_y":80,"win_probability_z":80,"why_reasons":["X: OK"],"bid_strategy":"GO","system_updates":{"external_charges":[{"category":"transport","label":"Transport & Livraison","amount_ht":2500,"rationale":"Camion Rabat-Oujda"},{"category":"sav","label":"Garantie & SAV","amount_ht":3000,"rationale":"Support 24 mois"},{"category":"finance","label":"Cautions & BFR","amount_ht":1500,"rationale":"Retenue 7%"}],"logistics_ht":0}}
+```
+"""
+    props = extract_ai_proposals(summary=summary, current_pricing={"logistics_cost_mad": 1500.0}, current_study={}, current_tender={})
+    assert props["logistics"]["available"] is True
+    assert props["logistics"]["proposed_mad"] == 7000.0
+    assert len(props["logistics"]["external_charges"]) == 3
+    assert props["logistics"]["external_charges"][0]["label"] == "Transport & Livraison"

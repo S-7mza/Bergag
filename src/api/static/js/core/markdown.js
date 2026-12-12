@@ -31,6 +31,13 @@
         return '';
     }
 
+    function sanitizeImageUrl(rawUrl) {
+        const trimmed = String(rawUrl || '').trim();
+        if (/^(https?:\/\/|\/api\/tenders\/)/i.test(trimmed)) return trimmed;
+        if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=]+$/i.test(trimmed)) return trimmed;
+        return '';
+    }
+
     function formatInline(rawEscapedText) {
         if (!rawEscapedText) return '';
         const placeholders = [];
@@ -44,6 +51,13 @@
         let out = String(rawEscapedText).replace(/`([^`]+)`/g, (_, code) =>
             hold(`<code class="bergag-md-code">${code}</code>`)
         );
+
+        // Safe Markdown images ![alt](url) before [label](url) links
+        out = out.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, url) => {
+            const safe = sanitizeImageUrl(url.replace(/&amp;/g, '&'));
+            if (!safe) return alt || '';
+            return hold(`<img src="${escapeAttr(safe)}" alt="${escapeAttr(alt || 'image')}" loading="lazy" class="my-2 max-w-full rounded-xl border border-slate-700/70 shadow-sm">`);
+        });
 
         // Safe links [label](url)
         out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, url) => {
@@ -432,8 +446,90 @@
         }
     }
 
+    function htmlToMarkdown(htmlString) {
+        if (!htmlString || typeof DOMParser === 'undefined') return '';
+        const doc = new DOMParser().parseFromString(String(htmlString), 'text/html');
+        function walk(node) {
+            if (!node) return '';
+            if (node.nodeType === 3) return node.nodeValue || '';
+            if (node.nodeType !== 1) return '';
+            const tag = node.tagName.toLowerCase();
+            if (['script', 'style', 'noscript'].includes(tag)) return '';
+            const inner = () => Array.from(node.childNodes).map(walk).join('');
+            if (tag === 'br') return '\n';
+            if (tag === 'hr') return '\n---\n\n';
+            if (/^h([1-6])$/.test(tag)) {
+                const lvl = '#'.repeat(Number(tag[1]));
+                return `\n${lvl} ${inner().trim()}\n\n`;
+            }
+            if (tag === 'p' || tag === 'div' || tag === 'section') {
+                const txt = inner().trim();
+                return txt ? `${txt}\n\n` : '';
+            }
+            if (tag === 'strong' || tag === 'b') {
+                const txt = inner().trim();
+                return txt ? `**${txt}**` : '';
+            }
+            if (tag === 'em' || tag === 'i') {
+                const txt = inner().trim();
+                return txt ? `*${txt}*` : '';
+            }
+            if (tag === 'del' || tag === 's') {
+                const txt = inner().trim();
+                return txt ? `~~${txt}~~` : '';
+            }
+            if (tag === 'pre') {
+                const codeEl = node.querySelector('code');
+                const langMatch = (codeEl?.className || '').match(/language-([\w-]+)/);
+                const lang = langMatch ? langMatch[1] : '';
+                const codeTxt = (codeEl ? codeEl.textContent : node.textContent) || '';
+                return `\n\`\`\`${lang}\n${codeTxt.replace(/\n+$/, '')}\n\`\`\`\n\n`;
+            }
+            if (tag === 'code') {
+                const txt = (node.textContent || '').trim();
+                return txt ? `\`${txt}\`` : '';
+            }
+            if (tag === 'a') {
+                const href = sanitizeUrl(node.getAttribute('href') || '');
+                const label = inner().trim() || href;
+                return href ? `[${label}](${href})` : label;
+            }
+            if (tag === 'img') {
+                const src = sanitizeImageUrl(node.getAttribute('src') || '');
+                const alt = (node.getAttribute('alt') || 'image').trim();
+                return src ? `![${alt}](${src})` : '';
+            }
+            if (tag === 'blockquote') {
+                return '\n' + inner().trim().split('\n').map((l) => `> ${l}`).join('\n') + '\n\n';
+            }
+            if (tag === 'ul' || tag === 'ol') {
+                const items = Array.from(node.children).filter((c) => c.tagName?.toLowerCase() === 'li');
+                return '\n' + items.map((li, idx) => {
+                    const prefix = tag === 'ol' ? `${idx + 1}. ` : '- ';
+                    return prefix + walk(li).trim().replace(/\n+/g, ' ');
+                }).join('\n') + '\n\n';
+            }
+            if (tag === 'li') return inner();
+            if (tag === 'table') {
+                const rows = Array.from(node.querySelectorAll('tr')).map((tr) =>
+                    Array.from(tr.children).map((c) => walk(c).trim().replace(/\|/g, '\\|').replace(/\n+/g, ' '))
+                ).filter((r) => r.length > 0);
+                if (!rows.length) return '';
+                const cols = Math.max(...rows.map((r) => r.length));
+                const pad = (r) => Array.from({ length: cols }, (_, i) => r[i] || '');
+                const head = `| ${pad(rows[0]).join(' | ')} |`;
+                const sep = `| ${Array(cols).fill('---').join(' | ')} |`;
+                const body = rows.slice(1).map((r) => `| ${pad(r).join(' | ')} |`);
+                return `\n${[head, sep, ...body].join('\n')}\n\n`;
+            }
+            return inner();
+        }
+        return walk(doc.body).replace(/\n{3,}/g, '\n\n').trim();
+    }
+
     global.BergagMarkdown = {
         render,
         renderChartsIn,
+        htmlToMarkdown,
     };
 })(window);
