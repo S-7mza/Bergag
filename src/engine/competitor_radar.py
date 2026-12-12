@@ -128,6 +128,21 @@ def classify_award_nature(title_raw: Optional[str]) -> str:
             return nature
     return "Autre / Divers"
 
+
+def build_nature_filter_expr(nature: Optional[str]):
+    """Builds a SQLAlchemy OR filter on Award.title_raw matching a NATURE_RULES section."""
+    nature_clean = (nature or "").strip()
+    if not nature_clean or nature_clean.lower() == "all":
+        return None
+    matched_kws = None
+    for rule_name, kws in NATURE_RULES:
+        if rule_name.lower() == nature_clean.lower() or nature_clean.lower() in rule_name.lower():
+            matched_kws = kws
+            break
+    if matched_kws:
+        return or_(*[Award.title_raw.ilike(f"%{kw.strip()}%") for kw in matched_kws])
+    return Award.title_raw.ilike(f"%{nature_clean}%")
+
 class CompetitorRadar:
     """
     Analyzes the historical awards archive to extract
@@ -186,16 +201,9 @@ class CompetitorRadar:
             st_clean in ("ao", "bdc"),
         ])
 
-        if nature_clean and nature_clean.lower() != "all":
-            matched_kws = None
-            for rule_name, kws in NATURE_RULES:
-                if rule_name.lower() == nature_clean.lower() or nature_clean.lower() in rule_name.lower():
-                    matched_kws = kws
-                    break
-            if matched_kws:
-                stmt = stmt.where(or_(*[Award.title_raw.ilike(f"%{kw.strip()}%") for kw in matched_kws]))
-            else:
-                stmt = stmt.where(Award.title_raw.ilike(f"%{nature_clean}%"))
+        nature_expr = build_nature_filter_expr(nature_clean)
+        if nature_expr is not None:
+            stmt = stmt.where(nature_expr)
 
         if title_keyword and title_keyword.strip():
             stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
@@ -679,16 +687,9 @@ class CompetitorRadar:
         )
 
         nature_clean = (nature or "").strip()
-        if nature_clean and nature_clean.lower() != "all":
-            matched_kws = None
-            for rule_name, kws in NATURE_RULES:
-                if rule_name.lower() == nature_clean.lower() or nature_clean.lower() in rule_name.lower():
-                    matched_kws = kws
-                    break
-            if matched_kws:
-                stmt = stmt.where(or_(*[Award.title_raw.ilike(f"%{kw.strip()}%") for kw in matched_kws]))
-            else:
-                stmt = stmt.where(Award.title_raw.ilike(f"%{nature_clean}%"))
+        nature_expr = build_nature_filter_expr(nature_clean)
+        if nature_expr is not None:
+            stmt = stmt.where(nature_expr)
 
         if title_keyword and title_keyword.strip():
             stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
@@ -733,5 +734,104 @@ class CompetitorRadar:
             "total_count": len(items),
             "total_amount_mad": round(total_mad, 2),
             "items": items,
+        }
+
+    async def get_sector_market_overview(
+        self,
+        title_keyword: Optional[str] = None,
+        buyer_keyword: Optional[str] = None,
+        winner_keyword: Optional[str] = None,
+        year: Optional[int] = None,
+        months: Optional[int] = None,
+        source_type: str = "bdc",
+    ) -> Dict[str, Any]:
+        """Aggregates award volume, average ticket, and active buyers/competitors per procurement sector."""
+        is_ao_expr = _is_ao_award_expr()
+        stmt = (
+            select(
+                Award.title_raw,
+                Award.amount_ttc,
+                Award.winner_name,
+                Award.buyer_name_raw,
+            )
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(Award.status == "Attribué")
+        )
+        st_clean = (source_type or "bdc").strip().lower()
+        if st_clean == "ao":
+            stmt = stmt.where(is_ao_expr)
+        elif st_clean == "bdc":
+            stmt = stmt.where(~is_ao_expr)
+
+        if title_keyword and title_keyword.strip():
+            stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+        if buyer_keyword and buyer_keyword.strip():
+            stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+        if winner_keyword and winner_keyword.strip():
+            stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+        if year:
+            yr_start = datetime(year, 1, 1, tzinfo=timezone.utc)
+            yr_end = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
+        elif months and months > 0:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
+            stmt = stmt.where(Award.published_at >= cutoff)
+
+        rows = (await self.session.execute(stmt.limit(8000))).all()
+        sector_map: Dict[str, Dict[str, Any]] = {}
+        all_winners: set[str] = set()
+        all_buyers: set[str] = set()
+        total_mad = 0.0
+        total_awards = 0
+
+        for row in rows:
+            t_raw = row[0] if isinstance(row, tuple) or hasattr(row, "_mapping") else getattr(row, "title_raw", None)
+            amt_raw = row[1] if isinstance(row, tuple) or hasattr(row, "_mapping") else getattr(row, "amount_ttc", 0.0)
+            w_raw = row[2] if isinstance(row, tuple) or hasattr(row, "_mapping") else getattr(row, "winner_name", None)
+            b_raw = row[3] if isinstance(row, tuple) or hasattr(row, "_mapping") else getattr(row, "buyer_name_raw", None)
+
+            amt = float(amt_raw or 0.0)
+            sec = classify_award_nature(t_raw)
+            bucket = sector_map.setdefault(
+                sec,
+                {"nature": sec, "awards_count": 0, "total_mad": 0.0, "winners": set(), "buyers": set()},
+            )
+            bucket["awards_count"] += 1
+            bucket["total_mad"] += amt
+            total_awards += 1
+            total_mad += amt
+
+            w_clean = (w_raw or "").strip()
+            if w_clean and w_clean not in ("—", AO_PLACEHOLDER_WINNER):
+                canon_w = normalize_company_key(w_clean) or w_clean.lower()
+                bucket["winners"].add(canon_w)
+                all_winners.add(canon_w)
+            b_clean = (b_raw or "").strip().lower()
+            if b_clean:
+                bucket["buyers"].add(b_clean)
+                all_buyers.add(b_clean)
+
+        sectors = []
+        for s in sector_map.values():
+            cnt = s["awards_count"]
+            s_mad = s["total_mad"]
+            sectors.append({
+                "nature": s["nature"],
+                "awards_count": cnt,
+                "total_mad": round(s_mad, 2),
+                "avg_ticket_mad": round(s_mad / cnt, 2) if cnt > 0 else 0.0,
+                "share_pct": round((s_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0,
+                "distinct_winners": len(s["winners"]),
+                "distinct_buyers": len(s["buyers"]),
+            })
+        sectors.sort(key=lambda x: (-x["total_mad"], -x["awards_count"]))
+
+        return {
+            "total_awards": total_awards,
+            "total_mad": round(total_mad, 2),
+            "avg_ticket_mad": round(total_mad / total_awards, 2) if total_awards > 0 else 0.0,
+            "distinct_winners": len(all_winners),
+            "distinct_buyers": len(all_buyers),
+            "sectors": sectors,
         }
 

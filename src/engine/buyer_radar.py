@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import Award, Buyer, Tender
 from src.engine.competitor_radar import (
     AO_PLACEHOLDER_WINNER,
+    build_nature_filter_expr,
     classify_award_nature,
     _is_ao_award_expr,
     _resolve_award_source_type,
@@ -99,6 +100,7 @@ class BuyerRadar:
         buyer_keyword: Optional[str] = None,
         title_keyword: Optional[str] = None,
         winner_keyword: Optional[str] = None,
+        nature: Optional[str] = None,
         alert_filter: str = "all",
         limit: int = 30,
     ) -> List[Dict[str, Any]]:
@@ -107,7 +109,14 @@ class BuyerRadar:
         those approaching the 500,000 MAD statutory limit (Article 91).
         """
         target_year = year or datetime.now().year
-        has_filters = any([buyer_keyword, title_keyword, winner_keyword, alert_filter != "all"])
+        nature_expr = build_nature_filter_expr(nature)
+        has_filters = any([
+            buyer_keyword,
+            title_keyword,
+            winner_keyword,
+            nature_expr is not None,
+            alert_filter != "all",
+        ])
 
         is_ao_expr = _is_ao_award_expr()
         yr_start, yr_end = _year_bounds(target_year)
@@ -133,6 +142,9 @@ class BuyerRadar:
 
         if winner_keyword and winner_keyword.strip():
             stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+
+        if nature_expr is not None:
+            stmt = stmt.where(nature_expr)
 
         stmt = (
             stmt.group_by(Award.buyer_name_raw)
@@ -222,6 +234,8 @@ class BuyerRadar:
                 detail_stmt = detail_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
             if winner_keyword and winner_keyword.strip():
                 detail_stmt = detail_stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+            if nature_expr is not None:
+                detail_stmt = detail_stmt.where(nature_expr)
             detail_res = await self.session.execute(detail_stmt)
             for row in detail_res.all():
                 if isinstance(row, tuple) or hasattr(row, "_mapping"):
@@ -335,6 +349,8 @@ class BuyerRadar:
             if alert_filter == "warning" and cap_status != "approaching":
                 continue
             if alert_filter == "available" and ref_spent >= 300000.0:
+                continue
+            if alert_filter == "monopoly" and overall_conc.get("competition_verdict") != "monopoly":
                 continue
 
             results.append({

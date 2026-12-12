@@ -143,6 +143,41 @@ async def get_top_competitors(
     return res
 
 
+@router.get("/sector-overview")
+async def get_sector_market_overview(
+    keyword: Optional[str] = Query(None, description="Filter by title keyword"),
+    buyer: Optional[str] = Query(None, description="Filter by public buyer or city"),
+    winner: Optional[str] = Query(None, description="Filter by winning supplier name"),
+    year: Optional[int] = Query(None, description="Filter by award year"),
+    months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
+    source_type: str = Query("bdc", description="Filter by contract type: bdc, ao, all"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Returns per-sector volume, average ticket, and active buyers/competitors for BDC market analysis."""
+    from src.core.redis_bus import get_cached_json, set_cached_json
+
+    cache_key = f"bergag:radar:sectors:{keyword or ''}:{buyer or ''}:{winner or ''}:{year or ''}:{months or ''}:{source_type}"
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    if use_cache:
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, dict) and "sectors" in cached:
+            return cached
+
+    radar = CompetitorRadar(session)
+    res = await radar.get_sector_market_overview(
+        title_keyword=keyword,
+        buyer_keyword=buyer,
+        winner_keyword=winner,
+        year=year,
+        months=months,
+        source_type=source_type,
+    )
+    if use_cache:
+        await set_cached_json(cache_key, res, ttl_seconds=120)
+    return res
+
+
 @router.get("/ao-awards")
 async def get_ao_awards_radar(
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
@@ -243,7 +278,8 @@ async def get_buyer_spending_velocity(
     buyer: Optional[str] = Query(None, description="Filter by buyer name or city"),
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
     winner: Optional[str] = Query(None, description="Filter by winning supplier name"),
-    alert: str = Query("all", description="Alert filter: all, ao_imminent, warning, available"),
+    nature: Optional[str] = Query(None, description="Filter by procurement nature/section tag"),
+    alert: str = Query("all", description="Alert filter: all, ao_imminent, warning, available, monopoly"),
     limit: int = Query(30, ge=1, le=100),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
@@ -253,7 +289,7 @@ async def get_buyer_spending_velocity(
     statutory limit, flagging upcoming formal Marchés Publics (Appels d'Offres).
     """
     from src.core.redis_bus import get_cached_json, set_cached_json
-    cache_key = f"bergag:radar:buyers:{year or ''}:{buyer or ''}:{keyword or ''}:{winner or ''}:{alert}:{limit}"
+    cache_key = f"bergag:radar:buyers:{year or ''}:{buyer or ''}:{keyword or ''}:{winner or ''}:{nature or ''}:{alert}:{limit}"
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     if use_cache:
         cached = await get_cached_json(cache_key)
@@ -266,6 +302,7 @@ async def get_buyer_spending_velocity(
         buyer_keyword=buyer,
         title_keyword=keyword,
         winner_keyword=winner,
+        nature=nature,
         alert_filter=alert,
         limit=limit,
     )
