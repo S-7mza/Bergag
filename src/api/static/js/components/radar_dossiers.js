@@ -1640,19 +1640,19 @@ window.BergagDossierMixin = function () {
             const copied = await this._copyPromptText(this.aoPromptText);
             if (copied) {
                 Alpine.store('app').showToast('📋 Prompt copié ! Collez-le dans votre IA puis collez sa réponse ici.', 'success');
-                setTimeout(() => {
-                    this.analysisWizardEchoWarning = false;
-                    this.analysisWizardNoProposalsNotice = false;
-                    this.analysisWizardStep = 4;
-                    if (this.$nextTick) {
-                        this.$nextTick(() => {
-                            try { this.$refs?.wizardBriefTextarea?.focus(); } catch (e) {}
-                        });
-                    }
-                }, 350);
             } else {
-                Alpine.store('app').showToast('Copie auto bloquée — sélectionnez le texte ou passez à l’étape 2.', 'warning');
+                Alpine.store('app').showToast('Copie auto bloquée — passage à l’étape 3.', 'warning');
             }
+            setTimeout(() => {
+                this.analysisWizardEchoWarning = false;
+                this.analysisWizardNoProposalsNotice = false;
+                this.analysisWizardStep = 3;
+                if (this.$nextTick) {
+                    this.$nextTick(() => {
+                        try { this.$refs?.wizardBriefTextarea?.focus(); } catch (e) {}
+                    });
+                }
+            }, 250);
         },
 
         async copyAoPrompt() {
