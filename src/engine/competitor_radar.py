@@ -1345,8 +1345,11 @@ class CompetitorRadar:
         st_clean = (source_type or "bdc").strip().lower()
         base_filters = [
             Award.status == "Attribué",
-            _named_winner_expr(),
         ]
+        # Exclude placeholder/blank winners for BDCs; for AO/all keep placeholder AO awards
+        # in market volume & attribution counts while excluding them from distinct_winners.
+        if st_clean == "bdc":
+            base_filters.append(_named_winner_expr())
         if st_clean == "ao":
             base_filters.append(is_ao_expr)
         elif st_clean == "bdc":
@@ -1584,10 +1587,11 @@ class CompetitorRadar:
             .where(Award.sector_slug.isnot(None))
             .group_by(Award.sector_slug, mo_expr)
         )
+        named_w_expr = case((_named_winner_expr(), canon_w_expr), else_=None)
         distinct_stmt = (
             select(
                 Award.sector_slug.label("sector_slug"),
-                func.count(func.distinct(canon_w_expr)).label("dw"),
+                func.count(func.distinct(named_w_expr)).label("dw"),
                 func.count(func.distinct(func.lower(Award.buyer_name_raw))).label("db"),
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
@@ -1597,7 +1601,7 @@ class CompetitorRadar:
         )
         global_stmt = (
             select(
-                func.count(func.distinct(canon_w_expr)).label("dw"),
+                func.count(func.distinct(named_w_expr)).label("dw"),
                 func.count(func.distinct(func.lower(Award.buyer_name_raw))).label("db"),
                 func.sum(case((Award.sector_slug.is_(None), 1), else_=0)).label("null_slugs"),
             )

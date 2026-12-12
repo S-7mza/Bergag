@@ -131,6 +131,27 @@ async def test_sector_overview_prefers_persisted_slug_and_averages_priced_only()
 
 
 @pytest.mark.asyncio
+async def test_ao_sector_overview_retains_placeholder_attributions_without_polluting_winners():
+    from src.engine.competitor_radar import AO_PLACEHOLDER_WINNER
+    it_sec = next(s for s in get_radar_sector_catalog() if "IT" in s["short_label"] or "Matériel" in s["label"])
+    rows = [
+        ("Achat serveurs", Decimal("900000"), "NAMED SARL", "Buyer 1", datetime(2026, 11, 5, tzinfo=timezone.utc), None, it_sec["slug"]),
+        ("Fourniture PC", Decimal("0"), AO_PLACEHOLDER_WINNER, "Buyer 2", datetime(2026, 6, 5, tzinfo=timezone.utc), None, it_sec["slug"]),
+        ("Fourniture réseau", Decimal("0"), AO_PLACEHOLDER_WINNER, "Buyer 3", datetime(2026, 4, 5, tzinfo=timezone.utc), None, it_sec["slug"]),
+    ]
+    res = MagicMock()
+    res.all.return_value = rows
+    session = AsyncMock()
+    session.execute.return_value = res
+    ov = await CompetitorRadar(session).get_sector_market_overview(source_type="ao")
+
+    assert ov["total_awards"] == 3
+    assert ov["priced_awards"] == 1
+    assert ov["distinct_winners"] == 1  # placeholder excluded from distinct companies
+    assert ov["avg_ticket_mad"] == 900000.0
+
+
+@pytest.mark.asyncio
 async def test_data_quality_reports_trust_indicators():
     row = MagicMock(
         total=200, not_enriched=10, unclassified=40, stale=0, priced=180, named=190,
