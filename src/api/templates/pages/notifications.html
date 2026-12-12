@@ -3,7 +3,7 @@
 {% block title %}Centre de Notifications &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/notifications.js?v=20261210d"></script>
+<script src="/static/js/pages/notifications.js?v=20261212a"></script>
 {% endblock %}
 
 {% block content %}
@@ -64,7 +64,7 @@
                 <option value="bdc">BDC uniquement</option>
                 <option value="ao">AO uniquement</option>
             </select>
-            <select x-model="sectorFilter" @change="loadItems()"
+            <select x-model="sectorFilter" @change="onSectorChange()"
                     class="bg-[#0a0c10] border border-white/10 rounded-xl px-2.5 py-1.5 text-slate-200 text-xs max-w-[180px]">
                 <option value="all">Tous secteurs</option>
                 <template x-for="sec in sectors" :key="sec.id">

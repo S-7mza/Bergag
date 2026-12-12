@@ -2,7 +2,7 @@
  * Bergag Progressive Web App Service Worker (root scope "/")
  * Handles installability, lightweight static asset caching, and >=70% BDC/AO OS notifications.
  */
-const SW_CACHE_VERSION = 'bergag-pwa-v11';
+const SW_CACHE_VERSION = 'bergag-pwa-v12';
 const PRECACHE_ASSETS = [
     '/static/manifest.json',
     '/static/css/app.css',

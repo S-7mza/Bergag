@@ -19,16 +19,41 @@ window.notificationsPage = function () {
         async init() {
             const qs = new URLSearchParams(window.location.search);
             const qTab = qs.get('tab');
-            const qSector = qs.get('sector');
+            const qSector = qs.get('sector') || qs.get('profile');
             if (qTab && ['unread', 'dossiers', 'outcomes', 'matches', 'all'].includes(qTab)) {
                 this.tab = qTab;
             }
             if (qSector) {
-                this.sectorFilter = qSector;
+                this.sectorFilter = qSector.trim().toLowerCase();
+            } else {
+                try {
+                    const savedSec = localStorage.getItem('bergag_active_profile') || localStorage.getItem('bergag_selected_profile');
+                    if (savedSec) {
+                        this.sectorFilter = savedSec.trim().toLowerCase();
+                    }
+                } catch (e) {}
             }
             const ok = await Alpine.store('app').initAuth({ requireAuth: true });
             if (!ok) return;
-            await Promise.all([this.loadSectors(), this.loadItems()]);
+            const store = Alpine.store('notifications');
+            if (store && typeof store.setSector === 'function') {
+                store.setSector(this.sectorFilter, { forceRefresh: false });
+            }
+            await Promise.all([this.loadSectors(), this.loadItems({ forceRefresh: true })]);
+        },
+
+        async onSectorChange() {
+            this.items = [];
+            const nextSec = (this.sectorFilter || 'all').trim().toLowerCase() || 'all';
+            this.sectorFilter = nextSec;
+            const store = Alpine.store('notifications');
+            if (store && typeof store.setSector === 'function') {
+                store.setSector(nextSec, { forceRefresh: true });
+            }
+            if (window.BergagPWA && typeof window.BergagPWA.setActiveProfile === 'function') {
+                window.BergagPWA.setActiveProfile(nextSec, { forceRefresh: true });
+            }
+            await this.loadItems({ forceRefresh: true });
         },
 
         async loadSectors() {
@@ -37,11 +62,20 @@ window.notificationsPage = function () {
                 if (res.ok) {
                     const data = await res.json();
                     this.sectors = data.allowed_sectors || [];
+                    try {
+                        const labelMap = { 'all': '🌐 Tous les Secteurs' };
+                        for (const s of this.sectors) {
+                            if (s && s.id) {
+                                labelMap[String(s.id).toLowerCase()] = (s.icon ? s.icon + ' ' : '') + s.name;
+                            }
+                        }
+                        window.__BERGAG_PROFILE_LABELS__ = { ...(window.__BERGAG_PROFILE_LABELS__ || {}), ...labelMap };
+                    } catch (e) {}
                 }
             } catch (e) {}
         },
 
-        async loadItems() {
+        async loadItems({ forceRefresh = false } = {}) {
             this.loading = true;
             try {
                 const params = new URLSearchParams({
@@ -50,7 +84,13 @@ window.notificationsPage = function () {
                     sector: this.sectorFilter,
                     limit: '100',
                 });
-                const res = await window.BergagAPI.get('/api/notifications?' + params.toString());
+                if (forceRefresh) {
+                    params.set('_ts', String(Date.now()));
+                }
+                const res = await window.BergagAPI.request(
+                    '/api/notifications?' + params.toString(),
+                    { method: 'GET', ...(forceRefresh ? { cache: 'no-store' } : {}) }
+                );
                 if (res.ok) {
                     const data = await res.json();
                     this.items = data.items || [];

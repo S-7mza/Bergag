@@ -759,14 +759,18 @@
                     window.__BERGAG_SHOW_TOAST__ = (msg, type, duration) => this.showToast(msg, type, duration);
                     window.__bergagPullRefreshHandler = async () => {
                         if (!this.isAuthenticated) return;
-                        const jobs = [this.fetchFeed(), this.fetchMarketPulse()];
+                        const jobs = [this.fetchFeed({ forceRefresh: true }), this.fetchMarketPulse()];
+                        const notifStore = window.Alpine && typeof Alpine.store === 'function' ? Alpine.store('notifications') : null;
+                        if (notifStore && typeof notifStore.setSector === 'function') {
+                            jobs.push(notifStore.setSector(this.selectedProfile, { forceRefresh: true }));
+                        }
                         if (this.currentUser?.role === 'admin') {
                             if (typeof this.fetchIngestionDashboard === 'function') jobs.push(this.fetchIngestionDashboard());
                             if (typeof this.fetchAoStatus === 'function') jobs.push(this.fetchAoStatus());
                             if (typeof this.fetchLiveProgress === 'function') jobs.push(this.fetchLiveProgress());
                         }
-                        if (window.BergagPWA && window.BergagPWA.notifEnabled) {
-                            jobs.push(window.BergagPWA.checkHighScoreOffers());
+                        if (window.BergagPWA && typeof window.BergagPWA.refreshSectorAlerts === 'function') {
+                            jobs.push(window.BergagPWA.refreshSectorAlerts({ profile: this.selectedProfile }));
                         }
                         await Promise.allSettled(jobs);
                     };
@@ -802,12 +806,29 @@
                             this.isAuthenticated = true;
                             this.showLoginForm = false;
                             this.authModalOpen = false;
-                            if (this.currentUser?.default_profile) {
-                                this.selectedProfile = this.currentUser.default_profile;
-                                if (window.BergagPWA) window.BergagPWA.setActiveProfile(this.selectedProfile);
-                            }
                             try {
                                 const urlParams = new URLSearchParams(window.location.search);
+                                const urlProf = (urlParams.get('profile') || '').trim();
+                                const savedProf = (localStorage.getItem('bergag_active_profile') || localStorage.getItem('bergag_selected_profile') || '').trim();
+                                const allowedList = Array.isArray(this.currentUser?.allowed_profiles) ? this.currentUser.allowed_profiles : ['*'];
+                                const canUseProf = (p) => {
+                                    if (!p) return false;
+                                    if (this.currentUser?.role === 'admin' || allowedList.includes('*')) return true;
+                                    return allowedList.map(x => String(x).toLowerCase()).includes(p.toLowerCase());
+                                };
+                                const initialProf = canUseProf(urlProf)
+                                    ? urlProf
+                                    : (canUseProf(savedProf) ? savedProf : (this.currentUser?.default_profile || 'it_hardware'));
+                                this.selectedProfile = initialProf;
+                                localStorage.setItem('bergag_active_profile', initialProf);
+                                localStorage.setItem('bergag_selected_profile', initialProf);
+                                if (window.BergagPWA) window.BergagPWA.setActiveProfile(this.selectedProfile);
+                                if (window.Alpine && typeof Alpine.store === 'function') {
+                                    const notifStore = Alpine.store('notifications');
+                                    if (notifStore && typeof notifStore.setSector === 'function') {
+                                        notifStore.setSector(this.selectedProfile, { forceRefresh: false });
+                                    }
+                                }
                                 const urlSrc = urlParams.get('source_type');
                                 if (urlSrc && ['bdc', 'ao', 'all'].includes(urlSrc)) {
                                     this.sourceType = urlSrc;
@@ -934,6 +955,13 @@
                         if (!this.isAuthenticated) return;
                         this.fetchPipeline();
                         this.fetchMarketPulse();
+                        const notifStore = window.Alpine && typeof Alpine.store === 'function' ? Alpine.store('notifications') : null;
+                        if (notifStore && typeof notifStore.setSector === 'function') {
+                            notifStore.setSector(this.selectedProfile, { forceRefresh: true });
+                        }
+                        if (window.BergagPWA && typeof window.BergagPWA.refreshSectorAlerts === 'function') {
+                            window.BergagPWA.refreshSectorAlerts({ profile: this.selectedProfile });
+                        }
                     }, 120);
 
                     this.recalcStudioPricing();
@@ -1303,6 +1331,9 @@
                         this._basePoolByKey?.clear();
                         Object.keys(localStorage).forEach((k) => {
                             if (k.startsWith('bergag_feed_swr_')) localStorage.removeItem(k);
+                        });
+                        Object.keys(sessionStorage).forEach((k) => {
+                            if (k.startsWith('bergag_feed_nav_v1_')) sessionStorage.removeItem(k);
                         });
                     } catch (e) {}
                 },
@@ -1930,12 +1961,23 @@
 
                         if (data.user?.default_profile) {
                             this.selectedProfile = data.user.default_profile;
+                            try {
+                                localStorage.setItem('bergag_active_profile', this.selectedProfile);
+                                localStorage.setItem('bergag_selected_profile', this.selectedProfile);
+                            } catch (e) {}
                         }
 
                         await this.fetchProfiles();
-                        await this.fetchFeed();
+                        await this.fetchFeed({ forceRefresh: true });
                         this.fetchPipeline();
                         this.fetchMarketPulse();
+                        const notifStore = window.Alpine && typeof Alpine.store === 'function' ? Alpine.store('notifications') : null;
+                        if (notifStore && typeof notifStore.setSector === 'function') {
+                            notifStore.setSector(this.selectedProfile, { forceRefresh: true });
+                        }
+                        if (window.BergagPWA && typeof window.BergagPWA.setActiveProfile === 'function') {
+                            window.BergagPWA.setActiveProfile(this.selectedProfile, { forceRefresh: true });
+                        }
                         this.recalcStudioPricing();
                         this.checkUrlHash();
                         if (this.currentUser?.role === 'admin') {
@@ -2012,6 +2054,10 @@
 
                         if (data.user?.default_profile) {
                             this.selectedProfile = data.user.default_profile;
+                            try {
+                                localStorage.setItem('bergag_active_profile', this.selectedProfile);
+                                localStorage.setItem('bergag_selected_profile', this.selectedProfile);
+                            } catch (e) {}
                         }
 
                         await this.fetchProfiles();
@@ -2032,7 +2078,14 @@
 
                         }
 
-                        this.fetchFeed();
+                        this.fetchFeed({ forceRefresh: true });
+                        const notifStore = window.Alpine && typeof Alpine.store === 'function' ? Alpine.store('notifications') : null;
+                        if (notifStore && typeof notifStore.setSector === 'function') {
+                            notifStore.setSector(this.selectedProfile, { forceRefresh: true });
+                        }
+                        if (window.BergagPWA && typeof window.BergagPWA.setActiveProfile === 'function') {
+                            window.BergagPWA.setActiveProfile(this.selectedProfile, { forceRefresh: true });
+                        }
 
                     } catch (e) {
 
@@ -2128,7 +2181,39 @@
                     }, delayMs);
                 },
 
-                async fetchFeed() {
+                async selectProfile(profileId) {
+                    const nextProfile = (profileId && String(profileId).trim()) || 'all';
+                    this.selectedProfile = nextProfile;
+                    this.sectorDropdownOpen = false;
+                    this.mobileSectorSheetOpen = false;
+                    this.selectedIndex = 0;
+                    this.activeTender = null;
+                    try {
+                        localStorage.setItem('bergag_active_profile', nextProfile);
+                        localStorage.setItem('bergag_selected_profile', nextProfile);
+                    } catch (e) {}
+
+                    // Clear current view & client caches immediately so stale items never persist
+                    this.items = [];
+                    this.feedStats = { total: 0, ge80: 0, ge50: 0, aligned: 0, studioStudied: 0, studioGo: 0 };
+                    this._invalidateClientFeedCaches();
+
+                    const tasks = [this.fetchFeed({ forceRefresh: true })];
+                    const notifStore = window.Alpine && typeof Alpine.store === 'function' ? Alpine.store('notifications') : null;
+                    if (notifStore && typeof notifStore.setSector === 'function') {
+                        tasks.push(notifStore.setSector(nextProfile, { forceRefresh: true }));
+                    }
+                    if (window.BergagPWA && typeof window.BergagPWA.setActiveProfile === 'function') {
+                        tasks.push(window.BergagPWA.setActiveProfile(nextProfile, { forceRefresh: true }));
+                    }
+                    if (this.activeModule === 'tuner' && typeof this.loadTunerCards === 'function') {
+                        this.tunerProfileId = nextProfile === 'all' ? 'special_ai_hybrid' : nextProfile;
+                        tasks.push(this.loadTunerCards());
+                    }
+                    await Promise.allSettled(tasks);
+                },
+
+                async fetchFeed({ forceRefresh = false } = {}) {
                     if (this._feedDebounceTimer) {
                         clearTimeout(this._feedDebounceTimer);
                         this._feedDebounceTimer = null;
@@ -2169,8 +2254,8 @@
                         if (postUpdateReload) sessionStorage.removeItem('bergag_post_update_sync');
                     } catch (e) {}
 
-                    // 1. Instant client-side URL cache hit (0ms tab & filter toggling)
-                    const memCached = (!postUpdateReload) ? this._feedUrlCache.get(url) : null;
+                    // 1. Instant client-side URL cache hit (bypassed on explicit forceRefresh)
+                    const memCached = (!postUpdateReload && !forceRefresh) ? this._feedUrlCache.get(url) : null;
                     if (memCached && (Date.now() - memCached.ts) < 900000) {
                         this.items = memCached.items;
                         if (memCached.stats) this.feedStats = { ...this.feedStats, ...memCached.stats };
@@ -2183,9 +2268,9 @@
                         }
                     }
 
-                    // 1b. Instant Back-navigation snapshot from sessionStorage (works even with active filters)
+                    // 1b. Instant Back-navigation snapshot from sessionStorage (bypassed on forceRefresh)
                     let hydratedInstant = Boolean(memCached);
-                    if (!hydratedInstant && !postUpdateReload) {
+                    if (!hydratedInstant && !postUpdateReload && !forceRefresh) {
                         try {
                             const navRaw = sessionStorage.getItem(navCacheKey);
                             if (navRaw) {
@@ -2207,7 +2292,7 @@
                         } catch (e) {}
                     }
 
-                    if (!hydratedInstant && isDefaultFeed && !postUpdateReload) {
+                    if (!hydratedInstant && isDefaultFeed && !postUpdateReload && !forceRefresh) {
                         try {
                             const raw = localStorage.getItem(swrKey);
                             if (raw) {
@@ -2223,7 +2308,7 @@
                     }
 
                     // 2. Non-blocking optimistic pre-filter on existing pool when switching filters
-                    if (!hydratedInstant && this._basePoolByKey.has(basePoolKey)) {
+                    if (!hydratedInstant && !forceRefresh && this._basePoolByKey.has(basePoolKey)) {
                         const opt = this._applyOptimisticFilter(this._basePoolByKey.get(basePoolKey));
                         if (opt && opt.length > 0) {
                             this.items = opt;
@@ -2289,10 +2374,12 @@
                         }
 
                         // STEP 2: Full page fetch & scoring stats
-                        const res = await fetch(url, {
+                        const requestUrl = forceRefresh ? `${url}&_ts=${Date.now()}` : url;
+                        const res = await fetch(requestUrl, {
                             signal,
                             credentials: 'same-origin',
                             headers: hdrs,
+                            ...(forceRefresh ? { cache: 'no-store' } : {}),
                         });
                         if (signal.aborted || reqSeq !== this._feedRequestSeq) return;
 
@@ -2521,6 +2608,15 @@
                         const res = await fetch('/api/profiles');
                         if (res.ok) {
                             this.availableProfiles = await res.json();
+                            try {
+                                const labelMap = { 'all': '🌐 Tous les Secteurs' };
+                                for (const p of (this.availableProfiles || [])) {
+                                    if (p && p.id) {
+                                        labelMap[String(p.id).toLowerCase()] = (p.icon ? p.icon + ' ' : '') + p.profile_name;
+                                    }
+                                }
+                                window.__BERGAG_PROFILE_LABELS__ = labelMap;
+                            } catch (e) {}
                         }
                     } catch (e) {
                         console.error('Error fetching profiles:', e);
@@ -2593,7 +2689,8 @@
                             this.showToast(`✅ Secteur '${this.currentSectorDetail.profile_name}' enregistré avec succès`, 'success');
                             await this.fetchProfiles();
                             if (this.selectedProfile === this.selectedSectorId) {
-                                this.fetchFeed();
+                                this._invalidateClientFeedCaches();
+                                this.fetchFeed({ forceRefresh: true });
                             }
                         } else {
                             const err = await res.json().catch(() => ({}));
@@ -2685,9 +2782,8 @@
                             this.showToast(`✅ Secteur '${data.profile.profile_name}' créé avec succès`, 'success');
                             await this.fetchProfiles();
                             this.newSectorModalOpen = false;
-                            this.selectedProfile = data.profile_id;
                             await this.loadSectorDetail(data.profile_id);
-                            this.fetchFeed();
+                            await this.selectProfile(data.profile_id);
                         } else {
                             const err = await res.json().catch(() => ({}));
                             this.showToast(err.detail || 'Erreur création secteur', 'error');

@@ -13,6 +13,32 @@ document.addEventListener('alpine:init', () => {
         }
     }
 
+    function _normalizeSector(val) {
+        const raw = String(val || '').trim().toLowerCase();
+        if (!raw || raw === 'all' || raw === 'tous' || raw === 'all_sectors' || raw === '*') {
+            return 'all';
+        }
+        return raw;
+    }
+
+    function _readInitialSector() {
+        try {
+            const qs = new URLSearchParams(window.location.search);
+            const qProf = qs.get('profile') || qs.get('sector');
+            if (qProf) return _normalizeSector(qProf);
+            const saved = localStorage.getItem('bergag_active_profile') || localStorage.getItem('bergag_selected_profile');
+            if (saved) return _normalizeSector(saved);
+            const ssrDef = window.__BERGAG_SSR_USER__?.default_profile;
+            if (ssrDef) return _normalizeSector(ssrDef);
+            const uRaw = localStorage.getItem('bergag_user');
+            if (uRaw) {
+                const u = JSON.parse(uRaw);
+                if (u?.default_profile) return _normalizeSector(u.default_profile);
+            }
+        } catch (e) {}
+        return 'all';
+    }
+
     async function _apiFetch(url, options = {}) {
         const headers = { 'Accept': 'application/json', ...(options.headers || {}) };
         const tok = _getToken();
@@ -49,6 +75,7 @@ document.addEventListener('alpine:init', () => {
     Alpine.store('notifications', {
         items: [],
         watches: [],
+        sector: _readInitialSector(),
         unreadCount: 0,
         p0UnreadCount: 0,
         latestP0: null,
@@ -63,6 +90,9 @@ document.addEventListener('alpine:init', () => {
         _pollTimer: null,
         _started: false,
         _listenersBound: false,
+        _sectorSeq: 0,
+        _inboxSeq: 0,
+        _countSeq: 0,
 
         init() {
             if (this._started) return;
@@ -84,6 +114,20 @@ document.addEventListener('alpine:init', () => {
                     this.silentRefresh({ withItems: true });
                 }
             });
+            window.addEventListener('bergag:sector-changed', (ev) => {
+                const nextSec = ev?.detail?.sector;
+                if (nextSec !== undefined) {
+                    this.setSector(nextSec, { forceRefresh: ev?.detail?.forceRefresh !== false });
+                }
+            });
+            window.addEventListener('storage', (ev) => {
+                if ((ev.key === 'bergag_active_profile' || ev.key === 'bergag_selected_profile') && ev.newValue) {
+                    const nextSec = _normalizeSector(ev.newValue);
+                    if (nextSec !== this.sector) {
+                        this.setSector(nextSec, { forceRefresh: true });
+                    }
+                }
+            });
             if ('serviceWorker' in navigator && typeof navigator.serviceWorker.addEventListener === 'function') {
                 navigator.serviceWorker.addEventListener('message', (ev) => {
                     if (ev?.data?.type === 'BERGAG_NOTIFICATION_SYNC' && this._hasAuthContext()) {
@@ -100,8 +144,58 @@ document.addEventListener('alpine:init', () => {
             return Boolean(_getToken());
         },
 
-        applyInboxPayload(data) {
+        sectorLabel() {
+            if (!this.sector || this.sector === 'all') return '🌐 Tous secteurs';
+            try {
+                const map = window.__BERGAG_PROFILE_LABELS__;
+                if (map && map[this.sector]) return map[this.sector];
+            } catch (e) {}
+            return this.sector.replace(/_/g, ' ');
+        },
+
+        _buildParams(base = {}, { forceRefresh = false } = {}) {
+            const params = new URLSearchParams(base);
+            if (this.sector && this.sector !== 'all') {
+                params.set('sector', this.sector);
+            }
+            if (forceRefresh) {
+                params.set('_ts', String(Date.now()));
+            }
+            return params;
+        },
+
+        async setSector(nextSector, { forceRefresh = true } = {}) {
+            const normalized = _normalizeSector(nextSector);
+            const changed = normalized !== this.sector;
+            this.sector = normalized;
+            try {
+                localStorage.setItem('bergag_active_profile', normalized);
+                localStorage.setItem('bergag_selected_profile', normalized);
+            } catch (e) {}
+            if (!changed && !forceRefresh) return false;
+
+            this._sectorSeq += 1;
+            this.items = [];
+            this.unreadCount = 0;
+            this.p0UnreadCount = 0;
+            this.latestP0 = null;
+            this.openMenuId = null;
+            this.expandedGroupId = null;
+
+            if (!this._hasAuthContext() || !forceRefresh) {
+                return true;
+            }
+            await Promise.all([
+                this.refreshUnreadCount({ forceRefresh: true }),
+                this.fetchInbox({ limit: 40, forceRefresh: true }),
+            ]);
+            return true;
+        },
+
+        applyInboxPayload(data, expectedSector = null) {
             if (!data || typeof data !== 'object') return;
+            if (expectedSector && _normalizeSector(expectedSector) !== this.sector) return;
+            if (data.sector && _normalizeSector(data.sector) !== this.sector) return;
             const incoming = Array.isArray(data.items) ? data.items : [];
             if (this.tab === 'unread') {
                 this.items = incoming;
@@ -119,18 +213,24 @@ document.addEventListener('alpine:init', () => {
             this.latestP0 = firstP0 || (this.p0UnreadCount === 0 ? null : this.latestP0);
         },
 
-        async silentRefresh({ withItems = false } = {}) {
+        async silentRefresh({ withItems = false, forceRefresh = false } = {}) {
+            const reqSector = this.sector;
+            const secSeq = this._sectorSeq;
             try {
                 if (withItems) {
-                    const params = new URLSearchParams({ tab: this.tab, limit: '40' });
-                    const res = await _apiFetch('/api/notifications?' + params.toString(), { method: 'GET' });
+                    const params = this._buildParams({ tab: this.tab, limit: '40' }, { forceRefresh });
+                    const res = await _apiFetch('/api/notifications?' + params.toString(), {
+                        method: 'GET',
+                        ...(forceRefresh ? { cache: 'no-store' } : {}),
+                    });
                     if (res.ok) {
                         const data = await res.json();
-                        this.applyInboxPayload(data);
+                        if (secSeq !== this._sectorSeq || reqSector !== this.sector) return false;
+                        this.applyInboxPayload(data, reqSector);
                         return true;
                     }
                 }
-                return await this.refreshUnreadCount();
+                return await this.refreshUnreadCount({ forceRefresh });
             } catch (e) {
                 return false;
             }
@@ -160,11 +260,25 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
-        async refreshUnreadCount() {
+        async refreshUnreadCount({ forceRefresh = false } = {}) {
+            const reqSector = this.sector;
+            const secSeq = this._sectorSeq;
+            const countSeq = ++this._countSeq;
             try {
-                const res = await _apiFetch('/api/notifications/unread-count', { method: 'GET' });
+                const params = this._buildParams({}, { forceRefresh });
+                const qs = params.toString();
+                const res = await _apiFetch('/api/notifications/unread-count' + (qs ? `?${qs}` : ''), {
+                    method: 'GET',
+                    ...(forceRefresh ? { cache: 'no-store' } : {}),
+                });
                 if (res.ok) {
                     const data = await res.json();
+                    if (countSeq !== this._countSeq || secSeq !== this._sectorSeq || reqSector !== this.sector) {
+                        return false;
+                    }
+                    if (data.sector && _normalizeSector(data.sector) !== this.sector) {
+                        return false;
+                    }
                     this.unreadCount = Number(data.unread_count || 0);
                     this.p0UnreadCount = Number(data.p0_unread_count || 0);
                     this.latestP0 = data.latest_p0 || null;
@@ -178,23 +292,35 @@ document.addEventListener('alpine:init', () => {
             this.popoverOpen = !this.popoverOpen;
             this.openMenuId = null;
             if (this.popoverOpen) {
-                await this.fetchInbox({ limit: 40 });
+                await this.fetchInbox({ limit: 40, forceRefresh: true });
             }
         },
 
         async setTab(nextTab) {
             this.tab = nextTab;
             this.openMenuId = null;
-            await this.fetchInbox({ limit: 40 });
+            await this.fetchInbox({ limit: 40, forceRefresh: true });
         },
 
-        async fetchInbox({ limit = 40 } = {}) {
+        async fetchInbox({ limit = 40, forceRefresh = false } = {}) {
+            const reqSector = this.sector;
+            const secSeq = this._sectorSeq;
+            const inboxSeq = ++this._inboxSeq;
             this.loading = true;
             try {
-                const params = new URLSearchParams({ tab: this.tab, limit: String(limit) });
-                const res = await _apiFetch('/api/notifications?' + params.toString(), { method: 'GET' });
+                const params = this._buildParams({ tab: this.tab, limit: String(limit) }, { forceRefresh });
+                const res = await _apiFetch('/api/notifications?' + params.toString(), {
+                    method: 'GET',
+                    ...(forceRefresh ? { cache: 'no-store' } : {}),
+                });
                 if (res.ok) {
                     const data = await res.json();
+                    if (inboxSeq !== this._inboxSeq || secSeq !== this._sectorSeq || reqSector !== this.sector) {
+                        return;
+                    }
+                    if (data.sector && _normalizeSector(data.sector) !== this.sector) {
+                        return;
+                    }
                     this.items = Array.isArray(data.items) ? data.items : [];
                     this.unreadCount = Number(data.unread_count || 0);
                     this.p0UnreadCount = Number(data.p0_unread_count || 0);
@@ -204,7 +330,9 @@ document.addEventListener('alpine:init', () => {
                 }
             } catch (e) {
             } finally {
-                this.loading = false;
+                if (inboxSeq === this._inboxSeq && secSeq === this._sectorSeq) {
+                    this.loading = false;
+                }
             }
         },
 
@@ -276,7 +404,9 @@ document.addEventListener('alpine:init', () => {
 
         async markAllRead() {
             try {
-                const res = await _apiFetch('/api/notifications/read-all', {
+                const params = this._buildParams();
+                const qs = params.toString();
+                const res = await _apiFetch('/api/notifications/read-all' + (qs ? `?${qs}` : ''), {
                     method: 'POST',
                     body: JSON.stringify({}),
                 });
@@ -297,7 +427,9 @@ document.addEventListener('alpine:init', () => {
             if (this.clearing) return;
             this.clearing = true;
             try {
-                const res = await _apiFetch('/api/notifications/clear-all', {
+                const params = this._buildParams();
+                const qs = params.toString();
+                const res = await _apiFetch('/api/notifications/clear-all' + (qs ? `?${qs}` : ''), {
                     method: 'POST',
                     body: JSON.stringify({}),
                 });
@@ -358,7 +490,9 @@ document.addEventListener('alpine:init', () => {
             if (this.syncing) return;
             this.syncing = true;
             try {
-                const res = await _apiFetch('/api/notifications/sync-now', {
+                const params = this._buildParams();
+                const qs = params.toString();
+                const res = await _apiFetch('/api/notifications/sync-now' + (qs ? `?${qs}` : ''), {
                     method: 'POST',
                     body: JSON.stringify({}),
                 });
@@ -368,7 +502,10 @@ document.addEventListener('alpine:init', () => {
                     if (totalNew > 0 && this.tab === 'all') {
                         this.tab = 'unread';
                     }
-                    await Promise.all([this.fetchInbox({ limit: 40 }), this.refreshUnreadCount()]);
+                    await Promise.all([
+                        this.fetchInbox({ limit: 40, forceRefresh: true }),
+                        this.refreshUnreadCount({ forceRefresh: true }),
+                    ]);
                     _notifyToast(
                         totalNew > 0 ? `${totalNew} nouvelle(s) alerte(s) détectée(s)` : 'Aucune nouveauté depuis le dernier contrôle',
                         totalNew > 0 ? 'success' : 'info',

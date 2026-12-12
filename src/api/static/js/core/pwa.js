@@ -24,6 +24,7 @@
     let lastBatchSnapshot = null;
     let lastNotifiedBatchSig = '';
     let lastCheckedTs = 0;
+    let alertsReqSeq = 0;
 
     function detectIos() {
         const ua = navigator.userAgent || '';
@@ -67,7 +68,7 @@
         try {
             const urlProf = new URLSearchParams(window.location.search).get('profile');
             if (urlProf) return urlProf;
-            const saved = localStorage.getItem(PROFILE_STORAGE_KEY);
+            const saved = localStorage.getItem(PROFILE_STORAGE_KEY) || localStorage.getItem('bergag_selected_profile');
             if (saved) return saved;
             const userJson = localStorage.getItem('bergag_user');
             if (userJson) {
@@ -245,11 +246,40 @@
             return 'Mode in-app actif';
         },
 
-        setActiveProfile(profileId) {
+        setActiveProfile(profileId, { forceRefresh = false } = {}) {
             if (!profileId) return;
+            const normalized = String(profileId).trim();
+            let prev = '';
             try {
-                localStorage.setItem(PROFILE_STORAGE_KEY, String(profileId));
+                prev = localStorage.getItem(PROFILE_STORAGE_KEY) || '';
+                localStorage.setItem(PROFILE_STORAGE_KEY, normalized);
+                localStorage.setItem('bergag_selected_profile', normalized);
             } catch (e) {}
+            if (normalized !== prev || forceRefresh) {
+                this.recentAlerts = [];
+                this.lastMatchCount = null;
+            }
+            if (forceRefresh) {
+                return this.refreshSectorAlerts({ profile: normalized });
+            }
+        },
+
+        async refreshSectorAlerts({ profile = null } = {}) {
+            const targetProfile = (profile || resolveActiveProfile() || 'it_hardware').trim();
+            const seq = ++alertsReqSeq;
+            try {
+                const { status, items } = await this._fetchAlertsPayload(targetProfile, { forceRefresh: true });
+                if (seq !== alertsReqSeq) return 0;
+                if (resolveActiveProfile() !== targetProfile) return 0;
+                if (status >= 200 && status < 400) {
+                    const list = Array.isArray(items) ? items : [];
+                    this.lastMatchCount = list.length;
+                    this.recentAlerts = list.slice(0, 5);
+                    this.lastCheckText = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+                    return list.length;
+                }
+            } catch (e) {}
+            return 0;
         },
 
         installStatusLabel() {
@@ -456,19 +486,26 @@
             return osDelivered;
         },
 
-        async _fetchAlertsPayload(profile) {
+        async _fetchAlertsPayload(profile, { forceRefresh = false } = {}) {
             const headers = { 'Accept': 'application/json' };
             try {
                 const token = localStorage.getItem('bergag_token');
                 if (token) headers['Authorization'] = `Bearer ${token}`;
             } catch (e) {}
+            const cleanProfile = (profile || '').trim();
+            const isAll = !cleanProfile || ['all', 'tous', 'all_sectors', '*'].includes(cleanProfile.toLowerCase());
+            const fetchOpts = forceRefresh ? { cache: 'no-store' } : {};
 
             // Primary: Server-persisted Notification Center (covers P0 outcomes, cancellations & user rules)
             try {
-                const notifRes = await fetch('/api/notifications?tab=unread&limit=15', {
+                const notifQs = new URLSearchParams({ tab: 'unread', limit: '15' });
+                if (!isAll) notifQs.set('sector', cleanProfile);
+                if (forceRefresh) notifQs.set('_ts', String(Date.now()));
+                const notifRes = await fetch(`/api/notifications?${notifQs.toString()}`, {
                     method: 'GET',
                     credentials: 'same-origin',
                     headers,
+                    ...fetchOpts,
                 });
                 if (notifRes.status === 401) {
                     return { status: 401, items: [] };
@@ -481,7 +518,7 @@
                             ? window.Alpine.store('notifications')
                             : null;
                         if (bellStore && typeof bellStore.applyInboxPayload === 'function') {
-                            bellStore.applyInboxPayload(nPayload);
+                            bellStore.applyInboxPayload(nPayload, isAll ? 'all' : cleanProfile);
                         }
                     } catch (eSync) {}
                     if (nItems.length > 0) {
@@ -503,20 +540,23 @@
 
             // Secondary: high-score feed check across user's active profile
             const qs = new URLSearchParams({
-                profile_name: profile,
+                profile_name: cleanProfile || 'all',
                 min_score: String(MIN_SCORE_THRESHOLD),
                 limit: '15',
             });
+            if (forceRefresh) qs.set('_ts', String(Date.now()));
             const res = await fetch(`/api/feed/high-score-alerts?${qs.toString()}`, {
                 method: 'GET',
                 credentials: 'same-origin',
                 headers,
+                ...fetchOpts,
             });
             if (res.ok) {
                 const payload = await res.json();
                 const items = Array.isArray(payload.items) ? payload.items : [];
-                if (items.length > 0) {
-                    await this._bridgeToBellCenter(headers, payload.profile_used || profile, items);
+                const usedProf = payload.profile_used || cleanProfile;
+                if (items.length > 0 && usedProf && !['all', 'tous', 'all_sectors', '*'].includes(String(usedProf).toLowerCase())) {
+                    await this._bridgeToBellCenter(headers, usedProf, items);
                 }
                 return { status: 200, items };
             }
@@ -526,17 +566,19 @@
 
             // Fallback to /api/feed without hard min_score filter so AI>=70% items are still caught
             const fallbackQs = new URLSearchParams({
-                profile_name: profile,
+                profile_name: cleanProfile || 'all',
                 min_score: '0',
                 source_type: 'all',
                 status_filter: 'open',
                 sort_by: 'score_desc',
                 limit: '100',
             });
+            if (forceRefresh) fallbackQs.set('_ts', String(Date.now()));
             const fb = await fetch(`/api/feed?${fallbackQs.toString()}`, {
                 method: 'GET',
                 credentials: 'same-origin',
                 headers,
+                ...fetchOpts,
             });
             if (!fb.ok) {
                 return { status: fb.status, items: [] };

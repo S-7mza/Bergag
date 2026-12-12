@@ -425,6 +425,14 @@ class BridgeFeedAlertsRequest(BaseModel):
     items: List[BridgeAlertItem] = Field(default_factory=list, max_length=30)
 
 
+def _resolve_sector_filter(sector: Optional[str]) -> Optional[str]:
+    """Normalizes an optional sector query filter; returns None for global ('all'/'*') views."""
+    raw = (sector or "").strip()
+    if not raw or raw.lower() in ("all", "tous", "all_sectors", "*"):
+        return None
+    return resolve_profile_slug(raw) or raw.lower()
+
+
 @router.get("")
 async def list_notifications(
     tab: str = Query("all", description="all | unread | dossiers | matches | outcomes"),
@@ -438,6 +446,7 @@ async def list_notifications(
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     clean_email = user.email.strip().lower()
+    clean_sector = _resolve_sector_filter(sector)
     filters = [
         Notification.user_email == clean_email,
         Notification.archived_at.is_(None),
@@ -454,8 +463,8 @@ async def list_notifications(
 
     if source_type in ("bdc", "ao"):
         filters.append(Notification.source_type == source_type)
-    if sector and sector not in ("all", "*"):
-        filters.append(Notification.sector == sector.strip().lower())
+    if clean_sector:
+        filters.append(Notification.sector == clean_sector)
     if since:
         try:
             since_dt = datetime.fromisoformat(since.replace("Z", "+00:00"))
@@ -475,14 +484,18 @@ async def list_notifications(
         ).scalars().all()
     )
 
+    unread_filters = [
+        Notification.user_email == clean_email,
+        Notification.archived_at.is_(None),
+        Notification.is_read.is_(False),
+    ]
+    if clean_sector:
+        unread_filters.append(Notification.sector == clean_sector)
+
     unread_count = int(
         (
             await session.execute(
-                select(func.count(Notification.id)).where(
-                    Notification.user_email == clean_email,
-                    Notification.archived_at.is_(None),
-                    Notification.is_read.is_(False),
-                )
+                select(func.count(Notification.id)).where(*unread_filters)
             )
         ).scalar()
         or 0
@@ -491,9 +504,7 @@ async def list_notifications(
         (
             await session.execute(
                 select(func.count(Notification.id)).where(
-                    Notification.user_email == clean_email,
-                    Notification.archived_at.is_(None),
-                    Notification.is_read.is_(False),
+                    *unread_filters,
                     Notification.priority == "P0",
                 )
             )
@@ -512,7 +523,7 @@ async def list_notifications(
         pref.last_seen_at = datetime.now(timezone.utc)
         await session.commit()
 
-    default_sec = resolve_profile_slug(user.default_profile) or "special_ai_hybrid"
+    default_sec = clean_sector or resolve_profile_slug(user.default_profile) or "special_ai_hybrid"
     live_published_at: Dict[int, str] = {}
     live_scores = await _resolve_live_match_scores(
         session,
@@ -522,6 +533,7 @@ async def list_notifications(
     )
 
     return {
+        "sector": clean_sector or "all",
         "items": [
             _serialize_notification(
                 r,
@@ -539,18 +551,24 @@ async def list_notifications(
 
 @router.get("/unread-count")
 async def get_unread_count(
+    sector: Optional[str] = Query(None),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     clean_email = user.email.strip().lower()
+    clean_sector = _resolve_sector_filter(sector)
+    unread_filters = [
+        Notification.user_email == clean_email,
+        Notification.archived_at.is_(None),
+        Notification.is_read.is_(False),
+    ]
+    if clean_sector:
+        unread_filters.append(Notification.sector == clean_sector)
+
     unread_count = int(
         (
             await session.execute(
-                select(func.count(Notification.id)).where(
-                    Notification.user_email == clean_email,
-                    Notification.archived_at.is_(None),
-                    Notification.is_read.is_(False),
-                )
+                select(func.count(Notification.id)).where(*unread_filters)
             )
         ).scalar()
         or 0
@@ -559,9 +577,7 @@ async def get_unread_count(
         (
             await session.execute(
                 select(func.count(Notification.id)).where(
-                    Notification.user_email == clean_email,
-                    Notification.archived_at.is_(None),
-                    Notification.is_read.is_(False),
+                    *unread_filters,
                     Notification.priority == "P0",
                 )
             )
@@ -574,9 +590,7 @@ async def get_unread_count(
             await session.execute(
                 select(Notification)
                 .where(
-                    Notification.user_email == clean_email,
-                    Notification.archived_at.is_(None),
-                    Notification.is_read.is_(False),
+                    *unread_filters,
                     Notification.priority == "P0",
                 )
                 .order_by(desc(Notification.updated_at), desc(Notification.created_at))
@@ -586,6 +600,7 @@ async def get_unread_count(
         if p0_row is not None:
             latest_p0 = _serialize_notification(p0_row)
     return {
+        "sector": clean_sector or "all",
         "unread_count": unread_count,
         "p0_unread_count": p0_unread_count,
         "latest_p0": latest_p0,
@@ -620,32 +635,39 @@ async def mark_notification_read(
 
 @router.post("/read-all")
 async def mark_all_notifications_read(
+    sector: Optional[str] = Query(None),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     clean_email = user.email.strip().lower()
+    clean_sector = _resolve_sector_filter(sector)
     now = datetime.now(timezone.utc)
+    where_clauses = [
+        Notification.user_email == clean_email,
+        Notification.is_read.is_(False),
+    ]
+    if clean_sector:
+        where_clauses.append(Notification.sector == clean_sector)
     await session.execute(
         update(Notification)
-        .where(
-            Notification.user_email == clean_email,
-            Notification.is_read.is_(False),
-        )
+        .where(*where_clauses)
         .values(is_read=True, read_at=now)
     )
-    pref = (
-        await session.execute(
-            select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
-        )
-    ).scalar_one_or_none()
-    if pref is not None:
-        pref.last_seen_at = now
+    if not clean_sector:
+        pref = (
+            await session.execute(
+                select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+            )
+        ).scalar_one_or_none()
+        if pref is not None:
+            pref.last_seen_at = now
     await session.commit()
-    return {"success": True}
+    return {"success": True, "sector": clean_sector or "all"}
 
 
 @router.post("/clear-all")
 async def clear_all_notifications(
+    sector: Optional[str] = Query(None),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
@@ -655,27 +677,32 @@ async def clear_all_notifications(
     outcomes appear next time. Dedupe keys are preserved so cleared items never return.
     """
     clean_email = user.email.strip().lower()
+    clean_sector = _resolve_sector_filter(sector)
     now = datetime.now(timezone.utc)
+    where_clauses = [
+        Notification.user_email == clean_email,
+        Notification.archived_at.is_(None),
+    ]
+    if clean_sector:
+        where_clauses.append(Notification.sector == clean_sector)
     await session.execute(
         update(Notification)
-        .where(
-            Notification.user_email == clean_email,
-            Notification.archived_at.is_(None),
-        )
+        .where(*where_clauses)
         .values(is_read=True, read_at=now, archived_at=now)
     )
-    pref = (
-        await session.execute(
-            select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
-        )
-    ).scalar_one_or_none()
-    if pref is None:
-        pref = NotificationPreference(id=uuid.uuid4(), user_email=clean_email, last_seen_at=now)
-        session.add(pref)
-    else:
-        pref.last_seen_at = now
+    if not clean_sector:
+        pref = (
+            await session.execute(
+                select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+            )
+        ).scalar_one_or_none()
+        if pref is None:
+            pref = NotificationPreference(id=uuid.uuid4(), user_email=clean_email, last_seen_at=now)
+            session.add(pref)
+        else:
+            pref.last_seen_at = now
     await session.commit()
-    return {"success": True, "cleared_at": now.isoformat()}
+    return {"success": True, "sector": clean_sector or "all", "cleared_at": now.isoformat()}
 
 
 @router.post("/{notification_id}/archive")
@@ -1113,7 +1140,17 @@ async def _bridge_items_to_bell(
             .limit(500)
         )
     ).scalars().all()
-    existing_keys, existing_pids = NotificationEngine.extract_notified_keys_and_pids(existing_notifs)
+    same_sector_notifs = [
+        n_row
+        for n_row in existing_notifs
+        if not getattr(n_row, "sector", None)
+        or (
+            resolve_profile_slug(getattr(n_row, "sector", None))
+            or str(getattr(n_row, "sector", "")).strip().lower()
+        )
+        == chosen_profile
+    ]
+    existing_keys, existing_pids = NotificationEngine.extract_notified_keys_and_pids(same_sector_notifs)
     muted_pids = set(
         (
             await session.execute(
@@ -1264,6 +1301,7 @@ async def bridge_feed_alerts_to_notifications(
 
 @router.post("/sync-now")
 async def sync_notifications_now(
+    sector: Optional[str] = Query(None),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
@@ -1276,6 +1314,10 @@ async def sync_notifications_now(
     )
 
     clean_email = user.email.strip().lower()
+    clean_sector = _resolve_sector_filter(sector)
+    if clean_sector and not user_can_access_profile(user, clean_sector):
+        clean_sector = resolve_profile_slug(user.default_profile) or None
+
     pref = (
         await session.execute(
             select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
@@ -1292,15 +1334,16 @@ async def sync_notifications_now(
     deadlines = await check_deadline_countdowns(session)
     matches = await evaluate_new_matches_for_users(session, hours_lookback=24, since_utc=since_dt)
 
-    # Also bridge unseen >=70% live feed alerts if DB ProfileMatch hasn't caught up yet
+    # Also bridge unseen >=70% live feed alerts for the selected sector if DB ProfileMatch hasn't caught up yet
     bridged = 0
-    if int(matches.get("emitted", 0)) == 0:
+    if clean_sector or int(matches.get("emitted", 0)) == 0:
         try:
             from src.api.routes.feed import get_high_score_alerts
 
+            target_profile = clean_sector or user.default_profile or "special_ai_hybrid"
             feed_res = await get_high_score_alerts(
                 response=Response(),
-                profile_name=user.default_profile or "special_ai_hybrid",
+                profile_name=target_profile,
                 min_score=70.0,
                 limit=15,
                 session=session,
@@ -1311,7 +1354,7 @@ async def sync_notifications_now(
                 bridged = await _bridge_items_to_bell(
                     session,
                     user=user,
-                    profile_name=feed_res.get("profile_used"),
+                    profile_name=feed_res.get("profile_used") or target_profile,
                     items=feed_items,
                 )
                 if bridged > 0:
@@ -1319,4 +1362,4 @@ async def sync_notifications_now(
         except Exception:
             pass
 
-    return {"success": True, "dossiers": dossiers, "deadlines": deadlines, "matches": matches}
+    return {"success": True, "sector": clean_sector or "all", "dossiers": dossiers, "deadlines": deadlines, "matches": matches}

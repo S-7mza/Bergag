@@ -45,6 +45,8 @@
                             <div style="flex-shrink:0;" class="bergag-notif-popover-hdr px-3.5 py-2.5 flex items-center justify-between gap-2">
                                 <div class="flex items-center gap-1.5 min-w-0">
                                     <span class="text-xs font-extrabold text-white">Notifications</span>
+                                    <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/25 text-emerald-300 text-[10px] font-semibold truncate max-w-[140px]"
+                                          x-text="$store.notifications?.sectorLabel ? $store.notifications.sectorLabel() : '🌐 Tous'"></span>
                                     <span x-show="($store.notifications?.unreadCount || 0) > 0"
                                           class="px-1.5 py-0.5 rounded bg-white/[0.07] text-slate-300 text-[10px] font-semibold tabular-nums whitespace-nowrap"
                                           x-text="$store.notifications.unreadCount + ' non lue' + ($store.notifications.unreadCount > 1 ? 's' : '')"></span>
@@ -216,38 +218,154 @@
             </button>
             {% endif %}
 
-            <a x-show="$store.app.isAuthenticated" x-cloak href="/profil" title="Mon Profil &amp; Préférences"
-               class="flex items-center gap-2 px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/40 transition-colors tap-scale">
+            <!-- User Account / Authentication Pill (Synced with Home Page config) -->
+            <button type="button"
+                    x-show="$store.app.isAuthenticated || !$store.app.authLoading" x-cloak
+                    @click="$store.app.openAuthModal()"
+                    title="Mon Profil, Compte &amp; Connexion"
+                    class="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 transition-all tap-scale">
                 <div class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs uppercase shadow-sm"
                      :class="{
-                        'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30': $store.app.currentUser.role === 'admin',
-                        'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30': $store.app.currentUser.role === 'analyst',
-                        'bg-amber-500/20 text-amber-400 border border-amber-500/30': $store.app.currentUser.role === 'viewer'
+                        'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30': $store.app.isAuthenticated && $store.app.currentUser.role === 'admin',
+                        'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30': $store.app.isAuthenticated && $store.app.currentUser.role === 'analyst',
+                        'bg-amber-500/20 text-amber-400 border border-amber-500/30': $store.app.isAuthenticated && $store.app.currentUser.role === 'viewer',
+                        'bg-slate-800 text-slate-300 border border-slate-700': !$store.app.isAuthenticated
                      }"
-                     x-text="($store.app.currentUser.full_name || 'U').substring(0, 2)">
+                     x-text="$store.app.isAuthenticated && $store.app.currentUser.full_name ? $store.app.currentUser.full_name.substring(0, 2) : '🔐'">
                 </div>
                 <div class="text-left text-xs hidden sm:block">
-                    <div class="font-bold text-white text-[12px] leading-tight" x-text="$store.app.currentUser.full_name"></div>
+                    <div class="font-bold text-white text-[12px] leading-tight"
+                         x-text="$store.app.isAuthenticated ? $store.app.currentUser.full_name : 'Connexion'"></div>
                     <div class="text-[10px] text-slate-400 flex items-center gap-1">
                         <span class="uppercase font-semibold"
                               :class="{
-                                  'text-emerald-400': $store.app.currentUser.role === 'admin',
-                                  'text-indigo-400': $store.app.currentUser.role === 'analyst',
-                                  'text-amber-400': $store.app.currentUser.role === 'viewer'
+                                  'text-emerald-400': $store.app.isAuthenticated && $store.app.currentUser.role === 'admin',
+                                  'text-indigo-400': $store.app.isAuthenticated && $store.app.currentUser.role === 'analyst',
+                                  'text-amber-400': $store.app.isAuthenticated && $store.app.currentUser.role === 'viewer',
+                                  'text-slate-400': !$store.app.isAuthenticated
                               }"
-                              x-text="$store.app.currentUser.role"></span>
+                              x-text="$store.app.isAuthenticated ? $store.app.currentUser.role : 'Non connecté'"></span>
+                        <span>&bull;</span>
+                        <span class="text-slate-400" x-text="$store.app.isAuthenticated ? 'Compte' : 'S\'identifier'"></span>
                     </div>
                 </div>
-                <button type="button" @click.prevent.stop="$store.app.logout()" title="Se déconnecter"
-                        class="hidden sm:inline-flex ml-1 px-2 py-1 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 text-[11px] font-medium transition-colors">
-                    Quitter
-                </button>
-            </a>
+                <span class="text-slate-500 text-[10px]">▼</span>
+            </button>
 
-            <a x-show="!$store.app.isAuthenticated && !$store.app.authLoading" x-cloak href="/login"
-               class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition-colors">
-                Connexion
-            </a>
+            <!-- Shared Session & Account Switcher Modal (Teleported to body, matching Home Page config) -->
+            <template x-teleport="body">
+                <div x-show="$store.app?.authModalOpen" x-cloak
+                     @keydown.escape.window="if ($store.app?.authModalOpen) $store.app.authModalOpen = false"
+                     class="fixed inset-0 z-[96] overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+                    <div @click.outside="if ($store.app?.isAuthenticated) $store.app.authModalOpen = false"
+                         class="bg-slate-900 rounded-3xl shadow-2xl border border-slate-800 max-w-md w-full p-6 space-y-5">
+                        <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+                            <div class="flex items-center gap-2.5">
+                                <span class="text-lg">🔐</span>
+                                <div>
+                                    <h3 class="font-bold text-white text-base"
+                                        x-text="(!$store.app.isAuthenticated || $store.app.showLoginForm) ? 'Authentification Bergag' : 'Session &amp; Contrôle d\'Accès'"></h3>
+                                    <p class="text-[11px] text-slate-400"
+                                       x-text="(!$store.app.isAuthenticated || $store.app.showLoginForm) ? 'Identifiez-vous pour déterminer votre rôle (Admin, Analyste, Lecteur)' : 'Session active vérifiée par jeton signé'"></p>
+                                </div>
+                            </div>
+                            <button type="button" @click="$store.app.authModalOpen = false"
+                                    aria-label="Fermer la fenêtre d'authentification"
+                                    class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center text-slate-400 hover:text-white text-lg px-1">&times;</button>
+                        </div>
+
+                        <!-- Login / Switch Account Form -->
+                        <form x-show="!$store.app.isAuthenticated || $store.app.showLoginForm"
+                              @submit.prevent="$store.app.submitAuthLogin()" class="space-y-4">
+                            <div x-show="$store.app.loginError" x-cloak
+                                 class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium"
+                                 x-text="$store.app.loginError"></div>
+
+                            <div class="space-y-1.5">
+                                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Nom d'utilisateur ou Email</label>
+                                <input type="text" x-model="$store.app.loginForm.username_or_email" required autocomplete="username"
+                                       placeholder="ex: hamza ou admin@bergag.ma"
+                                       class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-600">
+                            </div>
+
+                            <div class="space-y-1.5">
+                                <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Mot de passe</label>
+                                <div class="relative">
+                                    <input :type="$store.app.showLoginPassword ? 'text' : 'password'"
+                                           x-model="$store.app.loginForm.password" required autocomplete="current-password"
+                                           placeholder="••••••••••••"
+                                           class="w-full px-3.5 py-2.5 pr-11 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-600">
+                                    <button type="button" @click="$store.app.showLoginPassword = !$store.app.showLoginPassword"
+                                            class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs"
+                                            :title="$store.app.showLoginPassword ? 'Masquer' : 'Afficher'">
+                                        <span x-text="$store.app.showLoginPassword ? '🙈' : '👁️'"></span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <button type="submit" :disabled="$store.app.loginLoading"
+                                    class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-sm transition-colors shadow-lg shadow-emerald-950/50 flex items-center justify-center gap-2">
+                                <span x-show="$store.app.loginLoading" class="animate-spin">⏳</span>
+                                <span x-text="$store.app.loginLoading ? 'Vérification...' : 'Se connecter'"></span>
+                            </button>
+
+                            <div x-show="$store.app.isAuthenticated" class="pt-1 text-center">
+                                <button type="button" @click="$store.app.showLoginForm = false; $store.app.loginError = ''"
+                                        class="text-xs text-slate-400 hover:text-white underline">
+                                    ← Retour au profil actuel
+                                </button>
+                            </div>
+                        </form>
+
+                        <!-- Authenticated Session Summary -->
+                        <div x-show="$store.app.isAuthenticated && !$store.app.showLoginForm" class="space-y-4">
+                            <div class="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex items-center gap-3.5">
+                                <div class="w-11 h-11 rounded-xl flex items-center justify-center font-black text-sm uppercase shrink-0"
+                                     :class="{
+                                        'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30': $store.app.currentUser.role === 'admin',
+                                        'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30': $store.app.currentUser.role === 'analyst',
+                                        'bg-amber-500/20 text-amber-400 border border-amber-500/30': $store.app.currentUser.role === 'viewer'
+                                     }"
+                                     x-text="$store.app.currentUser.full_name ? $store.app.currentUser.full_name.substring(0, 2) : 'US'">
+                                </div>
+                                <div class="min-w-0 flex-1">
+                                    <div class="font-bold text-white text-sm truncate" x-text="$store.app.currentUser.full_name"></div>
+                                    <div class="text-xs text-slate-400 truncate"
+                                         x-text="($store.app.currentUser.username ? '@' + $store.app.currentUser.username + ' • ' : '') + $store.app.currentUser.email"></div>
+                                    <div class="mt-1.5 flex items-center gap-2">
+                                        <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase border"
+                                              :class="{
+                                                'bg-emerald-500/15 text-emerald-300 border-emerald-500/30': $store.app.currentUser.role === 'admin',
+                                                'bg-indigo-500/15 text-indigo-300 border-indigo-500/30': $store.app.currentUser.role === 'analyst',
+                                                'bg-amber-500/15 text-amber-300 border-amber-500/30': $store.app.currentUser.role === 'viewer'
+                                              }"
+                                              x-text="'Rôle : ' + $store.app.currentUser.role"></span>
+                                        <span class="text-[10px] text-slate-500 truncate" x-text="$store.app.currentUser.title"></span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <a href="/profil" @click="$store.app.authModalOpen = false"
+                               class="w-full py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-bold text-xs transition-colors border border-emerald-500/30 flex items-center justify-center gap-1.5">
+                                <span>👤 Mon Profil &amp; Préférences</span>
+                            </a>
+
+                            <div class="flex gap-2.5">
+                                <button type="button"
+                                        @click="$store.app.showLoginForm = true; $store.app.loginError = ''; $store.app.loginForm = { username_or_email: '', password: '' }"
+                                        class="flex-1 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition-colors border border-slate-700">
+                                    🔄 Changer de compte
+                                </button>
+                                <button type="button"
+                                        @click="$store.app.logout()"
+                                        class="flex-1 py-2.5 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-semibold text-xs transition-colors border border-rose-500/30">
+                                    🚪 Se déconnecter
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </template>
         </div>
     </div>
 </header>

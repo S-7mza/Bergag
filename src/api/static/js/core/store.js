@@ -8,6 +8,7 @@ document.addEventListener('alpine:init', () => {
         authLoading: true,
         currentUser: {
             full_name: '',
+            username: '',
             email: '',
             role: 'viewer',
             title: '',
@@ -15,6 +16,12 @@ document.addEventListener('alpine:init', () => {
             allowed_profiles: ['*'],
             permissions: [],
         },
+        authModalOpen: false,
+        showLoginForm: false,
+        showLoginPassword: false,
+        loginLoading: false,
+        loginError: '',
+        loginForm: { username_or_email: '', password: '' },
         marketPulse: null,
         toasts: [],
         theme: (() => {
@@ -54,6 +61,7 @@ document.addEventListener('alpine:init', () => {
             if (ssrUser && ssrUser.email) {
                 this.currentUser = {
                     full_name: ssrUser.full_name || ssrUser.email || 'Utilisateur',
+                    username: ssrUser.username || '',
                     email: ssrUser.email || '',
                     role: ssrUser.role || 'viewer',
                     title: ssrUser.title || '',
@@ -83,6 +91,7 @@ document.addEventListener('alpine:init', () => {
                     const data = await res.json();
                     this.currentUser = {
                         full_name: data.full_name || data.email || 'Utilisateur',
+                        username: data.username || '',
                         email: data.email || '',
                         role: data.role || 'viewer',
                         title: data.title || '',
@@ -130,13 +139,79 @@ document.addEventListener('alpine:init', () => {
             } catch (e) {}
         },
 
+        openAuthModal() {
+            this.loginError = '';
+            this.showLoginPassword = false;
+            this.showLoginForm = !this.isAuthenticated;
+            this.authModalOpen = true;
+        },
+
+        async submitAuthLogin() {
+            const identifier = (this.loginForm?.username_or_email || '').trim();
+            const password = this.loginForm?.password || '';
+            if (!identifier || !password) {
+                this.loginError = 'Veuillez saisir votre identifiant et mot de passe.';
+                return;
+            }
+            this.loginLoading = true;
+            this.loginError = '';
+            try {
+                const res = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({
+                        username_or_email: identifier,
+                        password,
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.loginError = data.detail || 'Identifiants incorrects.';
+                    return;
+                }
+                if (data.token) {
+                    window.BergagAPI.setToken(data.token);
+                }
+                if (data.user) {
+                    try {
+                        localStorage.setItem('bergag_user', JSON.stringify(data.user));
+                        if (data.user.default_profile) {
+                            localStorage.setItem('bergag_active_profile', data.user.default_profile);
+                            localStorage.setItem('bergag_selected_profile', data.user.default_profile);
+                        }
+                    } catch (e) {}
+                    this.currentUser = {
+                        full_name: data.user.full_name || data.user.email || 'Utilisateur',
+                        username: data.user.username || '',
+                        email: data.user.email || '',
+                        role: data.user.role || 'viewer',
+                        title: data.user.title || '',
+                        default_profile: data.user.default_profile || 'it_hardware',
+                        allowed_profiles: data.user.allowed_profiles || ['*'],
+                        permissions: data.user.permissions || [],
+                    };
+                }
+                this.isAuthenticated = true;
+                this.showLoginForm = false;
+                this.authModalOpen = false;
+                this.loginForm = { username_or_email: '', password: '' };
+                window.location.reload();
+            } catch (e) {
+                this.loginError = 'Erreur réseau lors de la connexion.';
+            } finally {
+                this.loginLoading = false;
+            }
+        },
+
         async logout() {
             try {
                 await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
             } catch (e) {}
             window.BergagAPI.setToken(null);
             this.isAuthenticated = false;
-            this.currentUser = { full_name: '', email: '', role: 'viewer', permissions: [] };
+            this.authModalOpen = false;
+            this.currentUser = { full_name: '', username: '', email: '', role: 'viewer', permissions: [] };
             window.location.href = '/login';
         },
     });

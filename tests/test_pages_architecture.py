@@ -981,3 +981,26 @@ console.log('MARKDOWN_OK');
     proc = subprocess.run(["node", "-e", js_script], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"Node test failed: {proc.stderr}"
     assert "MARKDOWN_OK" in proc.stdout
+
+
+def test_profile_pill_and_auth_modal_synced_across_home_and_other_pages():
+    pages = ["/", "/pipeline", "/radar", "/tuner", "/profil", "/avis/409807", "/ao/10001065517"]
+    for url in pages:
+        res = client.get(url)
+        assert res.status_code == 200
+        html = res.text
+        assert "w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs uppercase shadow-sm" in html
+        assert "<span>&bull;</span>" in html
+        assert "S\\'identifier" in html
+        assert '<span class="text-slate-500 text-[10px]">▼</span>' in html
+        assert "Changer de compte" in html
+        assert "Se déconnecter" in html
+        assert "Mon Profil &amp; Préférences" in html
+        if url != "/":
+            assert "$store.app.openAuthModal()" in html
+            assert "Quitter" not in html
+
+    store_js = client.get("/static/js/core/store.js")
+    assert store_js.status_code == 200
+    assert "openAuthModal()" in store_js.text
+    assert "submitAuthLogin()" in store_js.text

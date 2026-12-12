@@ -552,3 +552,144 @@ def test_new_match_notification_includes_and_renders_published_at():
     assert "Date mise en ligne" in notif_html
     assert "getPublishedAt(" in notif_html
 
+
+def test_notifications_list_and_unread_count_filter_by_selected_sector():
+    n_it = Notification(
+        id=uuid.uuid4(),
+        user_email="analyst@bergag.ma",
+        priority="P1",
+        category="new_match",
+        event_type="NEW_MATCH_SNIPER",
+        dedupe_key="new_match:501:it_hardware",
+        grouped_count=1,
+        portal_id=501,
+        source_type="bdc",
+        sector="it_hardware",
+        title="Serveurs Rack",
+        body="ENSA",
+        payload={"portal_id": 501, "score": 85.0},
+        action_url="/avis/501",
+        is_read=False,
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
+    pref = NotificationPreference(user_email="analyst@bergag.ma")
+
+    def _scal_res(vals, one=None, cnt=0):
+        r = MagicMock()
+        s = MagicMock()
+        s.all.return_value = vals
+        r.scalars.return_value = s
+        r.scalar_one_or_none.return_value = one
+        r.scalar.return_value = cnt
+        return r
+
+    executed_sql = []
+
+    async def _side_effect(stmt, *args, **kwargs):
+        executed_sql.append(str(stmt))
+        idx = len(executed_sql)
+        if idx == 1:
+            return _scal_res([], one=None)  # get_current_user
+        if idx == 2:
+            return _scal_res([n_it])        # list rows
+        if idx == 3:
+            return _scal_res([], cnt=2)     # unread_count
+        if idx == 4:
+            return _scal_res([], cnt=0)     # p0_unread_count
+        return _scal_res([], one=pref)      # pref
+
+    mock_session = AsyncMock()
+    mock_session.execute.side_effect = _side_effect
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+
+    client = TestClient(app)
+    try:
+        tok = create_session_token("analyst@bergag.ma", "analyst")
+        resp = client.get("/api/notifications?tab=unread&sector=it_hardware", headers={"Authorization": f"Bearer {tok}"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["sector"] == "it_hardware"
+        assert data["unread_count"] == 2
+        assert len(data["items"]) == 1
+        assert data["items"][0]["sector"] == "it_hardware"
+        # Both rows query and unread_count/p0_unread_count queries must filter by notifications.sector
+        assert "notifications.sector" in executed_sql[1]
+        assert "notifications.sector" in executed_sql[2]
+        assert "notifications.sector" in executed_sql[3]
+
+        # Now verify /api/notifications/unread-count?sector=btp_construction
+        executed_sql.clear()
+
+        async def _count_side_effect(stmt, *args, **kwargs):
+            executed_sql.append(str(stmt))
+            idx = len(executed_sql)
+            if idx == 1:
+                return _scal_res([], one=None)
+            if idx == 2:
+                return _scal_res([], cnt=1)
+            if idx == 3:
+                return _scal_res([], cnt=1)
+            return _scal_res([], one=n_it)
+
+        mock_session.execute.side_effect = _count_side_effect
+        cnt_resp = client.get("/api/notifications/unread-count?sector=btp_construction", headers={"Authorization": f"Bearer {tok}"})
+        assert cnt_resp.status_code == 200
+        cnt_data = cnt_resp.json()
+        assert cnt_data["sector"] == "btp_construction"
+        assert cnt_data["unread_count"] == 1
+        assert cnt_data["p0_unread_count"] == 1
+        assert "notifications.sector" in executed_sql[1]
+        assert "notifications.sector" in executed_sql[2]
+        assert "notifications.sector" in executed_sql[3]
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+
+
+def test_sync_now_uses_selected_sector_and_frontend_force_refreshes():
+    pref = NotificationPreference(user_email="analyst@bergag.ma", last_seen_at=None)
+    mock_session = _mock_session_with_scalars(scalar_one=pref)
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+
+    client = TestClient(app)
+    try:
+        tok = create_session_token("analyst@bergag.ma", "analyst")
+        with patch("src.engine.notification_watcher.watch_tracked_dossiers", AsyncMock(return_value={"dossiers_checked": 0, "notifications_emitted": 0})), \
+             patch("src.engine.notification_watcher.check_deadline_countdowns", AsyncMock(return_value={"checked": 0, "emitted": 0})), \
+             patch("src.engine.notification_watcher.evaluate_new_matches_for_users", AsyncMock(return_value={"evaluated_tenders": 0, "emitted": 0})), \
+             patch("src.api.routes.feed.get_high_score_alerts", AsyncMock(return_value={"profile_used": "btp_construction", "items": [{"portal_id": 777, "score": 81.0, "source_type": "ao"}]})) as mock_alerts, \
+             patch("src.api.routes.notifications._bridge_items_to_bell", AsyncMock(return_value=1)) as mock_bridge:
+            resp = client.post("/api/notifications/sync-now?sector=btp_construction", headers={"Authorization": f"Bearer {tok}"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["sector"] == "btp_construction"
+        assert body["matches"]["emitted"] == 1
+        assert mock_alerts.await_args.kwargs["profile_name"] == "btp_construction"
+        assert mock_bridge.await_args.kwargs["profile_name"] == "btp_construction"
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+
+    home_html = client.get("/").text
+    assert "selectProfile('all')" in home_html
+    assert "selectProfile(p.id)" in home_html
+    assert "latestP0" not in home_html
+
+    feed_js = client.get("/static/js/pages/feed.js").text
+    assert "async selectProfile(" in feed_js
+    assert "fetchFeed({ forceRefresh: true })" in feed_js
+    assert "setSector(nextProfile, { forceRefresh: true })" in feed_js
+
+    nc_js = client.get("/static/js/core/notifications_center.js").text
+    assert "async setSector(" in nc_js
+    assert "cache: 'no-store'" in nc_js
+    assert "params.set('sector', this.sector)" in nc_js
+
+    pwa_js = client.get("/static/js/core/pwa.js").text
+    assert "refreshSectorAlerts(" in pwa_js
+    assert "notifQs.set('sector', cleanProfile)" in pwa_js
+
+    notif_js = client.get("/static/js/pages/notifications.js").text
+    assert "async onSectorChange(" in notif_js
+    notif_html = client.get("/notifications").text
+    assert "onSectorChange()" in notif_html
+
