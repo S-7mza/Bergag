@@ -354,12 +354,16 @@ def test_classify_award_nature_avoids_institutional_and_substring_false_positive
     )
 
     # SQL filter for Software must not emit bare '%développement%' or '%api%'
+    # (expression = persisted sector_slug match OR legacy keyword fallback for not-yet-enriched rows)
     expr = build_nature_filter_expr("Software, Web & Data / IA")
-    bound_vals = [clause.right.value.lower() for clause in expr.clauses]
+    bound_vals = [str(v).lower() for v in expr.compile().params.values()]
     assert "%développement%" not in bound_vals
     assert "%api%" not in bound_vals
     assert "%développement logiciel%" in bound_vals
     assert "% erp %" in bound_vals
+    from src.engine.competitor_radar import get_radar_sector_catalog
+    software_slug = next(s["slug"] for s in get_radar_sector_catalog() if "Software" in s["label"])
+    assert software_slug.lower() in bound_vals
 
 
 @pytest.mark.asyncio

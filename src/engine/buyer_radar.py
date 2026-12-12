@@ -1,7 +1,8 @@
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import List, Dict, Any, Optional
-from sqlalchemy import select, func, desc, extract, text
+from sqlalchemy import select, func, desc, extract
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import Award, Buyer, Tender
 from src.engine.competitor_radar import (
@@ -568,56 +569,42 @@ class BuyerRadar:
             st_clean in ("bdc", "ao"),
         ])
 
-        rows = None
-        if not has_filters:
-            try:
-                bind = self.session.get_bind() if hasattr(self.session, "get_bind") else None
-                if bind is not None and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
-                    mv_res = await self.session.execute(
-                        text("SELECT month, awards_count, monthly_mad FROM mv_awards_seasonality ORDER BY month")
-                    )
-                    mv_rows = mv_res.all()
-                    if mv_rows:
-                        rows = mv_rows
-            except Exception:
-                rows = None
-
-        if rows is None:
-            is_ao_expr = _is_ao_award_expr()
-            stmt = (
-                select(
-                    extract("month", Award.published_at).label("month"),
-                    func.count(Award.id).label("awards_count"),
-                    func.sum(Award.amount_ttc).label("monthly_mad"),
-                    func.avg(Award.devis_received_count).label("avg_devis"),
-                    func.count(func.distinct(Award.buyer_name_raw)).label("unique_buyers"),
-                )
-                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-                .where(Award.status == "Attribué")
-                .where(Award.published_at.isnot(None))
+        is_ao_expr = _is_ao_award_expr()
+        stmt = (
+            select(
+                extract("month", Award.published_at).label("month"),
+                func.count(Award.id).label("awards_count"),
+                func.sum(Award.amount_ttc).label("monthly_mad"),
+                func.avg(Award.devis_received_count).label("avg_devis"),
+                func.count(func.distinct(Award.buyer_name_raw)).label("unique_buyers"),
             )
-            if st_clean == "ao":
-                stmt = stmt.where(is_ao_expr)
-            elif st_clean == "bdc":
-                stmt = stmt.where(~is_ao_expr)
-            if nature_expr is not None:
-                stmt = stmt.where(nature_expr)
-            if title_keyword and title_keyword.strip():
-                stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
-            if buyer_keyword and buyer_keyword.strip():
-                stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
-            if winner_keyword and winner_keyword.strip():
-                stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
-            if year:
-                yr_start, yr_end = _year_bounds(int(year))
-                stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(Award.status == "Attribué")
+            .where(Award.published_at.isnot(None))
+        )
+        if st_clean == "ao":
+            stmt = stmt.where(is_ao_expr)
+        elif st_clean == "bdc":
+            stmt = stmt.where(~is_ao_expr)
+        if nature_expr is not None:
+            stmt = stmt.where(nature_expr)
+        if title_keyword and title_keyword.strip():
+            stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+        if buyer_keyword and buyer_keyword.strip():
+            stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+        if winner_keyword and winner_keyword.strip():
+            stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+        if year:
+            yr_start, yr_end = _year_bounds(int(year))
+            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
 
-            stmt = stmt.group_by("month").order_by("month")
-            res = await self.session.execute(stmt)
-            rows = res.all()
+        stmt = stmt.group_by("month").order_by("month")
+        res = await self.session.execute(stmt)
+        rows = res.all()
 
         monthly_stats = []
         q4_spend = 0.0
+        q4_awards = 0
         total_spend = 0.0
         total_awards = 0
 
@@ -672,17 +659,23 @@ class BuyerRadar:
             if not (1 <= m <= 12):
                 continue
             cnt_raw = getattr(r, "awards_count", 0)
-            cnt = int(cnt_raw) if isinstance(cnt_raw, (int, float)) else 0
-            mad = float(getattr(r, "monthly_mad", 0.0) or 0.0)
+            cnt = int(cnt_raw) if isinstance(cnt_raw, (int, float, Decimal)) else 0
+            mad_raw = getattr(r, "monthly_mad", 0.0)
+            mad = float(mad_raw) if isinstance(mad_raw, (int, float, Decimal)) else 0.0
             avg_d_raw = getattr(r, "avg_devis", None)
-            avg_d = round(float(avg_d_raw), 1) if isinstance(avg_d_raw, (int, float)) and float(avg_d_raw) > 0 else None
+            avg_d = (
+                round(float(avg_d_raw), 1)
+                if isinstance(avg_d_raw, (int, float, Decimal)) and float(avg_d_raw) > 0
+                else None
+            )
             ub_raw = getattr(r, "unique_buyers", None)
-            ub = int(ub_raw) if isinstance(ub_raw, (int, float)) else 0
+            ub = int(ub_raw) if isinstance(ub_raw, (int, float, Decimal)) else 0
 
             total_spend += mad
             total_awards += cnt
             if m in [10, 11, 12]:
                 q4_spend += mad
+                q4_awards += cnt
 
             entry = {
                 "month": m,
@@ -721,6 +714,7 @@ class BuyerRadar:
                 sweet_entry = peak_entry
 
         q4_concentration_pct = (q4_spend / total_spend * 100.0) if total_spend > 0 else 0.0
+        q4_awards_pct = (q4_awards / total_awards * 100.0) if total_awards > 0 else 0.0
         if has_filters:
             scope_lbl = nature or title_keyword or buyer_keyword or winner_keyword or st_clean.upper()
             month_names = ["", "Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"]
@@ -730,8 +724,10 @@ class BuyerRadar:
                 if sweet_entry and sweet_entry.get("avg_devis")
                 else ""
             )
+            cov_txt = f" ({len(active_months)}/12 mois indexés)" if len(active_months) < 12 else ""
             insight = (
-                f"{scope_lbl} : pic budgétaire en {pk_name} et {q4_concentration_pct:.1f}% du volume concentré sur Oct–Déc{sw_txt}."
+                f"{scope_lbl} : pic budgétaire en {pk_name} et {q4_concentration_pct:.1f}% du volume "
+                f"({q4_awards_pct:.1f}% des marchés) concentré sur Oct–Déc{cov_txt}{sw_txt}."
             )
         else:
             insight = (
@@ -742,6 +738,8 @@ class BuyerRadar:
         return {
             "monthly_distribution": monthly_stats,
             "q4_concentration_pct": round(q4_concentration_pct, 1),
+            "q4_awards_pct": round(q4_awards_pct, 1),
+            "covered_months": len(active_months),
             "peak_month": peak_entry["month"] if peak_entry else None,
             "sweet_spot_month": sweet_entry["month"] if sweet_entry else None,
             "total_awards": total_awards,

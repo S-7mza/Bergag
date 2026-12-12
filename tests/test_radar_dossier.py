@@ -383,6 +383,41 @@ async def test_buyer_radar_seasonality_scoped_by_sector():
 
 
 @pytest.mark.asyncio
+async def test_buyer_radar_seasonality_handles_postgres_decimal_avg_devis():
+    from decimal import Decimal
+
+    mock_session = AsyncMock()
+    # PostgreSQL asyncpg returns Decimal for AVG(devis_received_count) & SUM(amount_ttc)
+    row_mar = MagicMock(
+        month=3,
+        awards_count=12,
+        monthly_mad=Decimal("900000.00"),
+        avg_devis=Decimal("2.000000"),
+        unique_buyers=6,
+    )
+    row_dec = MagicMock(
+        month=12,
+        awards_count=10,
+        monthly_mad=Decimal("1000000.00"),
+        avg_devis=Decimal("10.000000"),
+        unique_buyers=5,
+    )
+    res_season = MagicMock()
+    res_season.all.return_value = [row_mar, row_dec]
+    mock_session.execute.return_value = res_season
+
+    radar = BuyerRadar(mock_session)
+    res = await radar.get_seasonality_radar(source_type="bdc")
+
+    mar_entry = next(m for m in res["monthly_distribution"] if m["month"] == 3)
+    assert mar_entry["avg_devis"] == 2.0
+    assert res["peak_month"] == 12
+    assert res["sweet_spot_month"] == 3  # 900k / 2.0 = 450k > 1M / 10.0 = 100k
+    assert res["covered_months"] == 2
+    assert res["q4_awards_pct"] == pytest.approx(45.5, abs=0.1)
+
+
+@pytest.mark.asyncio
 async def test_competitor_dashboard_decision_analytics_and_sector_scope():
     mock_session = AsyncMock()
 

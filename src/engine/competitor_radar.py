@@ -2,12 +2,14 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional
-from sqlalchemy import select, func, desc, extract, or_, case
+from sqlalchemy import select, func, desc, extract, or_, and_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import AoDetail, Award, Tender
-from src.ingestion.utils import normalize_company_key
+from src.ingestion.utils import normalize_company_key, company_group_key
 
 AO_PLACEHOLDER_WINNER = "Attribué (Voir Avis AO)"
+# Dossier loads every award of a company up to this safety cap (flagged via `rows_truncated`).
+PROFILE_ROW_CAP = 5000
 
 
 def _is_ao_award_expr():
@@ -418,6 +420,8 @@ def get_radar_sector_catalog() -> List[Dict[str, Any]]:
             "order": order,
             "legacy_aliases": list(r_cfg.legacy_aliases) if r_cfg else [],
             "keywords": keywords,
+            "exclude_keywords": [str(x).strip().lower() for x in (getattr(r_cfg, "exclude_keywords", None) or []) if str(x).strip()],
+            "min_score": float(getattr(r_cfg, "min_score", 0.0) or 0.0),
         })
     sectors.sort(key=lambda s: (s["order"], s["slug"]))
     return sectors
@@ -467,18 +471,38 @@ def _radar_kw_matches(text_lower: str, raw_kw: str) -> bool:
     return bool(re.search(rf"(?<!\w){escaped}", text_lower))
 
 
-def classify_award_nature(title_raw: Optional[str]) -> str:
-    """Classifies an award title into the highest-scoring YAML procurement sector."""
+UNCLASSIFIED_SECTOR_SLUG = "autre"
+UNCLASSIFIED_SECTOR_LABEL = "Autre / Divers"
+
+
+def sector_catalog_version() -> str:
+    """Short signature of the YAML sector catalog; changes whenever keywords/rules change."""
+    import hashlib
+    parts = []
+    for sec in get_radar_sector_catalog():
+        parts.append("|".join([
+            sec["slug"], sec["label"], ",".join(sorted(sec["keywords"])),
+            ",".join(sorted(sec.get("exclude_keywords") or [])), str(sec.get("min_score") or 0),
+        ]))
+    return hashlib.sha1("\n".join(sorted(parts)).encode("utf-8")).hexdigest()[:12]
+
+
+def classify_award_sector(title_raw: Optional[str]) -> Dict[str, Any]:
+    """
+    Classifies an award title into exactly ONE YAML sector.
+    Returns {slug, label, score, confidence} where confidence = best / (best + runner-up).
+    Unclassified titles return slug `autre` (never None) so they can be told apart from un-processed rows.
+    """
+    empty = {"slug": UNCLASSIFIED_SECTOR_SLUG, "label": UNCLASSIFIED_SECTOR_LABEL, "score": 0.0, "confidence": 0.0}
     if not title_raw:
-        return "Autre / Divers"
+        return empty
     low = _INSTITUTIONAL_NOISE_RE.sub(" ", title_raw.lower())
     low = re.sub(r"\s+", " ", low).strip()
 
-    best_label = "Autre / Divers"
-    best_score = 0.0
-    best_order = 10**9
-
+    scored: List[tuple] = []
     for sec in get_radar_sector_catalog():
+        if any(_radar_kw_matches(low, ex) for ex in (sec.get("exclude_keywords") or [])):
+            continue
         sec_score = 0.0
         for kw in sec["keywords"]:
             clean_kw = kw.strip().lower()
@@ -490,21 +514,53 @@ def classify_award_nature(title_raw: Optional[str]) -> str:
                 sec_score += 0.6
             else:
                 sec_score += 1.5
-        if sec_score > best_score or (sec_score > 0 and sec_score == best_score and sec["order"] < best_order):
-            best_score = sec_score
-            best_label = sec["label"]
-            best_order = sec["order"]
+        if sec_score > 0 and sec_score >= float(sec.get("min_score") or 0.0):
+            scored.append((sec_score, -sec["order"], sec))
+    if not scored:
+        return empty
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    best_score, _, best_sec = scored[0]
+    runner = scored[1][0] if len(scored) > 1 else 0.0
+    return {
+        "slug": best_sec["slug"],
+        "label": best_sec["label"],
+        "score": round(best_score, 2),
+        "confidence": round(best_score / (best_score + runner), 2),
+    }
 
-    return best_label
+
+def classify_award_nature(title_raw: Optional[str]) -> str:
+    """Display label of the single sector an award title belongs to (see `classify_award_sector`)."""
+    return classify_award_sector(title_raw)["label"]
+
+
+def sector_label_for_slug(slug: Optional[str]) -> str:
+    if not slug or slug == UNCLASSIFIED_SECTOR_SLUG:
+        return UNCLASSIFIED_SECTOR_LABEL
+    for sec in get_radar_sector_catalog():
+        if sec["slug"] == slug:
+            return sec["label"]
+    return UNCLASSIFIED_SECTOR_LABEL
+
+
+def _escape_like(text: str) -> str:
+    """Escapes %, _ and \\ so user text is matched literally in LIKE/ILIKE (use with escape='\\')."""
+    return (text or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def build_nature_filter_expr(nature: Optional[str]):
-    """Builds a SQLAlchemy OR filter on Award.title_raw matching a YAML-configured sector or alias."""
+    """
+    Sector filter shared by every Radar query.
+    Uses the persisted `Award.sector_slug` (single source of truth). Rows not enriched yet
+    (`sector_slug IS NULL`) fall back to the legacy keyword match until the backfill has run.
+    """
     nature_clean = (nature or "").strip()
     if not nature_clean or nature_clean.lower() == "all":
         return None
     low = nature_clean.lower()
-    matched_kws = None
+    if low in (UNCLASSIFIED_SECTOR_LABEL.lower(), UNCLASSIFIED_SECTOR_SLUG, "autre / divers"):
+        return Award.sector_slug == UNCLASSIFIED_SECTOR_SLUG
+    matched = None
     for sec in get_radar_sector_catalog():
         aliases = [a.lower() for a in sec.get("legacy_aliases", [])]
         if (
@@ -514,12 +570,15 @@ def build_nature_filter_expr(nature: Optional[str]):
             or low in aliases
             or low in sec["label"].lower()
         ):
-            matched_kws = sec["keywords"]
+            matched = sec
             break
-    if matched_kws:
-        # Preserve deliberate boundary spaces on short tokens (e.g. 'pc ', ' erp ')
-        return or_(*[Award.title_raw.ilike(f"%{kw}%") for kw in matched_kws if kw.strip()])
-    return Award.title_raw.ilike(f"%{nature_clean}%")
+    if matched is not None:
+        legacy = or_(*[Award.title_raw.ilike(f"%{_escape_like(kw)}%", escape="\\") for kw in matched["keywords"] if kw.strip()])
+        return or_(
+            Award.sector_slug == matched["slug"],
+            and_(Award.sector_slug.is_(None), legacy),
+        )
+    return Award.title_raw.ilike(f"%{_escape_like(nature_clean)}%", escape="\\")
 
 class CompetitorRadar:
     """
@@ -611,7 +670,7 @@ class CompetitorRadar:
         stmt = (
             stmt.group_by(Award.winner_name)
             .order_by(order_col, desc("total_wins"))
-            .limit(max(limit + offset, 200))
+            .limit(max(limit + offset, 1500))
         )
 
         res = await self.session.execute(stmt)
@@ -633,7 +692,7 @@ class CompetitorRadar:
         merged: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             raw_name = (r.winner_name or "").strip()
-            canon = normalize_company_key(raw_name) or raw_name.lower()
+            canon = company_group_key(raw_name) or raw_name.lower()
             cur = merged.get(canon)
             t_wins = int(r.total_wins or 0)
             a_wins = int(r.ao_wins or 0)
@@ -691,11 +750,16 @@ class CompetitorRadar:
         optionally scoped by business type (`nature`), object keyword, buyer, or year.
         """
         clean_winner = winner_name.strip()
+        winner_key = company_group_key(clean_winner)
+        # Same definition as the competitor list: canonical key (all spellings) OR literal name match
+        winner_match = Award.winner_name.ilike(_escape_like(clean_winner), escape="\\")
+        if winner_key:
+            winner_match = or_(func.coalesce(Award.winner_key, "") == winner_key, winner_match)
 
         # Fetch distinct years available for this winner (for UI year tabs)
         years_stmt = (
             select(extract("year", Award.published_at).label("yr"))
-            .where(Award.winner_name.ilike(clean_winner))
+            .where(winner_match)
             .where(Award.status == "Attribué")
             .where(Award.published_at.isnot(None))
             .distinct()
@@ -711,7 +775,7 @@ class CompetitorRadar:
         stmt = (
             select(Award, Tender.source_type)
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-            .where(Award.winner_name.ilike(clean_winner))
+            .where(winner_match)
             .where(Award.status == "Attribué")
         )
         st_clean = (source_type or "all").strip().lower()
@@ -735,7 +799,7 @@ class CompetitorRadar:
             cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
             stmt = stmt.where(Award.published_at >= cutoff)
 
-        stmt = stmt.order_by(desc(Award.published_at)).limit(200)
+        stmt = stmt.order_by(desc(Award.published_at)).limit(PROFILE_ROW_CAP)
         res = await self.session.execute(stmt)
         raw_rows = res.all()
         if isinstance(raw_rows, list) and raw_rows:
@@ -873,7 +937,7 @@ class CompetitorRadar:
                 .where(Award.winner_name != "")
                 .where(Award.winner_name != "—")
                 .where(Award.winner_name != AO_PLACEHOLDER_WINNER)
-                .where(~Award.winner_name.ilike(clean_winner))
+                .where(~winner_match)
             )
             if title_keyword and title_keyword.strip():
                 rival_stmt = rival_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
@@ -947,6 +1011,7 @@ class CompetitorRadar:
             "active_year": year,
             "years_available": years_available,
             "total_recorded_wins": len(rows),
+            "rows_truncated": len(rows) >= PROFILE_ROW_CAP,
             "total_awarded_mad": float(total_mad),
             "avg_amount_mad": float(total_mad / len(rows)) if rows else 0.0,
             "ao_summary": ao_summary,
@@ -1194,9 +1259,14 @@ class CompetitorRadar:
                 Award.buyer_name_raw,
                 Award.published_at,
                 Award.devis_received_count,
+                Award.sector_slug,
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
+            # Same scope as the competitor list: named winners only
+            .where(Award.winner_name != "")
+            .where(Award.winner_name != "—")
+            .where(Award.winner_name != AO_PLACEHOLDER_WINNER)
         )
         st_clean = (source_type or "bdc").strip().lower()
         if st_clean == "ao":
@@ -1218,15 +1288,18 @@ class CompetitorRadar:
             cutoff = datetime.now(timezone.utc) - timedelta(days=months * 30)
             stmt = stmt.where(Award.published_at >= cutoff)
 
-        rows = (await self.session.execute(stmt.limit(8000))).all()
+        # No row cap: a silent LIMIT would make sector totals depend on arbitrary row order.
+        rows = (await self.session.execute(stmt)).all()
         sector_map: Dict[str, Dict[str, Any]] = {}
         all_winners: set[str] = set()
         all_buyers: set[str] = set()
         all_devis: List[int] = []
         total_mad = 0.0
         total_awards = 0
+        priced_awards = 0
 
         for row in rows:
+            slug_raw = None
             if isinstance(row, tuple) or hasattr(row, "_mapping"):
                 t_raw = row[0]
                 amt_raw = row[1]
@@ -1234,6 +1307,7 @@ class CompetitorRadar:
                 b_raw = row[3]
                 pub_raw = row[4] if len(row) > 4 else None
                 dev_raw = row[5] if len(row) > 5 else None
+                slug_raw = row[6] if len(row) > 6 else None
             else:
                 t_raw = getattr(row, "title_raw", None)
                 amt_raw = getattr(row, "amount_ttc", 0.0)
@@ -1243,12 +1317,14 @@ class CompetitorRadar:
                 dev_raw = getattr(row, "devis_received_count", None)
 
             amt = float(amt_raw or 0.0)
-            sec = classify_award_nature(t_raw)
+            # Persisted sector first (single source of truth), classifier only for not-yet-enriched rows
+            sec = sector_label_for_slug(slug_raw) if isinstance(slug_raw, str) and slug_raw else classify_award_nature(t_raw)
             bucket = sector_map.setdefault(
                 sec,
                 {
                     "nature": sec,
                     "awards_count": 0,
+                    "priced_count": 0,
                     "total_mad": 0.0,
                     "winners": set(),
                     "buyers": set(),
@@ -1262,6 +1338,9 @@ class CompetitorRadar:
             bucket["total_mad"] += amt
             total_awards += 1
             total_mad += amt
+            if amt > 0:
+                bucket["priced_count"] += 1
+                priced_awards += 1
 
             if isinstance(dev_raw, int) and dev_raw > 0:
                 bucket["devis"].append(dev_raw)
@@ -1277,7 +1356,7 @@ class CompetitorRadar:
 
             w_clean = (w_raw or "").strip()
             if w_clean and w_clean not in ("—", AO_PLACEHOLDER_WINNER):
-                canon_w = normalize_company_key(w_clean) or w_clean.lower()
+                canon_w = company_group_key(w_clean) or w_clean.lower()
                 bucket["winners"].add(canon_w)
                 all_winners.add(canon_w)
             b_clean = (b_raw or "").strip().lower()
@@ -1316,7 +1395,8 @@ class CompetitorRadar:
                 "nature": s["nature"],
                 "awards_count": cnt,
                 "total_mad": round(s_mad, 2),
-                "avg_ticket_mad": round(s_mad / cnt, 2) if cnt > 0 else 0.0,
+                "avg_ticket_mad": round(s_mad / s["priced_count"], 2) if s["priced_count"] > 0 else 0.0,
+                "priced_count": s["priced_count"],
                 "share_pct": round((s_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0,
                 "distinct_winners": len(s["winners"]),
                 "distinct_buyers": len(s["buyers"]),
@@ -1330,8 +1410,10 @@ class CompetitorRadar:
 
         return {
             "total_awards": total_awards,
+            "priced_awards": priced_awards,
+            "unpriced_awards": total_awards - priced_awards,
             "total_mad": round(total_mad, 2),
-            "avg_ticket_mad": round(total_mad / total_awards, 2) if total_awards > 0 else 0.0,
+            "avg_ticket_mad": round(total_mad / priced_awards, 2) if priced_awards > 0 else 0.0,
             "avg_devis": round(sum(all_devis) / len(all_devis), 1) if all_devis else None,
             "distinct_winners": len(all_winners),
             "distinct_buyers": len(all_buyers),
@@ -1339,3 +1421,107 @@ class CompetitorRadar:
             "catalog": get_radar_sector_tags(),
         }
 
+
+    async def get_data_quality(self, source_type: str = "bdc", top_unclassified: int = 15) -> Dict[str, Any]:
+        """
+        Trust indicators for every Radar figure: how much of the data is classified,
+        priced, attributed to a named & canonical company, and how fresh the enrichment is.
+        """
+        is_ao_expr = _is_ao_award_expr()
+        version = sector_catalog_version()
+        named = and_(Award.winner_name != "", Award.winner_name != "—", Award.winner_name != AO_PLACEHOLDER_WINNER)
+
+        base = (
+            select(
+                func.count(Award.id).label("total"),
+                func.sum(case((Award.sector_slug.is_(None), 1), else_=0)).label("not_enriched"),
+                func.sum(case((Award.sector_slug == UNCLASSIFIED_SECTOR_SLUG, 1), else_=0)).label("unclassified"),
+                func.sum(case((and_(Award.sector_slug.isnot(None), Award.sector_version != version), 1), else_=0)).label("stale"),
+                func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced"),
+                func.sum(case((named, 1), else_=0)).label("named"),
+                func.sum(case((Award.sector_confidence < 0.6, 1), else_=0)).label("low_confidence"),
+                func.count(func.distinct(case((named, Award.winner_name), else_=None))).label("raw_winners"),
+                func.count(func.distinct(Award.winner_key)).label("canonical_winners"),
+                func.sum(case((and_(~is_ao_expr, Award.amount_ttc > 500000), 1), else_=0)).label("bdc_over_cap"),
+            )
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(Award.status == "Attribué")
+        )
+        st_clean = (source_type or "bdc").strip().lower()
+        if st_clean == "ao":
+            base = base.where(is_ao_expr)
+        elif st_clean == "bdc":
+            base = base.where(~is_ao_expr)
+
+        row = (await self.session.execute(base)).first()
+
+        def _i(name: str) -> int:
+            v = getattr(row, name, 0) if row is not None else 0
+            return int(v) if isinstance(v, (int, float)) else 0
+
+        total = _i("total")
+
+        def _pct(n: int) -> float:
+            return round(n * 100.0 / total, 1) if total > 0 else 0.0
+
+        unc_stmt = (
+            select(Award.title_raw, func.count(Award.id).label("n"))
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(Award.status == "Attribué")
+            .where(Award.sector_slug == UNCLASSIFIED_SECTOR_SLUG)
+            .group_by(Award.title_raw)
+            .order_by(desc("n"))
+            .limit(max(1, top_unclassified))
+        )
+        if st_clean == "ao":
+            unc_stmt = unc_stmt.where(is_ao_expr)
+        elif st_clean == "bdc":
+            unc_stmt = unc_stmt.where(~is_ao_expr)
+        unc_rows = (await self.session.execute(unc_stmt)).all()
+
+        not_enriched = _i("not_enriched")
+        unclassified = _i("unclassified")
+        priced = _i("priced")
+        named_n = _i("named")
+        raw_w = _i("raw_winners")
+        canon_w = _i("canonical_winners")
+        issues: List[str] = []
+        if not_enriched:
+            issues.append(f"{not_enriched} attribution(s) pas encore enrichies : lancer scripts/backfill_award_enrichment.py")
+        if _i("stale"):
+            issues.append(f"{_i('stale')} attribution(s) classées avec d'anciens mots-clés YAML : relancer le backfill")
+        if total and _pct(unclassified) >= 15.0:
+            issues.append(f"{_pct(unclassified)}% sans secteur (Autre / Divers) : enrichir les mots-clés YAML")
+        if total and _pct(priced) < 90.0:
+            issues.append(f"{round(100 - _pct(priced), 1)}% sans montant : moyennes calculées sur les marchés chiffrés uniquement")
+        if _i("bdc_over_cap"):
+            issues.append(f"{_i('bdc_over_cap')} BDC > 500 000 MAD (plafond Art. 91) : vérifier le montant ou le type")
+
+        score = 100.0
+        score -= min(40.0, _pct(not_enriched) * 0.8)
+        score -= min(25.0, _pct(unclassified) * 0.8)
+        score -= min(20.0, (100.0 - _pct(priced)) * 0.5) if total else 0.0
+        score -= min(15.0, (100.0 - _pct(named_n)) * 0.3) if total else 0.0
+
+        return {
+            "source_type": st_clean,
+            "total_awards": total,
+            "catalog_version": version,
+            "classified_pct": round(100.0 - _pct(unclassified) - _pct(not_enriched), 1) if total else 0.0,
+            "unclassified_pct": _pct(unclassified),
+            "not_enriched_pct": _pct(not_enriched),
+            "stale_count": _i("stale"),
+            "low_confidence_pct": _pct(_i("low_confidence")),
+            "priced_pct": _pct(priced),
+            "named_winner_pct": _pct(named_n),
+            "raw_winner_names": raw_w,
+            "canonical_winners": canon_w,
+            "merged_name_variants": max(0, raw_w - canon_w) if canon_w else 0,
+            "bdc_over_cap": _i("bdc_over_cap"),
+            "trust_score": round(max(0.0, score), 1) if total else 0.0,
+            "issues": issues,
+            "top_unclassified_titles": [
+                {"title": getattr(r, "title_raw", r[0]), "count": int(getattr(r, "n", r[1]))}
+                for r in unc_rows
+            ],
+        }

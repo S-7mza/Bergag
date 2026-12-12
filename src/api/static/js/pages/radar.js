@@ -27,9 +27,12 @@ function radarPage() {
             seasonality: {
                 monthly_distribution: [],
                 q4_concentration_pct: 0,
+                q4_awards_pct: 0,
+                covered_months: 0,
                 seasonality_insight: '',
             },
         },
+        seasonalityMetric: 'mad',
         radarFilters: {
             winner: '',
             keyword: '',
@@ -59,6 +62,8 @@ function radarPage() {
         compareCompetitor: null,
         compareLoading: false,
         compareTargetName: '',
+        dataQuality: null,
+        dataQualityOpen: false,
         activeQuestionPreset: '',
         companySubTab: 'overview',
         companyWinSearch: '',
@@ -176,10 +181,33 @@ function radarPage() {
             const dist = this.marketRadar.seasonality?.monthly_distribution || [];
             let maxVal = 1;
             for (const row of dist) {
-                const v = Number(row.total_mad || row.monthly_mad || 0);
+                const v = this.seasonalityMetric === 'count'
+                    ? Number(row.awards_count || 0)
+                    : Number(row.total_mad || row.monthly_mad || 0);
                 if (v > maxVal) maxVal = v;
             }
             return maxVal;
+        },
+
+        seasonalityMonthHasData(m) {
+            return Number(m?.awards_count || 0) > 0 || Number(m?.total_mad || m?.monthly_mad || 0) > 0;
+        },
+
+        seasonalityBarHeight(m) {
+            if (!this.seasonalityMonthHasData(m)) return 4;
+            const val = this.seasonalityMetric === 'count'
+                ? Number(m?.awards_count || 0)
+                : Number(m?.total_mad || m?.monthly_mad || 0);
+            const maxVal = this.maxSeasonalityMad();
+            if (val <= 0 || maxVal <= 0) return 4;
+            return Math.max(10, Math.round((val / maxVal) * 100));
+        },
+
+        seasonalityActiveMonthsCount() {
+            const cov = this.marketRadar.seasonality?.covered_months;
+            if (typeof cov === 'number') return cov;
+            const dist = this.marketRadar.seasonality?.monthly_distribution || [];
+            return dist.filter((m) => this.seasonalityMonthHasData(m)).length;
         },
 
         async fetchMarketRadar() {
@@ -283,6 +311,7 @@ function radarPage() {
                     this.marketRadar.seasonality = await seasonRes.json();
                 }
                 if (statsRes && statsRes.ok) this.awardsStats = await statsRes.json();
+                this.fetchDataQuality(sourceType);
                 if (sourceType !== 'bdc' && aoRes && aoRes.ok) {
                     const aoData = await aoRes.json();
                     this.marketRadar.aoAwards = Array.isArray(aoData.items) ? aoData.items : [];
@@ -303,6 +332,22 @@ function radarPage() {
                     this.loadingRadar = false;
                 }
             }
+        },
+
+        async fetchDataQuality(sourceType = 'bdc') {
+            try {
+                const res = await window.BergagAPI.get('/api/analytics/data-quality?source_type=' + encodeURIComponent(sourceType || 'bdc'));
+                if (res.ok) this.dataQuality = await res.json();
+            } catch (e) {
+                // Trust strip is informative only; never block the Radar.
+            }
+        },
+
+        trustTone() {
+            const s = Number(this.dataQuality?.trust_score || 0);
+            if (s >= 85) return { cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35', label: 'Fiable' };
+            if (s >= 65) return { cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35', label: 'À surveiller' };
+            return { cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35', label: 'Peu fiable' };
         },
 
         resetRadarFilters() {

@@ -47,6 +47,10 @@ class RadarConfig(BaseModel):
     order: int = 100
     legacy_aliases: list[str] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
+    # Titles containing any of these phrases are never classified in this sector.
+    exclude_keywords: list[str] = Field(default_factory=list)
+    # Minimum keyword score required to accept this sector (0 = any hit).
+    min_score: float = 0.0
 
 
 class CompanyProfileSchema(BaseModel):

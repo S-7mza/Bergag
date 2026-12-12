@@ -1,0 +1,182 @@
+"""Radar data-trust tests: single sector definition, canonical company keys, honest aggregates."""
+from datetime import datetime, timezone
+from decimal import Decimal
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from src.engine.award_enrichment import compute_award_enrichment, enrich_award
+from src.engine.competitor_radar import (
+    CompetitorRadar,
+    UNCLASSIFIED_SECTOR_SLUG,
+    build_nature_filter_expr,
+    classify_award_nature,
+    classify_award_sector,
+    get_radar_sector_catalog,
+    sector_catalog_version,
+)
+from src.ingestion.utils import company_group_key, normalize_company_key
+from src.models.tender import Award
+
+
+def test_company_group_key_merges_spelling_variants():
+    assert company_group_key("OMNI DATA SARL") == company_group_key("STE OMNIDATA SA") == "omnidata"
+    assert company_group_key("EL AMRANI") == company_group_key("Ets. ElAmrani")
+    assert normalize_company_key("ATLAS INFORMATIQUE S.A.R.L") == "atlas informatique"
+    # existing contract preserved
+    assert normalize_company_key("STE TERA.MA SARL") == "tera ma"
+    # genuinely different companies must stay apart
+    assert company_group_key("OMNIDATA MAROC") != company_group_key("OMNIDATA")
+
+
+def test_classify_award_sector_returns_single_slug_with_confidence():
+    res = classify_award_sector("Acquisition de matériel informatique : ordinateurs portables et switches réseau")
+    slugs = {s["slug"] for s in get_radar_sector_catalog()}
+    assert res["slug"] in slugs
+    assert res["label"] == classify_award_nature("Acquisition de matériel informatique : ordinateurs portables et switches réseau")
+    assert 0.0 < res["confidence"] <= 1.0
+
+    nothing = classify_award_sector("zzz qqq xxx")
+    assert nothing["slug"] == UNCLASSIFIED_SECTOR_SLUG
+    assert nothing["confidence"] == 0.0
+    assert classify_award_sector(None)["slug"] == UNCLASSIFIED_SECTOR_SLUG
+
+
+def test_compute_award_enrichment_and_named_winner_rules():
+    vals = compute_award_enrichment("Fourniture de serveurs et ordinateurs", "STE OMNI DATA SARL")
+    assert vals["winner_key"] == "omnidata"
+    assert vals["sector_version"] == sector_catalog_version()
+    assert vals["sector_slug"] != UNCLASSIFIED_SECTOR_SLUG
+
+    placeholder = compute_award_enrichment("x", "Attribué (Voir Avis AO)")
+    assert placeholder["winner_key"] is None
+
+    aw = Award(
+        compound_ref_key="K:1", reference="1/2026", buyer_name_raw="B", title_raw="Achat de caméras de vidéosurveillance",
+        winner_name="SECU PRO SARL", amount_ttc=Decimal("1000"), status="Attribué",
+        published_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+    )
+    enrich_award(aw)
+    assert aw.winner_key == "secupro"
+    assert aw.sector_slug and aw.sector_version == sector_catalog_version()
+
+
+def test_nature_filter_uses_persisted_slug_with_legacy_fallback():
+    sec = next(s for s in get_radar_sector_catalog() if "Software" in s["label"])
+    expr = build_nature_filter_expr(sec["label"])
+    sql = str(expr.compile()).lower()
+    assert "sector_slug" in sql
+    assert "is null" in sql  # legacy fallback only for rows not enriched yet
+    assert sec["slug"].lower() in [str(v).lower() for v in expr.compile().params.values()]
+
+    unclassified = build_nature_filter_expr("Autre / Divers")
+    assert UNCLASSIFIED_SECTOR_SLUG in [str(v) for v in unclassified.compile().params.values()]
+    assert build_nature_filter_expr("all") is None
+
+
+def test_like_wildcards_are_escaped_in_nature_fallback():
+    expr = build_nature_filter_expr("100%_custom")
+    assert "\\%" in [str(v) for v in expr.compile().params.values()][0]
+
+
+@pytest.mark.asyncio
+async def test_top_competitors_merge_spacing_variants():
+    def _row(name, wins, amt):
+        return MagicMock(
+            winner_name=name, total_wins=wins, ao_wins=0, bdc_wins=wins,
+            total_awarded_mad=amt, ao_total_mad=0.0, bdc_total_mad=amt,
+            avg_contract_mad=amt / wins, total_devis=wins * 3,
+        )
+
+    res = MagicMock()
+    res.all.return_value = [_row("OMNI DATA SARL", 4, 400000.0), _row("OMNIDATA SA", 6, 500000.0), _row("DISWAY", 2, 100000.0)]
+    session = AsyncMock()
+    session.execute.return_value = res
+    top = await CompetitorRadar(session).get_top_competitors(limit=10)
+    names = {t["winner_name"]: t for t in top}
+    assert len(top) == 2
+    merged = next(t for t in top if t["total_wins"] == 10)
+    assert merged["total_awarded_mad"] == 900000.0
+
+
+@pytest.mark.asyncio
+async def test_sector_overview_prefers_persisted_slug_and_averages_priced_only():
+    it_sec = next(s for s in get_radar_sector_catalog() if "IT" in s["short_label"] or "Matériel" in s["label"])
+    rows = [
+        ("Achat sans rapport", Decimal("300000"), "A SARL", "Buyer 1", datetime(2026, 11, 5, tzinfo=timezone.utc), 2, it_sec["slug"]),
+        ("Achat sans rapport 2", Decimal("100000"), "B SARL", "Buyer 2", datetime(2026, 11, 6, tzinfo=timezone.utc), 3, it_sec["slug"]),
+        ("Achat sans montant", Decimal("0"), "C SARL", "Buyer 3", datetime(2026, 11, 7, tzinfo=timezone.utc), None, it_sec["slug"]),
+    ]
+    res = MagicMock()
+    res.all.return_value = rows
+    session = AsyncMock()
+    session.execute.return_value = res
+    ov = await CompetitorRadar(session).get_sector_market_overview(source_type="bdc")
+
+    assert ov["total_awards"] == 3
+    assert ov["priced_awards"] == 2 and ov["unpriced_awards"] == 1
+    assert ov["avg_ticket_mad"] == 200000.0  # 400k / 2 priced, not / 3
+    assert len(ov["sectors"]) == 1
+    sec = ov["sectors"][0]
+    assert sec["nature"] == it_sec["label"]  # taken from stored slug, titles are irrelevant
+    assert sec["awards_count"] == 3 and sec["priced_count"] == 2
+    assert sec["avg_ticket_mad"] == 200000.0
+
+
+@pytest.mark.asyncio
+async def test_data_quality_reports_trust_indicators():
+    row = MagicMock(
+        total=200, not_enriched=10, unclassified=40, stale=0, priced=180, named=190,
+        low_confidence=20, raw_winners=120, canonical_winners=100, bdc_over_cap=3,
+    )
+    res_main = MagicMock()
+    res_main.first.return_value = row
+    res_unc = MagicMock()
+    res_unc.all.return_value = [MagicMock(title_raw="Fourniture de divers articles", n=12)]
+    session = AsyncMock()
+    session.execute.side_effect = [res_main, res_unc]
+
+    dq = await CompetitorRadar(session).get_data_quality(source_type="bdc")
+    assert dq["total_awards"] == 200
+    assert dq["unclassified_pct"] == 20.0
+    assert dq["not_enriched_pct"] == 5.0
+    assert dq["classified_pct"] == 75.0
+    assert dq["priced_pct"] == 90.0
+    assert dq["merged_name_variants"] == 20
+    assert dq["bdc_over_cap"] == 3
+    assert 0 < dq["trust_score"] < 100
+    assert any("backfill" in i for i in dq["issues"])
+    assert dq["top_unclassified_titles"][0] == {"title": "Fourniture de divers articles", "count": 12}
+
+
+def test_data_quality_endpoint_and_ui_markers():
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.api.auth import User, get_current_user
+    from src.database.session import get_db_session
+
+    class _Fake:
+        async def execute(self, stmt):
+            r = MagicMock()
+            r.first.return_value = MagicMock(
+                total=10, not_enriched=0, unclassified=1, stale=0, priced=10, named=10,
+                low_confidence=0, raw_winners=5, canonical_winners=5, bdc_over_cap=0,
+            )
+            r.all.return_value = []
+            return r
+
+    user = User(
+        id="1", email="a@b.ma", full_name="A", title="Analyst", role="analyst",
+        avatar_color="#6366f1", permissions=["view:radar"], is_active=True,
+    )
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db_session] = lambda: _Fake()
+    try:
+        client = TestClient(app)
+        res = client.get("/api/analytics/data-quality?source_type=bdc")
+        assert res.status_code == 200
+        assert res.json()["total_awards"] == 10
+        assert "Fiabilité" in client.get("/radar").text
+        assert "/api/analytics/data-quality" in client.get("/static/js/pages/radar.js").text
+    finally:
+        app.dependency_overrides.clear()

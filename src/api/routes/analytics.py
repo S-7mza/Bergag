@@ -237,6 +237,29 @@ async def get_supplier_awards(
         limit=limit,
     )
 
+@router.get("/data-quality")
+async def get_radar_data_quality(
+    source_type: str = Query("bdc", description="Scope: all, ao, bdc"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    Trust indicators behind every Radar number: classification coverage, priced share,
+    named-winner share, merged company name variants, and the top unclassified titles to tune YAML keywords.
+    """
+    from src.core.redis_bus import get_cached_json, set_cached_json
+    cache_key = f"bergag:radar:data-quality:{source_type}"
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    if use_cache:
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, dict) and "trust_score" in cached:
+            return cached
+    res = await CompetitorRadar(session).get_data_quality(source_type=source_type)
+    if use_cache:
+        await set_cached_json(cache_key, res, ttl_seconds=300)
+    return res
+
+
 @router.get("/competitors-compare")
 async def compare_competitors(
     winner_a: str = Query(..., min_length=2, description="Primary competitor name"),

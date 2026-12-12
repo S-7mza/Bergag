@@ -3,8 +3,8 @@ from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional
 from sqlalchemy import (
-    BigInteger, Boolean, DateTime, ForeignKey, Integer, 
-    Numeric, String, Text, func
+    BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, 
+    Numeric, String, Text, event, func
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -126,6 +126,11 @@ class Award(Base):
     devis_received_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False) # 'Attribué', 'Infructueux'
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Derived once at write time so every Radar query/aggregate shares ONE definition.
+    sector_slug: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    sector_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    sector_version: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    winner_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True)
     scraped_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 
         server_default=func.now(), 
@@ -133,6 +138,17 @@ class Award(Base):
     )
 
     tender: Mapped[Optional["Tender"]] = relationship("Tender", back_populates="award")
+
+
+@event.listens_for(Award, "before_insert")
+@event.listens_for(Award, "before_update")
+def _enrich_award_before_write(mapper, connection, target) -> None:  # pragma: no cover - thin hook
+    """Keeps `sector_slug` / `winner_key` in sync whenever title or winner changes."""
+    try:
+        from src.engine.award_enrichment import enrich_award
+        enrich_award(target)
+    except Exception:  # never block ingestion because of enrichment
+        pass
 
 
 class DailyAlertLog(Base):
