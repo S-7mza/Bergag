@@ -72,6 +72,8 @@
                     <span class="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border"
                           :class="isBuyer ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'"
                           x-text="isBuyer ? '🏛️ Acheteur Public 360°' : '🏢 Concurrent 360°'"></span>
+                    <span class="px-2 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-[10px] font-mono text-cyan-300 font-semibold"
+                          x-text="shareMeta?.source_type === 'ao' ? 'AO seuls' : (shareMeta?.source_type === 'bdc' ? 'BDC seuls' : 'BDC + AO')"></span>
                     <span class="px-2 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-[10px] font-mono text-slate-300"
                           x-text="shareMeta?.year ? ('Année ' + shareMeta.year) : 'Toutes années'"></span>
                 </div>
@@ -110,9 +112,12 @@
                           x-text="fmtMad(profile.price_corridor?.median_mad || (isBuyer ? profile.summary_kpis?.avg_ticket_mad : profile.avg_amount_mad))"></span>
                 </div>
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
-                    <span class="block text-[10px] font-semibold uppercase text-slate-400">Concurrence (Devis)</span>
+                    <span class="block text-[10px] font-semibold uppercase text-slate-400"
+                          x-text="shareMeta?.source_type === 'ao' ? 'Décote AO Médiane' : 'Concurrence (Devis)'"></span>
                     <span class="block text-base sm:text-lg font-mono font-black text-white"
-                          x-text="profile.competition_profile?.avg_devis_count ? (profile.competition_profile.avg_devis_count + ' devis moy.') : 'N/C'"></span>
+                          x-text="shareMeta?.source_type === 'ao'
+                              ? (profile.ao_analytics?.discount_stats?.median_discount_pct != null ? ((profile.ao_analytics.discount_stats.median_discount_pct > 0 ? '+' : '') + profile.ao_analytics.discount_stats.median_discount_pct + '%') : 'N/C')
+                              : (profile.competition_profile?.avg_devis_count ? (profile.competition_profile.avg_devis_count + ' devis moy.') : 'N/C')"></span>
                 </div>
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
                     <span class="block text-[10px] font-semibold uppercase text-slate-400" x-text="isBuyer ? 'Titulaires Uniques' : 'Acheteurs Uniques'"></span>

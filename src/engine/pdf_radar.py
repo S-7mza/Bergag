@@ -55,6 +55,8 @@ def build_radar_entity_pdf_bytes(
     font_bold = _pd._FONT_BOLD
 
     is_buyer = (entity_type or "").strip().lower() == "buyer"
+    scope = (profile_data.get("source_type") or "all").strip().lower()
+    scope_label = "AO seuls" if scope == "ao" else ("BDC seuls" if scope == "bdc" else "BDC + AO consolidé")
     accent_dark = _pd.EMERALD_DARK if is_buyer else _pd.INDIGO_DARK
     accent_bg = _pd.EMERALD_BG if is_buyer else _pd.INDIGO_BG
     badge_label = "FICHE ACHETEUR PUBLIC 360°" if is_buyer else "FICHE CONCURRENT 360°"
@@ -105,7 +107,7 @@ def build_radar_entity_pdf_bytes(
     # 1. Banner Header
     banner = Table(
         [[
-            Paragraph(f"<font size='8' color='#475569'><b>{escape(badge_label)} · {escape(year_label)}</b></font><br/>"
+            Paragraph(f"<font size='8' color='#475569'><b>{escape(badge_label)} · {escape(scope_label)} · {escape(year_label)}</b></font><br/>"
                       f"<b>{escape(entity_name)}</b>", s_title)
         ]],
         colWidths=[usable_w],
@@ -122,25 +124,68 @@ def build_radar_entity_pdf_bytes(
     story.append(Spacer(1, 5 * mm))
 
     # 2. KPI Summary Grid (4 columns)
+    ao_an = profile_data.get("ao_analytics") or {}
+    ao_disc = (ao_an.get("discount_stats") or {})
+    ao_caut = (ao_an.get("caution_stats") or {})
     if is_buyer:
         kpis = profile_data.get("summary_kpis") or {}
         pc = profile_data.get("price_corridor") or {}
         cp = profile_data.get("competition_profile") or {}
         sc = profile_data.get("supplier_concentration") or {}
+        if scope == "ao":
+            kpi_3 = (
+                "Décote AO vs Est. MO",
+                f"{'+' if (ao_disc.get('median_discount_pct') or 0) > 0 else ''}{ao_disc.get('median_discount_pct')}%"
+                if ao_disc.get("median_discount_pct") is not None else "N/C",
+                f"{ao_disc.get('under_est_pct', 0)}% sous Est. ({ao_disc.get('sample_size', 0)} AO)"
+                if ao_disc.get("sample_size") else "Aucune est. MO",
+            )
+            caut_med = _fmt_mad(ao_caut.get("median_caution_mad"))
+            top_proc = (ao_an.get("procedure_split") or [{}])[0].get("label") or "AOO"
+            kpi_4 = (
+                "Procédures & Caution",
+                f"{top_proc} · {ao_an.get('multi_lot_count', 0)} multi-lots",
+                f"Caution méd. : {caut_med}" if ao_caut.get("sample_size") else f"Pub. montants : {ao_an.get('priced_ratio_pct', 0)}%",
+            )
+        else:
+            kpi_3 = (
+                "Concurrence (Devis)",
+                f"{cp.get('avg_devis_count')} devis moy." if cp.get("avg_devis_count") else "N/C",
+                f"{cp.get('single_devis_pct', 0)}% mono · {cp.get('high_comp_pct', 0)}% ≥5 devis",
+            )
+            kpi_4 = (
+                "Concentration Top 1",
+                f"{sc.get('top1_share_pct', 0)}% vol.",
+                f"Top 3 : {sc.get('top3_share_pct', 0)}% · {kpis.get('unique_winners_count', 0)} titulaires",
+            )
         kpi_cells = [
             ("Budget Attribué Total", _fmt_mad(kpis.get("total_volume_mad")), f"{profile_data.get('total_bdc_count', 0)} BDC · {profile_data.get('total_ao_count', 0)} AO"),
             ("Prix Médian (IQR)", _fmt_mad(pc.get("median_mad") or kpis.get("avg_ticket_mad")), f"P25–P75 : {_fmt_mad(pc.get('p25_mad'))} – {_fmt_mad(pc.get('p75_mad'))}" if pc.get("sample_size") else "—"),
-            ("Concurrence (Devis)", f"{cp.get('avg_devis_count')} devis moy." if cp.get("avg_devis_count") else "N/C", f"{cp.get('single_devis_pct', 0)}% mono · {cp.get('high_comp_pct', 0)}% ≥5 devis"),
-            ("Concentration Top 1", f"{sc.get('top1_share_pct', 0)}% vol.", f"Top 3 : {sc.get('top3_share_pct', 0)}% · {kpis.get('unique_winners_count', 0)} titulaires"),
+            kpi_3,
+            kpi_4,
         ]
     else:
         pc = profile_data.get("price_corridor") or {}
         cp = profile_data.get("competition_profile") or {}
         bc = profile_data.get("buyer_concentration") or {}
+        if scope == "ao":
+            kpi_3 = (
+                "Décote AO vs Est. MO",
+                f"{'+' if (ao_disc.get('median_discount_pct') or 0) > 0 else ''}{ao_disc.get('median_discount_pct')}%"
+                if ao_disc.get("median_discount_pct") is not None else "N/C",
+                f"{ao_disc.get('under_est_pct', 0)}% sous Est. ({ao_disc.get('sample_size', 0)} AO)"
+                if ao_disc.get("sample_size") else "Aucune est. MO",
+            )
+        else:
+            kpi_3 = (
+                "Concurrence (Devis)",
+                f"{cp.get('avg_devis_count')} devis moy." if cp.get("avg_devis_count") else "N/C",
+                f"{cp.get('single_devis_pct', 0)}% mono · {cp.get('high_comp_pct', 0)}% ≥5 devis",
+            )
         kpi_cells = [
             ("CA Attribué Total", _fmt_mad(profile_data.get("total_awarded_mad")), f"{(profile_data.get('bdc_summary') or {}).get('count', 0)} BDC · {(profile_data.get('ao_summary') or {}).get('count', 0)} AO"),
             ("Prix Médian (IQR)", _fmt_mad(pc.get("median_mad") or profile_data.get("avg_amount_mad")), f"P25–P75 : {_fmt_mad(pc.get('p25_mad'))} – {_fmt_mad(pc.get('p75_mad'))}" if pc.get("sample_size") else "—"),
-            ("Concurrence (Devis)", f"{cp.get('avg_devis_count')} devis moy." if cp.get("avg_devis_count") else "N/C", f"{cp.get('single_devis_pct', 0)}% mono · {cp.get('high_comp_pct', 0)}% ≥5 devis"),
+            kpi_3,
             ("Portefeuille Acheteurs", f"{profile_data.get('unique_buyers_count', 0)} acheteur(s)", f"Top 1 : {bc.get('top1_share_pct', 0)}% · Top 3 : {bc.get('top3_share_pct', 0)}%"),
         ]
 

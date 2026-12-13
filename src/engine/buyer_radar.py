@@ -17,8 +17,10 @@ from src.engine.competitor_radar import (
     _is_ao_award_expr,
     _is_postgres_session,
     _resolve_award_source_type,
+    _compute_ao_analytics,
     _compute_price_corridor,
     _compute_ticket_distribution,
+    _load_ao_meta_map,
     _percentile,
 )
 from src.ingestion.utils import company_group_key
@@ -464,14 +466,16 @@ class BuyerRadar:
         year: Optional[int] = None,
         title_keyword: Optional[str] = None,
         title_hint: Optional[str] = None,
+        source_type: str = "all",
     ) -> Dict[str, Any]:
         """
-        Builds a full Article 91 intelligence dossier for a public buyer:
-        groups awarded BDCs by ligne budgétaire ranked by proximity to the 500k MAD ceiling,
-        computes supplier concentration (monopoly vs distinct winners) per line,
-        and lists every awarded BDC with exact price & winner (plus AO awards).
+        Builds a full Before-Sales & Article 91 intelligence dossier for a public buyer,
+        scoped by `source_type` ('bdc', 'ao', or consolidated 'all').
         """
         clean_buyer = buyer_name.strip()
+        st_clean = (source_type or "all").strip().lower()
+        if st_clean not in ("bdc", "ao", "all"):
+            st_clean = "all"
         target_year = datetime.now().year if year is None else (year if year > 0 else None)
 
         years_stmt = (
@@ -527,36 +531,45 @@ class BuyerRadar:
         active_tenders_count = int(active_scalar) if isinstance(active_scalar, (int, float)) else 0
 
         active_tenders: List[Dict[str, Any]] = []
+        active_list_loaded = False
         if active_tenders_count > 0:
-            active_list_stmt = (
-                select(Tender)
-                .join(Buyer, Tender.buyer_id == Buyer.id)
-                .where(Buyer.official_name.ilike(clean_buyer))
-                .where(Tender.status == "active")
-                .order_by(Tender.deadline_at.asc().nullslast(), desc(Tender.published_at))
-                .limit(15)
-            )
-            active_list_res = await self.session.execute(active_list_stmt)
-            active_objs = active_list_res.scalars().all()
-            if isinstance(active_objs, list):
-                for t_obj in active_objs:
-                    if not hasattr(t_obj, "portal_id"):
-                        continue
-                    src = (getattr(t_obj, "source_type", None) or "bdc").lower()
-                    pid = getattr(t_obj, "portal_id", None)
-                    active_tenders.append({
-                        "portal_id": pid,
-                        "reference": getattr(t_obj, "reference", None) or "",
-                        "title": getattr(t_obj, "title", None) or "",
-                        "source_type": src,
-                        "deadline_at": t_obj.deadline_at.strftime("%d/%m/%Y %H:%M") if getattr(t_obj, "deadline_at", None) else "",
-                        "detail_url": f"/ao/{pid}" if src == "ao" else f"/avis/{pid}",
-                    })
+            try:
+                active_list_stmt = (
+                    select(Tender)
+                    .join(Buyer, Tender.buyer_id == Buyer.id)
+                    .where(Buyer.official_name.ilike(clean_buyer))
+                    .where(Tender.status == "active")
+                    .order_by(Tender.deadline_at.asc().nullslast(), desc(Tender.published_at))
+                    .limit(15)
+                )
+                active_list_res = await self.session.execute(active_list_stmt)
+                active_objs = active_list_res.scalars().all()
+                active_list_loaded = True
+                if isinstance(active_objs, list):
+                    for t_obj in active_objs:
+                        if not hasattr(t_obj, "portal_id"):
+                            continue
+                        src = (getattr(t_obj, "source_type", None) or "bdc").lower()
+                        if st_clean in ("bdc", "ao") and src != st_clean:
+                            continue
+                        pid = getattr(t_obj, "portal_id", None)
+                        active_tenders.append({
+                            "portal_id": pid,
+                            "reference": getattr(t_obj, "reference", None) or "",
+                            "title": getattr(t_obj, "title", None) or "",
+                            "source_type": src,
+                            "deadline_at": t_obj.deadline_at.strftime("%d/%m/%Y %H:%M") if getattr(t_obj, "deadline_at", None) else "",
+                            "detail_url": f"/ao/{pid}" if src == "ao" else f"/avis/{pid}",
+                        })
+            except Exception:
+                active_tenders = []
+                active_list_loaded = False
 
         if not rows:
             return {
                 "buyer_name": buyer_name,
                 "found": False,
+                "source_type": st_clean,
                 "active_year": target_year,
                 "years_available": years_available,
                 "lignes_budgetaires": [],
@@ -565,6 +578,8 @@ class BuyerRadar:
                 "top_winners": [],
                 "sector_breakdown": [],
                 "monthly_seasonality": [],
+                "ao_analytics": _compute_ao_analytics([]),
+                "channel_mix": {},
                 "summary_kpis": {},
                 "reconciliation": {
                     "active_tenders_count": active_tenders_count,
@@ -579,6 +594,12 @@ class BuyerRadar:
         ao_awards: List[Dict[str, Any]] = []
         all_awards: List[Dict[str, Any]] = []
 
+        ao_tender_ids: List[int] = []
+        for a, t_src in rows:
+            if _resolve_award_source_type(a, t_src) == "ao" and isinstance(getattr(a, "tender_id", None), int):
+                ao_tender_ids.append(int(a.tender_id))
+        ao_meta_map = await _load_ao_meta_map(self.session, ao_tender_ids)
+
         for a, t_src in rows:
             src_type = _resolve_award_source_type(a, t_src)
             amt = float(a.amount_ttc or 0.0)
@@ -589,9 +610,17 @@ class BuyerRadar:
                 sec_info = classify_award_sector(a.title_raw)
                 sec_slug = sec_info["slug"]
                 ligne = sec_info["label"]
+            tid_int = a.tender_id if isinstance(getattr(a, "tender_id", None), int) else None
+            ao_meta = ao_meta_map.get(tid_int, {}) if (src_type == "ao" and tid_int is not None) else {}
+            est_mad = ao_meta.get("estimation_mad")
+            disc_pct = (
+                round(((amt - est_mad) / est_mad) * 100.0, 1)
+                if (est_mad and est_mad > 0 and amt > 0)
+                else None
+            )
             item = {
                 "award_id": str(a.id),
-                "tender_id": a.tender_id,
+                "tender_id": tid_int,
                 "reference": a.reference,
                 "title": a.title_raw,
                 "ligne_label": ligne,
@@ -599,6 +628,12 @@ class BuyerRadar:
                 "source_type": src_type,
                 "winner_name": a.winner_name,
                 "amount_ttc": amt,
+                "estimation_mad": est_mad,
+                "discount_vs_est_pct": disc_pct,
+                "caution_provisoire_mad": ao_meta.get("caution_provisoire_mad"),
+                "procedure_type": ao_meta.get("procedure_type"),
+                "attribution_mode": ao_meta.get("attribution_mode"),
+                "lots_count": ao_meta.get("lots_count", 0),
                 "devis_count": a.devis_received_count,
                 "awarded_at": a.published_at.strftime("%d/%m/%Y") if a.published_at else "",
                 "_month": a.published_at.month if a.published_at else None,
@@ -610,6 +645,12 @@ class BuyerRadar:
             else:
                 all_bdcs.append(item)
                 bdc_by_line.setdefault(ligne, []).append(item)
+
+        scoped_awards = (
+            list(ao_awards) if st_clean == "ao"
+            else list(all_bdcs) if st_clean == "bdc"
+            else list(all_awards)
+        )
 
         lignes_budgetaires: List[Dict[str, Any]] = []
         for ligne_label, items in bdc_by_line.items():
@@ -642,11 +683,22 @@ class BuyerRadar:
         zero_amount_bdc_count = sum(1 for x in all_bdcs if (x.get("amount_ttc") or 0.0) <= 0.0)
         total_bdc_mad = round(sum(x["amount_ttc"] for x in all_bdcs), 2)
         total_ao_mad = round(sum(x["amount_ttc"] for x in ao_awards), 2)
-        total_volume_mad = round(total_bdc_mad + total_ao_mad, 2)
+        combined_volume_mad = round(total_bdc_mad + total_ao_mad, 2)
+        total_volume_mad = round(sum(x["amount_ttc"] for x in scoped_awards), 2)
 
-        # Before-Sales 360: Top winning competitors at this buyer
+        channel_mix = {
+            "bdc_count": len(all_bdcs),
+            "ao_count": len(ao_awards),
+            "bdc_total_mad": total_bdc_mad,
+            "ao_total_mad": total_ao_mad,
+            "ao_share_pct": round((total_ao_mad / combined_volume_mad) * 100.0, 1) if combined_volume_mad > 0 else round((len(ao_awards) / max(len(all_awards), 1)) * 100.0, 1),
+            "bdc_share_pct": round((total_bdc_mad / combined_volume_mad) * 100.0, 1) if combined_volume_mad > 0 else round((len(all_bdcs) / max(len(all_awards), 1)) * 100.0, 1),
+            "saturated_lines_count": sum(1 for lb in lignes_budgetaires if float(lb.get("exhaustion_pct") or 0.0) >= 80.0),
+        }
+
+        # Before-Sales 360: Top winning competitors at this buyer (within active source_type scope)
         winner_groups: Dict[str, Dict[str, Any]] = {}
-        for x in all_awards:
+        for x in scoped_awards:
             w_raw = (x.get("winner_name") or "").strip()
             if not w_raw or w_raw in ("—", AO_PLACEHOLDER_WINNER):
                 continue
@@ -695,9 +747,9 @@ class BuyerRadar:
             })
         top_winners.sort(key=lambda w: (-w["total_mad"], -w["wins_count"]))
 
-        # Before-Sales 360: Sector breakdown across BDC + AO
+        # Before-Sales 360: Sector breakdown across scoped awards
         sec_map: Dict[str, Dict[str, Any]] = {}
-        for x in all_awards:
+        for x in scoped_awards:
             slug = x.get("sector_slug") or "autre"
             lbl = x.get("ligne_label") or "Autre / Divers"
             s_entry = sec_map.setdefault(
@@ -736,7 +788,7 @@ class BuyerRadar:
                 "bdc_count": s_entry["bdc_count"],
                 "ao_count": s_entry["ao_count"],
                 "total_mad": round(s_entry["total_mad"], 2),
-                "share_pct": round((s_entry["total_mad"] / total_volume_mad) * 100.0, 1) if total_volume_mad > 0 else round((s_entry["contracts_count"] / max(len(all_awards), 1)) * 100.0, 1),
+                "share_pct": round((s_entry["total_mad"] / total_volume_mad) * 100.0, 1) if total_volume_mad > 0 else round((s_entry["contracts_count"] / max(len(scoped_awards), 1)) * 100.0, 1),
                 "avg_ticket_mad": round(s_entry["total_mad"] / s_entry["priced_count"], 2) if s_entry["priced_count"] > 0 else 0.0,
                 "avg_devis": round(s_entry["devis_sum"] / s_entry["devis_cnt"], 1) if s_entry["devis_cnt"] > 0 else None,
             })
@@ -748,7 +800,7 @@ class BuyerRadar:
             m: {"month": m, "label": month_names[m - 1], "count": 0, "bdc_count": 0, "ao_count": 0, "total_mad": 0.0}
             for m in range(1, 13)
         }
-        for x in all_awards:
+        for x in scoped_awards:
             m = x.get("_month")
             if m in monthly_bins:
                 monthly_bins[m]["count"] += 1
@@ -759,11 +811,12 @@ class BuyerRadar:
                 monthly_bins[m]["total_mad"] = round(monthly_bins[m]["total_mad"] + float(x.get("amount_ttc") or 0.0), 2)
         monthly_seasonality = [monthly_bins[m] for m in range(1, 13)]
 
-        priced_vals = [x["amount_ttc"] for x in all_awards if (x.get("amount_ttc") or 0.0) > 0]
+        priced_vals = [x["amount_ttc"] for x in scoped_awards if (x.get("amount_ttc") or 0.0) > 0]
         price_corridor = _compute_price_corridor(priced_vals)
-        ticket_distribution = _compute_ticket_distribution(all_awards, total_volume_mad)
+        ticket_distribution = _compute_ticket_distribution(scoped_awards, total_volume_mad, source_type=st_clean)
+        ao_analytics = _compute_ao_analytics(ao_awards if st_clean != "bdc" else [])
 
-        devis_vals = [int(x["devis_count"]) for x in all_awards if isinstance(x.get("devis_count"), int) and x["devis_count"] > 0]
+        devis_vals = [int(x["devis_count"]) for x in scoped_awards if isinstance(x.get("devis_count"), int) and x["devis_count"] > 0]
         d_n = len(devis_vals)
         avg_devis = round(sum(devis_vals) / d_n, 1) if d_n else None
         single_devis_cnt = sum(1 for d in devis_vals if d == 1)
@@ -789,7 +842,7 @@ class BuyerRadar:
         for b_key, b_lbl, pred in bracket_defs:
             b_amts = sorted(
                 float(x["amount_ttc"])
-                for x in all_awards
+                for x in scoped_awards
                 if isinstance(x.get("devis_count"), int) and x["devis_count"] > 0 and pred(x["devis_count"]) and (x.get("amount_ttc") or 0.0) > 0
             )
             devis_price_brackets.append({
@@ -821,7 +874,7 @@ class BuyerRadar:
         cutoff_90 = datetime.now(timezone.utc) - timedelta(days=90)
         wins_90d = 0
         mad_90d = 0.0
-        for x in all_awards:
+        for x in scoped_awards:
             dt = x.get("_pub_dt")
             if isinstance(dt, datetime):
                 dt_aware = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
@@ -837,41 +890,76 @@ class BuyerRadar:
             "mad_90d": round(mad_90d, 2),
         }
 
-        # Before-Sales Engineer Actionable Insights (strictly number-driven)
+        # Before-Sales Engineer Actionable Insights (3-mode aware: BDC, AO, Consolidated)
         before_sales_insights: List[Dict[str, str]] = []
         if price_corridor["sample_size"] >= 2:
             med = round(price_corridor["median_mad"])
             p25 = round(price_corridor["p25_mad"])
             p75 = round(price_corridor["p75_mad"])
+            scope_lbl = "AO" if st_clean == "ao" else ("BDC" if st_clean == "bdc" else "marché")
             before_sales_insights.append({
                 "tone": "indigo",
                 "icon": "🎯",
-                "title": f"Zone de prix cœur : {p25:,} – {p75:,} DH".replace(",", " "),
+                "title": f"Zone de prix {scope_lbl} : {p25:,} – {p75:,} DH".replace(",", " "),
                 "detail": f"Médiane à {med:,} DH TTC sur {price_corridor['sample_size']} marché(s) chiffré(s) — calibrer votre offre dans cette fourchette.".replace(",", " "),
             })
-        if d_n >= 2:
+
+        if st_clean in ("ao", "all") and ao_analytics["ao_count"] > 0:
+            disc_st = ao_analytics["discount_stats"]
+            if disc_st["sample_size"] >= 1 and disc_st["median_discount_pct"] is not None:
+                med_disc = disc_st["median_discount_pct"]
+                before_sales_insights.append({
+                    "tone": "rose" if med_disc < -12 else ("amber" if med_disc < 0 else "emerald"),
+                    "icon": "📉",
+                    "title": f"Décote AO observée : {'+' if med_disc > 0 else ''}{med_disc}% vs Est. MO",
+                    "detail": f"{disc_st['under_est_pct']}% des AO adjugés sous l'estimation officielle ({disc_st['sample_size']} AO estimés).",
+                })
+            if st_clean == "ao":
+                caut_med = round(ao_analytics["caution_stats"]["median_caution_mad"])
+                top_proc = ao_analytics["procedure_split"][0]["label"] if ao_analytics["procedure_split"] else "AOO"
+                top_attr = ao_analytics["attribution_split"][0]["label"] if ao_analytics["attribution_split"] else "Moins-disant"
+                before_sales_insights.append({
+                    "tone": "indigo",
+                    "icon": "🏛️",
+                    "title": f"Procédures AO : {top_proc} · {top_attr}",
+                    "detail": (
+                        f"Caution provisoire médiane : {caut_med:,} DH · {ao_analytics['multi_lot_count']} AO multi-lots.".replace(",", " ")
+                        if caut_med > 0
+                        else f"{ao_analytics['priced_ratio_pct']}% des AO ont un montant publié ({ao_analytics['priced_ao_count']}/{ao_analytics['ao_count']})."
+                    ),
+                })
+
+        if st_clean == "all" and len(all_bdcs) > 0 and len(ao_awards) > 0:
+            before_sales_insights.append({
+                "tone": "indigo",
+                "icon": "🔀",
+                "title": f"Mix consolidé : {channel_mix['ao_share_pct']}% AO · {channel_mix['bdc_share_pct']}% BDC",
+                "detail": f"{len(ao_awards)} AO et {len(all_bdcs)} BDC · {channel_mix['saturated_lines_count']} ligne(s) Art. 91 ≥ 80% susceptible(s) de basculer en AO.",
+            })
+
+        if st_clean in ("bdc", "all") and d_n >= 2:
             if high_comp_pct >= 45.0 or (avg_devis is not None and avg_devis >= 5.0):
                 before_sales_insights.append({
                     "tone": "rose",
                     "icon": "⚔️",
-                    "title": f"Forte concurrence : moy. {avg_devis} devis reçus",
+                    "title": f"Forte concurrence BDC : moy. {avg_devis} devis reçus",
                     "detail": f"{high_comp_pct}% des BDC attirent ≥5 soumissionnaires ; prévoir un chiffrage agressif et des références solides.",
                 })
             elif single_devis_pct >= 40.0:
                 before_sales_insights.append({
                     "tone": "emerald",
                     "icon": "⚡",
-                    "title": f"Appels peu disputés : {single_devis_pct}% en mono-devis",
+                    "title": f"BDC peu disputés : {single_devis_pct}% en mono-devis",
                     "detail": f"Moyenne de {avg_devis} devis/BDC ({single_devis_cnt}/{d_n} à 1 seul devis) — excellente fenêtre pour se positionner.",
                 })
             else:
                 before_sales_insights.append({
                     "tone": "indigo",
                     "icon": "⚖️",
-                    "title": f"Concurrence modérée : moy. {avg_devis} devis / BDC",
+                    "title": f"Concurrence BDC modérée : moy. {avg_devis} devis / BDC",
                     "detail": f"{single_devis_pct}% en 1 devis · {high_comp_pct}% à ≥5 devis sur {d_n} consultation(s).",
                 })
-        if top1_winner and len(all_awards) >= 2:
+        if top1_winner and len(scoped_awards) >= 2:
             if top1_share_pct >= 45.0 or len(winner_groups) <= 2:
                 before_sales_insights.append({
                     "tone": "amber",
@@ -886,7 +974,7 @@ class BuyerRadar:
                     "title": f"Acheteur ouvert : {len(winner_groups)} titulaires distincts",
                     "detail": f"Le leader ({top1_winner['winner_name'][:28]}) ne pèse que {top1_share_pct}% (Top 3 : {top3_share_pct}%) — favorable aux nouveaux entrants.",
                 })
-        if lignes_budgetaires:
+        if st_clean != "ao" and lignes_budgetaires:
             top_line = lignes_budgetaires[0]
             ex_pct = top_line["exhaustion_pct"]
             rem_mad = round(top_line["remaining_mad"])
@@ -921,24 +1009,28 @@ class BuyerRadar:
 
         recent_awards = [
             {k: v for k, v in x.items() if k not in ("_month", "_pub_dt")}
-            for x in all_awards[:250]
+            for x in scoped_awards[:250]
         ]
 
         return {
             "buyer_name": buyer_name,
             "found": True,
+            "source_type": st_clean,
+            "scoped_empty": len(scoped_awards) == 0,
             "active_year": target_year,
             "years_available": years_available,
             "total_bdc_count": len(all_bdcs),
             "total_bdc_mad": total_bdc_mad,
             "total_ao_count": len(ao_awards),
             "total_ao_mad": total_ao_mad,
+            "channel_mix": channel_mix,
+            "ao_analytics": ao_analytics,
             "lignes_count": len(lignes_budgetaires),
             "matching_ligne_label": matching_ligne_label,
             "matching_ligne": matching_ligne,
             "overall_concentration": overall_conc,
             "ao_concentration": ao_conc,
-            "lignes_budgetaires": lignes_budgetaires,
+            "lignes_budgetaires": lignes_budgetaires if st_clean != "ao" else [],
             "ao_awards": ao_awards,
             "active_tenders": active_tenders,
             "top_winners": top_winners[:20],
@@ -954,7 +1046,7 @@ class BuyerRadar:
             "before_sales_insights": before_sales_insights[:6],
             "recent_awards": recent_awards,
             "summary_kpis": {
-                "total_contracts": len(all_awards),
+                "total_contracts": len(scoped_awards),
                 "total_volume_mad": total_volume_mad,
                 "avg_ticket_mad": round(sum(priced_vals) / len(priced_vals), 2) if priced_vals else 0.0,
                 "avg_devis": avg_devis,
@@ -962,7 +1054,7 @@ class BuyerRadar:
                 "top_winner_share_pct": top_winners[0]["share_pct"] if top_winners else 0.0,
             },
             "reconciliation": {
-                "active_tenders_count": active_tenders_count,
+                "active_tenders_count": len(active_tenders) if (active_list_loaded and st_clean in ("bdc", "ao")) else active_tenders_count,
                 "infructueux_count": other_counts.get("Infructueux", 0),
                 "annule_count": other_counts.get("Annulé", 0),
                 "zero_amount_bdc_count": zero_amount_bdc_count,

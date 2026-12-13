@@ -92,6 +92,7 @@ def _serialize_meta(rec: Dict[str, Any], base_url: str = "") -> Dict[str, Any]:
         "token": rec["token"],
         "entity_type": rec["entity_type"],
         "entity_name": rec["entity_name"],
+        "source_type": rec.get("source_type") or "all",
         "year": rec.get("year"),
         "label": rec.get("label") or "",
         "has_pin": bool(rec.get("pin_hash")),
@@ -113,17 +114,27 @@ async def _fetch_entity_profile(
     entity_name: str,
     year: Optional[int],
     session: AsyncSession,
+    source_type: str = "all",
 ) -> Dict[str, Any]:
     et = (entity_type or "").strip().lower()
+    st = (source_type or "all").strip().lower()
     if et == "buyer":
         yr_arg = 0 if not year else int(year)
-        data = await BuyerRadar(session).get_buyer_dossier(buyer_name=entity_name, year=yr_arg)
+        data = await BuyerRadar(session).get_buyer_dossier(
+            buyer_name=entity_name,
+            year=yr_arg,
+            source_type=st,
+        )
         if not data.get("found"):
             raise HTTPException(status_code=404, detail=f"Acheteur '{entity_name}' introuvable.")
         return data
     if et == "company":
         yr_arg = int(year) if year and int(year) > 0 else None
-        data = await CompetitorRadar(session).get_company_dashboard(winner_name=entity_name, year=yr_arg)
+        data = await CompetitorRadar(session).get_competitor_profile(
+            winner_name=entity_name,
+            year=yr_arg,
+            source_type=st,
+        )
         if not data.get("found"):
             raise HTTPException(status_code=404, detail=f"Société '{entity_name}' introuvable.")
         return data
@@ -133,6 +144,7 @@ async def _fetch_entity_profile(
 class CreateRadarShareRequest(BaseModel):
     entity_type: str = Field(..., pattern="^(company|buyer)$")
     entity_name: str = Field(..., min_length=1, max_length=300)
+    source_type: str = Field(default="all", pattern="^(bdc|ao|all)$")
     year: Optional[int] = Field(default=None)
     label: Optional[str] = Field(default=None, max_length=120)
     expires_hours: int = Field(default=168, ge=1, le=720)
@@ -148,6 +160,7 @@ async def export_radar_entity_pdf(
     entity_type: str = Query(..., pattern="^(company|buyer)$"),
     name: str = Query(..., min_length=1, max_length=300),
     year: Optional[int] = Query(None),
+    source_type: str = Query("all", pattern="^(bdc|ao|all)$"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ):
@@ -156,6 +169,7 @@ async def export_radar_entity_pdf(
         entity_name=name,
         year=year,
         session=session,
+        source_type=source_type,
     )
     pdf_bytes = build_radar_entity_pdf_bytes(
         entity_type=entity_type,
@@ -190,6 +204,7 @@ async def create_radar_share_link(
         "token": token,
         "entity_type": payload.entity_type,
         "entity_name": payload.entity_name.strip(),
+        "source_type": payload.source_type,
         "year": payload.year,
         "label": (payload.label or "").strip() or None,
         "pin_hash": _hash_pin(token, pin_clean) if pin_clean else None,
@@ -314,6 +329,7 @@ async def get_radar_share_data(
         entity_name=rec["entity_name"],
         year=rec.get("year"),
         session=session,
+        source_type=rec.get("source_type") or "all",
     )
     return {
         "share": _serialize_meta(rec),
@@ -341,6 +357,7 @@ async def export_radar_share_pdf(
         entity_name=rec["entity_name"],
         year=rec.get("year"),
         session=session,
+        source_type=rec.get("source_type") or "all",
     )
     pdf_bytes = build_radar_entity_pdf_bytes(
         entity_type=rec["entity_type"],

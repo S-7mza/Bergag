@@ -514,13 +514,13 @@ async def get_buyer_dossier(
     year: Optional[int] = Query(None, description="Fiscal year (0 = all years, omit = current year)"),
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
     title_hint: Optional[str] = Query(None, description="Tender title to resolve matching Art. 91 budget line"),
+    source_type: str = Query("all", description="Contract scope: all, ao, bdc"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
-    Retrieves full Article 91 intelligence dossier for a public buyer:
-    lignes budgétaires ranked by proximity to 500k MAD, supplier concentration,
-    and every awarded BDC with exact price and winner.
+    Retrieves full Before-Sales & Article 91 intelligence dossier for a public buyer,
+    optionally scoped to BDC only ('bdc'), AO only ('ao'), or consolidated ('all').
     """
     radar = BuyerRadar(session)
     result = await radar.get_buyer_dossier(
@@ -528,6 +528,7 @@ async def get_buyer_dossier(
         year=year,
         title_keyword=keyword,
         title_hint=title_hint,
+        source_type=source_type,
     )
     if not result.get("found"):
         raise HTTPException(status_code=404, detail=f"No award records found for buyer '{buyer_name}'")

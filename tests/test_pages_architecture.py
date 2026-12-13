@@ -1048,6 +1048,9 @@ def test_radar_buyer_search_and_360_dashboard_wired():
     assert "exportRadarPdf(" in html
     assert "openRadarShareModal(" in html
     assert "radarShareModalOpen" in html
+    assert "setContractScope('ao')" in html
+    assert "Décote AO vs Est. MO" in html
+    assert "Distribution Décotes AO vs Est. MO" in html
     avis_html = client.get("/avis/1").text
     assert "/radar?tab=buyer&amp;buyer_entity=" in avis_html or "/radar?tab=buyer&buyer_entity=" in avis_html
     ao_html = client.get("/ao/1").text
@@ -1126,16 +1129,18 @@ def test_radar_share_link_and_pdf_export(tmp_path, monkeypatch):
             c_res = client.post("/api/analytics/shares", json={
                 "entity_type": "buyer",
                 "entity_name": "CHU RABAT",
+                "source_type": "ao",
                 "year": 2026,
                 "expires_hours": 24,
                 "pin": "4820",
                 "label": "Partage direction",
             })
             assert c_res.status_code == 201
+            assert c_res.json()["source_type"] == "ao"
             tok = c_res.json()["token"]
 
             # Direct PDF export for authenticated user
-            exp = client.get("/api/analytics/export-pdf?entity_type=buyer&name=CHU%20RABAT&year=2026")
+            exp = client.get("/api/analytics/export-pdf?entity_type=buyer&name=CHU%20RABAT&year=2026&source_type=ao")
             assert exp.status_code == 200
             assert exp.headers["content-type"] == "application/pdf"
             assert exp.content.startswith(b"%PDF-")

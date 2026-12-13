@@ -448,3 +448,126 @@ async def test_buyer_dossier_returns_360_analytics_and_insights():
     assert any(b["count"] > 0 for b in dossier["devis_price_brackets"])
     assert dossier["price_compression_pct"] == 100.0
     assert len(dossier["before_sales_insights"]) >= 3
+
+
+@pytest.mark.asyncio
+async def test_buyer_dossier_3_modes_bdc_ao_consolidated():
+    from types import SimpleNamespace
+    from src.engine.buyer_radar import BuyerRadar
+
+    now = datetime.now(timezone.utc)
+    bdc1 = Award(
+        compound_ref_key="B:10:2026", reference="10/2026", buyer_name_raw="MINISTERE TEST",
+        title_raw="Achat matériel informatique", winner_name="IT PRO SARL",
+        amount_ttc=Decimal("150000"), devis_received_count=3, status="Attribué",
+        published_at=now, sector_slug="it_hardware",
+    )
+    ao1 = Award(
+        compound_ref_key="A:101:2026", reference="AO-101/2026", buyer_name_raw="MINISTERE TEST",
+        title_raw="Fourniture serveurs datacenter", winner_name="ENTERPRISE SYS",
+        amount_ttc=Decimal("1800000"), tender_id=900101, status="Attribué",
+        published_at=now, sector_slug="it_hardware",
+    )
+    ao2 = Award(
+        compound_ref_key="A:102:2026", reference="AO-102/2026", buyer_name_raw="MINISTERE TEST",
+        title_raw="Infrastructure réseau campus", winner_name="NETCORP SA",
+        amount_ttc=Decimal("4500000"), tender_id=900102, status="Attribué",
+        published_at=now, sector_slug="it_hardware",
+    )
+    ao_details = [
+        SimpleNamespace(
+            tender_id=900101, estimation_mad=Decimal("2000000"),
+            caution_provisoire_mad=Decimal("40000"), procedure_type="AOO",
+            attribution_mode="Mieux-disant", lots=[{"num": 1}, {"num": 2}], visite_obligatoire=True,
+        ),
+        SimpleNamespace(
+            tender_id=900102, estimation_mad=Decimal("5000000"),
+            caution_provisoire_mad=Decimal("80000"), procedure_type="AOO",
+            attribution_mode="Moins-disant", lots=[{"num": 1}], visite_obligatoire=False,
+        ),
+    ]
+
+    def _make_session():
+        years_res = MagicMock()
+        years_res.all.return_value = [MagicMock(yr=now.year)]
+        awards_res = MagicMock()
+        awards_res.all.return_value = [(bdc1, "bdc"), (ao1, "ao"), (ao2, "ao")]
+        other_res = MagicMock()
+        other_res.all.return_value = []
+        active_cnt_res = MagicMock()
+        active_cnt_res.scalar.return_value = 0
+        ao_meta_res = MagicMock()
+        ao_meta_scalars = MagicMock()
+        ao_meta_scalars.all.return_value = ao_details
+        ao_meta_res.scalars.return_value = ao_meta_scalars
+        sess = AsyncMock()
+        sess.execute.side_effect = [years_res, awards_res, other_res, active_cnt_res, ao_meta_res]
+        return sess
+
+    # 1. AO seuls
+    ao_dossier = await BuyerRadar(_make_session()).get_buyer_dossier("MINISTERE TEST", year=0, source_type="ao")
+    assert ao_dossier["source_type"] == "ao"
+    assert ao_dossier["summary_kpis"]["total_contracts"] == 2
+    assert ao_dossier["ao_analytics"]["discount_stats"]["median_discount_pct"] == -10.0
+    assert ao_dossier["ao_analytics"]["caution_stats"]["median_caution_mad"] == 60000.0
+    assert ao_dossier["ao_analytics"]["multi_lot_count"] == 1
+    assert any(b["label"] == "2M–5M DH" and b["count"] == 1 for b in ao_dossier["ticket_distribution"])
+    assert ao_dossier["lignes_budgetaires"] == []
+    assert any("Décote AO" in i["title"] for i in ao_dossier["before_sales_insights"])
+
+    # 2. BDC seuls
+    bdc_dossier = await BuyerRadar(_make_session()).get_buyer_dossier("MINISTERE TEST", year=0, source_type="bdc")
+    assert bdc_dossier["source_type"] == "bdc"
+    assert bdc_dossier["summary_kpis"]["total_contracts"] == 1
+    assert len(bdc_dossier["lignes_budgetaires"]) == 1
+    assert any(b["label"] == "150k–300k DH" and b["count"] == 1 for b in bdc_dossier["ticket_distribution"])
+
+    # 3. Consolidated BDC + AO
+    all_dossier = await BuyerRadar(_make_session()).get_buyer_dossier("MINISTERE TEST", year=0, source_type="all")
+    assert all_dossier["source_type"] == "all"
+    assert all_dossier["summary_kpis"]["total_contracts"] == 3
+    assert all_dossier["channel_mix"]["ao_count"] == 2
+    assert all_dossier["channel_mix"]["bdc_count"] == 1
+    assert any("Mix consolidé" in i["title"] for i in all_dossier["before_sales_insights"])
+
+
+def test_competitor_analytics_3_modes_ao_and_consolidated():
+    from src.engine.competitor_radar import _compute_ao_analytics, _compute_company_dashboard_analytics
+
+    now = datetime.now(timezone.utc)
+    wins = [
+        {
+            "source_type": "ao", "amount_ttc": 1700000.0, "estimation_mad": 2000000.0,
+            "discount_vs_est_pct": -15.0, "caution_provisoire_mad": 30000.0,
+            "procedure_type": "AOO", "attribution_mode": "Mieux-disant", "lots_count": 2,
+            "devis_count": None, "_pub_dt": now, "award_year": now.year,
+        },
+        {
+            "source_type": "bdc", "amount_ttc": 120000.0, "estimation_mad": None,
+            "discount_vs_est_pct": None, "caution_provisoire_mad": None,
+            "procedure_type": None, "attribution_mode": None, "lots_count": 0,
+            "devis_count": 4, "_pub_dt": now, "award_year": now.year,
+        },
+    ]
+    ao_wins = [wins[0]]
+    ao_an = _compute_ao_analytics(ao_wins)
+    assert ao_an["discount_stats"]["median_discount_pct"] == -15.0
+    assert ao_an["multi_lot_count"] == 1
+
+    ao_dash = _compute_company_dashboard_analytics(
+        wins=ao_wins, raw_dates=[now], total_mad=1700000.0,
+        nature_breakdown=[{"nature": "IT", "count": 1, "total_mad": 1700000.0}],
+        top_client_buyers_detail=[{"buyer_name": "CHU", "wins_count": 1, "total_mad": 1700000.0}],
+        source_type="ao", ao_analytics=ao_an,
+    )
+    assert any("Profil AO" in i["title"] for i in ao_dash["before_sales_insights"])
+    assert any(b["label"] == "500k–2M DH" and b["count"] == 1 for b in ao_dash["ticket_distribution"])
+
+    all_dash = _compute_company_dashboard_analytics(
+        wins=wins, raw_dates=[now, now], total_mad=1820000.0,
+        nature_breakdown=[{"nature": "IT", "count": 2, "total_mad": 1820000.0}],
+        top_client_buyers_detail=[{"buyer_name": "CHU", "wins_count": 2, "total_mad": 1820000.0}],
+        source_type="all", ao_analytics=ao_an,
+        channel_mix={"ao_count": 1, "bdc_count": 1, "ao_share_pct": 93.4, "bdc_share_pct": 6.6, "ao_bdc_ticket_ratio": 14.2, "shared_channel_buyers": 1},
+    )
+    assert any("Mix consolidé" in i["title"] for i in all_dash["before_sales_insights"])

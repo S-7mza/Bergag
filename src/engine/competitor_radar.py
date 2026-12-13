@@ -113,15 +113,37 @@ def _compute_price_corridor(amounts: List[float]) -> Dict[str, Any]:
     }
 
 
-def _compute_ticket_distribution(wins: List[Dict[str, Any]], total_mad: float) -> List[Dict[str, Any]]:
-    """Buckets contract amounts into five BDC/AO size bands for quick positioning analysis."""
-    bands = [
-        ("< 50k DH", 0.0, 50000.0),
-        ("50k–150k DH", 50000.0, 150000.0),
-        ("150k–300k DH", 150000.0, 300000.0),
-        ("300k–500k (Art. 91)", 300000.0, 500000.01),
-        ("> 500k (AO)", 500000.01, float("inf")),
-    ]
+def _compute_ticket_distribution(
+    wins: List[Dict[str, Any]],
+    total_mad: float,
+    source_type: str = "all",
+) -> List[Dict[str, Any]]:
+    """Buckets contract amounts into scope-appropriate BDC, AO, or Consolidated bands."""
+    st = (source_type or "all").strip().lower()
+    if st == "ao":
+        bands = [
+            ("≤ 500k DH", 0.0, 500000.01),
+            ("500k–2M DH", 500000.01, 2000000.0),
+            ("2M–5M DH", 2000000.0, 5000000.0),
+            ("5M–15M DH", 5000000.0, 15000000.0),
+            ("> 15M DH", 15000000.0, float("inf")),
+        ]
+    elif st == "all":
+        bands = [
+            ("< 100k DH", 0.0, 100000.0),
+            ("100k–300k DH", 100000.0, 300000.0),
+            ("300k–500k (Art. 91)", 300000.0, 500000.01),
+            ("500k–2M (AO)", 500000.01, 2000000.0),
+            ("> 2M (AO)", 2000000.0, float("inf")),
+        ]
+    else:
+        bands = [
+            ("< 50k DH", 0.0, 50000.0),
+            ("50k–150k DH", 50000.0, 150000.0),
+            ("150k–300k DH", 150000.0, 300000.0),
+            ("300k–500k (Art. 91)", 300000.0, 500000.01),
+            ("> 500k (AO)", 500000.01, float("inf")),
+        ]
     buckets = [{"label": lbl, "count": 0, "total_mad": 0.0, "share_pct": 0.0} for lbl, _, _ in bands]
     positive_wins = [w for w in wins if float(w.get("amount_ttc") or 0.0) > 0]
     total_cnt = len(positive_wins)
@@ -137,6 +159,116 @@ def _compute_ticket_distribution(wins: List[Dict[str, Any]], total_mad: float) -
     return buckets
 
 
+async def _load_ao_meta_map(session: AsyncSession, ao_tender_ids: List[int]) -> Dict[int, Dict[str, Any]]:
+    """Loads AoDetail pricing/procedure/caution/lot metadata for a list of AO tender_ids."""
+    clean_ids = sorted({int(t) for t in ao_tender_ids if isinstance(t, int) and t > 0})
+    if not clean_ids:
+        return {}
+    meta_map: Dict[int, Dict[str, Any]] = {}
+    try:
+        res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(clean_ids)))
+        rows = res.scalars().all()
+        if not isinstance(rows, list):
+            return {}
+        for row in rows:
+            tid_r = getattr(row, "tender_id", None)
+            if not isinstance(tid_r, int):
+                continue
+            est_r = getattr(row, "estimation_mad", None)
+            caut_r = getattr(row, "caution_provisoire_mad", None)
+            lots_r = getattr(row, "lots", None)
+            meta_map[tid_r] = {
+                "estimation_mad": float(est_r) if est_r is not None and float(est_r) > 0 else None,
+                "caution_provisoire_mad": float(caut_r) if caut_r is not None and float(caut_r) > 0 else None,
+                "procedure_type": (getattr(row, "procedure_type", None) or "AOO").strip(),
+                "attribution_mode": (getattr(row, "attribution_mode", None) or "Moins-disant").strip(),
+                "lots_count": len(lots_r) if isinstance(lots_r, list) else 0,
+                "visite_obligatoire": bool(getattr(row, "visite_obligatoire", False)),
+            }
+    except Exception:
+        return {}
+    return meta_map
+
+
+def _compute_ao_analytics(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Computes dedicated AO KPIs: Estimation MO vs awarded price, discount bands, cautions & procedures."""
+    ao_items = [x for x in items if x.get("source_type") == "ao"]
+    ao_count = len(ao_items)
+    priced_aos = [x for x in ao_items if float(x.get("amount_ttc") or 0.0) > 0]
+    priced_ao_count = len(priced_aos)
+
+    ests = sorted(float(x["estimation_mad"]) for x in ao_items if x.get("estimation_mad") and float(x["estimation_mad"]) > 0)
+    cautions = sorted(float(x["caution_provisoire_mad"]) for x in ao_items if x.get("caution_provisoire_mad") and float(x["caution_provisoire_mad"]) > 0)
+    discounts = sorted(float(x["discount_vs_est_pct"]) for x in ao_items if x.get("discount_vs_est_pct") is not None)
+
+    under_est_cnt = sum(1 for d in discounts if d < 0)
+    over_est_cnt = sum(1 for d in discounts if d > 0)
+    discount_stats = {
+        "sample_size": len(discounts),
+        "avg_discount_pct": round(sum(discounts) / len(discounts), 1) if discounts else None,
+        "median_discount_pct": round(_percentile(discounts, 50.0), 1) if discounts else None,
+        "min_discount_pct": round(discounts[0], 1) if discounts else None,
+        "max_discount_pct": round(discounts[-1], 1) if discounts else None,
+        "under_est_count": under_est_cnt,
+        "under_est_pct": round((under_est_cnt / len(discounts)) * 100.0, 1) if discounts else 0.0,
+        "over_est_count": over_est_cnt,
+    }
+
+    disc_bracket_defs = [
+        ("deep", "Décote > 15%", lambda d: d < -15.0),
+        ("tight", "-15% à -5%", lambda d: -15.0 <= d < -5.0),
+        ("aligned", "-5% à +5%", lambda d: -5.0 <= d <= 5.0),
+        ("over", "> Est. MO", lambda d: d > 5.0),
+    ]
+    discount_brackets: List[Dict[str, Any]] = []
+    for key, lbl, pred in disc_bracket_defs:
+        matched = [
+            float(x.get("amount_ttc") or 0.0)
+            for x in ao_items
+            if x.get("discount_vs_est_pct") is not None and pred(float(x["discount_vs_est_pct"])) and float(x.get("amount_ttc") or 0.0) > 0
+        ]
+        matched.sort()
+        discount_brackets.append({
+            "key": key,
+            "label": lbl,
+            "count": len([x for x in ao_items if x.get("discount_vs_est_pct") is not None and pred(float(x["discount_vs_est_pct"]))]),
+            "median_mad": _percentile(matched, 50.0) if matched else 0.0,
+        })
+
+    proc_counts: Dict[str, int] = {}
+    attr_counts: Dict[str, int] = {}
+    multi_lot_count = 0
+    for x in ao_items:
+        p = (x.get("procedure_type") or "").strip()
+        if p:
+            proc_counts[p] = proc_counts.get(p, 0) + 1
+        am = (x.get("attribution_mode") or "").strip()
+        if am:
+            attr_counts[am] = attr_counts.get(am, 0) + 1
+        if int(x.get("lots_count") or 0) > 1:
+            multi_lot_count += 1
+
+    return {
+        "ao_count": ao_count,
+        "priced_ao_count": priced_ao_count,
+        "priced_ratio_pct": round((priced_ao_count / ao_count) * 100.0, 1) if ao_count else 0.0,
+        "estimated_count": len(ests),
+        "total_estimation_mad": round(sum(ests), 2),
+        "avg_estimation_mad": round(sum(ests) / len(ests), 2) if ests else 0.0,
+        "median_estimation_mad": _percentile(ests, 50.0) if ests else 0.0,
+        "discount_stats": discount_stats,
+        "discount_brackets": discount_brackets,
+        "caution_stats": {
+            "sample_size": len(cautions),
+            "median_caution_mad": _percentile(cautions, 50.0) if cautions else 0.0,
+            "max_caution_mad": round(cautions[-1], 2) if cautions else 0.0,
+        },
+        "procedure_split": [{"label": k, "count": v} for k, v in sorted(proc_counts.items(), key=lambda kv: -kv[1])],
+        "attribution_split": [{"label": k, "count": v} for k, v in sorted(attr_counts.items(), key=lambda kv: -kv[1])],
+        "multi_lot_count": multi_lot_count,
+    }
+
+
 def _compute_company_dashboard_analytics(
     *,
     wins: List[Dict[str, Any]],
@@ -144,11 +276,16 @@ def _compute_company_dashboard_analytics(
     total_mad: float,
     nature_breakdown: List[Dict[str, Any]],
     top_client_buyers_detail: List[Dict[str, Any]],
+    source_type: str = "all",
+    ao_analytics: Optional[Dict[str, Any]] = None,
+    channel_mix: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Computes before-sales decision KPIs, monthly cadence, concentration, and tactical insights."""
+    st_clean = (source_type or "all").strip().lower()
     amounts = [float(w.get("amount_ttc") or 0.0) for w in wins]
     price_corridor = _compute_price_corridor(amounts)
-    ticket_distribution = _compute_ticket_distribution(wins, total_mad)
+    ticket_distribution = _compute_ticket_distribution(wins, total_mad, source_type=st_clean)
+    eff_ao = ao_analytics if isinstance(ao_analytics, dict) else _compute_ao_analytics(wins)
 
     # Enrich nature shares & avg ticket
     total_wins = len(wins)
@@ -301,14 +438,59 @@ def _compute_company_dashboard_analytics(
                 "title": f"Concurrence modérée : moy. {avg_devis} devis par BDC",
                 "detail": f"{high_comp_wins} marché(s) gagné(s) en forte concurrence (≥5 devis).",
             })
-    if ao_discount_stats["sample_size"] >= 1 and ao_discount_stats["median_discount_pct"] is not None:
-        med_disc = ao_discount_stats["median_discount_pct"]
+    if st_clean == "ao":
+        if eff_ao["discount_stats"]["sample_size"] >= 1 and eff_ao["discount_stats"]["median_discount_pct"] is not None:
+            med_disc = eff_ao["discount_stats"]["median_discount_pct"]
+            under_pct = eff_ao["discount_stats"]["under_est_pct"]
+            insights.append({
+                "tone": "rose" if med_disc < -12 else ("amber" if med_disc < 0 else "emerald"),
+                "icon": "📉",
+                "title": f"Décote AO médiane : {'+' if med_disc > 0 else ''}{med_disc}% vs Est. MO",
+                "detail": f"{under_pct}% des AO attribués sous l'estimation officielle ({eff_ao['discount_stats']['sample_size']} AO estimés).",
+            })
+        if eff_ao["caution_stats"]["sample_size"] >= 1 or eff_ao["procedure_split"]:
+            caut_med = round(eff_ao["caution_stats"]["median_caution_mad"])
+            top_proc = eff_ao["procedure_split"][0]["label"] if eff_ao["procedure_split"] else "AOO"
+            top_attr = eff_ao["attribution_split"][0]["label"] if eff_ao["attribution_split"] else "Moins-disant"
+            insights.append({
+                "tone": "indigo",
+                "icon": "🏛️",
+                "title": f"Profil AO : {top_proc} · {top_attr}",
+                "detail": (
+                    f"Caution provisoire médiane : {caut_med:,} DH · {eff_ao['multi_lot_count']} AO multi-lots.".replace(",", " ")
+                    if caut_med > 0
+                    else f"{eff_ao['ao_count']} AO remportés · {eff_ao['priced_ratio_pct']}% avec montant publié."
+                ),
+            })
+    elif st_clean == "all" and isinstance(channel_mix, dict) and (channel_mix.get("ao_count") or 0) > 0 and (channel_mix.get("bdc_count") or 0) > 0:
+        ao_pct = channel_mix.get("ao_share_pct", 0.0)
+        bdc_pct = channel_mix.get("bdc_share_pct", 0.0)
+        mult = channel_mix.get("ao_bdc_ticket_ratio")
+        mult_txt = f" (ticket AO = {mult}× le ticket BDC)" if mult else ""
         insights.append({
-            "tone": "amber" if med_disc < -12 else "indigo",
-            "icon": "📉",
-            "title": f"Décote AO médiane : {'+' if med_disc > 0 else ''}{med_disc}% vs Est. MO",
-            "detail": f"Calculée sur {ao_discount_stats['sample_size']} AO avec estimation officielle publiée.",
+            "tone": "indigo",
+            "icon": "🔀",
+            "title": f"Mix consolidé : {ao_pct}% CA en AO · {bdc_pct}% en BDC",
+            "detail": f"{channel_mix['ao_count']} AO et {channel_mix['bdc_count']} BDC{mult_txt} · {channel_mix.get('shared_channel_buyers', 0)} acheteur(s) adressé(s) sur les 2 canaux.",
         })
+        if eff_ao["discount_stats"]["sample_size"] >= 1 and eff_ao["discount_stats"]["median_discount_pct"] is not None:
+            med_disc = eff_ao["discount_stats"]["median_discount_pct"]
+            insights.append({
+                "tone": "amber" if med_disc < -12 else "indigo",
+                "icon": "📉",
+                "title": f"Décote AO médiane : {'+' if med_disc > 0 else ''}{med_disc}% vs Est. MO",
+                "detail": f"Calculée sur {eff_ao['discount_stats']['sample_size']} AO avec estimation officielle publiée.",
+            })
+    else:
+        if ao_discount_stats["sample_size"] >= 1 and ao_discount_stats["median_discount_pct"] is not None:
+            med_disc = ao_discount_stats["median_discount_pct"]
+            insights.append({
+                "tone": "amber" if med_disc < -12 else "indigo",
+                "icon": "📉",
+                "title": f"Décote AO médiane : {'+' if med_disc > 0 else ''}{med_disc}% vs Est. MO",
+                "detail": f"Calculée sur {ao_discount_stats['sample_size']} AO avec estimation officielle publiée.",
+            })
+
     if top1_buyer and top1_share_pct >= 35.0:
         insights.append({
             "tone": "amber" if top1_share_pct >= 55.0 else "indigo",
@@ -381,9 +563,12 @@ def _compute_company_dashboard_analytics(
     }
 
     return {
+        "source_type": st_clean,
         "price_corridor": price_corridor,
         "competition_profile": competition_profile,
         "ao_discount_stats": ao_discount_stats,
+        "ao_analytics": eff_ao,
+        "channel_mix": channel_mix or {},
         "buyer_concentration": buyer_concentration,
         "monthly_trend": monthly_trend,
         "ticket_distribution": ticket_distribution,
@@ -907,10 +1092,12 @@ class CompetitorRadar:
                 total_mad=0.0,
                 nature_breakdown=[],
                 top_client_buyers_detail=[],
+                source_type=st_clean,
             )
             return {
                 "winner_name": winner_name,
                 "found": False,
+                "source_type": st_clean,
                 "years_available": years_available,
                 "active_year": year,
                 "awards": [],
@@ -939,16 +1126,7 @@ class CompetitorRadar:
             if src_type == "ao" and isinstance(getattr(a, "tender_id", None), int):
                 ao_tender_ids.append(int(a.tender_id))
 
-        ao_est_map: Dict[int, float] = {}
-        if ao_tender_ids:
-            est_res = await self.session.execute(
-                select(AoDetail.tender_id, AoDetail.estimation_mad).where(AoDetail.tender_id.in_(ao_tender_ids))
-            )
-            for row in (est_res.all() or []):
-                tid_r = getattr(row, "tender_id", None)
-                est_r = getattr(row, "estimation_mad", None)
-                if isinstance(tid_r, int) and est_r is not None and float(est_r) > 0:
-                    ao_est_map[tid_r] = float(est_r)
+        ao_meta_map = await _load_ao_meta_map(self.session, ao_tender_ids)
 
         for a, t_src in normalized_rows:
             nature = classify_award_nature(a.title_raw)
@@ -956,7 +1134,8 @@ class CompetitorRadar:
             amt = float(a.amount_ttc or 0.0)
             pub_dt = a.published_at if isinstance(getattr(a, "published_at", None), datetime) else None
             tid_int = a.tender_id if isinstance(getattr(a, "tender_id", None), int) else None
-            est_mad = ao_est_map.get(tid_int) if tid_int is not None else None
+            ao_meta = ao_meta_map.get(tid_int, {}) if tid_int is not None else {}
+            est_mad = ao_meta.get("estimation_mad")
             discount_vs_est = (
                 round(((amt - est_mad) / est_mad) * 100.0, 1)
                 if (est_mad and est_mad > 0 and amt > 0)
@@ -974,6 +1153,10 @@ class CompetitorRadar:
                 "amount_ttc": amt,
                 "estimation_mad": est_mad,
                 "discount_vs_est_pct": discount_vs_est,
+                "caution_provisoire_mad": ao_meta.get("caution_provisoire_mad"),
+                "procedure_type": ao_meta.get("procedure_type"),
+                "attribution_mode": ao_meta.get("attribution_mode"),
+                "lots_count": ao_meta.get("lots_count", 0),
                 "devis_count": devis_cnt,
                 "awarded_at": pub_dt.strftime("%d/%m/%Y") if pub_dt else "",
                 "award_year": pub_dt.year if pub_dt else None,
@@ -1029,6 +1212,10 @@ class CompetitorRadar:
                 .where(_named_winner_expr())
                 .where(~winner_match)
             )
+            if st_clean == "ao":
+                rival_stmt = rival_stmt.where(is_ao_expr)
+            elif st_clean == "bdc":
+                rival_stmt = rival_stmt.where(~is_ao_expr)
             if title_keyword and title_keyword.strip():
                 rival_stmt = rival_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
             if year:
@@ -1085,12 +1272,35 @@ class CompetitorRadar:
             key=lambda x: (not x["same_sector"], -x["same_sector_wins"], -x["wins_count"], -x["total_mad"]),
         )[:8]
 
+        ao_analytics = _compute_ao_analytics(wins)
+        ao_vol = float(ao_summary.get("total_mad") or 0.0)
+        bdc_vol = float(bdc_summary.get("total_mad") or 0.0)
+        comb_vol = ao_vol + bdc_vol
+        shared_channel_buyers = sum(
+            1 for b in buyer_stats.values() if b["ao_count"] > 0 and b["bdc_count"] > 0
+        )
+        ao_avg = float(ao_summary.get("avg_mad") or 0.0)
+        bdc_avg = float(bdc_summary.get("avg_mad") or 0.0)
+        channel_mix = {
+            "ao_count": int(ao_summary.get("count") or 0),
+            "bdc_count": int(bdc_summary.get("count") or 0),
+            "ao_total_mad": round(ao_vol, 2),
+            "bdc_total_mad": round(bdc_vol, 2),
+            "ao_share_pct": round((ao_vol / comb_vol) * 100.0, 1) if comb_vol > 0 else round((len(ao_wins_list) / max(len(wins), 1)) * 100.0, 1),
+            "bdc_share_pct": round((bdc_vol / comb_vol) * 100.0, 1) if comb_vol > 0 else round((len(bdc_wins_list) / max(len(wins), 1)) * 100.0, 1),
+            "ao_bdc_ticket_ratio": round(ao_avg / bdc_avg, 1) if (ao_avg > 0 and bdc_avg > 0) else None,
+            "shared_channel_buyers": shared_channel_buyers,
+        }
+
         dash_analytics = _compute_company_dashboard_analytics(
             wins=wins,
             raw_dates=[w["_pub_dt"] for w in wins if isinstance(w.get("_pub_dt"), datetime)],
             total_mad=float(total_mad),
             nature_breakdown=nature_breakdown,
             top_client_buyers_detail=top_client_buyers_detail,
+            source_type=st_clean,
+            ao_analytics=ao_analytics,
+            channel_mix=channel_mix,
         )
         for w in wins:
             w.pop("_pub_dt", None)

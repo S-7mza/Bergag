@@ -79,6 +79,7 @@ function radarPage() {
         companyMonthFilter: null,
         companyAmountBandFilter: null,
         companyDevisBandFilter: null,
+        companyDiscountBandFilter: null,
         previousRadarTab: 'competitors',
         companyQuery: '',
         companySuggestions: [],
@@ -96,6 +97,7 @@ function radarPage() {
         buyerMonthFilter: null,
         buyerAmountBandFilter: null,
         buyerDevisBandFilter: null,
+        buyerDiscountBandFilter: null,
         buyerAwardSearch: '',
         buyerExpandedLine: 0,
         awardModalOpen: false,
@@ -188,6 +190,14 @@ function radarPage() {
             return Math.round(num).toLocaleString('fr-FR') + ' DH';
         },
 
+        formatCompactCount(val) {
+            const num = Number(val || 0);
+            if (!isFinite(num) || num <= 0) return '0';
+            if (num >= 1000000) return (num / 1000000).toFixed(1).replace(/\.0$/, '').replace('.', ',') + 'M';
+            if (num >= 1000) return (num / 1000).toFixed(num >= 10000 ? 0 : 1).replace(/\.0$/, '').replace('.', ',') + 'k';
+            return Math.round(num).toLocaleString('fr-FR');
+        },
+
         buyerSpentMad(b) {
             return Number(b?.top_ligne?.total_spent_mad ?? b?.total_spent_mad ?? 0);
         },
@@ -208,7 +218,6 @@ function radarPage() {
             if (this.radarFilters.winner.trim()) cnt++;
             if (this.radarFilters.buyer.trim()) cnt++;
             if (this.radarFilters.period && this.radarFilters.period !== 'all') cnt++;
-            if (this.radarFilters.sourceType && this.radarFilters.sourceType !== 'bdc') cnt++;
             return cnt;
         },
 
@@ -532,6 +541,14 @@ function radarPage() {
             if (bandLabel === '150k–300k DH') return amt >= 150000 && amt < 300000;
             if (bandLabel === '300k–500k (Art. 91)') return amt >= 300000 && amt < 500000.01;
             if (bandLabel === '> 500k (AO)') return amt >= 500000.01;
+            if (bandLabel === '≤ 500k DH') return amt < 500000.01;
+            if (bandLabel === '500k–2M DH' || bandLabel === '500k–2M (AO)') return amt >= 500000.01 && amt < 2000000;
+            if (bandLabel === '2M–5M DH') return amt >= 2000000 && amt < 5000000;
+            if (bandLabel === '5M–15M DH') return amt >= 5000000 && amt < 15000000;
+            if (bandLabel === '> 15M DH') return amt >= 15000000;
+            if (bandLabel === '< 100k DH') return amt < 100000;
+            if (bandLabel === '100k–300k DH') return amt >= 100000 && amt < 300000;
+            if (bandLabel === '> 2M (AO)') return amt >= 2000000;
             return true;
         },
 
@@ -552,6 +569,49 @@ function radarPage() {
             return bandKey || '';
         },
 
+        _matchesDiscountBand(discPct, bandKey) {
+            if (!bandKey) return true;
+            if (discPct === null || discPct === undefined) return false;
+            const d = Number(discPct);
+            if (!Number.isFinite(d)) return false;
+            if (bandKey === 'deep') return d < -15;
+            if (bandKey === 'tight') return d >= -15 && d < -5;
+            if (bandKey === 'aligned') return d >= -5 && d <= 5;
+            if (bandKey === 'over') return d > 5;
+            return true;
+        },
+
+        discountBandLabel(bandKey) {
+            if (bandKey === 'deep') return 'Décote > 15%';
+            if (bandKey === 'tight') return '-15% à -5%';
+            if (bandKey === 'aligned') return '-5% à +5%';
+            if (bandKey === 'over') return '> Est. MO';
+            return bandKey || '';
+        },
+
+        async setContractScope(scope) {
+            const eff = ['bdc', 'ao', 'all'].includes(scope) ? scope : 'bdc';
+            this.radarFilters.sourceType = eff;
+            if (eff === 'ao' && this.mobileTab === 'buyers') {
+                this.mobileTab = 'competitors';
+            }
+            this.companyAmountBandFilter = null;
+            this.companyDevisBandFilter = null;
+            this.companyDiscountBandFilter = null;
+            this.buyerAmountBandFilter = null;
+            this.buyerDevisBandFilter = null;
+            this.buyerDiscountBandFilter = null;
+            const tasks = [this.fetchMarketRadar()];
+            if (this.mobileTab === 'company' && this.selectedCompetitor?.winner_name) {
+                tasks.push(this.openCompetitorDossier(this.selectedCompetitor.winner_name));
+            } else if (this.mobileTab === 'buyer' && this.selectedBuyer?.buyer_name) {
+                tasks.push(this.openBuyerDashboard(this.selectedBuyer.buyer_name));
+            } else {
+                this.syncUrl();
+            }
+            await Promise.all(tasks);
+        },
+
         toggleCompanyChartFilter(kind, value) {
             if (kind === 'month') {
                 const m = Number(value);
@@ -560,6 +620,8 @@ function radarPage() {
                 this.companyAmountBandFilter = this.companyAmountBandFilter === value ? null : value;
             } else if (kind === 'devis') {
                 this.companyDevisBandFilter = this.companyDevisBandFilter === value ? null : value;
+            } else if (kind === 'discount') {
+                this.companyDiscountBandFilter = this.companyDiscountBandFilter === value ? null : value;
             }
             this.companySubTab = 'wins';
         },
@@ -572,6 +634,8 @@ function radarPage() {
                 this.buyerAmountBandFilter = this.buyerAmountBandFilter === value ? null : value;
             } else if (kind === 'devis') {
                 this.buyerDevisBandFilter = this.buyerDevisBandFilter === value ? null : value;
+            } else if (kind === 'discount') {
+                this.buyerDiscountBandFilter = this.buyerDiscountBandFilter === value ? null : value;
             }
             this.buyerSubTab = 'contracts';
         },
@@ -583,6 +647,7 @@ function radarPage() {
             const mo = this.companyMonthFilter;
             const band = this.companyAmountBandFilter;
             const dBand = this.companyDevisBandFilter;
+            const discBand = this.companyDiscountBandFilter;
             const q = String(this.companyWinSearch || '').trim().toLowerCase();
             return wins.filter((w) => {
                 if (src !== 'all' && w.source_type !== src) return false;
@@ -590,6 +655,7 @@ function radarPage() {
                 if (mo && this._awardMonth(w.awarded_at) !== mo) return false;
                 if (band && !this._matchesAmountBand(w.amount_ttc, band)) return false;
                 if (dBand && !this._matchesDevisBand(w.devis_count, dBand)) return false;
+                if (discBand && !this._matchesDiscountBand(w.discount_vs_est_pct, discBand)) return false;
                 if (q) {
                     const hay = `${w.title || ''} ${w.buyer || ''} ${w.reference || ''} ${w.nature || ''}`.toLowerCase();
                     if (!hay.includes(q)) return false;
@@ -707,11 +773,12 @@ function radarPage() {
             this.mobileTab = 'company';
             this.competitorDossierLoading = true;
             this.selectedCompetitor = { winner_name: cleanName };
-            this.competitorSourceFilter = 'all';
+            this.competitorSourceFilter = this.radarFilters.sourceType || 'all';
             this.companyNatureFilter = 'all';
             this.companyMonthFilter = null;
             this.companyAmountBandFilter = null;
             this.companyDevisBandFilter = null;
+            this.companyDiscountBandFilter = null;
             this.companyWinSearch = '';
             this.companySubTab = 'overview';
             this.compareCompetitor = null;
@@ -725,6 +792,7 @@ function radarPage() {
             this.syncUrl();
 
             const qsParams = new URLSearchParams();
+            qsParams.set('source_type', this.radarFilters.sourceType || 'all');
             if (this.competitorYear !== null && this.competitorYear !== undefined) {
                 qsParams.set('year', String(this.competitorYear));
             }
@@ -836,14 +904,16 @@ function radarPage() {
             this.buyerMonthFilter = null;
             this.buyerAmountBandFilter = null;
             this.buyerDevisBandFilter = null;
+            this.buyerDiscountBandFilter = null;
             this.buyerAwardSearch = '';
             this.buyerExpandedLine = 0;
             if (yearOverride !== undefined) this.buyerDashboardYear = yearOverride;
             this.selectedBuyer = { buyer_name: cleanName };
             this.syncUrl();
             const yr = this.buyerDashboardYear !== null && this.buyerDashboardYear !== undefined ? this.buyerDashboardYear : 0;
+            const st = this.radarFilters.sourceType || 'all';
             try {
-                const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(cleanName)}?year=${encodeURIComponent(yr)}`);
+                const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(cleanName)}?year=${encodeURIComponent(yr)}&source_type=${encodeURIComponent(st)}`);
                 if (res.ok) {
                     this.selectedBuyer = await res.json();
                 } else {
@@ -862,12 +932,14 @@ function radarPage() {
             const mo = this.buyerMonthFilter;
             const band = this.buyerAmountBandFilter;
             const dBand = this.buyerDevisBandFilter;
+            const discBand = this.buyerDiscountBandFilter;
             const q = String(this.buyerAwardSearch || '').trim().toLowerCase();
             return list.filter((w) => {
                 if (sec && sec !== 'all' && w.ligne_label !== sec) return false;
                 if (mo && this._awardMonth(w.awarded_at) !== mo) return false;
                 if (band && !this._matchesAmountBand(w.amount_ttc, band)) return false;
                 if (dBand && !this._matchesDevisBand(w.devis_count, dBand)) return false;
+                if (discBand && !this._matchesDiscountBand(w.discount_vs_est_pct, discBand)) return false;
                 if (q) {
                     const hay = `${w.title || ''} ${w.winner_name || ''} ${w.reference || ''}`.toLowerCase();
                     if (!hay.includes(q)) return false;
@@ -949,6 +1021,7 @@ function radarPage() {
                 const params = new URLSearchParams({
                     entity_type: entityType,
                     name,
+                    source_type: this.radarFilters.sourceType || 'all',
                 });
                 if (year && Number(year) > 0) params.set('year', String(year));
                 const res = await window.BergagAPI.get('/api/analytics/export-pdf?' + params.toString());
@@ -1010,6 +1083,7 @@ function radarPage() {
                 const res = await window.BergagAPI.post('/api/analytics/shares', {
                     entity_type: this.radarShareEntityType,
                     entity_name: this.radarShareEntityName,
+                    source_type: this.radarFilters.sourceType || 'all',
                     year: this.radarShareYear,
                     expires_hours: Number(this.radarShareExpiryHours || 168),
                     label: this.radarShareLabel.trim() || null,
