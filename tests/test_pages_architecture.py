@@ -1038,13 +1038,15 @@ def test_radar_buyer_search_and_360_dashboard_wired():
     assert "buyerSuggestions" in html
     assert "Acheteurs Clients (Entités Publiques)" in html
     assert "mobileTab === 'buyer'" in html
-    assert "Dashboard Acheteur 360°" in html
+    assert "before_sales_insights" in html
     assert "Secteurs d'Achat" in html
-    assert "Saisonnalité d'Attribution" in html
+    assert "filteredBuyerAwards" in html
+    assert "Élasticité Prix selon Nombre de Devis" in html
 
     radar_js = client.get("/static/js/pages/radar.js").text
     assert "/api/analytics/buyers/search?" in radar_js
     assert "openBuyerDashboard(" in radar_js
+    assert "get filteredBuyerAwards()" in radar_js
 
     # Verify /api/analytics/buyers/search endpoint route exists and responds
     from unittest.mock import AsyncMock, MagicMock

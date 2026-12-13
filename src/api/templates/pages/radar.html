@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261213b"></script>
+<script src="/static/js/pages/radar.js?v=20261213c"></script>
 {% endblock %}
 
 {% block content %}
@@ -1349,183 +1349,290 @@
         </div>
 
         <template x-if="!buyerDossierLoading && selectedBuyer?.found">
-            <div class="space-y-3 sm:space-y-4">
-                <!-- Buyer Identity & Year Scope Header -->
-                <div class="bg-slate-900 rounded-2xl border border-emerald-500/30 p-3.5 sm:p-5 space-y-3 shadow-lg">
-                    <div class="flex flex-wrap items-start justify-between gap-2">
-                        <div class="min-w-0 flex-1 space-y-1">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <button type="button" @click="backToRadarLists()"
-                                        class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-300 hover:text-white">
-                                    &larr; Retour
-                                </button>
-                                <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono text-emerald-300 font-semibold">
-                                    🏛️ Dashboard Acheteur 360°
-                                </span>
-                                <span x-show="(selectedBuyer.reconciliation?.active_tenders_count || 0) > 0"
-                                      class="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-500/40 text-[10px] font-mono text-indigo-300 font-bold"
-                                      x-text="(selectedBuyer.reconciliation?.active_tenders_count || 0) + ' consultation(s) ouverte(s)'"></span>
+            <div class="space-y-4">
+                <!-- 1. Buyer Identity Header + Tactical Before-Sales Insights Strip -->
+                <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-5 space-y-3 shadow-lg">
+                    <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div class="min-w-0 flex items-start gap-2.5">
+                            <button type="button" @click="backToRadarLists()"
+                                    title="Retour aux listes"
+                                    class="min-h-[36px] px-2.5 py-1 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 hover:text-white shrink-0">
+                                &larr; Retour
+                            </button>
+                            <div class="min-w-0">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono text-emerald-300 font-semibold">
+                                        🏛️ Acheteur Public
+                                    </span>
+                                    <span x-show="(selectedBuyer.reconciliation?.active_tenders_count || 0) > 0"
+                                          class="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-500/40 text-[10px] font-mono text-indigo-300 font-bold"
+                                          x-text="(selectedBuyer.reconciliation?.active_tenders_count || 0) + ' consultation(s) ouverte(s)'"></span>
+                                </div>
+                                <h2 class="text-base sm:text-xl font-black text-white tracking-tight break-words mt-1"
+                                    x-text="selectedBuyer.buyer_name"></h2>
+                                <div class="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-400">
+                                    <span x-text="(selectedBuyer.summary_kpis?.total_contracts || 0) + ' marchés (' + (selectedBuyer.total_bdc_count || 0) + ' BDC + ' + (selectedBuyer.total_ao_count || 0) + ' AO)'"></span>
+                                    <span x-show="(selectedBuyer.sector_breakdown || []).length > 0"
+                                          x-text="'· Cœur : ' + selectedBuyer.sector_breakdown[0].label"></span>
+                                </div>
                             </div>
-                            <h2 class="text-base sm:text-lg font-black text-white tracking-tight" x-text="selectedBuyer.buyer_name"></h2>
                         </div>
 
-                        <div class="flex flex-wrap items-center gap-1.5">
-                            <button type="button"
-                                    @click="openBuyerDashboard(selectedBuyer.buyer_name, 0)"
-                                    :class="buyerDashboardYear === 0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold' : 'bg-slate-950 text-slate-400 border-slate-800'"
-                                    class="px-2.5 py-1 rounded-lg border text-[11px] font-mono">
-                                Toutes
-                            </button>
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
                             <template x-for="yr in (selectedBuyer.years_available || [])" :key="'byr-' + yr">
-                                <button type="button"
-                                        @click="openBuyerDashboard(selectedBuyer.buyer_name, yr)"
-                                        :class="buyerDashboardYear === yr ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold' : 'bg-slate-950 text-slate-400 border-slate-800'"
-                                        class="px-2.5 py-1 rounded-lg border text-[11px] font-mono"
-                                        x-text="yr"></button>
+                                <button type="button" @click="openBuyerDashboard(selectedBuyer.buyer_name, yr)"
+                                        :class="buyerDashboardYear === yr ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
+                                        class="px-2.5 py-1 rounded-lg border text-[11px] font-mono font-bold" x-text="yr"></button>
+                            </template>
+                            <button type="button" @click="openBuyerDashboard(selectedBuyer.buyer_name, 0)"
+                                    :class="buyerDashboardYear === 0 ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
+                                    class="px-2.5 py-1 rounded-lg border text-[11px] font-mono font-bold">Tout</button>
+                            <button type="button"
+                                    @click="$store.notifications && $store.notifications.toggleWatch('buyer', selectedBuyer.buyer_name, selectedBuyer.buyer_name)"
+                                    :class="$store.notifications?.isFollowing('buyer', selectedBuyer.buyer_name) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-950 text-slate-200 border-slate-700 hover:border-emerald-500/40'"
+                                    class="px-2.5 py-1 rounded-lg border text-[11px] font-bold"
+                                    x-text="$store.notifications?.isFollowing('buyer', selectedBuyer.buyer_name) ? '🔔 Suivi actif' : '🔔 Suivre'"></button>
+                        </div>
+                    </div>
+
+                    <!-- Before-Sales Tactical Takeaways Strip -->
+                    <div x-show="(selectedBuyer.before_sales_insights || []).length > 0"
+                         class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800/70">
+                        <template x-for="(ins, iIdx) in (selectedBuyer.before_sales_insights || [])" :key="'bins-' + iIdx">
+                            <div class="px-3 py-2 rounded-xl border text-xs flex items-start gap-2"
+                                 :class="{
+                                     'bg-rose-950/20 border-rose-500/35 text-rose-200': ins.tone === 'rose',
+                                     'bg-amber-950/20 border-amber-500/35 text-amber-200': ins.tone === 'amber',
+                                     'bg-emerald-950/20 border-emerald-500/35 text-emerald-200': ins.tone === 'emerald',
+                                     'bg-indigo-950/20 border-indigo-500/35 text-indigo-200': !ins.tone || ins.tone === 'indigo'
+                                 }">
+                                <span class="text-sm shrink-0" x-text="ins.icon"></span>
+                                <div class="min-w-0">
+                                    <div class="font-bold leading-snug" x-text="ins.title"></div>
+                                    <div class="text-[11px] opacity-85 leading-snug mt-0.5" x-text="ins.detail"></div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- 2. 5 Executive Before-Sales KPI Cards -->
+                <div class="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Budget Attribué Total</span>
+                        <span class="block text-base sm:text-lg font-mono font-black text-emerald-400 tabular-nums"
+                              x-text="formatCompactMad(selectedBuyer.summary_kpis?.total_volume_mad || 0)"></span>
+                        <span class="block text-[10px] font-mono text-slate-400"
+                              x-text="(selectedBuyer.total_bdc_count || 0) + ' BDC · ' + (selectedBuyer.total_ao_count || 0) + ' AO'"></span>
+                    </div>
+
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Prix Médian &amp; IQR</span>
+                        <span class="block text-base sm:text-lg font-mono font-black text-cyan-300 tabular-nums"
+                              x-text="formatCompactMad(selectedBuyer.price_corridor?.median_mad || selectedBuyer.summary_kpis?.avg_ticket_mad || 0)"></span>
+                        <span class="block text-[10px] font-mono text-slate-400"
+                              x-text="selectedBuyer.price_corridor?.sample_size ? ('P25–P75 : ' + formatCompactMad(selectedBuyer.price_corridor.p25_mad) + ' – ' + formatCompactMad(selectedBuyer.price_corridor.p75_mad)) : '—'"></span>
+                    </div>
+
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Concurrence (Devis)</span>
+                        <span class="block text-base sm:text-lg font-mono font-black tabular-nums"
+                              :class="(selectedBuyer.competition_profile?.single_devis_pct || 0) >= 40 ? 'text-emerald-300' : ((selectedBuyer.competition_profile?.high_comp_pct || 0) >= 45 ? 'text-rose-300' : 'text-white')"
+                              x-text="selectedBuyer.competition_profile?.avg_devis_count ? (selectedBuyer.competition_profile.avg_devis_count + ' devis moy.') : 'N/C'"></span>
+                        <span class="block text-[10px] font-mono text-slate-400"
+                              x-text="selectedBuyer.competition_profile?.devis_sample_size ? (selectedBuyer.competition_profile.single_devis_pct + '% mono · ' + selectedBuyer.competition_profile.high_comp_pct + '% ≥5 devis') : 'Aucun décompte devis'"></span>
+                    </div>
+
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Concentration Top 1</span>
+                        <span class="block text-base sm:text-lg font-mono font-black tabular-nums"
+                              :class="(selectedBuyer.supplier_concentration?.top1_share_pct || 0) >= 45 ? 'text-amber-300' : 'text-indigo-300'"
+                              x-text="(selectedBuyer.supplier_concentration?.top1_share_pct || 0) + '% vol.'"></span>
+                        <span class="block text-[10px] font-mono text-slate-400 truncate"
+                              x-text="'Top 3 titulaires : ' + (selectedBuyer.supplier_concentration?.top3_share_pct || 0) + '%'"></span>
+                    </div>
+
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1 col-span-2 lg:col-span-1">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Art. 91 &amp; Activité</span>
+                        <span class="block text-base sm:text-lg font-mono font-black text-amber-300 tabular-nums"
+                              x-text="(selectedBuyer.summary_kpis?.unique_winners_count || 0) + ' titulaire(s)'"></span>
+                        <span class="block text-[10px] font-mono text-slate-400"
+                              x-text="(selectedBuyer.lignes_count || 0) + ' ligne(s) · ' + (selectedBuyer.monthly_trend?.wins_90d || 0) + ' ctr / 90j'"></span>
+                    </div>
+                </div>
+
+                <!-- 3. Visual Analytics Charts Row (Monthly Cadence + Ticket Bands + Sector Split) -->
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    <!-- Chart A: 12-Month Attribution Trend -->
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 flex flex-col justify-between space-y-3">
+                        <div class="flex items-center justify-between gap-2">
+                            <h3 class="text-xs font-bold text-white">📅 Activité Mensuelle</h3>
+                            <span class="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-[10px] font-bold"
+                                  x-text="'T4 : ' + (selectedBuyer.monthly_trend?.q4_share_pct || 0) + '%'"></span>
+                        </div>
+                        <div class="grid grid-cols-12 gap-1 items-end h-28 pt-2">
+                            <template x-for="m in (selectedBuyer.monthly_trend?.months || [])" :key="'bm-' + m.month">
+                                <div class="flex flex-col items-center justify-end h-full gap-1">
+                                    <div class="w-full rounded-t-md transition-all"
+                                         :title="m.label + ': ' + formatCompactMad(m.total_mad) + ' (' + m.count + ' marché(s))'"
+                                         :class="m.count === 0 ? 'bg-slate-800/60' : ([10, 11, 12].includes(Number(m.month)) ? 'bg-amber-400' : 'bg-emerald-500')"
+                                         :style="'height:' + (m.count === 0 ? 4 : Math.max(12, Math.round((Number(m.total_mad || 0) / maxBuyerMonthlyMad()) * 100))) + '%'"></div>
+                                    <span class="text-[9px] font-mono text-slate-400" x-text="m.label.slice(0, 1)"></span>
+                                </div>
+                            </template>
+                        </div>
+                        <div class="text-[10px] font-mono text-slate-400 flex items-center justify-between border-t border-slate-800/70 pt-2">
+                            <span x-text="selectedBuyer.monthly_trend?.peak_label ? ('Pic : ' + selectedBuyer.monthly_trend.peak_label) : 'Pic : —'"></span>
+                            <span class="text-emerald-300" x-text="'90j : ' + formatCompactMad(selectedBuyer.monthly_trend?.mad_90d || 0)"></span>
+                        </div>
+                    </div>
+
+                    <!-- Chart B: Ticket Size Histogram -->
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <h3 class="text-xs font-bold text-white">💰 Tranches de Montants</h3>
+                            <span class="text-[10px] font-mono text-slate-400"
+                                  x-text="selectedBuyer.price_corridor?.min_mad ? (formatCompactMad(selectedBuyer.price_corridor.min_mad) + ' – ' + formatCompactMad(selectedBuyer.price_corridor.max_mad)) : ''"></span>
+                        </div>
+                        <div class="space-y-2">
+                            <template x-for="tb in (selectedBuyer.ticket_distribution || [])" :key="'btb-' + tb.label">
+                                <div class="space-y-0.5 text-[11px]">
+                                    <div class="flex items-center justify-between font-mono">
+                                        <span class="text-slate-300" x-text="tb.label"></span>
+                                        <span class="text-slate-400" x-text="tb.count + ' (' + tb.share_pct + '%)'"></span>
+                                    </div>
+                                    <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden">
+                                        <div class="h-full rounded-full bg-cyan-400 transition-all"
+                                             :style="'width:' + (tb.count > 0 ? Math.max(6, Math.round((tb.count / maxBuyerTicketBucketCount()) * 100)) : 0) + '%'"></div>
+                                    </div>
+                                </div>
                             </template>
                         </div>
                     </div>
 
-                    <!-- 5 Before-Sales KPI Cards -->
-                    <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                        <div class="bg-slate-950/90 border border-slate-800/80 rounded-xl p-2.5">
-                            <div class="text-[10px] text-slate-400 uppercase tracking-wider">Volume Total</div>
-                            <div class="text-sm sm:text-base font-mono font-black text-emerald-300 mt-0.5 tabular-nums"
-                                 x-text="formatCompactMad(selectedBuyer.summary_kpis?.total_volume_mad || 0)"></div>
-                            <div class="text-[10px] font-mono text-slate-500 mt-0.5"
-                                 x-text="'BDC ' + formatCompactMad(selectedBuyer.total_bdc_mad || 0) + ' · AO ' + formatCompactMad(selectedBuyer.total_ao_mad || 0)"></div>
+                    <!-- Chart C: Sector Breakdown (Clickable to filter contracts) -->
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <h3 class="text-xs font-bold text-white">🧭 Secteurs d'Achat</h3>
+                            <span class="text-[10px] text-slate-400">Cliquer pour filtrer</span>
                         </div>
-                        <div class="bg-slate-950/90 border border-slate-800/80 rounded-xl p-2.5">
-                            <div class="text-[10px] text-slate-400 uppercase tracking-wider">Marchés Attribués</div>
-                            <div class="text-sm sm:text-base font-mono font-black text-white mt-0.5 tabular-nums"
-                                 x-text="(selectedBuyer.summary_kpis?.total_contracts || 0) + ' contrats'"></div>
-                            <div class="text-[10px] font-mono text-slate-500 mt-0.5"
-                                 x-text="(selectedBuyer.total_bdc_count || 0) + ' BDC · ' + (selectedBuyer.total_ao_count || 0) + ' AO'"></div>
+                        <div class="space-y-2 max-h-44 overflow-y-auto pr-1">
+                            <template x-for="sec in (selectedBuyer.sector_breakdown || [])" :key="'bsec-' + sec.slug">
+                                <button type="button"
+                                        @click="buyerSectorFilter = (buyerSectorFilter === sec.label ? 'all' : sec.label); buyerSubTab = 'contracts'"
+                                        :class="buyerSectorFilter === sec.label ? 'bg-emerald-500/15 border-emerald-500/40' : 'bg-slate-950/60 border-slate-800/70 hover:border-slate-700'"
+                                        class="w-full text-left p-2 rounded-xl border space-y-1 transition-colors">
+                                    <div class="flex items-center justify-between gap-2 text-[11px]">
+                                        <span class="font-semibold text-slate-100 truncate" x-text="sec.label"></span>
+                                        <span class="font-mono font-bold text-emerald-400 shrink-0" x-text="sec.share_pct + '%'"></span>
+                                    </div>
+                                    <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden">
+                                        <div class="h-full bg-emerald-500 rounded-full" :style="'width:' + Math.min(100, sec.share_pct || 0) + '%'"></div>
+                                    </div>
+                                    <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                                        <span x-text="sec.contracts_count + ' contrat(s)'"></span>
+                                        <span x-text="'Moy : ' + formatCompactMad(sec.avg_ticket_mad)"></span>
+                                    </div>
+                                </button>
+                            </template>
                         </div>
-                        <div class="bg-slate-950/90 border border-slate-800/80 rounded-xl p-2.5">
-                            <div class="text-[10px] text-slate-400 uppercase tracking-wider">Ticket &amp; Devis Moy.</div>
-                            <div class="text-sm sm:text-base font-mono font-black text-cyan-300 mt-0.5 tabular-nums"
-                                 x-text="formatCompactMad(selectedBuyer.summary_kpis?.avg_ticket_mad || 0)"></div>
-                            <div class="text-[10px] font-mono text-slate-500 mt-0.5"
-                                 x-text="selectedBuyer.summary_kpis?.avg_devis != null ? (selectedBuyer.summary_kpis.avg_devis + ' devis / BDC') : 'Devis N/D'"></div>
-                        </div>
-                        <div class="bg-slate-950/90 border border-slate-800/80 rounded-xl p-2.5">
-                            <div class="text-[10px] text-slate-400 uppercase tracking-wider">Titulaires Uniques</div>
-                            <div class="text-sm sm:text-base font-mono font-black text-indigo-300 mt-0.5 tabular-nums"
-                                 x-text="(selectedBuyer.summary_kpis?.unique_winners_count || 0) + ' sociétés'"></div>
-                            <div class="text-[10px] font-mono text-slate-500 mt-0.5"
-                                 x-text="'Top 1 : ' + (selectedBuyer.summary_kpis?.top_winner_share_pct || 0) + '% vol.'"></div>
-                        </div>
-                        <div class="col-span-2 sm:col-span-1 bg-slate-950/90 border border-slate-800/80 rounded-xl p-2.5">
-                            <div class="text-[10px] text-slate-400 uppercase tracking-wider">Statut &amp; Lignes</div>
-                            <div class="text-sm sm:text-base font-mono font-black text-amber-300 mt-0.5 tabular-nums"
-                                 x-text="(selectedBuyer.lignes_count || 0) + ' ligne(s) Art. 91'"></div>
-                            <div class="text-[10px] font-mono text-slate-500 mt-0.5"
-                                 x-text="(selectedBuyer.reconciliation?.infructueux_count || 0) + ' infruct. · ' + (selectedBuyer.reconciliation?.annule_count || 0) + ' annul.'"></div>
-                        </div>
-                    </div>
-
-                    <!-- Sub-tabs inside Buyer 360° -->
-                    <div class="flex flex-wrap gap-1.5 pt-1 border-t border-slate-800/80">
-                        <button type="button" @click="buyerSubTab = 'overview'"
-                                :class="buyerSubTab === 'overview' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
-                                class="px-3 py-1.5 rounded-xl border text-xs transition-colors">
-                            📊 Vue d'ensemble &amp; Secteurs
-                        </button>
-                        <button type="button" @click="buyerSubTab = 'winners'"
-                                :class="buyerSubTab === 'winners' ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40 font-bold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
-                                class="px-3 py-1.5 rounded-xl border text-xs transition-colors">
-                            🏆 Concurrents Gagnants (<span x-text="(selectedBuyer.top_winners || []).length"></span>)
-                        </button>
-                        <button type="button" @click="buyerSubTab = 'art91'"
-                                :class="buyerSubTab === 'art91' ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-bold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
-                                class="px-3 py-1.5 rounded-xl border text-xs transition-colors">
-                            ⚖️ Plafonds Art. 91 (<span x-text="(selectedBuyer.lignes_budgetaires || []).length"></span>)
-                        </button>
-                        <button type="button" @click="buyerSubTab = 'contracts'"
-                                :class="buyerSubTab === 'contracts' ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 font-bold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
-                                class="px-3 py-1.5 rounded-xl border text-xs transition-colors">
-                            📜 Historique (<span x-text="(selectedBuyer.recent_awards || []).length"></span>)
-                        </button>
                     </div>
                 </div>
 
-                <!-- Buyer Sub-tab 1: Overview (Active Tenders + Sectors + Monthly Seasonality) -->
-                <div x-show="buyerSubTab === 'overview'" class="space-y-3 sm:space-y-4">
-                    <!-- Active Tenders -->
-                    <div x-show="(selectedBuyer.active_tenders || []).length > 0"
-                         class="bg-slate-900 rounded-2xl border border-indigo-500/30 p-3.5 sm:p-5 space-y-2.5">
-                        <h3 class="text-xs font-bold text-indigo-300 uppercase tracking-wider">
-                            🔓 Consultations Ouvertes en Cours (<span x-text="(selectedBuyer.active_tenders || []).length"></span>)
-                        </h3>
-                        <div class="divide-y divide-slate-800/70 rounded-xl border border-slate-800 overflow-hidden bg-slate-950/60">
+                <!-- 3b. Decision Analytics Row: Devis Elasticity & Open Consultations -->
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <!-- Devis Pressure vs Median Winning Price -->
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <h3 class="text-xs font-bold text-white">⚖️ Élasticité Prix selon Nombre de Devis</h3>
+                            <span x-show="selectedBuyer.price_compression_pct !== null && selectedBuyer.price_compression_pct !== undefined"
+                                  class="px-2 py-0.5 rounded-lg border font-mono text-[10px] font-bold"
+                                  :class="(selectedBuyer.price_compression_pct || 0) <= -10
+                                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                                      : 'bg-slate-950 text-slate-300 border-slate-700'"
+                                  x-text="'Compression : ' + (selectedBuyer.price_compression_pct > 0 ? '+' : '') + selectedBuyer.price_compression_pct + '%'"></span>
+                        </div>
+                        <div x-show="(selectedBuyer.devis_price_brackets || []).every(b => !b.count)" class="text-[11px] text-slate-400 py-2">
+                            Données insuffisantes sur le nombre de devis reçus.
+                        </div>
+                        <div x-show="(selectedBuyer.devis_price_brackets || []).some(b => b.count > 0)" class="grid grid-cols-3 gap-2">
+                            <template x-for="db in (selectedBuyer.devis_price_brackets || [])" :key="'bdb-' + db.key">
+                                <div class="p-2.5 rounded-xl bg-slate-950/75 border border-slate-800/80 space-y-1">
+                                    <span class="block text-[10px] font-semibold text-slate-400" x-text="db.label"></span>
+                                    <span class="block font-mono text-xs sm:text-sm font-black text-cyan-300 tabular-nums"
+                                          x-text="db.count > 0 ? formatCompactMad(db.median_mad) : '—'"></span>
+                                    <span class="block text-[10px] font-mono text-slate-500"
+                                          x-text="db.count + ' marché(s)'"></span>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Open Consultations at this Buyer -->
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <h3 class="text-xs font-bold text-white">🔓 Consultations Ouvertes en Cours</h3>
+                            <span class="px-2 py-0.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 font-mono text-[10px] font-bold"
+                                  x-text="(selectedBuyer.reconciliation?.active_tenders_count || 0) + ' active(s)'"></span>
+                        </div>
+                        <div x-show="(selectedBuyer.active_tenders || []).length === 0" class="text-[11px] text-slate-400 py-2">
+                            Aucune consultation ouverte actuellement pour cet acheteur.
+                        </div>
+                        <div x-show="(selectedBuyer.active_tenders || []).length > 0" class="space-y-1.5 max-h-36 overflow-y-auto pr-1">
                             <template x-for="at in (selectedBuyer.active_tenders || [])" :key="'bat-' + at.portal_id">
                                 <a :href="at.detail_url"
-                                   class="flex items-center justify-between gap-2 px-3 py-2.5 hover:bg-slate-800/60 text-xs transition-colors">
-                                    <div class="min-w-0 flex-1 space-y-0.5">
-                                        <div class="flex items-center gap-1.5">
-                                            <span class="px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-mono text-[10px] uppercase"
-                                                  x-text="at.source_type"></span>
-                                            <span class="font-mono text-[10px] text-slate-400" x-text="at.reference"></span>
-                                            <span x-show="at.deadline_at" class="font-mono text-[10px] text-amber-300" x-text="'⏰ ' + at.deadline_at"></span>
+                                   class="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-indigo-500/40 text-xs transition-colors">
+                                    <div class="min-w-0 flex-1">
+                                        <div class="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
+                                            <span class="px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 uppercase" x-text="at.source_type"></span>
+                                            <span x-text="at.reference"></span>
+                                            <span x-show="at.deadline_at" class="text-amber-300" x-text="'⏰ ' + at.deadline_at"></span>
                                         </div>
-                                        <div class="font-semibold text-slate-100 line-clamp-1" x-text="at.title"></div>
+                                        <div class="font-semibold text-slate-100 truncate mt-0.5" x-text="at.title"></div>
                                     </div>
                                     <span class="text-[11px] font-semibold text-indigo-300 shrink-0">Ouvrir &rarr;</span>
                                 </a>
                             </template>
                         </div>
                     </div>
-
-                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
-                        <!-- Sectors Breakdown -->
-                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 sm:p-5 space-y-3">
-                            <h3 class="text-xs font-bold text-white uppercase tracking-wider">🧭 Secteurs d'Achat</h3>
-                            <div class="space-y-2.5">
-                                <template x-for="sec in (selectedBuyer.sector_breakdown || [])" :key="'bsec-' + sec.slug">
-                                    <div class="space-y-1">
-                                        <div class="flex items-center justify-between gap-2 text-xs">
-                                            <span class="font-semibold text-slate-200 truncate" x-text="sec.label"></span>
-                                            <span class="font-mono text-[11px] text-emerald-300 shrink-0"
-                                                  x-text="sec.share_pct + '% · ' + formatCompactMad(sec.total_mad)"></span>
-                                        </div>
-                                        <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden">
-                                            <div class="h-full bg-emerald-500 rounded-full" :style="'width:' + Math.min(100, sec.share_pct) + '%'"></div>
-                                        </div>
-                                        <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                                            <span x-text="sec.contracts_count + ' contrat(s) (' + sec.bdc_count + ' BDC, ' + sec.ao_count + ' AO)'"></span>
-                                            <span x-text="'Moy: ' + formatCompactMad(sec.avg_ticket_mad) + (sec.avg_devis != null ? (' · ' + sec.avg_devis + ' devis') : '')"></span>
-                                        </div>
-                                    </div>
-                                </template>
-                            </div>
-                        </div>
-
-                        <!-- 12-Month Seasonality -->
-                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 sm:p-5 space-y-3">
-                            <h3 class="text-xs font-bold text-white uppercase tracking-wider">📅 Saisonnalité d'Attribution (12 mois)</h3>
-                            <div class="grid grid-cols-12 gap-1 items-end h-32 pt-4">
-                                <template x-for="m in (selectedBuyer.monthly_seasonality || [])" :key="'bmo-' + m.month">
-                                    <div class="flex flex-col items-center justify-end h-full gap-1"
-                                         :title="m.label + ': ' + m.count + ' marchés (' + formatCompactMad(m.total_mad) + ')'">
-                                        <span class="text-[9px] font-mono text-slate-400" x-text="m.count || ''"></span>
-                                        <div class="w-full rounded-t bg-emerald-500/75 transition-all"
-                                             :style="'height:' + Math.max(4, Math.round(((m.total_mad || 0) / maxInSeries((selectedBuyer.monthly_seasonality || []).map(x => x.total_mad || 0))) * 100)) + '%'"></div>
-                                        <span class="text-[9px] font-mono text-slate-400" x-text="m.label"></span>
-                                    </div>
-                                </template>
-                            </div>
-                        </div>
-                    </div>
                 </div>
 
-                <!-- Buyer Sub-tab 2: Top Winning Competitors -->
-                <div x-show="buyerSubTab === 'winners'" class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
-                    <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between text-xs">
-                        <span class="font-bold text-white">🏆 Sociétés les plus retenues chez cet acheteur</span>
-                        <span class="text-[10px] text-slate-400">Cliquer sur une société pour ouvrir son Dashboard 360°</span>
+                <!-- 4. Drill-Down Workspace Tabs (Winners / Art. 91 Lines / Contracts) -->
+                <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
+                    <div class="px-4 py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-950/60">
+                        <div class="flex items-center gap-1.5 text-xs font-semibold overflow-x-auto no-scrollbar">
+                            <button type="button" @click="buyerSubTab = 'winners'"
+                                    :class="buyerSubTab === 'winners' ? 'bg-emerald-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
+                                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">
+                                🏆 Titulaires Gagnants (<span x-text="(selectedBuyer.top_winners || []).length"></span>)
+                            </button>
+                            <button type="button" @click="buyerSubTab = 'art91'"
+                                    :class="buyerSubTab === 'art91' ? 'bg-emerald-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
+                                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">
+                                ⚖️ Plafonds Art. 91 (<span x-text="(selectedBuyer.lignes_budgetaires || []).length"></span>)
+                            </button>
+                            <button type="button" @click="buyerSubTab = 'contracts'"
+                                    :class="buyerSubTab === 'contracts' ? 'bg-emerald-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'"
+                                    class="px-3 py-1.5 rounded-xl whitespace-nowrap">
+                                📜 Historique Contrats (<span x-text="filteredBuyerAwards.length"></span>)
+                            </button>
+                        </div>
+
+                        <div x-show="buyerSubTab === 'contracts'" class="flex items-center gap-2 w-full sm:w-auto">
+                            <input type="search" x-model="buyerAwardSearch" placeholder="Filtrer titre, titulaire, réf..."
+                                   class="flex-1 sm:w-48 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200 outline-none focus:border-emerald-500" />
+                            <button type="button" x-show="buyerSectorFilter !== 'all'" @click="buyerSectorFilter = 'all'"
+                                    class="px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold whitespace-nowrap">
+                                ✕ <span x-text="buyerSectorFilter"></span>
+                            </button>
+                        </div>
                     </div>
-                    <div class="divide-y divide-slate-800/70">
+
+                    <!-- Sub-Tab 1: Top Winning Competitors -->
+                    <div x-show="buyerSubTab === 'winners'" class="divide-y divide-slate-800/70">
+                        <div x-show="(selectedBuyer.top_winners || []).length === 0" class="p-6 text-center text-xs text-slate-400">
+                            Aucun titulaire identifié sur cette période.
+                        </div>
                         <template x-for="(w, wIdx) in (selectedBuyer.top_winners || [])" :key="'bw-' + w.winner_name">
                             <button type="button" @click="openCompetitorDossier(w.winner_name, null)"
                                     class="w-full text-left px-4 py-3 hover:bg-slate-800/40 flex items-center justify-between gap-3 text-xs transition-colors">
@@ -1547,69 +1654,72 @@
                             </button>
                         </template>
                     </div>
-                </div>
 
-                <!-- Buyer Sub-tab 3: Art. 91 Budget Lines -->
-                <div x-show="buyerSubTab === 'art91'" class="space-y-2.5">
-                    <template x-for="(lg, lIdx) in (selectedBuyer.lignes_budgetaires || [])" :key="'blg-' + lg.ligne_label">
-                        <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-                            <button type="button" @click="buyerExpandedLine = (buyerExpandedLine === lIdx ? -1 : lIdx)"
-                                    class="w-full p-3.5 text-left space-y-1.5 hover:bg-slate-800/40">
-                                <div class="flex items-start justify-between gap-2 text-xs">
-                                    <span class="font-bold text-white leading-snug" x-text="lg.ligne_label"></span>
-                                    <span class="font-mono font-bold text-amber-300 shrink-0" x-text="lg.exhaustion_pct + '%'"></span>
-                                </div>
-                                <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden">
-                                    <div class="h-full rounded-full" :class="lg.exhaustion_pct >= 80 ? 'bg-amber-400' : 'bg-emerald-400'"
-                                         :style="'width:' + Math.min(100, lg.exhaustion_pct) + '%'"></div>
-                                </div>
-                                <div class="grid grid-cols-3 gap-2 text-[10px] font-mono text-slate-400 pt-0.5">
-                                    <span x-text="formatCompactMad(lg.total_spent_mad) + ' / 500k'"></span>
-                                    <span class="text-center text-emerald-400" x-text="'Reste ' + formatCompactMad(lg.remaining_mad)"></span>
-                                    <span class="text-right" x-text="lg.bdc_count + ' BDC · ' + (lg.distinct_winners_count || 0) + ' sté(s)'"></span>
-                                </div>
-                            </button>
-                            <div x-show="buyerExpandedLine === lIdx" class="border-t border-slate-800/80 divide-y divide-slate-800/50 bg-slate-950/60">
-                                <template x-for="bdc in (lg.bdcs || [])" :key="'bbdc-' + bdc.award_id">
-                                    <div class="px-3.5 py-2 flex items-center justify-between gap-2 text-[11px]">
-                                        <div class="min-w-0 flex-1">
-                                            <div class="text-slate-200 line-clamp-1" x-text="bdc.title"></div>
-                                            <div class="text-[10px] font-mono text-slate-400">
-                                                <span x-text="bdc.awarded_at"></span> ·
-                                                <button type="button" @click="openCompetitorDossier(bdc.winner_name, null)"
-                                                        class="text-cyan-300 hover:underline" x-text="bdc.winner_name"></button>
-                                                <span x-show="bdc.devis_count != null" x-text="' · ' + bdc.devis_count + ' devis'"></span>
-                                            </div>
-                                        </div>
-                                        <span class="font-mono font-bold text-emerald-300 shrink-0" x-text="formatCompactMad(bdc.amount_ttc)"></span>
+                    <!-- Sub-Tab 2: Art. 91 Budget Lines -->
+                    <div x-show="buyerSubTab === 'art91'" class="p-3 sm:p-4 space-y-2.5">
+                        <template x-for="(lg, lIdx) in (selectedBuyer.lignes_budgetaires || [])" :key="'blg-' + lg.ligne_label">
+                            <div class="bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
+                                <button type="button" @click="buyerExpandedLine = (buyerExpandedLine === lIdx ? -1 : lIdx)"
+                                        class="w-full p-3 text-left space-y-1.5 hover:bg-slate-900/60">
+                                    <div class="flex items-start justify-between gap-2 text-xs">
+                                        <span class="font-bold text-white leading-snug" x-text="lg.ligne_label"></span>
+                                        <span class="font-mono font-bold text-amber-300 shrink-0" x-text="lg.exhaustion_pct + '%'"></span>
                                     </div>
-                                </template>
+                                    <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                                        <div class="h-full rounded-full" :class="lg.exhaustion_pct >= 80 ? 'bg-amber-400' : 'bg-emerald-400'"
+                                             :style="'width:' + Math.min(100, lg.exhaustion_pct) + '%'"></div>
+                                    </div>
+                                    <div class="grid grid-cols-3 gap-2 text-[10px] font-mono text-slate-400 pt-0.5">
+                                        <span x-text="formatCompactMad(lg.total_spent_mad) + ' / 500k'"></span>
+                                        <span class="text-center text-emerald-400" x-text="'Reste ' + formatCompactMad(lg.remaining_mad)"></span>
+                                        <span class="text-right" x-text="lg.bdc_count + ' BDC · ' + (lg.distinct_winners_count || 0) + ' sté(s)'"></span>
+                                    </div>
+                                </button>
+                                <div x-show="buyerExpandedLine === lIdx" class="border-t border-slate-800/80 divide-y divide-slate-800/50">
+                                    <template x-for="bdc in (lg.bdcs || [])" :key="'bbdc-' + bdc.award_id">
+                                        <div class="px-3.5 py-2 flex items-center justify-between gap-2 text-[11px]">
+                                            <div class="min-w-0 flex-1">
+                                                <div class="text-slate-200 line-clamp-1" x-text="bdc.title"></div>
+                                                <div class="text-[10px] font-mono text-slate-400">
+                                                    <span x-text="bdc.awarded_at"></span> ·
+                                                    <button type="button" @click="openCompetitorDossier(bdc.winner_name, null)"
+                                                            class="text-cyan-300 hover:underline" x-text="bdc.winner_name"></button>
+                                                    <span x-show="bdc.devis_count != null" x-text="' · ' + bdc.devis_count + ' devis'"></span>
+                                                </div>
+                                            </div>
+                                            <span class="font-mono font-bold text-emerald-300 shrink-0" x-text="formatCompactMad(bdc.amount_ttc)"></span>
+                                        </div>
+                                    </template>
+                                </div>
                             </div>
-                        </div>
-                    </template>
-                </div>
+                        </template>
+                    </div>
 
-                <!-- Buyer Sub-tab 4: Recent Contracts (BDC + AO) -->
-                <div x-show="buyerSubTab === 'contracts'" class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden divide-y divide-slate-800/70">
-                    <template x-for="(aw, aIdx) in (selectedBuyer.recent_awards || [])" :key="'baw-' + (aw.award_id || aIdx)">
-                        <div class="px-4 py-3 flex items-start justify-between gap-3 text-xs">
-                            <div class="min-w-0 flex-1 space-y-0.5">
-                                <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400">
-                                    <span class="px-1.5 py-0.2 rounded bg-slate-800 text-indigo-300 uppercase" x-text="aw.source_type"></span>
-                                    <span x-text="aw.reference"></span>
-                                    <span x-text="'· ' + aw.awarded_at"></span>
-                                    <span x-show="aw.devis_count != null" x-text="'· ' + aw.devis_count + ' devis'"></span>
-                                </div>
-                                <div class="font-semibold text-slate-100 leading-snug" x-text="aw.title"></div>
-                                <div class="text-[11px] text-slate-400">
-                                    Titulaire :
-                                    <button type="button" @click="openCompetitorDossier(aw.winner_name, null)"
-                                            class="text-cyan-300 hover:underline font-medium" x-text="aw.winner_name || '—'"></button>
-                                </div>
-                            </div>
-                            <span class="font-mono font-bold text-emerald-300 shrink-0" x-text="formatCompactMad(aw.amount_ttc)"></span>
+                    <!-- Sub-Tab 3: Contracts History -->
+                    <div x-show="buyerSubTab === 'contracts'" class="divide-y divide-slate-800/70">
+                        <div x-show="filteredBuyerAwards.length === 0" class="p-6 text-center text-xs text-slate-400">
+                            Aucun contrat ne correspond à ce filtre.
                         </div>
-                    </template>
+                        <template x-for="(aw, aIdx) in filteredBuyerAwards" :key="'baw-' + (aw.award_id || aIdx)">
+                            <div class="px-4 py-3 flex items-start justify-between gap-3 text-xs">
+                                <div class="min-w-0 flex-1 space-y-0.5">
+                                    <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400">
+                                        <span class="px-1.5 py-0.2 rounded bg-slate-800 text-indigo-300 uppercase" x-text="aw.source_type"></span>
+                                        <span x-text="aw.reference"></span>
+                                        <span x-text="'· ' + aw.awarded_at"></span>
+                                        <span x-show="aw.devis_count != null" x-text="'· ' + aw.devis_count + ' devis'"></span>
+                                    </div>
+                                    <div class="font-semibold text-slate-100 leading-snug" x-text="aw.title"></div>
+                                    <div class="text-[11px] text-slate-400">
+                                        Titulaire :
+                                        <button type="button" @click="openCompetitorDossier(aw.winner_name, null)"
+                                                class="text-cyan-300 hover:underline font-medium" x-text="aw.winner_name || '—'"></button>
+                                    </div>
+                                </div>
+                                <span class="font-mono font-bold text-emerald-300 shrink-0" x-text="formatCompactMad(aw.amount_ttc)"></span>
+                            </div>
+                        </template>
+                    </div>
                 </div>
             </div>
         </template>

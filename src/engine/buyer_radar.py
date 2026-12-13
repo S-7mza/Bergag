@@ -1,6 +1,6 @@
 import calendar
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Dict, Any, Optional
 from sqlalchemy import select, func, desc, extract
@@ -17,6 +17,9 @@ from src.engine.competitor_radar import (
     _is_ao_award_expr,
     _is_postgres_session,
     _resolve_award_source_type,
+    _compute_price_corridor,
+    _compute_ticket_distribution,
+    _percentile,
 )
 from src.ingestion.utils import company_group_key
 
@@ -599,6 +602,7 @@ class BuyerRadar:
                 "devis_count": a.devis_received_count,
                 "awarded_at": a.published_at.strftime("%d/%m/%Y") if a.published_at else "",
                 "_month": a.published_at.month if a.published_at else None,
+                "_pub_dt": a.published_at,
             }
             all_awards.append(item)
             if src_type == "ao":
@@ -756,11 +760,168 @@ class BuyerRadar:
         monthly_seasonality = [monthly_bins[m] for m in range(1, 13)]
 
         priced_vals = [x["amount_ttc"] for x in all_awards if (x.get("amount_ttc") or 0.0) > 0]
-        devis_vals = [float(x["devis_count"]) for x in all_awards if x.get("devis_count") is not None]
-        avg_devis = round(sum(devis_vals) / len(devis_vals), 1) if devis_vals else None
+        price_corridor = _compute_price_corridor(priced_vals)
+        ticket_distribution = _compute_ticket_distribution(all_awards, total_volume_mad)
+
+        devis_vals = [int(x["devis_count"]) for x in all_awards if isinstance(x.get("devis_count"), int) and x["devis_count"] > 0]
+        d_n = len(devis_vals)
+        avg_devis = round(sum(devis_vals) / d_n, 1) if d_n else None
+        single_devis_cnt = sum(1 for d in devis_vals if d == 1)
+        high_comp_cnt = sum(1 for d in devis_vals if d >= 5)
+        single_devis_pct = round((single_devis_cnt / d_n) * 100.0, 1) if d_n else 0.0
+        high_comp_pct = round((high_comp_cnt / d_n) * 100.0, 1) if d_n else 0.0
+        competition_profile = {
+            "devis_sample_size": d_n,
+            "avg_devis_count": avg_devis,
+            "single_devis_count": single_devis_cnt,
+            "single_devis_pct": single_devis_pct,
+            "high_comp_count": high_comp_cnt,
+            "high_comp_pct": high_comp_pct,
+        }
+
+        # Devis pressure vs median winning price (elasticity)
+        bracket_defs = [
+            ("low", "1–2 devis", lambda d: d <= 2),
+            ("mid", "3–4 devis", lambda d: 3 <= d <= 4),
+            ("high", "5+ devis", lambda d: d >= 5),
+        ]
+        devis_price_brackets: List[Dict[str, Any]] = []
+        for b_key, b_lbl, pred in bracket_defs:
+            b_amts = sorted(
+                float(x["amount_ttc"])
+                for x in all_awards
+                if isinstance(x.get("devis_count"), int) and x["devis_count"] > 0 and pred(x["devis_count"]) and (x.get("amount_ttc") or 0.0) > 0
+            )
+            devis_price_brackets.append({
+                "key": b_key,
+                "label": b_lbl,
+                "count": len(b_amts),
+                "median_mad": _percentile(b_amts, 50.0) if b_amts else 0.0,
+            })
+        low_med = devis_price_brackets[0]["median_mad"] if devis_price_brackets[0]["count"] > 0 else 0.0
+        high_med = devis_price_brackets[2]["median_mad"] if devis_price_brackets[2]["count"] > 0 else 0.0
+        price_compression_pct = round(((high_med - low_med) / low_med) * 100.0, 1) if (low_med > 0 and high_med > 0) else None
+
+        # Supplier concentration at this buyer
+        top1_winner = top_winners[0] if top_winners else None
+        top1_share_pct = round(float(top1_winner["share_pct"]), 1) if top1_winner else 0.0
+        top3_share_pct = round(min(100.0, sum(float(w["share_pct"]) for w in top_winners[:3])), 1)
+        repeat_winners_count = sum(1 for w in top_winners if w["wins_count"] >= 2)
+        supplier_concentration = {
+            "top1_winner_name": top1_winner["winner_name"] if top1_winner else None,
+            "top1_share_pct": top1_share_pct,
+            "top3_share_pct": top3_share_pct,
+            "repeat_winners_count": repeat_winners_count,
+        }
+
+        # Monthly trend (peak, Q4 share, 90d velocity)
+        q4_mad = sum(monthly_bins[m]["total_mad"] for m in (10, 11, 12))
+        q4_share_pct = round((q4_mad / total_volume_mad) * 100.0, 1) if total_volume_mad > 0 else 0.0
+        peak_entry = max(monthly_seasonality, key=lambda m: (m["total_mad"], m["count"]))
+        cutoff_90 = datetime.now(timezone.utc) - timedelta(days=90)
+        wins_90d = 0
+        mad_90d = 0.0
+        for x in all_awards:
+            dt = x.get("_pub_dt")
+            if isinstance(dt, datetime):
+                dt_aware = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+                if dt_aware >= cutoff_90:
+                    wins_90d += 1
+                    mad_90d += float(x.get("amount_ttc") or 0.0)
+        monthly_trend = {
+            "months": monthly_seasonality,
+            "peak_month": peak_entry["month"] if peak_entry["count"] > 0 else None,
+            "peak_label": peak_entry["label"] if peak_entry["count"] > 0 else None,
+            "q4_share_pct": q4_share_pct,
+            "wins_90d": wins_90d,
+            "mad_90d": round(mad_90d, 2),
+        }
+
+        # Before-Sales Engineer Actionable Insights (strictly number-driven)
+        before_sales_insights: List[Dict[str, str]] = []
+        if price_corridor["sample_size"] >= 2:
+            med = round(price_corridor["median_mad"])
+            p25 = round(price_corridor["p25_mad"])
+            p75 = round(price_corridor["p75_mad"])
+            before_sales_insights.append({
+                "tone": "indigo",
+                "icon": "🎯",
+                "title": f"Zone de prix cœur : {p25:,} – {p75:,} DH".replace(",", " "),
+                "detail": f"Médiane à {med:,} DH TTC sur {price_corridor['sample_size']} marché(s) chiffré(s) — calibrer votre offre dans cette fourchette.".replace(",", " "),
+            })
+        if d_n >= 2:
+            if high_comp_pct >= 45.0 or (avg_devis is not None and avg_devis >= 5.0):
+                before_sales_insights.append({
+                    "tone": "rose",
+                    "icon": "⚔️",
+                    "title": f"Forte concurrence : moy. {avg_devis} devis reçus",
+                    "detail": f"{high_comp_pct}% des BDC attirent ≥5 soumissionnaires ; prévoir un chiffrage agressif et des références solides.",
+                })
+            elif single_devis_pct >= 40.0:
+                before_sales_insights.append({
+                    "tone": "emerald",
+                    "icon": "⚡",
+                    "title": f"Appels peu disputés : {single_devis_pct}% en mono-devis",
+                    "detail": f"Moyenne de {avg_devis} devis/BDC ({single_devis_cnt}/{d_n} à 1 seul devis) — excellente fenêtre pour se positionner.",
+                })
+            else:
+                before_sales_insights.append({
+                    "tone": "indigo",
+                    "icon": "⚖️",
+                    "title": f"Concurrence modérée : moy. {avg_devis} devis / BDC",
+                    "detail": f"{single_devis_pct}% en 1 devis · {high_comp_pct}% à ≥5 devis sur {d_n} consultation(s).",
+                })
+        if top1_winner and len(all_awards) >= 2:
+            if top1_share_pct >= 45.0 or len(winner_groups) <= 2:
+                before_sales_insights.append({
+                    "tone": "amber",
+                    "icon": "🔒",
+                    "title": f"Fournisseur dominant : {top1_share_pct}% chez {top1_winner['winner_name'][:34]}",
+                    "detail": f"Top 3 titulaires captent {top3_share_pct}% du volume ({len(winner_groups)} sociétés) — vérifier la spécificité du CPS avant de chiffrer.",
+                })
+            else:
+                before_sales_insights.append({
+                    "tone": "emerald",
+                    "icon": "🏛️",
+                    "title": f"Acheteur ouvert : {len(winner_groups)} titulaires distincts",
+                    "detail": f"Le leader ({top1_winner['winner_name'][:28]}) ne pèse que {top1_share_pct}% (Top 3 : {top3_share_pct}%) — favorable aux nouveaux entrants.",
+                })
+        if lignes_budgetaires:
+            top_line = lignes_budgetaires[0]
+            ex_pct = top_line["exhaustion_pct"]
+            rem_mad = round(top_line["remaining_mad"])
+            if ex_pct >= 80.0:
+                before_sales_insights.append({
+                    "tone": "amber",
+                    "icon": "🚨",
+                    "title": f"Plafond Art. 91 proche ({top_line['ligne_label'][:26]}) : {ex_pct}%",
+                    "detail": f"Reste {rem_mad:,} DH sur 500 000 DH — bascule probable vers un Appel d'Offres (AO) sur cette ligne.".replace(",", " "),
+                })
+            else:
+                before_sales_insights.append({
+                    "tone": "emerald",
+                    "icon": "💳",
+                    "title": f"Marge BDC Art. 91 disponible : {rem_mad:,} DH libres".replace(",", " "),
+                    "detail": f"Ligne principale « {top_line['ligne_label'][:30]} » à {ex_pct}% du plafond annuel 500k DH.",
+                })
+        if q4_share_pct >= 45.0 and peak_entry["count"] > 0:
+            before_sales_insights.append({
+                "tone": "amber",
+                "icon": "📅",
+                "title": f"Pic budgétaire en T4 : {q4_share_pct}% des attributions",
+                "detail": f"Mois le plus actif : {peak_entry['label']} — anticiper le sourçage et les devis fournisseurs avant la clôture.",
+            })
+        elif other_counts.get("Infructueux", 0) >= 2:
+            before_sales_insights.append({
+                "tone": "rose",
+                "icon": "⚠️",
+                "title": f"Taux d'infructueux notable : {other_counts.get('Infructueux', 0)} marché(s)",
+                "detail": "Vérifier strictement les pièces administratives, échantillons et prix plafonds avant dépôt.",
+            })
+
         recent_awards = [
-            {k: v for k, v in x.items() if k != "_month"}
-            for x in all_awards[:30]
+            {k: v for k, v in x.items() if k not in ("_month", "_pub_dt")}
+            for x in all_awards[:50]
         ]
 
         return {
@@ -783,6 +944,14 @@ class BuyerRadar:
             "top_winners": top_winners[:20],
             "sector_breakdown": sector_breakdown,
             "monthly_seasonality": monthly_seasonality,
+            "monthly_trend": monthly_trend,
+            "price_corridor": price_corridor,
+            "ticket_distribution": ticket_distribution,
+            "competition_profile": competition_profile,
+            "devis_price_brackets": devis_price_brackets,
+            "price_compression_pct": price_compression_pct,
+            "supplier_concentration": supplier_concentration,
+            "before_sales_insights": before_sales_insights[:6],
             "recent_awards": recent_awards,
             "summary_kpis": {
                 "total_contracts": len(all_awards),

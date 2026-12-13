@@ -88,7 +88,9 @@ function radarPage() {
         buyerDossierLoading: false,
         buyerDossierYear: new Date().getFullYear(),
         buyerDashboardYear: 0,
-        buyerSubTab: 'overview',
+        buyerSubTab: 'winners',
+        buyerSectorFilter: 'all',
+        buyerAwardSearch: '',
         buyerExpandedLine: 0,
 
         async init() {
@@ -740,7 +742,9 @@ function radarPage() {
             this.companyQuery = cleanName;
             this.mobileTab = 'buyer';
             this.buyerDossierLoading = true;
-            this.buyerSubTab = 'overview';
+            this.buyerSubTab = 'winners';
+            this.buyerSectorFilter = 'all';
+            this.buyerAwardSearch = '';
             this.buyerExpandedLine = 0;
             if (yearOverride !== undefined) this.buyerDashboardYear = yearOverride;
             this.selectedBuyer = { buyer_name: cleanName };
@@ -758,6 +762,40 @@ function radarPage() {
             } finally {
                 this.buyerDossierLoading = false;
             }
+        },
+
+        get filteredBuyerAwards() {
+            const list = this.selectedBuyer?.recent_awards || [];
+            const sec = this.buyerSectorFilter;
+            const q = String(this.buyerAwardSearch || '').trim().toLowerCase();
+            return list.filter((w) => {
+                if (sec && sec !== 'all' && w.ligne_label !== sec) return false;
+                if (q) {
+                    const hay = `${w.title || ''} ${w.winner_name || ''} ${w.reference || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+        },
+
+        maxBuyerMonthlyMad() {
+            const months = this.selectedBuyer?.monthly_trend?.months || this.selectedBuyer?.monthly_seasonality || [];
+            let m = 1;
+            for (const row of months) {
+                const v = Number(row.total_mad || 0);
+                if (v > m) m = v;
+            }
+            return m;
+        },
+
+        maxBuyerTicketBucketCount() {
+            const list = this.selectedBuyer?.ticket_distribution || [];
+            let m = 1;
+            for (const b of list) {
+                const c = Number(b.count || 0);
+                if (c > m) m = c;
+            }
+            return m;
         },
 
         async openBuyerDossier(buyerName, yearOverride = undefined) {
