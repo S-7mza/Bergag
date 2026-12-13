@@ -17,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.api.auth import User, get_current_user, get_file_download_user
+from src.api.auth import User, get_current_user
 from src.database.session import get_db_session
 from src.engine.buyer_radar import BuyerRadar
 from src.engine.competitor_radar import CompetitorRadar
@@ -149,7 +149,7 @@ async def export_radar_entity_pdf(
     name: str = Query(..., min_length=1, max_length=300),
     year: Optional[int] = Query(None),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(get_file_download_user),
+    user: User = Depends(get_current_user),
 ):
     profile = await _fetch_entity_profile(
         entity_type=entity_type,

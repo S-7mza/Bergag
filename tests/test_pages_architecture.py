@@ -1090,7 +1090,7 @@ def test_radar_buyer_search_and_360_dashboard_wired():
 def test_radar_share_link_and_pdf_export(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock, patch
     from src.api.routes import radar_shares
-    from src.api.auth import User, get_current_user, get_file_download_user
+    from src.api.auth import User, get_current_user
     from src.database.session import get_db_session
     from src.engine.pdf_radar import build_radar_entity_pdf_bytes
 
@@ -1120,7 +1120,6 @@ def test_radar_share_link_and_pdf_export(tmp_path, monkeypatch):
         avatar_color="#6366f1", permissions=["view:radar"], is_active=True,
     )
     app.dependency_overrides[get_current_user] = lambda: user
-    app.dependency_overrides[get_file_download_user] = lambda: user
     app.dependency_overrides[get_db_session] = lambda: AsyncMock()
     try:
         with patch.object(radar_shares, "_fetch_entity_profile", AsyncMock(return_value=sample_buyer)):
