@@ -76,11 +76,11 @@
                         <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">Acheteurs clients</span>
                         <div class="flex flex-wrap gap-1.5">
                             <template x-for="cb in (competitorDossier.top_client_buyers_detail || [])" :key="cb.buyer_name">
-                                <button type="button" @click="competitorDossierOpen = false; openBuyerDossier(cb.buyer_name)"
-                                        class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-indigo-500/15 text-slate-300 border border-slate-800 text-[11px]">
+                                <a :href="'/radar?tab=buyer&buyer_entity=' + encodeURIComponent(cb.buyer_name || '')"
+                                   class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-indigo-500/15 text-slate-300 border border-slate-800 text-[11px] inline-flex items-center">
                                     <span x-text="cb.buyer_name"></span>
                                     <span class="font-mono text-indigo-300 ml-1" x-text="'(' + cb.wins_count + '×)'"></span>
-                                </button>
+                                </a>
                             </template>
                         </div>
                     </div>
@@ -156,6 +156,11 @@
                 <button type="button" @click="openBuyerDossier(buyerDossier?.buyer_name, 0)"
                         :class="buyerDossierYear === 0 ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
                         class="px-2 py-1 rounded-lg border text-[11px] font-mono font-bold">Tout</button>
+                <a x-show="buyerDossier?.buyer_name"
+                   :href="'/radar?tab=buyer&buyer_entity=' + encodeURIComponent(buyerDossier?.buyer_name || '')"
+                   class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold shrink-0">
+                    📊 Dashboard 360° ↗
+                </a>
                 <button type="button"
                         x-show="buyerDossier?.buyer_name"
                         @click="$store.notifications && $store.notifications.toggleWatch('buyer', buyerDossier.buyer_name, buyerDossier.buyer_name)"
@@ -357,9 +362,9 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
                         <div>
                             <span class="text-[10px] text-slate-500 block uppercase font-mono">Acheteur Public</span>
-                            <button type="button" @click="openBuyerDossier(awardDetailData.buyer_name)"
-                                    class="font-semibold text-slate-100 hover:text-indigo-300 underline decoration-slate-700 text-left"
-                                    x-text="awardDetailData.buyer_name || 'Organisme Public'"></button>
+                            <a :href="'/radar?tab=buyer&buyer_entity=' + encodeURIComponent(awardDetailData.buyer_name || '')"
+                               class="font-semibold text-slate-100 hover:text-indigo-300 underline decoration-slate-700 text-left inline-block"
+                               x-text="awardDetailData.buyer_name || 'Organisme Public'"></a>
                         </div>
                         <div>
                             <span class="text-[10px] text-slate-500 block uppercase font-mono">Date d'attribution / Réf</span>
