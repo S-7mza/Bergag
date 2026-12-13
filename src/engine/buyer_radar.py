@@ -103,12 +103,21 @@ class BuyerRadar:
         self.session = session
 
     async def search_buyers(self, query: str, limit: int = 8) -> List[Dict[str, Any]]:
-        """Fast autocomplete search across public buyers (all years, BDC + AO)."""
+        """Fast token-based autocomplete search across public buyers (all years, BDC + AO)."""
+        import re
+        from sqlalchemy import and_
+        from src.engine.competitor_radar import _escape_like
+
         clean_q = (query or "").strip()
         if len(clean_q) < 2:
             return []
-        from src.engine.competitor_radar import _escape_like
-        escaped = _escape_like(clean_q)
+        tokens = [t for t in re.split(r"[\s\-–_/]+", clean_q) if t]
+        if not tokens:
+            return []
+        conditions = [
+            Award.buyer_name_raw.ilike(f"%{_escape_like(tok)}%", escape="\\")
+            for tok in tokens[:6]
+        ]
         stmt = (
             select(
                 Award.buyer_name_raw.label("buyer_name"),
@@ -116,20 +125,40 @@ class BuyerRadar:
                 func.coalesce(func.sum(Award.amount_ttc), 0).label("total_mad"),
             )
             .where(Award.status == "Attribué")
-            .where(Award.buyer_name_raw.ilike(f"%{escaped}%", escape="\\"))
+            .where(and_(*conditions))
             .group_by(Award.buyer_name_raw)
             .order_by(desc("total_mad"), desc("total_contracts"))
             .limit(limit)
         )
         res = await self.session.execute(stmt)
         rows = res.all()
-        return [
+        results = [
             {
                 "buyer_name": r.buyer_name,
                 "total_contracts": int(r.total_contracts or 0),
                 "total_mad": round(float(r.total_mad or 0.0), 2),
             }
             for r in rows
+            if getattr(r, "buyer_name", None)
+        ]
+        if results:
+            return results
+
+        # Fallback: match Buyer.official_name if buyer only has active tenders (no awards yet)
+        buyer_conds = [
+            Buyer.official_name.ilike(f"%{_escape_like(tok)}%", escape="\\")
+            for tok in tokens[:6]
+        ]
+        b_stmt = (
+            select(Buyer.official_name.label("buyer_name"))
+            .where(and_(*buyer_conds))
+            .order_by(Buyer.official_name.asc())
+            .limit(limit)
+        )
+        b_res = await self.session.execute(b_stmt)
+        return [
+            {"buyer_name": r.buyer_name, "total_contracts": 0, "total_mad": 0.0}
+            for r in b_res.all()
             if getattr(r, "buyer_name", None)
         ]
 

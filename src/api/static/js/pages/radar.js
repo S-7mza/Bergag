@@ -584,9 +584,12 @@ function radarPage() {
                         } else {
                             await this.openCompetitorDossier(this.companySuggestions[0].winner_name, null);
                         }
+                    } else {
+                        this.companySuggestOpen = true;
+                        Alpine.store('app').showToast('Sélectionnez un acheteur ou une société dans la liste.', 'info');
                     }
                 } else if (openTopOnExact && totalHits === 0) {
-                    await this.openCompetitorDossier(q, null);
+                    Alpine.store('app').showToast('Aucune société ni acheteur trouvé pour « ' + q + ' ».', 'warning');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur recherche société / acheteur.', 'error');
