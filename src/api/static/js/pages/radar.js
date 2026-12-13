@@ -92,6 +92,9 @@ function radarPage() {
         buyerSectorFilter: 'all',
         buyerAwardSearch: '',
         buyerExpandedLine: 0,
+        awardModalOpen: false,
+        awardModalLoading: false,
+        awardModalData: null,
 
         async init() {
             window.__bergagPullRefreshHandler = () => this.fetchMarketRadar();
@@ -818,6 +821,27 @@ function radarPage() {
                 Alpine.store('app').showToast('Erreur ouverture dossier acheteur.', 'error');
             } finally {
                 this.buyerDossierLoading = false;
+            }
+        },
+
+        async openAwardModal(awardId) {
+            if (!awardId) return;
+            this.awardModalOpen = true;
+            this.awardModalLoading = true;
+            this.awardModalData = null;
+            try {
+                const res = await window.BergagAPI.get(`/api/analytics/awards/${encodeURIComponent(awardId)}`);
+                if (res.ok) {
+                    this.awardModalData = await res.json();
+                } else {
+                    Alpine.store('app').showToast('Détail attribution introuvable.', 'warning');
+                    this.awardModalOpen = false;
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur chargement attribution.', 'error');
+                this.awardModalOpen = false;
+            } finally {
+                this.awardModalLoading = false;
             }
         },
     };

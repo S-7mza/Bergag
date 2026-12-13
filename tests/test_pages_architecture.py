@@ -1042,6 +1042,7 @@ def test_radar_buyer_search_and_360_dashboard_wired():
     assert "Secteurs d'Achat" in html
     assert "filteredBuyerAwards" in html
     assert "Élasticité Prix selon Nombre de Devis" in html
+    assert "openAwardModal(" in html
     avis_html = client.get("/avis/1").text
     assert "/radar?tab=buyer&amp;buyer_entity=" in avis_html or "/radar?tab=buyer&buyer_entity=" in avis_html
     ao_html = client.get("/ao/1").text

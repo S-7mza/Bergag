@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261213c"></script>
+<script src="/static/js/pages/radar.js?v=20261213d"></script>
 {% endblock %}
 
 {% block content %}
@@ -1204,6 +1204,12 @@
                                        class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-indigo-300 text-[11px] font-semibold whitespace-nowrap">
                                         Ouvrir →
                                     </a>
+                                    <button type="button"
+                                            x-show="!w.tender_id && w.award_id"
+                                            @click="openAwardModal(w.award_id)"
+                                            class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 text-[11px] font-semibold whitespace-nowrap">
+                                        Détail →
+                                    </button>
                                 </div>
                             </div>
                         </template>
@@ -1687,7 +1693,20 @@
                                                     <span x-show="bdc.devis_count != null" x-text="' · ' + bdc.devis_count + ' devis'"></span>
                                                 </div>
                                             </div>
-                                            <span class="font-mono font-bold text-emerald-300 shrink-0" x-text="formatCompactMad(bdc.amount_ttc)"></span>
+                                            <div class="flex items-center gap-2 shrink-0">
+                                                <span class="font-mono font-bold text-emerald-300" x-text="formatCompactMad(bdc.amount_ttc)"></span>
+                                                <a x-show="bdc.tender_id"
+                                                   :href="(bdc.source_type === 'ao' ? '/ao/' : '/avis/') + bdc.tender_id"
+                                                   class="px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-indigo-300 text-[10px] font-semibold whitespace-nowrap">
+                                                    Ouvrir →
+                                                </a>
+                                                <button type="button"
+                                                        x-show="!bdc.tender_id && bdc.award_id"
+                                                        @click="openAwardModal(bdc.award_id)"
+                                                        class="px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 text-[10px] font-semibold whitespace-nowrap">
+                                                    Détail →
+                                                </button>
+                                            </div>
                                         </div>
                                     </template>
                                 </div>
@@ -1716,7 +1735,20 @@
                                                 class="text-cyan-300 hover:underline font-medium" x-text="aw.winner_name || '—'"></button>
                                     </div>
                                 </div>
-                                <span class="font-mono font-bold text-emerald-300 shrink-0" x-text="formatCompactMad(aw.amount_ttc)"></span>
+                                <div class="flex items-center gap-2.5 shrink-0">
+                                    <span class="font-mono font-bold text-emerald-300" x-text="formatCompactMad(aw.amount_ttc)"></span>
+                                    <a x-show="aw.tender_id"
+                                       :href="(aw.source_type === 'ao' ? '/ao/' : '/avis/') + aw.tender_id"
+                                       class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-indigo-300 text-[11px] font-semibold whitespace-nowrap">
+                                        Ouvrir →
+                                    </a>
+                                    <button type="button"
+                                            x-show="!aw.tender_id && aw.award_id"
+                                            @click="openAwardModal(aw.award_id)"
+                                            class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 text-[11px] font-semibold whitespace-nowrap">
+                                        Détail →
+                                    </button>
+                                </div>
                             </div>
                         </template>
                     </div>
@@ -1807,12 +1839,81 @@
                                             <div class="flex items-center justify-between gap-2 text-slate-400">
                                                 <span class="truncate" x-text="ao.reference + ' · ' + ao.winner_name + ' · ' + ao.awarded_at"></span>
                                                 <a x-show="ao.tender_id" :href="'/ao/' + ao.tender_id" class="text-[10px] font-mono text-cyan-300 underline shrink-0">AO &rarr;</a>
+                                                <button type="button" x-show="!ao.tender_id && ao.award_id" @click="openAwardModal(ao.award_id)" class="text-[10px] font-mono text-cyan-300 underline shrink-0">Détail &rarr;</button>
                                             </div>
                                         </div>
                                     </template>
                                 </div>
                             </div>
                         </template>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+
+    <!-- Award Detail Modal (Fallback when Tender Avis/AO link is unavailable) -->
+    <div x-show="awardModalOpen" x-cloak role="dialog" aria-modal="true" @keydown.escape.window="awardModalOpen = false"
+         class="fixed inset-0 z-[60] overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+        <div @click.away="awardModalOpen = false"
+             class="bg-slate-900 rounded-2xl border border-slate-800 max-w-xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+            <div class="px-4 py-3 sm:px-5 sm:py-4 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/70">
+                <div class="min-w-0">
+                    <span class="text-[10px] font-mono uppercase text-cyan-400 block">Détail Attribution Marché</span>
+                    <h3 class="text-sm font-bold text-white truncate" x-text="awardModalData?.reference || 'Chargement...'"></h3>
+                </div>
+                <button type="button" @click="awardModalOpen = false" aria-label="Fermer le détail"
+                        class="min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-slate-400 hover:text-white text-lg">&times;</button>
+            </div>
+            <div class="p-4 sm:p-5 overflow-y-auto space-y-3 text-xs">
+                <div x-show="awardModalLoading" class="py-8 text-center text-slate-400">Chargement des détails...</div>
+                <template x-if="!awardModalLoading && awardModalData">
+                    <div class="space-y-3">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="px-2 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/35 text-indigo-300 font-mono text-[10px] uppercase"
+                                  x-text="awardModalData.source_type || 'bdc'"></span>
+                            <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-[10px]"
+                                  x-text="awardModalData.status || 'Attribué'"></span>
+                            <span x-show="awardModalData.devis_count != null"
+                                  class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[10px]"
+                                  x-text="awardModalData.devis_count + ' devis reçus'"></span>
+                        </div>
+                        <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 font-semibold text-slate-100 leading-relaxed"
+                             x-text="awardModalData.title"></div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
+                                <span class="text-[10px] font-mono uppercase text-slate-500 block">Acheteur Public</span>
+                                <button type="button" @click="awardModalOpen = false; openBuyerDashboard(awardModalData.buyer_name, 0)"
+                                        class="font-bold text-emerald-300 hover:underline text-left"
+                                        x-text="awardModalData.buyer_name || '—'"></button>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
+                                <span class="text-[10px] font-mono uppercase text-slate-500 block">Titulaire Attributaire</span>
+                                <button type="button" @click="awardModalOpen = false; openCompetitorDossier(awardModalData.winner_name, null)"
+                                        class="font-bold text-cyan-300 hover:underline text-left"
+                                        x-text="awardModalData.winner_name || '—'"></button>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
+                                <span class="text-[10px] font-mono uppercase text-slate-500 block">Montant Attribué TTC</span>
+                                <span class="font-mono font-black text-sm text-emerald-400"
+                                      x-text="awardModalData.amount_ttc ? (Math.round(awardModalData.amount_ttc).toLocaleString('fr-FR') + ' DH') : 'Non publié'"></span>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
+                                <span class="text-[10px] font-mono uppercase text-slate-500 block">Date d'attribution</span>
+                                <span class="font-mono font-semibold text-slate-200" x-text="awardModalData.awarded_at || '—'"></span>
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                            <a x-show="awardModalData.tender_id"
+                               :href="(awardModalData.source_type === 'ao' ? '/ao/' : '/avis/') + awardModalData.tender_id"
+                               class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
+                                Ouvrir Consultation Complète &rarr;
+                            </a>
+                            <button type="button" @click="awardModalOpen = false"
+                                    class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">
+                                Fermer
+                            </button>
+                        </div>
                     </div>
                 </template>
             </div>
