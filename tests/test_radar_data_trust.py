@@ -405,3 +405,46 @@ def test_medical_repair_not_hijacked_by_nettoyage_maintenance():
 
     generic_rep = classify_award_sector("Réparation d'un appareil spécifique non listé")
     assert generic_rep["slug"] != "nettoyage_gardiennage"
+
+
+@pytest.mark.asyncio
+async def test_buyer_dossier_returns_360_analytics_and_insights():
+    from src.engine.buyer_radar import BuyerRadar
+
+    now = datetime.now(timezone.utc)
+    a1 = Award(
+        compound_ref_key="B:1:2026", reference="01/2026", buyer_name_raw="CHU TEST",
+        title_raw="Fourniture de matériel médical", winner_name="MEDTECH SARL",
+        amount_ttc=Decimal("120000"), devis_received_count=2, status="Attribué",
+        published_at=now, sector_slug="medical_pharma",
+    )
+    a2 = Award(
+        compound_ref_key="B:2:2026", reference="02/2026", buyer_name_raw="CHU TEST",
+        title_raw="Acquisition de réactifs laboratoire", winner_name="LABO PRO SARL",
+        amount_ttc=Decimal("240000"), devis_received_count=6, status="Attribué",
+        published_at=now, sector_slug="medical_pharma",
+    )
+
+    years_res = MagicMock()
+    years_res.all.return_value = [MagicMock(yr=now.year)]
+    awards_res = MagicMock()
+    awards_res.all.return_value = [(a1, "bdc"), (a2, "bdc")]
+    other_res = MagicMock()
+    other_res.all.return_value = []
+    active_cnt_res = MagicMock()
+    active_cnt_res.scalar.return_value = 0
+
+    session = AsyncMock()
+    session.execute.side_effect = [years_res, awards_res, other_res, active_cnt_res]
+
+    dossier = await BuyerRadar(session).get_buyer_dossier("CHU TEST", year=0)
+    assert dossier["found"] is True
+    assert dossier["price_corridor"]["sample_size"] == 2
+    assert dossier["price_corridor"]["median_mad"] == 180000.0
+    assert any(b["count"] > 0 for b in dossier["ticket_distribution"])
+    assert dossier["monthly_trend"]["wins_90d"] == 2
+    assert dossier["monthly_trend"]["mad_90d"] == 360000.0
+    assert dossier["monthly_trend"]["peak_label"] is not None
+    assert any(b["count"] > 0 for b in dossier["devis_price_brackets"])
+    assert dossier["price_compression_pct"] == 100.0
+    assert len(dossier["before_sales_insights"]) >= 3
