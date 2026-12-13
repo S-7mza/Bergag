@@ -1029,3 +1029,47 @@ def test_radar_company_dashboard_view_and_search_wired():
     assert "get filteredCompanyWins()" in radar_js
     assert "params.get('competitor')" in radar_js
     assert "openCompetitorDossier(" in radar_js
+
+
+def test_radar_buyer_search_and_360_dashboard_wired():
+    res = client.get("/radar")
+    assert res.status_code == 200
+    html = res.text
+    assert "buyerSuggestions" in html
+    assert "Acheteurs Clients (Entités Publiques)" in html
+    assert "mobileTab === 'buyer'" in html
+    assert "Dashboard Acheteur 360°" in html
+    assert "Secteurs d'Achat" in html
+    assert "Saisonnalité d'Attribution" in html
+
+    radar_js = client.get("/static/js/pages/radar.js").text
+    assert "/api/analytics/buyers/search?" in radar_js
+    assert "openBuyerDashboard(" in radar_js
+
+    # Verify /api/analytics/buyers/search endpoint route exists and responds
+    from unittest.mock import AsyncMock, MagicMock
+    from src.database.session import get_db_session
+    from src.api.auth import User, get_current_user
+
+    mock_session = AsyncMock()
+    mock_result = MagicMock()
+    mock_result.all.return_value = [
+        MagicMock(buyer_name="POLYCLINIQUE CNSS DERB GHALLEF", total_contracts=4, total_mad=320000.0)
+    ]
+    mock_session.execute.return_value = mock_result
+    user = User(
+        id="1", email="a@b.ma", full_name="A", title="Analyst", role="analyst",
+        avatar_color="#6366f1", permissions=["view:radar"], is_active=True,
+    )
+    app.dependency_overrides[get_db_session] = lambda: mock_session
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        sres = client.get("/api/analytics/buyers/search?q=CNSS")
+        assert sres.status_code == 200
+        data = sres.json()
+        assert len(data) == 1
+        assert data[0]["buyer_name"] == "POLYCLINIQUE CNSS DERB GHALLEF"
+        assert data[0]["total_contracts"] == 4
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+        app.dependency_overrides.pop(get_current_user, None)

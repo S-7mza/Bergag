@@ -79,6 +79,7 @@ function radarPage() {
         previousRadarTab: 'competitors',
         companyQuery: '',
         companySuggestions: [],
+        buyerSuggestions: [],
         companySuggestOpen: false,
         companySuggestLoading: false,
         _companySuggestTimer: null,
@@ -86,6 +87,8 @@ function radarPage() {
         buyerDossierOpen: false,
         buyerDossierLoading: false,
         buyerDossierYear: new Date().getFullYear(),
+        buyerDashboardYear: 0,
+        buyerSubTab: 'overview',
         buyerExpandedLine: 0,
 
         async init() {
@@ -105,6 +108,7 @@ function radarPage() {
 
             const params = new URLSearchParams(window.location.search);
             const deepCompetitor = (params.get('competitor') || params.get('company') || '').trim();
+            const deepBuyer = (params.get('buyer_entity') || '').trim();
             if (params.get('winner')) this.radarFilters.winner = params.get('winner');
             if (params.get('keyword')) this.radarFilters.keyword = params.get('keyword');
             if (params.get('buyer')) this.radarFilters.buyer = params.get('buyer');
@@ -116,12 +120,15 @@ function radarPage() {
                 this.radarFilters.nature = foundTag ? foundTag.id : rawNat;
             }
             if (params.get('source_type')) this.radarFilters.sourceType = params.get('source_type');
-            if (params.get('tab') && ['buyers', 'competitors', 'company', 'market'].includes(params.get('tab'))) {
+            if (params.get('tab') && ['buyers', 'competitors', 'company', 'buyer', 'market'].includes(params.get('tab'))) {
                 this.mobileTab = params.get('tab');
             }
 
             const tasks = [this.fetchMarketRadar()];
-            if (deepCompetitor) {
+            if (deepBuyer) {
+                this.companyQuery = deepBuyer;
+                tasks.push(this.openBuyerDashboard(deepBuyer, 0));
+            } else if (deepCompetitor) {
                 this.companyQuery = deepCompetitor;
                 tasks.push(this.openCompetitorDossier(deepCompetitor, null));
             }
@@ -137,6 +144,9 @@ function radarPage() {
             if (this.radarFilters.sourceType && this.radarFilters.sourceType !== 'bdc') params.set('source_type', this.radarFilters.sourceType);
             if (this.selectedCompetitor?.winner_name && this.mobileTab === 'company') {
                 params.set('competitor', this.selectedCompetitor.winner_name);
+            }
+            if (this.selectedBuyer?.buyer_name && this.mobileTab === 'buyer') {
+                params.set('buyer_entity', this.selectedBuyer.buyer_name);
             }
             if (this.mobileTab && this.mobileTab !== 'buyers') params.set('tab', this.mobileTab);
             const qs = params.toString();
@@ -512,6 +522,7 @@ function radarPage() {
             const q = String(this.companyQuery || '').trim();
             if (q.length < 2) {
                 this.companySuggestions = [];
+                this.buyerSuggestions = [];
                 this.companySuggestOpen = false;
                 return;
             }
@@ -522,53 +533,72 @@ function radarPage() {
             const q = String(this.companyQuery || '').trim();
             if (!q) {
                 this.companySuggestions = [];
+                this.buyerSuggestions = [];
                 this.companySuggestOpen = false;
                 if (openTopOnExact) {
-                    this.mobileTab = 'company';
-                    this.syncUrl();
                     const inp = typeof document !== 'undefined' ? document.getElementById('radar-company-search') : null;
                     if (inp) inp.focus();
-                    Alpine.store('app').showToast("Saisissez le nom d'une société ou choisissez-en une ci-dessous.", 'info');
+                    Alpine.store('app').showToast("Saisissez le nom d'une société ou d'un acheteur public.", 'info');
                 }
                 return;
             }
             this.companySuggestLoading = true;
             try {
-                const params = new URLSearchParams({
+                const compParams = new URLSearchParams({
                     winner: q,
-                    limit: '10',
+                    limit: '6',
                     page: '1',
                     source_type: 'all',
                     sort_by: 'amount',
                 });
-                const res = await window.BergagAPI.get('/api/analytics/competitors?' + params.toString());
-                if (res.ok) {
-                    const rows = await res.json();
-                    this.companySuggestions = Array.isArray(rows) ? rows : [];
-                    this.companySuggestOpen = this.companySuggestions.length > 0;
-                    if (openTopOnExact && this.companySuggestions.length > 0) {
-                        const exact = this.companySuggestions.find(
-                            (r) => String(r.winner_name || '').trim().toLowerCase() === q.toLowerCase()
-                        );
-                        if (exact || this.companySuggestions.length === 1) {
-                            const pick = exact || this.companySuggestions[0];
-                            this.companySuggestOpen = false;
-                            await this.openCompetitorDossier(pick.winner_name, null);
+                const buyerParams = new URLSearchParams({ q, limit: '6' });
+                const [compRes, buyerRes] = await Promise.all([
+                    window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString()),
+                    window.BergagAPI.get('/api/analytics/buyers/search?' + buyerParams.toString()),
+                ]);
+                const compRows = compRes.ok ? await compRes.json() : [];
+                const buyerRows = buyerRes.ok ? await buyerRes.json() : [];
+                this.companySuggestions = Array.isArray(compRows) ? compRows : [];
+                this.buyerSuggestions = Array.isArray(buyerRows) ? buyerRows : [];
+                const totalHits = this.companySuggestions.length + this.buyerSuggestions.length;
+                this.companySuggestOpen = totalHits > 0;
+
+                if (openTopOnExact && totalHits > 0) {
+                    const qLow = q.toLowerCase();
+                    const exactComp = this.companySuggestions.find(
+                        (r) => String(r.winner_name || '').trim().toLowerCase() === qLow
+                    );
+                    const exactBuyer = this.buyerSuggestions.find(
+                        (b) => String(b.buyer_name || '').trim().toLowerCase() === qLow
+                    );
+                    if (exactBuyer && !exactComp) {
+                        this.companySuggestOpen = false;
+                        await this.openBuyerDashboard(exactBuyer.buyer_name, 0);
+                    } else if (exactComp && !exactBuyer) {
+                        this.companySuggestOpen = false;
+                        await this.openCompetitorDossier(exactComp.winner_name, null);
+                    } else if (totalHits === 1) {
+                        this.companySuggestOpen = false;
+                        if (this.buyerSuggestions.length === 1) {
+                            await this.openBuyerDashboard(this.buyerSuggestions[0].buyer_name, 0);
+                        } else {
+                            await this.openCompetitorDossier(this.companySuggestions[0].winner_name, null);
                         }
-                    } else if (openTopOnExact && this.companySuggestions.length === 0) {
-                        // Direct exact lookup fallback in case it appears outside top limit
-                        await this.openCompetitorDossier(q, null);
                     }
+                } else if (openTopOnExact && totalHits === 0) {
+                    await this.openCompetitorDossier(q, null);
                 }
             } catch (e) {
-                Alpine.store('app').showToast('Erreur recherche société.', 'error');
+                Alpine.store('app').showToast('Erreur recherche société / acheteur.', 'error');
             } finally {
                 this.companySuggestLoading = false;
             }
         },
 
         backToRadarLists() {
-            this.mobileTab = (this.previousRadarTab && this.previousRadarTab !== 'company') ? this.previousRadarTab : 'competitors';
+            this.mobileTab = (this.previousRadarTab && !['company', 'buyer'].includes(this.previousRadarTab))
+                ? this.previousRadarTab
+                : 'buyers';
             this.syncUrl();
         },
 
@@ -693,6 +723,38 @@ function radarPage() {
                 if (num > maxVal) maxVal = num;
             }
             return maxVal;
+        },
+
+        async openBuyerDashboard(buyerName, yearOverride = undefined) {
+            if (!buyerName) return;
+            const cleanName = String(buyerName).trim();
+            if (this.mobileTab !== 'buyer') {
+                this.previousRadarTab = this.mobileTab || 'buyers';
+            }
+            this.buyerDossierOpen = false;
+            this.dossierOpen = false;
+            this.companySuggestOpen = false;
+            this.companyQuery = cleanName;
+            this.mobileTab = 'buyer';
+            this.buyerDossierLoading = true;
+            this.buyerSubTab = 'overview';
+            this.buyerExpandedLine = 0;
+            if (yearOverride !== undefined) this.buyerDashboardYear = yearOverride;
+            this.selectedBuyer = { buyer_name: cleanName };
+            this.syncUrl();
+            const yr = this.buyerDashboardYear !== null && this.buyerDashboardYear !== undefined ? this.buyerDashboardYear : 0;
+            try {
+                const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(cleanName)}?year=${encodeURIComponent(yr)}`);
+                if (res.ok) {
+                    this.selectedBuyer = await res.json();
+                } else {
+                    this.selectedBuyer = { buyer_name: cleanName, found: false, lignes_budgetaires: [], ao_awards: [] };
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur chargement dashboard acheteur.', 'error');
+            } finally {
+                this.buyerDossierLoading = false;
+            }
         },
 
         async openBuyerDossier(buyerName, yearOverride = undefined) {

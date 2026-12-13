@@ -11,12 +11,14 @@ from src.engine.competitor_radar import (
     build_nature_filter_expr,
     build_tender_nature_filter_expr,
     classify_award_nature,
+    classify_award_sector,
     sector_label_for_slug,
     _has_null_sector_slug,
     _is_ao_award_expr,
     _is_postgres_session,
     _resolve_award_source_type,
 )
+from src.ingestion.utils import company_group_key
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +101,37 @@ class BuyerRadar:
     """
     def __init__(self, session: AsyncSession):
         self.session = session
+
+    async def search_buyers(self, query: str, limit: int = 8) -> List[Dict[str, Any]]:
+        """Fast autocomplete search across public buyers (all years, BDC + AO)."""
+        clean_q = (query or "").strip()
+        if len(clean_q) < 2:
+            return []
+        from src.engine.competitor_radar import _escape_like
+        escaped = _escape_like(clean_q)
+        stmt = (
+            select(
+                Award.buyer_name_raw.label("buyer_name"),
+                func.count(Award.id).label("total_contracts"),
+                func.coalesce(func.sum(Award.amount_ttc), 0).label("total_mad"),
+            )
+            .where(Award.status == "Attribué")
+            .where(Award.buyer_name_raw.ilike(f"%{escaped}%", escape="\\"))
+            .group_by(Award.buyer_name_raw)
+            .order_by(desc("total_mad"), desc("total_contracts"))
+            .limit(limit)
+        )
+        res = await self.session.execute(stmt)
+        rows = res.all()
+        return [
+            {
+                "buyer_name": r.buyer_name,
+                "total_contracts": int(r.total_contracts or 0),
+                "total_mad": round(float(r.total_mad or 0.0), 2),
+            }
+            for r in rows
+            if getattr(r, "buyer_name", None)
+        ]
 
     async def get_buyer_spending_velocity(
         self,
@@ -461,6 +494,33 @@ class BuyerRadar:
         active_scalar = active_res.scalar()
         active_tenders_count = int(active_scalar) if isinstance(active_scalar, (int, float)) else 0
 
+        active_tenders: List[Dict[str, Any]] = []
+        if active_tenders_count > 0:
+            active_list_stmt = (
+                select(Tender)
+                .join(Buyer, Tender.buyer_id == Buyer.id)
+                .where(Buyer.official_name.ilike(clean_buyer))
+                .where(Tender.status == "active")
+                .order_by(Tender.deadline_at.asc().nullslast(), desc(Tender.published_at))
+                .limit(15)
+            )
+            active_list_res = await self.session.execute(active_list_stmt)
+            active_objs = active_list_res.scalars().all()
+            if isinstance(active_objs, list):
+                for t_obj in active_objs:
+                    if not hasattr(t_obj, "portal_id"):
+                        continue
+                    src = (getattr(t_obj, "source_type", None) or "bdc").lower()
+                    pid = getattr(t_obj, "portal_id", None)
+                    active_tenders.append({
+                        "portal_id": pid,
+                        "reference": getattr(t_obj, "reference", None) or "",
+                        "title": getattr(t_obj, "title", None) or "",
+                        "source_type": src,
+                        "deadline_at": t_obj.deadline_at.strftime("%d/%m/%Y %H:%M") if getattr(t_obj, "deadline_at", None) else "",
+                        "detail_url": f"/ao/{pid}" if src == "ao" else f"/avis/{pid}",
+                    })
+
         if not rows:
             return {
                 "buyer_name": buyer_name,
@@ -469,6 +529,11 @@ class BuyerRadar:
                 "years_available": years_available,
                 "lignes_budgetaires": [],
                 "ao_awards": [],
+                "active_tenders": active_tenders,
+                "top_winners": [],
+                "sector_breakdown": [],
+                "monthly_seasonality": [],
+                "summary_kpis": {},
                 "reconciliation": {
                     "active_tenders_count": active_tenders_count,
                     "infructueux_count": other_counts.get("Infructueux", 0),
@@ -480,23 +545,33 @@ class BuyerRadar:
         bdc_by_line: Dict[str, List[Dict[str, Any]]] = {}
         all_bdcs: List[Dict[str, Any]] = []
         ao_awards: List[Dict[str, Any]] = []
+        all_awards: List[Dict[str, Any]] = []
 
         for a, t_src in rows:
             src_type = _resolve_award_source_type(a, t_src)
             amt = float(a.amount_ttc or 0.0)
-            ligne = classify_award_nature(a.title_raw)
+            sec_slug = getattr(a, "sector_slug", None)
+            if sec_slug:
+                ligne = sector_label_for_slug(sec_slug)
+            else:
+                sec_info = classify_award_sector(a.title_raw)
+                sec_slug = sec_info["slug"]
+                ligne = sec_info["label"]
             item = {
                 "award_id": str(a.id),
                 "tender_id": a.tender_id,
                 "reference": a.reference,
                 "title": a.title_raw,
                 "ligne_label": ligne,
+                "sector_slug": sec_slug,
                 "source_type": src_type,
                 "winner_name": a.winner_name,
                 "amount_ttc": amt,
                 "devis_count": a.devis_received_count,
                 "awarded_at": a.published_at.strftime("%d/%m/%Y") if a.published_at else "",
+                "_month": a.published_at.month if a.published_at else None,
             }
+            all_awards.append(item)
             if src_type == "ao":
                 ao_awards.append(item)
             else:
@@ -532,6 +607,132 @@ class BuyerRadar:
             else None
         )
         zero_amount_bdc_count = sum(1 for x in all_bdcs if (x.get("amount_ttc") or 0.0) <= 0.0)
+        total_bdc_mad = round(sum(x["amount_ttc"] for x in all_bdcs), 2)
+        total_ao_mad = round(sum(x["amount_ttc"] for x in ao_awards), 2)
+        total_volume_mad = round(total_bdc_mad + total_ao_mad, 2)
+
+        # Before-Sales 360: Top winning competitors at this buyer
+        winner_groups: Dict[str, Dict[str, Any]] = {}
+        for x in all_awards:
+            w_raw = (x.get("winner_name") or "").strip()
+            if not w_raw or w_raw in ("—", AO_PLACEHOLDER_WINNER):
+                continue
+            w_key = company_group_key(w_raw) or w_raw.lower()
+            entry = winner_groups.setdefault(
+                w_key,
+                {
+                    "winner_name": w_raw,
+                    "wins_count": 0,
+                    "bdc_wins": 0,
+                    "ao_wins": 0,
+                    "total_mad": 0.0,
+                    "devis_sum": 0.0,
+                    "devis_cnt": 0,
+                    "last_awarded_at": x.get("awarded_at") or "",
+                    "_sectors": {},
+                },
+            )
+            if len(w_raw) > len(entry["winner_name"]):
+                entry["winner_name"] = w_raw
+            entry["wins_count"] += 1
+            if x["source_type"] == "ao":
+                entry["ao_wins"] += 1
+            else:
+                entry["bdc_wins"] += 1
+            entry["total_mad"] += float(x.get("amount_ttc") or 0.0)
+            if x.get("devis_count") is not None:
+                entry["devis_sum"] += float(x["devis_count"])
+                entry["devis_cnt"] += 1
+            sec_lbl = x.get("ligne_label") or "Autre / Divers"
+            entry["_sectors"][sec_lbl] = entry["_sectors"].get(sec_lbl, 0) + 1
+
+        top_winners: List[Dict[str, Any]] = []
+        for entry in winner_groups.values():
+            top_secs = [s for s, _ in sorted(entry["_sectors"].items(), key=lambda kv: -kv[1])[:2]]
+            top_winners.append({
+                "winner_name": entry["winner_name"],
+                "wins_count": entry["wins_count"],
+                "bdc_wins": entry["bdc_wins"],
+                "ao_wins": entry["ao_wins"],
+                "total_mad": round(entry["total_mad"], 2),
+                "share_pct": round((entry["total_mad"] / total_volume_mad) * 100.0, 1) if total_volume_mad > 0 else 0.0,
+                "avg_devis": round(entry["devis_sum"] / entry["devis_cnt"], 1) if entry["devis_cnt"] > 0 else None,
+                "last_awarded_at": entry["last_awarded_at"],
+                "top_sectors": top_secs,
+            })
+        top_winners.sort(key=lambda w: (-w["total_mad"], -w["wins_count"]))
+
+        # Before-Sales 360: Sector breakdown across BDC + AO
+        sec_map: Dict[str, Dict[str, Any]] = {}
+        for x in all_awards:
+            slug = x.get("sector_slug") or "autre"
+            lbl = x.get("ligne_label") or "Autre / Divers"
+            s_entry = sec_map.setdefault(
+                slug,
+                {
+                    "slug": slug,
+                    "label": lbl,
+                    "contracts_count": 0,
+                    "bdc_count": 0,
+                    "ao_count": 0,
+                    "total_mad": 0.0,
+                    "priced_count": 0,
+                    "devis_sum": 0.0,
+                    "devis_cnt": 0,
+                },
+            )
+            s_entry["contracts_count"] += 1
+            if x["source_type"] == "ao":
+                s_entry["ao_count"] += 1
+            else:
+                s_entry["bdc_count"] += 1
+            amt = float(x.get("amount_ttc") or 0.0)
+            s_entry["total_mad"] += amt
+            if amt > 0:
+                s_entry["priced_count"] += 1
+            if x.get("devis_count") is not None:
+                s_entry["devis_sum"] += float(x["devis_count"])
+                s_entry["devis_cnt"] += 1
+
+        sector_breakdown: List[Dict[str, Any]] = []
+        for s_entry in sec_map.values():
+            sector_breakdown.append({
+                "slug": s_entry["slug"],
+                "label": s_entry["label"],
+                "contracts_count": s_entry["contracts_count"],
+                "bdc_count": s_entry["bdc_count"],
+                "ao_count": s_entry["ao_count"],
+                "total_mad": round(s_entry["total_mad"], 2),
+                "share_pct": round((s_entry["total_mad"] / total_volume_mad) * 100.0, 1) if total_volume_mad > 0 else round((s_entry["contracts_count"] / max(len(all_awards), 1)) * 100.0, 1),
+                "avg_ticket_mad": round(s_entry["total_mad"] / s_entry["priced_count"], 2) if s_entry["priced_count"] > 0 else 0.0,
+                "avg_devis": round(s_entry["devis_sum"] / s_entry["devis_cnt"], 1) if s_entry["devis_cnt"] > 0 else None,
+            })
+        sector_breakdown.sort(key=lambda s: (-s["total_mad"], -s["contracts_count"]))
+
+        # Before-Sales 360: Monthly seasonality (1..12)
+        month_names = ["Jan", "Fév", "Mar", "Avr", "Mai", "Jun", "Jul", "Aoû", "Sep", "Oct", "Nov", "Déc"]
+        monthly_bins = {
+            m: {"month": m, "label": month_names[m - 1], "count": 0, "bdc_count": 0, "ao_count": 0, "total_mad": 0.0}
+            for m in range(1, 13)
+        }
+        for x in all_awards:
+            m = x.get("_month")
+            if m in monthly_bins:
+                monthly_bins[m]["count"] += 1
+                if x["source_type"] == "ao":
+                    monthly_bins[m]["ao_count"] += 1
+                else:
+                    monthly_bins[m]["bdc_count"] += 1
+                monthly_bins[m]["total_mad"] = round(monthly_bins[m]["total_mad"] + float(x.get("amount_ttc") or 0.0), 2)
+        monthly_seasonality = [monthly_bins[m] for m in range(1, 13)]
+
+        priced_vals = [x["amount_ttc"] for x in all_awards if (x.get("amount_ttc") or 0.0) > 0]
+        devis_vals = [float(x["devis_count"]) for x in all_awards if x.get("devis_count") is not None]
+        avg_devis = round(sum(devis_vals) / len(devis_vals), 1) if devis_vals else None
+        recent_awards = [
+            {k: v for k, v in x.items() if k != "_month"}
+            for x in all_awards[:30]
+        ]
 
         return {
             "buyer_name": buyer_name,
@@ -539,9 +740,9 @@ class BuyerRadar:
             "active_year": target_year,
             "years_available": years_available,
             "total_bdc_count": len(all_bdcs),
-            "total_bdc_mad": round(sum(x["amount_ttc"] for x in all_bdcs), 2),
+            "total_bdc_mad": total_bdc_mad,
             "total_ao_count": len(ao_awards),
-            "total_ao_mad": round(sum(x["amount_ttc"] for x in ao_awards), 2),
+            "total_ao_mad": total_ao_mad,
             "lignes_count": len(lignes_budgetaires),
             "matching_ligne_label": matching_ligne_label,
             "matching_ligne": matching_ligne,
@@ -549,6 +750,19 @@ class BuyerRadar:
             "ao_concentration": ao_conc,
             "lignes_budgetaires": lignes_budgetaires,
             "ao_awards": ao_awards,
+            "active_tenders": active_tenders,
+            "top_winners": top_winners[:20],
+            "sector_breakdown": sector_breakdown,
+            "monthly_seasonality": monthly_seasonality,
+            "recent_awards": recent_awards,
+            "summary_kpis": {
+                "total_contracts": len(all_awards),
+                "total_volume_mad": total_volume_mad,
+                "avg_ticket_mad": round(sum(priced_vals) / len(priced_vals), 2) if priced_vals else 0.0,
+                "avg_devis": avg_devis,
+                "unique_winners_count": len(winner_groups),
+                "top_winner_share_pct": top_winners[0]["share_pct"] if top_winners else 0.0,
+            },
             "reconciliation": {
                 "active_tenders_count": active_tenders_count,
                 "infructueux_count": other_counts.get("Infructueux", 0),

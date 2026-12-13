@@ -498,6 +498,16 @@ async def get_buyer_spending_velocity(
         await set_cached_json(cache_key, res, ttl_seconds=300)
     return res
 
+@router.get("/buyers/search")
+async def search_public_buyers(
+    q: str = Query(..., min_length=2, description="Search query for public buyer name"),
+    limit: int = Query(8, ge=1, le=20),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> List[Dict[str, Any]]:
+    """Fast autocomplete search across public buyers (BDC + AO, all years)."""
+    return await BuyerRadar(session).search_buyers(query=q, limit=limit)
+
 @router.get("/buyers/{buyer_name:path}")
 async def get_buyer_dossier(
     buyer_name: str,
