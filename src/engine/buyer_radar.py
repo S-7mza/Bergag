@@ -921,7 +921,7 @@ class BuyerRadar:
 
         recent_awards = [
             {k: v for k, v in x.items() if k not in ("_month", "_pub_dt")}
-            for x in all_awards[:50]
+            for x in all_awards[:250]
         ]
 
         return {

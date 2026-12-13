@@ -76,6 +76,9 @@ function radarPage() {
         companySubTab: 'overview',
         companyWinSearch: '',
         companyNatureFilter: 'all',
+        companyMonthFilter: null,
+        companyAmountBandFilter: null,
+        companyDevisBandFilter: null,
         previousRadarTab: 'competitors',
         companyQuery: '',
         companySuggestions: [],
@@ -90,6 +93,9 @@ function radarPage() {
         buyerDashboardYear: 0,
         buyerSubTab: 'winners',
         buyerSectorFilter: 'all',
+        buyerMonthFilter: null,
+        buyerAmountBandFilter: null,
+        buyerDevisBandFilter: null,
         buyerAwardSearch: '',
         buyerExpandedLine: 0,
         awardModalOpen: false,
@@ -499,14 +505,80 @@ function radarPage() {
             return maxVal;
         },
 
+        _awardMonth(awardedAt) {
+            const parts = String(awardedAt || '').split('/');
+            if (parts.length !== 3) return null;
+            const m = parseInt(parts[1], 10);
+            return (m >= 1 && m <= 12) ? m : null;
+        },
+
+        _matchesAmountBand(amountTtc, bandLabel) {
+            if (!bandLabel) return true;
+            const amt = Number(amountTtc || 0);
+            if (!(amt > 0)) return false;
+            if (bandLabel === '< 50k DH') return amt < 50000;
+            if (bandLabel === '50k–150k DH') return amt >= 50000 && amt < 150000;
+            if (bandLabel === '150k–300k DH') return amt >= 150000 && amt < 300000;
+            if (bandLabel === '300k–500k (Art. 91)') return amt >= 300000 && amt < 500000.01;
+            if (bandLabel === '> 500k (AO)') return amt >= 500000.01;
+            return true;
+        },
+
+        _matchesDevisBand(devisCount, bandKey) {
+            if (!bandKey) return true;
+            const d = Number(devisCount);
+            if (!Number.isFinite(d) || d <= 0) return false;
+            if (bandKey === 'low') return d <= 2;
+            if (bandKey === 'mid') return d >= 3 && d <= 4;
+            if (bandKey === 'high') return d >= 5;
+            return true;
+        },
+
+        devisBandLabel(bandKey) {
+            if (bandKey === 'low') return '1–2 devis';
+            if (bandKey === 'mid') return '3–4 devis';
+            if (bandKey === 'high') return '5+ devis';
+            return bandKey || '';
+        },
+
+        toggleCompanyChartFilter(kind, value) {
+            if (kind === 'month') {
+                const m = Number(value);
+                this.companyMonthFilter = this.companyMonthFilter === m ? null : m;
+            } else if (kind === 'amount') {
+                this.companyAmountBandFilter = this.companyAmountBandFilter === value ? null : value;
+            } else if (kind === 'devis') {
+                this.companyDevisBandFilter = this.companyDevisBandFilter === value ? null : value;
+            }
+            this.companySubTab = 'wins';
+        },
+
+        toggleBuyerChartFilter(kind, value) {
+            if (kind === 'month') {
+                const m = Number(value);
+                this.buyerMonthFilter = this.buyerMonthFilter === m ? null : m;
+            } else if (kind === 'amount') {
+                this.buyerAmountBandFilter = this.buyerAmountBandFilter === value ? null : value;
+            } else if (kind === 'devis') {
+                this.buyerDevisBandFilter = this.buyerDevisBandFilter === value ? null : value;
+            }
+            this.buyerSubTab = 'contracts';
+        },
+
         get filteredCompanyWins() {
             const wins = this.selectedCompetitor?.recent_wins || [];
             const src = this.competitorSourceFilter || 'all';
             const nat = this.companyNatureFilter || 'all';
+            const mo = this.companyMonthFilter;
+            const band = this.companyAmountBandFilter;
+            const dBand = this.companyDevisBandFilter;
             const q = String(this.companyWinSearch || '').trim().toLowerCase();
             return wins.filter((w) => {
                 if (src !== 'all' && w.source_type !== src) return false;
                 if (nat !== 'all' && w.nature !== nat) return false;
+                if (mo && this._awardMonth(w.awarded_at) !== mo) return false;
+                if (band && !this._matchesAmountBand(w.amount_ttc, band)) return false;
+                if (dBand && !this._matchesDevisBand(w.devis_count, dBand)) return false;
                 if (q) {
                     const hay = `${w.title || ''} ${w.buyer || ''} ${w.reference || ''} ${w.nature || ''}`.toLowerCase();
                     if (!hay.includes(q)) return false;
@@ -626,6 +698,9 @@ function radarPage() {
             this.selectedCompetitor = { winner_name: cleanName };
             this.competitorSourceFilter = 'all';
             this.companyNatureFilter = 'all';
+            this.companyMonthFilter = null;
+            this.companyAmountBandFilter = null;
+            this.companyDevisBandFilter = null;
             this.companyWinSearch = '';
             this.companySubTab = 'overview';
             this.compareCompetitor = null;
@@ -747,6 +822,9 @@ function radarPage() {
             this.buyerDossierLoading = true;
             this.buyerSubTab = 'winners';
             this.buyerSectorFilter = 'all';
+            this.buyerMonthFilter = null;
+            this.buyerAmountBandFilter = null;
+            this.buyerDevisBandFilter = null;
             this.buyerAwardSearch = '';
             this.buyerExpandedLine = 0;
             if (yearOverride !== undefined) this.buyerDashboardYear = yearOverride;
@@ -770,9 +848,15 @@ function radarPage() {
         get filteredBuyerAwards() {
             const list = this.selectedBuyer?.recent_awards || [];
             const sec = this.buyerSectorFilter;
+            const mo = this.buyerMonthFilter;
+            const band = this.buyerAmountBandFilter;
+            const dBand = this.buyerDevisBandFilter;
             const q = String(this.buyerAwardSearch || '').trim().toLowerCase();
             return list.filter((w) => {
                 if (sec && sec !== 'all' && w.ligne_label !== sec) return false;
+                if (mo && this._awardMonth(w.awarded_at) !== mo) return false;
+                if (band && !this._matchesAmountBand(w.amount_ttc, band)) return false;
+                if (dBand && !this._matchesDevisBand(w.devis_count, dBand)) return false;
                 if (q) {
                     const hay = `${w.title || ''} ${w.winner_name || ''} ${w.reference || ''}`.toLowerCase();
                     if (!hay.includes(q)) return false;
