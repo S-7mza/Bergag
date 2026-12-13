@@ -1045,6 +1045,9 @@ def test_radar_buyer_search_and_360_dashboard_wired():
     assert "openAwardModal(" in html
     assert "toggleCompanyChartFilter(" in html
     assert "toggleBuyerChartFilter(" in html
+    assert "exportRadarPdf(" in html
+    assert "openRadarShareModal(" in html
+    assert "radarShareModalOpen" in html
     avis_html = client.get("/avis/1").text
     assert "/radar?tab=buyer&amp;buyer_entity=" in avis_html or "/radar?tab=buyer&buyer_entity=" in avis_html
     ao_html = client.get("/ao/1").text
@@ -1082,3 +1085,79 @@ def test_radar_buyer_search_and_360_dashboard_wired():
     finally:
         app.dependency_overrides.pop(get_db_session, None)
         app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_radar_share_link_and_pdf_export(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock, patch
+    from src.api.routes import radar_shares
+    from src.api.auth import User, get_current_user, get_file_download_user
+    from src.database.session import get_db_session
+    from src.engine.pdf_radar import build_radar_entity_pdf_bytes
+
+    monkeypatch.setattr(radar_shares, "_SHARES_PATH", tmp_path / "radar_shares.json")
+
+    sample_buyer = {
+        "buyer_name": "CHU RABAT",
+        "found": True,
+        "total_bdc_count": 2,
+        "total_bdc_mad": 300000.0,
+        "total_ao_count": 0,
+        "total_ao_mad": 0.0,
+        "summary_kpis": {"total_contracts": 2, "total_volume_mad": 300000.0, "avg_ticket_mad": 150000.0, "unique_winners_count": 2},
+        "price_corridor": {"sample_size": 2, "p25_mad": 100000.0, "median_mad": 150000.0, "p75_mad": 200000.0},
+        "competition_profile": {"avg_devis_count": 4.0, "single_devis_pct": 0.0, "high_comp_pct": 50.0},
+        "supplier_concentration": {"top1_share_pct": 60.0, "top3_share_pct": 100.0},
+        "before_sales_insights": [{"tone": "indigo", "icon": "🎯", "title": "Zone test", "detail": "Détail test"}],
+        "sector_breakdown": [{"slug": "medical_pharma", "label": "Médical", "contracts_count": 2, "share_pct": 100.0, "avg_ticket_mad": 150000.0}],
+        "top_winners": [{"winner_name": "MEDTECH SARL", "wins_count": 1, "bdc_wins": 1, "share_pct": 60.0, "total_mad": 180000.0}],
+        "recent_awards": [{"reference": "01/2026", "awarded_at": "12/12/2026", "title": "Achat test", "winner_name": "MEDTECH SARL", "amount_ttc": 180000.0}],
+    }
+    pdf_bytes = build_radar_entity_pdf_bytes(entity_type="buyer", entity_name="CHU RABAT", profile_data=sample_buyer, year=2026)
+    assert pdf_bytes.startswith(b"%PDF-")
+
+    user = User(
+        id="1", email="a@b.ma", full_name="A", title="Analyst", role="analyst",
+        avatar_color="#6366f1", permissions=["view:radar"], is_active=True,
+    )
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_file_download_user] = lambda: user
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+    try:
+        with patch.object(radar_shares, "_fetch_entity_profile", AsyncMock(return_value=sample_buyer)):
+            c_res = client.post("/api/analytics/shares", json={
+                "entity_type": "buyer",
+                "entity_name": "CHU RABAT",
+                "year": 2026,
+                "expires_hours": 24,
+                "pin": "4820",
+                "label": "Partage direction",
+            })
+            assert c_res.status_code == 201
+            tok = c_res.json()["token"]
+
+            # Direct PDF export for authenticated user
+            exp = client.get("/api/analytics/export-pdf?entity_type=buyer&name=CHU%20RABAT&year=2026")
+            assert exp.status_code == 200
+            assert exp.headers["content-type"] == "application/pdf"
+            assert exp.content.startswith(b"%PDF-")
+
+            # External viewer without PIN -> 401 on data
+            assert client.get(f"/share/radar/{tok}").status_code == 200
+            assert client.get(f"/api/share/radar/{tok}/data").status_code == 401
+
+            # Unlock with PIN -> data + PDF succeed
+            u_res = client.post(f"/api/share/radar/{tok}/unlock", json={"pin": "4820"})
+            assert u_res.status_code == 200
+            d_res = client.get(f"/api/share/radar/{tok}/data")
+            assert d_res.status_code == 200
+            assert d_res.json()["profile"]["buyer_name"] == "CHU RABAT"
+            p_res = client.get(f"/api/share/radar/{tok}/export-pdf")
+            assert p_res.status_code == 200
+            assert p_res.content.startswith(b"%PDF-")
+
+            # Revoke -> 410 Gone
+            r_res = client.delete(f"/api/analytics/shares/{tok}")
+            assert r_res.status_code == 200
+            assert client.get(f"/api/share/radar/{tok}/data").status_code == 410
+    finally:
+        app.dependency_overrides.clear()

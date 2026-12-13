@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261213e"></script>
+<script src="/static/js/pages/radar.js?v=20261213f"></script>
 {% endblock %}
 
 {% block content %}
@@ -856,6 +856,17 @@
                                     :class="$store.notifications?.isFollowing('competitor', selectedCompetitor.winner_name) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-950 text-slate-200 border-slate-700 hover:border-emerald-500/40'"
                                     class="px-2.5 py-1 rounded-lg border text-[11px] font-bold"
                                     x-text="$store.notifications?.isFollowing('competitor', selectedCompetitor.winner_name) ? '🔔 Suivi actif' : '🔔 Suivre'"></button>
+                            <button type="button"
+                                    @click="exportRadarPdf('company', selectedCompetitor.winner_name, competitorYear)"
+                                    :disabled="radarPdfExporting"
+                                    class="px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-950 hover:border-cyan-500/40 text-slate-200 text-[11px] font-bold disabled:opacity-50">
+                                <span x-text="radarPdfExporting ? '⏳ PDF' : '📄 PDF'"></span>
+                            </button>
+                            <button type="button"
+                                    @click="openRadarShareModal('company', selectedCompetitor.winner_name, competitorYear)"
+                                    class="px-2.5 py-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 text-[11px] font-bold">
+                                🔗 Partager
+                            </button>
                         </div>
                     </div>
 
@@ -1423,6 +1434,17 @@
                                     :class="$store.notifications?.isFollowing('buyer', selectedBuyer.buyer_name) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-950 text-slate-200 border-slate-700 hover:border-emerald-500/40'"
                                     class="px-2.5 py-1 rounded-lg border text-[11px] font-bold"
                                     x-text="$store.notifications?.isFollowing('buyer', selectedBuyer.buyer_name) ? '🔔 Suivi actif' : '🔔 Suivre'"></button>
+                            <button type="button"
+                                    @click="exportRadarPdf('buyer', selectedBuyer.buyer_name, buyerDashboardYear)"
+                                    :disabled="radarPdfExporting"
+                                    class="px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-950 hover:border-cyan-500/40 text-slate-200 text-[11px] font-bold disabled:opacity-50">
+                                <span x-text="radarPdfExporting ? '⏳ PDF' : '📄 PDF'"></span>
+                            </button>
+                            <button type="button"
+                                    @click="openRadarShareModal('buyer', selectedBuyer.buyer_name, buyerDashboardYear)"
+                                    class="px-2.5 py-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-[11px] font-bold">
+                                🔗 Partager
+                            </button>
                         </div>
                     </div>
 
@@ -1966,6 +1988,75 @@
                         </div>
                     </div>
                 </template>
+            </div>
+        </div>
+    </div>
+
+    <!-- Read-Only Expiring Share Link Modal (Company & Buyer 360°) -->
+    <div x-show="radarShareModalOpen" x-cloak role="dialog" aria-modal="true" @keydown.escape.window="radarShareModalOpen = false"
+         class="fixed inset-0 z-[70] overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+        <div @click.away="radarShareModalOpen = false"
+             class="bg-slate-900 rounded-2xl border border-slate-800 max-w-lg w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+            <div class="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/70">
+                <div class="min-w-0">
+                    <span class="text-[10px] font-mono uppercase text-emerald-400 block">🔗 Partage Externe · Lecture Seule</span>
+                    <h3 class="text-sm font-bold text-white truncate" x-text="radarShareEntityName"></h3>
+                </div>
+                <button type="button" @click="radarShareModalOpen = false" aria-label="Fermer le partage"
+                        class="min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-slate-400 hover:text-white text-lg">&times;</button>
+            </div>
+            <div class="p-4 overflow-y-auto space-y-4 text-xs">
+                <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2.5">
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[10px] font-mono text-slate-400 mb-1">Durée de validité</label>
+                            <select x-model.number="radarShareExpiryHours"
+                                    class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs">
+                                <option value="24">24 heures</option>
+                                <option value="168">7 jours</option>
+                                <option value="720">30 jours</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-mono text-slate-400 mb-1">Code PIN (optionnel)</label>
+                            <input type="text" x-model="radarSharePin" maxlength="12" placeholder="Ex: 4820"
+                                   class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-mono text-slate-400 mb-1">Libellé interne (optionnel)</label>
+                        <input type="text" x-model="radarShareLabel" maxlength="100" placeholder="Ex: Partage direction / partenaire"
+                               class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs">
+                    </div>
+                    <button type="button" @click="createRadarShareLink()" :disabled="radarShareCreating"
+                            class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs disabled:opacity-50">
+                        <span x-text="radarShareCreating ? 'Création...' : '🔗 Générer et copier le lien'"></span>
+                    </button>
+                </div>
+
+                <div class="space-y-2">
+                    <div class="text-[11px] font-bold text-slate-300">Liens générés (<span x-text="radarShareLinks.length"></span>)</div>
+                    <div x-show="radarShareLoading" class="text-slate-400 py-2">Chargement...</div>
+                    <template x-for="lk in radarShareLinks" :key="lk.token">
+                        <div class="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-semibold text-slate-200 truncate" x-text="lk.label || 'Lien lecture seule'"></span>
+                                <span class="px-1.5 py-0.2 rounded font-mono text-[10px]"
+                                      :class="lk.is_active ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'"
+                                      x-text="lk.is_active ? ('Actif · ' + lk.view_count + ' vue(s)') : lk.status"></span>
+                            </div>
+                            <div class="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                                <span class="truncate" x-text="lk.share_path"></span>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <button type="button" x-show="lk.is_active" @click="copyRadarShareUrl(lk.share_url)"
+                                            class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300">Copier</button>
+                                    <button type="button" x-show="lk.is_active" @click="revokeRadarShareLink(lk.token)"
+                                            class="px-2 py-0.5 rounded bg-rose-950/50 hover:bg-rose-900/60 text-rose-300">Révoquer</button>
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+                </div>
             </div>
         </div>
     </div>

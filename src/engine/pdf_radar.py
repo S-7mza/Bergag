@@ -1,0 +1,294 @@
+"""Executive-grade A4 PDF generator for Company (Competitor) & Public Buyer 360° Dashboards."""
+from __future__ import annotations
+
+import io
+from datetime import datetime, timezone
+from html import escape
+from typing import Any, Dict, List, Optional
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_LEFT, TA_RIGHT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    BaseDocTemplate,
+    Frame,
+    PageTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+from src.engine import pdf_dossier as _pd
+
+
+def _fmt_mad(val: Any) -> str:
+    try:
+        num = float(val or 0.0)
+    except (TypeError, ValueError):
+        return "0 DH"
+    if num <= 0:
+        return "0 DH"
+    return f"{round(num):,}".replace(",", " ") + " DH"
+
+
+def _p(text: Any, style: ParagraphStyle) -> Paragraph:
+    return Paragraph(escape(str(text or "")).replace("\n", "<br/>"), style)
+
+
+def _section_heading(title: str, style: ParagraphStyle) -> Paragraph:
+    return Paragraph(f"<b>{escape(title)}</b>", style)
+
+
+def build_radar_entity_pdf_bytes(
+    *,
+    entity_type: str,
+    entity_name: str,
+    profile_data: Dict[str, Any],
+    year: Optional[int] = None,
+) -> bytes:
+    """Renders a crisp A4 PDF report for either a Company ('company') or Public Buyer ('buyer')."""
+    _pd._init_fonts()
+    font_reg = _pd._FONT_REGULAR
+    font_bold = _pd._FONT_BOLD
+
+    is_buyer = (entity_type or "").strip().lower() == "buyer"
+    accent_dark = _pd.EMERALD_DARK if is_buyer else _pd.INDIGO_DARK
+    accent_bg = _pd.EMERALD_BG if is_buyer else _pd.INDIGO_BG
+    badge_label = "FICHE ACHETEUR PUBLIC 360°" if is_buyer else "FICHE CONCURRENT 360°"
+
+    buf = io.BytesIO()
+    page_w, page_h = A4
+    margin_x = 14 * mm
+    usable_w = page_w - 2 * margin_x
+
+    s_title = ParagraphStyle("rd_title", fontName=font_bold, fontSize=14, leading=18, textColor=_pd.INK)
+    s_sub = ParagraphStyle("rd_sub", fontName=font_reg, fontSize=8.5, leading=12, textColor=_pd.INK_MUTED)
+    s_h2 = ParagraphStyle(
+        "rd_h2", fontName=font_bold, fontSize=10, leading=14,
+        textColor=accent_dark, spaceBefore=6, spaceAfter=3,
+    )
+    s_cell = ParagraphStyle("rd_cell", fontName=font_reg, fontSize=8, leading=11, textColor=_pd.INK)
+    s_cell_bold = ParagraphStyle("rd_cell_b", fontName=font_bold, fontSize=8, leading=11, textColor=_pd.INK)
+    s_cell_muted = ParagraphStyle("rd_cell_m", fontName=font_reg, fontSize=7.5, leading=10, textColor=_pd.INK_MUTED)
+    s_cell_right = ParagraphStyle("rd_cell_r", fontName=font_bold, fontSize=8, leading=11, textColor=_pd.INK, alignment=TA_RIGHT)
+    s_th = ParagraphStyle("rd_th", fontName=font_bold, fontSize=7.5, leading=10, textColor=_pd.INK_MUTED)
+    s_th_r = ParagraphStyle("rd_th_r", fontName=font_bold, fontSize=7.5, leading=10, textColor=_pd.INK_MUTED, alignment=TA_RIGHT)
+
+    generated_str = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
+    year_label = str(year) if year and int(year) > 0 else "Toutes années"
+
+    def _on_page(canvas_obj, doc_obj):
+        canvas_obj.saveState()
+        canvas_obj.setFont(font_reg, 7.5)
+        canvas_obj.setFillColor(_pd.INK_LIGHT)
+        canvas_obj.drawString(margin_x, 10 * mm, f"Bergag · {badge_label} · {entity_name[:55]} ({year_label})")
+        canvas_obj.drawRightString(page_w - margin_x, 10 * mm, f"Généré le {generated_str} · Page {doc_obj.page}")
+        canvas_obj.restoreState()
+
+    doc = BaseDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=margin_x,
+        rightMargin=margin_x,
+        topMargin=14 * mm,
+        bottomMargin=16 * mm,
+        title=f"{badge_label} - {entity_name}",
+    )
+    frame = Frame(margin_x, 16 * mm, usable_w, page_h - 30 * mm, id="main")
+    doc.addPageTemplates([PageTemplate(id="radar_a4", frames=[frame], onPage=_on_page)])
+
+    story: List[Any] = []
+
+    # 1. Banner Header
+    banner = Table(
+        [[
+            Paragraph(f"<font size='8' color='#475569'><b>{escape(badge_label)} · {escape(year_label)}</b></font><br/>"
+                      f"<b>{escape(entity_name)}</b>", s_title)
+        ]],
+        colWidths=[usable_w],
+    )
+    banner.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), accent_bg),
+        ("BOX", (0, 0), (-1, -1), 0.75, accent_dark),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+    ]))
+    story.append(banner)
+    story.append(Spacer(1, 5 * mm))
+
+    # 2. KPI Summary Grid (4 columns)
+    if is_buyer:
+        kpis = profile_data.get("summary_kpis") or {}
+        pc = profile_data.get("price_corridor") or {}
+        cp = profile_data.get("competition_profile") or {}
+        sc = profile_data.get("supplier_concentration") or {}
+        kpi_cells = [
+            ("Budget Attribué Total", _fmt_mad(kpis.get("total_volume_mad")), f"{profile_data.get('total_bdc_count', 0)} BDC · {profile_data.get('total_ao_count', 0)} AO"),
+            ("Prix Médian (IQR)", _fmt_mad(pc.get("median_mad") or kpis.get("avg_ticket_mad")), f"P25–P75 : {_fmt_mad(pc.get('p25_mad'))} – {_fmt_mad(pc.get('p75_mad'))}" if pc.get("sample_size") else "—"),
+            ("Concurrence (Devis)", f"{cp.get('avg_devis_count')} devis moy." if cp.get("avg_devis_count") else "N/C", f"{cp.get('single_devis_pct', 0)}% mono · {cp.get('high_comp_pct', 0)}% ≥5 devis"),
+            ("Concentration Top 1", f"{sc.get('top1_share_pct', 0)}% vol.", f"Top 3 : {sc.get('top3_share_pct', 0)}% · {kpis.get('unique_winners_count', 0)} titulaires"),
+        ]
+    else:
+        pc = profile_data.get("price_corridor") or {}
+        cp = profile_data.get("competition_profile") or {}
+        bc = profile_data.get("buyer_concentration") or {}
+        kpi_cells = [
+            ("CA Attribué Total", _fmt_mad(profile_data.get("total_awarded_mad")), f"{(profile_data.get('bdc_summary') or {}).get('count', 0)} BDC · {(profile_data.get('ao_summary') or {}).get('count', 0)} AO"),
+            ("Prix Médian (IQR)", _fmt_mad(pc.get("median_mad") or profile_data.get("avg_amount_mad")), f"P25–P75 : {_fmt_mad(pc.get('p25_mad'))} – {_fmt_mad(pc.get('p75_mad'))}" if pc.get("sample_size") else "—"),
+            ("Concurrence (Devis)", f"{cp.get('avg_devis_count')} devis moy." if cp.get("avg_devis_count") else "N/C", f"{cp.get('single_devis_pct', 0)}% mono · {cp.get('high_comp_pct', 0)}% ≥5 devis"),
+            ("Portefeuille Acheteurs", f"{profile_data.get('unique_buyers_count', 0)} acheteur(s)", f"Top 1 : {bc.get('top1_share_pct', 0)}% · Top 3 : {bc.get('top3_share_pct', 0)}%"),
+        ]
+
+    kpi_row = [
+        Paragraph(
+            f"<font size='7' color='#64748b'><b>{escape(lbl.upper())}</b></font><br/>"
+            f"<font size='10' color='#0f172a'><b>{escape(val)}</b></font><br/>"
+            f"<font size='7' color='#475569'>{escape(sub)}</font>",
+            s_cell,
+        )
+        for lbl, val, sub in kpi_cells
+    ]
+    kpi_tbl = Table([kpi_row], colWidths=[usable_w / 4.0] * 4)
+    kpi_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), _pd.FILL_SOFT),
+        ("GRID", (0, 0), (-1, -1), 0.5, _pd.BORDER_SOFT),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(kpi_tbl)
+    story.append(Spacer(1, 4 * mm))
+
+    # 3. Before-Sales Tactical Insights
+    insights = profile_data.get("before_sales_insights") or []
+    if insights:
+        story.append(_section_heading("Insights Stratégiques Before-Sales", s_h2))
+        ins_rows = [
+            [
+                _p(ins.get("title") or "", s_cell_bold),
+                _p(ins.get("detail") or "", s_cell_muted),
+            ]
+            for ins in insights[:6]
+        ]
+        ins_tbl = Table(ins_rows, colWidths=[usable_w * 0.42, usable_w * 0.58])
+        ins_tbl.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.4, _pd.BORDER_SOFT),
+            ("BACKGROUND", (0, 0), (-1, -1), colors.white),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        story.append(ins_tbl)
+        story.append(Spacer(1, 4 * mm))
+
+    # 4. Sectors Breakdown
+    sectors = (profile_data.get("sector_breakdown") if is_buyer else profile_data.get("nature_breakdown")) or []
+    if sectors:
+        story.append(_section_heading("Répartition par Secteur", s_h2))
+        sec_rows = [[_p("Secteur", s_th), _p("Contrats", s_th_r), _p("Part %", s_th_r), _p("Ticket Moy.", s_th_r)]]
+        for sec in sectors[:10]:
+            lbl = sec.get("label") if is_buyer else sec.get("nature")
+            cnt = sec.get("contracts_count") if is_buyer else sec.get("count")
+            avg = sec.get("avg_ticket_mad") if is_buyer else sec.get("avg_mad")
+            sec_rows.append([
+                _p(lbl or "—", s_cell),
+                _p(str(cnt or 0), s_cell_right),
+                _p(f"{sec.get('share_pct', 0)}%", s_cell_right),
+                _p(_fmt_mad(avg), s_cell_right),
+            ])
+        sec_tbl = Table(sec_rows, colWidths=[usable_w * 0.50, usable_w * 0.14, usable_w * 0.14, usable_w * 0.22], repeatRows=1)
+        sec_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), _pd.FILL_HEADER),
+            ("GRID", (0, 0), (-1, -1), 0.4, _pd.BORDER_SOFT),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        story.append(sec_tbl)
+        story.append(Spacer(1, 4 * mm))
+
+    # 5. Top Partners (Top Winners for Buyer | Top Buyers for Company)
+    if is_buyer:
+        partners = profile_data.get("top_winners") or []
+        if partners:
+            story.append(_section_heading("Principaux Titulaires Gagnants", s_h2))
+            p_rows = [[_p("Titulaire", s_th), _p("Gains", s_th_r), _p("Part %", s_th_r), _p("Volume TTC", s_th_r)]]
+            for w in partners[:12]:
+                p_rows.append([
+                    _p(w.get("winner_name") or "—", s_cell),
+                    _p(f"{w.get('wins_count', 0)} ({w.get('bdc_wins', 0)} BDC)", s_cell_right),
+                    _p(f"{w.get('share_pct', 0)}%", s_cell_right),
+                    _p(_fmt_mad(w.get("total_mad")), s_cell_right),
+                ])
+            p_tbl = Table(p_rows, colWidths=[usable_w * 0.46, usable_w * 0.18, usable_w * 0.14, usable_w * 0.22], repeatRows=1)
+            p_tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), _pd.FILL_HEADER),
+                ("GRID", (0, 0), (-1, -1), 0.4, _pd.BORDER_SOFT),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ]))
+            story.append(p_tbl)
+            story.append(Spacer(1, 4 * mm))
+    else:
+        partners = profile_data.get("top_client_buyers_detail") or []
+        if partners:
+            story.append(_section_heading("Principaux Acheteurs Clients", s_h2))
+            p_rows = [[_p("Acheteur Public", s_th), _p("Marchés", s_th_r), _p("Part CA", s_th_r), _p("Volume TTC", s_th_r)]]
+            for b in partners[:12]:
+                p_rows.append([
+                    _p(b.get("buyer_name") or "—", s_cell),
+                    _p(str(b.get("wins_count", 0)), s_cell_right),
+                    _p(f"{b.get('share_pct', 0)}%", s_cell_right),
+                    _p(_fmt_mad(b.get("total_mad")), s_cell_right),
+                ])
+            p_tbl = Table(p_rows, colWidths=[usable_w * 0.48, usable_w * 0.14, usable_w * 0.14, usable_w * 0.24], repeatRows=1)
+            p_tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), _pd.FILL_HEADER),
+                ("GRID", (0, 0), (-1, -1), 0.4, _pd.BORDER_SOFT),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ]))
+            story.append(p_tbl)
+            story.append(Spacer(1, 4 * mm))
+
+    # 6. Recent Contracts Table (up to 30)
+    contracts = (profile_data.get("recent_awards") if is_buyer else profile_data.get("recent_wins")) or []
+    if contracts:
+        story.append(_section_heading(f"Historique Contrats ({min(len(contracts), 30)} récents)", s_h2))
+        c_rows = [[_p("Date / Réf.", s_th), _p("Objet du Marché", s_th), _p("Titulaire" if is_buyer else "Acheteur", s_th), _p("Montant TTC", s_th_r)]]
+        for c in contracts[:30]:
+            other_party = c.get("winner_name") if is_buyer else c.get("buyer")
+            c_rows.append([
+                _p(f"{c.get('awarded_at') or '—'}\n{c.get('reference') or ''}", s_cell_muted),
+                _p((c.get("title") or "—")[:140], s_cell),
+                _p((other_party or "—")[:45], s_cell_muted),
+                _p(_fmt_mad(c.get("amount_ttc")), s_cell_right),
+            ])
+        c_tbl = Table(c_rows, colWidths=[usable_w * 0.17, usable_w * 0.43, usable_w * 0.22, usable_w * 0.18], repeatRows=1)
+        c_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), _pd.FILL_HEADER),
+            ("GRID", (0, 0), (-1, -1), 0.4, _pd.BORDER_SOFT),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.append(c_tbl)
+
+    doc.build(story)
+    return buf.getvalue()

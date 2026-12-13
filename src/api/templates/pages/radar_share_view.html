@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark h-full bg-[#0a0c10] text-slate-100">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow">
+    <title>{{ entity_name or 'Fiche Radar Partagée' }} &bull; Lecture Seule &bull; Bergag</title>
+    <link rel="stylesheet" href="/static/css/app.css?v=20261204b">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body class="min-h-full bg-[#0a0c10] text-slate-100 font-sans antialiased">
+<div x-data="sharedRadarView('{{ token }}', '{{ share_state }}', {{ 'true' if pin_required else 'false' }})"
+     class="max-w-5xl mx-auto px-3.5 sm:px-6 py-4 pb-16 space-y-4">
+
+    <!-- Read-Only Watermark Header -->
+    <header class="no-print rounded-2xl bg-slate-950/90 border border-emerald-500/30 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-lg">
+        <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-xl bg-emerald-500 text-slate-950 font-black flex items-center justify-center shrink-0">B</div>
+            <div class="min-w-0">
+                <div class="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>🔒 Fiche Radar Partagée &middot; Lecture Seule</span>
+                </div>
+                <div class="text-[11px] text-slate-400 truncate"
+                     x-text="shareMeta?.label ? (shareMeta.label + (expiresText ? ' · Expire le ' + expiresText : '')) : (expiresText ? 'Expire le ' + expiresText : 'Accès sécurisé temporaire')"></div>
+            </div>
+        </div>
+        <div class="flex items-center gap-2" x-show="loaded && !blockedReason && !needsPin">
+            <a :href="pdfUrl"
+               class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1">
+                <span>📄</span> <span>Télécharger PDF A4</span>
+            </a>
+        </div>
+    </header>
+
+    <!-- Expired / Revoked / Not Found -->
+    <div x-show="blockedReason" x-cloak class="rounded-2xl bg-slate-900 border border-rose-500/30 p-8 text-center space-y-2">
+        <div class="text-2xl">🔐</div>
+        <h1 class="text-base font-bold text-white" x-text="blockedTitle"></h1>
+        <p class="text-xs text-slate-400 max-w-md mx-auto" x-text="blockedDetail"></p>
+    </div>
+
+    <!-- PIN Gate -->
+    <div x-show="needsPin && !blockedReason" x-cloak class="max-w-sm mx-auto rounded-2xl bg-slate-900 border border-slate-800 p-6 space-y-4 shadow-xl">
+        <div class="text-center space-y-1">
+            <div class="text-2xl">🔑</div>
+            <h1 class="text-sm font-bold text-white">Code PIN requis</h1>
+            <p class="text-xs text-slate-400">Saisissez le code PIN communiqué pour consulter cette fiche 360°.</p>
+        </div>
+        <form @submit.prevent="unlockWithPin()" class="space-y-3">
+            <input type="password" x-model="pinInput" placeholder="Code PIN" required autofocus
+                   class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white text-center tracking-widest outline-none focus:border-emerald-500">
+            <p x-show="pinError" class="text-xs text-rose-400 text-center" x-text="pinError"></p>
+            <button type="submit" :disabled="unlocking"
+                    class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
+                <span x-text="unlocking ? 'Vérification...' : 'Déverrouiller'"></span>
+            </button>
+        </form>
+    </div>
+
+    <!-- Loading -->
+    <div x-show="loading && !needsPin && !blockedReason" class="rounded-2xl bg-slate-900 border border-slate-800 p-10 text-center text-xs text-slate-400">
+        Chargement de la fiche 360°...
+    </div>
+
+    <!-- Main Read-Only 360° Content -->
+    <template x-if="loaded && profile && !needsPin && !blockedReason">
+        <div class="space-y-4">
+            <!-- Identity + Insights -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-5 space-y-3 shadow-lg">
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border"
+                          :class="isBuyer ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'"
+                          x-text="isBuyer ? '🏛️ Acheteur Public 360°' : '🏢 Concurrent 360°'"></span>
+                    <span class="px-2 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-[10px] font-mono text-slate-300"
+                          x-text="shareMeta?.year ? ('Année ' + shareMeta.year) : 'Toutes années'"></span>
+                </div>
+                <h1 class="text-lg sm:text-2xl font-black text-white tracking-tight" x-text="shareMeta?.entity_name"></h1>
+
+                <div x-show="(profile.before_sales_insights || []).length > 0"
+                     class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800/70">
+                    <template x-for="(ins, idx) in (profile.before_sales_insights || [])" :key="'sins-' + idx">
+                        <div class="px-3 py-2 rounded-xl border text-xs flex items-start gap-2"
+                             :class="{
+                                 'bg-rose-950/20 border-rose-500/35 text-rose-200': ins.tone === 'rose',
+                                 'bg-amber-950/20 border-amber-500/35 text-amber-200': ins.tone === 'amber',
+                                 'bg-emerald-950/20 border-emerald-500/35 text-emerald-200': ins.tone === 'emerald',
+                                 'bg-indigo-950/20 border-indigo-500/35 text-indigo-200': !ins.tone || ins.tone === 'indigo'
+                             }">
+                            <span class="text-sm shrink-0" x-text="ins.icon"></span>
+                            <div class="min-w-0">
+                                <div class="font-bold leading-snug" x-text="ins.title"></div>
+                                <div class="text-[11px] opacity-85 leading-snug mt-0.5" x-text="ins.detail"></div>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- 4 KPI Cards -->
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                    <span class="block text-[10px] font-semibold uppercase text-slate-400" x-text="isBuyer ? 'Budget Attribué' : 'CA Attribué'"></span>
+                    <span class="block text-base sm:text-lg font-mono font-black text-emerald-400"
+                          x-text="fmtMad(isBuyer ? profile.summary_kpis?.total_volume_mad : profile.total_awarded_mad)"></span>
+                </div>
+                <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                    <span class="block text-[10px] font-semibold uppercase text-slate-400">Prix Médian</span>
+                    <span class="block text-base sm:text-lg font-mono font-black text-cyan-300"
+                          x-text="fmtMad(profile.price_corridor?.median_mad || (isBuyer ? profile.summary_kpis?.avg_ticket_mad : profile.avg_amount_mad))"></span>
+                </div>
+                <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                    <span class="block text-[10px] font-semibold uppercase text-slate-400">Concurrence (Devis)</span>
+                    <span class="block text-base sm:text-lg font-mono font-black text-white"
+                          x-text="profile.competition_profile?.avg_devis_count ? (profile.competition_profile.avg_devis_count + ' devis moy.') : 'N/C'"></span>
+                </div>
+                <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
+                    <span class="block text-[10px] font-semibold uppercase text-slate-400" x-text="isBuyer ? 'Titulaires Uniques' : 'Acheteurs Uniques'"></span>
+                    <span class="block text-base sm:text-lg font-mono font-black text-amber-300"
+                          x-text="isBuyer ? (profile.summary_kpis?.unique_winners_count || 0) : (profile.unique_buyers_count || 0)"></span>
+                </div>
+            </div>
+
+            <!-- Sectors & Partners -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                    <h2 class="text-xs font-bold text-white uppercase tracking-wider">🧭 Secteurs</h2>
+                    <template x-for="sec in (isBuyer ? (profile.sector_breakdown || []) : (profile.nature_breakdown || [])).slice(0, 8)" :key="'ss-' + (sec.slug || sec.nature)">
+                        <div class="space-y-1 text-xs">
+                            <div class="flex items-center justify-between">
+                                <span class="text-slate-200 font-medium truncate" x-text="isBuyer ? sec.label : sec.nature"></span>
+                                <span class="font-mono text-emerald-300 font-bold" x-text="sec.share_pct + '%'"></span>
+                            </div>
+                            <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden">
+                                <div class="h-full bg-emerald-500 rounded-full" :style="'width:' + Math.min(100, sec.share_pct || 0) + '%'"></div>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                    <h2 class="text-xs font-bold text-white uppercase tracking-wider"
+                        x-text="isBuyer ? '🏆 Principaux Titulaires' : '🏛️ Principaux Acheteurs'"></h2>
+                    <div class="divide-y divide-slate-800/70">
+                        <template x-for="pt in (isBuyer ? (profile.top_winners || []) : (profile.top_client_buyers_detail || [])).slice(0, 8)" :key="'sp-' + (pt.winner_name || pt.buyer_name)">
+                            <div class="py-2 flex items-center justify-between gap-2 text-xs">
+                                <span class="text-slate-200 font-medium truncate" x-text="isBuyer ? pt.winner_name : pt.buyer_name"></span>
+                                <span class="font-mono text-emerald-300 font-bold shrink-0" x-text="fmtMad(pt.total_mad) + ' (' + pt.share_pct + '%)'"></span>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Contracts History -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+                <div class="px-4 py-3 border-b border-slate-800 text-xs font-bold text-white">
+                    📜 Contrats Récents
+                </div>
+                <div class="divide-y divide-slate-800/70 max-h-[520px] overflow-y-auto">
+                    <template x-for="(c, cIdx) in (isBuyer ? (profile.recent_awards || []) : (profile.recent_wins || [])).slice(0, 40)" :key="'sc-' + cIdx">
+                        <div class="px-4 py-2.5 flex items-start justify-between gap-3 text-xs">
+                            <div class="min-w-0 flex-1 space-y-0.5">
+                                <div class="text-[10px] font-mono text-slate-400" x-text="(c.reference || '') + ' · ' + (c.awarded_at || '') + ' · ' + ((isBuyer ? c.winner_name : c.buyer) || '—')"></div>
+                                <div class="text-slate-100 font-medium leading-snug" x-text="c.title"></div>
+                            </div>
+                            <span class="font-mono font-bold text-emerald-300 shrink-0" x-text="fmtMad(c.amount_ttc)"></span>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </div>
+    </template>
+</div>
+
+<script>
+function sharedRadarView(token, initialState, pinRequired) {
+    return {
+        token,
+        shareState: initialState,
+        needsPin: pinRequired,
+        pinInput: '',
+        pinError: '',
+        unlocking: false,
+        loading: true,
+        loaded: false,
+        shareMeta: null,
+        profile: null,
+        pdfUrl: `/api/share/radar/${token}/export-pdf`,
+        get isBuyer() { return this.shareMeta?.entity_type === 'buyer'; },
+        get expiresText() {
+            if (!this.shareMeta?.expires_at) return '';
+            try { return new Date(this.shareMeta.expires_at).toLocaleString('fr-FR'); } catch (e) { return ''; }
+        },
+        get blockedReason() { return this.shareState !== 'ok' ? this.shareState : ''; },
+        get blockedTitle() {
+            if (this.shareState === 'revoked') return 'Lien révoqué';
+            if (this.shareState === 'expired') return 'Lien expiré';
+            return 'Lien introuvable';
+        },
+        get blockedDetail() {
+            if (this.shareState === 'revoked') return 'Ce lien de partage a été révoqué par son auteur.';
+            if (this.shareState === 'expired') return 'La durée de validité de ce lien a expiré.';
+            return 'Ce lien de partage est invalide ou n’existe plus.';
+        },
+        fmtMad(val) {
+            const num = Number(val || 0);
+            if (!isFinite(num) || num <= 0) return '0 DH';
+            if (num >= 1000000) return (num / 1000000).toFixed(num >= 10000000 ? 1 : 2).replace('.', ',') + ' M DH';
+            if (num >= 1000) return Math.round(num / 1000).toLocaleString('fr-FR') + ' k DH';
+            return Math.round(num).toLocaleString('fr-FR') + ' DH';
+        },
+        async init() {
+            if (this.shareState !== 'ok' || this.needsPin) { this.loading = false; return; }
+            await this.loadData();
+        },
+        async unlockWithPin() {
+            this.unlocking = true;
+            this.pinError = '';
+            try {
+                const res = await fetch(`/api/share/radar/${this.token}/unlock`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ pin: this.pinInput }),
+                });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    this.pinError = err.detail || 'Code PIN incorrect.';
+                    return;
+                }
+                this.needsPin = false;
+                await this.loadData();
+            } finally {
+                this.unlocking = false;
+            }
+        },
+        async loadData() {
+            this.loading = true;
+            try {
+                const res = await fetch(`/api/share/radar/${this.token}/data`);
+                if (res.status === 401) { this.needsPin = true; return; }
+                if (res.status === 410) { this.shareState = 'expired'; return; }
+                if (!res.ok) { this.shareState = 'not_found'; return; }
+                const data = await res.json();
+                this.shareMeta = data.share;
+                this.profile = data.profile;
+                this.pdfUrl = data.pdf_url || this.pdfUrl;
+                this.loaded = true;
+            } finally {
+                this.loading = false;
+            }
+        },
+    };
+}
+</script>
+</body>
+</html>

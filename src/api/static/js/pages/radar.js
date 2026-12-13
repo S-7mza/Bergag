@@ -101,6 +101,17 @@ function radarPage() {
         awardModalOpen: false,
         awardModalLoading: false,
         awardModalData: null,
+        radarPdfExporting: false,
+        radarShareModalOpen: false,
+        radarShareEntityType: 'company',
+        radarShareEntityName: '',
+        radarShareYear: null,
+        radarShareExpiryHours: 168,
+        radarSharePin: '',
+        radarShareLabel: '',
+        radarShareCreating: false,
+        radarShareLoading: false,
+        radarShareLinks: [],
 
         async init() {
             window.__bergagPullRefreshHandler = () => this.fetchMarketRadar();
@@ -926,6 +937,113 @@ function radarPage() {
                 this.awardModalOpen = false;
             } finally {
                 this.awardModalLoading = false;
+            }
+        },
+
+        async exportRadarPdf(entityType, entityName, year = null) {
+            const name = String(entityName || '').trim();
+            if (!name || this.radarPdfExporting) return;
+            this.radarPdfExporting = true;
+            try {
+                Alpine.store('app').showToast('📄 Génération du PDF A4 en cours...', 'info');
+                const params = new URLSearchParams({
+                    entity_type: entityType,
+                    name,
+                });
+                if (year && Number(year) > 0) params.set('year', String(year));
+                const res = await window.BergagAPI.get('/api/analytics/export-pdf?' + params.toString());
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const blob = await res.blob();
+                const cd = res.headers.get('Content-Disposition') || '';
+                const mFn = cd.match(/filename="?([^";]+)"?/i);
+                const filename = mFn ? mFn[1] : `Bergag_${entityType}.pdf`;
+                const objUrl = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = objUrl;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                setTimeout(() => {
+                    URL.revokeObjectURL(objUrl);
+                    a.remove();
+                }, 1500);
+                Alpine.store('app').showToast(`✅ PDF téléchargé : ${filename}`, 'success');
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur génération PDF.', 'error');
+            } finally {
+                this.radarPdfExporting = false;
+            }
+        },
+
+        async openRadarShareModal(entityType, entityName, year = null) {
+            const name = String(entityName || '').trim();
+            if (!name) return;
+            this.radarShareEntityType = entityType;
+            this.radarShareEntityName = name;
+            this.radarShareYear = (year && Number(year) > 0) ? Number(year) : null;
+            this.radarSharePin = '';
+            this.radarShareLabel = '';
+            this.radarShareModalOpen = true;
+            await this.fetchRadarShares();
+        },
+
+        async fetchRadarShares() {
+            this.radarShareLoading = true;
+            try {
+                const params = new URLSearchParams({
+                    entity_type: this.radarShareEntityType,
+                    entity_name: this.radarShareEntityName,
+                });
+                const res = await window.BergagAPI.get('/api/analytics/shares?' + params.toString());
+                this.radarShareLinks = res.ok ? await res.json() : [];
+            } catch (e) {
+                this.radarShareLinks = [];
+            } finally {
+                this.radarShareLoading = false;
+            }
+        },
+
+        async createRadarShareLink() {
+            if (!this.radarShareEntityName || this.radarShareCreating) return;
+            this.radarShareCreating = true;
+            try {
+                const res = await window.BergagAPI.post('/api/analytics/shares', {
+                    entity_type: this.radarShareEntityType,
+                    entity_name: this.radarShareEntityName,
+                    year: this.radarShareYear,
+                    expires_hours: Number(this.radarShareExpiryHours || 168),
+                    label: this.radarShareLabel.trim() || null,
+                    pin: this.radarSharePin.trim() || null,
+                });
+                if (res.ok) {
+                    const created = await res.json();
+                    this.radarSharePin = '';
+                    this.radarShareLabel = '';
+                    await this.fetchRadarShares();
+                    if (created.share_url) await this.copyRadarShareUrl(created.share_url);
+                } else {
+                    Alpine.store('app').showToast('Impossible de créer le lien.', 'error');
+                }
+            } finally {
+                this.radarShareCreating = false;
+            }
+        },
+
+        async revokeRadarShareLink(token) {
+            if (!token) return;
+            const res = await window.BergagAPI.delete(`/api/analytics/shares/${encodeURIComponent(token)}`);
+            if (res.ok) {
+                Alpine.store('app').showToast('Lien révoqué.', 'info');
+                await this.fetchRadarShares();
+            }
+        },
+
+        async copyRadarShareUrl(url) {
+            try {
+                await navigator.clipboard.writeText(url);
+                Alpine.store('app').showToast('🔗 Lien de partage copié !', 'success');
+            } catch (e) {
+                Alpine.store('app').showToast('Lien créé — copiez-le ci-dessous.', 'info');
             }
         },
     };
