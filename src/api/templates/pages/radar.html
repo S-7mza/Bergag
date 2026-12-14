@@ -2393,7 +2393,7 @@
 
                     <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
                         <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between text-xs">
-                            <span class="font-bold text-white">Sociétés du segment (<span x-text="filteredSegCompanies.length"></span>)</span>
+                            <span class="font-bold text-white">Sociétés du segment (<span x-text="filteredSegCompanies.length"></span><span x-show="(segmentationData.company_segments?.items?.length || 0) < (segmentationData.totals?.companies_count || 0)" x-text="' / ' + segmentationData.totals.companies_count + ' analysées'"></span>)</span>
                             <span class="text-[10px] text-slate-400">Cliquer pour ouvrir Dashboard 360°</span>
                         </div>
                         <div class="divide-y divide-slate-800/60 max-h-[520px] overflow-y-auto">
@@ -2496,7 +2496,7 @@
 
                     <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
                         <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between text-xs">
-                            <span class="font-bold text-white">Acheteurs du segment (<span x-text="filteredSegBuyers.length"></span>)</span>
+                            <span class="font-bold text-white">Acheteurs du segment (<span x-text="filteredSegBuyers.length"></span><span x-show="(segmentationData.buyer_segments?.items?.length || 0) < (segmentationData.totals?.buyers_count || 0)" x-text="' / ' + segmentationData.totals.buyers_count + ' analysés'"></span>)</span>
                             <span class="text-[10px] text-slate-400">Cliquer pour ouvrir Dashboard 360°</span>
                         </div>
                         <div class="divide-y divide-slate-800/60 max-h-[520px] overflow-y-auto">

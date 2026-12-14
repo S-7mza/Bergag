@@ -98,7 +98,7 @@ class RadarSegmentationEngine:
         year: Optional[int] = None,
         months: Optional[int] = None,
         keyword: Optional[str] = None,
-        limit_per_list: int = 80,
+        limit_per_list: int = 500,
     ) -> Dict[str, Any]:
         st_clean = (source_type or "all").strip().lower()
         if st_clean not in ("all", "ao", "bdc"):
@@ -178,7 +178,6 @@ class RadarSegmentationEngine:
             .where(named_expr)
             .group_by(canon_w_expr)
             .order_by(desc("total_wins"), desc("total_mad"))
-            .limit(400)
         )
         comp_rows = (await self.session.execute(comp_stmt)).all()
 
@@ -206,7 +205,6 @@ class RadarSegmentationEngine:
             .where(*base_filters)
             .group_by(Award.buyer_name_raw)
             .order_by(desc("total_contracts"), desc("total_mad"))
-            .limit(400)
         )
         buyer_rows = (await self.session.execute(buyer_stmt)).all()
 
@@ -224,7 +222,6 @@ class RadarSegmentationEngine:
             .where(named_expr)
             .group_by(Award.buyer_name_raw, canon_w_expr)
             .order_by(desc("pair_wins"), desc("pair_mad"))
-            .limit(400)
         )
         pair_rows = (await self.session.execute(pair_stmt)).all()
 
@@ -245,7 +242,6 @@ class RadarSegmentationEngine:
                 .group_by(Award.buyer_name_raw, Award.sector_slug)
                 .having(and_(func.count(Award.id) >= 3, func.sum(Award.amount_ttc) > LEGAL_BDC_CEILING_MAD))
                 .order_by(desc("bdc_mad"))
-                .limit(120)
             )
             split_rows = (await self.session.execute(split_stmt)).all()
         except Exception:
@@ -261,7 +257,6 @@ class RadarSegmentationEngine:
                 .group_by(Award.buyer_name_raw)
                 .having(func.count(Award.id) >= 3)
                 .order_by(desc("infruct_cnt"))
-                .limit(120)
             )
             infruct_rows = (await self.session.execute(infruct_stmt)).all()
         except Exception:

@@ -15,6 +15,7 @@
 | **Work on BDC/AO DCE download & Tampermonkey ingest** | [`docs/modules/dce-download-flow.md`](./modules/dce-download-flow.md) |
 | **Work on PDF, DOCX, or Tesseract OCR extraction** | [`docs/modules/attachment-worker.md`](./modules/attachment-worker.md) |
 | **Modify FastAPI endpoints, RBAC, or Radar logic** | [`docs/modules/api-and-analytics.md`](./modules/api-and-analytics.md) |
+| **Diagnose or extend Radar & Concurrence (`/radar` dashboards, AO/BDC, segmentation)** | [`docs/modules/radar-and-concurrence.md`](./modules/radar-and-concurrence.md) |
 | **Clarify Moroccan procurement laws (Decree 2-22-431)** | [`docs/domain/moroccan-procurement.md`](./domain/moroccan-procurement.md) |
 | **Run tests, create migrations, or debug locally** | [`docs/runbooks/testing-and-dev.md`](./runbooks/testing-and-dev.md) |
 | **Deploy or configure subdomain / reverse proxy** | [`docs/runbooks/subdomain-deployment.md`](./runbooks/subdomain-deployment.md) |

@@ -629,6 +629,7 @@ async def get_radar_segmentation(
     year: Optional[int] = Query(None, description="Filter by award year"),
     months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
     source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
+    limit: int = Query(500, ge=50, le=5000, description="Max entity rows returned per list"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
@@ -642,8 +643,8 @@ async def get_radar_segmentation(
     from src.engine.radar_segmentation import RadarSegmentationEngine
 
     cache_key = (
-        f"bergag:radar:segmentation:{keyword or ''}:{nature or ''}:"
-        f"{year or ''}:{months or ''}:{source_type}"
+        f"bergag:radar:segmentation:v2:{keyword or ''}:{nature or ''}:"
+        f"{year or ''}:{months or ''}:{source_type}:{limit}"
     )
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     if use_cache:
@@ -657,6 +658,7 @@ async def get_radar_segmentation(
         year=year,
         months=months,
         keyword=keyword,
+        limit_per_list=limit,
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=300)
