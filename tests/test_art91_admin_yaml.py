@@ -63,7 +63,8 @@ def test_admin_art91_mappings_endpoints_and_ui_markers(tmp_path, monkeypatch):
         assert "Mappings Art. 91 (Annexe 4)" in html
         assert "Demandes &amp; Prompt IA" in html
         assert "copyArt91AiPrompt()" in html
-        assert "admin_profiles.js?v=20261214b" in html
+        assert "saveAndSyncArt91Mappings()" in html
+        assert "/static/js/pages/admin_profiles.js?v=" in html
 
         # 5) Radar UI markers
         radar_html = client.get("/radar").text

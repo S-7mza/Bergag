@@ -3,7 +3,7 @@
 {% block title %}Profils YAML &amp; IA &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_profiles.js?v=20261214b"></script>
+<script src="/static/js/pages/admin_profiles.js?v=20261214c"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -500,6 +500,13 @@
                 <div x-show="art91Tab === 'yaml'" class="space-y-2">
                     <textarea rows="15" x-model="art91RawYaml" spellcheck="false"
                               class="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl font-mono text-[11px] text-emerald-300 outline-none focus:border-indigo-500"></textarea>
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span class="text-[10px] text-slate-400">Valide le YAML, met à jour la base et invalide le cache Radar.</span>
+                        <button type="button" @click="saveAndSyncArt91Mappings()" :disabled="saving"
+                                class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow">
+                            <span x-text="saving ? 'Traitement en cours...' : '🚀 Enregistrer YAML & Lancer Sync DB'"></span>
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Consolidated Requests + Secured AI Prompt Tab -->

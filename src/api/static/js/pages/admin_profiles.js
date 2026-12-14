@@ -142,6 +142,7 @@ function adminProfilesPage() {
             }
         },
 
+
         suggestSlug(name) {
             return String(name || '')
                 .normalize('NFD')
@@ -288,6 +289,7 @@ function adminProfilesPage() {
             }
         },
 
+
         async openEditModal(prof) {
             if (!prof || !prof.id) return;
             this.editingProfileId = prof.id;
@@ -384,6 +386,7 @@ function adminProfilesPage() {
             }
         },
 
+
         async saveRawYaml() {
             this.saving = true;
             try {
@@ -404,6 +407,7 @@ function adminProfilesPage() {
                 this.saving = false;
             }
         },
+
 
         async deleteProfile(prof) {
             if (!prof || !prof.id) return;
@@ -426,6 +430,7 @@ function adminProfilesPage() {
                 this.saving = false;
             }
         },
+
 
         async openArt91Modal() {
             this.art91Open = true;
@@ -505,6 +510,38 @@ function adminProfilesPage() {
             }
         },
 
+        async saveAndSyncArt91Mappings() {
+            this.saving = true;
+            try {
+                const body = this.art91Tab === 'yaml'
+                    ? { yaml_content: this.art91RawYaml }
+                    : { authority_scopes: this.art91Authorities, legal_natures: this.art91Natures };
+                const saveRes = await window.BergagAPI.request('/api/profiles/art91-mappings', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                const saveData = await saveRes.json().catch(() => ({}));
+                if (!saveRes.ok) {
+                    Alpine.store('app').showToast(saveData.detail || 'YAML invalide — sync annulée.', 'error');
+                    return;
+                }
+                const syncRes = await window.BergagAPI.request('/api/profiles/art91-mappings/sync', { method: 'POST' });
+                const syncData = await syncRes.json().catch(() => ({}));
+                if (syncRes.ok) {
+                    Alpine.store('app').showToast(syncData.message || 'YAML enregistré & base synchronisée.', 'success');
+                    await this.openArt91Modal();
+                } else {
+                    Alpine.store('app').showToast(syncData.detail || 'YAML enregistré, mais erreur lors de la sync DB.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+
         async syncArt91Db() {
             this.saving = true;
             try {
@@ -521,6 +558,7 @@ function adminProfilesPage() {
                 this.saving = false;
             }
         },
+
 
         async copyArt91AiPrompt() {
             try {
