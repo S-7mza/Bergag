@@ -548,6 +548,10 @@ async def seed_initial_users_to_db(session: AsyncSession):
             await session.commit()
             logger.info(f"Seeded {inserted} user account(s) into PostgreSQL.")
     except Exception as e:
+        try:
+            await session.rollback()
+        except Exception:
+            pass
         logger.debug(f"Could not auto-seed users to DB (table might not exist yet): {e}")
 
 def _bind_tenant_context_from_user(user: User) -> User:
