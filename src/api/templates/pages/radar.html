@@ -433,29 +433,23 @@
         </button>
     </div>
 
-    <!-- Workspace 1: Buyers (Art. 91 Velocity for BDC/All · AO Activity & Open Pipeline for AO) -->
+    <!-- Workspace 1: Buyers (Pure Public Buyers Activity · Art. 91 lives in the dedicated buyer dossier tab) -->
     <div x-show="mobileTab === 'buyers'" class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
             <div class="px-3.5 py-3 sm:px-5 sm:py-3.5 border-b border-slate-800 space-y-2">
                 <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2 min-w-0">
                         <h2 class="text-xs sm:text-sm font-bold text-white truncate"
-                            x-text="radarFilters.sourceType === 'ao' ? '🏛️ Acheteurs Publics — Appels d\'Offres' : '🏛️ Acheteurs &amp; Marge Art. 91'"></h2>
+                            x-text="radarFilters.sourceType === 'ao' ? '🏛️ Acheteurs Publics — Appels d\'Offres' : '🏛️ Acheteurs Publics'"></h2>
                         <span x-show="radarFilters.sourceType === 'ao'" x-cloak
                               class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-[9px] font-mono text-cyan-300 shrink-0">📊 Classé par Nb AO</span>
                     </div>
                     <span class="text-[10px] font-mono text-slate-400 shrink-0" x-text="marketRadar.buyers.length + ' résultats'"></span>
                 </div>
-                <!-- Wired Buyer Alert Filter Chips -->
+                <!-- Wired Buyer Filter Chips (without Art. 91) -->
                 <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                     <button type="button" @click="radarFilters.buyerAlert = 'all'; fetchMarketRadar()"
                             :class="radarFilters.buyerAlert === 'all' ? 'bg-emerald-600 text-white border-emerald-500 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'"
                             class="px-2.5 py-1 rounded-lg border text-[10px] whitespace-nowrap shrink-0 transition-colors">Tous</button>
-                    <button type="button" x-show="radarFilters.sourceType !== 'ao'" @click="radarFilters.buyerAlert = 'ao_imminent'; fetchMarketRadar()"
-                            :class="radarFilters.buyerAlert === 'ao_imminent' ? 'bg-amber-500/25 text-amber-300 border-amber-500/50 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'"
-                            class="px-2.5 py-1 rounded-lg border text-[10px] whitespace-nowrap shrink-0 transition-colors">⚠️ Proche 500k (≥80%)</button>
-                    <button type="button" x-show="radarFilters.sourceType !== 'ao'" @click="radarFilters.buyerAlert = 'available'; fetchMarketRadar()"
-                            :class="radarFilters.buyerAlert === 'available' ? 'bg-emerald-500/25 text-emerald-300 border-emerald-500/50 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'"
-                            class="px-2.5 py-1 rounded-lg border text-[10px] whitespace-nowrap shrink-0 transition-colors">🟢 Marge Dispo</button>
                     <button type="button" x-show="radarFilters.sourceType === 'ao'" x-cloak @click="radarFilters.buyerAlert = 'priced'; fetchMarketRadar()"
                             :class="radarFilters.buyerAlert === 'priced' ? 'bg-cyan-500/25 text-cyan-200 border-cyan-500/50 font-semibold' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'"
                             class="px-2.5 py-1 rounded-lg border text-[10px] whitespace-nowrap shrink-0 transition-colors">💰 AO Chiffrés</button>
@@ -479,42 +473,38 @@
                 <template x-for="b in marketRadar.buyers" :key="b.buyer_name">
                     <button type="button" @click="openBuyerDashboard(b.buyer_name, 0)"
                             class="w-full text-left px-3.5 py-3 sm:px-5 sm:py-3.5 bg-slate-900 hover:bg-slate-800/40 transition-colors space-y-2">
-                        <!-- Row 1: Buyer Name + Art.91 % or AO Count Badge -->
+                        <!-- Row 1: Buyer Name + Contract Count Badge -->
                         <div class="flex items-start justify-between gap-2">
                             <span class="text-xs font-bold text-white leading-snug line-clamp-2 min-w-0 flex-1" x-text="b.buyer_name"></span>
                             <span x-show="b.source_type === 'ao'" x-cloak
                                   class="px-2 py-0.5 rounded-lg border text-[11px] font-mono font-bold tabular-nums shrink-0 bg-cyan-500/15 text-cyan-300 border-cyan-500/35"
                                   x-text="(b.ao_count || 0) + ' AO'"></span>
                             <span x-show="b.source_type !== 'ao'"
-                                  class="px-2 py-0.5 rounded-lg border text-[11px] font-mono font-bold tabular-nums shrink-0"
-                                  :class="buyerExhaustionPct(b) >= 80
-                                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
-                                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'"
-                                  x-text="buyerExhaustionPct(b) + '%'"></span>
+                                  class="px-2 py-0.5 rounded-lg border text-[11px] font-mono font-bold tabular-nums shrink-0 bg-emerald-500/15 text-emerald-300 border-emerald-500/35"
+                                  x-text="(b.bdc_count || 0) + ' BDC'"></span>
                         </div>
 
-                        <!-- Row 2: Hottest Budget Line / Top AO Sector + Progress Bar -->
+                        <!-- Row 2: Top Sector + Activity Bar -->
                         <div class="space-y-1">
                             <div x-show="b.top_ligne" class="text-[11px] text-slate-400 truncate" x-text="b.top_ligne?.ligne_label"></div>
                             <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden">
                                 <div class="h-full rounded-full transition-all"
-                                     :class="b.source_type === 'ao' ? 'bg-cyan-400' : (buyerExhaustionPct(b) >= 80 ? 'bg-amber-400' : 'bg-emerald-500')"
-                                     :style="'width:' + (b.source_type === 'ao' ? Math.max(8, Math.round(b.top_ligne?.share_count_pct ?? 50)) : buyerExhaustionPct(b)) + '%'"></div>
+                                     :class="b.source_type === 'ao' ? 'bg-cyan-400' : 'bg-emerald-500'"
+                                     :style="'width:' + Math.min(100, Math.max(10, Math.round(b.top_ligne?.share_count_pct ?? 50))) + '%'"></div>
                             </div>
                         </div>
 
-                        <!-- Row 3: 3 Separated Tabular KPI Cells (BDC Art. 91 vs AO Ranking) -->
+                        <!-- Row 3: 3 Separated Tabular KPI Cells (Pure Buyer Volume, Avg Ticket, Activity) -->
                         <div x-show="b.source_type !== 'ao'" class="grid grid-cols-3 gap-2 pt-1.5 border-t border-slate-800/50">
                             <div class="min-w-0">
-                                <span class="block text-[9px] uppercase tracking-wider text-slate-500">Engagé</span>
+                                <span class="block text-[9px] uppercase tracking-wider text-slate-500">Volume BDC</span>
                                 <span class="block font-mono font-bold text-[11px] text-slate-100 tabular-nums whitespace-nowrap"
-                                      x-text="formatCompactMad(buyerSpentMad(b))"></span>
+                                      x-text="formatCompactMad(b.total_spent_mad || 0)"></span>
                             </div>
                             <div class="min-w-0">
-                                <span class="block text-[9px] uppercase tracking-wider text-slate-500">Reste Art. 91</span>
-                                <span class="block font-mono font-bold text-[11px] tabular-nums whitespace-nowrap"
-                                      :class="buyerRemainingMad(b) <= 100000 ? 'text-amber-300' : 'text-emerald-400'"
-                                      x-text="formatCompactMad(buyerRemainingMad(b))"></span>
+                                <span class="block text-[9px] uppercase tracking-wider text-slate-500">Moy. BDC</span>
+                                <span class="block font-mono font-bold text-[11px] text-emerald-400 tabular-nums whitespace-nowrap"
+                                      x-text="formatCompactMad(b.avg_bdc_mad || 0)"></span>
                             </div>
                             <div class="min-w-0 text-right">
                                 <span class="block text-[9px] uppercase tracking-wider text-slate-500">Activité</span>
