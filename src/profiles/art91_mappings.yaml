@@ -20,6 +20,26 @@ annexe4_catalog:
   annexe4_trav_espaces_verts:
     macro_category: "Travaux"
     label: "Aménagement et entretien des espaces verts"
+  annexe4_trav_equipements_techniques:
+    macro_category: "Travaux"
+    default_work_type: "installation"
+    label: "Fourniture et pose d'ascenseurs, CVC, sécurité incendie et équipements techniques"
+    annexe4_exact_strings:
+      - "travaux d'installation de matériels"
+    line_item_signals:
+      strong: ["remplacement d'ascenseurs", "fourniture et pose d'ascenseurs", "monte-charge", "installation climatisation centrale", "système de sécurité incendie", "désenfumage"]
+      contextual: ["fourniture et pose", "installation et mise en service"]
+    line_item_exclusions: ["entretien annuel", "maintenance préventive"]
+  annexe4_trav_vrd_eau_genie_civil:
+    macro_category: "Travaux"
+    default_work_type: "travaux"
+    label: "Travaux de voirie, réseaux divers (VRD), eau potable, assainissement et génie civil"
+    annexe4_exact_strings:
+      - "travaux d'aménagement, d'entretien et de réparation des ouvrages, voies et réseaux"
+    line_item_signals:
+      strong: ["voirie", "VRD", "élargissement des voies", "carrefour giratoire", "assainissement liquide", "eau potable", "adduction d'eau", "ouvrage d'art", "construction d'un collège", "génie civil"]
+      contextual: ["terrassement", "chaussée", "conduites"]
+    line_item_exclusions: []
 
   # II. FOURNITURES (Annexe 4)
   annexe4_fourn_bureau_papeterie:
@@ -28,6 +48,30 @@ annexe4_catalog:
   annexe4_fourn_it_logiciels:
     macro_category: "Fournitures"
     label: "Matériel informatique, logiciels et pièces de rechange"
+  annexe4_fourn_it_materiel:
+    macro_category: "Fournitures"
+    label: "Matériel informatique, datacenter, terminaux et consommables"
+    line_item_signals:
+      strong:
+        - "micro-datacenter"
+        - "datacenter"
+        - "baie informatique"
+        - "imprimante à badges"
+        - "ruban Evolis"
+        - "carte PVC"
+        - "lecteur de badges"
+        - "terminal point de vente"
+        - "borne interactive"
+  annexe4_fourn_equipements_techniques_industriels:
+    macro_category: "Fournitures"
+    default_work_type: "fourniture"
+    label: "Équipements hydrauliques, électriques, éclairage public et matériel industriel"
+    annexe4_exact_strings:
+      - "achat de matériel technique, de logiciels et de matériel informatique"
+    line_item_signals:
+      strong: ["éclairage public", "candélabres", "luminaires LED", "débitmètre", "compteur d'eau", "électropompe", "protection cathodique", "compresseur", "groupe électrogène", "chaudière"]
+      contextual: ["matériel technique", "équipements hydromécaniques", "pièces de rechange industrielles"]
+    line_item_exclusions: []
   annexe4_fourn_mobilier:
     macro_category: "Fournitures"
     label: "Mobilier de bureau et matériel d'équipement"
@@ -66,12 +110,41 @@ annexe4_catalog:
   annexe4_serv_etudes_conseil_formation:
     macro_category: "Services"
     label: "Études, conseil, audit et formation"
+    line_item_signals:
+      strong:
+        - "assistance à maîtrise d'ouvrage"
+        - "AMOA"
+        - "conduite du changement"
+        - "élaboration des études techniques"
+        - "suivi et contrôle des travaux"
+        - "renforcement des capacités"
+  annexe4_serv_entretien_mobilier_bureau:
+    macro_category: "Services"
+    default_work_type: "maintenance"
+    label: "Entretien et réparation du matériel et mobilier de bureau"
+    annexe4_exact_strings:
+      - "entretien et réparation du matériel et du mobilier de bureau"
+    line_item_signals:
+      strong: ["réparation de mobilier de bureau", "entretien matériel de bureau", "maintenance photocopieurs", "réparation machines de bureau"]
+      contextual: ["mobilier de bureau"]
+    line_item_exclusions: ["matériel informatique"]
   annexe4_serv_impression_evenementiel:
     macro_category: "Services"
     label: "Impression, reliure, restauration, hébergement et organisation d'événements"
   annexe4_serv_transport_courrier:
     macro_category: "Services"
     label: "Transport, déménagement et prestations postales"
+
+  # IV. HORS CHAMP ART. 91 (Concessions / Affermage)
+  hors_champ_affermage_concession:
+    macro_category: "Hors_Champ"
+    default_work_type: "concession"
+    label: "Affermage, gestion déléguée et occupation du domaine public"
+    annexe4_exact_strings: []
+    line_item_signals:
+      strong: ["affermage", "gestion déléguée", "exploitation de l'abattoir", "exploitation du marché de gros", "exploitation des parkings"]
+      contextual: ["redevance annuelle"]
+    line_item_exclusions: []
 
 # Exact official portal "Nature de prestation" strings -> Annexe 4 canonical code
 legal_natures:
@@ -87,6 +160,10 @@ legal_natures:
   "Nettoyage des locaux et gardiennage": "annexe4_serv_nettoyage_gardiennage"
   "Carburants, lubrifiants et pneumatiques": "annexe4_fourn_carburants"
   "Mobilier de bureau et matériel d'équipement": "annexe4_fourn_mobilier"
+  "Entretien et réparation du matériel et du mobilier de bureau": "annexe4_serv_entretien_mobilier_bureau"
+  "Travaux de voirie, réseaux et génie civil": "annexe4_trav_vrd_eau_genie_civil"
+  "Eau potable et assainissement": "annexe4_trav_vrd_eau_genie_civil"
+  "Équipements électriques, électroniques et éclairage": "annexe4_fourn_equipements_techniques_industriels"
 
 # Verified buyer_name_raw -> ordonnateur / sous-ordonnateur scope key
 authority_scopes: {}

@@ -200,6 +200,10 @@ async def update_art91_mappings_admin(
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"YAML invalide : {exc}")
         new_doc = parsed
+        if isinstance(new_doc.get("categories"), dict):
+            merged_cat = dict(catalog)
+            merged_cat.update(new_doc.pop("categories"))
+            new_doc["annexe4_catalog"] = {**merged_cat, **dict(new_doc.get("annexe4_catalog") or {})}
         catalog = dict(new_doc.get("annexe4_catalog") or catalog)
     else:
         auth_scopes = payload.get("authority_scopes")
