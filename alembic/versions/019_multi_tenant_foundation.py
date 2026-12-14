@@ -215,6 +215,27 @@ def upgrade() -> None:
             op.add_column("company_profiles", sa.Column("parent_slug", sa.String(length=128), nullable=True))
         cp_uqs = {uq.get("name") for uq in inspector.get_unique_constraints("company_profiles")}
         if "uq_company_profile_tenant_name" not in cp_uqs:
+            if conn.dialect.name == "postgresql":
+                op.execute(
+                    """
+                    WITH ranked AS (
+                        SELECT id,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY tenant_id, profile_name
+                                   ORDER BY
+                                       CASE WHEN COALESCE(profile_slug, '') NOT LIKE '%-morocco'
+                                             AND COALESCE(profile_slug, '') <> 'hamza-solutions'
+                                            THEN 0 ELSE 1 END,
+                                       created_at DESC
+                               ) AS rn
+                        FROM company_profiles
+                    )
+                    UPDATE company_profiles cp
+                    SET profile_name = LEFT(cp.profile_name, 100) || ' [' || LEFT(COALESCE(cp.profile_slug, cp.id::text), 20) || ']'
+                    FROM ranked r
+                    WHERE cp.id = r.id AND r.rn > 1;
+                    """
+                )
             op.create_unique_constraint("uq_company_profile_tenant_name", "company_profiles", ["tenant_id", "profile_name"])
 
     # 5. Tenant FK + tenant-scoped unique constraints on existing multi-tenant tables
