@@ -14,12 +14,21 @@ annexe4_catalog:
   annexe4_trav_amenagement_entretien:
     macro_category: "Travaux"
     label: "Aménagement, entretien et réparation des bâtiments administratifs"
+    line_item_signals:
+      strong: ["aménagement des locaux", "réparation des bâtiments", "réhabilitation bâtiment", "peinture et étanchéité", "étanchéité toiture", "menuiserie aluminium", "faux plafond", "revêtement sol"]
+      contextual: ["bâtiment administratif", "réfection locaux", "maçonnerie"]
   annexe4_trav_voirie_reseaux:
     macro_category: "Travaux"
     label: "Travaux d'entretien et de réparation des voies, réseaux et ouvrages"
+    line_item_signals:
+      strong: ["entretien des voies", "réparation des routes", "pistes rurales", "curage réseau"]
+      contextual: ["ouvrage d'art", "réseau routier"]
   annexe4_trav_espaces_verts:
     macro_category: "Travaux"
     label: "Aménagement et entretien des espaces verts"
+    line_item_signals:
+      strong: ["espaces verts", "plantation d'arbres", "arrosage automatique", "élagage", "jardinage"]
+      contextual: ["gazon", "paysager"]
   annexe4_trav_equipements_techniques:
     macro_category: "Travaux"
     default_work_type: "installation"
@@ -45,9 +54,15 @@ annexe4_catalog:
   annexe4_fourn_bureau_papeterie:
     macro_category: "Fournitures"
     label: "Fournitures de bureau, documentation et imprimés"
+    line_item_signals:
+      strong: ["fournitures de bureau", "papeterie", "ramettes papier", "imprimés administratifs", "registres", "cartouches d'encre", "toner"]
+      contextual: ["enveloppes", "classeurs", "chemises cartonnées"]
   annexe4_fourn_it_logiciels:
     macro_category: "Fournitures"
     label: "Matériel informatique, logiciels et pièces de rechange"
+    line_item_signals:
+      strong: ["matériel informatique", "ordinateurs", "pc portable", "imprimantes", "serveur", "switch", "routeur", "licences logicielles", "onduleur", "scanner"]
+      contextual: ["informatique", "logiciel", "réseau informatique", "vidéoprojecteur"]
   annexe4_fourn_it_materiel:
     macro_category: "Fournitures"
     label: "Matériel informatique, datacenter, terminaux et consommables"
@@ -75,38 +90,71 @@ annexe4_catalog:
   annexe4_fourn_mobilier:
     macro_category: "Fournitures"
     label: "Mobilier de bureau et matériel d'équipement"
+    line_item_signals:
+      strong: ["mobilier de bureau", "bureaux", "chaises de bureau", "fauteuils", "armoires métalliques", "rayonnage"]
+      contextual: ["mobilier", "tables de réunion"]
   annexe4_fourn_carburants:
     macro_category: "Fournitures"
     label: "Carburants, lubrifiants et pneumatiques"
+    line_item_signals:
+      strong: ["gasoil", "gazole", "carburant", "carburants", "lubrifiant", "lubrifiants", "vignettes carburant", "bons de carburant", "pneumatiques", "pneus"]
+      contextual: ["essence", "diesel", "huile moteur"]
   annexe4_fourn_medicaments_reactifs:
     macro_category: "Fournitures"
     label: "Produits pharmaceutiques, consommables médicaux et réactifs"
+    line_item_signals:
+      strong: ["médicaments", "produits pharmaceutiques", "réactifs de laboratoire", "consommables médicaux", "dispositifs médicaux", "matériel médical"]
+      contextual: ["laboratoire", "seringues", "réactifs"]
   annexe4_fourn_hygiene_desinfection:
     macro_category: "Fournitures"
     label: "Produits d'hygiène, de nettoyage et de désinfection"
+    line_item_signals:
+      strong: ["produits d'hygiène", "produits de nettoyage", "désinfection", "détergents", "dératisation", "désinsectisation"]
+      contextual: ["nettoyage", "hygiène", "eau de javel"]
   annexe4_fourn_materiaux_outillage:
     macro_category: "Fournitures"
     label: "Matériaux de construction, plomberie, électricité et petit outillage"
+    line_item_signals:
+      strong: ["matériaux de construction", "droguerie", "quincaillerie", "plomberie", "câbles électriques", "petit outillage"]
+      contextual: ["ciment", "peinture", "ferraillage", "robinetterie"]
   annexe4_fourn_habillement:
     macro_category: "Fournitures"
     label: "Habillement, tenues de travail et articles textiles"
+    line_item_signals:
+      strong: ["habillement", "tenues de travail", "vêtements de travail", "chaussures de sécurité", "uniformes", "blouses"]
+      contextual: ["textile", "tenues"]
   annexe4_fourn_pieces_auto:
     macro_category: "Fournitures"
     label: "Pièces de rechange et accessoires pour véhicules et engins"
+    line_item_signals:
+      strong: ["pièces de rechange", "pièces auto", "accessoires véhicules", "batteries véhicules", "filtres véhicules"]
+      contextual: ["véhicules", "engins", "parc auto"]
 
   # III. SERVICES (Annexe 4)
   annexe4_serv_entretien_it:
     macro_category: "Services"
     label: "Entretien et maintenance du matériel informatique et des logiciels"
+    line_item_signals:
+      strong: ["maintenance informatique", "entretien matériel informatique", "infogérance", "hébergement", "développement logiciel", "maintenance applicative", "site web"]
+      contextual: ["support informatique", "assistance technique it"]
   annexe4_serv_entretien_clim_elec:
     macro_category: "Services"
     label: "Entretien et réparation des équipements techniques, climatisation et ascenseurs"
+    line_item_signals:
+      strong: ["entretien climatisation", "maintenance ascenseurs", "maintenance groupe électrogène", "entretien équipements techniques", "maintenance cvc"]
+      contextual: ["climatisation", "ascenseur", "froid"]
   annexe4_serv_entretien_vehicules:
     macro_category: "Services"
     label: "Entretien et réparation des véhicules et engins"
+    line_item_signals:
+      strong: ["entretien véhicules", "réparation véhicules", "entretien parc auto", "réparation engins", "vidange véhicules", "visite technique"]
+      contextual: ["garage", "mécanique auto"]
   annexe4_serv_nettoyage_gardiennage:
     macro_category: "Services"
     label: "Nettoyage des locaux et gardiennage"
+    line_item_signals:
+      strong: ["nettoyage des locaux", "gardiennage", "sécurité et gardiennage", "surveillance des locaux", "propreté des locaux"]
+      contextual: ["femmes de ménage", "agents de sécurité"]
   annexe4_serv_etudes_conseil_formation:
     macro_category: "Services"
     label: "Études, conseil, audit et formation"

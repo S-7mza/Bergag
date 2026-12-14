@@ -919,6 +919,7 @@ class BuyerRadar:
                 "active_year": target_year,
                 "years_available": years_available,
                 "lignes_budgetaires": [],
+                "art91_yaml_lines": [],
                 "ao_awards": [],
                 "active_tenders": active_tenders,
                 "top_winners": [],
@@ -1056,6 +1057,65 @@ class BuyerRadar:
             })
 
         lignes_budgetaires.sort(key=lambda x: (-x["exhaustion_pct"], -x["total_spent_mad"]))
+
+        # Annexe 4 YAML-based Art. 91 segmentation (uses art91_mappings.yaml catalog & line_item_signals)
+        bdc_by_annexe4: Dict[str, Dict[str, Any]] = {}
+        for item in all_bdcs:
+            if str(item.get("record_lifecycle_status") or "").lower() == "cancelled":
+                continue
+            db_code = item.get("legal_nature_code")
+            if db_code and db_code != "unresolved" and isinstance(annexe4_cat.get(db_code), dict):
+                meta = annexe4_cat[db_code]
+                code = str(db_code)
+                label = str(meta.get("label") or code)
+                macro = str(meta.get("macro_category") or "")
+                is_unres = False
+            elif item.get("suggested_legal_nature"):
+                code = str(item["suggested_legal_nature"])
+                meta = annexe4_cat.get(code) if isinstance(annexe4_cat, dict) else None
+                label = str(item.get("suggested_legal_label") or (meta.get("label") if isinstance(meta, dict) else code))
+                macro = str((meta.get("macro_category") if isinstance(meta, dict) else "") or "")
+                is_unres = False
+            else:
+                code = "unresolved"
+                label = "Non classé Annexe 4 (à mapper dans art91_mappings.yaml)"
+                macro = "À mapper"
+                is_unres = True
+            grp = bdc_by_annexe4.setdefault(
+                code,
+                {
+                    "legal_nature_code": code,
+                    "ligne_label": label,
+                    "macro_category": macro,
+                    "is_unresolved": is_unres,
+                    "items": [],
+                },
+            )
+            grp["items"].append(item)
+
+        art91_yaml_lines: List[Dict[str, Any]] = []
+        for grp in bdc_by_annexe4.values():
+            items = grp["items"]
+            spent = sum(x["amount_ttc"] for x in items)
+            exhaustion_pct = round((spent / LEGAL_BDC_ANNUAL_CEILING_MAD) * 100.0, 1)
+            remaining = round(max(0.0, LEGAL_BDC_ANNUAL_CEILING_MAD - spent), 2)
+            conc = _compute_concentration_metrics(items)
+            sorted_bdcs = sorted(items, key=lambda x: (-x["amount_ttc"], x["awarded_at"]))
+            art91_yaml_lines.append({
+                "legal_nature_code": grp["legal_nature_code"],
+                "ligne_label": grp["ligne_label"],
+                "macro_category": grp["macro_category"],
+                "is_unresolved": grp["is_unresolved"],
+                "bdc_count": len(items),
+                "total_spent_mad": round(spent, 2),
+                "cap_mad": LEGAL_BDC_ANNUAL_CEILING_MAD,
+                "remaining_mad": remaining,
+                "exhaustion_pct": exhaustion_pct,
+                "cap_status": _line_cap_status(spent),
+                **conc,
+                "bdcs": sorted_bdcs,
+            })
+        art91_yaml_lines.sort(key=lambda x: (1 if x["is_unresolved"] else 0, -x["exhaustion_pct"], -x["total_spent_mad"]))
         overall_conc = _compute_concentration_metrics(all_bdcs)
         ao_conc = _compute_concentration_metrics(ao_awards)
         matching_ligne_label = classify_award_nature(title_hint) if (title_hint and title_hint.strip()) else None
@@ -1510,6 +1570,7 @@ class BuyerRadar:
             "overall_concentration": overall_conc,
             "ao_concentration": ao_conc,
             "lignes_budgetaires": lignes_budgetaires if st_clean != "ao" else [],
+            "art91_yaml_lines": art91_yaml_lines if st_clean != "ao" else [],
             "art91_monitor": art91_monitor,
             "ao_awards": ao_awards,
             "active_tenders": active_tenders,

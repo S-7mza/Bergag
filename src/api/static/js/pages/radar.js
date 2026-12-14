@@ -54,6 +54,7 @@ function radarPage() {
         segBuyerProfileFilter: 'all',
         segBuyerPriceFilter: 'all',
         segAnomalyFilter: 'all',
+        segDevisMode: 'lock_3plus',
         segSearchQuery: '',
         seasonalityDateBasis: 'award',
         seasonalityYear: '',
@@ -1354,6 +1355,31 @@ function radarPage() {
             return list.filter((a) => {
                 if (sig !== 'all' && !(a.anomaly_codes || []).includes(sig)) return false;
                 if (q && !String(a.entity_name || '').toLowerCase().includes(q)) return false;
+                return true;
+            });
+        },
+
+        get filteredLowDevisDuos() {
+            const list = this.segmentationData?.integrity_anomalies?.low_competition_duos || [];
+            const mode = this.segDevisMode || 'lock_3plus';
+            const q = String(this.segSearchQuery || '').trim().toLowerCase();
+            return list.filter((d) => {
+                const s1 = Number(d.single_devis_wins || 0);
+                const s2 = Number(d.two_devis_wins || 0);
+                const s3 = Number(d.three_devis_wins || 0);
+                const low = Number(d.low_devis_wins || 0);
+                const tot = Number(d.pair_wins || 0);
+                if (mode === 'lock_3plus' && s1 < 3) return false;
+                else if (mode === '1_devis_min2' && s1 < 2) return false;
+                else if (mode === '1_devis_min1' && s1 < 1) return false;
+                else if (mode === 'exact_1_1' && !(s1 === 1 && tot === 1)) return false;
+                else if (mode === '2_devis' && s2 < 1) return false;
+                else if (mode === '3_devis' && s3 < 1) return false;
+                else if (mode === 'lte_3_devis' && low < 1) return false;
+                if (q) {
+                    const hay = `${d.buyer_name || ''} ${d.winner_name || ''} ${d.sector_label || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
                 return true;
             });
         },

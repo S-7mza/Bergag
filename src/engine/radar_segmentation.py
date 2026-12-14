@@ -397,6 +397,11 @@ class RadarSegmentationEngine:
                 func.count(Award.id).label("pair_wins"),
                 func.coalesce(func.sum(Award.amount_ttc), 0).label("pair_mad"),
                 func.sum(case((Award.devis_received_count == 1, 1), else_=0)).label("pair_single_devis"),
+                func.sum(case((Award.devis_received_count == 2, 1), else_=0)).label("pair_two_devis"),
+                func.sum(case((Award.devis_received_count == 3, 1), else_=0)).label("pair_three_devis"),
+                func.sum(case((and_(Award.devis_received_count >= 1, Award.devis_received_count <= 3), 1), else_=0)).label("pair_low_devis"),
+                func.max(Award.published_at).label("last_award_at"),
+                func.max(Award.sector_slug).label("top_sector_slug"),
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(*base_filters)
@@ -454,6 +459,7 @@ class RadarSegmentationEngine:
         buyer_top_winner_mad: Dict[str, float] = {}
         single_devis_locks_by_comp: Dict[str, List[Dict[str, Any]]] = {}
         single_devis_locks_by_buyer: Dict[str, List[Dict[str, Any]]] = {}
+        low_competition_duos: List[Dict[str, Any]] = []
 
         for pr in pair_rows:
             b_name = (getattr(pr, "buyer_name", None) or "").strip()
@@ -464,6 +470,13 @@ class RadarSegmentationEngine:
             p_wins = _safe_int_col(pr, "pair_wins", 0)
             p_mad = _to_float(getattr(pr, "pair_mad", 0))
             p_single = _safe_int_col(pr, "pair_single_devis", 0)
+            p_two = _safe_int_col(pr, "pair_two_devis", 0)
+            p_three = _safe_int_col(pr, "pair_three_devis", 0)
+            p_low = _safe_int_col(pr, "pair_low_devis", 0) or (p_single + p_two + p_three)
+            last_dt = getattr(pr, "last_award_at", None)
+            top_slug = getattr(pr, "top_sector_slug", None)
+            sec_lbl = sector_label_for_slug(top_slug) if top_slug else ""
+            avg_pair = round(p_mad / p_wins, 2) if (p_wins > 0 and p_mad > 0) else 0.0
 
             if p_wins > comp_top_buyer_wins.get(w_key, 0):
                 comp_top_buyer_wins[w_key] = p_wins
@@ -482,6 +495,31 @@ class RadarSegmentationEngine:
                 }
                 single_devis_locks_by_comp.setdefault(w_key, []).append(lock_ev)
                 single_devis_locks_by_buyer.setdefault(b_name, []).append(lock_ev)
+
+            if p_low >= 1:
+                if p_single >= 3:
+                    hint = f"Verrou strict ({p_single} marchés à 1 devis sur {p_wins}) — vérifier le reliquat Art. 91 de cet acheteur et casser le mono-sourçage."
+                elif p_single >= 1:
+                    hint = f"Mono-devis détecté ({p_single} marché(s) à 1 devis) — faible pression concurrentielle, bon point d'entrée si votre prix bat {round(avg_pair):,} DH.".replace(",", " ")
+                else:
+                    hint = f"Concurrence réduite ({p_two} à 2 devis, {p_three} à 3 devis) — marché accessible en se positionnant sous le ticket moyen."
+                low_competition_duos.append({
+                    "buyer_name": b_name,
+                    "winner_name": w_raw,
+                    "single_devis_wins": p_single,
+                    "two_devis_wins": p_two,
+                    "three_devis_wins": p_three,
+                    "low_devis_wins": p_low,
+                    "pair_wins": p_wins,
+                    "pair_mad": round(p_mad, 2),
+                    "avg_mad": avg_pair,
+                    "last_award_at": last_dt.strftime("%d/%m/%Y") if hasattr(last_dt, "strftime") else "",
+                    "sector_label": sec_lbl,
+                    "is_strict_lock": p_single >= 3,
+                    "target_hint": hint,
+                })
+
+        low_competition_duos.sort(key=lambda d: (-d["single_devis_wins"], -d["low_devis_wins"], -d["pair_mad"]))
 
         buyer_splits: Dict[str, List[Dict[str, Any]]] = {}
         for sr in split_rows:
@@ -806,6 +844,7 @@ class RadarSegmentationEngine:
             "integrity_anomalies": {
                 "signals": anomaly_summary,
                 "items": anomaly_entities[:limit_per_list],
+                "low_competition_duos": low_competition_duos[:limit_per_list],
             },
             "candidate_bdc_clusters": [],
         }
