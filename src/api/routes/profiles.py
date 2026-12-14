@@ -210,7 +210,11 @@ async def update_art91_mappings_admin(
             new_doc = parsed
             if isinstance(new_doc.get("categories"), dict):
                 merged_cat = dict(catalog)
-                merged_cat.update(new_doc.pop("categories"))
+                for k, v in new_doc.pop("categories").items():
+                    if isinstance(merged_cat.get(k), dict) and isinstance(v, dict):
+                        merged_cat[k] = {**merged_cat[k], **v}
+                    else:
+                        merged_cat[k] = v
                 existing_ann4 = new_doc.get("annexe4_catalog")
                 new_doc["annexe4_catalog"] = {
                     **merged_cat,
@@ -220,6 +224,12 @@ async def update_art91_mappings_admin(
             if raw_cat is not None and not isinstance(raw_cat, dict):
                 raise ValueError("annexe4_catalog doit être un dictionnaire.")
             catalog = dict(raw_cat) if isinstance(raw_cat, dict) else catalog
+            if "annexe4_catalog" not in new_doc:
+                new_doc["annexe4_catalog"] = catalog
+            if "version" not in new_doc:
+                new_doc["version"] = current.get("version") or ART91_MAPPING_VERSION
+            if "authority_scopes" not in new_doc:
+                new_doc["authority_scopes"] = current.get("authority_scopes") or {}
         else:
             auth_scopes = payload.get("authority_scopes")
             legal_nats = payload.get("legal_natures")

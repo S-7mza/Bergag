@@ -501,6 +501,7 @@ function adminProfilesPage() {
                     Alpine.store('app').showToast(data.message || 'art91_mappings.yaml enregistré.', 'success');
                     await this.openArt91Modal();
                 } else {
+                    console.error('Art. 91 YAML validation error:', data);
                     Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde Art. 91.', 'error');
                 }
             } catch (e) {
@@ -523,6 +524,7 @@ function adminProfilesPage() {
                 });
                 const saveData = await saveRes.json().catch(() => ({}));
                 if (!saveRes.ok) {
+                    console.error('Art. 91 YAML validation error:', saveData);
                     Alpine.store('app').showToast(saveData.detail || 'YAML invalide — sync annulée.', 'error');
                     return;
                 }
