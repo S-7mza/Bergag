@@ -1046,6 +1046,18 @@ async def dispatch_unified_arq_tick(
         dispatched_slots.add(ao_awards_slot)
         dispatched_now.append(ao_awards_slot)
 
+    # 7b. 20:45: Nightly AO JAL PDF OCR backfill (drains remaining 'Attribué (Voir Avis AO)' backlog)
+    ao_jal_slot = f"ao_jal_backfill:{today_str}"
+    if hhmm >= (20, 45) and ao_jal_slot not in dispatched_slots:
+        await enq(
+            "task_backfill_ao_awards",
+            queue_name=QUEUE_CRAWL,
+            limit=250,
+            triggered_by="Daemon ARQ (AO JAL 20:45)",
+        )
+        dispatched_slots.add(ao_jal_slot)
+        dispatched_now.append(ao_jal_slot)
+
     # 8. 21:30: Auto-acquire DCE ZIPs for high-fit GO AO tenders
     dce_slot = f"dce_batch:{today_str}"
     if hhmm >= (21, 30) and dce_slot not in dispatched_slots:

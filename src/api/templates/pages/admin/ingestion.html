@@ -896,21 +896,30 @@
                 </div>
 
                 <!-- JAL PDF Winner & Amount OCR Enrichment Bar -->
-                <div class="pt-3 border-t border-slate-800/70 flex flex-wrap items-center gap-2">
-                    <span class="text-[11px] font-semibold text-slate-300 mr-1">Attributaires PDF (JAL) :</span>
-                    <select x-model="aoBackfillLimit" class="bg-slate-950 border border-slate-800 text-xs rounded-xl px-2.5 py-1.5 text-slate-200">
-                        <option value="50">50 AO</option>
-                        <option value="150">150 AO</option>
-                        <option value="300">300 AO</option>
-                        <option value="500">500 AO</option>
-                    </select>
-                    <input type="text" x-model="aoBackfillKeyword" placeholder="Mot-clé optionnel (ex: progiciel, erp, securite)"
-                           class="flex-1 min-w-[200px] bg-slate-950 border border-slate-800 text-xs rounded-xl px-3 py-1.5 text-slate-200 placeholder-slate-500">
-                    <button type="button" @click="triggerAoBackfill()" :disabled="aoBackfilling || aoSyncing || aoStatus?.is_running"
-                            class="px-3.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-50 text-amber-200 border border-amber-500/40 text-xs font-bold inline-flex items-center gap-1.5">
-                        <span>🏆</span>
-                        <span x-text="aoBackfilling ? 'En file...' : ('Enrichir Attributaires JAL (' + aoBackfillLimit + ')')"></span>
-                    </button>
+                <div class="pt-3 border-t border-slate-800/70 space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                        <span class="font-sans font-semibold text-slate-300">Attributaires PDF (JAL) :</span>
+                        <div class="flex flex-wrap items-center gap-3">
+                            <span class="text-emerald-300">Complets : <strong x-text="(aoStatus?.ao_awards_complete ?? 0).toLocaleString('fr-FR') + ' / ' + (aoStatus?.ao_awards_total ?? 0).toLocaleString('fr-FR')"></strong></span>
+                            <span class="text-amber-300">À scanner : <strong x-text="(aoStatus?.ao_awards_pending ?? 0).toLocaleString('fr-FR')"></strong></span>
+                            <span class="text-slate-400">Sans PDF JAL : <strong x-text="(aoStatus?.ao_awards_checked_no_pdf ?? 0).toLocaleString('fr-FR')"></strong></span>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <select x-model="aoBackfillLimit" class="bg-slate-950 border border-slate-800 text-xs rounded-xl px-2.5 py-1.5 text-slate-200">
+                            <option value="50">50 AO</option>
+                            <option value="150">150 AO</option>
+                            <option value="300">300 AO</option>
+                            <option value="500">500 AO</option>
+                        </select>
+                        <input type="text" x-model="aoBackfillKeyword" placeholder="Mot-clé optionnel (ex: progiciel, erp, securite)"
+                               class="flex-1 min-w-[200px] bg-slate-950 border border-slate-800 text-xs rounded-xl px-3 py-1.5 text-slate-200 placeholder-slate-500">
+                        <button type="button" @click="triggerAoBackfill()" :disabled="aoBackfilling || aoSyncing || aoStatus?.is_running"
+                                class="px-3.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-50 text-amber-200 border border-amber-500/40 text-xs font-bold inline-flex items-center gap-1.5">
+                            <span>🏆</span>
+                            <span x-text="aoBackfilling ? 'En file...' : ('Enrichir Attributaires JAL (' + aoBackfillLimit + ')')"></span>
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>

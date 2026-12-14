@@ -2229,12 +2229,38 @@ async def _compute_ao_status():
     total_ao = 0
     active_ao = 0
     awarded_ao = 0
+    ao_awards_total = 0
+    ao_awards_complete = 0
+    ao_awards_checked_no_pdf = 0
+    ao_awards_pending = 0
     latest_ao_created_at = None
     try:
+        from src.models.tender import Award
+        from sqlalchemy import or_
         async with async_session_factory() as session:
             total_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao"))).scalar() or 0
             active_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "active", Tender.deadline_at >= ao_cutoff))).scalar() or 0
             awarded_ao = (await session.execute(select(func.count(Tender.portal_id)).where(Tender.source_type == "ao", Tender.status == "awarded"))).scalar() or 0
+            ao_awards_total = (await session.execute(select(func.count(Award.id)).where(Award.compound_ref_key.ilike("AO:%")))).scalar() or 0
+            ao_awards_complete = (await session.execute(
+                select(func.count(Award.id))
+                .where(Award.compound_ref_key.ilike("AO:%"))
+                .where(Award.winner_name != "Attribué (Voir Avis AO)")
+                .where(Award.winner_name.isnot(None))
+                .where(Award.winner_name != "")
+                .where(Award.amount_ttc > 0)
+            )).scalar() or 0
+            ao_awards_checked_no_pdf = (await session.execute(
+                select(func.count(Award.id))
+                .where(Award.compound_ref_key.ilike("AO:%"))
+                .where(Award.extraction_method.in_(["jal_no_pdf", "jal_unparsed"]))
+            )).scalar() or 0
+            ao_awards_pending = (await session.execute(
+                select(func.count(Award.id))
+                .where(Award.compound_ref_key.ilike("AO:%"))
+                .where(or_(Award.winner_name == "Attribué (Voir Avis AO)", Award.amount_ttc <= 0))
+                .where(or_(Award.extraction_method.is_(None), ~Award.extraction_method.in_(["jal_no_pdf", "jal_unparsed"])))
+            )).scalar() or 0
             latest_ao_created_at = (await session.execute(select(func.max(Tender.created_at)).where(Tender.source_type == "ao"))).scalar()
 
             ao_rows = (
@@ -2442,6 +2468,10 @@ async def _compute_ao_status():
         "total_ao": total_ao,
         "active_ao": active_ao,
         "awarded_ao": awarded_ao,
+        "ao_awards_total": ao_awards_total,
+        "ao_awards_complete": ao_awards_complete,
+        "ao_awards_checked_no_pdf": ao_awards_checked_no_pdf,
+        "ao_awards_pending": ao_awards_pending,
         "last_sync_at": last_sync_at,
         "recent_ao": recent_ao,
         **ao_state,

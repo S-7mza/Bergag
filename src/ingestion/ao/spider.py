@@ -1339,15 +1339,19 @@ class AoIngestionSpider:
             )
         except Exception as e:
             logger.debug(f"AO award detail fetch failed for #{ref_consultation}: {e}")
+            res["jal_status"] = "fetch_error"
             return res
 
         if res.get("winner_name") and res.get("awarded_amount_mad"):
+            res["jal_status"] = "extracted"
             return res
 
         jal_links = extract_jal_pdf_links(detail_html, base_url=self.client.base_url)
         if not jal_links:
+            res["jal_status"] = "no_jal_link"
             return res
 
+        had_pdf = False
         try:
             from src.scraper.attachment_worker import AttachmentWorker
 
@@ -1357,6 +1361,7 @@ class AoIngestionSpider:
                 try:
                     rj = await hc.get(jal_url, timeout=30.0)
                     if rj.status_code == 200 and rj.content[:4] == b"%PDF":
+                        had_pdf = True
                         ef = await asyncio.to_thread(worker._extract_pdf, rj.content, f"ao_rd_{ref_consultation}.pdf")
                         parsed_pdf = extract_ao_award_result_from_text(ef.text or "")
                         if parsed_pdf.get("winner_name") and not res.get("winner_name"):
@@ -1369,5 +1374,12 @@ class AoIngestionSpider:
                     logger.debug(f"AO JAL PDF extraction failed for #{ref_consultation}: {pdf_err}")
         except Exception as e_outer:
             logger.debug(f"AO JAL pipeline skipped for #{ref_consultation}: {e_outer}")
+
+        if res.get("winner_name") or res.get("awarded_amount_mad"):
+            res["jal_status"] = "extracted"
+        elif had_pdf:
+            res["jal_status"] = "pdf_unparsed"
+        else:
+            res["jal_status"] = "no_jal_link"
 
         return res

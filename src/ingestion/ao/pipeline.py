@@ -1273,7 +1273,7 @@ class AoIngestionPipeline:
                     progress_cb=_on_spider_progress,
                     skip_award_ids=existing_award_ids,
                     abort_check=lambda: self.abort_requested,
-                    enrich_details=include_active,
+                    enrich_details=True,
                     early_stop_pages=early_stop_pages,
                 )
                 awards_crawl_stats = dict(getattr(spider, "last_awards_stats", None) or {})
@@ -2165,6 +2165,7 @@ class AoIngestionPipeline:
         limit: int = 50,
         keyword: Optional[str] = None,
         triggered_by: str = "Admin",
+        retry_checked: bool = False,
     ) -> Dict[str, Any]:
         """
         Enriches archived AO award rows ('Attribué (Voir Avis AO)' or amount_ttc <= 0)
@@ -2214,6 +2215,13 @@ class AoIngestionPipeline:
                     .where(Award.compound_ref_key.ilike("AO:%"))
                     .where(or_(Award.winner_name == "Attribué (Voir Avis AO)", Award.amount_ttc <= 0))
                 )
+                if not retry_checked:
+                    stmt = stmt.where(
+                        or_(
+                            Award.extraction_method.is_(None),
+                            ~Award.extraction_method.in_(["jal_no_pdf", "jal_unparsed"]),
+                        )
+                    )
                 if keyword and keyword.strip():
                     kw = keyword.strip()
                     stmt = stmt.where(or_(Award.title_raw.ilike(f"%{kw}%"), Award.buyer_name_raw.ilike(f"%{kw}%")))
@@ -2254,6 +2262,7 @@ class AoIngestionPipeline:
                         "tender_id": tid,
                         "winner_name": enriched.get("winner_name"),
                         "awarded_amount_mad": enriched.get("awarded_amount_mad"),
+                        "jal_status": enriched.get("jal_status") or "no_jal_link",
                     }
 
             tasks = []
@@ -2293,8 +2302,17 @@ class AoIngestionPipeline:
                     new_amt = item.get("awarded_amount_mad")
                     if new_amt and float(new_amt) > 0 and float(aw_row.amount_ttc or 0) <= 0:
                         aw_row.amount_ttc = Decimal(str(round(float(new_amt), 2)))
+                        aw_row.amount_status = "published"
                         updated_amounts += 1
                         changed = True
+                    j_stat = item.get("jal_status")
+                    if changed:
+                        aw_row.extraction_method = "jal_ocr"
+                        aw_row.verification_status = "verified_source"
+                    elif j_stat == "no_jal_link":
+                        aw_row.extraction_method = "jal_no_pdf"
+                    elif j_stat == "pdf_unparsed":
+                        aw_row.extraction_method = "jal_unparsed"
                     if changed and len(sample_updates) < 10:
                         sample_updates.append({
                             "tender_id": item["tender_id"],
