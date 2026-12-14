@@ -23,6 +23,18 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     conn = op.get_bind()
+    if conn.dialect.name == "postgresql":
+        op.execute("ALTER TABLE awards ADD COLUMN IF NOT EXISTS raw_log_id UUID REFERENCES raw_ingestion_log(id) ON DELETE SET NULL")
+        op.execute("ALTER TABLE awards ADD COLUMN IF NOT EXISTS source_category VARCHAR(32)")
+        op.execute("ALTER TABLE awards ADD COLUMN IF NOT EXISTS source_url TEXT")
+        op.execute("ALTER TABLE awards ADD COLUMN IF NOT EXISTS extraction_method VARCHAR(32)")
+        op.execute("ALTER TABLE awards ADD COLUMN IF NOT EXISTS amount_status VARCHAR(24)")
+        op.execute("ALTER TABLE awards ADD COLUMN IF NOT EXISTS verification_status VARCHAR(24)")
+        op.execute("CREATE INDEX IF NOT EXISTS ix_awards_raw_log_id ON awards (raw_log_id)")
+        op.execute("CREATE INDEX IF NOT EXISTS ix_awards_source_category ON awards (source_category)")
+        op.execute("CREATE INDEX IF NOT EXISTS ix_awards_amount_status ON awards (amount_status)")
+        return
+
     inspector = sa.inspect(conn)
     cols = {c["name"] for c in inspector.get_columns("awards")}
     idx = {i["name"] for i in inspector.get_indexes("awards")}
@@ -58,6 +70,20 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
+    if conn.dialect.name == "postgresql":
+        for index_name in ("ix_awards_amount_status", "ix_awards_source_category", "ix_awards_raw_log_id"):
+            op.execute(f"DROP INDEX IF EXISTS {index_name}")
+        for col_name in (
+            "verification_status",
+            "amount_status",
+            "extraction_method",
+            "source_url",
+            "source_category",
+            "raw_log_id",
+        ):
+            op.execute(f"ALTER TABLE awards DROP COLUMN IF EXISTS {col_name}")
+        return
+
     inspector = sa.inspect(conn)
     cols = {c["name"] for c in inspector.get_columns("awards")}
     idx = {i["name"] for i in inspector.get_indexes("awards")}
