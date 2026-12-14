@@ -45,6 +45,16 @@ function radarPage() {
         buyerChartMetric: 'mad',
         _userPickedSort: false,
         _userPickedSeasonalityMetric: false,
+        segmentationData: null,
+        segmentationLoading: false,
+        _segCacheKey: '',
+        segSubTab: 'companies',
+        segCompanyProfileFilter: 'all',
+        segCompanyPriceFilter: 'all',
+        segBuyerProfileFilter: 'all',
+        segBuyerPriceFilter: 'all',
+        segAnomalyFilter: 'all',
+        segSearchQuery: '',
         seasonalityDateBasis: 'award',
         seasonalityYear: '',
         seasonalityLoading: false,
@@ -152,11 +162,14 @@ function radarPage() {
                 this.radarFilters.nature = foundTag ? foundTag.id : rawNat;
             }
             if (params.get('source_type')) this.radarFilters.sourceType = params.get('source_type');
-            if (params.get('tab') && ['buyers', 'competitors', 'company', 'buyer', 'market'].includes(params.get('tab'))) {
+            if (params.get('tab') && ['buyers', 'competitors', 'company', 'buyer', 'market', 'segments'].includes(params.get('tab'))) {
                 this.mobileTab = params.get('tab');
             }
 
             const tasks = [this.fetchMarketRadar()];
+            if (this.mobileTab === 'segments') {
+                tasks.push(this.fetchSegmentation(true));
+            }
             if (deepBuyer) {
                 this.companyQuery = deepBuyer;
                 tasks.push(this.openBuyerDashboard(deepBuyer, 0));
@@ -438,6 +451,9 @@ function radarPage() {
                 }
                 if (statsRes && statsRes.ok) this.awardsStats = await statsRes.json();
                 this.fetchDataQuality(sourceType);
+                if (this.mobileTab === 'segments') {
+                    this.fetchSegmentation(true);
+                }
                 if (sourceType !== 'bdc' && aoRes && aoRes.ok) {
                     const aoData = await aoRes.json();
                     this.marketRadar.aoAwards = Array.isArray(aoData.items) ? aoData.items : [];
@@ -1197,6 +1213,105 @@ function radarPage() {
             } catch (e) {
                 Alpine.store('app').showToast('Lien créé — copiez-le ci-dessous.', 'info');
             }
+        },
+
+        async openSegmentationTab() {
+            this.mobileTab = 'segments';
+            this.syncUrl();
+            await this.fetchSegmentation(false);
+        },
+
+        async fetchSegmentation(force = false) {
+            const params = new URLSearchParams({
+                source_type: this.radarFilters.sourceType || 'all',
+            });
+            if (this.radarFilters.keyword.trim()) params.set('keyword', this.radarFilters.keyword.trim());
+            if (this.radarFilters.nature && this.radarFilters.nature !== 'all') params.set('nature', this.radarFilters.nature);
+            const period = this.radarFilters.period;
+            if (period === '3m') params.set('months', '3');
+            else if (period === '6m') params.set('months', '6');
+            else if (period === '12m') params.set('months', '12');
+            else if (period === 'year_2026') params.set('year', '2026');
+
+            const key = params.toString();
+            if (!force && this.segmentationData && this._segCacheKey === key) return;
+            this.segmentationLoading = true;
+            try {
+                const res = await window.BergagAPI.get('/api/analytics/segmentation?' + key);
+                if (res && res.ok) {
+                    this.segmentationData = await res.json();
+                    this._segCacheKey = key;
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur chargement segmentation.', 'error');
+            } finally {
+                this.segmentationLoading = false;
+            }
+        },
+
+        get filteredSegCompanies() {
+            const list = this.segmentationData?.company_segments?.items || [];
+            const prof = this.segCompanyProfileFilter;
+            const pz = this.segCompanyPriceFilter;
+            const q = String(this.segSearchQuery || '').trim().toLowerCase();
+            return list.filter((c) => {
+                if (prof !== 'all' && c.profile_segment !== prof) return false;
+                if (pz !== 'all' && c.price_zone !== pz) return false;
+                if (q && !String(c.winner_name || '').toLowerCase().includes(q)) return false;
+                return true;
+            });
+        },
+
+        get filteredSegBuyers() {
+            const list = this.segmentationData?.buyer_segments?.items || [];
+            const prof = this.segBuyerProfileFilter;
+            const pz = this.segBuyerPriceFilter;
+            const q = String(this.segSearchQuery || '').trim().toLowerCase();
+            return list.filter((b) => {
+                if (prof !== 'all' && b.profile_segment !== prof) return false;
+                if (pz !== 'all' && b.price_zone !== pz) return false;
+                if (q && !String(b.buyer_name || '').toLowerCase().includes(q)) return false;
+                return true;
+            });
+        },
+
+        get filteredSegAnomalies() {
+            const list = this.segmentationData?.integrity_anomalies?.items || [];
+            const sig = this.segAnomalyFilter;
+            const q = String(this.segSearchQuery || '').trim().toLowerCase();
+            return list.filter((a) => {
+                if (sig !== 'all' && !(a.anomaly_codes || []).includes(sig)) return false;
+                if (q && !String(a.entity_name || '').toLowerCase().includes(q)) return false;
+                return true;
+            });
+        },
+
+        segProfileBadge(code, isBuyer = false) {
+            const map = isBuyer ? {
+                locked_captive: { label: '🔒 Captif', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35' },
+                ao_imminent: { label: '⚠️ Art. 91', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' },
+                open_competitive: { label: '🟢 Ouvert', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' },
+                high_volume_ao: { label: '🏛️ AO', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
+                standard: { label: '📋 Standard', cls: 'bg-slate-800 text-slate-300 border-slate-700' },
+            } : {
+                price_fighter: { label: '⚔️ Combatif Prix', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35' },
+                captive_specialist: { label: '🔒 Captif', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' },
+                balanced: { label: '⚖️ Équilibré', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' },
+                ao_specialist: { label: '🏛️ Spéc. AO', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
+                unknown: { label: '📊 Partiel', cls: 'bg-slate-800 text-slate-300 border-slate-700' },
+            };
+            return map[code] || { label: code || '—', cls: 'bg-slate-800 text-slate-300 border-slate-700' };
+        },
+
+        segPriceZoneLabel(code) {
+            const map = {
+                micro: '< 50k DH',
+                core_bdc: '50k–200k DH',
+                high_bdc: '200k–500k DH',
+                ao_large: '> 500k DH',
+                unpriced: 'Montant N/P',
+            };
+            return map[code] || code || '—';
         },
     };
 }

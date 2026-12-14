@@ -1,10 +1,10 @@
-{% extends "layouts/base.html" %}
+﻿{% extends "layouts/base.html" %}
 
 {% block title %}Radar &amp; Concurrence &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261214a"></script>
+<script src="/static/js/pages/radar.js?v=20261214b"></script>
 {% endblock %}
 
 {% block content %}
@@ -344,8 +344,8 @@
         </div>
     </div>
 
-    <!-- Primary Segmented Workspace Switch (Buyers/Competitors lists, Company 360 Dashboard, or Market) -->
-    <div class="grid grid-cols-4 gap-1.5 bg-slate-900/95 p-1 rounded-2xl border border-slate-800/90 shadow-md">
+    <!-- Primary Segmented Workspace Switch (Buyers/Competitors lists, Company/Buyer 360 Dashboard, Market, or Segmentation) -->
+    <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5 bg-slate-900/95 p-1 rounded-2xl border border-slate-800/90 shadow-md">
         <button type="button"
                 @click="mobileTab = 'buyers'; syncUrl()"
                 :class="mobileTab === 'buyers'
@@ -386,6 +386,15 @@
                 class="min-h-[40px] px-2 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1 transition-colors">
             <span>📊</span>
             <span class="truncate">Marché</span>
+        </button>
+        <button type="button"
+                @click="openSegmentationTab()"
+                :class="mobileTab === 'segments'
+                    ? 'bg-rose-500/20 text-rose-200 border-rose-500/40 font-bold shadow-sm'
+                    : 'text-slate-400 hover:text-white border-transparent'"
+                class="min-h-[40px] px-2 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1 transition-colors col-span-2 sm:col-span-1">
+            <span>🧩</span>
+            <span class="truncate">Segments &amp; Alertes</span>
         </button>
     </div>
 
@@ -2255,6 +2264,347 @@
         </div>
     </div>
 
+    <!-- Workspace 6: Segmentation & Integrity / Anomaly Dashboard -->
+    <div x-show="mobileTab === 'segments'" x-cloak class="space-y-4">
+        <div x-show="segmentationLoading" class="bg-slate-900 rounded-2xl border border-slate-800 p-8 text-center text-xs text-slate-400">
+            Calcul des segments concurrents, acheteurs et signaux d'intégrité...
+        </div>
+
+        <template x-if="!segmentationLoading && segmentationData">
+            <div class="space-y-4">
+                <!-- Executive Segmentation Counters -->
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <button type="button" @click="segSubTab = 'companies'"
+                            :class="segSubTab === 'companies' ? 'border-indigo-500/50 bg-indigo-950/20' : 'border-slate-800 bg-slate-900'"
+                            class="text-left rounded-2xl border p-3.5 space-y-1 transition-colors">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Concurrents Segmentés</span>
+                        <span class="block text-lg font-mono font-black text-indigo-300 tabular-nums"
+                              x-text="(segmentationData.totals?.companies_count || 0).toLocaleString('fr-FR')"></span>
+                        <span class="block text-[10px] text-slate-400">Profils prix &amp; agressivité</span>
+                    </button>
+                    <button type="button" @click="segSubTab = 'buyers'"
+                            :class="segSubTab === 'buyers' ? 'border-emerald-500/50 bg-emerald-950/20' : 'border-slate-800 bg-slate-900'"
+                            class="text-left rounded-2xl border p-3.5 space-y-1 transition-colors">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Acheteurs Segmentés</span>
+                        <span class="block text-lg font-mono font-black text-emerald-300 tabular-nums"
+                              x-text="(segmentationData.totals?.buyers_count || 0).toLocaleString('fr-FR')"></span>
+                        <span class="block text-[10px] text-slate-400">Captifs vs ouverts</span>
+                    </button>
+                    <button type="button" @click="segSubTab = 'anomalies'; segAnomalyFilter = 'all'"
+                            :class="segSubTab === 'anomalies' ? 'border-rose-500/50 bg-rose-950/20' : 'border-slate-800 bg-slate-900'"
+                            class="text-left rounded-2xl border p-3.5 space-y-1 transition-colors">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Sociétés Signalées</span>
+                        <span class="block text-lg font-mono font-black text-amber-300 tabular-nums"
+                              x-text="(segmentationData.totals?.flagged_companies_count || 0).toLocaleString('fr-FR')"></span>
+                        <span class="block text-[10px] text-slate-400">Mono-devis / seuil / dumping</span>
+                    </button>
+                    <button type="button" @click="segSubTab = 'anomalies'; segAnomalyFilter = 'all'"
+                            :class="segSubTab === 'anomalies' ? 'border-rose-500/50 bg-rose-950/20' : 'border-slate-800 bg-slate-900'"
+                            class="text-left rounded-2xl border p-3.5 space-y-1 transition-colors">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Acheteurs Signalés</span>
+                        <span class="block text-lg font-mono font-black text-rose-300 tabular-nums"
+                              x-text="(segmentationData.totals?.flagged_buyers_count || 0).toLocaleString('fr-FR')"></span>
+                        <span class="block text-[10px] text-slate-400">Fractionnement Art. 91 / PV</span>
+                    </button>
+                </div>
+
+                <!-- Sub-Tab & Search Bar -->
+                <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2.5">
+                    <div class="inline-flex rounded-xl bg-slate-950 border border-slate-800 p-1 gap-1 text-xs font-semibold">
+                        <button type="button" @click="segSubTab = 'companies'"
+                                :class="segSubTab === 'companies' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+                                class="px-3 py-1.5 rounded-lg transition-colors">🏆 Concurrents</button>
+                        <button type="button" @click="segSubTab = 'buyers'"
+                                :class="segSubTab === 'buyers' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'"
+                                class="px-3 py-1.5 rounded-lg transition-colors">🏛️ Acheteurs</button>
+                        <button type="button" @click="segSubTab = 'anomalies'"
+                                :class="segSubTab === 'anomalies' ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-white'"
+                                class="px-3 py-1.5 rounded-lg transition-colors">
+                            🚨 Anomalies (<span x-text="segmentationData.totals?.total_anomalies_count || 0"></span>)
+                        </button>
+                    </div>
+                    <div class="flex items-center gap-2 flex-1 sm:flex-initial min-w-[200px]">
+                        <input type="search" x-model="segSearchQuery" placeholder="Filtrer par nom..."
+                               class="w-full sm:w-56 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 outline-none focus:border-indigo-500/60" />
+                        <button type="button" @click="fetchSegmentation(true)"
+                                class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700">↻</button>
+                    </div>
+                </div>
+
+                <!-- View A: Company Segmentation -->
+                <div x-show="segSubTab === 'companies'" class="space-y-4">
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <h3 class="text-xs font-bold text-white">⚔️ Profils Concurrentiels (Taux &amp; Volume)</h3>
+                                <button type="button" x-show="segCompanyProfileFilter !== 'all'" @click="segCompanyProfileFilter = 'all'"
+                                        class="text-[10px] text-indigo-300 hover:underline">Tous</button>
+                            </div>
+                            <div class="space-y-2">
+                                <template x-for="seg in (segmentationData.company_segments?.profiles || [])" :key="'cp-' + seg.code">
+                                    <button type="button"
+                                            @click="segCompanyProfileFilter = (segCompanyProfileFilter === seg.code ? 'all' : seg.code)"
+                                            :class="segCompanyProfileFilter === seg.code ? 'bg-indigo-500/15 border-indigo-400/60' : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'"
+                                            class="w-full text-left p-2.5 rounded-xl border space-y-1 transition-colors">
+                                        <div class="flex items-center justify-between gap-2 text-xs">
+                                            <span class="font-bold text-white" x-text="seg.label"></span>
+                                            <span class="font-mono font-bold text-indigo-300" x-text="seg.count + ' (' + seg.rate_pct + '%)'"></span>
+                                        </div>
+                                        <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                                            <div class="h-full bg-indigo-500 rounded-full" :style="'width:' + Math.min(100, seg.rate_pct || 0) + '%'"></div>
+                                        </div>
+                                        <div class="flex items-center justify-between text-[10px] text-slate-400 gap-2">
+                                            <span class="truncate" x-text="seg.description"></span>
+                                            <span class="font-mono shrink-0" x-text="formatCompactMad(seg.total_mad)"></span>
+                                        </div>
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <h3 class="text-xs font-bold text-white">🎯 Zones de Prix Cœur (Ticket Moyen Société)</h3>
+                                <button type="button" x-show="segCompanyPriceFilter !== 'all'" @click="segCompanyPriceFilter = 'all'"
+                                        class="text-[10px] text-cyan-300 hover:underline">Toutes</button>
+                            </div>
+                            <div class="space-y-2">
+                                <template x-for="pz in (segmentationData.company_segments?.price_zones || [])" :key="'cpz-' + pz.code">
+                                    <button type="button"
+                                            @click="segCompanyPriceFilter = (segCompanyPriceFilter === pz.code ? 'all' : pz.code)"
+                                            :class="segCompanyPriceFilter === pz.code ? 'bg-cyan-500/15 border-cyan-400/60' : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'"
+                                            class="w-full text-left p-2.5 rounded-xl border space-y-1 transition-colors">
+                                        <div class="flex items-center justify-between gap-2 text-xs">
+                                            <span class="font-bold text-white" x-text="pz.label"></span>
+                                            <span class="font-mono font-bold text-cyan-300" x-text="pz.count + ' (' + pz.rate_pct + '%)'"></span>
+                                        </div>
+                                        <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                                            <div class="h-full bg-cyan-400 rounded-full" :style="'width:' + Math.min(100, pz.rate_pct || 0) + '%'"></div>
+                                        </div>
+                                        <div class="flex items-center justify-between text-[10px] text-slate-400 gap-2">
+                                            <span class="truncate" x-text="pz.description"></span>
+                                            <span class="font-mono shrink-0" x-text="formatCompactMad(pz.total_mad)"></span>
+                                        </div>
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+                        <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between text-xs">
+                            <span class="font-bold text-white">Sociétés du segment (<span x-text="filteredSegCompanies.length"></span>)</span>
+                            <span class="text-[10px] text-slate-400">Cliquer pour ouvrir Dashboard 360°</span>
+                        </div>
+                        <div class="divide-y divide-slate-800/60 max-h-[520px] overflow-y-auto">
+                            <div x-show="filteredSegCompanies.length === 0" class="p-6 text-center text-xs text-slate-400">
+                                Aucune société ne correspond à ces segments.
+                            </div>
+                            <template x-for="c in filteredSegCompanies" :key="'sc-' + c.winner_name">
+                                <button type="button" @click="openCompetitorDossier(c.winner_name, null)"
+                                        class="w-full text-left px-4 py-3 hover:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs transition-colors">
+                                    <div class="min-w-0 space-y-1 flex-1">
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <span class="font-bold text-white truncate" x-text="c.winner_name"></span>
+                                            <span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold"
+                                                  :class="segProfileBadge(c.profile_segment, false).cls"
+                                                  x-text="segProfileBadge(c.profile_segment, false).label"></span>
+                                            <span class="px-2 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-[10px] font-mono text-cyan-300"
+                                                  x-text="segPriceZoneLabel(c.price_zone)"></span>
+                                            <span x-show="c.risk_score > 0"
+                                                  class="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-rose-300 text-[10px] font-mono font-bold"
+                                                  x-text="'🚨 Risque ' + c.risk_score"></span>
+                                        </div>
+                                        <div class="text-[11px] font-mono text-slate-400 flex flex-wrap gap-x-3 gap-y-0.5">
+                                            <span x-text="c.total_wins + ' marchés (' + c.bdc_wins + ' BDC, ' + c.ao_wins + ' AO)'"></span>
+                                            <span x-show="c.avg_devis != null" x-text="'Moy: ' + c.avg_devis + ' devis'"></span>
+                                            <span x-show="c.single_devis_pct > 0" x-text="c.single_devis_pct + '% mono-devis'"></span>
+                                            <span x-text="'Top1 acheteur: ' + c.top1_buyer_share_pct + '%'"></span>
+                                        </div>
+                                    </div>
+                                    <div class="text-right font-mono shrink-0">
+                                        <div class="font-bold" :class="c.total_mad > 0 ? 'text-emerald-400' : 'text-slate-400'"
+                                             x-text="c.total_mad > 0 ? formatCompactMad(c.total_mad) : 'Montant N/P'"></div>
+                                        <div class="text-[10px] text-slate-400"
+                                             x-text="c.avg_mad > 0 ? ('Moy: ' + formatCompactMad(c.avg_mad)) : 'Ticket N/P'"></div>
+                                    </div>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- View B: Buyer Segmentation -->
+                <div x-show="segSubTab === 'buyers'" class="space-y-4">
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <h3 class="text-xs font-bold text-white">🏛️ Profils Acheteurs Publics (Taux &amp; Volume)</h3>
+                                <button type="button" x-show="segBuyerProfileFilter !== 'all'" @click="segBuyerProfileFilter = 'all'"
+                                        class="text-[10px] text-emerald-300 hover:underline">Tous</button>
+                            </div>
+                            <div class="space-y-2">
+                                <template x-for="seg in (segmentationData.buyer_segments?.profiles || [])" :key="'bp-' + seg.code">
+                                    <button type="button"
+                                            @click="segBuyerProfileFilter = (segBuyerProfileFilter === seg.code ? 'all' : seg.code)"
+                                            :class="segBuyerProfileFilter === seg.code ? 'bg-emerald-500/15 border-emerald-400/60' : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'"
+                                            class="w-full text-left p-2.5 rounded-xl border space-y-1 transition-colors">
+                                        <div class="flex items-center justify-between gap-2 text-xs">
+                                            <span class="font-bold text-white" x-text="seg.label"></span>
+                                            <span class="font-mono font-bold text-emerald-300" x-text="seg.count + ' (' + seg.rate_pct + '%)'"></span>
+                                        </div>
+                                        <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                                            <div class="h-full bg-emerald-500 rounded-full" :style="'width:' + Math.min(100, seg.rate_pct || 0) + '%'"></div>
+                                        </div>
+                                        <div class="flex items-center justify-between text-[10px] text-slate-400 gap-2">
+                                            <span class="truncate" x-text="seg.description"></span>
+                                            <span class="font-mono shrink-0" x-text="formatCompactMad(seg.total_mad)"></span>
+                                        </div>
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <h3 class="text-xs font-bold text-white">🎯 Zones de Prix Cœur (Ticket Moyen Acheteur)</h3>
+                                <button type="button" x-show="segBuyerPriceFilter !== 'all'" @click="segBuyerPriceFilter = 'all'"
+                                        class="text-[10px] text-cyan-300 hover:underline">Toutes</button>
+                            </div>
+                            <div class="space-y-2">
+                                <template x-for="pz in (segmentationData.buyer_segments?.price_zones || [])" :key="'bpz-' + pz.code">
+                                    <button type="button"
+                                            @click="segBuyerPriceFilter = (segBuyerPriceFilter === pz.code ? 'all' : pz.code)"
+                                            :class="segBuyerPriceFilter === pz.code ? 'bg-cyan-500/15 border-cyan-400/60' : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'"
+                                            class="w-full text-left p-2.5 rounded-xl border space-y-1 transition-colors">
+                                        <div class="flex items-center justify-between gap-2 text-xs">
+                                            <span class="font-bold text-white" x-text="pz.label"></span>
+                                            <span class="font-mono font-bold text-cyan-300" x-text="pz.count + ' (' + pz.rate_pct + '%)'"></span>
+                                        </div>
+                                        <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                                            <div class="h-full bg-cyan-400 rounded-full" :style="'width:' + Math.min(100, pz.rate_pct || 0) + '%'"></div>
+                                        </div>
+                                        <div class="flex items-center justify-between text-[10px] text-slate-400 gap-2">
+                                            <span class="truncate" x-text="pz.description"></span>
+                                            <span class="font-mono shrink-0" x-text="formatCompactMad(pz.total_mad)"></span>
+                                        </div>
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+                        <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between text-xs">
+                            <span class="font-bold text-white">Acheteurs du segment (<span x-text="filteredSegBuyers.length"></span>)</span>
+                            <span class="text-[10px] text-slate-400">Cliquer pour ouvrir Dashboard 360°</span>
+                        </div>
+                        <div class="divide-y divide-slate-800/60 max-h-[520px] overflow-y-auto">
+                            <div x-show="filteredSegBuyers.length === 0" class="p-6 text-center text-xs text-slate-400">
+                                Aucun acheteur ne correspond à ces segments.
+                            </div>
+                            <template x-for="b in filteredSegBuyers" :key="'sb-' + b.buyer_name">
+                                <button type="button" @click="openBuyerDashboard(b.buyer_name, 0)"
+                                        class="w-full text-left px-4 py-3 hover:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs transition-colors">
+                                    <div class="min-w-0 space-y-1 flex-1">
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <span class="font-bold text-white truncate" x-text="b.buyer_name"></span>
+                                            <span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold"
+                                                  :class="segProfileBadge(b.profile_segment, true).cls"
+                                                  x-text="segProfileBadge(b.profile_segment, true).label"></span>
+                                            <span class="px-2 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-[10px] font-mono text-cyan-300"
+                                                  x-text="segPriceZoneLabel(b.price_zone)"></span>
+                                            <span x-show="b.risk_score > 0"
+                                                  class="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-rose-300 text-[10px] font-mono font-bold"
+                                                  x-text="'🚨 Risque ' + b.risk_score"></span>
+                                        </div>
+                                        <div class="text-[11px] font-mono text-slate-400 flex flex-wrap gap-x-3 gap-y-0.5">
+                                            <span x-text="b.total_contracts + ' marchés (' + b.bdc_count + ' BDC, ' + b.ao_count + ' AO)'"></span>
+                                            <span x-text="b.distinct_winners + ' titulaires'"></span>
+                                            <span x-show="b.avg_devis != null" x-text="'Moy: ' + b.avg_devis + ' devis'"></span>
+                                            <span x-text="'Top1: ' + b.top1_winner_share_pct + '%'"></span>
+                                        </div>
+                                    </div>
+                                    <div class="text-right font-mono shrink-0">
+                                        <div class="font-bold" :class="b.total_mad > 0 ? 'text-emerald-400' : 'text-slate-400'"
+                                             x-text="b.total_mad > 0 ? formatCompactMad(b.total_mad) : 'Montant N/P'"></div>
+                                        <div class="text-[10px] text-slate-400"
+                                             x-text="b.avg_mad > 0 ? ('Moy: ' + formatCompactMad(b.avg_mad)) : 'Ticket N/P'"></div>
+                                    </div>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- View C: Integrity & Anomaly Signals ("Arnaqueurs" / Splitting / Collusion / Dumping) -->
+                <div x-show="segSubTab === 'anomalies'" class="space-y-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                        <template x-for="sig in (segmentationData.integrity_anomalies?.signals || [])" :key="'sig-' + sig.code">
+                            <button type="button"
+                                    @click="segAnomalyFilter = (segAnomalyFilter === sig.code ? 'all' : sig.code)"
+                                    :class="segAnomalyFilter === sig.code ? 'bg-rose-500/15 border-rose-400/60' : 'bg-slate-900 border-slate-800 hover:border-rose-500/35'"
+                                    class="text-left rounded-2xl border p-3.5 space-y-1.5 transition-colors">
+                                <div class="flex items-center justify-between gap-1.5">
+                                    <span class="text-xs font-bold text-white leading-snug" x-text="sig.label"></span>
+                                    <span class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-200 font-mono text-[11px] font-black shrink-0"
+                                          x-text="sig.count"></span>
+                                </div>
+                                <p class="text-[10px] text-slate-400 leading-snug" x-text="sig.description"></p>
+                            </button>
+                        </template>
+                    </div>
+
+                    <div class="bg-slate-900 rounded-2xl border border-rose-500/25 overflow-hidden">
+                        <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 bg-rose-950/15 text-xs">
+                            <span class="font-bold text-white">🚨 Entités avec Signaux Atypiques (<span x-text="filteredSegAnomalies.length"></span>)</span>
+                            <button type="button" x-show="segAnomalyFilter !== 'all'" @click="segAnomalyFilter = 'all'"
+                                    class="text-[10px] text-rose-300 underline">Afficher tous les signaux</button>
+                        </div>
+                        <div class="divide-y divide-slate-800/60 max-h-[560px] overflow-y-auto">
+                            <div x-show="filteredSegAnomalies.length === 0" class="p-6 text-center text-xs text-slate-400">
+                                Aucune anomalie détectée sur ce périmètre.
+                            </div>
+                            <template x-for="(an, aIdx) in filteredSegAnomalies" :key="'an-' + an.entity_type + '-' + an.entity_name + '-' + aIdx">
+                                <div class="px-4 py-3.5 hover:bg-slate-800/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                                    <div class="min-w-0 flex-1 space-y-1.5">
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border"
+                                                  :class="an.entity_type === 'buyer' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'"
+                                                  x-text="an.entity_type === 'buyer' ? '🏛️ ACHETEUR' : '🏢 SOCIÉTÉ'"></span>
+                                            <span class="font-bold text-white truncate" x-text="an.entity_name"></span>
+                                            <span class="px-2 py-0.5 rounded-full font-mono text-[10px] font-black border"
+                                                  :class="an.risk_score >= 55 ? 'bg-rose-500/20 text-rose-200 border-rose-500/45' : 'bg-amber-500/15 text-amber-200 border-amber-500/35'"
+                                                  x-text="'Score Risque : ' + an.risk_score + '/100'"></span>
+                                        </div>
+                                        <div class="flex flex-wrap gap-1.5">
+                                            <template x-for="(det, dIdx) in (an.anomalies || [])" :key="'det-' + dIdx">
+                                                <span class="px-2 py-0.5 rounded-lg bg-slate-950 border text-[10px]"
+                                                      :class="det.severity === 'high' ? 'border-rose-500/40 text-rose-200' : 'border-amber-500/35 text-amber-200'"
+                                                      x-text="det.detail"></span>
+                                            </template>
+                                        </div>
+                                    </div>
+                                    <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                                        <div class="text-right font-mono">
+                                            <div class="font-bold text-slate-200" x-text="an.contracts + ' marché(s)'"></div>
+                                            <div class="text-[10px] text-slate-400" x-text="an.total_mad > 0 ? formatCompactMad(an.total_mad) : 'Montant N/P'"></div>
+                                        </div>
+                                        <button type="button"
+                                                @click="an.entity_type === 'buyer' ? openBuyerDashboard(an.entity_name, 0) : openCompetitorDossier(an.entity_name, null)"
+                                                class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 font-semibold text-[11px] border border-slate-700 whitespace-nowrap">
+                                            Dashboard 360° →
+                                        </button>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </template>
+    </div>
+
     <!-- Award Detail Modal (Fallback when Tender Avis/AO link is unavailable) -->
     <div x-show="awardModalOpen" x-cloak role="dialog" aria-modal="true" @keydown.escape.window="awardModalOpen = false"
          class="fixed inset-0 z-[60] overflow-y-auto bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
@@ -2322,6 +2672,7 @@
             </div>
         </div>
     </div>
+
 
     <!-- Read-Only Expiring Share Link Modal (Company & Buyer 360°) -->
     <div x-show="radarShareModalOpen" x-cloak role="dialog" aria-modal="true" @keydown.escape.window="radarShareModalOpen = false"

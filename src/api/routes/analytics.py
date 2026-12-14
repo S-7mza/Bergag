@@ -501,6 +501,7 @@ async def get_buyer_spending_velocity(
         await set_cached_json(cache_key, res, ttl_seconds=300)
     return res
 
+
 @router.get("/buyers/search")
 async def search_public_buyers(
     q: str = Query(..., min_length=2, description="Search query for public buyer name"),
@@ -619,4 +620,46 @@ async def get_seasonality_by_sector(
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=300)
     return res
+
+
+@router.get("/segmentation")
+async def get_radar_segmentation(
+    keyword: Optional[str] = Query(None, description="Filter by title keyword"),
+    nature: Optional[str] = Query(None, description="Filter by procurement nature/sector"),
+    year: Optional[int] = Query(None, description="Filter by award year"),
+    months: Optional[int] = Query(None, ge=1, le=60, description="Filter by last N months"),
+    source_type: str = Query("all", description="Filter by contract type: all, ao, bdc"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    Before-Sales Segmentation & Procurement Integrity Dashboard:
+    - Company behavioral segments (aggressiveness, captivity, AO specialization) & core price zones
+    - Public Buyer segments (captive, Art. 91 imminent, open competitive, high-volume AO) & price zones
+    - Objective integrity & anomaly signals (Art. 91 splitting, near-ceiling clusters, 1-devis locks, extreme AO discounts, high infructueux)
+    """
+    from src.core.redis_bus import get_cached_json, set_cached_json
+    from src.engine.radar_segmentation import RadarSegmentationEngine
+
+    cache_key = (
+        f"bergag:radar:segmentation:{keyword or ''}:{nature or ''}:"
+        f"{year or ''}:{months or ''}:{source_type}"
+    )
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    if use_cache:
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, dict) and "company_segments" in cached:
+            return cached
+
+    res = await RadarSegmentationEngine(session).get_segmentation_dashboard(
+        source_type=source_type,
+        nature=nature,
+        year=year,
+        months=months,
+        keyword=keyword,
+    )
+    if use_cache:
+        await set_cached_json(cache_key, res, ttl_seconds=300)
+    return res
+
 
