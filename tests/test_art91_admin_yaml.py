@@ -19,6 +19,7 @@ def test_admin_art91_mappings_endpoints_and_ui_markers(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     monkeypatch.setattr(art91_mapping, "DEFAULT_MAPPINGS_PATH", tmp_yaml)
+    monkeypatch.setattr(art91_mapping, "RUNTIME_MAPPINGS_PATH", tmp_path / "runtime_art91.yaml")
     art91_mapping.load_art91_mappings.cache_clear()
 
     app.dependency_overrides[get_current_user] = lambda: User(

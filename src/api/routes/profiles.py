@@ -169,11 +169,12 @@ async def get_art91_mappings_admin(
     user: User = Depends(require_role(["admin"])),
 ) -> Dict[str, Any]:
     """Returns official Annexe 4 catalog, authority_scopes, legal_natures, and raw art91_mappings.yaml."""
-    from src.engine.art91_mapping import DEFAULT_MAPPINGS_PATH, load_art91_mappings
+    from src.engine.art91_mapping import DEFAULT_MAPPINGS_PATH, RUNTIME_MAPPINGS_PATH, load_art91_mappings
 
     load_art91_mappings.cache_clear()
     data = load_art91_mappings()
-    yaml_text = DEFAULT_MAPPINGS_PATH.read_text(encoding="utf-8") if DEFAULT_MAPPINGS_PATH.exists() else ""
+    src_path = RUNTIME_MAPPINGS_PATH if RUNTIME_MAPPINGS_PATH.exists() else DEFAULT_MAPPINGS_PATH
+    yaml_text = src_path.read_text(encoding="utf-8") if src_path.exists() else ""
     return {
         "file_name": "art91_mappings.yaml",
         "version": data["version"],
@@ -191,66 +192,92 @@ async def update_art91_mappings_admin(
 ) -> Dict[str, Any]:
     """Validates and saves art91_mappings.yaml (structured maps or raw YAML) and clears caches."""
     from src.core.redis_bus import invalidate_radar_caches
-    from src.engine.art91_mapping import ART91_MAPPING_VERSION, DEFAULT_MAPPINGS_PATH, load_art91_mappings
+    from src.engine.art91_mapping import (
+        ART91_MAPPING_VERSION,
+        DEFAULT_MAPPINGS_PATH,
+        RUNTIME_MAPPINGS_PATH,
+        load_art91_mappings,
+    )
 
-    current = load_art91_mappings()
-    catalog = dict(current.get("annexe4_catalog") or {})
+    try:
+        current = load_art91_mappings()
+        catalog = dict(current.get("annexe4_catalog") or {})
 
-    if isinstance(payload.get("yaml_content"), str) and payload["yaml_content"].strip():
-        try:
+        if isinstance(payload.get("yaml_content"), str) and payload["yaml_content"].strip():
             parsed = yaml.safe_load(payload["yaml_content"])
             if not isinstance(parsed, dict):
                 raise ValueError("Le document YAML doit être un objet clé/valeur.")
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"YAML invalide : {exc}")
-        new_doc = parsed
-        if isinstance(new_doc.get("categories"), dict):
-            merged_cat = dict(catalog)
-            merged_cat.update(new_doc.pop("categories"))
-            new_doc["annexe4_catalog"] = {**merged_cat, **dict(new_doc.get("annexe4_catalog") or {})}
-        catalog = dict(new_doc.get("annexe4_catalog") or catalog)
-    else:
-        auth_scopes = payload.get("authority_scopes")
-        legal_nats = payload.get("legal_natures")
-        if auth_scopes is not None and not isinstance(auth_scopes, dict):
-            raise HTTPException(status_code=400, detail="authority_scopes doit être un dictionnaire.")
-        if legal_nats is not None and not isinstance(legal_nats, dict):
-            raise HTTPException(status_code=400, detail="legal_natures doit être un dictionnaire.")
-        new_doc = {
-            "version": str(payload.get("version") or current.get("version") or ART91_MAPPING_VERSION),
-            "annexe4_catalog": catalog,
-            "legal_natures": {
-                str(k).strip(): str(v).strip()
-                for k, v in (legal_nats if legal_nats is not None else current.get("legal_natures", {})).items()
-                if str(k).strip() and str(v).strip()
-            },
-            "authority_scopes": {
-                str(k).strip(): str(v).strip()
-                for k, v in (auth_scopes if auth_scopes is not None else current.get("authority_scopes", {})).items()
-                if str(k).strip() and str(v).strip()
-            },
+            new_doc = parsed
+            if isinstance(new_doc.get("categories"), dict):
+                merged_cat = dict(catalog)
+                merged_cat.update(new_doc.pop("categories"))
+                existing_ann4 = new_doc.get("annexe4_catalog")
+                new_doc["annexe4_catalog"] = {
+                    **merged_cat,
+                    **(existing_ann4 if isinstance(existing_ann4, dict) else {}),
+                }
+            raw_cat = new_doc.get("annexe4_catalog")
+            if raw_cat is not None and not isinstance(raw_cat, dict):
+                raise ValueError("annexe4_catalog doit être un dictionnaire.")
+            catalog = dict(raw_cat) if isinstance(raw_cat, dict) else catalog
+        else:
+            auth_scopes = payload.get("authority_scopes")
+            legal_nats = payload.get("legal_natures")
+            if auth_scopes is not None and not isinstance(auth_scopes, dict):
+                raise ValueError("authority_scopes doit être un dictionnaire.")
+            if legal_nats is not None and not isinstance(legal_nats, dict):
+                raise ValueError("legal_natures doit être un dictionnaire.")
+            new_doc = {
+                "version": str(payload.get("version") or current.get("version") or ART91_MAPPING_VERSION),
+                "annexe4_catalog": catalog,
+                "legal_natures": {
+                    str(k).strip(): str(v).strip()
+                    for k, v in (legal_nats if legal_nats is not None else current.get("legal_natures", {})).items()
+                    if str(k).strip() and str(v).strip()
+                },
+                "authority_scopes": {
+                    str(k).strip(): str(v).strip()
+                    for k, v in (auth_scopes if auth_scopes is not None else current.get("authority_scopes", {})).items()
+                    if str(k).strip() and str(v).strip()
+                },
+            }
+
+        legal_nats_map = new_doc.get("legal_natures")
+        if legal_nats_map is None:
+            legal_nats_map = {}
+        elif not isinstance(legal_nats_map, dict):
+            raise ValueError("legal_natures doit être un dictionnaire.")
+
+        for raw_label, code in legal_nats_map.items():
+            if code not in catalog:
+                raise ValueError(
+                    f"Code légal invalide '{code}' pour '{raw_label}' : doit appartenir à annexe4_catalog."
+                )
+
+        rendered = yaml.safe_dump(new_doc, allow_unicode=True, sort_keys=False, width=120)
+        try:
+            DEFAULT_MAPPINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            DEFAULT_MAPPINGS_PATH.write_text(rendered, encoding="utf-8")
+        except OSError:
+            pass
+        RUNTIME_MAPPINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        RUNTIME_MAPPINGS_PATH.write_text(rendered, encoding="utf-8")
+
+        load_art91_mappings.cache_clear()
+        await invalidate_radar_caches()
+
+        return {
+            "success": True,
+            "message": "art91_mappings.yaml enregistré et validé (Annexe 4).",
+            "version": new_doc.get("version"),
+            "legal_natures_count": len(legal_nats_map),
+            "authority_scopes_count": len(new_doc.get("authority_scopes") or {}) if isinstance(new_doc.get("authority_scopes"), dict) else 0,
         }
-
-    for raw_label, code in (new_doc.get("legal_natures") or {}).items():
-        if code not in catalog:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Code légal invalide '{code}' pour '{raw_label}' : doit appartenir à annexe4_catalog.",
-            )
-
-    DEFAULT_MAPPINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    rendered = yaml.safe_dump(new_doc, allow_unicode=True, sort_keys=False, width=120)
-    DEFAULT_MAPPINGS_PATH.write_text(rendered, encoding="utf-8")
-    load_art91_mappings.cache_clear()
-    await invalidate_radar_caches()
-
-    return {
-        "success": True,
-        "message": "art91_mappings.yaml enregistré et validé (Annexe 4).",
-        "version": new_doc.get("version"),
-        "legal_natures_count": len(new_doc.get("legal_natures") or {}),
-        "authority_scopes_count": len(new_doc.get("authority_scopes") or {}),
-    }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning(f"art91_mappings update rejected: {exc}")
+        raise HTTPException(status_code=400, detail=f"YAML Art. 91 invalide : {exc}")
 
 
 @router.post("/profiles/art91-mappings/sync")

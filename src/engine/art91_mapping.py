@@ -20,6 +20,7 @@ ART91_MAPPING_VERSION = "2026.12.annexe4.v1"
 UNRESOLVED_CODE = "unresolved"
 STATUTORY_MACRO_CATEGORIES = ("Travaux", "Fournitures", "Services")
 DEFAULT_MAPPINGS_PATH = Path(__file__).resolve().parent.parent / "profiles" / "art91_mappings.yaml"
+RUNTIME_MAPPINGS_PATH = Path("data/art91_mappings.yaml")
 
 
 @lru_cache(maxsize=4)
@@ -28,7 +29,12 @@ def load_art91_mappings(path_str: Optional[str] = None) -> Dict[str, Any]:
     Loads official Decree 2-22-431 (Annexe 4) legal_natures and verified authority_scopes.
     Commercial profile YAMLs (src/profiles/configs/*.yaml) are NEVER used as legal categories.
     """
-    target = Path(path_str) if path_str else DEFAULT_MAPPINGS_PATH
+    if path_str:
+        target = Path(path_str)
+    elif RUNTIME_MAPPINGS_PATH.exists():
+        target = RUNTIME_MAPPINGS_PATH
+    else:
+        target = DEFAULT_MAPPINGS_PATH
     if not target.exists():
         return {
             "version": ART91_MAPPING_VERSION,
