@@ -40,7 +40,7 @@ def _apply_pg_rls_after_begin(session, transaction, connection) -> None:
         return
 
     connection.execute(
-        text("SET LOCAL app.is_platform_admin = :flag"),
+        text("SELECT set_config('app.is_platform_admin', :flag, true)"),
         {"flag": "true" if ctx.is_platform_admin else "false"},
     )
     connection.execute(
@@ -61,7 +61,7 @@ async def apply_rls_context(
     ctx = get_current_tenant_context()
     eff_pa = bool(is_platform_admin) if is_platform_admin is not None else bool(ctx.is_platform_admin if ctx else False)
     eff_tid = str(tenant_id) if tenant_id is not None else (str(ctx.tenant_id) if ctx else "")
-    await session.execute(text("SET LOCAL app.is_platform_admin = :flag"), {"flag": "true" if eff_pa else "false"})
+    await session.execute(text("SELECT set_config('app.is_platform_admin', :flag, true)"), {"flag": "true" if eff_pa else "false"})
     await session.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": eff_tid})
 
 
