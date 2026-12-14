@@ -29,26 +29,42 @@ def test_all_11_profiles_load_and_validate():
 
 def test_api_list_and_get_profiles(client):
     """Verifies GET /api/profiles and GET /api/profiles/{id} endpoints"""
-    res = client.get("/api/profiles")
-    assert res.status_code == 200
-    data = res.json()
-    assert len(data) >= 11
+    from src.api.auth import User, get_current_user
 
-    # Check structure
-    first = data[0]
-    assert "id" in first
-    assert "profile_name" in first
-    assert "icon" in first
-    assert "catalog_count" in first
-    assert "keywords_count" in first
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="sector-admin",
+        email="admin@bergag.ma",
+        full_name="Admin",
+        role="admin",
+        title="Admin",
+        avatar_color="#10b981",
+        permissions=["*"],
+        default_profile="special_ai_hybrid",
+        allowed_profiles=["*"],
+    )
+    try:
+        res = client.get("/api/profiles")
+        assert res.status_code == 200
+        data = res.json()
+        assert len(data) >= 11
 
-    # Check detail endpoint
-    res_btp = client.get("/api/profiles/btp_construction")
-    assert res_btp.status_code == 200
-    btp_data = res_btp.json()
-    assert btp_data["id"] == "btp_construction"
-    assert "BTP" in btp_data["profile_name"]
-    assert len(btp_data["catalog"]) > 0
+        # Check structure
+        first = data[0]
+        assert "id" in first
+        assert "profile_name" in first
+        assert "icon" in first
+        assert "catalog_count" in first
+        assert "keywords_count" in first
+
+        # Check detail endpoint
+        res_btp = client.get("/api/profiles/btp_construction")
+        assert res_btp.status_code == 200
+        btp_data = res_btp.json()
+        assert btp_data["id"] == "btp_construction"
+        assert "BTP" in btp_data["profile_name"]
+        assert len(btp_data["catalog"]) > 0
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 def test_weighted_line_item_coverage_priority():
     """
@@ -138,29 +154,45 @@ def test_profile_key_normalization():
 
 def test_all_sectors_system_profile(client):
     """Verifies that 'all' (Tous les Secteurs) behaves as a protected system-global profile"""
-    # 1. Listed in /api/profiles as first item
-    res = client.get("/api/profiles")
-    assert res.status_code == 200
-    profiles = res.json()
-    assert profiles[0]["id"] == "all"
-    assert profiles[0]["profile_name"] == "Tous les Secteurs"
-    assert profiles[0]["icon"] == "🌐"
+    from src.api.auth import User, get_current_user
 
-    # 2. Detail endpoint returns global profile
-    res_detail = client.get("/api/profiles/all")
-    assert res_detail.status_code == 200
-    data = res_detail.json()
-    assert data["id"] == "all"
-    assert data["profile_name"] == "Tous les Secteurs"
-    assert data.get("is_system_global") is True
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="sector-admin",
+        email="admin@bergag.ma",
+        full_name="Admin",
+        role="admin",
+        title="Admin",
+        avatar_color="#10b981",
+        permissions=["*"],
+        default_profile="special_ai_hybrid",
+        allowed_profiles=["*"],
+    )
+    try:
+        # 1. Listed in /api/profiles as first item
+        res = client.get("/api/profiles")
+        assert res.status_code == 200
+        profiles = res.json()
+        assert profiles[0]["id"] == "all"
+        assert profiles[0]["profile_name"] == "Tous les Secteurs"
+        assert profiles[0]["icon"] == "🌐"
 
-    # 3. Modification is rejected
-    res_put = client.put("/api/profiles/all", json={"profile_name": "Hack"})
-    assert res_put.status_code == 400
+        # 2. Detail endpoint returns global profile
+        res_detail = client.get("/api/profiles/all")
+        assert res_detail.status_code == 200
+        data = res_detail.json()
+        assert data["id"] == "all"
+        assert data["profile_name"] == "Tous les Secteurs"
+        assert data.get("is_system_global") is True
 
-    # 4. Deletion is rejected
-    res_del = client.delete("/api/profiles/all")
-    assert res_del.status_code == 403
+        # 3. Modification is rejected
+        res_put = client.put("/api/profiles/all", json={"profile_name": "Hack"})
+        assert res_put.status_code == 400
+
+        # 4. Deletion is rejected
+        res_del = client.delete("/api/profiles/all")
+        assert res_del.status_code == 403
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 def test_all_sectors_feed_and_detail(client):
     """Verifies that feed and tender detail work seamlessly with profile_name='all' without sector restrictions"""
@@ -196,8 +228,21 @@ def test_all_sectors_feed_and_detail(client):
         res.scalar_one_or_none.return_value = t1
         return res
 
+    from src.api.auth import User, get_current_user
+
     mock_session = AsyncMock()
     mock_session.execute = mock_execute
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="sector-admin",
+        email="admin@bergag.ma",
+        full_name="Admin",
+        role="admin",
+        title="Admin",
+        avatar_color="#10b981",
+        permissions=["*"],
+        default_profile="special_ai_hybrid",
+        allowed_profiles=["*"],
+    )
     app.dependency_overrides[get_db_session] = lambda: mock_session
 
     try:
@@ -219,7 +264,7 @@ def test_all_sectors_feed_and_detail(client):
         assert detail["decision_verdict"] == "GO"
         assert "Tous les Secteurs" in detail["llm_reasoning"]
     finally:
-        app.dependency_overrides.pop(get_db_session, None)
+        app.dependency_overrides.clear()
 
 
 def test_inactive_high_volume_bdc_reserve_yaml_profiles_and_admin_crud(client):

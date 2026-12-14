@@ -38,8 +38,8 @@ function avisDetailPage(portalId) {
             this.loading = true;
             this.error = '';
             try {
-                const userDefault = Alpine.store('app').user?.default_profile;
-                const profile = localStorage.getItem('bergag_selected_profile') || userDefault || 'special_ai_hybrid';
+                const userDefault = Alpine.store('app').currentUser?.default_profile || Alpine.store('app').user?.default_profile || '';
+                const profile = (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile(userDefault) : (localStorage.getItem('bergag_selected_profile') || userDefault)) || 'all';
                 const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}?profile_name=${encodeURIComponent(profile)}`);
                 if (!res.ok) {
                     this.error = `Consultation #${this.portalId} introuvable ou accès restreint.`;

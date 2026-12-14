@@ -289,7 +289,10 @@ async def get_antigravity_study(
     user: User = Depends(get_current_user),
 ):
     """Returns the saved Studio Expert manual study for an avis, if any (authenticated)."""
-    study = antigravity_study_manager.get_study(portal_id)
+    from src.core.tenant_context import use_tenant_context
+
+    with use_tenant_context(user.tenant_id):
+        study = antigravity_study_manager.get_study(portal_id)
     if not study:
         raise HTTPException(status_code=404, detail=f"Aucune étude experte enregistrée pour #{portal_id}.")
     return study.model_dump()

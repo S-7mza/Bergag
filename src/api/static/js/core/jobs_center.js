@@ -4,14 +4,18 @@
  * filters stale jobs so UI & DB pools never get saturated.
  */
 (function () {
-    const STORAGE_KEY = 'bergag_jobs_center_v2';
+    const BASE_STORAGE_KEY = 'bergag_jobs_center_v2';
     const STALE_CLIENT_MS = 20 * 60 * 1000;
+
+    function storageKey() {
+        return window.BergagAPI?.tenantKey ? window.BergagAPI.tenantKey(BASE_STORAGE_KEY) : BASE_STORAGE_KEY;
+    }
 
     try { localStorage.removeItem('bergag_jobs_center_v1'); } catch (e) {}
 
     function loadStoredJobs() {
         try {
-            const raw = localStorage.getItem(STORAGE_KEY);
+            const raw = localStorage.getItem(storageKey());
             if (!raw) return [];
             const parsed = JSON.parse(raw);
             if (!Array.isArray(parsed)) return [];
@@ -51,7 +55,7 @@
                 steps: Array.isArray(j.steps) ? j.steps : [],
                 createdAt: j.createdAt || Date.now(),
             }));
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
+            localStorage.setItem(storageKey(), JSON.stringify(serializable));
         } catch (e) {}
     }
 
@@ -276,7 +280,8 @@
             },
 
             async triggerRecalculate(profileName = '') {
-                const prof = encodeURIComponent(profileName || localStorage.getItem('bergag_selected_profile') || 'special_ai_hybrid');
+                const rawProf = profileName || (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile('all') : (localStorage.getItem('bergag_selected_profile') || 'all'));
+                const prof = encodeURIComponent(rawProf);
                 try {
                     const res = await fetch(`/api/recalculate-scores?profile_name=${prof}&source_type=all`, {
                         method: 'POST',
@@ -303,7 +308,8 @@
             },
 
             async triggerAiDbSync(profileName = '') {
-                const prof = encodeURIComponent(profileName || localStorage.getItem('bergag_selected_profile') || 'all');
+                const rawProf = profileName || (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile('all') : (localStorage.getItem('bergag_selected_profile') || 'all'));
+                const prof = encodeURIComponent(rawProf);
                 try {
                     const res = await fetch(`/api/agent/sync-db?profile_name=${prof}`, {
                         method: 'POST',

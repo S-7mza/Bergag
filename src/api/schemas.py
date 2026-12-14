@@ -87,7 +87,7 @@ class AlignmentFeedbackResponse(BaseModel):
     learned_terms_count: int
 
 class UserActionRequest(BaseModel):
-    profile_id: Optional[str] = "00000000-0000-0000-0000-000000000000"
+    profile_id: Optional[str] = None
     tender_id: int
     action: str = Field(..., pattern="^(viewed|shortlisted|in_preparation|bidded|won|lost|rejected)$")
     rejection_reason: Optional[str] = None

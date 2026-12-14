@@ -110,16 +110,24 @@ class NotificationEngine:
     async def get_or_create_preference(
         session: AsyncSession,
         user_email: str,
+        tenant_id: Optional[object] = None,
     ) -> NotificationPreference:
+        from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+
+        tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
         clean_email = user_email.strip().lower()
         pref = (
             await session.execute(
-                select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+                select(NotificationPreference).where(
+                    NotificationPreference.tenant_id == tid,
+                    NotificationPreference.user_email == clean_email,
+                )
             )
         ).scalar_one_or_none()
         if pref is None:
             pref = NotificationPreference(
                 id=uuid.uuid4(),
+                tenant_id=tid,
                 user_email=clean_email,
             )
             session.add(pref)
@@ -146,19 +154,24 @@ class NotificationEngine:
         group_key: Optional[str] = None,
         channels: Optional[Sequence[str]] = None,
         now_utc: Optional[datetime] = None,
+        tenant_id: Optional[object] = None,
     ) -> Optional[Notification]:
+        from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+
         clean_email = (user_email or "").strip().lower()
         if not clean_email or not dedupe_key:
             return None
 
+        tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
         now = now_utc or datetime.now(timezone.utc)
         prio = priority if priority in ("P0", "P1", "P2") else "P1"
         payload_dict = dict(payload or {})
 
-        # 1. Idempotency check
+        # 1. Idempotency check (tenant + user + dedupe_key)
         existing = (
             await session.execute(
                 select(Notification).where(
+                    Notification.tenant_id == tid,
                     Notification.user_email == clean_email,
                     Notification.dedupe_key == dedupe_key,
                 )
@@ -172,6 +185,7 @@ class NotificationEngine:
             muted_watch = (
                 await session.execute(
                     select(EntityWatch).where(
+                        EntityWatch.tenant_id == tid,
                         EntityWatch.user_email == clean_email,
                         EntityWatch.entity_type == "tender",
                         EntityWatch.entity_key == str(portal_id),
@@ -190,6 +204,7 @@ class NotificationEngine:
                     select(Notification)
                     .where(
                         and_(
+                            Notification.tenant_id == tid,
                             Notification.user_email == clean_email,
                             Notification.group_key == group_key,
                             Notification.is_read.is_(False),
@@ -299,6 +314,7 @@ class NotificationEngine:
         # 4. Create standalone notification
         notif = Notification(
             id=uuid.uuid4(),
+            tenant_id=tid,
             user_email=clean_email,
             priority=prio,
             category=category,
@@ -319,7 +335,7 @@ class NotificationEngine:
         await session.flush()
 
         # 5. Record delivery plan respecting quiet hours & user preferences
-        pref = await cls.get_or_create_preference(session, clean_email)
+        pref = await cls.get_or_create_preference(session, clean_email, tenant_id=tid)
         in_quiet = is_within_quiet_hours(pref, now_utc=now)
         bypass_quiet = prio == "P0" and bool(pref.p0_bypass_quiet_hours)
 
@@ -347,6 +363,7 @@ class NotificationEngine:
             session.add(
                 NotificationDelivery(
                     id=uuid.uuid4(),
+                    tenant_id=tid,
                     notification_id=notif.id,
                     channel=ch,
                     status=status,
@@ -355,21 +372,27 @@ class NotificationEngine:
             )
 
         await session.flush()
-        await cls._publish_realtime_hint(clean_email, notif)
+        await cls._publish_realtime_hint(clean_email, notif, tenant_id=tid)
         return notif
 
     @staticmethod
-    async def _publish_realtime_hint(user_email: str, notif: Notification) -> None:
+    async def _publish_realtime_hint(
+        user_email: str,
+        notif: Notification,
+        tenant_id: Optional[object] = None,
+    ) -> None:
         r = None
         try:
             import json
             from src.core.redis_bus import get_redis_client
+            from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
 
+            tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
             r = await get_redis_client()
             if r is None:
                 return
             await r.publish(
-                f"bergag:notifications:{user_email}",
+                f"bergag:t:{tid}:notifications:{user_email}",
                 json.dumps(
                     {
                         "id": str(notif.id),

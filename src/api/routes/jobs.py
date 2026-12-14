@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from src.api.auth import User, get_current_user
+from src.api.auth import User, require_role
 from src.core.redis_bus import get_job_status, list_active_jobs
 
 logger = logging.getLogger(__name__)
@@ -47,13 +47,16 @@ def _infer_task_meta(job: Dict[str, Any]) -> Dict[str, str]:
 
 @router.get("/active")
 async def read_active_jobs(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
     Global active-job discovery endpoint for the unified Centre d'Actions.
     Returns all queued/in-progress ARQ/async jobs plus any live ingestion/sync state.
     """
-    active_jobs = await list_active_jobs()
+    active_jobs = await list_active_jobs(
+        tenant_id=user.tenant_id,
+        is_platform_admin=bool(getattr(user, "is_platform_admin", False)),
+    )
     items: List[Dict[str, Any]] = []
     seen_ids = set()
 
@@ -72,12 +75,14 @@ async def read_active_jobs(
             "icon": meta["icon"],
             "action_url": meta["action_url"],
             "status": j.get("status", "in_progress"),
-            "progress": int(j.get("progress") or 0),
+            "progress": int(job_get_prog) if (job_get_prog := j.get("progress")) is not None else 0,
             "message": str(j.get("message") or "Traitement en cours..."),
             "steps": res.get("steps") or [],
         })
 
-    # Include live singleton / Redis ingestion states so mobile Progress Center never misses active syncs
+    # Global BDC/AO live ingestion telemetry is visible strictly to Platform Admins
+    if not getattr(user, "is_platform_admin", False):
+        return {"count": len(items), "jobs": items}
     try:
         from src.core.redis_bus import get_live_ingestion_state
         from src.engine.batch_manager import batch_manager
@@ -156,12 +161,15 @@ async def read_active_jobs(
 @router.get("/{job_id}")
 async def read_job_status(
     job_id: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """Returns real-time status & progress of an offloaded ARQ/async background job."""
     job = await get_job_status(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"Job '{job_id}' introuvable ou expiré.")
+    job_tenant_id = job.get("tenant_id")
+    if job_tenant_id and not user.is_platform_admin and str(job_tenant_id) != str(user.tenant_id or ""):
+        raise HTTPException(status_code=403, detail="Accès refusé à cette tâche.")
     return job
 
 
@@ -169,7 +177,7 @@ async def read_job_status(
 async def read_job_status_partial(
     job_id: str,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """HTMX polling partial returning a compact status badge and stopping poll when complete/failed."""
     job = await get_job_status(job_id)
@@ -178,6 +186,9 @@ async def read_job_status_partial(
             '<span class="text-xs text-slate-400">Tâche expirée</span>',
             status_code=200,
         )
+    job_tenant_id = job.get("tenant_id")
+    if job_tenant_id and not user.is_platform_admin and str(job_tenant_id) != str(user.tenant_id or ""):
+        raise HTTPException(status_code=403, detail="Accès refusé à cette tâche.")
     status = job.get("status", "queued")
     pct = int(job.get("progress", 0))
     msg = str(job.get("message") or status)

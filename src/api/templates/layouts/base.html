@@ -54,7 +54,9 @@
     </script>
     <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
     <script src="/static/js/core/api.js?v=20261209a"></script>
-    <script src="/static/js/core/store.js?v=20261212a"></script>
+    <script src="/static/js/core/icons.js?v=20261214a"></script>
+    <script src="/static/js/core/ao_types.js?v=20261214a"></script>
+    <script src="/static/js/core/store.js?v=20261214b"></script>
     <script src="/static/js/core/notifications_center.js?v=20261212a"></script>
     <script src="/static/js/core/jobs_center.js?v=20261208g"></script>
     <script src="/static/js/core/pwa.js?v=20261212a"></script>
@@ -67,10 +69,11 @@
     <!-- Alpine.js CDN -->
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
 
-    <link rel="stylesheet" href="/static/css/app.css?v=20261212a">
+    <link rel="stylesheet" href="/static/css/app.css?v=20261214a">
     {% block head_extra %}{% endblock %}
 </head>
 <body class="min-h-full font-sans antialiased bg-[#0a0c10] text-slate-200" x-data>
+    {% include "partials/_icon_sprite.html" %}
     <div class="min-h-full flex flex-col">
         <!-- Global Toast Notification Stack -->
         <div class="fixed top-3 inset-x-3 sm:inset-x-auto sm:top-5 sm:right-5 z-50 flex flex-col gap-2.5 sm:max-w-sm sm:w-full pointer-events-none">

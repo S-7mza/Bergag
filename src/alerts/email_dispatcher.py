@@ -213,13 +213,25 @@ class EmailHistoryManager:
     """Dual-persistence history store for sent emails (JSON ledger + PostgreSQL EmailDispatchLog)."""
 
     def __init__(self, ledger_path: Optional[Path] = None):
-        self.ledger_path = ledger_path or EMAIL_HISTORY_LEDGER_PATH
+        self._custom_ledger_path = ledger_path
+
+    @property
+    def ledger_path(self) -> Path:
+        if self._custom_ledger_path is not None:
+            return self._custom_ledger_path
+        from src.core.tenant_context import tenant_scoped_path
+        return tenant_scoped_path(EMAIL_HISTORY_LEDGER_PATH, preserve_default=True)
+
+    @ledger_path.setter
+    def ledger_path(self, value: Optional[Path]) -> None:
+        self._custom_ledger_path = value
 
     def _load_all(self) -> List[Dict[str, Any]]:
-        if not self.ledger_path.exists():
+        path = self.ledger_path
+        if not path.exists():
             return []
         try:
-            data = json.loads(self.ledger_path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
             return data if isinstance(data, list) else []
         except Exception as e:
             logger.warning(f"Could not read email history ledger: {e}")
@@ -227,10 +239,11 @@ class EmailHistoryManager:
 
     def _save_all(self, entries: List[Dict[str, Any]]) -> None:
         try:
-            self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.ledger_path.with_suffix(".tmp")
+            path = self.ledger_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(entries[:200], ensure_ascii=False, indent=2), encoding="utf-8")
-            tmp.replace(self.ledger_path)
+            tmp.replace(path)
         except Exception as e:
             logger.warning(f"Could not persist email history ledger: {e}")
 
@@ -251,11 +264,15 @@ class EmailHistoryManager:
         portal_ids: Optional[List[int]] = None,
         error_message: Optional[str] = None,
     ) -> Dict[str, Any]:
+        from src.core.tenant_context import get_current_tenant_id
+
+        tid = get_current_tenant_id()
         record_id = str(uuid.uuid4())
         sent_at = datetime.now(timezone.utc).isoformat()
         pids = [int(p) for p in (portal_ids or []) if p is not None]
         entry = {
             "id": record_id,
+            "tenant_id": str(tid),
             "email_type": email_type,
             "recipient": recipient,
             "subject": subject,
@@ -276,6 +293,7 @@ class EmailHistoryManager:
             async with async_session_factory() as session:
                 session.add(EmailDispatchLog(
                     id=uuid.UUID(record_id),
+                    tenant_id=tid,
                     email_type=email_type,
                     recipient=recipient,
                     subject=subject[:512],
@@ -295,12 +313,15 @@ class EmailHistoryManager:
     async def list_history(self, limit: int = 50) -> List[Dict[str, Any]]:
         try:
             from sqlalchemy import desc, select
+            from src.core.tenant_context import get_current_tenant_id
             from src.database.session import async_session_factory
             from src.models.tender import EmailDispatchLog
 
+            tid = get_current_tenant_id()
             async with async_session_factory() as session:
                 stmt = (
                     select(EmailDispatchLog)
+                    .where(EmailDispatchLog.tenant_id == tid)
                     .order_by(desc(EmailDispatchLog.sent_at))
                     .limit(limit)
                 )
@@ -332,11 +353,16 @@ class EmailHistoryManager:
     async def get_detail(self, email_id: str) -> Optional[Dict[str, Any]]:
         try:
             from sqlalchemy import select
+            from src.core.tenant_context import get_current_tenant_id
             from src.database.session import async_session_factory
             from src.models.tender import EmailDispatchLog
 
+            tid = get_current_tenant_id()
             async with async_session_factory() as session:
-                stmt = select(EmailDispatchLog).where(EmailDispatchLog.id == uuid.UUID(email_id))
+                stmt = select(EmailDispatchLog).where(
+                    EmailDispatchLog.id == uuid.UUID(email_id),
+                    EmailDispatchLog.tenant_id == tid,
+                )
                 res = await session.execute(stmt)
                 r = res.scalar_one_or_none()
                 if r:

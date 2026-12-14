@@ -31,23 +31,50 @@ _SHARES_PATH = Path("data/radar_shares.json")
 _SHARES_LOCK = threading.Lock()
 
 
-def _load_shares() -> Dict[str, Dict[str, Any]]:
+def _shares_path(tenant_id: Optional[object] = None) -> Path:
+    from src.core.tenant_context import tenant_scoped_path
+    return tenant_scoped_path(_SHARES_PATH, tenant_id)
+
+
+def _load_shares(tenant_id: Optional[object] = None) -> Dict[str, Dict[str, Any]]:
+    path = _shares_path(tenant_id)
     with _SHARES_LOCK:
-        if not _SHARES_PATH.exists():
+        if not path.exists():
             return {}
         try:
-            raw = json.loads(_SHARES_PATH.read_text(encoding="utf-8"))
+            raw = json.loads(path.read_text(encoding="utf-8"))
             return raw if isinstance(raw, dict) else {}
         except Exception:
             return {}
 
 
-def _save_shares(data: Dict[str, Dict[str, Any]]) -> None:
+def _save_shares(data: Dict[str, Dict[str, Any]], tenant_id: Optional[object] = None) -> None:
+    path = _shares_path(tenant_id)
     with _SHARES_LOCK:
-        _SHARES_PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = _SHARES_PATH.with_suffix(".tmp")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(_SHARES_PATH)
+        tmp.replace(path)
+
+
+def _find_share_across_tenants(token: str) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Finds a public radar share token across default and per-tenant share files."""
+    store = _load_shares(None)
+    if token in store:
+        return store[token], None
+    tenants_root = _SHARES_PATH.parent / "tenants"
+    if tenants_root.exists():
+        for tenant_dir in tenants_root.iterdir():
+            cand = tenant_dir / _SHARES_PATH.name
+            if not cand.is_file():
+                continue
+            try:
+                raw = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and token in raw:
+                    return raw[token], tenant_dir.name
+            except Exception:
+                continue
+    return None, None
 
 
 def _hash_pin(token: str, pin: str) -> str:
@@ -200,8 +227,12 @@ async def create_radar_share_link(
     expires_at = now_utc + timedelta(hours=int(payload.expires_hours))
     pin_clean = (payload.pin or "").strip()
 
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     rec = {
         "token": token,
+        "tenant_id": str(tid),
         "entity_type": payload.entity_type,
         "entity_name": payload.entity_name.strip(),
         "source_type": payload.source_type,
@@ -215,9 +246,9 @@ async def create_radar_share_link(
         "view_count": 0,
         "last_viewed_at": None,
     }
-    store = _load_shares()
+    store = _load_shares(tid)
     store[token] = rec
-    _save_shares(store)
+    _save_shares(store, tid)
     return _serialize_meta(rec, base_url=str(request.base_url))
 
 
@@ -228,13 +259,21 @@ async def list_radar_share_links(
     request: Request = None,
     user: User = Depends(get_current_user),
 ) -> List[Dict[str, Any]]:
-    store = _load_shares()
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
+    store = _load_shares(tid)
     target_name = entity_name.strip().lower()
     base_url = str(request.base_url) if request else ""
     items = [
         _serialize_meta(rec, base_url=base_url)
         for rec in store.values()
-        if rec.get("entity_type") == entity_type and str(rec.get("entity_name") or "").strip().lower() == target_name
+        if rec.get("entity_type") == entity_type
+        and str(rec.get("entity_name") or "").strip().lower() == target_name
+        and (
+            user.role == "admin"
+            or str(rec.get("created_by_email") or "").strip().lower() == user.email.strip().lower()
+        )
     ]
     items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
     return items[:25]
@@ -247,13 +286,18 @@ async def revoke_radar_share_link(
 ) -> Dict[str, Any]:
     if user.role == "viewer":
         raise HTTPException(status_code=403, detail="Permissions insuffisantes.")
-    store = _load_shares()
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
+    store = _load_shares(tid)
     rec = store.get(token)
     if not rec:
         raise HTTPException(status_code=404, detail="Lien de partage introuvable.")
+    if user.role != "admin" and str(rec.get("created_by_email") or "").strip().lower() != user.email.strip().lower():
+        raise HTTPException(status_code=403, detail="Vous ne pouvez révoquer que vos propres liens de partage.")
     rec["revoked_at"] = datetime.now(timezone.utc).isoformat()
     store[token] = rec
-    _save_shares(store)
+    _save_shares(store, tid)
     return {"revoked": True, "token": token}
 
 
@@ -262,8 +306,7 @@ async def render_radar_share_page(
     token: str,
     request: Request,
 ):
-    store = _load_shares()
-    rec = store.get(token)
+    rec, _owner_tid = _find_share_across_tenants(token)
     state = _validate_record_state(rec)
     pin_required = bool(state == "ok" and rec and not _is_pin_unlocked(request, rec))
     return templates.TemplateResponse(
@@ -285,8 +328,7 @@ async def unlock_radar_share(
     payload: UnlockRadarShareRequest,
     response: Response,
 ) -> Dict[str, Any]:
-    store = _load_shares()
-    rec = store.get(token)
+    rec, _owner_tid = _find_share_across_tenants(token)
     state = _validate_record_state(rec)
     if state != "ok" or not rec:
         raise HTTPException(status_code=410 if state in ("revoked", "expired") else 404, detail="Lien expiré ou invalide.")
@@ -311,8 +353,7 @@ async def get_radar_share_data(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    store = _load_shares()
-    rec = store.get(token)
+    rec, owner_tid = _find_share_across_tenants(token)
     state = _validate_record_state(rec)
     if state != "ok" or not rec:
         raise HTTPException(status_code=410 if state in ("revoked", "expired") else 404, detail="Lien de partage invalide ou expiré.")
@@ -321,8 +362,9 @@ async def get_radar_share_data(
 
     rec["view_count"] = int(rec.get("view_count") or 0) + 1
     rec["last_viewed_at"] = datetime.now(timezone.utc).isoformat()
+    store = _load_shares(owner_tid)
     store[token] = rec
-    _save_shares(store)
+    _save_shares(store, owner_tid)
 
     profile = await _fetch_entity_profile(
         entity_type=rec["entity_type"],
@@ -344,8 +386,7 @@ async def export_radar_share_pdf(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ):
-    store = _load_shares()
-    rec = store.get(token)
+    rec, _owner_tid = _find_share_across_tenants(token)
     state = _validate_record_state(rec)
     if state != "ok" or not rec:
         raise HTTPException(status_code=410 if state in ("revoked", "expired") else 404, detail="Lien de partage invalide ou expiré.")

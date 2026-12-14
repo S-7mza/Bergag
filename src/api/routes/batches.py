@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.api.auth import User, require_role
+from src.api.auth import User, require_role, user_can_access_profile
 from src.database.session import get_db_session
 from src.engine.batch_manager import batch_manager
 from src.models.tender import Tender
@@ -510,14 +510,19 @@ async def get_daily_ingestion_plan(
     digest_logs_for_day: List[Dict[str, Any]] = []
     watermarks_map: Dict[str, Optional[str]] = {}
     try:
+        from src.core.tenant_context import parse_tenant_uuid
+
         day_start_utc = datetime.combine(selected_date, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
         day_end_utc = datetime.combine(selected_date, datetime.max.time(), tzinfo=tz).astimezone(timezone.utc)
-        res_em = await session.execute(
+        em_stmt = (
             select(EmailDispatchLog)
             .where(EmailDispatchLog.email_type == "daily_digest")
             .where(EmailDispatchLog.sent_at >= day_start_utc)
             .where(EmailDispatchLog.sent_at <= day_end_utc)
         )
+        if not getattr(user, "is_platform_admin", False):
+            em_stmt = em_stmt.where(EmailDispatchLog.tenant_id == parse_tenant_uuid(user.tenant_id))
+        res_em = await session.execute(em_stmt)
         for em in res_em.scalars().all():
             dt_em = _parse_local_dt(em.sent_at)
             digest_logs_for_day.append({
@@ -1912,34 +1917,41 @@ async def _compute_recent_ingested_profile(
     profile_name: str = "special_ai_hybrid",
     source_type: str = "all",
     job_id: Optional[str] = None,
+    tenant_id: Optional[object] = None,
 ) -> Dict[str, Any]:
     import asyncio
     from datetime import timedelta, timezone
     from sqlalchemy import desc, or_, select
     from sqlalchemy.orm import selectinload
     from src.core.redis_bus import update_job_state
+    from src.core.tenant_context import parse_tenant_uuid, use_tenant_context
     from src.database.session import async_session_factory
+    from src.models.tenant import DEFAULT_TENANT_ID
     from src.models.tender import Tender
     from src.api.routes.feed import _FEED_SCORED_CACHE, _load_disk_feed_cache
     from src.engine.ai_matching_agent import ai_matching_agent
     from src.engine.scoring_cascade import ScoringCascadeEngine
     from src.profiles.loader import load_profile
 
+    eff_tid = parse_tenant_uuid(tenant_id)
+    tid_str = str(eff_tid)
     since = datetime.now(timezone.utc) - timedelta(days=days)
     if job_id:
-        await update_job_state(job_id, status="in_progress", progress=5, message="Lecture des consultations récentes (BDC & AO)...")
+        await update_job_state(job_id, status="in_progress", progress=5, message="Lecture des consultations récentes (BDC & AO)...", tenant_id=eff_tid)
 
-    # Build O(1) lookup from existing 24h scored pools
+    # Build O(1) lookup from existing 24h scored pools strictly for this tenant
     cached_by_id: Dict[int, Any] = {}
     for src in ("bdc", "ao"):
         if source_type != "all" and src != source_type:
             continue
         pool = None
-        mem_entry = _FEED_SCORED_CACHE.get((profile_name, src))
+        mem_entry = _FEED_SCORED_CACHE.get((tid_str, profile_name, src))
+        if not mem_entry and eff_tid == DEFAULT_TENANT_ID:
+            mem_entry = _FEED_SCORED_CACHE.get((profile_name, src))
         if mem_entry:
             pool = mem_entry[1]
         if pool is None:
-            pool = _load_disk_feed_cache(profile_name, src)
+            pool = _load_disk_feed_cache(profile_name, src, tenant_id=eff_tid)
         if pool:
             for item in pool:
                 cached_by_id[int(item.portal_id)] = item
@@ -1947,64 +1959,100 @@ async def _compute_recent_ingested_profile(
     tenders = []
     seen_pids = set()
     is_fallback = False
-    try:
-        async with async_session_factory() as session:
-            # Query BDC and AO independently when source_type == 'all' so high-volume hourly BDCs never crowd out AOs
-            src_slices = [("bdc", 120), ("ao", 100)] if source_type == "all" else [(source_type, 200)]
-            for src_val, lim in src_slices:
-                stmt = (
-                    select(Tender)
-                    .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
-                    .where(
-                        Tender.source_type == src_val,
-                        or_(Tender.created_at >= since, Tender.published_at >= since),
-                    )
-                    .order_by(desc(Tender.created_at))
-                    .limit(lim)
-                )
-                chunk = (await session.execute(stmt)).scalars().all()
-                if not chunk:
-                    is_fallback = True
-                    fb_stmt = (
+    with use_tenant_context(eff_tid):
+        try:
+            async with async_session_factory() as session:
+                # Query BDC and AO independently when source_type == 'all' so high-volume hourly BDCs never crowd out AOs
+                src_slices = [("bdc", 120), ("ao", 100)] if source_type == "all" else [(source_type, 200)]
+                for src_val, lim in src_slices:
+                    stmt = (
                         select(Tender)
                         .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
-                        .where(Tender.source_type == src_val)
+                        .where(
+                            Tender.source_type == src_val,
+                            or_(Tender.created_at >= since, Tender.published_at >= since),
+                        )
                         .order_by(desc(Tender.created_at))
-                        .limit(min(60, lim))
+                        .limit(lim)
                     )
-                    chunk = (await session.execute(fb_stmt)).scalars().all()
-                for t in chunk:
-                    pid = int(getattr(t, "portal_id", 0) or 0)
-                    if pid and pid not in seen_pids:
-                        seen_pids.add(pid)
-                        tenders.append(t)
-    except Exception as e:
-        logger.warning(f"[RecentProfile] DB query failed: {e}")
-        return _summarize_recent_tenders([], days=days, profile_name=profile_name)
+                    chunk = (await session.execute(stmt)).scalars().all()
+                    if not chunk:
+                        is_fallback = True
+                        fb_stmt = (
+                            select(Tender)
+                            .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                            .where(Tender.source_type == src_val)
+                            .order_by(desc(Tender.created_at))
+                            .limit(min(60, lim))
+                        )
+                        chunk = (await session.execute(fb_stmt)).scalars().all()
+                    for t in chunk:
+                        pid = int(getattr(t, "portal_id", 0) or 0)
+                        if pid and pid not in seen_pids:
+                            seen_pids.add(pid)
+                            tenders.append(t)
+        except Exception as e:
+            logger.warning(f"[RecentProfile] DB query failed: {e}")
+            return _summarize_recent_tenders([], days=days, profile_name=profile_name)
 
-    engine = None
-    profile_cfg = None
-    rows: List[Dict[str, Any]] = []
-    total_cnt = max(1, len(tenders))
+        engine = None
+        profile_cfg = None
+        rows: List[Dict[str, Any]] = []
+        total_cnt = max(1, len(tenders))
 
-    if job_id:
-        await update_job_state(job_id, progress=15, message=f"Scoring {len(tenders)} consultations (0/{len(tenders)})...")
+        if job_id:
+            await update_job_state(job_id, progress=15, message=f"Scoring {len(tenders)} consultations (0/{len(tenders)})...", tenant_id=eff_tid)
 
-    for idx, t in enumerate(tenders, start=1):
-        cached = cached_by_id.get(int(t.portal_id))
-        ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id, profile_id=profile_name)
+        for idx, t in enumerate(tenders, start=1):
+            cached = cached_by_id.get(int(t.portal_id))
+            ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id, profile_id=profile_name)
 
-        if cached is not None:
-            score = float(cached.match_score)
-            verdict = cached.decision_verdict
-            ai_obj = cached.ai_matching
-            ai_rate = (ai_obj.get("matching_rate") if isinstance(ai_obj, dict) else getattr(ai_obj, "matching_rate", None)) if ai_obj else (ai_diag.matching_rate if ai_diag else None)
-            primary_domain = ((ai_obj.get("primary_domain") if isinstance(ai_obj, dict) else getattr(ai_obj, "primary_domain", None)) if ai_obj else None) or (ai_diag.primary_domain if ai_diag else None)
-        else:
-            if engine is None:
-                profile_cfg = load_profile(profile_name if profile_name != "all" else "special_ai_hybrid")
-                engine = ScoringCascadeEngine()
-            tender_dict = {
+            if cached is not None:
+                score = float(cached.match_score)
+                verdict = cached.decision_verdict
+                ai_obj = cached.ai_matching
+                ai_rate = (ai_obj.get("matching_rate") if isinstance(ai_obj, dict) else getattr(ai_obj, "matching_rate", None)) if ai_obj else (ai_diag.matching_rate if ai_diag else None)
+                primary_domain = ((ai_obj.get("primary_domain") if isinstance(ai_obj, dict) else getattr(ai_obj, "primary_domain", None)) if ai_obj else None) or (ai_diag.primary_domain if ai_diag else None)
+            else:
+                if engine is None:
+                    profile_cfg = load_profile(profile_name if profile_name != "all" else "special_ai_hybrid", tenant_id=eff_tid)
+                    engine = ScoringCascadeEngine()
+                tender_dict = {
+                    "portal_id": t.portal_id,
+                    "source_type": t.source_type or "bdc",
+                    "reference": t.reference,
+                    "title": t.title,
+                    "buyer_name": (getattr(t.buyer, "official_name", None) or getattr(t.buyer, "name_raw", None) or "Acheteur Public") if t.buyer else "Acheteur Public",
+                    "main_category": t.main_category or "Fournitures",
+                    "execution_location": t.execution_location or "Maroc",
+                    "deadline_at": t.deadline_at,
+                    "line_items": [
+                        {
+                            "designation": li.designation,
+                            "technical_specs": li.technical_specs or "",
+                            "quantity": float(li.quantity or 1),
+                            "unit": li.unit or "U",
+                        }
+                        for li in (t.line_items or [])
+                    ],
+                }
+                eval_res = await engine.evaluate_tender(tender_dict, profile_cfg)
+                score = float(eval_res.overall_score)
+                verdict = eval_res.decision_recommendation
+                if ai_diag is None:
+                    try:
+                        ai_diag = ai_matching_agent.diagnose_tender_dict(
+                            tender_dict,
+                            persist=False,
+                            profile=profile_cfg,
+                            profile_id=profile_name,
+                        )
+                    except Exception:
+                        ai_diag = None
+                ai_rate = ai_diag.matching_rate if ai_diag else None
+                primary_domain = ai_diag.primary_domain if ai_diag else None
+
+            rows.append({
                 "portal_id": t.portal_id,
                 "source_type": t.source_type or "bdc",
                 "reference": t.reference,
@@ -2012,60 +2060,25 @@ async def _compute_recent_ingested_profile(
                 "buyer_name": (getattr(t.buyer, "official_name", None) or getattr(t.buyer, "name_raw", None) or "Acheteur Public") if t.buyer else "Acheteur Public",
                 "main_category": t.main_category or "Fournitures",
                 "execution_location": t.execution_location or "Maroc",
-                "deadline_at": t.deadline_at,
-                "line_items": [
-                    {
-                        "designation": li.designation,
-                        "technical_specs": li.technical_specs or "",
-                        "quantity": float(li.quantity or 1),
-                        "unit": li.unit or "U",
-                    }
-                    for li in (t.line_items or [])
-                ],
-            }
-            eval_res = await engine.evaluate_tender(tender_dict, profile_cfg)
-            score = float(eval_res.overall_score)
-            verdict = eval_res.decision_recommendation
-            if ai_diag is None:
-                try:
-                    ai_diag = ai_matching_agent.diagnose_tender_dict(
-                        tender_dict,
-                        persist=False,
-                        profile=profile_cfg,
-                        profile_id=profile_name,
-                    )
-                except Exception:
-                    ai_diag = None
-            ai_rate = ai_diag.matching_rate if ai_diag else None
-            primary_domain = ai_diag.primary_domain if ai_diag else None
+                "match_score": round(score, 1),
+                "decision_verdict": verdict,
+                "ai_rate": round(float(ai_rate), 1) if ai_rate is not None else None,
+                "primary_domain": primary_domain or (t.main_category or "Autre"),
+                "ingested_at": t.created_at.isoformat() if t.created_at else None,
+                "deadline_at": t.deadline_at.isoformat() if t.deadline_at else None,
+                "line_item_count": len(t.line_items) if t.line_items else 0,
+            })
 
-        rows.append({
-            "portal_id": t.portal_id,
-            "source_type": t.source_type or "bdc",
-            "reference": t.reference,
-            "title": t.title,
-            "buyer_name": (getattr(t.buyer, "official_name", None) or getattr(t.buyer, "name_raw", None) or "Acheteur Public") if t.buyer else "Acheteur Public",
-            "main_category": t.main_category or "Fournitures",
-            "execution_location": t.execution_location or "Maroc",
-            "match_score": round(score, 1),
-            "decision_verdict": verdict,
-            "ai_rate": round(float(ai_rate), 1) if ai_rate is not None else None,
-            "primary_domain": primary_domain or (t.main_category or "Autre"),
-            "ingested_at": t.created_at.isoformat() if t.created_at else None,
-            "deadline_at": t.deadline_at.isoformat() if t.deadline_at else None,
-            "line_item_count": len(t.line_items) if t.line_items else 0,
-        })
+            if idx % 12 == 0 or idx == len(tenders):
+                await asyncio.sleep(0)
+                if job_id:
+                    pct = 15 + int((idx / total_cnt) * 80)
+                    await update_job_state(job_id, progress=pct, message=f"Analyse {idx}/{len(tenders)} avis (BDC & AO)...", tenant_id=eff_tid)
 
-        if idx % 12 == 0 or idx == len(tenders):
-            await asyncio.sleep(0)
-            if job_id:
-                pct = 15 + int((idx / total_cnt) * 80)
-                await update_job_state(job_id, progress=pct, message=f"Analyse {idx}/{len(tenders)} avis (BDC & AO)...")
-
-    summary = _summarize_recent_tenders(rows, days=days, profile_name=profile_name, is_fallback=is_fallback)
-    if job_id:
-        await update_job_state(job_id, status="complete", progress=100, message=f"Analyse terminée ({len(rows)} éléments)", result=summary)
-    return summary
+        summary = _summarize_recent_tenders(rows, days=days, profile_name=profile_name, is_fallback=is_fallback)
+        if job_id:
+            await update_job_state(job_id, status="complete", progress=100, message=f"Analyse terminée ({len(rows)} éléments)", result=summary, tenant_id=eff_tid)
+        return summary
 
 
 @router.get("/recent-profile")
@@ -2076,7 +2089,14 @@ async def get_recent_ingested_profile(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Returns analytical profile of newly ingested BDC & AO tenders over the last N days."""
-    return await _compute_recent_ingested_profile(days=days, profile_name=profile_name, source_type=source_type)
+    if not user_can_access_profile(user, profile_name):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{profile_name}'.")
+    return await _compute_recent_ingested_profile(
+        days=days,
+        profile_name=profile_name,
+        source_type=source_type,
+        tenant_id=user.tenant_id,
+    )
 
 
 @router.post("/recent-profile/start", status_code=202)
@@ -2087,20 +2107,28 @@ async def start_recent_ingested_profile_job(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Starts async Nouveautés analysis returning a job_id for real-time % progress polling."""
+    if not user_can_access_profile(user, profile_name):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{profile_name}'.")
     import asyncio
     import uuid
     from src.core.redis_bus import update_job_state
+    from src.core.tenant_context import use_tenant_context
 
     job_id = uuid.uuid4().hex
-    await update_job_state(job_id, status="queued", progress=2, message="Démarrage de l'analyse BDC & AO...")
+    await update_job_state(job_id, status="queued", progress=2, message="Démarrage de l'analyse BDC & AO...", tenant_id=user.tenant_id)
 
     async def _run():
-        try:
-            await _compute_recent_ingested_profile(
-                days=days, profile_name=profile_name, source_type=source_type, job_id=job_id
-            )
-        except Exception as exc:
-            await update_job_state(job_id, status="failed", progress=100, error=str(exc))
+        with use_tenant_context(user.tenant_id):
+            try:
+                await _compute_recent_ingested_profile(
+                    days=days,
+                    profile_name=profile_name,
+                    source_type=source_type,
+                    job_id=job_id,
+                    tenant_id=user.tenant_id,
+                )
+            except Exception as exc:
+                await update_job_state(job_id, status="failed", progress=100, error=str(exc), tenant_id=user.tenant_id)
 
     asyncio.create_task(_run())
     return {"status": "queued", "job_id": job_id}
@@ -2116,7 +2144,10 @@ async def list_admin_email_history(
 ):
     """Returns historical list of sent/mocked/failed emails (Admin only)."""
     from src.alerts.email_dispatcher import email_history_manager
-    items = await email_history_manager.list_history(limit=limit)
+    from src.core.tenant_context import use_tenant_context
+
+    with use_tenant_context(user.tenant_id):
+        items = await email_history_manager.list_history(limit=limit)
     return {"success": True, "count": len(items), "emails": items}
 
 
@@ -2127,7 +2158,10 @@ async def get_admin_email_detail(
 ):
     """Returns full HTML and plain-text content of a specific sent email (Admin only)."""
     from src.alerts.email_dispatcher import email_history_manager
-    detail = await email_history_manager.get_detail(email_id)
+    from src.core.tenant_context import use_tenant_context
+
+    with use_tenant_context(user.tenant_id):
+        detail = await email_history_manager.get_detail(email_id)
     if not detail:
         raise HTTPException(status_code=404, detail=f"E-mail '{email_id}' introuvable dans l'historique.")
     return {"success": True, "email": detail}
@@ -2139,7 +2173,7 @@ async def trigger_daily_digest_now(
 ):
     """Manually triggers the 08:00 AM daily digest job for new offers >= 70% (Admin only)."""
     from src.scheduler.jobs import run_daily_digest_job
-    result = await run_daily_digest_job()
+    result = await run_daily_digest_job(tenant_id=user.tenant_id)
     return {"success": True, **result}
 
 
@@ -2862,12 +2896,16 @@ async def download_high_fit_bdc_attachments(
 async def get_ao_high_fit_dce_queue(
     min_score: float = Query(70.0, ge=30.0, le=95.0),
     limit: int = Query(50, ge=1, le=200),
+    profile_name: Optional[str] = Query(None, description="Sector profile authorization scope"),
     current_user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
     """
     Returns open Appels d'Offres (AO) scoring >= min_score, along with whether their
     DCE .ZIP is already cached locally or pending browser-assisted download.
     """
+    target_profile = profile_name or "special_ai_hybrid"
+    if not user_can_access_profile(current_user, target_profile):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{target_profile}'.")
     from datetime import datetime, timezone
     from pathlib import Path
     from sqlalchemy import select
@@ -2996,4 +3034,24 @@ async def get_high_fit_server_download_status(
     """Returns live % progress of server-side >= 70% archive download."""
     from src.engine.batch_manager import batch_manager
     return {"success": True, **batch_manager.high_fit_dl_state}
+
+
+@ao_router.post("/reclassify-types")
+async def reclassify_ao_contract_types_endpoint(
+    reparse_raw_html: bool = Query(True),
+    limit: int = Query(5000, ge=1, le=20000),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Backfills Decree 2-22-431 contract classifications across stored AOs."""
+    from src.api.routes.feed import invalidate_feed_cache
+    from src.ingestion.ao.dce_inbox import backfill_ao_contract_types
+
+    stats = await backfill_ao_contract_types(
+        session,
+        reparse_raw_html=reparse_raw_html,
+        limit=limit,
+    )
+    invalidate_feed_cache()
+    return {"success": True, **stats}
 

@@ -443,7 +443,7 @@ function dossierPrepPage(portalId) {
             try {
                 await this.savePreparation(true);
                 const res = await window.BergagAPI.post('/api/actions', {
-                    profile_id: '00000000-0000-0000-0000-000000000000',
+                    profile_id: window.BergagAPI?.getActiveProfile ? (window.BergagAPI.getActiveProfile('') || null) : null,
                     tender_id: this.portalId,
                     action: 'in_preparation',
                     bid_amount_mad: Number(this.readiness?.financials?.total_sell_ttc || 0),

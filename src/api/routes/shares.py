@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.auth import User, get_current_user
+from src.api.auth import User, get_current_user, user_can_access_profile
 from src.api.og_preview import render_og_meta_tags
 from src.database.session import get_db_session
 from src.models.share import TenderShareLink
@@ -115,6 +115,8 @@ async def create_tender_share_link(
 ) -> Dict[str, Any]:
     if user.role == "viewer":
         raise HTTPException(status_code=403, detail="Permissions insuffisantes pour créer un lien de partage.")
+    if payload.profile_name and not user_can_access_profile(user, payload.profile_name):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{payload.profile_name}'.")
 
     t_res = await session.execute(select(Tender).where(Tender.portal_id == portal_id))
     tender = t_res.scalar_one_or_none()
@@ -126,7 +128,11 @@ async def create_tender_share_link(
     pin_hash = _hash_pin(token, pin_clean) if pin_clean else None
     expires_at = datetime.now(timezone.utc) + timedelta(hours=int(payload.expires_hours))
 
+    from src.core.tenant_context import parse_tenant_uuid
+
+    link_tid = parse_tenant_uuid(user.tenant_id)
     link = TenderShareLink(
+        tenant_id=link_tid,
         token=token,
         portal_id=portal_id,
         source_type=getattr(tender, "source_type", "bdc") or "bdc",
@@ -157,12 +163,20 @@ async def list_tender_share_links(
     if user.role == "viewer":
         raise HTTPException(status_code=403, detail="Accès restreint.")
 
+    from src.core.tenant_context import parse_tenant_uuid
+
+    caller_tid = parse_tenant_uuid(user.tenant_id)
     stmt = (
         select(TenderShareLink)
-        .where(TenderShareLink.portal_id == portal_id)
+        .where(
+            TenderShareLink.tenant_id == caller_tid,
+            TenderShareLink.portal_id == portal_id,
+        )
         .order_by(TenderShareLink.created_at.desc())
         .limit(20)
     )
+    if user.role != "admin":
+        stmt = stmt.where(TenderShareLink.created_by_email == user.email)
     res = await session.execute(stmt)
     links = res.scalars().all()
     base_url = str(request.base_url).rstrip("/")
@@ -181,14 +195,36 @@ async def revoke_tender_share_link(
     if user.role == "viewer":
         raise HTTPException(status_code=403, detail="Permissions insuffisantes.")
 
-    res = await session.execute(select(TenderShareLink).where(TenderShareLink.token == token))
+    from src.core.tenant_context import parse_tenant_uuid
+
+    caller_tid = parse_tenant_uuid(user.tenant_id)
+    res = await session.execute(
+        select(TenderShareLink).where(
+            TenderShareLink.token == token,
+            TenderShareLink.tenant_id == caller_tid,
+        )
+    )
     link = res.scalar_one_or_none()
     if not link:
         raise HTTPException(status_code=404, detail="Lien de partage introuvable.")
+    if user.role != "admin" and (link.created_by_email or "").strip().lower() != user.email.strip().lower():
+        raise HTTPException(status_code=403, detail="Vous ne pouvez révoquer que vos propres liens de partage.")
 
     link.revoked_at = datetime.now(timezone.utc)
     await session.commit()
     return {"success": True, "token": token, "revoked": True}
+
+
+async def _lookup_share_link(session: AsyncSession, token: str) -> Optional[TenderShareLink]:
+    """Looks up a public share link token cleanly even when PostgreSQL RLS is active."""
+    from src.database.session import system_db_session
+
+    stmt = select(TenderShareLink).where(TenderShareLink.token == token)
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+    if dialect == "postgresql":
+        async with system_db_session() as sys_sess:
+            return (await sys_sess.execute(stmt)).scalar_one_or_none()
+    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 @router.get("/share/{token}", response_class=HTMLResponse)
@@ -197,8 +233,7 @@ async def serve_shared_tender_page(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ):
-    res = await session.execute(select(TenderShareLink).where(TenderShareLink.token == token))
-    link = res.scalar_one_or_none()
+    link = await _lookup_share_link(session, token)
     state = _validate_share_link_active(link)
 
     base_url = str(request.base_url).rstrip("/")
@@ -242,8 +277,7 @@ async def unlock_shared_tender(
     response: Response,
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    res = await session.execute(select(TenderShareLink).where(TenderShareLink.token == token))
-    link = res.scalar_one_or_none()
+    link = await _lookup_share_link(session, token)
     state = _validate_share_link_active(link)
     if state != "ok" or link is None:
         raise HTTPException(status_code=404, detail="Lien expiré ou révoqué.")
@@ -271,8 +305,10 @@ async def get_shared_tender_data(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    res = await session.execute(select(TenderShareLink).where(TenderShareLink.token == token))
-    link = res.scalar_one_or_none()
+    from src.core.tenant_context import use_tenant_context
+    from src.database.session import system_db_session
+
+    link = await _lookup_share_link(session, token)
     state = _validate_share_link_active(link)
     if state != "ok" or link is None:
         raise HTTPException(status_code=404, detail=f"Lien indisponible ({state}).")
@@ -289,10 +325,17 @@ async def get_shared_tender_data(
     if not t:
         raise HTTPException(status_code=404, detail="Consultation introuvable.")
 
-    # Audit view count
-    link.view_count = int(link.view_count or 0) + 1
-    link.last_viewed_at = datetime.now(timezone.utc)
-    await session.commit()
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+    if dialect == "postgresql":
+        async with system_db_session() as sys_sess:
+            lk_db = (await sys_sess.execute(select(TenderShareLink).where(TenderShareLink.token == token))).scalar_one_or_none()
+            if lk_db is not None:
+                lk_db.view_count = int(lk_db.view_count or 0) + 1
+                lk_db.last_viewed_at = datetime.now(timezone.utc)
+    else:
+        link.view_count = int(link.view_count or 0) + 1
+        link.last_viewed_at = datetime.now(timezone.utc)
+        await session.commit()
 
     src_type = getattr(t, "source_type", "bdc") or "bdc"
     ao_info: Optional[Dict[str, Any]] = None
@@ -346,36 +389,38 @@ async def get_shared_tender_data(
         from src.engine.scoring_cascade import ScoringCascadeEngine
         from src.profiles.loader import load_profile
 
-        ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id, profile_id=link.profile_name)
-        ag_study = antigravity_study_manager.get_study(t.portal_id)
-        brief = load_ao_brief(t.portal_id)
+        owner_tid = getattr(link, "tenant_id", None)
+        with use_tenant_context(owner_tid):
+            ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id, profile_id=link.profile_name)
+            ag_study = antigravity_study_manager.get_study(t.portal_id)
+            brief = load_ao_brief(t.portal_id, tenant_id=owner_tid)
 
-        match_score = None
-        decision_verdict = None
-        llm_reasoning = None
-        red_flags: List[str] = []
-        try:
-            prof = load_profile(link.profile_name)
-            cascade = await ScoringCascadeEngine().evaluate_tender(tender_payload, prof)
-            match_score = cascade.overall_score
-            decision_verdict = cascade.decision_recommendation
-            llm_reasoning = cascade.llm_reasoning
-            red_flags = cascade.red_flags or []
-        except Exception:
-            if ag_study:
-                match_score = ag_study.opportunity_score
-                decision_verdict = ag_study.verdict
+            match_score = None
+            decision_verdict = None
+            llm_reasoning = None
+            red_flags: List[str] = []
+            try:
+                prof = load_profile(link.profile_name, tenant_id=owner_tid)
+                cascade = await ScoringCascadeEngine().evaluate_tender(tender_payload, prof)
+                match_score = cascade.overall_score
+                decision_verdict = cascade.decision_recommendation
+                llm_reasoning = cascade.llm_reasoning
+                red_flags = cascade.red_flags or []
+            except Exception:
+                if ag_study:
+                    match_score = ag_study.opportunity_score
+                    decision_verdict = ag_study.verdict
 
-        prompt_text = ""
-        try:
-            from src.api.routes.ao_brief import extract_dce_texts_for_prompt
-            docs_for_prompt = extract_dce_texts_for_prompt(t.portal_id, source_type=src_type) if link.include_documents else []
-            if src_type == "ao":
-                prompt_text = build_ao_ai_prompt(tender_payload, ao_info or {}, docs_for_prompt, brief=brief)
-            else:
-                prompt_text = build_bdc_ai_prompt(tender_payload, docs_for_prompt, brief=brief)
-        except Exception:
             prompt_text = ""
+            try:
+                from src.api.routes.ao_brief import extract_dce_texts_for_prompt
+                docs_for_prompt = extract_dce_texts_for_prompt(t.portal_id, source_type=src_type) if link.include_documents else []
+                if src_type == "ao":
+                    prompt_text = build_ao_ai_prompt(tender_payload, ao_info or {}, docs_for_prompt, brief=brief)
+                else:
+                    prompt_text = build_bdc_ai_prompt(tender_payload, docs_for_prompt, brief=brief)
+            except Exception:
+                prompt_text = ""
 
         analysis_payload = {
             "profile_name": link.profile_name,
@@ -414,8 +459,7 @@ async def download_shared_attachment(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ):
-    res = await session.execute(select(TenderShareLink).where(TenderShareLink.token == token))
-    link = res.scalar_one_or_none()
+    link = await _lookup_share_link(session, token)
     state = _validate_share_link_active(link)
     if state != "ok" or link is None:
         raise HTTPException(status_code=404, detail="Lien expiré ou révoqué.")

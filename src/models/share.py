@@ -2,11 +2,12 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Integer, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.models.base import Base, TimestampMixin
+from src.models.tenant import DEFAULT_TENANT_ID
 
 
 class TenderShareLink(Base, TimestampMixin):
@@ -15,6 +16,13 @@ class TenderShareLink(Base, TimestampMixin):
     __tablename__ = "tender_share_links"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     token: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     portal_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
     source_type: Mapped[str] = mapped_column(String(16), nullable=False, default="bdc")

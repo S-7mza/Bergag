@@ -36,8 +36,8 @@ function aoDetailPage(portalId) {
             this.loading = true;
             this.error = '';
             try {
-                const userDefault = Alpine.store('app').user?.default_profile;
-                const profile = localStorage.getItem('bergag_selected_profile') || userDefault || 'special_ai_hybrid';
+                const userDefault = Alpine.store('app').currentUser?.default_profile || Alpine.store('app').user?.default_profile || '';
+                const profile = (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile(userDefault) : (localStorage.getItem('bergag_selected_profile') || userDefault)) || 'all';
                 const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}?profile_name=${encodeURIComponent(profile)}`);
                 if (!res.ok) {
                     this.error = `Appel d'Offres #${this.portalId} introuvable ou accès restreint.`;
@@ -88,6 +88,11 @@ function aoDetailPage(portalId) {
             const est = this.tender?.ao_detail?.estimation_mad;
             if (!est) return null;
             return est * (1 - (Number(this.targetMarginPct) - 20) / 100);
+        },
+
+        aoTypeInfo(t) {
+            const target = t || this.tender;
+            return window.BergagAoTypes ? window.BergagAoTypes.describe(target) : {};
         },
 
         async openTextPreview(rawPath) {

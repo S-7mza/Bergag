@@ -8,6 +8,8 @@ from typing import Any, Dict, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.engine.ao_classifier import classify_ao_contract
+from src.engine.cps_extractor import CPSDeterministicExtractor
 from src.ingestion.utils import is_non_company_winner, slugify
 from src.ingestion.ao.dce_inbox import save_ao_extra_cache
 from src.ingestion.coordinator import IngestionCoordinator, ao_active_cutoff_utc
@@ -179,13 +181,37 @@ class AoIngestionService:
         est = Decimal(str(ao_data["estimation_mad"])) if ao_data.get("estimation_mad") is not None else None
         caut = Decimal(str(ao_data["caution_provisoire_mad"])) if ao_data.get("caution_provisoire_mad") is not None else None
 
+        cached_dce_txt = CPSDeterministicExtractor.get_cached_attachment_text(portal_id)
+        eff_lots = ao_data.get("lots") or (ao_det.lots if ao_det and ao_det.lots else []) or []
+        eff_proc_raw = ao_data.get("procedure_label") or (ao_det.procedure_label if ao_det else None)
+        eff_mode_raw = ao_data.get("mode_passation_raw") or (ao_det.mode_passation_raw if ao_det else None)
+        eff_proc_hint = ao_data.get("procedure_type") or (ao_det.procedure_type if ao_det else None)
+        if cached_dce_txt or not ao_data.get("contract_form"):
+            cls_info = classify_ao_contract(
+                title=tender.title or ao_data.get("title") or "",
+                procedure_raw=eff_proc_raw,
+                mode_passation_raw=eff_mode_raw,
+                procedure_type_hint=eff_proc_hint,
+                lots=eff_lots,
+                dce_text=cached_dce_txt,
+            )
+            ao_data = {**ao_data, **cls_info}
+
         if ao_det is None:
             ao_det = AoDetail(
                 tender_id=portal_id,
                 ref_consultation=int(ao_data.get("ref_consultation") or portal_id),
                 org_acronyme=ao_data.get("org_acronyme") or "",
                 procedure_type=ao_data.get("procedure_type") or "AOO",
+                procedure_label=ao_data.get("procedure_label"),
+                mode_passation_raw=ao_data.get("mode_passation_raw"),
                 attribution_mode=ao_data.get("attribution_mode") or "Moins-disant",
+                contract_form=ao_data.get("contract_form") or "non_determine",
+                is_alloti=ao_data.get("is_alloti"),
+                lots_count=int(ao_data.get("lots_count") or 0),
+                is_offre_spontanee=bool(ao_data.get("is_offre_spontanee")),
+                ao_type_tags=ao_data.get("ao_type_tags") or [],
+                ao_type_meta=ao_data.get("ao_type_meta") or {},
                 estimation_mad=est,
                 caution_provisoire_mad=caut,
                 lots=ao_data.get("lots") or [],
@@ -206,9 +232,28 @@ class AoIngestionService:
                 changes={
                     "estimation_mad": (str(ao_det.estimation_mad) if ao_det.estimation_mad is not None else None, str(est) if est is not None else None),
                     "caution_provisoire_mad": (str(ao_det.caution_provisoire_mad) if ao_det.caution_provisoire_mad is not None else None, str(caut) if caut is not None else None),
+                    "procedure_type": (ao_det.procedure_type, ao_data.get("procedure_type") or ao_det.procedure_type),
+                    "contract_form": (getattr(ao_det, "contract_form", None), ao_data.get("contract_form") or getattr(ao_det, "contract_form", None)),
                 },
             )
+            ao_det.procedure_type = ao_data.get("procedure_type") or ao_det.procedure_type
+            if ao_data.get("procedure_label"):
+                ao_det.procedure_label = ao_data["procedure_label"]
+            if ao_data.get("mode_passation_raw"):
+                ao_det.mode_passation_raw = ao_data["mode_passation_raw"]
             ao_det.attribution_mode = ao_data.get("attribution_mode") or ao_det.attribution_mode
+            if ao_data.get("contract_form"):
+                ao_det.contract_form = ao_data["contract_form"]
+            if "is_alloti" in ao_data and ao_data["is_alloti"] is not None:
+                ao_det.is_alloti = ao_data["is_alloti"]
+            if ao_data.get("lots_count") is not None:
+                ao_det.lots_count = int(ao_data["lots_count"])
+            if ao_data.get("is_offre_spontanee") is not None:
+                ao_det.is_offre_spontanee = bool(ao_data["is_offre_spontanee"])
+            if ao_data.get("ao_type_tags") is not None:
+                ao_det.ao_type_tags = ao_data["ao_type_tags"]
+            if ao_data.get("ao_type_meta") is not None:
+                ao_det.ao_type_meta = ao_data["ao_type_meta"]
             if est is not None:
                 ao_det.estimation_mad = est
             if caut is not None:

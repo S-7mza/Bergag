@@ -168,8 +168,13 @@ async def _persist_preparation(
     state: Dict[str, Any],
     session: AsyncSession,
     updated_by: str,
+    tenant_id: Optional[object] = None,
 ) -> Dict[str, Any]:
-    """Dual-writes preparation state to PostgreSQL + JSON fallback ledger."""
+    """Dual-writes preparation state to PostgreSQL + per-tenant JSON fallback ledger."""
+    from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+
+    tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
+
     # Ensure computed links & financials stay consistent
     for it in state.get("sourcing_items") or []:
         if not it.get("search_links"):
@@ -182,15 +187,21 @@ async def _persist_preparation(
                 cv.get("role", ""), cv.get("diploma", ""), "Maroc"
             )
 
-    save_prep_fallback(portal_id, {**state, "updated_by": updated_by})
+    from src.core.tenant_context import use_tenant_context
+    with use_tenant_context(tid):
+        save_prep_fallback(portal_id, {**state, "updated_by": updated_by})
 
     try:
         res = await session.execute(
-            select(TenderPreparation).where(TenderPreparation.portal_id == portal_id)
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == tid,
+                TenderPreparation.portal_id == portal_id,
+            )
         )
         rec = res.scalar_one_or_none()
         if rec is None:
             rec = TenderPreparation(
+                tenant_id=tid,
                 portal_id=portal_id,
                 source_type=state.get("source_type") or "bdc",
                 checklist=state.get("checklist") or [],
@@ -246,13 +257,20 @@ async def _load_or_init_preparation(
     ao_detail: Optional[AoDetail],
     session: AsyncSession,
     updated_by: str = "system",
+    tenant_id: Optional[object] = None,
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+
+    tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
     pid = tender.portal_id
     state: Optional[Dict[str, Any]] = None
 
     try:
         res = await session.execute(
-            select(TenderPreparation).where(TenderPreparation.portal_id == pid)
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == tid,
+                TenderPreparation.portal_id == pid,
+            )
         )
         rec = res.scalar_one_or_none()
         if rec is not None:
@@ -274,13 +292,15 @@ async def _load_or_init_preparation(
             pass
 
     if state is None:
-        state = load_prep_fallback(pid)
+        from src.core.tenant_context import use_tenant_context
+        with use_tenant_context(tid):
+            state = load_prep_fallback(pid)
 
     if state is None:
         src_type = (getattr(tender, "source_type", "bdc") or "bdc").lower()
         dce_blob = await _extract_cached_dce_text_async(pid, src_type)
         state = build_initial_preparation(tender, ao_detail, dce_blob)
-        await _persist_preparation(pid, state, session, updated_by)
+        await _persist_preparation(pid, state, session, updated_by, tenant_id=tid)
 
     _reconcile_pricing_override(state)
     return state
@@ -316,18 +336,23 @@ async def get_tender_preparation(
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Loads or auto-initializes the preparation workspace for an Avis (BDC) or AO."""
-    tender, ao = await _load_tender_and_ao(portal_id, session)
-    state = await _load_or_init_preparation(tender, ao, session, updated_by=current_user.email)
-    company = load_company_profile()
-    readiness = compute_readiness(state, company)
-    return {
-        "success": True,
-        "tender": _serialize_tender_summary(tender, ao),
-        "company_profile": company,
-        "preparation": state,
-        "readiness": readiness,
-        "ai_configured": bool(settings.gemini_api_key or settings.openai_api_key),
-    }
+    from src.core.tenant_context import use_tenant_context
+
+    with use_tenant_context(current_user.tenant_id):
+        tender, ao = await _load_tender_and_ao(portal_id, session)
+        state = await _load_or_init_preparation(
+            tender, ao, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
+        )
+        company = load_company_profile()
+        readiness = compute_readiness(state, company)
+        return {
+            "success": True,
+            "tender": _serialize_tender_summary(tender, ao),
+            "company_profile": company,
+            "preparation": state,
+            "readiness": readiness,
+            "ai_configured": bool(settings.gemini_api_key or settings.openai_api_key),
+        }
 
 
 @router.put("/{portal_id}/preparer")
@@ -354,7 +379,9 @@ async def save_tender_preparation(
         "analysis_meta": synced_meta,
         "notes": payload.notes,
     }
-    saved = await _persist_preparation(portal_id, state, session, updated_by=current_user.email)
+    saved = await _persist_preparation(
+        portal_id, state, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
+    )
     company = load_company_profile()
     readiness = compute_readiness(saved, company)
     return {
@@ -393,14 +420,18 @@ async def analyze_tender_preparation(
             "message": "Aucune clé API IA configurée sur le serveur — copiez ce prompt vers ChatGPT/Claude/Gemini puis collez le JSON résultat.",
         }
 
-    current_state = await _load_or_init_preparation(tender, ao, session, updated_by=current_user.email)
+    current_state = await _load_or_init_preparation(
+        tender, ao, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
+    )
     merged = merge_extracted_requirements(
         current_state,
         extracted,
         location=tender.execution_location or "Maroc",
         mode=provider,
     )
-    saved = await _persist_preparation(portal_id, merged, session, updated_by=current_user.email)
+    saved = await _persist_preparation(
+        portal_id, merged, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
+    )
     company = load_company_profile()
     readiness = compute_readiness(saved, company)
     return {
@@ -427,14 +458,18 @@ async def import_preparation_json(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"JSON invalide : {exc}")
 
-    current_state = await _load_or_init_preparation(tender, ao, session, updated_by=current_user.email)
+    current_state = await _load_or_init_preparation(
+        tender, ao, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
+    )
     merged = merge_extracted_requirements(
         current_state,
         parsed,
         location=tender.execution_location or "Maroc",
         mode="imported_json",
     )
-    saved = await _persist_preparation(portal_id, merged, session, updated_by=current_user.email)
+    saved = await _persist_preparation(
+        portal_id, merged, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
+    )
     company = load_company_profile()
     readiness = compute_readiness(saved, company)
     return {
@@ -456,7 +491,9 @@ async def reset_tender_preparation(
     src_type = (tender.source_type or "bdc").lower()
     dce_blob = await _extract_cached_dce_text_async(portal_id, src_type)
     fresh = build_initial_preparation(tender, ao, dce_blob)
-    saved = await _persist_preparation(portal_id, fresh, session, updated_by=current_user.email)
+    saved = await _persist_preparation(
+        portal_id, fresh, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
+    )
     company = load_company_profile()
     readiness = compute_readiness(saved, company)
     return {"success": True, "preparation": saved, "readiness": readiness}
@@ -475,7 +512,9 @@ async def download_preparation_document(
 ) -> Response:
     """Generates and downloads ready-to-submit XLSX, DOCX, PDF, or ZIP Bid Pack documents."""
     tender, ao = await _load_tender_and_ao(portal_id, session)
-    state = await _load_or_init_preparation(tender, ao, session, updated_by=current_user.email)
+    state = await _load_or_init_preparation(
+        tender, ao, session, updated_by=current_user.email, tenant_id=current_user.tenant_id
+    )
     company = load_company_profile()
 
     docx_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

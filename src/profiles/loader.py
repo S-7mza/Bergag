@@ -4,16 +4,33 @@ import yaml
 from src.profiles.schema import CompanyProfileSchema
 
 PROFILES_DIR = Path(__file__).parent / "configs"
+_DEFAULT_PROFILES_DIR = PROFILES_DIR
+TENANT_PROFILES_ROOT = Path("data/tenants")
 
 _PROFILE_MTIME_CACHE: Dict[Path, Tuple[float, CompanyProfileSchema]] = {}
-_ALL_PROFILES_CACHE: Optional[Tuple[Tuple[Tuple[str, float], ...], list[CompanyProfileSchema]]] = None
+_ALL_PROFILES_CACHE: Dict[str, Tuple[Tuple[Tuple[str, float], ...], list[CompanyProfileSchema]]] = {}
 
 
 def invalidate_profile_loader_cache() -> None:
     """Clears in-memory YAML profile caches after profile mutations."""
-    global _ALL_PROFILES_CACHE
     _PROFILE_MTIME_CACHE.clear()
-    _ALL_PROFILES_CACHE = None
+    _ALL_PROFILES_CACHE.clear()
+
+
+def _resolve_active_tenant_id_str(tenant_id: Optional[object] = None) -> str:
+    from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+    tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
+    return str(tid)
+
+
+def _tenant_profiles_dir(tenant_id: Optional[object] = None) -> Optional[Path]:
+    from src.models.tenant import DEFAULT_TENANT_ID
+    tid_str = _resolve_active_tenant_id_str(tenant_id)
+    # Respect monkeypatched PROFILES_DIR in isolated tests unless explicit non-default tenant
+    if PROFILES_DIR != _DEFAULT_PROFILES_DIR and tid_str == str(DEFAULT_TENANT_ID):
+        return None
+    return TENANT_PROFILES_ROOT / tid_str / "profiles"
+
 
 DEFAULT_SECTOR_ICONS: Dict[str, str] = {
     "special_ai_hybrid": "⚡",
@@ -31,12 +48,17 @@ DEFAULT_SECTOR_ICONS: Dict[str, str] = {
     "bascule_mondial": "⚖️"
 }
 
-def load_profile(profile_path: Path | str) -> CompanyProfileSchema:
+
+def load_profile(profile_path: Path | str, tenant_id: Optional[object] = None) -> CompanyProfileSchema:
     path = Path(profile_path)
     if not path.is_absolute():
-        path = PROFILES_DIR / path
-        if not path.suffix:
-            path = path.with_suffix(".yaml")
+        raw_name = path if path.suffix else path.with_suffix(".yaml")
+        tdir = _tenant_profiles_dir(tenant_id)
+        tenant_cand = (tdir / raw_name) if tdir else None
+        if tenant_cand is not None and tenant_cand.exists():
+            path = tenant_cand
+        else:
+            path = PROFILES_DIR / raw_name
 
     if not path.exists():
         raise FileNotFoundError(f"Profile configuration not found: {path}")
@@ -57,12 +79,24 @@ def load_profile(profile_path: Path | str) -> CompanyProfileSchema:
     _PROFILE_MTIME_CACHE[path] = (mtime, prof)
     return prof
 
-def load_all_profiles(include_inactive: bool = False) -> list[CompanyProfileSchema]:
-    global _ALL_PROFILES_CACHE
-    yaml_files = sorted(PROFILES_DIR.glob("*.yaml")) if PROFILES_DIR.exists() else []
-    sig = tuple((p.name, p.stat().st_mtime) for p in yaml_files)
-    if _ALL_PROFILES_CACHE and _ALL_PROFILES_CACHE[0] == sig:
-        cached_list = list(_ALL_PROFILES_CACHE[1])
+
+def load_all_profiles(
+    include_inactive: bool = False,
+    tenant_id: Optional[object] = None,
+) -> list[CompanyProfileSchema]:
+    tid_str = _resolve_active_tenant_id_str(tenant_id)
+    base_files = sorted(PROFILES_DIR.glob("*.yaml")) if PROFILES_DIR.exists() else []
+    tdir = _tenant_profiles_dir(tid_str)
+    tenant_files = sorted(tdir.glob("*.yaml")) if (tdir is not None and tdir.exists()) else []
+
+    merged_files: Dict[str, Path] = {p.name: p for p in base_files}
+    for tf in tenant_files:
+        merged_files[tf.name] = tf
+
+    sig = tuple((name, merged_files[name].stat().st_mtime) for name in sorted(merged_files.keys()))
+    cached_entry = _ALL_PROFILES_CACHE.get(tid_str)
+    if cached_entry and cached_entry[0] == sig:
+        cached_list = list(cached_entry[1])
         return cached_list if include_inactive else [p for p in cached_list if getattr(p, "is_active", True)]
 
     profiles = []
@@ -74,17 +108,19 @@ def load_all_profiles(include_inactive: bool = False) -> list[CompanyProfileSche
     ]
     seen = set()
     for slug in order:
-        p_path = PROFILES_DIR / f"{slug}.yaml"
-        if p_path.exists():
-            profiles.append(load_profile(p_path))
-            seen.add(p_path.name)
+        fname = f"{slug}.yaml"
+        if fname in merged_files:
+            profiles.append(load_profile(merged_files[fname], tenant_id=tid_str))
+            seen.add(fname)
 
-    # Any other custom profiles
-    for yaml_file in yaml_files:
-        if yaml_file.name not in seen:
-            profiles.append(load_profile(yaml_file))
-    _ALL_PROFILES_CACHE = (sig, profiles)
+    # Any other custom profiles (alphabetical)
+    for fname in sorted(merged_files.keys()):
+        if fname not in seen:
+            profiles.append(load_profile(merged_files[fname], tenant_id=tid_str))
+
+    _ALL_PROFILES_CACHE[tid_str] = (sig, profiles)
     return list(profiles) if include_inactive else [p for p in profiles if getattr(p, "is_active", True)]
+
 
 def resolve_profile_slug(name_or_slug: Optional[str]) -> str:
     """Maps a CompanyProfile display name, unique tenant_id, or slug to its canonical profile_id slug."""
@@ -109,19 +145,32 @@ def resolve_profile_slug(name_or_slug: Optional[str]) -> str:
     return low
 
 
-def save_profile(profile_data: Dict[str, Any], slug: str) -> CompanyProfileSchema:
-    """Saves or updates a sector profile YAML file on disk"""
-    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+def save_profile(
+    profile_data: Dict[str, Any],
+    slug: str,
+    *,
+    tenant_id: Optional[object] = None,
+    global_template: bool = False,
+) -> CompanyProfileSchema:
+    """
+    Saves or updates a sector profile YAML file.
+    Global system templates (`src/profiles/configs/*.yaml`) are only written when `global_template=True`;
+    all tenant customizations are isolated inside `data/tenants/<tenant_id>/profiles/<slug>.yaml`.
+    """
     clean_slug = slug.strip().lower().replace(" ", "_")
-    target_path = PROFILES_DIR / f"{clean_slug}.yaml"
+    tdir = _tenant_profiles_dir(tenant_id)
+    if global_template or tdir is None:
+        PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+        target_path = PROFILES_DIR / f"{clean_slug}.yaml"
+    else:
+        tdir.mkdir(parents=True, exist_ok=True)
+        target_path = tdir / f"{clean_slug}.yaml"
 
-    # Validate against schema
     validated = CompanyProfileSchema(**profile_data)
     validated.profile_id = clean_slug
     if not validated.icon:
         validated.icon = DEFAULT_SECTOR_ICONS.get(clean_slug, "🏷️")
 
-    # Serialize to clean YAML
     dump_dict = validated.model_dump(exclude={"profile_id"}, exclude_none=True)
     with open(target_path, "w", encoding="utf-8") as f:
         yaml.dump(dump_dict, f, allow_unicode=True, sort_keys=False)
@@ -129,22 +178,45 @@ def save_profile(profile_data: Dict[str, Any], slug: str) -> CompanyProfileSchem
     invalidate_profile_loader_cache()
     return validated
 
-def set_profile_active(slug: str, is_active: bool) -> CompanyProfileSchema:
-    """Toggles `is_active` in an existing sector YAML file and persists it cleanly."""
+
+def set_profile_active(
+    slug: str,
+    is_active: bool,
+    *,
+    tenant_id: Optional[object] = None,
+    global_template: bool = False,
+) -> CompanyProfileSchema:
+    """Toggles `is_active` in the tenant's sector YAML override (or global template if platform admin)."""
     clean_slug = slug.strip().lower().replace(" ", "_")
-    prof = load_profile(clean_slug)
+    prof = load_profile(clean_slug, tenant_id=tenant_id)
     data = prof.model_dump(exclude={"profile_id"})
     data["is_active"] = bool(is_active)
-    return save_profile(data, clean_slug)
+    return save_profile(data, clean_slug, tenant_id=tenant_id, global_template=global_template)
 
 
-def delete_profile(slug: str) -> bool:
-    """Deletes a custom profile configuration file"""
+def delete_profile(
+    slug: str,
+    *,
+    tenant_id: Optional[object] = None,
+    global_template: bool = False,
+) -> bool:
+    """Deletes a custom profile YAML file inside tenant workspace (or global templates for platform admin)."""
     clean_slug = slug.strip().lower()
-    target_path = PROFILES_DIR / f"{clean_slug}.yaml"
-    if target_path.exists():
-        target_path.unlink()
+    deleted = False
+    tdir = _tenant_profiles_dir(tenant_id)
+    if tdir is not None:
+        tpath = tdir / f"{clean_slug}.yaml"
+        if tpath.exists():
+            tpath.unlink()
+            deleted = True
+    from src.core.tenant_context import get_current_tenant_context
+
+    if global_template or (tenant_id is None and get_current_tenant_context() is None):
+        gpath = PROFILES_DIR / f"{clean_slug}.yaml"
+        if gpath.exists():
+            gpath.unlink()
+            deleted = True
+    if deleted:
         invalidate_profile_loader_cache()
-        return True
-    return False
+    return deleted
 

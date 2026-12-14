@@ -82,7 +82,7 @@ async def get_tuner_cards(
     prioritized by Information Gain (uncertainty sampling, confirmation probes, hard negatives).
     """
     if not user_can_access_profile(user, profile_id):
-        profile_id = user.default_profile or profile_id
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{profile_id}'.")
 
     try:
         profile = load_profile(profile_id)
@@ -144,6 +144,8 @@ async def record_tuner_swipe(
     Records a swipe (Right = Accept, Left = Reject, Skip) and applies an online gradient step
     to the profile's feature weights. Triggers confirmation probes on unexpected rejections.
     """
+    if not user_can_access_profile(user, req.profile_id):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{req.profile_id}'.")
     stmt = (
         select(Tender)
         .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
@@ -174,6 +176,8 @@ async def confirm_tuner_rule(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Confirms a specific exclusion rule or disambiguation reason after a rejection."""
+    if not user_can_access_profile(user, req.profile_id):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{req.profile_id}'.")
     res = active_tuner.confirm_rejection_rule(
         profile_id=req.profile_id,
         rule_type=req.rule_type,
@@ -191,6 +195,8 @@ async def undo_tuner_swipe(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Reverts the last swipe and restores the exact previous weights."""
+    if not user_can_access_profile(user, req.profile_id):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{req.profile_id}'.")
     return active_tuner.undo_last_swipe(req.profile_id)
 
 
@@ -200,6 +206,8 @@ async def get_tuner_stats(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Returns current Active Learning session telemetry and learned rules."""
+    if not user_can_access_profile(user, profile_id):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{profile_id}'.")
     return active_tuner.get_stats(profile_id)
 
 
@@ -212,6 +220,8 @@ async def save_tuner_logic(
     Persists learned criteria and exclusions permanently into the profile YAML configuration
     and clears scoring caches so the main feed reflects the refined logic immediately.
     """
+    if not user_can_access_profile(user, req.profile_id):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{req.profile_id}'.")
     try:
         res = active_tuner.save_logic_to_profile(req.profile_id)
         from src.api.routes.feed import invalidate_feed_cache
@@ -228,4 +238,6 @@ async def reset_tuner_session(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Resets the active learning session for a profile."""
+    if not user_can_access_profile(user, req.profile_id):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{req.profile_id}'.")
     return active_tuner.reset_session(req.profile_id)

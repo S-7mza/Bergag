@@ -102,9 +102,9 @@ async def get_available_profiles(
     include_inactive: bool = Query(False, description="Include inactive draft YAML profiles (admin only)"),
     user: User = Depends(get_current_user),
 ):
-    """Lists all authorized company profiles with YAML metadata, keywords, active state, and AI scoring weights."""
+    """Lists all authorized company profiles scoped to the caller's tenant."""
     allow_inactive = bool(include_inactive and getattr(user, "role", "") == "admin")
-    profiles = load_all_profiles(include_inactive=allow_inactive)
+    profiles = load_all_profiles(include_inactive=allow_inactive, tenant_id=user.tenant_id)
     res = []
     if user_can_access_profile(user, "all"):
         res.append({
@@ -172,7 +172,7 @@ async def get_profile_detail(profile_id: str, user: User = Depends(get_current_u
         data["is_system_global"] = True
         return data
     try:
-        profile = load_profile(profile_id)
+        profile = load_profile(profile_id, tenant_id=user.tenant_id)
         data = profile.model_dump()
         data["id"] = profile.profile_id or profile_id
         data["icon"] = profile.icon or DEFAULT_SECTOR_ICONS.get(profile_id, "🏷️")
@@ -186,14 +186,18 @@ async def get_profile_yaml(
     profile_id: str,
     user: User = Depends(require_role(["admin"])),
 ):
-    """Returns the raw YAML file content and parsed schema for an admin YAML editor."""
+    """Returns the raw YAML file content (tenant override or base template) for the YAML editor."""
+    from src.profiles.loader import _tenant_profiles_dir
+
     clean_slug = _sanitize_slug(profile_id)
     if not clean_slug or clean_slug in ("all", "tous", "all_sectors"):
         raise HTTPException(status_code=400, detail="Profil système sans fichier YAML.")
-    yaml_path = PROFILES_DIR / f"{clean_slug}.yaml"
+    tdir = _tenant_profiles_dir(user.tenant_id)
+    tenant_yaml = (tdir / f"{clean_slug}.yaml") if tdir else None
+    yaml_path = tenant_yaml if (tenant_yaml is not None and tenant_yaml.exists()) else (PROFILES_DIR / f"{clean_slug}.yaml")
     if not yaml_path.exists():
         raise HTTPException(status_code=404, detail=f"Fichier '{clean_slug}.yaml' introuvable")
-    prof = load_profile(clean_slug)
+    prof = load_profile(clean_slug, tenant_id=user.tenant_id)
     return {
         "id": clean_slug,
         "file_name": f"{clean_slug}.yaml",
@@ -208,7 +212,10 @@ async def update_profile_raw_yaml(
     payload: Dict[str, Any],
     user: User = Depends(require_role(["admin"])),
 ):
-    """Validates and writes raw YAML content directly to `src/profiles/configs/<profile_id>.yaml`."""
+    """Validates and writes raw YAML content into tenant workspace (or template for platform admin)."""
+    from src.core.tenant_context import parse_tenant_uuid
+    from src.models.tenant import DEFAULT_TENANT_ID
+
     clean_slug = _sanitize_slug(profile_id)
     if not clean_slug or clean_slug in ("all", "tous", "all_sectors"):
         raise HTTPException(status_code=400, detail="Profil système non modifiable.")
@@ -223,7 +230,8 @@ async def update_profile_raw_yaml(
             parsed["tenant_id"] = f"{clean_slug}-morocco"
         if "profile_name" not in parsed:
             parsed["profile_name"] = clean_slug.replace("_", " ").title()
-        saved = save_profile(parsed, clean_slug)
+        is_global = bool(user.is_platform_admin and parse_tenant_uuid(user.tenant_id) == DEFAULT_TENANT_ID)
+        saved = save_profile(parsed, clean_slug, tenant_id=user.tenant_id, global_template=is_global)
         _invalidate_profile_runtime_caches(clean_slug)
         return {
             "success": True,
@@ -241,14 +249,18 @@ async def toggle_profile_status(
     payload: Dict[str, Any],
     user: User = Depends(require_role(["admin"])),
 ):
-    """Activates or deactivates a YAML sector profile (`is_active: true/false`)."""
+    """Activates or deactivates a YAML sector profile (`is_active: true/false`) for this tenant."""
+    from src.core.tenant_context import parse_tenant_uuid
+    from src.models.tenant import DEFAULT_TENANT_ID
+
     clean_slug = _sanitize_slug(profile_id)
     if not clean_slug or clean_slug in ("all", "tous", "all_sectors"):
         raise HTTPException(status_code=400, detail="Profil système non modifiable.")
     if "is_active" not in payload:
         raise HTTPException(status_code=400, detail="Le champ 'is_active' est obligatoire.")
     try:
-        saved = set_profile_active(clean_slug, bool(payload["is_active"]))
+        is_global = bool(user.is_platform_admin and parse_tenant_uuid(user.tenant_id) == DEFAULT_TENANT_ID)
+        saved = set_profile_active(clean_slug, bool(payload["is_active"]), tenant_id=user.tenant_id, global_template=is_global)
         _invalidate_profile_runtime_caches(clean_slug)
         state_lbl = "activé" if saved.is_active else "désactivé"
         return {
@@ -268,14 +280,17 @@ async def update_profile_configuration(
     payload: Dict[str, Any],
     user: User = Depends(require_role(["admin"])),
 ):
-    """Updates an existing sector profile YAML, preserving existing sections when omitted."""
+    """Updates an existing sector profile YAML within tenant scope, preserving existing sections when omitted."""
+    from src.core.tenant_context import parse_tenant_uuid
+    from src.models.tenant import DEFAULT_TENANT_ID
+
     if profile_id.lower().strip() in ("all", "tous", "all_sectors", "*"):
         raise HTTPException(status_code=400, detail="Le profil global 'Tous les Secteurs' est un profil système non modifiable.")
     clean_slug = _sanitize_slug(profile_id)
     try:
         existing_data: Dict[str, Any] = {}
         try:
-            existing_data = load_profile(clean_slug).model_dump(exclude={"profile_id"})
+            existing_data = load_profile(clean_slug, tenant_id=user.tenant_id).model_dump(exclude={"profile_id"})
         except FileNotFoundError:
             existing_data = {}
 
@@ -314,7 +329,8 @@ async def update_profile_configuration(
         if "negative_keywords" in payload:
             merged["negative_constraints"]["keywords"] = _split_kws(payload.get("negative_keywords"))
 
-        saved = save_profile(merged, clean_slug)
+        is_global = bool(user.is_platform_admin and parse_tenant_uuid(user.tenant_id) == DEFAULT_TENANT_ID)
+        saved = save_profile(merged, clean_slug, tenant_id=user.tenant_id, global_template=is_global)
         _invalidate_profile_runtime_caches(clean_slug)
 
         return {
@@ -332,7 +348,11 @@ async def create_new_sector_profile(
     payload: Dict[str, Any],
     user: User = Depends(require_role(["admin"])),
 ):
-    """Creates a new sector YAML profile with complete defaults or cloned from an existing YAML (Admin only)."""
+    """Creates a new sector YAML profile scoped to the caller's tenant (or global if platform admin on default)."""
+    from src.core.tenant_context import parse_tenant_uuid
+    from src.models.tenant import DEFAULT_TENANT_ID
+    from src.profiles.loader import _tenant_profiles_dir
+
     name = (payload.get("profile_name") or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Le nom du secteur est obligatoire")
@@ -341,7 +361,9 @@ async def create_new_sector_profile(
     if not slug or slug in ("all", "tous", "all_sectors"):
         slug = f"sector_{int(datetime.now().timestamp())}"
 
-    target_path = PROFILES_DIR / f"{slug}.yaml"
+    is_global = bool(user.is_platform_admin and parse_tenant_uuid(user.tenant_id) == DEFAULT_TENANT_ID)
+    tdir = _tenant_profiles_dir(user.tenant_id)
+    target_path = (PROFILES_DIR / f"{slug}.yaml") if (is_global or tdir is None) else (tdir / f"{slug}.yaml")
     if target_path.exists() and not payload.get("overwrite"):
         raise HTTPException(status_code=409, detail=f"Le fichier '{slug}.yaml' existe déjà. Choisissez un autre identifiant.")
 
@@ -349,7 +371,7 @@ async def create_new_sector_profile(
     base_data: Dict[str, Any] = {}
     if template_id and template_id not in ("none", "blank", "all"):
         try:
-            tmpl = load_profile(template_id)
+            tmpl = load_profile(template_id, tenant_id=user.tenant_id)
             base_data = tmpl.model_dump(exclude={"profile_id"})
         except FileNotFoundError:
             base_data = {}
@@ -424,7 +446,7 @@ async def create_new_sector_profile(
         profile_payload["negative_constraints"]["keywords"] = existing_neg
 
     try:
-        saved = save_profile(profile_payload, slug)
+        saved = save_profile(profile_payload, slug, tenant_id=user.tenant_id, global_template=is_global)
         _invalidate_profile_runtime_caches(slug)
         return {
             "success": True,
@@ -444,12 +466,16 @@ async def remove_sector_profile(
     profile_id: str,
     user: User = Depends(require_role(["admin"])),
 ):
-    """Deletes a custom sector profile YAML (core system profiles cannot be deleted)."""
+    """Deletes a custom sector profile inside tenant workspace (or global custom YAML for platform admin)."""
+    from src.core.tenant_context import parse_tenant_uuid
+    from src.models.tenant import DEFAULT_TENANT_ID
+
     protected = {"all", "it_hardware", "software_data", "cctv_security"}
     if profile_id in protected:
         raise HTTPException(status_code=403, detail="Les secteurs standards du système ne peuvent pas être supprimés")
 
-    success = delete_profile(profile_id)
+    is_global = bool(user.is_platform_admin and parse_tenant_uuid(user.tenant_id) == DEFAULT_TENANT_ID)
+    success = delete_profile(profile_id, tenant_id=user.tenant_id, global_template=is_global)
     if not success:
         raise HTTPException(status_code=404, detail=f"Secteur '{profile_id}' introuvable")
     _invalidate_profile_runtime_caches(profile_id)

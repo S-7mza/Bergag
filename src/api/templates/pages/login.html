@@ -35,7 +35,7 @@
                     this.error = data.detail || `Identifiants invalides (HTTP ${res.status}).`;
                     return;
                 }
-                window.BergagAPI.setToken(data.token);
+                window.BergagAPI.syncUserSession(data.user, data.token);
                 window.location.href = this.safeNextUrl();
             } catch (e) {
                 this.error = 'Erreur réseau lors de la connexion.';

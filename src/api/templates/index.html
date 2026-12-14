@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-title" content="Bergag">
     <link rel="manifest" href="/static/manifest.json">
     <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
-    <link rel="stylesheet" href="/static/css/app.css?v=20261211a">
+    <link rel="stylesheet" href="/static/css/app.css?v=20261214a">
     <title>Bergag &bull; Veille Marchés Publics Maroc</title>
     <!-- OG_META_PLACEHOLDER -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -34,7 +34,10 @@
         }
     </script>
 
-    <!-- Core PWA, Notifications Center, Jobs Center & Title Preview -->
+    <!-- Core API, Icons, AO Types, PWA, Notifications Center, Jobs Center & Title Preview -->
+    <script src="/static/js/core/api.js?v=20261214a"></script>
+    <script src="/static/js/core/icons.js?v=20261214a"></script>
+    <script src="/static/js/core/ao_types.js?v=20261214a"></script>
     <script src="/static/js/core/pwa.js?v=20261212a"></script>
     <script src="/static/js/core/notifications_center.js?v=20261212a"></script>
     <script src="/static/js/core/ux_feedback.js?v=20261207a" defer></script>
@@ -149,12 +152,6 @@
         html.light [class*="bg-white\/\[0\.0"] {
             background-color: #ffffff !important;
             box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
-        }
-        html.light table tbody tr {
-            background-color: #ffffff !important;
-        }
-        html.light table tbody tr:hover {
-            background-color: #f8fafc !important;
         }
         html.light table thead tr {
             background-color: #f8fafc !important;
@@ -334,6 +331,7 @@
 <body class="h-full font-sans antialiased bg-[#0a0c10] text-slate-200"
       x-data="dashboardApp()"
       @keydown.window="handleGlobalKeydown($event)">
+    <!-- ICON_SPRITE_PLACEHOLDER -->
 
 
 
@@ -474,10 +472,13 @@
                     <div class="hidden sm:flex items-center gap-1.5">
                         <div class="relative">
                             <button type="button" @click="sectorDropdownOpen = !sectorDropdownOpen"
-                                    class="flex items-center bg-slate-950 hover:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-800 hover:border-slate-700 text-xs shadow-sm transition-all text-white gap-2 max-w-[185px] lg:max-w-[260px]">
+                                    class="flex items-center bg-slate-950 hover:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-800 hover:border-slate-700 text-xs shadow-sm transition-all text-white gap-2 max-w-[205px] lg:max-w-[280px]">
+                                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <use :href="profileIconHref(selectedProfile)"/>
+                                </svg>
                                 <span class="text-slate-500 text-[11px] font-medium shrink-0">Secteur :</span>
-                                <span class="font-semibold truncate flex items-center gap-1.5 text-slate-100" x-text="getProfileLabel(selectedProfile)">
-                                    🖥️ Matériel Informatique & Réseaux
+                                <span class="font-semibold truncate text-slate-100" x-text="getProfileLabel(selectedProfile)">
+                                    Matériel Informatique &amp; Réseaux
                                 </span>
                                 <svg class="w-3.5 h-3.5 text-slate-400 shrink-0 ml-auto transition-transform" :class="sectorDropdownOpen ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
@@ -501,8 +502,8 @@
                                                 @click.stop="sectorDropdownOpen = false; openSectorManager()"
                                                 title="Gérer les Secteurs &amp; Mots-clés"
                                                 aria-label="Gérer les Secteurs et Mots-clés"
-                                                class="w-6 h-6 rounded-lg bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/40 text-slate-300 hover:text-emerald-300 flex items-center justify-center text-xs transition-colors">
-                                            ⚙️
+                                                class="w-6 h-6 rounded-lg bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/40 text-slate-300 hover:text-emerald-300 flex items-center justify-center transition-colors">
+                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-settings"/></svg>
                                         </button>
                                     </div>
                                 </div>
@@ -511,7 +512,9 @@
                                     <button type="button" @click="selectProfile('all')"
                                             :class="selectedProfile === 'all' ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30' : 'text-slate-200 hover:bg-slate-800/80 border border-transparent'"
                                             class="w-full text-left px-2.5 py-2 rounded-xl text-xs flex items-center gap-2.5 transition-colors">
-                                        <span class="text-base shrink-0">🌐</span>
+                                        <span class="w-7 h-7 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-center shrink-0">
+                                            <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-globe"/></svg>
+                                        </span>
                                         <div class="flex-1 min-w-0">
                                             <div class="truncate text-xs font-semibold">Tous les Secteurs</div>
                                             <div class="text-[10px] text-emerald-400/90 font-medium mt-0.5 truncate">Recherche transversale &bull; Aucun filtre de secteur</div>
@@ -526,7 +529,11 @@
                                         <button type="button" @click="selectProfile(p.id)"
                                                 :class="selectedProfile === p.id ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30' : 'text-slate-200 hover:bg-slate-800/80 border border-transparent'"
                                                 class="w-full text-left px-2.5 py-2 rounded-xl text-xs flex items-center gap-2.5 transition-colors">
-                                            <span class="text-base shrink-0" x-text="p.icon || '🏷️'"></span>
+                                            <span class="w-7 h-7 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-center shrink-0">
+                                                <svg class="w-4 h-4 text-slate-300" :class="selectedProfile === p.id ? 'text-emerald-400' : ''" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <use :href="profileIconHref(p)"/>
+                                                </svg>
+                                            </span>
                                             <div class="flex-1 min-w-0">
                                                 <div class="truncate text-xs font-semibold" x-text="p.profile_name"></div>
                                                 <div class="text-[10px] text-slate-400 flex items-center gap-2 mt-0.5">
@@ -798,7 +805,9 @@
                     aria-label="Changer le secteur métier"
                     class="w-full min-h-[42px] px-3 py-2 rounded-t-none rounded-b-2xl bg-[#11141b] border border-t-0 border-emerald-500/35 hover:border-emerald-400/60 flex items-center justify-between gap-2 shadow-md tap-scale text-left">
                 <div class="flex items-center gap-2 min-w-0">
-                    <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+                    <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <use :href="profileIconHref(selectedProfile)"/>
+                    </svg>
                     <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 shrink-0">Secteur :</span>
                     <span class="text-xs font-bold text-white truncate" x-text="getProfileLabel(selectedProfile)"></span>
                 </div>
@@ -912,7 +921,7 @@
                                             :class="$store.pwa?.batchProgressEnabled ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-500/40' : 'bg-white/[0.06] text-slate-400'"
                                             x-text="$store.pwa?.batchProgressEnabled ? 'Lot ON' : 'Lot OFF'"></button>
                                 </div>
-                                <a x-show="$store.pwa?.activeBatchSummary" x-cloak href="/admin/ingestion" @click="plusOpen = false"
+                                <a x-show="currentUser.is_platform_admin && $store.pwa?.activeBatchSummary" x-cloak href="/admin/ingestion" @click="plusOpen = false"
                                    class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/25 text-[10px] text-indigo-200">
                                     <span class="truncate" x-text="$store.pwa?.activeBatchSummary?.current_step || 'Lot en cours...'"></span>
                                     <span class="font-mono font-bold text-indigo-300 shrink-0" x-text="($store.pwa?.activeBatchSummary?.progress_pct || 0) + '%'"></span>
@@ -947,11 +956,11 @@
                     </div>
 
                     <a x-show="currentUser.role === 'admin'"
-                       href="/admin/ingestion"
+                       :href="currentUser.is_platform_admin ? '/admin/ingestion' : '/admin/profil-entreprise'"
                        class="px-2 py-1 rounded-lg border bg-white/[0.03] text-slate-300 border-white/[0.08] hover:bg-white/[0.07] hover:text-white text-[11px] font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap">
                         <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
                         <span>Administration</span>
-                        <span x-show="ingestionData?.active_batch" class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                        <span x-show="currentUser.is_platform_admin && ingestionData?.active_batch" class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                     </a>
                 </div>
             </div>
@@ -995,7 +1004,7 @@
 
             <!-- IDLE INGESTION STATUS & QUICK TRIGGER BAR (Visible on Feed or Ingestion module when idle) -->
 
-            <div x-show="currentUser.role === 'admin' && (!ingestionData?.active_batch && !remediating && !reconcilingMissing) && ((activeModule === 'admin' || activeModule === 'ingestion') && adminSection === 'ingestion')"
+            <div x-show="currentUser.is_platform_admin && (!ingestionData?.active_batch && !remediating && !reconcilingMissing) && ((activeModule === 'admin' || activeModule === 'ingestion') && adminSection === 'ingestion')"
 
                  class="mb-6 rounded-2xl bg-slate-900/90 border border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl backdrop-blur-sm">
 
@@ -1230,7 +1239,7 @@
 
                 <!-- Admin-Only Scoped Market Sync Strip (only when no active feed batch is shown in the 1-line header) -->
                 <div class="space-y-2">
-                    <div x-show="currentUser.role === 'admin' && !activeFeedExecution && sourceType !== 'ao' && (activeAudit?.missing_count > 0 || activeAudit?.total_unimported_count > 0)" x-cloak
+                    <div x-show="currentUser.is_platform_admin && !activeFeedExecution && sourceType !== 'ao' && (activeAudit?.missing_count > 0 || activeAudit?.total_unimported_count > 0)" x-cloak
                          class="px-4 py-2.5 rounded-xl bg-slate-900/90 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
                         <div class="flex items-center gap-2.5 text-xs">
                             <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
@@ -1252,7 +1261,7 @@
                     </div>
 
                     <!-- AO Coverage Strip (Scoped to AO tab, hidden when any batch is live) -->
-                    <div x-show="currentUser.role === 'admin' && !activeFeedExecution && sourceType === 'ao' && aoAudit?.missing_ao_count > 0" x-cloak
+                    <div x-show="currentUser.is_platform_admin && !activeFeedExecution && sourceType === 'ao' && aoAudit?.missing_ao_count > 0" x-cloak
                          class="px-4 py-2.5 rounded-xl bg-slate-900/90 border border-cyan-500/30 flex flex-wrap items-center justify-between gap-3">
                         <div class="flex items-center gap-2.5 text-xs">
                             <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
@@ -1276,7 +1285,7 @@
                 </div>
 
                 <!-- Interactive Calendar & Exhaustiveness Confidence Controller (Admin-only, collapsible) -->
-                <div x-show="currentUser.role === 'admin' && showFeedAuditControls" x-cloak class="bg-gradient-to-r from-slate-900 via-indigo-950/30 to-slate-900 rounded-2xl border border-slate-800 p-4 shadow-xl space-y-3">
+                <div x-show="currentUser.is_platform_admin && showFeedAuditControls" x-cloak class="bg-gradient-to-r from-slate-900 via-indigo-950/30 to-slate-900 rounded-2xl border border-slate-800 p-4 shadow-xl space-y-3">
 
                     
 
@@ -2078,6 +2087,23 @@
                             <option value="suspects_only">⚠️ Suspects orientés (≥35%)</option>
                         </select>
 
+                        <select x-show="sourceType === 'ao' || sourceType === 'all'" x-cloak
+                                x-model="aoTypeFilter" @change="fetchFeed()"
+                                :class="aoTypeFilter !== 'all' ? 'border-cyan-500/45 bg-cyan-500/15 text-cyan-200 font-semibold' : 'border-white/[0.08] bg-[#0a0c10] text-slate-300'"
+                                class="w-auto shrink-0 px-2 py-1 rounded-lg border text-[11px] outline-none transition-colors">
+                            <option value="all">📑 Type AO : Tous (Décret 2023)</option>
+                            <option value="cadre">📋 Marché-cadre</option>
+                            <option value="reconductible">🔁 Marché reconductible</option>
+                            <option value="tranches_conditionnelles">🪜 Tranches conditionnelles</option>
+                            <option value="conception_realisation">📐 Conception-réalisation</option>
+                            <option value="alloti">📦 Marché alloti (multi-lots)</option>
+                            <option value="lot_unique">1️⃣ Lot unique</option>
+                            <option value="dialogue_competitif">💬 Dialogue compétitif</option>
+                            <option value="offre_spontanee">💡 Offre spontanée</option>
+                            <option value="ordinaire">📄 Ordinaire (vérifié DCE)</option>
+                            <option value="non_determine">⏳ À vérifier (DCE non lu)</option>
+                        </select>
+
                         <button x-show="activeFilterChips.length > 0" @click="resetFilters()"
                                 type="button"
                                 title="Réinitialiser tout"
@@ -2373,8 +2399,8 @@
 
                                 <template x-for="(item, idx) in visibleItems" :key="item.portal_id">
 
-                                    <tr class="hover:bg-slate-800/35 transition-colors cursor-pointer group"
-                                        :class="{'bg-slate-800/30 border-l-2 border-l-emerald-500': selectedIndex === idx}"
+                                    <tr class="feed-table-row transition-colors cursor-pointer group"
+                                        :class="{'row-alt': idx % 2 === 1, 'row-selected': selectedIndex === idx}"
                                         @click="openModal(item.portal_id)">
 
                                         <!-- Score & Décision -->
@@ -2498,6 +2524,25 @@
                                                     <span class="bg-amber-500/10 text-amber-300 border border-amber-500/25 px-2 py-0.5 rounded-md font-mono tabular-nums text-[10px] font-medium shrink-0"
                                                           :title="'Caution provisoire exigée : ' + Math.round(item.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH'"
                                                           x-text="'Caution ' + Math.round(item.ao_detail.caution_provisoire_mad).toLocaleString('fr-FR') + ' DH'"></span>
+                                                </template>
+
+                                                <template x-if="item.source_type === 'ao'">
+                                                    <span class="inline-flex items-center gap-1 flex-wrap">
+                                                        <span class="px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold border shrink-0"
+                                                              :class="aoTypeInfo(item).procedureClass"
+                                                              :title="'Procédure : ' + aoTypeInfo(item).procedureFull"
+                                                              x-text="aoTypeInfo(item).procedureShort"></span>
+                                                        <span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold border shrink-0"
+                                                              :class="aoTypeInfo(item).formClass"
+                                                              :title="aoTypeInfo(item).formFull + ' · ' + aoTypeInfo(item).confidenceLabel + (aoTypeInfo(item).evidence ? ' — ' + aoTypeInfo(item).evidence : '')"
+                                                              x-text="aoTypeInfo(item).formShort"></span>
+                                                        <span x-show="aoTypeInfo(item).allotmentShort"
+                                                              class="px-1.5 py-0.5 rounded-md font-mono text-[10px] font-medium border shrink-0"
+                                                              :class="aoTypeInfo(item).allotmentClass"
+                                                              x-text="aoTypeInfo(item).allotmentShort"></span>
+                                                        <span x-show="aoTypeInfo(item).isOffreSpontanee"
+                                                              class="px-1.5 py-0.5 rounded-md bg-pink-500/15 text-pink-300 border border-pink-500/35 text-[10px] font-bold shrink-0">💡 Offre spontanée</span>
+                                                    </span>
                                                 </template>
                                             </div>
                                         </td>
@@ -2786,6 +2831,23 @@
 
                                     </div>
 
+                                    <template x-if="item.source_type === 'ao'">
+                                        <div class="flex flex-wrap items-center gap-1 pt-0.5">
+                                            <span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border"
+                                                  :class="aoTypeInfo(item).procedureClass"
+                                                  x-text="aoTypeInfo(item).procedureShort"></span>
+                                            <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold border"
+                                                  :class="aoTypeInfo(item).formClass"
+                                                  x-text="aoTypeInfo(item).formShort"></span>
+                                            <span x-show="aoTypeInfo(item).allotmentShort"
+                                                  class="px-1.5 py-0.5 rounded font-mono text-[10px] border"
+                                                  :class="aoTypeInfo(item).allotmentClass"
+                                                  x-text="aoTypeInfo(item).allotmentShort"></span>
+                                            <span x-show="aoTypeInfo(item).isOffreSpontanee"
+                                                  class="px-1.5 py-0.5 rounded bg-pink-500/15 text-pink-300 border border-pink-500/35 text-[10px] font-bold">Offre spontanée</span>
+                                        </div>
+                                    </template>
+
                                     <div class="flex justify-between">
 
                                         <span class="text-slate-500">Réf :</span>
@@ -3035,8 +3097,8 @@
                         @click="mobileSectorSheetOpen = false; openSectorManager()"
                         aria-label="Gérer les Secteurs et Mots-clés"
                         title="Gérer les Secteurs &amp; Mots-clés"
-                        class="min-w-[44px] min-h-[44px] rounded-xl bg-[#0a0c10] border border-white/10 text-slate-300 hover:text-emerald-300 flex items-center justify-center text-sm tap-scale">
-                    ⚙️
+                        class="min-w-[44px] min-h-[44px] rounded-xl bg-[#0a0c10] border border-white/10 text-slate-300 hover:text-emerald-300 flex items-center justify-center tap-scale">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-settings"/></svg>
                 </button>
                 <button type="button" @click="mobileSectorSheetOpen = false"
                         aria-label="Fermer la sélection de secteur"
@@ -3049,7 +3111,9 @@
             <button type="button" @click="selectProfile('all')"
                     :class="selectedProfile === 'all' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-[#0a0c10] border-white/[0.07] text-slate-200'"
                     class="w-full text-left p-3.5 rounded-2xl border flex items-center gap-3 tap-scale">
-                <span class="text-xl">🌐</span>
+                <span class="w-8 h-8 rounded-xl bg-slate-800/80 border border-slate-700/70 flex items-center justify-center shrink-0">
+                    <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-globe"/></svg>
+                </span>
                 <div class="flex-1 min-w-0">
                     <div class="text-sm font-bold truncate">Tous les Secteurs</div>
                     <div class="text-[11px] text-slate-400">Recherche transversale sans filtre</div>
@@ -3060,7 +3124,11 @@
                 <button type="button" @click="selectProfile(p.id)"
                         :class="selectedProfile === p.id ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-[#0a0c10] border-white/[0.07] text-slate-200'"
                         class="w-full text-left p-3.5 rounded-2xl border flex items-center gap-3 tap-scale">
-                    <span class="text-xl" x-text="p.icon || '🏷️'"></span>
+                    <span class="w-8 h-8 rounded-xl bg-slate-800/80 border border-slate-700/70 flex items-center justify-center shrink-0">
+                        <svg class="w-4 h-4" :class="selectedProfile === p.id ? 'text-emerald-400' : 'text-slate-300'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <use :href="profileIconHref(p)"/>
+                        </svg>
+                    </span>
                     <div class="flex-1 min-w-0">
                         <div class="text-sm font-bold truncate" x-text="p.profile_name"></div>
                         <div class="text-[11px] text-slate-400" x-text="p.catalog_count + ' concepts · ' + p.keywords_count + ' mots-clés'"></div>
@@ -3126,6 +3194,22 @@
                     <option value="go">💎 Studio GO</option>
                 </select>
             </div>
+            <div x-show="sourceType === 'ao' || sourceType === 'all'">
+                <label class="text-xs font-semibold text-slate-400 block mb-1.5">Type d'AO (Décret 2023)</label>
+                <select x-model="aoTypeFilter" @change="fetchFeed()" class="w-full bg-[#0a0c10] border border-white/10 text-white rounded-2xl px-3.5 py-3 outline-none">
+                    <option value="all">Tous les types</option>
+                    <option value="cadre">📋 Marché-cadre</option>
+                    <option value="reconductible">🔁 Marché reconductible</option>
+                    <option value="tranches_conditionnelles">🪜 Tranches conditionnelles</option>
+                    <option value="conception_realisation">📐 Conception-réalisation</option>
+                    <option value="alloti">📦 Marché alloti (multi-lots)</option>
+                    <option value="lot_unique">1️⃣ Lot unique</option>
+                    <option value="dialogue_competitif">💬 Dialogue compétitif</option>
+                    <option value="offre_spontanee">💡 Offre spontanée</option>
+                    <option value="ordinaire">📄 Ordinaire (vérifié DCE)</option>
+                    <option value="non_determine">⏳ À vérifier (DCE non lu)</option>
+                </select>
+            </div>
         </div>
 
         <button type="button" @click="mobileFilterSheetOpen = false"
@@ -3157,7 +3241,7 @@
         <div class="mobile-sheet-handle"></div>
 
         <!-- Live Ingestion Progress Card (Only when active) -->
-        <a x-show="$store.pwa?.activeBatchSummary" x-cloak
+        <a x-show="currentUser.is_platform_admin && $store.pwa?.activeBatchSummary" x-cloak
            href="/admin/ingestion" @click="mobileMoreSheetOpen = false"
            class="block p-3.5 rounded-2xl bg-indigo-950/50 border border-indigo-500/40 space-y-2 tap-scale">
             <div class="flex items-center justify-between gap-2">
@@ -3222,7 +3306,7 @@
             </div>
             <div x-show="($store.pwa?.recentAlerts || []).length > 0" x-cloak class="space-y-1 pt-1.5 border-t border-white/[0.06]">
                 <template x-for="al in ($store.pwa?.recentAlerts || []).slice(0, 3)" :key="al.portal_id">
-                    <a :href="al.url" @click="mobileMoreSheetOpen = false"
+                    <a :href="al.url" @click="mobileMoreOpen = false"
                        class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] text-[11px] text-slate-200">
                         <span class="truncate" x-text="al.source_type.toUpperCase() + ' #' + al.portal_id + ' · ' + (al.title || '')"></span>
                         <span class="font-mono font-bold text-emerald-400 shrink-0" x-text="Math.round(al.score) + '%'"></span>
@@ -3270,12 +3354,12 @@
             <div class="rounded-2xl bg-[#0a0c10] border border-white/[0.07] overflow-hidden">
                 <button type="button" @click="adminOpen = !adminOpen"
                         class="w-full flex items-center justify-between p-3 text-xs font-bold text-slate-300 tap-scale">
-                    <span class="flex items-center gap-2"><span>⚙️</span><span>Administration (6 modules)</span></span>
+                    <span class="flex items-center gap-2"><span>⚙️</span><span x-text="currentUser.is_platform_admin ? 'Administration (6 modules)' : 'Administration Entreprise'"></span></span>
                     <span class="text-slate-500 transition-transform duration-150" :class="adminOpen ? 'rotate-180' : ''">▾</span>
                 </button>
                 <div x-show="adminOpen" x-cloak class="grid grid-cols-2 gap-2 p-2.5 pt-0">
-                    <a href="/admin/ingestion" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">⚡ Couverture &amp; Lots</a>
-                    <a href="/admin/crawler" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🕷️ Crawler WAF</a>
+                    <a x-show="currentUser.is_platform_admin" x-cloak href="/admin/ingestion" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">⚡ Couverture &amp; Lots</a>
+                    <a x-show="currentUser.is_platform_admin" x-cloak href="/admin/crawler" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🕷️ Crawler WAF</a>
                     <a href="/admin/profils" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🏷️ Profils YAML</a>
                     <a href="/admin/equipe" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">👥 Équipe &amp; RBAC</a>
                     <a href="/admin/emails" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">✉️ E-mails</a>
@@ -3360,8 +3444,21 @@
                             <span>&middot;</span>
                             <span x-text="activeTender?.prestation_type || activeTender?.main_category || 'Consultation'"></span>
                             <template x-if="activeTender?.source_type === 'ao' && activeTender?.ao_detail">
-                                <span class="px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 font-bold text-[10px]"
-                                      x-text="(activeTender?.ao_detail?.procedure_type || 'AOO') + ' · ' + (activeTender?.ao_detail?.attribution_mode || 'Moins-disant')"></span>
+                                <span class="inline-flex flex-wrap items-center gap-1">
+                                    <span class="px-1.5 py-0.5 rounded font-bold text-[10px] border"
+                                          :class="aoTypeInfo(activeTender).procedureClass"
+                                          x-text="aoTypeInfo(activeTender).procedureShort + ' · ' + (activeTender?.ao_detail?.attribution_mode || 'Moins-disant')"></span>
+                                    <span class="px-1.5 py-0.5 rounded font-semibold text-[10px] border"
+                                          :class="aoTypeInfo(activeTender).formClass"
+                                          :title="aoTypeInfo(activeTender).confidenceLabel"
+                                          x-text="aoTypeInfo(activeTender).formFull"></span>
+                                    <span x-show="aoTypeInfo(activeTender).allotmentShort"
+                                          class="px-1.5 py-0.5 rounded font-mono text-[10px] border"
+                                          :class="aoTypeInfo(activeTender).allotmentClass"
+                                          x-text="aoTypeInfo(activeTender).allotmentShort"></span>
+                                    <span x-show="aoTypeInfo(activeTender).isOffreSpontanee"
+                                          class="px-1.5 py-0.5 rounded bg-pink-500/15 border border-pink-500/35 text-pink-300 font-bold text-[10px]">💡 Offre spontanée</span>
+                                </span>
                             </template>
                         </div>
 
@@ -3535,9 +3632,18 @@
 
                     <!-- AO Official Metadata Card (Inside Scores/Details Accordion) -->
                     <div x-show="activeTender?.source_type === 'ao' && activeTender?.ao_detail" x-cloak class="p-4 rounded-2xl bg-cyan-950/20 border border-cyan-500/30 space-y-3 text-xs">
-                        <div class="flex items-center justify-between border-b border-cyan-500/20 pb-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-500/20 pb-2">
                             <span class="font-bold text-cyan-200 flex items-center gap-1.5"><span>🏛️</span> Détails Officiels de l'Appel d'Offres (Atexo)</span>
-                            <span class="text-[10px] font-mono text-slate-400" x-text="(activeTender?.ao_detail?.procedure_type || 'AOO') + ' · ' + (activeTender?.ao_detail?.attribution_mode || 'Moins-disant')"></span>
+                            <span class="text-[10px] font-mono text-slate-300" x-text="aoTypeInfo(activeTender).procedureFull + ' · ' + (activeTender?.ao_detail?.attribution_mode || 'Moins-disant')"></span>
+                        </div>
+                        <div class="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <div class="space-y-0.5">
+                                <div class="text-[10px] font-mono uppercase text-slate-400">Typologie Décret 2-22-431</div>
+                                <div class="font-semibold text-white" x-text="aoTypeInfo(activeTender).formFull + (aoTypeInfo(activeTender).allotmentShort ? (' · ' + aoTypeInfo(activeTender).allotmentShort) : '') + (aoTypeInfo(activeTender).isOffreSpontanee ? ' · Offre spontanée' : '')"></div>
+                                <div x-show="aoTypeInfo(activeTender).evidence" class="text-[10px] text-slate-400 italic" x-text="aoTypeInfo(activeTender).evidence"></div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded font-mono text-[10px] border border-slate-700 bg-slate-900 text-slate-300 shrink-0"
+                                  x-text="aoTypeInfo(activeTender).confidenceLabel"></span>
                         </div>
                         <div x-show="activeTender?.ao_detail?.domaines_activite || activeTender?.ao_detail?.modalites_reponse || activeTender?.ao_detail?.lieu_ouverture_plis || activeTender?.ao_detail?.contact_administratif"
                              class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
@@ -4788,7 +4894,7 @@
 
                 <div class="space-y-1.5">
                     <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Votre Prompt d'Évaluation Personnalisé</label>
-                    <textarea x-model="agCustomPrompt" @input="localStorage.setItem('bergag_ag_prompt', agCustomPrompt)" rows="3"
+                    <textarea x-model="agCustomPrompt" @input="window.BergagAPI?.setTenantItem ? window.BergagAPI.setTenantItem('bergag_ag_prompt', agCustomPrompt) : localStorage.setItem('bergag_ag_prompt', agCustomPrompt)" rows="3"
                               class="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"></textarea>
                 </div>
 
@@ -4856,7 +4962,11 @@
                                 <button type="button" @click="loadSectorDetail(p.id)"
                                         :class="selectedSectorId === p.id ? 'bg-emerald-500/15 border-emerald-500/40 text-white shadow-sm ring-1 ring-emerald-500/30' : 'bg-slate-900/70 hover:bg-slate-800/80 border-slate-800 text-slate-300'"
                                         class="w-full text-left p-3 rounded-2xl border transition-all flex items-start gap-3 group">
-                                    <span class="text-xl shrink-0 mt-0.5" x-text="p.icon || '🏷️'"></span>
+                                    <span class="w-8 h-8 rounded-xl bg-slate-800/80 border border-slate-700/70 flex items-center justify-center shrink-0 mt-0.5">
+                                        <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <use :href="profileIconHref(p)"/>
+                                        </svg>
+                                    </span>
                                     <div class="flex-1 min-w-0">
                                         <div class="font-bold text-xs truncate group-hover:text-emerald-300 transition-colors" x-text="p.profile_name"></div>
                                         <div class="flex items-center gap-2 mt-1 text-[10px] text-slate-500">
@@ -5285,7 +5395,7 @@
 
 
 
-    <script src="/static/js/pages/feed.js?v=20261212a"></script>
+    <script src="/static/js/pages/feed.js?v=20261214b"></script>
 
 </body>
 

@@ -433,18 +433,25 @@ def _render_tender_card(canvas: Image.Image, tender_info: Dict[str, Any]) -> Ima
         width=2,
     )
 
-    rate_val = float(match_rate) if match_rate is not None else 0.0
-    gauge_img = _draw_radial_gauge(rate_val, size=192)
-    canvas.alpha_composite(gauge_img, (rx1 + (rx2 - rx1 - 192) // 2, ry1 + 26))
-    draw = ImageDraw.Draw(canvas)
+    if match_rate is not None:
+        rate_val = float(match_rate)
+        gauge_img = _draw_radial_gauge(rate_val, size=192)
+        canvas.alpha_composite(gauge_img, (rx1 + (rx2 - rx1 - 192) // 2, ry1 + 26))
+        draw = ImageDraw.Draw(canvas)
 
-    # Verdict pill below gauge
-    if verdict == "GO":
-        v_txt, v_bg, v_bd, v_fg = "VERDICT : GO", (6, 78, 59, 220), (16, 185, 129, 220), (110, 231, 183, 255)
-    elif verdict == "CONSIDER":
-        v_txt, v_bg, v_bd, v_fg = "À ARBITRER", (120, 53, 15, 200), (245, 158, 11, 200), (252, 211, 77, 255)
+        # Verdict pill below gauge
+        if verdict == "GO":
+            v_txt, v_bg, v_bd, v_fg = "VERDICT : GO", (6, 78, 59, 220), (16, 185, 129, 220), (110, 231, 183, 255)
+        elif verdict == "CONSIDER":
+            v_txt, v_bg, v_bd, v_fg = "À ARBITRER", (120, 53, 15, 200), (245, 158, 11, 200), (252, 211, 77, 255)
+        else:
+            v_txt, v_bg, v_bd, v_fg = "HORS CIBLE", (30, 41, 59, 220), (100, 116, 139, 180), (203, 213, 225, 255)
     else:
-        v_txt, v_bg, v_bd, v_fg = "HORS CIBLE", (30, 41, 59, 220), (100, 116, 139, 180), (203, 213, 225, 255)
+        badge_font = _load_font(22, bold=True, mono=True)
+        b_txt = f"AVIS {source_type}"
+        bw, _ = _text_size(draw, b_txt, badge_font)
+        draw.text((rx1 + (rx2 - rx1 - bw) // 2, ry1 + 110), b_txt, fill=(147, 197, 253, 255), font=badge_font)
+        v_txt, v_bg, v_bd, v_fg = "AVIS PUBLIC", (30, 41, 59, 220), (59, 130, 246, 180), (147, 197, 253, 255)
 
     v_font = _load_font(16, bold=True, mono=True)
     vw, _ = _text_size(draw, v_txt, v_font)

@@ -12,7 +12,9 @@ document.addEventListener('alpine:init', () => {
             email: '',
             role: 'viewer',
             title: '',
-            default_profile: 'it_hardware',
+            tenant_id: 'default',
+            is_platform_admin: false,
+            default_profile: '',
             allowed_profiles: ['*'],
             permissions: [],
         },
@@ -55,22 +57,30 @@ document.addEventListener('alpine:init', () => {
             this.toasts = this.toasts.filter((t) => t.id !== id);
         },
 
-        async initAuth({ requireAdmin = false, requireAuth = false, allowedRoles = null } = {}) {
+        async initAuth({ requireAdmin = false, requirePlatformAdmin = false, requireAuth = false, allowedRoles = null } = {}) {
             // Hydrate immediately from SSR HttpOnly cookie context if available (zero flicker)
             const ssrUser = window.__BERGAG_SSR_USER__;
             if (ssrUser && ssrUser.email) {
+                window.BergagAPI?.syncUserSession?.(ssrUser);
                 this.currentUser = {
                     full_name: ssrUser.full_name || ssrUser.email || 'Utilisateur',
                     username: ssrUser.username || '',
                     email: ssrUser.email || '',
                     role: ssrUser.role || 'viewer',
                     title: ssrUser.title || '',
-                    default_profile: ssrUser.default_profile || 'it_hardware',
+                    tenant_id: ssrUser.tenant_id || 'default',
+                    is_platform_admin: Boolean(ssrUser.is_platform_admin),
+                    default_profile: ssrUser.default_profile || '',
                     allowed_profiles: ssrUser.allowed_profiles || ['*'],
                     permissions: ssrUser.permissions || [],
                 };
                 this.isAuthenticated = true;
                 this.authLoading = false;
+                if (requirePlatformAdmin && !this.currentUser.is_platform_admin) {
+                    this.showToast('Réservé à l’administrateur plateforme.', 'error');
+                    window.location.href = '/admin/profil-entreprise';
+                    return false;
+                }
                 if (requireAdmin && this.currentUser.role !== 'admin') {
                     this.showToast('Accès réservé aux administrateurs.', 'error');
                     window.location.href = '/';
@@ -89,18 +99,26 @@ document.addEventListener('alpine:init', () => {
                 const res = await window.BergagAPI.get('/api/auth/me');
                 if (res.ok) {
                     const data = await res.json();
+                    window.BergagAPI?.syncUserSession?.(data);
                     this.currentUser = {
                         full_name: data.full_name || data.email || 'Utilisateur',
                         username: data.username || '',
                         email: data.email || '',
                         role: data.role || 'viewer',
                         title: data.title || '',
-                        default_profile: data.default_profile || 'it_hardware',
+                        tenant_id: data.tenant_id || 'default',
+                        is_platform_admin: Boolean(data.is_platform_admin),
+                        default_profile: data.default_profile || '',
                         allowed_profiles: data.allowed_profiles || ['*'],
                         permissions: data.permissions || [],
                     };
                     this.isAuthenticated = true;
 
+                    if (requirePlatformAdmin && !this.currentUser.is_platform_admin) {
+                        this.showToast('Réservé à l’administrateur plateforme.', 'error');
+                        window.location.href = '/admin/profil-entreprise';
+                        return false;
+                    }
                     if (requireAdmin && this.currentUser.role !== 'admin') {
                         this.showToast('Accès réservé aux administrateurs.', 'error');
                         window.location.href = '/';
@@ -170,24 +188,21 @@ document.addEventListener('alpine:init', () => {
                     this.loginError = data.detail || 'Identifiants incorrects.';
                     return;
                 }
-                if (data.token) {
+                if (window.BergagAPI?.syncUserSession) {
+                    window.BergagAPI.syncUserSession(data.user || null, data.token || null);
+                } else if (data.token) {
                     window.BergagAPI.setToken(data.token);
                 }
                 if (data.user) {
-                    try {
-                        localStorage.setItem('bergag_user', JSON.stringify(data.user));
-                        if (data.user.default_profile) {
-                            localStorage.setItem('bergag_active_profile', data.user.default_profile);
-                            localStorage.setItem('bergag_selected_profile', data.user.default_profile);
-                        }
-                    } catch (e) {}
                     this.currentUser = {
                         full_name: data.user.full_name || data.user.email || 'Utilisateur',
                         username: data.user.username || '',
                         email: data.user.email || '',
                         role: data.user.role || 'viewer',
                         title: data.user.title || '',
-                        default_profile: data.user.default_profile || 'it_hardware',
+                        tenant_id: data.user.tenant_id || 'default',
+                        is_platform_admin: Boolean(data.user.is_platform_admin),
+                        default_profile: data.user.default_profile || '',
                         allowed_profiles: data.user.allowed_profiles || ['*'],
                         permissions: data.user.permissions || [],
                     };
@@ -208,10 +223,24 @@ document.addEventListener('alpine:init', () => {
             try {
                 await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
             } catch (e) {}
-            window.BergagAPI.setToken(null);
+            if (window.BergagAPI?.clearClientCaches) {
+                window.BergagAPI.clearClientCaches({ keepAuth: false });
+            } else {
+                window.BergagAPI.setToken(null);
+            }
             this.isAuthenticated = false;
             this.authModalOpen = false;
-            this.currentUser = { full_name: '', username: '', email: '', role: 'viewer', permissions: [] };
+            this.currentUser = {
+                full_name: '',
+                username: '',
+                email: '',
+                role: 'viewer',
+                tenant_id: 'default',
+                is_platform_admin: false,
+                default_profile: '',
+                allowed_profiles: ['*'],
+                permissions: [],
+            };
             window.location.href = '/login';
         },
     });

@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth import User, require_role
 from src.api.schemas import UserActionRequest, UserActionResponse
+from src.core.tenant_context import use_tenant_context
 from src.database.session import get_db_session
 from src.engine.dossier_followup import DossierFollowupService
 from src.engine.pipeline_manager import pipeline_manager
@@ -21,7 +22,8 @@ async def get_team_pipeline(
     Returns all opportunities tracked by the team in the procurement pipeline
     (Mes Dossiers: Retenus, En cours de chiffrage, Soumis, Gagnés).
     """
-    return await pipeline_manager.get_pipeline_items(session=session, action_filter=action)
+    with use_tenant_context(user.tenant_id):
+        return await pipeline_manager.get_pipeline_items(session=session, action_filter=action)
 
 @router.post("/actions", response_model=UserActionResponse)
 async def record_user_action(
@@ -33,16 +35,17 @@ async def record_user_action(
     Records or updates a tender's stage in the team pipeline
     (shortlist, in_preparation, bidded, won, lost, rejected).
     """
-    entry = await pipeline_manager.record_action(
-        portal_id=req.tender_id,
-        action=req.action,
-        user_notes=req.user_notes,
-        bid_amount_mad=req.bid_amount_mad,
-        profile_id=req.profile_id,
-        session=session,
-        tender_metadata=req.tender_metadata,
-        user_email=user.email,
-    )
+    with use_tenant_context(user.tenant_id):
+        entry = await pipeline_manager.record_action(
+            portal_id=req.tender_id,
+            action=req.action,
+            user_notes=req.user_notes,
+            bid_amount_mad=req.bid_amount_mad,
+            profile_id=req.profile_id,
+            session=session,
+            tender_metadata=req.tender_metadata,
+            user_email=user.email,
+        )
     return UserActionResponse(
         success=True,
         action_id=entry["action_id"],
@@ -58,7 +61,8 @@ async def remove_from_pipeline(
     user: User = Depends(require_role(["admin", "analyst"])),
 ):
     """Soft-deletes a tender from active pipeline tracking while preserving history."""
-    await pipeline_manager.remove_item(portal_id, session=session, user_email=user.email)
+    with use_tenant_context(user.tenant_id):
+        await pipeline_manager.remove_item(portal_id, session=session, user_email=user.email)
     return {"success": True, "soft_deleted": True, "message": f"Dossier #{portal_id} supprimé."}
 
 

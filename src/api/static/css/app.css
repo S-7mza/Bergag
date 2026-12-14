@@ -2,6 +2,26 @@
     color-scheme: dark;
     --safe-top: env(safe-area-inset-top, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+    /* Phase 0 Type Scale Tokens */
+    --text-display: 1.5rem;
+    --lh-display: 1.25;
+    --text-h2: 1.125rem;
+    --lh-h2: 1.3;
+    --text-h3: 0.9375rem;
+    --lh-h3: 1.35;
+    --text-body: 0.875rem;
+    --lh-body: 1.5;
+    --text-meta: 0.75rem;
+    --lh-meta: 1.4;
+    --text-mono: 0.75rem;
+
+    /* Data Table Row Tokens (Dark) */
+    --row-base: transparent;
+    --row-alt: rgba(255, 255, 255, 0.025);
+    --row-hover: rgba(148, 163, 184, 0.09);
+    --row-selected: rgba(16, 185, 129, 0.12);
+    --row-selected-border: #10b981;
 }
 
 html, body {
@@ -172,7 +192,15 @@ select option:hover {
 }
 
 /* Light Mode Parity for MPA Pages */
-html.light { color-scheme: light; background-color: #f1f5f9 !important; }
+html.light {
+    color-scheme: light;
+    background-color: #f1f5f9 !important;
+    --row-base: #ffffff;
+    --row-alt: #f8fafc;
+    --row-hover: #eff6ff;
+    --row-selected: #d1fae5;
+    --row-selected-border: #059669;
+}
 html.light body { background-color: #f1f5f9 !important; color: #0f172a !important; }
 html.light select { color-scheme: light; }
 html.light select option { background-color: #ffffff !important; color: #0f172a !important; }
@@ -1235,4 +1263,70 @@ html.light .bergag-md-chart-hdr {
 html.light .bergag-md-ascii {
     background: #f8fafc !important;
     color: #0f172a !important;
+}
+
+/* ========================================================================== */
+/* Feed Data Table Zebra Striping, Hover & Light-Mode Selection               */
+/* Stacking order: base < .row-alt < :hover < .row-selected                   */
+/* ========================================================================== */
+tr.feed-table-row {
+    background-color: var(--row-base);
+}
+tr.feed-table-row.row-alt {
+    background-color: var(--row-alt);
+}
+tr.feed-table-row:hover {
+    background-color: var(--row-hover) !important;
+}
+tr.feed-table-row.row-selected,
+html.light tr.feed-table-row.row-selected {
+    background-color: var(--row-selected) !important;
+    border-left: 3px solid var(--row-selected-border) !important;
+}
+tr.feed-table-row.row-selected:hover,
+html.light tr.feed-table-row.row-selected:hover {
+    background-color: var(--row-selected) !important;
+}
+
+/* ========================================================================== */
+/* Detail Page Responsive Width & XL Sticky Rail (.detail-container)          */
+/* ========================================================================== */
+.detail-container {
+    width: 100%;
+    max-width: 56rem; /* 896px below 1024px */
+    margin-left: auto;
+    margin-right: auto;
+}
+.detail-rail {
+    display: none;
+}
+@media (min-width: 1024px) {
+    .detail-container {
+        max-width: 72rem; /* 1152px at lg+ */
+    }
+}
+@media (min-width: 1280px) {
+    .detail-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 300px;
+        gap: 1.25rem;
+        align-items: start;
+    }
+    .detail-rail {
+        display: block;
+        position: sticky;
+        top: 4.5rem;
+    }
+}
+@media print {
+    .detail-container {
+        max-width: none !important;
+        width: 100% !important;
+    }
+    .detail-grid {
+        display: block !important;
+    }
+    .detail-rail {
+        display: none !important;
+    }
 }

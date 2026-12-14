@@ -27,7 +27,9 @@ window.notificationsPage = function () {
                 this.sectorFilter = qSector.trim().toLowerCase();
             } else {
                 try {
-                    const savedSec = localStorage.getItem('bergag_active_profile') || localStorage.getItem('bergag_selected_profile');
+                    const savedSec = window.BergagAPI?.getActiveProfile
+                        ? window.BergagAPI.getActiveProfile('')
+                        : (localStorage.getItem('bergag_active_profile') || localStorage.getItem('bergag_selected_profile'));
                     if (savedSec) {
                         this.sectorFilter = savedSec.trim().toLowerCase();
                     }

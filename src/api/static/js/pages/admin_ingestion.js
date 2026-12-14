@@ -97,7 +97,7 @@ function adminIngestionPage() {
                 }
                 await Promise.allSettled(tasks);
             };
-            const ok = await Alpine.store('app').initAuth({ requireAdmin: true });
+            const ok = await Alpine.store('app').initAuth({ requireAdmin: true, requirePlatformAdmin: true });
             if (ok) {
                 const today = new Date();
                 const dStr = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;

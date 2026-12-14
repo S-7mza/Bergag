@@ -198,10 +198,13 @@ async def test_evaluate_new_matches_maps_display_name_and_filters_before_top15_c
     from src.models.profile import CompanyProfile, ProfileMatch
     from src.models.tender import Buyer, Tender
 
+    from src.models.tenant import DEFAULT_TENANT_ID
+
     now = datetime.now(timezone.utc)
     cp = CompanyProfile(
         id="00000000-0000-0000-0000-000000000010",
-        tenant_id="hamza-solutions",
+        tenant_id=DEFAULT_TENANT_ID,
+        profile_slug="special_ai_hybrid",
         profile_name="Solutions Numériques & IA (Profil Hybride Maître)",
         config_yaml="",
         is_active=True,

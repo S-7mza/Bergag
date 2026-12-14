@@ -5,6 +5,15 @@ from src.models.profile import CompanyProfile, ProfileMatch, UserTenderAction
 from src.models.batch import IngestionBatch
 from src.models.preparation import TenderPreparation
 from src.models.share import TenderShareLink
+from src.models.tenant import (
+    DEFAULT_TENANT_ID,
+    DEFAULT_TENANT_SLUG,
+    ProfileFeedback,
+    RadarShareLink,
+    Tenant,
+    TenderStudy,
+    TunerState,
+)
 from src.models.user import User as DBUser, ROLE_PERMISSIONS
 from src.models.notification import (
     NotificationPreference,
@@ -32,6 +41,13 @@ __all__ = [
     "IngestionBatch",
     "TenderPreparation",
     "TenderShareLink",
+    "DEFAULT_TENANT_ID",
+    "DEFAULT_TENANT_SLUG",
+    "Tenant",
+    "TenderStudy",
+    "ProfileFeedback",
+    "TunerState",
+    "RadarShareLink",
     "DBUser",
     "ROLE_PERMISSIONS",
     "NotificationPreference",

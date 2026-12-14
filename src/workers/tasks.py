@@ -25,126 +25,136 @@ async def task_sync_all_profiles(
     profile_name: Optional[str] = None,
     limit: int = 2500,
     force_refresh: bool = False,
+    tenant_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Syncs DB ProfileMatch + AI diagnosis across ALL active sector profiles (or one target profile).
+    Syncs DB ProfileMatch + AI diagnosis across active sector profiles scoped per tenant workspace.
     """
+    from src.core.tenant_context import use_tenant_context
     from src.database.session import async_session_factory
     from src.engine.ai_matching_agent import ai_matching_agent
+    from src.models.tenant import DEFAULT_TENANT_ID
     from src.profiles.loader import load_all_profiles
 
     job_id = str(ctx.get("job_id") or "")
+    eff_tid = tenant_id or str(DEFAULT_TENANT_ID)
     if job_id:
-        await update_job_state(job_id, status="in_progress", progress=10, message="Chargement des profils actifs...")
+        await update_job_state(job_id, status="in_progress", progress=10, message="Chargement des profils actifs...", tenant_id=eff_tid)
 
-    if profile_name and profile_name != "all":
-        profile_ids = [profile_name]
-    else:
-        profile_ids = [p.profile_id for p in load_all_profiles() if getattr(p, "profile_id", None)]
+    with use_tenant_context(eff_tid, is_platform_admin=False):
+        if profile_name and profile_name != "all":
+            profile_ids = [profile_name]
+        else:
+            profile_ids = [p.profile_id for p in load_all_profiles(tenant_id=eff_tid) if getattr(p, "profile_id", None)]
 
-    reports: Dict[str, Any] = {}
-    total = max(1, len(profile_ids))
-    async with async_session_factory() as session:
-        for idx, pid in enumerate(profile_ids, start=1):
-            try:
-                rep = await ai_matching_agent.sync_avis_diagnoses_to_db(
-                    session=session,
-                    profile_name=pid,
-                    limit=limit,
-                    force_refresh=force_refresh,
-                )
-                reports[pid] = rep
-            except Exception as e:
-                logger.warning(f"Profile sync failed for {pid}: {e}")
-                reports[pid] = {"error": str(e)}
-            if job_id:
-                pct = 15 + int((idx / total) * 75)
-                await update_job_state(job_id, progress=pct, message=f"Synchronisation profil {pid} ({idx}/{total})")
+        reports: Dict[str, Any] = {}
+        total = max(1, len(profile_ids))
+        async with async_session_factory() as session:
+            for idx, pid in enumerate(profile_ids, start=1):
+                try:
+                    rep = await ai_matching_agent.sync_avis_diagnoses_to_db(
+                        session=session,
+                        profile_name=pid,
+                        limit=limit,
+                        force_refresh=force_refresh,
+                    )
+                    reports[pid] = rep
+                except Exception as e:
+                    logger.warning(f"Profile sync failed for {pid}: {e}")
+                    reports[pid] = {"error": str(e)}
+                if job_id:
+                    pct = 15 + int((idx / total) * 75)
+                    await update_job_state(job_id, progress=pct, message=f"Synchronisation profil {pid} ({idx}/{total})", tenant_id=eff_tid)
 
-    await bump_feed_cache_epoch(profile_name)
-    await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
-    if job_id:
-        await update_job_state(job_id, status="complete", progress=100, message="Synchronisation terminée", result=reports)
-    return {"profiles_synced": len(reports), "reports": reports}
+        await bump_feed_cache_epoch(profile_name, tenant_id=eff_tid)
+        await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24, tenant_id=eff_tid)
+        if job_id:
+            await update_job_state(job_id, status="complete", progress=100, message="Synchronisation terminée", result=reports, tenant_id=eff_tid)
+        return {"profiles_synced": len(reports), "reports": reports}
 
 
 async def task_recalculate_scores(
     ctx: Dict[str, Any],
     profile_name: Optional[str] = None,
     source_type: str = "all",
+    tenant_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """ARQ task for /api/recalculate-scores with per-step live progress tracking."""
+    """ARQ task for /api/recalculate-scores strictly scoped to tenant_id."""
     import time as _time
     from src.api.routes.feed import _all_prewarm_targets, invalidate_feed_cache, prewarm_feed_caches
+    from src.core.tenant_context import get_current_tenant_id, use_tenant_context
     from src.engine.ai_matching_agent import ai_matching_agent
     from src.engine.scoring_cascade import ScoringCascadeEngine
 
+    eff_tid = str(tenant_id or get_current_tenant_id())
     job_id = str(ctx.get("job_id") or "")
-    targets = _all_prewarm_targets(profile_name)
-    if source_type in ("bdc", "ao"):
-        targets = [(p, s) for p, s in targets if s == source_type]
+    with use_tenant_context(eff_tid, role="admin"):
+        targets = _all_prewarm_targets(profile_name)
+        if source_type in ("bdc", "ao"):
+            targets = [(p, s) for p, s in targets if s == source_type]
 
-    steps: List[Dict[str, Any]] = [
-        {"id": "invalidate", "label": "Invalidation des caches Score & IA", "status": "in_progress", "detail": ""},
-        *[
-            {"id": f"{p}:{s}", "label": f"Calcul {s.upper()} · {p}", "status": "pending", "detail": ""}
-            for p, s in targets
-        ],
-        {"id": "epoch", "label": "Publication de l'index temps réel", "status": "pending", "detail": ""},
-    ]
+        steps: List[Dict[str, Any]] = [
+            {"id": "invalidate", "label": "Invalidation des caches Score & IA", "status": "in_progress", "detail": ""},
+            *[
+                {"id": f"{p}:{s}", "label": f"Calcul {s.upper()} · {p}", "status": "pending", "detail": ""}
+                for p, s in targets
+            ],
+            {"id": "epoch", "label": "Publication de l'index temps réel", "status": "pending", "detail": ""},
+        ]
 
-    async def _emit(status: str, progress: int, message: str, error: Optional[str] = None) -> None:
-        if job_id:
-            await update_job_state(
-                job_id,
-                status=status,
-                progress=progress,
-                message=message,
-                result={"recalculated": [f"{p}:{s}" for p, s in targets], "count": len(targets), "steps": steps},
-                error=error,
-            )
+        async def _emit(status: str, progress: int, message: str, error: Optional[str] = None) -> None:
+            if job_id:
+                await update_job_state(
+                    job_id,
+                    status=status,
+                    progress=progress,
+                    message=message,
+                    result={"recalculated": [f"{p}:{s}" for p, s in targets], "count": len(targets), "steps": steps},
+                    error=error,
+                    tenant_id=eff_tid,
+                )
 
-    try:
-        await _emit("in_progress", 10, "Invalidation des caches Score & IA...")
-        t0 = _time.monotonic()
-        _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
-        if isinstance(_STAGE23_CACHE, dict):
-            _STAGE23_CACHE.clear()
+        try:
+            await _emit("in_progress", 10, "Invalidation des caches Score & IA...")
+            t0 = _time.monotonic()
+            _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
+            if isinstance(_STAGE23_CACHE, dict):
+                _STAGE23_CACHE.clear()
 
-        if not profile_name or profile_name in ("all", "special_ai_hybrid", "software_data"):
-            ai_matching_agent.invalidate_diagnosis(profile_id=profile_name)
-        invalidate_feed_cache(profile_name, prewarm=False)
-        steps[0]["status"] = "done"
-        steps[0]["detail"] = f"{_time.monotonic() - t0:.1f}s"
+            if not profile_name or profile_name in ("all", "special_ai_hybrid", "software_data"):
+                ai_matching_agent.invalidate_diagnosis(profile_id=profile_name)
+            invalidate_feed_cache(profile_name, prewarm=False, tenant_id=eff_tid)
+            steps[0]["status"] = "done"
+            steps[0]["detail"] = f"{_time.monotonic() - t0:.1f}s"
 
-        total_t = max(1, len(targets))
-        for idx, (prof_id, src_t) in enumerate(targets, start=1):
-            step = steps[idx]
-            step["status"] = "in_progress"
-            pct = 15 + int(((idx - 1) / total_t) * 75)
-            await _emit("in_progress", pct, f"Calcul {src_t.upper()} ({prof_id}) [{idx}/{total_t}]...")
-            t_step = _time.monotonic()
-            await prewarm_feed_caches([(prof_id, src_t)])
-            step["status"] = "done"
-            step["detail"] = f"{_time.monotonic() - t_step:.1f}s"
+            total_t = max(1, len(targets))
+            for idx, (prof_id, src_t) in enumerate(targets, start=1):
+                step = steps[idx]
+                step["status"] = "in_progress"
+                pct = 15 + int(((idx - 1) / total_t) * 75)
+                await _emit("in_progress", pct, f"Calcul {src_t.upper()} ({prof_id}) [{idx}/{total_t}]...")
+                t_step = _time.monotonic()
+                await prewarm_feed_caches([(prof_id, src_t)])
+                step["status"] = "done"
+                step["detail"] = f"{_time.monotonic() - t_step:.1f}s"
 
-        steps[-1]["status"] = "in_progress"
-        await _emit("in_progress", 95, "Synchronisation de l'index temps réel...")
-        t_ep = _time.monotonic()
-        await bump_feed_cache_epoch(profile_name)
-        steps[-1]["status"] = "done"
-        steps[-1]["detail"] = f"{_time.monotonic() - t_ep:.1f}s"
+            steps[-1]["status"] = "in_progress"
+            await _emit("in_progress", 95, "Synchronisation de l'index temps réel...")
+            t_ep = _time.monotonic()
+            await bump_feed_cache_epoch(profile_name, tenant_id=eff_tid)
+            steps[-1]["status"] = "done"
+            steps[-1]["detail"] = f"{_time.monotonic() - t_ep:.1f}s"
 
-        res = {"recalculated": [f"{p}:{s}" for p, s in targets], "count": len(targets), "steps": steps}
-        await _emit("complete", 100, f"Recalcul terminé ({len(targets)} flux mis à jour)")
-        return res
-    except Exception as exc:
-        for st in steps:
-            if st["status"] == "in_progress":
-                st["status"] = "failed"
-                st["detail"] = str(exc)[:120]
-        await _emit("failed", 100, f"Échec du recalcul : {exc}", error=str(exc))
-        raise
+            res = {"recalculated": [f"{p}:{s}" for p, s in targets], "count": len(targets), "steps": steps}
+            await _emit("complete", 100, f"Recalcul terminé ({len(targets)} flux mis à jour)")
+            return res
+        except Exception as exc:
+            for st in steps:
+                if st["status"] == "in_progress":
+                    st["status"] = "failed"
+                    st["detail"] = str(exc)[:120]
+            await _emit("failed", 100, f"Échec du recalcul : {exc}", error=str(exc))
+            raise
 
 
 async def task_attachment_fetch_and_extract(ctx: Dict[str, Any], portal_id: int) -> Dict[str, Any]:
@@ -1238,18 +1248,17 @@ async def task_run_lifecycle_housekeeping(ctx: Dict[str, Any]) -> Dict[str, Any]
     }
 
 
-async def task_send_daily_digest(ctx: Dict[str, Any]) -> Dict[str, Any]:
-    """ARQ fast-queue task for dispatching the daily procurement digest."""
+async def task_send_daily_digest(ctx: Dict[str, Any], tenant_id: Optional[str] = None) -> Dict[str, Any]:
+    """ARQ fast-queue task for dispatching the daily procurement digest per tenant."""
     from src.scheduler.jobs import run_daily_digest_job
 
     job_id = str(ctx.get("job_id") or "")
     if job_id:
-        await update_job_state(job_id, status="in_progress", progress=30, message="Envoi du digest quotidien...")
+        await update_job_state(job_id, status="in_progress", progress=30, message="Envoi du digest quotidien...", tenant_id=tenant_id)
 
-    await run_daily_digest_job()
-    res = {"sent": True}
+    res = await run_daily_digest_job(tenant_id=tenant_id)
     if job_id:
-        await update_job_state(job_id, status="complete", progress=100, message="Digest envoyé", result=res)
+        await update_job_state(job_id, status="complete", progress=100, message="Digest envoyé", result=res, tenant_id=tenant_id)
     return res
 
 
@@ -1258,132 +1267,142 @@ async def task_sync_ai_db(
     profile_name: Optional[str] = None,
     limit: int = 2500,
     force_refresh: bool = False,
+    tenant_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """ARQ fast-queue task for Diagnostic IA Base de Données with live per-avis progress."""
+    """ARQ fast-queue task for Diagnostic IA Base de Données scoped by tenant_id."""
     import time as _time
     from src.api.routes.feed import invalidate_feed_cache
+    from src.core.tenant_context import get_current_tenant_id, use_tenant_context
     from src.database.session import async_session_factory
     from src.engine.ai_matching_agent import ai_matching_agent
     from src.profiles.loader import load_all_profiles
 
+    eff_tid = str(tenant_id or get_current_tenant_id())
     job_id = str(ctx.get("job_id") or "")
-    req = (profile_name or "").strip()
-    if not req or req.lower() in ("all", "tous", "all_sectors", "*"):
-        profiles = [p.profile_id for p in load_all_profiles()]
-    else:
-        profiles = [req]
-    if not profiles:
-        profiles = ["software_data"]
 
-    steps: List[Dict[str, Any]] = [
-        {"id": "init", "label": "Préparation du diagnostic IA", "status": "done", "detail": f"{len(profiles)} profil(s)"},
-        *[
-            {"id": f"sync:{p}", "label": f"Diagnostic IA · {p}", "status": "pending", "detail": ""}
-            for p in profiles
-        ],
-        {"id": "cache", "label": "Synchronisation des caches temps réel", "status": "pending", "detail": ""},
-    ]
+    with use_tenant_context(eff_tid, role="admin"):
+        req = (profile_name or "").strip()
+        if not req or req.lower() in ("all", "tous", "all_sectors", "*"):
+            profiles = [p.profile_id for p in load_all_profiles(tenant_id=eff_tid)]
+        else:
+            profiles = [req]
+        if not profiles:
+            profiles = ["software_data"]
 
-    async def _emit(status: str, progress: int, message: str, extra: Optional[Dict[str, Any]] = None, error: Optional[str] = None) -> None:
-        if job_id:
-            await update_job_state(
-                job_id,
-                status=status,
-                progress=progress,
-                message=message,
-                result={"profiles": profiles, "steps": steps, **(extra or {})},
-                error=error,
-            )
+        steps: List[Dict[str, Any]] = [
+            {"id": "init", "label": "Préparation du diagnostic IA", "status": "done", "detail": f"{len(profiles)} profil(s)"},
+            *[
+                {"id": f"sync:{p}", "label": f"Diagnostic IA · {p}", "status": "pending", "detail": ""}
+                for p in profiles
+            ],
+            {"id": "cache", "label": "Synchronisation des caches temps réel", "status": "pending", "detail": ""},
+        ]
 
-    try:
-        total_p = max(1, len(profiles))
-        agg_scanned = 0
-        agg_created = 0
-        agg_updated = 0
-
-        await _emit("in_progress", 5, f"Démarrage Diagnostic IA ({total_p} profil(s))...")
-
-        async with async_session_factory() as session:
-            for idx, prof_id in enumerate(profiles, start=1):
-                step = steps[idx]
-                step["status"] = "in_progress"
-                t_start = _time.monotonic()
-                base_pct = 8 + int(((idx - 1) / total_p) * 82)
-                span_pct = max(5, int(82 / total_p))
-
-                async def _on_progress(done_cnt: int, total_cnt: int, created_cnt: int, updated_cnt: int, _step=step, _prof=prof_id, _bp=base_pct, _sp=span_pct) -> None:
-                    frac = (done_cnt / max(1, total_cnt)) if total_cnt > 0 else 1.0
-                    pct = min(92, _bp + int(frac * _sp))
-                    _step["detail"] = f"{done_cnt}/{total_cnt} avis"
-                    await _emit(
-                        "in_progress",
-                        pct,
-                        f"Diagnostic IA ({_prof}) : {done_cnt}/{total_cnt} avis...",
-                    )
-
-                await _emit("in_progress", base_pct, f"Analyse IA · {prof_id} [{idx}/{total_p}]...")
-                res = await ai_matching_agent.sync_avis_diagnoses_to_db(
-                    session=session,
-                    profile_name=prof_id,
-                    limit=limit,
-                    force_refresh=force_refresh,
-                    progress_callback=_on_progress,
+        async def _emit(status: str, progress: int, message: str, extra: Optional[Dict[str, Any]] = None, error: Optional[str] = None) -> None:
+            if job_id:
+                await update_job_state(
+                    job_id,
+                    status=status,
+                    progress=progress,
+                    message=message,
+                    result={"profiles": profiles, "steps": steps, **(extra or {})},
+                    error=error,
+                    tenant_id=eff_tid,
                 )
-                agg_scanned = max(agg_scanned, int(res.get("total_scanned", 0)))
-                agg_created += int(res.get("matches_created", 0))
-                agg_updated += int(res.get("matches_updated", 0))
-                step["status"] = "done"
-                step["detail"] = f"{res.get('total_scanned', 0)} avis · {_time.monotonic() - t_start:.1f}s"
 
-        steps[-1]["status"] = "in_progress"
-        await _emit("in_progress", 95, "Invalidation & synchronisation des caches...")
-        invalidate_feed_cache(None if len(profiles) > 1 else profiles[0], prewarm=False)
-        await bump_feed_cache_epoch(None if len(profiles) > 1 else profiles[0])
-        steps[-1]["status"] = "done"
-        steps[-1]["detail"] = "OK"
+        try:
+            total_p = max(1, len(profiles))
+            agg_scanned = 0
+            agg_created = 0
+            agg_updated = 0
 
-        summary = {
-            "total_scanned": agg_scanned,
-            "matches_created": agg_created,
-            "matches_updated": agg_updated,
-        }
-        await _emit(
-            "complete",
-            100,
-            f"Diagnostic IA terminé : {agg_scanned} avis · {agg_created} créés, {agg_updated} mis à jour",
-            extra=summary,
-        )
-        return summary
-    except Exception as exc:
-        for st in steps:
-            if st["status"] == "in_progress":
-                st["status"] = "failed"
-                st["detail"] = str(exc)[:120]
-        await _emit("failed", 100, f"Échec Diagnostic IA : {exc}", error=str(exc))
-        raise
+            await _emit("in_progress", 5, f"Démarrage Diagnostic IA ({total_p} profil(s))...")
+
+            async with async_session_factory() as session:
+                for idx, prof_id in enumerate(profiles, start=1):
+                    step = steps[idx]
+                    step["status"] = "in_progress"
+                    t_start = _time.monotonic()
+                    base_pct = 8 + int(((idx - 1) / total_p) * 82)
+                    span_pct = max(5, int(82 / total_p))
+
+                    async def _on_progress(done_cnt: int, total_cnt: int, created_cnt: int, updated_cnt: int, _step=step, _prof=prof_id, _bp=base_pct, _sp=span_pct) -> None:
+                        frac = (done_cnt / max(1, total_cnt)) if total_cnt > 0 else 1.0
+                        pct = min(92, _bp + int(frac * _sp))
+                        _step["detail"] = f"{done_cnt}/{total_cnt} avis"
+                        await _emit(
+                            "in_progress",
+                            pct,
+                            f"Diagnostic IA ({_prof}) : {done_cnt}/{total_cnt} avis...",
+                        )
+
+                    await _emit("in_progress", base_pct, f"Analyse IA · {prof_id} [{idx}/{total_p}]...")
+                    res = await ai_matching_agent.sync_avis_diagnoses_to_db(
+                        session=session,
+                        profile_name=prof_id,
+                        limit=limit,
+                        force_refresh=force_refresh,
+                        progress_callback=_on_progress,
+                        tenant_id=eff_tid,
+                    )
+                    agg_scanned = max(agg_scanned, int(res.get("total_scanned", 0)))
+                    agg_created += int(res.get("matches_created", 0))
+                    agg_updated += int(res.get("matches_updated", 0))
+                    step["status"] = "done"
+                    step["detail"] = f"{res.get('total_scanned', 0)} avis · {_time.monotonic() - t_start:.1f}s"
+
+            steps[-1]["status"] = "in_progress"
+            await _emit("in_progress", 95, "Invalidation & synchronisation des caches...")
+            invalidate_feed_cache(None if len(profiles) > 1 else profiles[0], prewarm=False, tenant_id=eff_tid)
+            await bump_feed_cache_epoch(None if len(profiles) > 1 else profiles[0], tenant_id=eff_tid)
+            steps[-1]["status"] = "done"
+            steps[-1]["detail"] = "OK"
+
+            summary = {
+                "total_scanned": agg_scanned,
+                "matches_created": agg_created,
+                "matches_updated": agg_updated,
+            }
+            await _emit(
+                "complete",
+                100,
+                f"Diagnostic IA terminé : {agg_scanned} avis · {agg_created} créés, {agg_updated} mis à jour",
+                extra=summary,
+            )
+            return summary
+        except Exception as exc:
+            for st in steps:
+                if st["status"] == "in_progress":
+                    st["status"] = "failed"
+                    st["detail"] = str(exc)[:120]
+            await _emit("failed", 100, f"Échec Diagnostic IA : {exc}", error=str(exc))
+            raise
 
 
 async def task_evaluate_notifications(
     ctx: Dict[str, Any],
     hours_lookback: int = 24,
+    tenant_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Evaluates tracked dossier lifecycle outcomes + new multi-sector matches and dispatches pending alerts."""
-    from src.database.session import async_session_factory
+    """Evaluates tracked dossier lifecycle outcomes + new multi-sector matches strictly per tenant."""
+    from src.database.session import system_db_session, tenant_db_session
     from src.engine.notification_watcher import (
         evaluate_new_matches_for_users,
         watch_tracked_dossiers,
     )
 
-    async with async_session_factory() as session:
-        dossier_res = await watch_tracked_dossiers(session)
-        match_res = await evaluate_new_matches_for_users(session, hours_lookback=hours_lookback)
+    sess_cm = tenant_db_session(tenant_id) if tenant_id else system_db_session()
+    async with sess_cm as session:
+        dossier_res = await watch_tracked_dossiers(session, tenant_id=tenant_id)
+        match_res = await evaluate_new_matches_for_users(session, hours_lookback=hours_lookback, tenant_id=tenant_id)
 
     # Best-effort external delivery flush (instant P0/P1 emails & webhooks)
     delivery_res: Dict[str, Any] = {}
     try:
         from src.services.alert_service import dispatch_pending_notification_deliveries
 
-        async with async_session_factory() as session:
+        flush_cm = tenant_db_session(tenant_id) if tenant_id else system_db_session()
+        async with flush_cm as session:
             delivery_res = await dispatch_pending_notification_deliveries(session)
     except Exception as e:
         logger.debug(f"Pending notification delivery flush skipped: {e}")
@@ -1395,10 +1414,11 @@ async def task_evaluate_notifications(
     }
 
 
-async def task_check_deadline_countdowns(ctx: Dict[str, Any]) -> Dict[str, Any]:
-    """Checks pre-bid dossiers approaching submission deadlines (J-3, J-1, H-6)."""
-    from src.database.session import async_session_factory
+async def task_check_deadline_countdowns(ctx: Dict[str, Any], tenant_id: Optional[str] = None) -> Dict[str, Any]:
+    """Checks pre-bid dossiers approaching submission deadlines (J-3, J-1, H-6) per tenant."""
+    from src.database.session import system_db_session, tenant_db_session
     from src.engine.notification_watcher import check_deadline_countdowns
 
-    async with async_session_factory() as session:
-        return await check_deadline_countdowns(session)
+    sess_cm = tenant_db_session(tenant_id) if tenant_id else system_db_session()
+    async with sess_cm as session:
+        return await check_deadline_countdowns(session, tenant_id=tenant_id)

@@ -201,6 +201,12 @@ async def ingest_dce_archive(
         t.attachment_available = True
         await session.commit()
 
+    try:
+        from src.ingestion.ao.dce_inbox import reclassify_ao_from_dce
+        await reclassify_ao_from_dce(int(ao_id), session=session, commit=True)
+    except Exception:
+        pass
+
     meta = {
         "ao_id": int(ao_id),
         "sha256": sha256,

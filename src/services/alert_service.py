@@ -85,8 +85,12 @@ async def dispatch_pending_notification_deliveries(
     session: AsyncSession,
     *,
     limit: int = 50,
+    tenant_id: Optional[object] = None,
 ) -> Dict[str, int]:
     """Flushes pending `email_instant` and `webhook` notification deliveries."""
+    from src.core.tenant_context import parse_tenant_uuid, use_tenant_context
+    from src.models.tenant import DEFAULT_TENANT_ID
+
     stmt = (
         select(NotificationDelivery, Notification)
         .join(Notification, NotificationDelivery.notification_id == Notification.id)
@@ -94,15 +98,17 @@ async def dispatch_pending_notification_deliveries(
             NotificationDelivery.status == "pending",
             NotificationDelivery.channel.in_(["email_instant", "webhook"]),
         )
-        .limit(limit)
     )
+    if tenant_id is not None:
+        stmt = stmt.where(Notification.tenant_id == parse_tenant_uuid(tenant_id))
+    stmt = stmt.limit(limit)
     rows = (await session.execute(stmt)).all()
     if not rows:
         return {"processed": 0, "sent": 0, "failed": 0}
 
     email_disp = EmailDispatcher()
     hook_disp = WebhookDispatcher()
-    pref_cache: Dict[str, Optional[NotificationPreference]] = {}
+    pref_cache: Dict[tuple[str, str], Optional[NotificationPreference]] = {}
 
     sent_cnt = 0
     failed_cnt = 0
@@ -110,16 +116,22 @@ async def dispatch_pending_notification_deliveries(
 
     for deliv, notif in rows:
         u_email = notif.user_email.strip().lower()
-        if u_email not in pref_cache:
-            pref_cache[u_email] = (
+        t_tid = parse_tenant_uuid(getattr(notif, "tenant_id", None), default=DEFAULT_TENANT_ID)
+        cache_key = (str(t_tid), u_email)
+        if cache_key not in pref_cache:
+            pref_cache[cache_key] = (
                 await session.execute(
-                    select(NotificationPreference).where(NotificationPreference.user_email == u_email)
+                    select(NotificationPreference).where(
+                        NotificationPreference.tenant_id == t_tid,
+                        NotificationPreference.user_email == u_email,
+                    )
                 )
             ).scalar_one_or_none()
-        pref = pref_cache[u_email]
+        pref = pref_cache[cache_key]
 
         notif_dict = {
             "id": str(notif.id),
+            "tenant_id": str(t_tid),
             "priority": notif.priority,
             "category": notif.category,
             "event_type": notif.event_type,
@@ -133,15 +145,16 @@ async def dispatch_pending_notification_deliveries(
 
         try:
             ok = False
-            if deliv.channel == "email_instant":
-                ok = await email_disp.send_notification_alert(notif_dict, u_email)
-            elif deliv.channel == "webhook":
-                target_hook = pref.webhook_url if pref else None
-                if target_hook:
-                    ok = await hook_disp.send_lifecycle_notification(target_hook, notif_dict)
-                else:
-                    deliv.status = "skipped_no_webhook"
-                    continue
+            with use_tenant_context(t_tid):
+                if deliv.channel == "email_instant":
+                    ok = await email_disp.send_notification_alert(notif_dict, u_email)
+                elif deliv.channel == "webhook":
+                    target_hook = pref.webhook_url if pref else None
+                    if target_hook:
+                        ok = await hook_disp.send_lifecycle_notification(target_hook, notif_dict)
+                    else:
+                        deliv.status = "skipped_no_webhook"
+                        continue
 
             if ok:
                 deliv.status = "sent"

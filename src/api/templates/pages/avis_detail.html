@@ -11,7 +11,7 @@
 {% endblock %}
 
 {% block content %}
-<div x-data="avisDetailPage({{ portal_id }})" class="max-w-4xl mx-auto space-y-3">
+<div x-data="avisDetailPage({{ portal_id }})" class="detail-container space-y-3">
     <!-- Loading / Error -->
     <div x-show="loading" class="doc-sheet rounded-2xl p-12 text-center text-xs text-slate-400">
         Chargement du document officiel Bon de Commande #{{ portal_id }}...
@@ -25,8 +25,9 @@
         <div class="space-y-3">
             {% include "partials/offer_top_toolbar.html" %}
 
-            <!-- 3-STAGE DECISION FUNNEL (Print unifies seamlessly via .doc-sheet print rules) -->
-            <article class="space-y-4 print:space-y-0 flex flex-col">
+            <!-- 3-STAGE DECISION FUNNEL + XL STICKY RAIL (Print unifies seamlessly via .doc-sheet print rules) -->
+            <div class="detail-grid">
+            <article class="detail-main space-y-4 print:space-y-0 flex flex-col min-w-0">
 
                 <!-- STAGE 1 CARD: QUALIFICATION & ELIGIBILITY GATE (1st Glance) -->
                 <section class="doc-sheet rounded-2xl overflow-hidden border-t-2 border-t-emerald-500/70">
@@ -364,10 +365,13 @@
                         </div>
                     </div>
                 </section>
-
-                <!-- ZONE 4: STICKY BOTTOM DECISION BAR -->
-                {% include "partials/offer_decision_bar.html" %}
             </article>
+
+            {% include "partials/offer_side_rail.html" %}
+            </div>
+
+            <!-- ZONE 4: STICKY BOTTOM DECISION BAR -->
+            {% include "partials/offer_decision_bar.html" %}
         </div>
     </template>
 

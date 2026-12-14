@@ -1,13 +1,15 @@
 import logging
 import uuid
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Request, Response, status
 from src.config.settings import settings
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.database.session import get_db_session
+from src.core.tenant_context import parse_tenant_uuid
+from src.database.session import get_db_session, system_db_session
+from src.models.tenant import DEFAULT_TENANT_ID
 from src.models.user import User as DBUser, ROLE_PERMISSIONS
 from src.api.auth import (
     User,
@@ -22,6 +24,7 @@ from src.api.auth import (
     record_failed_login,
     clear_failed_logins,
     get_user_profile_scope,
+    invalidate_auth_user_cache,
     set_user_profile_scope,
 )
 
@@ -87,7 +90,14 @@ async def login(
         )
 
     clear_failed_logins(req.username_or_email)
-    token = create_session_token(user.email, user.role)
+    token = create_session_token(
+        user.email,
+        user.role,
+        tenant_id=user.tenant_id,
+        user_id=user.id,
+        is_platform_admin=user.is_platform_admin,
+        token_version=user.token_version,
+    )
     _set_session_cookie(response, request, token)
     logger.info(f"User '{user.email}' logged in successfully with role '{user.role}' (profile: {user.default_profile})")
     return LoginResponse(token=token, user=user)
@@ -146,21 +156,37 @@ async def switch_demo_role(req: SwitchRoleRequest, request: Request, response: R
         is_active=user_data.get("is_active", True),
         default_profile=scope["default_profile"],
         allowed_profiles=scope["allowed_profiles"],
+        tenant_id=user_data.get("tenant_id") or str(DEFAULT_TENANT_ID),
+        is_platform_admin=bool(user_data.get("is_platform_admin", False)),
     )
-    token = create_session_token(user.email, user.role)
+    token = create_session_token(
+        user.email,
+        user.role,
+        tenant_id=user.tenant_id,
+        user_id=user.id,
+        is_platform_admin=user.is_platform_admin,
+        token_version=user.token_version,
+    )
     _set_session_cookie(response, request, token)
     return LoginResponse(token=token, user=user)
 
 @router.get("/users", response_model=List[User])
 async def list_team_users(
+    all_tenants: bool = Query(False, description="Platform admins only: list across all tenants"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin"]))
 ):
-    """Lists all configured team users from PostgreSQL database (falls back to memory store)"""
+    """Lists configured team users strictly within the caller's tenant workspace."""
+    caller_tid = parse_tenant_uuid(user.tenant_id)
     try:
         stmt = select(DBUser).order_by(DBUser.created_at.desc())
-        res = await session.execute(stmt)
-        db_users = res.scalars().all()
+        if not (all_tenants and user.is_platform_admin):
+            stmt = stmt.where(DBUser.tenant_id == caller_tid)
+        if all_tenants and user.is_platform_admin:
+            async with system_db_session() as sys_sess:
+                db_users = (await sys_sess.execute(stmt)).scalars().all()
+        else:
+            db_users = (await session.execute(stmt)).scalars().all()
         if db_users:
             result_users = []
             for u in db_users:
@@ -176,17 +202,23 @@ async def list_team_users(
                         avatar_color=u.avatar_color,
                         permissions=u.permissions,
                         is_active=u.is_active,
-                        default_profile=scope["default_profile"],
-                        allowed_profiles=scope["allowed_profiles"],
+                        tenant_id=str(getattr(u, "tenant_id", caller_tid)),
+                        is_platform_admin=bool(getattr(u, "is_platform_admin", False)),
+                        token_version=int(getattr(u, "token_version", 1) or 1),
+                        default_profile=getattr(u, "default_profile", None) or scope["default_profile"],
+                        allowed_profiles=getattr(u, "allowed_profiles", None) or scope["allowed_profiles"],
                     )
                 )
             return result_users
     except Exception as e:
         logger.debug(f"DB user query fallback: {e}")
 
-    # Fallback to seed accounts
+    # Fallback to seed accounts scoped by caller tenant
     fallback = []
     for d in SYSTEM_USERS.values():
+        d_tid = parse_tenant_uuid(d.get("tenant_id"))
+        if not (all_tenants and user.is_platform_admin) and d_tid != caller_tid:
+            continue
         scope = get_user_profile_scope(d["email"], d["role"])
         fallback.append(
             User(
@@ -199,6 +231,8 @@ async def list_team_users(
                 avatar_color=d["avatar_color"],
                 permissions=d.get("permissions") or ROLE_PERMISSIONS.get(d["role"], ROLE_PERMISSIONS["viewer"]),
                 is_active=d.get("is_active", True),
+                tenant_id=str(d_tid),
+                is_platform_admin=bool(d.get("is_platform_admin", False)),
                 default_profile=scope["default_profile"],
                 allowed_profiles=scope["allowed_profiles"],
             )
@@ -235,6 +269,15 @@ async def create_user(
             detail=f"Rôle invalide '{req.role}'. Choix autorisés: {list(ROLE_PERMISSIONS.keys())}"
         )
 
+    admin_tenant_uuid = parse_tenant_uuid(admin.tenant_id)
+    if req.tenant_id:
+        requested_tid = parse_tenant_uuid(req.tenant_id)
+        if requested_tid != admin_tenant_uuid and not admin.is_platform_admin:
+            raise HTTPException(status_code=403, detail="Création d'utilisateur dans un autre workspace refusée.")
+        target_tenant_uuid = requested_tid
+    else:
+        target_tenant_uuid = admin_tenant_uuid
+
     # 1. Attempt PostgreSQL user creation
     try:
         # Check uniqueness
@@ -245,6 +288,7 @@ async def create_user(
 
         new_db_user = DBUser(
             id=uuid.uuid4(),
+            tenant_id=target_tenant_uuid,
             email=clean_email,
             username=clean_username,
             password_hash=hash_password(req.password),
@@ -252,14 +296,18 @@ async def create_user(
             role=req.role,
             title=req.title.strip(),
             avatar_color=req.avatar_color,
-            is_active=True
+            is_active=True,
+            is_platform_admin=False,
+            default_profile=clean_default_prof,
+            allowed_profiles=clean_allowed,
         )
         session.add(new_db_user)
         await session.commit()
         await session.refresh(new_db_user)
 
         set_user_profile_scope(new_db_user.email, clean_default_prof, clean_allowed)
-        logger.info(f"Admin {admin.email} created user {new_db_user.email} in DB with role {new_db_user.role}")
+        invalidate_auth_user_cache(new_db_user.email)
+        logger.info(f"Admin {admin.email} created user {new_db_user.email} in tenant {target_tenant_uuid} with role {new_db_user.role}")
         return User(
             id=str(new_db_user.id),
             email=new_db_user.email,
@@ -270,6 +318,8 @@ async def create_user(
             avatar_color=new_db_user.avatar_color,
             permissions=new_db_user.permissions,
             is_active=new_db_user.is_active,
+            tenant_id=str(target_tenant_uuid),
+            is_platform_admin=False,
             default_profile=clean_default_prof,
             allowed_profiles=clean_allowed,
         )
@@ -295,10 +345,13 @@ async def create_user(
         "title": req.title.strip(),
         "avatar_color": req.avatar_color,
         "permissions": ROLE_PERMISSIONS[req.role],
-        "is_active": True
+        "is_active": True,
+        "tenant_id": str(target_tenant_uuid),
+        "is_platform_admin": False,
     }
     SYSTEM_USERS[clean_email] = user_dict
     set_user_profile_scope(clean_email, clean_default_prof, clean_allowed)
+    invalidate_auth_user_cache(clean_email)
 
     return User(
         id=user_id,
@@ -310,6 +363,8 @@ async def create_user(
         avatar_color=req.avatar_color,
         permissions=ROLE_PERMISSIONS[req.role],
         is_active=True,
+        tenant_id=str(target_tenant_uuid),
+        is_platform_admin=False,
         default_profile=clean_default_prof,
         allowed_profiles=clean_allowed,
     )
@@ -331,19 +386,36 @@ async def update_user_access(
         )
 
     set_user_profile_scope(clean_email, req.default_profile, req.allowed_profiles)
+    invalidate_auth_user_cache(clean_email)
     scope = get_user_profile_scope(clean_email, req.role)
 
-    # 1. Update in PostgreSQL if present
+    if clean_email in SYSTEM_USERS:
+        SYSTEM_USERS[clean_email]["role"] = req.role
+        SYSTEM_USERS[clean_email]["permissions"] = ROLE_PERMISSIONS[req.role]
+        if req.is_active is not None:
+            SYSTEM_USERS[clean_email]["is_active"] = req.is_active
+
+    # 1. Update in PostgreSQL if present (enforcing same-tenant scope unless platform admin)
+    admin_tid = parse_tenant_uuid(admin.tenant_id)
     try:
         stmt = select(DBUser).where(DBUser.email.ilike(clean_email))
         res = await session.execute(stmt)
         db_user = res.scalar_one_or_none()
         if db_user:
+            if not admin.is_platform_admin and getattr(db_user, "tenant_id", admin_tid) != admin_tid:
+                raise HTTPException(status_code=403, detail="Modification d'un utilisateur d'un autre workspace refusée.")
             db_user.role = req.role
             if req.is_active is not None:
                 db_user.is_active = req.is_active
+            if hasattr(db_user, "default_profile"):
+                db_user.default_profile = scope["default_profile"]
+            if hasattr(db_user, "allowed_profiles"):
+                db_user.allowed_profiles = scope["allowed_profiles"]
+            if hasattr(db_user, "token_version"):
+                db_user.token_version = int(getattr(db_user, "token_version", 1) or 1) + 1
             await session.commit()
             await session.refresh(db_user)
+            invalidate_auth_user_cache(clean_email)
             return User(
                 id=str(db_user.id),
                 email=db_user.email,
@@ -354,9 +426,14 @@ async def update_user_access(
                 avatar_color=db_user.avatar_color,
                 permissions=db_user.permissions,
                 is_active=db_user.is_active,
+                tenant_id=str(getattr(db_user, "tenant_id", admin_tid)),
+                is_platform_admin=bool(getattr(db_user, "is_platform_admin", False)),
+                token_version=int(getattr(db_user, "token_version", 1) or 1),
                 default_profile=scope["default_profile"],
                 allowed_profiles=scope["allowed_profiles"],
             )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.debug(f"DB update_user_access fallback: {e}")
 
@@ -365,10 +442,14 @@ async def update_user_access(
         raise HTTPException(status_code=404, detail=f"Utilisateur '{clean_email}' introuvable.")
 
     u = SYSTEM_USERS[clean_email]
+    u_tid = parse_tenant_uuid(u.get("tenant_id"))
+    if not admin.is_platform_admin and u_tid != admin_tid:
+        raise HTTPException(status_code=403, detail="Modification d'un utilisateur d'un autre workspace refusée.")
     u["role"] = req.role
     u["permissions"] = ROLE_PERMISSIONS[req.role]
     if req.is_active is not None:
         u["is_active"] = req.is_active
+    u["token_version"] = int(u.get("token_version", 1) or 1) + 1
 
     return User(
         id=u["id"],
@@ -380,6 +461,9 @@ async def update_user_access(
         avatar_color=u["avatar_color"],
         permissions=u["permissions"],
         is_active=u["is_active"],
+        tenant_id=str(u_tid),
+        is_platform_admin=bool(u.get("is_platform_admin", False)),
+        token_version=u["token_version"],
         default_profile=scope["default_profile"],
         allowed_profiles=scope["allowed_profiles"],
     )

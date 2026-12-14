@@ -49,8 +49,13 @@ def build_supplier_search_links(designation: str, specs: str = "") -> Dict[str, 
     }
 
 
-def load_prep_fallback(portal_id: int) -> Optional[Dict[str, Any]]:
-    path = PREPARATIONS_FALLBACK_DIR / f"prep_{portal_id}.json"
+def _tenant_prep_dir(tenant_id: Optional[object] = None) -> Path:
+    from src.core.tenant_context import tenant_scoped_dir
+    return tenant_scoped_dir(PREPARATIONS_FALLBACK_DIR, tenant_id)
+
+
+def load_prep_fallback(portal_id: int, tenant_id: Optional[object] = None) -> Optional[Dict[str, Any]]:
+    path = _tenant_prep_dir(tenant_id) / f"prep_{portal_id}.json"
     if not path.exists():
         return None
     try:
@@ -60,10 +65,11 @@ def load_prep_fallback(portal_id: int) -> Optional[Dict[str, Any]]:
         return None
 
 
-def save_prep_fallback(portal_id: int, payload: Dict[str, Any]) -> None:
+def save_prep_fallback(portal_id: int, payload: Dict[str, Any], tenant_id: Optional[object] = None) -> None:
     try:
-        PREPARATIONS_FALLBACK_DIR.mkdir(parents=True, exist_ok=True)
-        path = PREPARATIONS_FALLBACK_DIR / f"prep_{portal_id}.json"
+        base_dir = _tenant_prep_dir(tenant_id)
+        base_dir.mkdir(parents=True, exist_ok=True)
+        path = base_dir / f"prep_{portal_id}.json"
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     except Exception as exc:
         logger.warning(f"Failed to save fallback prep for #{portal_id}: {exc}")

@@ -48,6 +48,7 @@ from src.api.routes.shares import router as shares_router
 from src.api.routes.radar_shares import router as radar_shares_router
 from src.api.routes.subscriptions import router as subscriptions_router
 from src.api.routes.notifications import router as notifications_router
+from src.api.routes.tenants import router as tenants_router
 
 logger = logging.getLogger(__name__)
 
@@ -132,9 +133,15 @@ app.add_middleware(
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
+    from src.core.tenant_context import reset_tenant_context, set_tenant_context
+
     req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
     start = time.perf_counter()
-    response = await call_next(request)
+    ctx_token = set_tenant_context(None)
+    try:
+        response = await call_next(request)
+    finally:
+        reset_tenant_context(ctx_token)
     elapsed_ms = (time.perf_counter() - start) * 1000.0
     response.headers.setdefault("X-Request-ID", req_id)
     response.headers.setdefault("X-Process-Time-Ms", f"{elapsed_ms:.1f}")
@@ -209,6 +216,7 @@ app.include_router(shares_router)
 app.include_router(radar_shares_router)
 app.include_router(subscriptions_router)
 app.include_router(notifications_router)
+app.include_router(tenants_router)
 
 # Mount static files directory if present
 if STATIC_DIR.exists():
@@ -217,10 +225,10 @@ if STATIC_DIR.exists():
 
 async def _startup_seed_users():
     from src.api.auth import seed_initial_users_to_db
-    from src.database.session import async_session_factory
+    from src.database.session import system_db_session
 
     try:
-        async with async_session_factory() as session:
+        async with system_db_session() as session:
             await seed_initial_users_to_db(session)
     except Exception as e:
         logger.debug(f"Startup user seed skipped: {e}")
@@ -387,6 +395,9 @@ def load_dashboard_html() -> str:
         return _DASHBOARD_HTML_CACHE[1]
 
     html = template_path.read_text(encoding="utf-8")
+    sprite_path = TEMPLATES_DIR / "partials" / "_icon_sprite.html"
+    if sprite_path.exists() and "<!-- ICON_SPRITE_PLACEHOLDER -->" in html:
+        html = html.replace("<!-- ICON_SPRITE_PLACEHOLDER -->", sprite_path.read_text(encoding="utf-8"), 1)
     if has_tw:
         import re
         html = re.sub(
@@ -430,8 +441,6 @@ async def _resolve_tender_og_info(portal_id: int, session: AsyncSession) -> Opti
     except Exception as e:
         logger.debug(f"OG lookup DB fallback for #{portal_id}: {e}")
 
-    cached_diag = ai_matching_agent.get_cached_diagnosis(portal_id)
-
     if tender:
         dl_str = "En cours"
         if tender.deadline_at:
@@ -444,27 +453,12 @@ async def _resolve_tender_og_info(portal_id: int, session: AsyncSession) -> Opti
             "buyer_name": tender.buyer.official_name if tender.buyer else "Acheteur Public",
             "execution_location": tender.execution_location or "Maroc",
             "deadline_display": dl_str,
-            "matching_rate": cached_diag.matching_rate if cached_diag else None,
-            "primary_domain": cached_diag.primary_domain if cached_diag else "",
-            "verdict": cached_diag.verdict if cached_diag else "",
-            "hardware_dependency": cached_diag.hardware_dependency if cached_diag else "",
-            "detected_technologies": cached_diag.detected_technologies if cached_diag else [],
-        }
-
-    if cached_diag:
-        return {
-            "portal_id": portal_id,
-            "reference": f"#{portal_id}",
-            "source_type": "BDC",
-            "title": cached_diag.diagnostic_summary[:140],
-            "buyer_name": "Marchés Publics Maroc",
-            "execution_location": "Maroc",
-            "deadline_display": "Voir fiche",
-            "matching_rate": cached_diag.matching_rate,
-            "primary_domain": cached_diag.primary_domain,
-            "verdict": cached_diag.verdict,
-            "hardware_dependency": cached_diag.hardware_dependency,
-            "detected_technologies": cached_diag.detected_technologies,
+            # Public unauthenticated OG cards expose only public portal metadata, never proprietary AI fit/verdicts
+            "matching_rate": None,
+            "primary_domain": tender.main_category or "",
+            "verdict": "",
+            "hardware_dependency": "",
+            "detected_technologies": [],
         }
 
     return None

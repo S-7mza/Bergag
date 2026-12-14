@@ -32,13 +32,24 @@ AO_BRIEFS_DIR = Path("data/ao_briefs")
 VALID_DECISIONS = {"", "GO", "STUDY", "NO-GO"}
 
 
-def _brief_path(portal_id: int) -> Path:
-    AO_BRIEFS_DIR.mkdir(parents=True, exist_ok=True)
-    return AO_BRIEFS_DIR / f"ao_brief_{portal_id}.json"
+def _brief_path(portal_id: int, tenant_id: Optional[object] = None) -> Path:
+    from src.core.tenant_context import tenant_scoped_dir
+
+    target_dir = tenant_scoped_dir(AO_BRIEFS_DIR, tenant_id)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    return target_dir / f"ao_brief_{portal_id}.json"
 
 
-def load_ao_brief(portal_id: int) -> Dict[str, Any]:
-    path = AO_BRIEFS_DIR / f"ao_brief_{portal_id}.json"
+def _brief_images_dir(tenant_id: Optional[object] = None) -> Path:
+    from src.core.tenant_context import tenant_scoped_dir
+
+    return tenant_scoped_dir(AI_BRIEF_IMAGES_DIR, tenant_id)
+
+
+def load_ao_brief(portal_id: int, tenant_id: Optional[object] = None) -> Dict[str, Any]:
+    from src.core.tenant_context import tenant_scoped_dir
+
+    path = tenant_scoped_dir(AO_BRIEFS_DIR, tenant_id) / f"ao_brief_{portal_id}.json"
     if not path.exists():
         return {
             "portal_id": portal_id,
@@ -75,8 +86,9 @@ def save_ao_brief(
     summary: str,
     updated_by: str,
     validation_history: Optional[Dict[str, Any]] = None,
+    tenant_id: Optional[object] = None,
 ) -> Dict[str, Any]:
-    existing = load_ao_brief(portal_id)
+    existing = load_ao_brief(portal_id, tenant_id=tenant_id)
     eff_hist = validation_history if validation_history is not None else existing.get("validation_history")
     payload = {
         "portal_id": portal_id,
@@ -86,7 +98,9 @@ def save_ao_brief(
         "updated_by": updated_by,
         "validation_history": eff_hist,
     }
-    _brief_path(portal_id).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    _brief_path(portal_id, tenant_id=tenant_id).write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return payload
 
 
@@ -336,6 +350,11 @@ def build_ao_ai_prompt(
     estimation = getattr(ao_detail, "estimation_mad", None)
     caution = getattr(ao_detail, "caution_provisoire_mad", None)
     procedure_type = getattr(ao_detail, "procedure_type", None) or "AOO"
+    procedure_label = getattr(ao_detail, "procedure_label", None)
+    contract_form = getattr(ao_detail, "contract_form", None) or "non_determine"
+    ao_type_meta = getattr(ao_detail, "ao_type_meta", None) or {}
+    form_display = ao_type_meta.get("form_display") or contract_form
+    is_offre_spontanee = bool(getattr(ao_detail, "is_offre_spontanee", False))
     attribution_mode = getattr(ao_detail, "attribution_mode", None) or "Moins-disant"
     visite_oblig = getattr(ao_detail, "visite_obligatoire", False)
     visite_date = getattr(ao_detail, "visite_date", None)
@@ -421,7 +440,8 @@ Réalise un audit approfondi de cet Appel d'Offres (AO) et de TOUTES les pièces
 - Référence : {tender.reference} (ID Bergag: {tender.portal_id})
 - Objet : {tender.title}
 - Acheteur public : {buyer_name}
-- Procédure / Mode d'attribution : {procedure_type} / {attribution_mode}
+- Procédure / Mode d'attribution : {procedure_type}{f" ({procedure_label})" if procedure_label else ""} / {attribution_mode}
+- Type / Forme du marché (Décret 2-22-431) : {form_display}{" · Offre spontanée" if is_offre_spontanee else ""}
 - Date limite de remise des plis : {deadline_str}
 - Lieu d'exécution : {getattr(tender, "execution_location", None) or "Non précisé"}
 - Estimation de l'Administration : {est_line}
@@ -709,6 +729,9 @@ class ApplyAiProposalsRequest(BaseModel):
     sourcing_items: List[Dict[str, Any]] = []
     apply_references: bool = False
     references_requises: Optional[List[str]] = None
+    apply_contract_type: bool = False
+    contract_form: Optional[str] = None
+    is_offre_spontanee: Optional[bool] = None
 
 
 async def _ensure_bdc_zip_cached(
@@ -989,9 +1012,12 @@ async def get_ao_ai_brief(
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Returns the saved AI summary, Go/No-Go decision, validation audit, and pending proposals."""
-    saved = load_ao_brief(portal_id)
-    proposals = await _build_brief_proposals_safe(portal_id, saved.get("summary") or "", session)
-    return {**saved, "proposals": proposals}
+    from src.core.tenant_context import use_tenant_context
+
+    with use_tenant_context(user.tenant_id):
+        saved = load_ao_brief(portal_id)
+        proposals = await _build_brief_proposals_safe(portal_id, saved.get("summary") or "", session)
+        return {**saved, "proposals": proposals}
 
 
 @router.post("/api/tenders/{portal_id}/ai-brief")
@@ -1328,6 +1354,36 @@ async def apply_ao_ai_proposals(
             updated_references = cleaned_refs
             applied_sections.append("references")
 
+    if payload.apply_contract_type and (payload.contract_form or payload.is_offre_spontanee is not None):
+        from src.engine.ao_classifier import CONTRACT_FORM_LABELS
+        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        if ao_row is not None:
+            if payload.contract_form in CONTRACT_FORM_LABELS:
+                ao_row.contract_form = payload.contract_form
+            if payload.is_offre_spontanee is not None:
+                ao_row.is_offre_spontanee = bool(payload.is_offre_spontanee)
+            meta = dict(ao_row.ao_type_meta or {})
+            meta["confidence"] = "ai_verified"
+            meta["form_display"] = CONTRACT_FORM_LABELS.get(ao_row.contract_form, ao_row.contract_form)
+            meta["form_short"] = meta["form_display"]
+            ao_row.ao_type_meta = meta
+            tags = [t for t in (ao_row.ao_type_tags or []) if t not in ("non_determine", "ordinaire")]
+            form_tag_map = {
+                "cadre": "marche_cadre",
+                "reconductible": "marche_reconductible",
+                "tranches_conditionnelles": "tranches_conditionnelles",
+                "conception_realisation": "conception_realisation",
+                "ordinaire": "ordinaire",
+            }
+            mapped_tag = form_tag_map.get(ao_row.contract_form)
+            if mapped_tag and mapped_tag not in tags:
+                tags.append(mapped_tag)
+            if ao_row.is_offre_spontanee and "offre_spontanee" not in tags:
+                tags.append("offre_spontanee")
+            ao_row.ao_type_tags = tags
+            await session.commit()
+            applied_sections.append("contract_type")
+
     # Record validation audit history onto ao_brief_{portal_id}.json
     existing_brief = load_ao_brief(portal_id)
     brief_decision = existing_brief.get("decision") or ""
@@ -1382,7 +1438,7 @@ async def upload_ai_brief_image(
     raw = await file.read()
     if not raw or len(raw) > 5 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Image vide ou > 5 Mo.")
-    target_dir = AI_BRIEF_IMAGES_DIR / str(portal_id)
+    target_dir = _brief_images_dir(user.tenant_id) / str(portal_id)
     target_dir.mkdir(parents=True, exist_ok=True)
     fname = f"{uuid.uuid4().hex[:16]}.{ext}"
     (target_dir / fname).write_bytes(raw)
@@ -1390,11 +1446,15 @@ async def upload_ai_brief_image(
 
 
 @router.get("/api/tenders/{portal_id}/ai-brief/image/{filename}")
-async def get_ai_brief_image(portal_id: int, filename: str):
-    """Serves a stored AI brief screenshot/image."""
+async def get_ai_brief_image(
+    portal_id: int,
+    filename: str,
+    user: User = Depends(get_current_user),
+):
+    """Serves a stored AI brief screenshot/image strictly from the authenticated tenant workspace."""
     if not re.fullmatch(r"[a-f0-9]+\.(?:png|jpg|jpeg|webp|gif)", filename):
         raise HTTPException(status_code=400, detail="Nom de fichier invalide.")
-    fpath = AI_BRIEF_IMAGES_DIR / str(portal_id) / filename
+    fpath = _brief_images_dir(user.tenant_id) / str(portal_id) / filename
     if not fpath.is_file():
         raise HTTPException(status_code=404, detail="Image introuvable.")
     return FileResponse(fpath)

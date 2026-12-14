@@ -1,10 +1,13 @@
 import uuid
 from datetime import datetime
 from typing import List, Optional
-from sqlalchemy import Boolean, DateTime, String, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, func
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from src.models.base import Base, TimestampMixin
+from src.models.tenant import DEFAULT_TENANT_ID
+
+JSONType = JSON().with_variant(JSONB, "postgresql")
 
 # Default Permissions Matrix by Role
 ROLE_PERMISSIONS = {
@@ -40,6 +43,17 @@ class User(Base, TimestampMixin):
     title: Mapped[str] = mapped_column(String(128), default="Collaborateur", nullable=False)
     avatar_color: Mapped[str] = mapped_column(String(32), default="emerald", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    token_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    default_profile: Mapped[str] = mapped_column(String(128), default="special_ai_hybrid", nullable=False)
+    allowed_profiles: Mapped[List[str]] = mapped_column(JSONType, default=lambda: ["*"], nullable=False)
 
     @property
     def permissions(self) -> List[str]:

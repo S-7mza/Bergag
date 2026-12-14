@@ -26,7 +26,9 @@ document.addEventListener('alpine:init', () => {
             const qs = new URLSearchParams(window.location.search);
             const qProf = qs.get('profile') || qs.get('sector');
             if (qProf) return _normalizeSector(qProf);
-            const saved = localStorage.getItem('bergag_active_profile') || localStorage.getItem('bergag_selected_profile');
+            const saved = window.BergagAPI?.getActiveProfile
+                ? window.BergagAPI.getActiveProfile('')
+                : (localStorage.getItem('bergag_active_profile') || localStorage.getItem('bergag_selected_profile'));
             if (saved) return _normalizeSector(saved);
             const ssrDef = window.__BERGAG_SSR_USER__?.default_profile;
             if (ssrDef) return _normalizeSector(ssrDef);
@@ -169,8 +171,12 @@ document.addEventListener('alpine:init', () => {
             const changed = normalized !== this.sector;
             this.sector = normalized;
             try {
-                localStorage.setItem('bergag_active_profile', normalized);
-                localStorage.setItem('bergag_selected_profile', normalized);
+                if (window.BergagAPI?.setActiveProfile) {
+                    window.BergagAPI.setActiveProfile(normalized);
+                } else {
+                    localStorage.setItem('bergag_active_profile', normalized);
+                    localStorage.setItem('bergag_selected_profile', normalized);
+                }
             } catch (e) {}
             if (!changed && !forceRefresh) return false;
 

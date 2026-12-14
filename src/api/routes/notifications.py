@@ -211,8 +211,14 @@ async def _resolve_live_match_scores(
     rows: List[Notification],
     default_sector: str,
     out_published_at: Optional[Dict[int, str]] = None,
+    tenant_id: Optional[object] = None,
 ) -> Dict[Tuple[int, str], float]:
     """Resolves live ScoringCascade `match_score` values so Bell badges never show stale AI/XYZ numbers."""
+    from src.core.tenant_context import parse_tenant_uuid
+    from src.models.tenant import DEFAULT_TENANT_ID
+
+    eff_tid = parse_tenant_uuid(tenant_id)
+    tid_str = str(eff_tid)
     needed: Dict[Tuple[int, str], str] = {}
     for n in rows:
         payload = n.payload or {}
@@ -231,7 +237,7 @@ async def _resolve_live_match_scores(
 
     resolved: Dict[Tuple[int, str], float] = {}
 
-    # 1. Fast path: O(1) lookup from in-memory Feed score cache when already populated
+    # 1. Fast path: O(1) lookup from in-memory Feed score cache when already populated for this tenant
     try:
         from src.api.routes.feed import _FEED_SCORED_CACHE
 
@@ -239,7 +245,9 @@ async def _resolve_live_match_scores(
         target_secs = {sec for _, sec in needed.keys()}
         for sec in target_secs:
             for src_kind in ("bdc", "ao"):
-                cached_entry = _FEED_SCORED_CACHE.get((sec, src_kind))
+                cached_entry = _FEED_SCORED_CACHE.get((tid_str, sec, src_kind))
+                if not cached_entry and eff_tid == DEFAULT_TENANT_ID:
+                    cached_entry = _FEED_SCORED_CACHE.get((sec, src_kind))
                 if cached_entry and isinstance(cached_entry[1], list):
                     for it in cached_entry[1]:
                         pid_val = getattr(it, "portal_id", None)
@@ -288,7 +296,7 @@ async def _resolve_live_match_scores(
                     continue
                 if sec not in profiles_cache:
                     try:
-                        profiles_cache[sec] = load_profile(sec)
+                        profiles_cache[sec] = load_profile(sec, tenant_id=eff_tid)
                     except Exception:
                         profiles_cache[sec] = None
                 prof_obj = profiles_cache[sec]
@@ -445,9 +453,13 @@ async def list_notifications(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
     clean_sector = _resolve_sector_filter(sector)
     filters = [
+        Notification.tenant_id == tid,
         Notification.user_email == clean_email,
         Notification.archived_at.is_(None),
     ]
@@ -485,6 +497,7 @@ async def list_notifications(
     )
 
     unread_filters = [
+        Notification.tenant_id == tid,
         Notification.user_email == clean_email,
         Notification.archived_at.is_(None),
         Notification.is_read.is_(False),
@@ -514,7 +527,10 @@ async def list_notifications(
 
     pref = (
         await session.execute(
-            select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+            select(NotificationPreference).where(
+                NotificationPreference.tenant_id == tid,
+                NotificationPreference.user_email == clean_email,
+            )
         )
     ).scalar_one_or_none()
     last_seen_iso = pref.last_seen_at.isoformat() if (pref and pref.last_seen_at) else None
@@ -530,6 +546,7 @@ async def list_notifications(
         rows=rows,
         default_sector=default_sec,
         out_published_at=live_published_at,
+        tenant_id=tid,
     )
 
     return {
@@ -555,9 +572,13 @@ async def get_unread_count(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
     clean_sector = _resolve_sector_filter(sector)
     unread_filters = [
+        Notification.tenant_id == tid,
         Notification.user_email == clean_email,
         Notification.archived_at.is_(None),
         Notification.is_read.is_(False),
@@ -613,6 +634,9 @@ async def mark_notification_read(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     try:
         nid = uuid.UUID(notification_id)
     except ValueError:
@@ -621,6 +645,7 @@ async def mark_notification_read(
         await session.execute(
             select(Notification).where(
                 Notification.id == nid,
+                Notification.tenant_id == tid,
                 Notification.user_email == user.email.strip().lower(),
             )
         )
@@ -639,10 +664,14 @@ async def mark_all_notifications_read(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
     clean_sector = _resolve_sector_filter(sector)
     now = datetime.now(timezone.utc)
     where_clauses = [
+        Notification.tenant_id == tid,
         Notification.user_email == clean_email,
         Notification.is_read.is_(False),
     ]
@@ -656,7 +685,10 @@ async def mark_all_notifications_read(
     if not clean_sector:
         pref = (
             await session.execute(
-                select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+                select(NotificationPreference).where(
+                    NotificationPreference.tenant_id == tid,
+                    NotificationPreference.user_email == clean_email,
+                )
             )
         ).scalar_one_or_none()
         if pref is not None:
@@ -676,10 +708,14 @@ async def clear_all_notifications(
     and advances last_seen_at so only genuinely NEW Avis/AO and followed dossier
     outcomes appear next time. Dedupe keys are preserved so cleared items never return.
     """
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
     clean_sector = _resolve_sector_filter(sector)
     now = datetime.now(timezone.utc)
     where_clauses = [
+        Notification.tenant_id == tid,
         Notification.user_email == clean_email,
         Notification.archived_at.is_(None),
     ]
@@ -693,11 +729,19 @@ async def clear_all_notifications(
     if not clean_sector:
         pref = (
             await session.execute(
-                select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+                select(NotificationPreference).where(
+                    NotificationPreference.tenant_id == tid,
+                    NotificationPreference.user_email == clean_email,
+                )
             )
         ).scalar_one_or_none()
         if pref is None:
-            pref = NotificationPreference(id=uuid.uuid4(), user_email=clean_email, last_seen_at=now)
+            pref = NotificationPreference(
+                id=uuid.uuid4(),
+                tenant_id=tid,
+                user_email=clean_email,
+                last_seen_at=now,
+            )
             session.add(pref)
         else:
             pref.last_seen_at = now
@@ -711,6 +755,9 @@ async def archive_notification(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     try:
         nid = uuid.UUID(notification_id)
     except ValueError:
@@ -719,6 +766,7 @@ async def archive_notification(
         await session.execute(
             select(Notification).where(
                 Notification.id == nid,
+                Notification.tenant_id == tid,
                 Notification.user_email == user.email.strip().lower(),
             )
         )
@@ -738,18 +786,25 @@ async def get_notification_preferences(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid, use_tenant_context
+
+    tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
-    await ensure_user_notification_defaults(
-        session,
-        user_email=clean_email,
-        default_profile=user.default_profile,
-        allowed_profiles=user.allowed_profiles,
-    )
-    pref = (
-        await session.execute(
-            select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+    with use_tenant_context(tid):
+        await ensure_user_notification_defaults(
+            session,
+            user_email=clean_email,
+            default_profile=user.default_profile,
+            allowed_profiles=user.allowed_profiles,
         )
-    ).scalar_one_or_none()
+        pref = (
+            await session.execute(
+                select(NotificationPreference).where(
+                    NotificationPreference.tenant_id == tid,
+                    NotificationPreference.user_email == clean_email,
+                )
+            )
+        ).scalar_one_or_none()
     return _serialize_pref(pref)
 
 
@@ -759,14 +814,20 @@ async def update_notification_preferences(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
     pref = (
         await session.execute(
-            select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+            select(NotificationPreference).where(
+                NotificationPreference.tenant_id == tid,
+                NotificationPreference.user_email == clean_email,
+            )
         )
     ).scalar_one_or_none()
     if pref is None:
-        pref = NotificationPreference(id=uuid.uuid4(), user_email=clean_email)
+        pref = NotificationPreference(id=uuid.uuid4(), tenant_id=tid, user_email=clean_email)
         session.add(pref)
 
     pref.timezone = req.timezone
@@ -788,31 +849,38 @@ async def list_notification_rules(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    clean_email = user.email.strip().lower()
-    await ensure_user_notification_defaults(
-        session,
-        user_email=clean_email,
-        default_profile=user.default_profile,
-        allowed_profiles=user.allowed_profiles,
-    )
-    rules = (
-        await session.execute(
-            select(NotificationRule)
-            .where(NotificationRule.user_email == clean_email)
-            .order_by(NotificationRule.tier, NotificationRule.created_at)
-        )
-    ).scalars().all()
+    from src.core.tenant_context import parse_tenant_uuid, use_tenant_context
 
-    allowed_sectors = []
-    for p in load_all_profiles():
-        if p.profile_id and user_can_access_profile(user, p.profile_id):
-            allowed_sectors.append(
-                {
-                    "id": p.profile_id,
-                    "name": p.profile_name,
-                    "icon": p.icon or DEFAULT_SECTOR_ICONS.get(p.profile_id, "🏷️"),
-                }
+    tid = parse_tenant_uuid(user.tenant_id)
+    clean_email = user.email.strip().lower()
+    with use_tenant_context(tid):
+        await ensure_user_notification_defaults(
+            session,
+            user_email=clean_email,
+            default_profile=user.default_profile,
+            allowed_profiles=user.allowed_profiles,
+        )
+        rules = (
+            await session.execute(
+                select(NotificationRule)
+                .where(
+                    NotificationRule.tenant_id == tid,
+                    NotificationRule.user_email == clean_email,
+                )
+                .order_by(NotificationRule.tier, NotificationRule.created_at)
             )
+        ).scalars().all()
+
+        allowed_sectors = []
+        for p in load_all_profiles(tenant_id=tid):
+            if p.profile_id and user_can_access_profile(user, p.profile_id):
+                allowed_sectors.append(
+                    {
+                        "id": p.profile_id,
+                        "name": p.profile_name,
+                        "icon": p.icon or DEFAULT_SECTOR_ICONS.get(p.profile_id, "🏷️"),
+                    }
+                )
 
     return {
         "rules": [_serialize_rule(r) for r in rules],
@@ -826,9 +894,13 @@ async def create_notification_rule(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     sectors = _validate_user_sectors(user, req.profile_ids)
     rule = NotificationRule(
         id=uuid.uuid4(),
+        tenant_id=tid,
         user_email=user.email.strip().lower(),
         name=req.name.strip(),
         tier=req.tier,
@@ -858,6 +930,9 @@ async def update_notification_rule(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     try:
         rid = uuid.UUID(rule_id)
     except ValueError:
@@ -866,6 +941,7 @@ async def update_notification_rule(
         await session.execute(
             select(NotificationRule).where(
                 NotificationRule.id == rid,
+                NotificationRule.tenant_id == tid,
                 NotificationRule.user_email == user.email.strip().lower(),
             )
         )
@@ -899,6 +975,9 @@ async def delete_notification_rule(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     try:
         rid = uuid.UUID(rule_id)
     except ValueError:
@@ -907,6 +986,7 @@ async def delete_notification_rule(
         await session.execute(
             select(NotificationRule).where(
                 NotificationRule.id == rid,
+                NotificationRule.tenant_id == tid,
                 NotificationRule.user_email == user.email.strip().lower(),
             )
         )
@@ -925,17 +1005,20 @@ async def preview_notification_rule(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import use_tenant_context
+
     sectors = _validate_user_sectors(user, req.profile_ids)
     rule_dict = req.model_dump()
     rule_dict["profile_ids"] = sectors
     rule_dict["is_active"] = True
     allowed = ["*"] if user.role == "admin" else list(user.allowed_profiles or [])
-    return await preview_rule_matches(
-        session,
-        rule_data=rule_dict,
-        allowed_profiles=allowed,
-        days=days,
-    )
+    with use_tenant_context(user.tenant_id):
+        return await preview_rule_matches(
+            session,
+            rule_data=rule_dict,
+            allowed_profiles=allowed,
+            days=days,
+        )
 
 
 @router.get("/watches")
@@ -943,10 +1026,16 @@ async def list_entity_watches(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     rows = (
         await session.execute(
             select(EntityWatch)
-            .where(EntityWatch.user_email == user.email.strip().lower())
+            .where(
+                EntityWatch.tenant_id == tid,
+                EntityWatch.user_email == user.email.strip().lower(),
+            )
             .order_by(desc(EntityWatch.created_at))
         )
     ).scalars().all()
@@ -959,11 +1048,15 @@ async def toggle_entity_watch(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
     clean_key = req.entity_key.strip()
     existing = (
         await session.execute(
             select(EntityWatch).where(
+                EntityWatch.tenant_id == tid,
                 EntityWatch.user_email == clean_email,
                 EntityWatch.entity_type == req.entity_type,
                 EntityWatch.entity_key == clean_key,
@@ -982,6 +1075,7 @@ async def toggle_entity_watch(
 
     watch = EntityWatch(
         id=uuid.uuid4(),
+        tenant_id=tid,
         user_email=clean_email,
         entity_type=req.entity_type,
         entity_key=clean_key,
@@ -1001,6 +1095,9 @@ async def mute_entity_watch(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     try:
         wid = uuid.UUID(watch_id)
     except ValueError:
@@ -1009,6 +1106,7 @@ async def mute_entity_watch(
         await session.execute(
             select(EntityWatch).where(
                 EntityWatch.id == wid,
+                EntityWatch.tenant_id == tid,
                 EntityWatch.user_email == user.email.strip().lower(),
             )
         )
@@ -1027,10 +1125,14 @@ async def mute_tender_notifications(
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """Facebook-style inline 'Couper les alertes sur ce dossier' shortcut."""
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
     watch = (
         await session.execute(
             select(EntityWatch).where(
+                EntityWatch.tenant_id == tid,
                 EntityWatch.user_email == clean_email,
                 EntityWatch.entity_type == "tender",
                 EntityWatch.entity_key == str(portal_id),
@@ -1040,6 +1142,7 @@ async def mute_tender_notifications(
     if watch is None:
         watch = EntityWatch(
             id=uuid.uuid4(),
+            tenant_id=tid,
             user_email=clean_email,
             entity_type="tender",
             entity_key=str(portal_id),
@@ -1060,6 +1163,9 @@ async def delete_entity_watch(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     try:
         wid = uuid.UUID(watch_id)
     except ValueError:
@@ -1068,6 +1174,7 @@ async def delete_entity_watch(
         await session.execute(
             select(EntityWatch).where(
                 EntityWatch.id == wid,
+                EntityWatch.tenant_id == tid,
                 EntityWatch.user_email == user.email.strip().lower(),
             )
         )
@@ -1087,6 +1194,9 @@ async def _bridge_items_to_bell(
     items: List[Dict[str, Any]],
 ) -> int:
     """Persists unseen >=70% feed alerts into the user's Bell Notification Center idempotently."""
+    from src.core.tenant_context import parse_tenant_uuid, use_tenant_context
+
+    tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
     if not clean_email or not items:
         return 0
@@ -1109,173 +1219,178 @@ async def _bridge_items_to_bell(
     if not score_by_pid:
         return 0
 
-    await ensure_user_notification_defaults(
-        session,
-        user_email=clean_email,
-        default_profile=chosen_profile,
-        allowed_profiles=user.allowed_profiles,
-    )
-    rules = list(
-        (
-            await session.execute(
-                select(NotificationRule).where(
-                    NotificationRule.user_email == clean_email,
-                    NotificationRule.is_active.is_(True),
-                )
-            )
-        ).scalars().all()
-    )
-    if not rules:
-        return 0
-
-    pids = list(score_by_pid.keys())
-    existing_notifs = (
-        await session.execute(
-            select(Notification)
-            .where(
-                Notification.user_email == clean_email,
-                Notification.category == "new_match",
-            )
-            .order_by(desc(Notification.created_at))
-            .limit(500)
-        )
-    ).scalars().all()
-    same_sector_notifs = [
-        n_row
-        for n_row in existing_notifs
-        if not getattr(n_row, "sector", None)
-        or (
-            resolve_profile_slug(getattr(n_row, "sector", None))
-            or str(getattr(n_row, "sector", "")).strip().lower()
-        )
-        == chosen_profile
-    ]
-    existing_keys, existing_pids = NotificationEngine.extract_notified_keys_and_pids(same_sector_notifs)
-    muted_pids = set(
-        (
-            await session.execute(
-                select(EntityWatch.entity_key).where(
-                    EntityWatch.user_email == clean_email,
-                    EntityWatch.entity_type == "tender",
-                    EntityWatch.entity_key.in_([str(p) for p in pids]),
-                    EntityWatch.muted.is_(True),
-                )
-            )
-        ).scalars().all()
-    )
-
-    pending_pids = [
-        pid
-        for pid in pids
-        if f"new_match:{pid}:{chosen_profile}" not in existing_keys
-        and pid not in existing_pids
-        and str(pid) not in muted_pids
-    ]
-    if not pending_pids:
-        return 0
-
-    now = datetime.now(timezone.utc)
-    rows = (
-        await session.execute(
-            select(Tender, AoDetail)
-            .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
-            .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
-            .where(Tender.portal_id.in_(pending_pids), Tender.status == "active")
-        )
-    ).all()
-
-    sector_labels = {
-        p.profile_id: f"{p.icon or DEFAULT_SECTOR_ICONS.get(p.profile_id or '', '🏷️')} {p.profile_name}"
-        for p in load_all_profiles()
-        if p.profile_id
-    }
-    sec_label = sector_labels.get(chosen_profile, chosen_profile)
-    hour_bucket = now.strftime("%Y-%m-%d-%H")
-    emitted = 0
-
-    from src.engine.scoring_cascade import ScoringCascadeEngine
-    from src.profiles.loader import load_profile
-
-    cascade_engine = ScoringCascadeEngine()
-    try:
-        prof_schema = load_profile(chosen_profile)
-    except Exception:
-        prof_schema = None
-
-    for tender, ao in rows:
-        pid = int(tender.portal_id)
-        if tender.deadline_at is not None:
-            dl_cmp = tender.deadline_at if tender.deadline_at.tzinfo else tender.deadline_at.replace(tzinfo=timezone.utc)
-            if dl_cmp <= now:
-                continue
-        src = (getattr(tender, "source_type", "bdc") or "bdc").lower()
-        buyer_name = tender.buyer.official_name if tender.buyer else ""
-        est_mad = float(ao.estimation_mad) if ao and ao.estimation_mad is not None else None
-        trigger_score = round(score_by_pid.get(pid, 70.0), 1)
-        avis_match_score = match_score_by_pid.get(pid)
-        if prof_schema is not None and (avis_match_score is None or getattr(tender, "line_items", None)):
-            try:
-                c_res = await cascade_engine.evaluate_tender(_tender_to_scoring_dict(tender), prof_schema)
-                avis_match_score = round(float(c_res.overall_score or 0.0), 1)
-            except Exception:
-                pass
-        score_val = avis_match_score if avis_match_score is not None else trigger_score
-        eval_score = max(score_val, trigger_score)
-        t_data = {
-            "portal_id": pid,
-            "source_type": src,
-            "reference": tender.reference,
-            "title": tender.title,
-            "buyer_name": buyer_name,
-            "execution_location": tender.execution_location or "",
-            "deadline_at": tender.deadline_at,
-            "estimation_mad": est_mad,
-        }
-        mr = match_user_rules_for_tender(
-            rules,
-            t_data,
-            score=eval_score,
-            profile_id=chosen_profile,
-            now_utc=now,
-        )
-        if mr is None:
-            continue
-
-        dl_str = tender.deadline_at.strftime("%d/%m %H:%M") if tender.deadline_at else "—"
-        est_txt = f" · {round(est_mad):,} MAD".replace(",", " ") if est_mad else ""
-        action_url = f"/ao/{pid}" if src == "ao" else f"/avis/{pid}"
-        notif = await NotificationEngine.emit_notification(
+    with use_tenant_context(tid):
+        await ensure_user_notification_defaults(
             session,
             user_email=clean_email,
-            priority=mr.priority,
-            category="new_match",
-            event_type="NEW_MATCH_SNIPER" if mr.priority == "P1" else "NEW_MATCH_ROLLUP",
-            dedupe_key=f"new_match:{pid}:{chosen_profile}",
-            group_key=f"new_match:{chosen_profile}:{hour_bucket}" if mr.priority == "P2" else None,
-            title=(tender.title or f"{src.upper()} {tender.reference}")[:85],
-            body=f"{src.upper()} {tender.reference} · {buyer_name[:38]} · Lim. {dl_str}{est_txt}",
-            portal_id=pid,
-            source_type=src,
-            sector=chosen_profile,
-            payload={
-                "portal_id": pid,
-                "reference": tender.reference,
-                "tender_title": tender.title,
-                "buyer_name": buyer_name,
-                "score": score_val,
-                "sector": chosen_profile,
-                "sector_label": sec_label,
-                "rule_name": mr.rule_name,
-                "deadline_at": dl_str,
-                "published_at": _format_published_at(getattr(tender, "published_at", None)),
-                "estimation_mad": est_mad,
-            },
-            action_url=action_url,
-            channels=mr.channels,
-            now_utc=now,
+            default_profile=chosen_profile,
+            allowed_profiles=user.allowed_profiles,
         )
-        if notif is not None:
-            emitted += 1
+        rules = list(
+            (
+                await session.execute(
+                    select(NotificationRule).where(
+                        NotificationRule.tenant_id == tid,
+                        NotificationRule.user_email == clean_email,
+                        NotificationRule.is_active.is_(True),
+                    )
+                )
+            ).scalars().all()
+        )
+        if not rules:
+            return 0
+
+        pids = list(score_by_pid.keys())
+        existing_notifs = (
+            await session.execute(
+                select(Notification)
+                .where(
+                    Notification.tenant_id == tid,
+                    Notification.user_email == clean_email,
+                    Notification.category == "new_match",
+                )
+                .order_by(desc(Notification.created_at))
+                .limit(500)
+            )
+        ).scalars().all()
+        same_sector_notifs = [
+            n_row
+            for n_row in existing_notifs
+            if not getattr(n_row, "sector", None)
+            or (
+                resolve_profile_slug(getattr(n_row, "sector", None))
+                or str(getattr(n_row, "sector", "")).strip().lower()
+            )
+            == chosen_profile
+        ]
+        existing_keys, existing_pids = NotificationEngine.extract_notified_keys_and_pids(same_sector_notifs)
+        muted_pids = set(
+            (
+                await session.execute(
+                    select(EntityWatch.entity_key).where(
+                        EntityWatch.tenant_id == tid,
+                        EntityWatch.user_email == clean_email,
+                        EntityWatch.entity_type == "tender",
+                        EntityWatch.entity_key.in_([str(p) for p in pids]),
+                        EntityWatch.muted.is_(True),
+                    )
+                )
+            ).scalars().all()
+        )
+
+        pending_pids = [
+            pid
+            for pid in pids
+            if f"new_match:{pid}:{chosen_profile}" not in existing_keys
+            and pid not in existing_pids
+            and str(pid) not in muted_pids
+        ]
+        if not pending_pids:
+            return 0
+
+        now = datetime.now(timezone.utc)
+        rows = (
+            await session.execute(
+                select(Tender, AoDetail)
+                .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+                .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                .where(Tender.portal_id.in_(pending_pids), Tender.status == "active")
+            )
+        ).all()
+
+        sector_labels = {
+            p.profile_id: f"{p.icon or DEFAULT_SECTOR_ICONS.get(p.profile_id or '', '🏷️')} {p.profile_name}"
+            for p in load_all_profiles(tenant_id=tid)
+            if p.profile_id
+        }
+        sec_label = sector_labels.get(chosen_profile, chosen_profile)
+        hour_bucket = now.strftime("%Y-%m-%d-%H")
+        emitted = 0
+
+        from src.engine.scoring_cascade import ScoringCascadeEngine
+        from src.profiles.loader import load_profile
+
+        cascade_engine = ScoringCascadeEngine()
+        try:
+            prof_schema = load_profile(chosen_profile, tenant_id=tid)
+        except Exception:
+            prof_schema = None
+
+        for tender, ao in rows:
+            pid = int(tender.portal_id)
+            if tender.deadline_at is not None:
+                dl_cmp = tender.deadline_at if tender.deadline_at.tzinfo else tender.deadline_at.replace(tzinfo=timezone.utc)
+                if dl_cmp <= now:
+                    continue
+            src = (getattr(tender, "source_type", "bdc") or "bdc").lower()
+            buyer_name = tender.buyer.official_name if tender.buyer else ""
+            est_mad = float(ao.estimation_mad) if ao and ao.estimation_mad is not None else None
+            trigger_score = round(score_by_pid.get(pid, 70.0), 1)
+            avis_match_score = match_score_by_pid.get(pid)
+            if prof_schema is not None and (avis_match_score is None or getattr(tender, "line_items", None)):
+                try:
+                    c_res = await cascade_engine.evaluate_tender(_tender_to_scoring_dict(tender), prof_schema)
+                    avis_match_score = round(float(c_res.overall_score or 0.0), 1)
+                except Exception:
+                    pass
+            score_val = avis_match_score if avis_match_score is not None else trigger_score
+            eval_score = max(score_val, trigger_score)
+            t_data = {
+                "portal_id": pid,
+                "source_type": src,
+                "reference": tender.reference,
+                "title": tender.title,
+                "buyer_name": buyer_name,
+                "execution_location": tender.execution_location or "",
+                "deadline_at": tender.deadline_at,
+                "estimation_mad": est_mad,
+            }
+            mr = match_user_rules_for_tender(
+                rules,
+                t_data,
+                score=eval_score,
+                profile_id=chosen_profile,
+                now_utc=now,
+            )
+            if mr is None:
+                continue
+
+            dl_str = tender.deadline_at.strftime("%d/%m %H:%M") if tender.deadline_at else "—"
+            est_txt = f" · {round(est_mad):,} MAD".replace(",", " ") if est_mad else ""
+            action_url = f"/ao/{pid}" if src == "ao" else f"/avis/{pid}"
+            notif = await NotificationEngine.emit_notification(
+                session,
+                user_email=clean_email,
+                tenant_id=tid,
+                priority=mr.priority,
+                category="new_match",
+                event_type="NEW_MATCH_SNIPER" if mr.priority == "P1" else "NEW_MATCH_ROLLUP",
+                dedupe_key=f"new_match:{pid}:{chosen_profile}",
+                group_key=f"new_match:{chosen_profile}:{hour_bucket}" if mr.priority == "P2" else None,
+                title=(tender.title or f"{src.upper()} {tender.reference}")[:85],
+                body=f"{src.upper()} {tender.reference} · {buyer_name[:38]} · Lim. {dl_str}{est_txt}",
+                portal_id=pid,
+                source_type=src,
+                sector=chosen_profile,
+                payload={
+                    "portal_id": pid,
+                    "reference": tender.reference,
+                    "tender_title": tender.title,
+                    "buyer_name": buyer_name,
+                    "score": score_val,
+                    "sector": chosen_profile,
+                    "sector_label": sec_label,
+                    "rule_name": mr.rule_name,
+                    "deadline_at": dl_str,
+                    "published_at": _format_published_at(getattr(tender, "published_at", None)),
+                    "estimation_mad": est_mad,
+                },
+                action_url=action_url,
+                channels=mr.channels,
+                now_utc=now,
+            )
+            if notif is not None:
+                emitted += 1
 
     if emitted > 0:
         await session.commit()
@@ -1307,12 +1422,14 @@ async def sync_notifications_now(
 ) -> Dict[str, Any]:
     """Checks ONLY genuinely new Avis/AO and new awards/cancellations on followed dossiers."""
     from datetime import timedelta
+    from src.core.tenant_context import parse_tenant_uuid, use_tenant_context
     from src.engine.notification_watcher import (
         check_deadline_countdowns,
         evaluate_new_matches_for_users,
         watch_tracked_dossiers,
     )
 
+    tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
     clean_sector = _resolve_sector_filter(sector)
     if clean_sector and not user_can_access_profile(user, clean_sector):
@@ -1320,7 +1437,10 @@ async def sync_notifications_now(
 
     pref = (
         await session.execute(
-            select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+            select(NotificationPreference).where(
+                NotificationPreference.tenant_id == tid,
+                NotificationPreference.user_email == clean_email,
+            )
         )
     ).scalar_one_or_none()
     now = datetime.now(timezone.utc)
@@ -1330,9 +1450,9 @@ async def sync_notifications_now(
         # Never look back further than 24h after a user cleared/checked notifications
         since_dt = max(last_dt, now - timedelta(hours=24))
 
-    dossiers = await watch_tracked_dossiers(session)
-    deadlines = await check_deadline_countdowns(session)
-    matches = await evaluate_new_matches_for_users(session, hours_lookback=24, since_utc=since_dt)
+    dossiers = await watch_tracked_dossiers(session, tenant_id=tid)
+    deadlines = await check_deadline_countdowns(session, tenant_id=tid)
+    matches = await evaluate_new_matches_for_users(session, hours_lookback=24, since_utc=since_dt, tenant_id=tid)
 
     # Also bridge unseen >=70% live feed alerts for the selected sector if DB ProfileMatch hasn't caught up yet
     bridged = 0
@@ -1340,25 +1460,26 @@ async def sync_notifications_now(
         try:
             from src.api.routes.feed import get_high_score_alerts
 
-            target_profile = clean_sector or user.default_profile or "special_ai_hybrid"
-            feed_res = await get_high_score_alerts(
-                response=Response(),
-                profile_name=target_profile,
-                min_score=70.0,
-                limit=15,
-                session=session,
-                user=user,
-            )
-            feed_items = feed_res.get("items") or []
-            if feed_items:
-                bridged = await _bridge_items_to_bell(
-                    session,
+            with use_tenant_context(tid):
+                target_profile = clean_sector or user.default_profile or "special_ai_hybrid"
+                feed_res = await get_high_score_alerts(
+                    response=Response(),
+                    profile_name=target_profile,
+                    min_score=70.0,
+                    limit=15,
+                    session=session,
                     user=user,
-                    profile_name=feed_res.get("profile_used") or target_profile,
-                    items=feed_items,
                 )
-                if bridged > 0:
-                    matches["emitted"] = int(matches.get("emitted", 0)) + bridged
+                feed_items = feed_res.get("items") or []
+                if feed_items:
+                    bridged = await _bridge_items_to_bell(
+                        session,
+                        user=user,
+                        profile_name=feed_res.get("profile_used") or target_profile,
+                        items=feed_items,
+                    )
+                    if bridged > 0:
+                        matches["emitted"] = int(matches.get("emitted", 0)) + bridged
         except Exception:
             pass
 

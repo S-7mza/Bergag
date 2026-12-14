@@ -12,7 +12,7 @@ function adminCrawlerPage() {
         },
 
         async init() {
-            const ok = await Alpine.store('app').initAuth({ requireAdmin: true });
+            const ok = await Alpine.store('app').initAuth({ requireAdmin: true, requirePlatformAdmin: true });
             if (ok) {
                 await this.fetchCrawlerStatus();
             }

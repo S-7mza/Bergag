@@ -157,38 +157,60 @@ def test_save_logic_to_profile_yaml(isolated_tuner, tmp_path):
 
 
 def test_tuner_api_routes(client):
-    with patch("src.api.routes.tuner.active_tuner") as mock_tuner:
-        mock_tuner.get_stats.return_value = {
-            "profile_id": "special_ai_hybrid",
-            "metrics": {"total_swipes": 5, "accepted_count": 3, "rejected_count": 2},
-            "top_positive_keywords": [],
-            "top_negative_keywords": [],
-            "exclusion_keywords": [],
-        }
-        mock_tuner.confirm_rejection_rule.return_value = {
-            "status": "confirmed",
-            "message": "OK",
-            "metrics": {},
-            "exclusion_keywords": ["papier"],
-        }
-        mock_tuner.undo_last_swipe.return_value = {"status": "undone", "undone_portal_id": 101}
-        mock_tuner.save_logic_to_profile.return_value = {"status": "saved", "message": "Saved!"}
+    from src.api.auth import User, get_current_user
 
-        res_stats = client.get("/api/tuner/stats?profile_id=special_ai_hybrid")
-        assert res_stats.status_code == 200
-        assert res_stats.json()["metrics"]["total_swipes"] == 5
+    # Unauthenticated requests must be rejected
+    assert client.get("/api/tuner/stats?profile_id=special_ai_hybrid").status_code == 401
 
-        res_conf = client.post(
-            "/api/tuner/confirm-rule",
-            json={"profile_id": "special_ai_hybrid", "rule_type": "keyword", "rule_value": "papier"},
+    async def _override_admin():
+        return User(
+            id="tuner-admin",
+            email="admin@bergag.ma",
+            full_name="Admin",
+            role="admin",
+            title="Admin",
+            avatar_color="#10b981",
+            permissions=["*"],
+            default_profile="special_ai_hybrid",
+            allowed_profiles=["*"],
         )
-        assert res_conf.status_code == 200
-        assert "papier" in res_conf.json()["exclusion_keywords"]
 
-        res_undo = client.post("/api/tuner/undo", json={"profile_id": "special_ai_hybrid"})
-        assert res_undo.status_code == 200
-        assert res_undo.json()["status"] == "undone"
+    app.dependency_overrides[get_current_user] = _override_admin
+    try:
+        with patch("src.api.routes.tuner.active_tuner") as mock_tuner:
+            mock_tuner.get_stats.return_value = {
+                "profile_id": "special_ai_hybrid",
+                "metrics": {"total_swipes": 5, "accepted_count": 3, "rejected_count": 2},
+                "top_positive_keywords": [],
+                "top_negative_keywords": [],
+                "exclusion_keywords": [],
+            }
+            mock_tuner.confirm_rejection_rule.return_value = {
+                "status": "confirmed",
+                "message": "OK",
+                "metrics": {},
+                "exclusion_keywords": ["papier"],
+            }
+            mock_tuner.undo_last_swipe.return_value = {"status": "undone", "undone_portal_id": 101}
+            mock_tuner.save_logic_to_profile.return_value = {"status": "saved", "message": "Saved!"}
 
-        res_save = client.post("/api/tuner/save-logic", json={"profile_id": "special_ai_hybrid"})
-        assert res_save.status_code == 200
-        assert res_save.json()["status"] == "saved"
+            res_stats = client.get("/api/tuner/stats?profile_id=special_ai_hybrid")
+            assert res_stats.status_code == 200
+            assert res_stats.json()["metrics"]["total_swipes"] == 5
+
+            res_conf = client.post(
+                "/api/tuner/confirm-rule",
+                json={"profile_id": "special_ai_hybrid", "rule_type": "keyword", "rule_value": "papier"},
+            )
+            assert res_conf.status_code == 200
+            assert "papier" in res_conf.json()["exclusion_keywords"]
+
+            res_undo = client.post("/api/tuner/undo", json={"profile_id": "special_ai_hybrid"})
+            assert res_undo.status_code == 200
+            assert res_undo.json()["status"] == "undone"
+
+            res_save = client.post("/api/tuner/save-logic", json={"profile_id": "special_ai_hybrid"})
+            assert res_save.status_code == 200
+            assert res_save.json()["status"] == "saved"
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

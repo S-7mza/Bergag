@@ -111,7 +111,7 @@ function pipelinePage() {
             if (target) target.action = newStage;
             try {
                 const res = await window.BergagAPI.post('/api/actions', {
-                    profile_id: '00000000-0000-0000-0000-000000000000',
+                    profile_id: window.BergagAPI?.getActiveProfile ? (window.BergagAPI.getActiveProfile('') || null) : null,
                     tender_id: portalId,
                     action: newStage,
                 });

@@ -25,29 +25,70 @@ class AIAvisMatchingAgent:
 
     def __init__(self, ledger_file: Optional[Path] = None):
         self.ledger_file = ledger_file or LEDGER_PATH
-        self._diagnoses_cache: Dict[int, Dict[str, Any]] = {}
-        self._load_ledger()
+        self._tenant_caches: Dict[str, Dict[str, Any]] = {}
+        self._tenant_parsed_caches: Dict[str, Dict[str, AIMatchingDiagnosis]] = {}
+        self._loaded_tenants: set[str] = set()
 
-    def _load_ledger(self):
-        """Loads persistent JSON ledger of AI matching diagnoses (supports both 'profile_id:portal_id' and legacy int keys)."""
-        if self.ledger_file.exists():
+    def _resolve_tid_str(self, tenant_id: Optional[object] = None) -> str:
+        from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+        tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
+        return str(tid)
+
+    def _ledger_path(self, tid_str: str) -> Path:
+        from src.core.tenant_context import tenant_scoped_path
+        return tenant_scoped_path(self.ledger_file, tid_str)
+
+    @property
+    def _diagnoses_cache(self) -> Dict[str, Any]:
+        tid_str = self._resolve_tid_str()
+        if tid_str not in self._loaded_tenants:
+            self._load_ledger(tid_str)
+        return self._tenant_caches.setdefault(tid_str, {})
+
+    @_diagnoses_cache.setter
+    def _diagnoses_cache(self, value: Dict[str, Any]) -> None:
+        tid_str = self._resolve_tid_str()
+        self._tenant_caches[tid_str] = value
+        self._loaded_tenants.add(tid_str)
+
+    @property
+    def _parsed_models_cache(self) -> Dict[str, AIMatchingDiagnosis]:
+        tid_str = self._resolve_tid_str()
+        return self._tenant_parsed_caches.setdefault(tid_str, {})
+
+    @_parsed_models_cache.setter
+    def _parsed_models_cache(self, value: Dict[str, AIMatchingDiagnosis]) -> None:
+        tid_str = self._resolve_tid_str()
+        self._tenant_parsed_caches[tid_str] = value
+
+    def _load_ledger(self, tid_str: Optional[str] = None):
+        """Loads persistent JSON ledger of AI matching diagnoses per tenant."""
+        target_tid = tid_str or self._resolve_tid_str()
+        path = self._ledger_path(target_tid)
+        if path.exists():
             try:
-                with open(self.ledger_file, "r", encoding="utf-8") as f:
+                with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    self._diagnoses_cache = {str(k): v for k, v in data.items()}
-                logger.info(f"Loaded {len(self._diagnoses_cache)} cached AI diagnoses from {self.ledger_file}")
+                    self._tenant_caches[target_tid] = {str(k): v for k, v in data.items()}
+                logger.info(f"Loaded {len(self._tenant_caches[target_tid])} cached AI diagnoses for tenant {target_tid}")
             except Exception as e:
                 logger.warning(f"Could not load AI diagnoses ledger: {e}")
-                self._diagnoses_cache = {}
+                self._tenant_caches[target_tid] = {}
+        else:
+            self._tenant_caches[target_tid] = {}
+        self._loaded_tenants.add(target_tid)
 
-    def _persist_ledger(self):
-        """Dual-persistence: writes AI matching diagnoses ledger to disk atomically"""
+    def _persist_ledger(self, tid_str: Optional[str] = None):
+        """Dual-persistence: writes AI matching diagnoses ledger to disk atomically per tenant."""
+        target_tid = tid_str or self._resolve_tid_str()
+        path = self._ledger_path(target_tid)
+        cache = self._tenant_caches.get(target_tid, {})
         try:
-            self.ledger_file.parent.mkdir(parents=True, exist_ok=True)
-            temp_file = self.ledger_file.with_suffix(".tmp")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp_file = path.with_suffix(".tmp")
             with open(temp_file, "w", encoding="utf-8") as f:
-                json.dump(self._diagnoses_cache, f, ensure_ascii=False, indent=2)
-            temp_file.replace(self.ledger_file)
+                json.dump(cache, f, ensure_ascii=False, indent=2)
+            temp_file.replace(path)
         except Exception as e:
             logger.error(f"Failed to persist AI diagnoses ledger: {e}")
 
@@ -246,6 +287,7 @@ class AIAvisMatchingAgent:
         limit: int = 5000,
         force_refresh: bool = False,
         progress_callback: Optional[Any] = None,
+        tenant_id: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Loops on the avis in the database notice after notice ('avis après avis'),
@@ -257,10 +299,16 @@ class AIAvisMatchingAgent:
         from decimal import Decimal
         import uuid
         from src.models.profile import CompanyProfile, ProfileMatch
+        from src.models.tenant import DEFAULT_TENANT_ID
         from src.profiles.loader import load_profile
         from src.engine.scoring_cascade import ScoringCascadeEngine
 
-        # 1. Resolve or create the CompanyProfile database entity (match exact profile_name before shared tenant_id)
+        # 1. Resolve or create the CompanyProfile database entity scoped by tenant_id
+        resolved_tenant_id = (
+            tenant_id
+            if isinstance(tenant_id, uuid.UUID)
+            else (uuid.UUID(str(tenant_id)) if tenant_id else DEFAULT_TENANT_ID)
+        )
         try:
             profile_obj = load_profile(profile_name)
             profile_yaml = Path(f"src/profiles/configs/{profile_name}.yaml").read_text(encoding="utf-8")
@@ -268,14 +316,15 @@ class AIAvisMatchingAgent:
             profile_yaml = ""
             profile_obj = None
 
-        target_tenant = profile_obj.tenant_id if profile_obj else "hamza-solutions"
         target_name = profile_obj.profile_name if profile_obj else "Software, Web & Data Solutions"
 
         prof_stmt = select(CompanyProfile).where(
+            CompanyProfile.tenant_id == resolved_tenant_id,
             or_(
+                CompanyProfile.profile_slug == profile_name,
                 CompanyProfile.profile_name == target_name,
                 CompanyProfile.profile_name.ilike(profile_name),
-            )
+            ),
         )
         prof_res = await session.execute(prof_stmt)
         company_profile = prof_res.scalars().first()
@@ -283,14 +332,17 @@ class AIAvisMatchingAgent:
         if not company_profile:
             company_profile = CompanyProfile(
                 id=uuid.uuid4(),
-                tenant_id=target_tenant,
+                tenant_id=resolved_tenant_id,
+                profile_slug=profile_name,
                 profile_name=target_name,
                 config_yaml=profile_yaml,
-                is_active=True
+                is_active=True,
             )
             session.add(company_profile)
             await session.flush()
         else:
+            if not company_profile.profile_slug:
+                company_profile.profile_slug = profile_name
             if profile_yaml and company_profile.config_yaml != profile_yaml:
                 company_profile.config_yaml = profile_yaml
                 company_profile.profile_name = target_name
@@ -371,6 +423,7 @@ class AIAvisMatchingAgent:
             if match_row is None:
                 match_row = ProfileMatch(
                     id=uuid.uuid4(),
+                    tenant_id=resolved_tenant_id,
                     profile_id=company_profile.id,
                     tender_id=portal_id,
                     overall_score=overall_val,

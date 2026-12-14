@@ -21,8 +21,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.settings import settings
+from src.core.tenant_context import TenantContext, parse_tenant_uuid, set_tenant_context
+from src.database.session import get_db_session, system_db_session
+from src.models.tenant import DEFAULT_TENANT_ID
 from src.models.user import User as DBUser, ROLE_PERMISSIONS
-from src.database.session import get_db_session
 
 logger = logging.getLogger(__name__)
 
@@ -99,12 +101,20 @@ def set_user_profile_scope(email: str, default_profile: Optional[str] = None, al
 def user_can_access_profile(user: "User", profile_id: str) -> bool:
     if not profile_id:
         return True
-    if user.role == "admin" or "*" in (user.allowed_profiles or []):
+    if getattr(user, "is_platform_admin", False) or user.role == "admin" or "*" in (user.allowed_profiles or []):
         return True
     clean_pid = profile_id.strip().lower()
     if clean_pid in ("all", "tous", "all_sectors", "*"):
         return "*" in (user.allowed_profiles or [])
-    return clean_pid in [p.strip().lower() for p in (user.allowed_profiles or [])]
+    try:
+        from src.profiles.loader import resolve_profile_slug
+        resolved = resolve_profile_slug(clean_pid)
+        if resolved:
+            clean_pid = resolved.lower()
+    except Exception:
+        pass
+    allowed_set = {p.strip().lower() for p in (user.allowed_profiles or []) if p}
+    return clean_pid in allowed_set
 
 
 def check_login_rate_limit(identifier: str):
@@ -140,6 +150,9 @@ class User(BaseModel):
     avatar_color: str
     permissions: List[str]
     is_active: bool = True
+    tenant_id: Optional[str] = None
+    is_platform_admin: bool = False
+    token_version: int = 1
     default_profile: str = "special_ai_hybrid"
     allowed_profiles: List[str] = Field(default_factory=lambda: ["*"])
 
@@ -152,6 +165,7 @@ class UserCreate(BaseModel):
     role: str = "viewer"
     title: str = "Collaborateur"
     avatar_color: str = "emerald"
+    tenant_id: Optional[str] = None
     default_profile: str = "special_ai_hybrid"
     allowed_profiles: Optional[List[str]] = None
 
@@ -173,7 +187,9 @@ def _init_seed_users() -> Dict[str, Dict[str, Any]]:
             "title": "Fondateur & Directeur Exécutif",
             "avatar_color": "emerald",
             "permissions": ROLE_PERMISSIONS["admin"],
-            "is_active": True
+            "is_active": True,
+            "tenant_id": str(DEFAULT_TENANT_ID),
+            "is_platform_admin": True,
         },
         "analyst@bergag.ma": {
             "id": "usr-analyst-02",
@@ -186,7 +202,9 @@ def _init_seed_users() -> Dict[str, Dict[str, Any]]:
             "title": "Ingénieur Chiffrage & Marchés",
             "avatar_color": "indigo",
             "permissions": ROLE_PERMISSIONS["analyst"],
-            "is_active": True
+            "is_active": True,
+            "tenant_id": str(DEFAULT_TENANT_ID),
+            "is_platform_admin": False,
         },
         "viewer@bergag.ma": {
             "id": "usr-viewer-03",
@@ -199,7 +217,9 @@ def _init_seed_users() -> Dict[str, Dict[str, Any]]:
             "title": "Responsable Commerciale",
             "avatar_color": "amber",
             "permissions": ROLE_PERMISSIONS["viewer"],
-            "is_active": True
+            "is_active": True,
+            "tenant_id": str(DEFAULT_TENANT_ID),
+            "is_platform_admin": False,
         },
         "info@basculemondial.com": {
             "id": "usr-bm-04",
@@ -212,7 +232,9 @@ def _init_seed_users() -> Dict[str, Dict[str, Any]]:
             "title": "Direction & Chiffrage Pesage (Casablanca)",
             "avatar_color": "cyan",
             "permissions": ROLE_PERMISSIONS["analyst"],
-            "is_active": True
+            "is_active": True,
+            "tenant_id": str(DEFAULT_TENANT_ID),
+            "is_platform_admin": False,
         }
     }
 
@@ -314,13 +336,28 @@ def build_content_disposition(disposition_type: str, filename: str) -> str:
     return f"{disposition_type}; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quote(clean_name)}"
 
 
-def create_session_token(email: str, role: str) -> str:
-    """Creates a cryptographically signed URL-safe session token"""
-    payload = {
+def create_session_token(
+    email: str,
+    role: str,
+    *,
+    tenant_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    is_platform_admin: Optional[bool] = None,
+    token_version: Optional[int] = None,
+) -> str:
+    """Creates a cryptographically signed URL-safe session token with optional tenant claims."""
+    payload: Dict[str, Any] = {
         "email": email,
         "role": role,
-        "exp": int(time.time()) + settings.token_validity_seconds
+        "tid": str(tenant_id) if tenant_id else str(DEFAULT_TENANT_ID),
+        "exp": int(time.time()) + settings.token_validity_seconds,
     }
+    if is_platform_admin is not None:
+        payload["pa"] = bool(is_platform_admin)
+    if user_id:
+        payload["uid"] = str(user_id)
+    if token_version is not None:
+        payload["tv"] = int(token_version)
     payload_b64 = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
     signature = hmac.new(
         settings.jwt_secret_key.encode(),
@@ -355,12 +392,17 @@ def verify_session_token(token: str) -> Optional[Dict[str, Any]]:
         return None
 
 async def find_user_in_db(identifier: str, session: AsyncSession) -> Optional[DBUser]:
-    """Queries PostgreSQL for a user by email or username"""
+    """Queries PostgreSQL for a user by email or username (using privileged RLS session when pre-auth)."""
     clean_identifier = identifier.strip().lower()
     try:
         stmt = select(DBUser).where(
             (DBUser.email.ilike(clean_identifier)) | (DBUser.username.ilike(clean_identifier))
         )
+        dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+        if dialect == "postgresql":
+            async with system_db_session() as lookup_session:
+                res = await lookup_session.execute(stmt)
+                return res.scalar_one_or_none()
         res = await session.execute(stmt)
         return res.scalar_one_or_none()
     except Exception as e:
@@ -404,6 +446,9 @@ def authenticate_user(email_or_username: str, password: str) -> Optional[User]:
         avatar_color=user_record["avatar_color"],
         permissions=user_record.get("permissions") or ROLE_PERMISSIONS.get(user_record["role"], ROLE_PERMISSIONS["viewer"]),
         is_active=user_record.get("is_active", True),
+        tenant_id=user_record.get("tenant_id") or str(DEFAULT_TENANT_ID),
+        is_platform_admin=bool(user_record.get("is_platform_admin", False)),
+        token_version=int(user_record.get("token_version", 1) or 1),
         default_profile=scope["default_profile"],
         allowed_profiles=scope["allowed_profiles"],
     )
@@ -421,6 +466,10 @@ async def authenticate_user_async(
         try:
             db_user = await find_user_in_db(email_or_username, session)
             if db_user:
+                # Verify password BEFORE inspecting is_active (prevents disabled-account oracle)
+                # and NEVER fall back to SYSTEM_USERS when a DB user record exists.
+                if not verify_password(password, db_user.password_hash):
+                    return None
                 if not db_user.is_active:
                     return User(
                         id=str(db_user.id),
@@ -432,26 +481,31 @@ async def authenticate_user_async(
                         avatar_color=db_user.avatar_color,
                         permissions=db_user.permissions,
                         is_active=False,
+                        tenant_id=str(getattr(db_user, "tenant_id", DEFAULT_TENANT_ID)),
+                        is_platform_admin=bool(getattr(db_user, "is_platform_admin", False)),
+                        token_version=int(getattr(db_user, "token_version", 1) or 1),
                     )
-                if verify_password(password, db_user.password_hash):
-                    scope = get_user_profile_scope(db_user.email, db_user.role)
-                    return User(
-                        id=str(db_user.id),
-                        email=db_user.email,
-                        username=db_user.username,
-                        full_name=db_user.full_name,
-                        role=db_user.role,
-                        title=db_user.title,
-                        avatar_color=db_user.avatar_color,
-                        permissions=db_user.permissions,
-                        is_active=db_user.is_active,
-                        default_profile=scope["default_profile"],
-                        allowed_profiles=scope["allowed_profiles"],
-                    )
+                scope = get_user_profile_scope(db_user.email, db_user.role)
+                return User(
+                    id=str(db_user.id),
+                    email=db_user.email,
+                    username=db_user.username,
+                    full_name=db_user.full_name,
+                    role=db_user.role,
+                    title=db_user.title,
+                    avatar_color=db_user.avatar_color,
+                    permissions=db_user.permissions,
+                    is_active=db_user.is_active,
+                    tenant_id=str(getattr(db_user, "tenant_id", DEFAULT_TENANT_ID)),
+                    is_platform_admin=bool(getattr(db_user, "is_platform_admin", False)),
+                    token_version=int(getattr(db_user, "token_version", 1) or 1),
+                    default_profile=getattr(db_user, "default_profile", None) or scope["default_profile"],
+                    allowed_profiles=getattr(db_user, "allowed_profiles", None) or scope["allowed_profiles"],
+                )
         except Exception as e:
             logger.warning(f"Error querying DB for authentication: {e}")
 
-    # 2. Fall back to memory seeds
+    # 2. Fall back to memory seeds ONLY when user is absent from DB
     return authenticate_user(email_or_username, password)
 
 async def seed_initial_users_to_db(session: AsyncSession):
@@ -472,8 +526,10 @@ async def seed_initial_users_to_db(session: AsyncSession):
             if data["email"].strip().lower() in existing_emails:
                 continue
             uid_str = id_map.get(data["id"])
+            scope = get_user_profile_scope(data["email"], data["role"])
             new_user = DBUser(
                 id=uuid.UUID(uid_str) if uid_str else uuid.uuid4(),
+                tenant_id=parse_tenant_uuid(data.get("tenant_id")),
                 email=data["email"],
                 username=data["username"],
                 password_hash=data["bcrypt_hash"],
@@ -482,6 +538,9 @@ async def seed_initial_users_to_db(session: AsyncSession):
                 title=data["title"],
                 avatar_color=data["avatar_color"],
                 is_active=True,
+                is_platform_admin=bool(data.get("is_platform_admin", False)),
+                default_profile=scope["default_profile"],
+                allowed_profiles=scope["allowed_profiles"],
             )
             session.add(new_user)
             inserted += 1
@@ -491,15 +550,38 @@ async def seed_initial_users_to_db(session: AsyncSession):
     except Exception as e:
         logger.debug(f"Could not auto-seed users to DB (table might not exist yet): {e}")
 
-async def _resolve_user_by_email(user_email: str, session: AsyncSession) -> User:
-    """Resolves a verified email into a canonical User object (cached, DB first, then memory)."""
+def _bind_tenant_context_from_user(user: User) -> User:
+    """Propagates authenticated user's TenantContext into ContextVar for RLS and services."""
+    set_tenant_context(
+        TenantContext(
+            tenant_id=parse_tenant_uuid(user.tenant_id),
+            user_id=user.id,
+            email=user.email,
+            role=user.role,
+            is_platform_admin=bool(user.is_platform_admin),
+            token_version=int(user.token_version or 1),
+        )
+    )
+    return user
+
+
+async def _resolve_user_by_email(
+    user_email: str,
+    session: AsyncSession,
+    *,
+    token_payload: Optional[Dict[str, Any]] = None,
+) -> User:
+    """Resolves a verified email into a canonical User object, validates token_version, and sets TenantContext."""
+    expected_tv = (token_payload or {}).get("tv")
     now_mono = time.monotonic()
     cached_entry = _AUTH_USER_CACHE.get(user_email)
     if cached_entry and (now_mono - cached_entry[0]) < _AUTH_USER_CACHE_TTL:
         cached_user = cached_entry[1]
         if not cached_user.is_active:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Compte utilisateur désactivé.")
-        return cached_user
+        if expected_tv is not None and int(expected_tv) != int(cached_user.token_version or 1):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session révoquée. Veuillez vous reconnecter.")
+        return _bind_tenant_context_from_user(cached_user)
 
     try:
         db_user = await find_user_in_db(user_email, session)
@@ -510,6 +592,12 @@ async def _resolve_user_by_email(user_email: str, session: AsyncSession) -> User
                     detail="Compte utilisateur désactivé.",
                 )
             scope = get_user_profile_scope(db_user.email, db_user.role)
+            tv = int(getattr(db_user, "token_version", 1) or 1)
+            if expected_tv is not None and int(expected_tv) != tv:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Session révoquée. Veuillez vous reconnecter.",
+                )
             resolved = User(
                 id=str(db_user.id),
                 email=db_user.email,
@@ -520,11 +608,14 @@ async def _resolve_user_by_email(user_email: str, session: AsyncSession) -> User
                 avatar_color=db_user.avatar_color,
                 permissions=db_user.permissions,
                 is_active=db_user.is_active,
-                default_profile=scope["default_profile"],
-                allowed_profiles=scope["allowed_profiles"],
+                tenant_id=str(getattr(db_user, "tenant_id", DEFAULT_TENANT_ID)),
+                is_platform_admin=bool(getattr(db_user, "is_platform_admin", False)),
+                token_version=tv,
+                default_profile=getattr(db_user, "default_profile", None) or scope["default_profile"],
+                allowed_profiles=getattr(db_user, "allowed_profiles", None) or scope["allowed_profiles"],
             )
             _AUTH_USER_CACHE[user_email] = (now_mono, resolved)
-            return resolved
+            return _bind_tenant_context_from_user(resolved)
     except HTTPException:
         raise
     except Exception as e:
@@ -537,36 +628,54 @@ async def _resolve_user_by_email(user_email: str, session: AsyncSession) -> User
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Compte utilisateur désactivé.")
 
     scope = get_user_profile_scope(user_data["email"], user_data["role"])
-    return User(
-        id=user_data["id"],
-        email=user_data["email"],
-        username=user_data.get("username"),
-        full_name=user_data["full_name"],
-        role=user_data["role"],
-        title=user_data["title"],
-        avatar_color=user_data["avatar_color"],
-        permissions=user_data.get("permissions") or ROLE_PERMISSIONS.get(user_data["role"], ROLE_PERMISSIONS["viewer"]),
-        is_active=user_data.get("is_active", True),
-        default_profile=scope["default_profile"],
-        allowed_profiles=scope["allowed_profiles"],
+    tv = int(user_data.get("token_version", 1) or 1)
+    if expected_tv is not None and int(expected_tv) != tv:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session révoquée. Veuillez vous reconnecter.",
+        )
+    fallback_tid = (token_payload or {}).get("tid") or user_data.get("tenant_id") or str(DEFAULT_TENANT_ID)
+    fallback_pa = bool((token_payload or {}).get("pa", user_data.get("is_platform_admin", False)))
+    return _bind_tenant_context_from_user(
+        User(
+            id=user_data["id"],
+            email=user_data["email"],
+            username=user_data.get("username"),
+            full_name=user_data["full_name"],
+            role=user_data["role"],
+            title=user_data["title"],
+            avatar_color=user_data["avatar_color"],
+            permissions=user_data.get("permissions") or ROLE_PERMISSIONS.get(user_data["role"], ROLE_PERMISSIONS["viewer"]),
+            is_active=user_data.get("is_active", True),
+            tenant_id=str(fallback_tid),
+            is_platform_admin=fallback_pa,
+            token_version=tv,
+            default_profile=scope["default_profile"],
+            allowed_profiles=scope["allowed_profiles"],
+        )
     )
 
 
 def _dev_admin_user() -> User:
     admin_data = SYSTEM_USERS["admin@bergag.ma"]
     scope = get_user_profile_scope(admin_data["email"], admin_data["role"])
-    return User(
-        id=admin_data["id"],
-        email=admin_data["email"],
-        username=admin_data.get("username"),
-        full_name=admin_data["full_name"],
-        role=admin_data["role"],
-        title=admin_data["title"],
-        avatar_color=admin_data["avatar_color"],
-        permissions=admin_data["permissions"],
-        is_active=True,
-        default_profile=scope["default_profile"],
-        allowed_profiles=scope["allowed_profiles"],
+    return _bind_tenant_context_from_user(
+        User(
+            id=admin_data["id"],
+            email=admin_data["email"],
+            username=admin_data.get("username"),
+            full_name=admin_data["full_name"],
+            role=admin_data["role"],
+            title=admin_data["title"],
+            avatar_color=admin_data["avatar_color"],
+            permissions=admin_data["permissions"],
+            is_active=True,
+            tenant_id=admin_data.get("tenant_id") or str(DEFAULT_TENANT_ID),
+            is_platform_admin=bool(admin_data.get("is_platform_admin", True)),
+            token_version=1,
+            default_profile=scope["default_profile"],
+            allowed_profiles=scope["allowed_profiles"],
+        )
     )
 
 
@@ -596,7 +705,7 @@ async def get_current_user(
         )
 
     user_email = (payload.get("email") or "").strip().lower()
-    return await _resolve_user_by_email(user_email, session)
+    return await _resolve_user_by_email(user_email, session, token_payload=payload)
 
 
 async def get_file_download_user(
@@ -633,7 +742,7 @@ async def get_file_download_user(
         )
 
     user_email = (payload.get("email") or "").strip().lower()
-    return await _resolve_user_by_email(user_email, session)
+    return await _resolve_user_by_email(user_email, session, token_payload=payload)
 
 
 async def get_optional_current_user(
@@ -653,9 +762,21 @@ async def get_optional_current_user(
     except HTTPException:
         return None
 
+def _ensure_tenant_context_bound(user: User) -> User:
+    """Ensures TenantContext is populated even when get_current_user is overridden in tests."""
+    from src.core.tenant_context import get_current_tenant_context
+
+    ctx = get_current_tenant_context()
+    target_tid = parse_tenant_uuid(user.tenant_id)
+    if ctx is None or ctx.tenant_id != target_tid:
+        _bind_tenant_context_from_user(user)
+    return user
+
+
 def require_role(allowed_roles: List[str]):
     """Role-Based Access Control decorator/dependency"""
-    def role_checker(user: User = Depends(get_current_user)) -> User:
+    async def role_checker(user: User = Depends(get_current_user)) -> User:
+        _ensure_tenant_context_bound(user)
         if user.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -663,3 +784,14 @@ def require_role(allowed_roles: List[str]):
             )
         return user
     return role_checker
+
+
+async def require_platform_admin(user: User = Depends(get_current_user)) -> User:
+    """Restricts platform-wide operations (crawlers, global analytics, tenant provisioning) to super-admins."""
+    _ensure_tenant_context_bound(user)
+    if not user.is_platform_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Accès strictement réservé à l'administrateur plateforme.",
+        )
+    return user

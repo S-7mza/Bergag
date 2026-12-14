@@ -78,7 +78,7 @@ class TenderRepository:
             .where(
                 ProfileMatch.tender_id == portal_id,
                 or_(
-                    CompanyProfile.tenant_id == profile_slug,
+                    CompanyProfile.profile_slug == profile_slug,
                     CompanyProfile.profile_name.ilike(f"%{profile_slug}%"),
                 ),
             )

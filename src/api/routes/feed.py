@@ -189,14 +189,27 @@ FEED_CACHE_TTL_SECONDS = 86400.0
 FEED_DISK_CACHE_DIR = Path("data/feed_score_cache")
 
 
-def _safe_cache_filename(profile_name: str, source_type: str) -> Path:
+def _active_feed_tid_str(tenant_id: Optional[object] = None) -> str:
+    from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+    tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
+    return str(tid)
+
+
+def _safe_cache_filename(profile_name: str, source_type: str, tenant_id: Optional[object] = None) -> Path:
+    from src.core.tenant_context import tenant_scoped_dir
+
     safe_prof = re.sub(r"[^a-zA-Z0-9_-]", "_", profile_name or "default")
     safe_src = re.sub(r"[^a-zA-Z0-9_-]", "_", source_type or "bdc")
-    return FEED_DISK_CACHE_DIR / f"{safe_prof}__{safe_src}__v2.json"
+    target_dir = tenant_scoped_dir(FEED_DISK_CACHE_DIR, tenant_id)
+    return target_dir / f"{safe_prof}__{safe_src}__v2.json"
 
 
-def _load_disk_feed_cache(profile_name: str, source_type: str) -> Optional[List[TenderFeedItem]]:
-    path = _safe_cache_filename(profile_name, source_type)
+def _load_disk_feed_cache(
+    profile_name: str,
+    source_type: str,
+    tenant_id: Optional[object] = None,
+) -> Optional[List[TenderFeedItem]]:
+    path = _safe_cache_filename(profile_name, source_type, tenant_id=tenant_id)
     if not path.exists():
         return None
     try:
@@ -212,32 +225,53 @@ def _load_disk_feed_cache(profile_name: str, source_type: str) -> Optional[List[
         return None
 
 
-def _save_disk_feed_cache_sync(profile_name: str, source_type: str, items: List[TenderFeedItem]) -> None:
+def _save_disk_feed_cache_sync(
+    profile_name: str,
+    source_type: str,
+    items: List[TenderFeedItem],
+    tid_str: Optional[str] = None,
+) -> None:
+    eff_tid = tid_str or _active_feed_tid_str()
     try:
-        FEED_DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        path = _safe_cache_filename(profile_name, source_type)
+        path = _safe_cache_filename(profile_name, source_type, tenant_id=eff_tid)
+        path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(
             json.dumps([item.model_dump(mode="json") for item in items], ensure_ascii=False),
             encoding="utf-8",
         )
         tmp.replace(path)
-        _FEED_DISK_MTIMES[(profile_name, source_type)] = path.stat().st_mtime
+        _FEED_DISK_MTIMES[(eff_tid, profile_name, source_type)] = path.stat().st_mtime
     except Exception as e:
         logger.debug(f"Disk feed cache write skipped: {e}")
 
 
-def _save_disk_feed_cache(profile_name: str, source_type: str, items: List[TenderFeedItem]) -> None:
+def _save_disk_feed_cache(
+    profile_name: str,
+    source_type: str,
+    items: List[TenderFeedItem],
+    tenant_id: Optional[object] = None,
+) -> None:
     import asyncio
+    eff_tid = _active_feed_tid_str(tenant_id)
     try:
         loop = asyncio.get_running_loop()
-        loop.create_task(asyncio.to_thread(_save_disk_feed_cache_sync, profile_name, source_type, list(items)))
+        loop.create_task(asyncio.to_thread(_save_disk_feed_cache_sync, profile_name, source_type, list(items), eff_tid))
     except RuntimeError:
-        _save_disk_feed_cache_sync(profile_name, source_type, items)
+        _save_disk_feed_cache_sync(profile_name, source_type, items, eff_tid)
 
 
-def invalidate_feed_cache(profile_name: Optional[str] = None, prewarm: bool = True):
-    if profile_name is None:
+def invalidate_feed_cache(
+    profile_name: Optional[str] = None,
+    prewarm: bool = True,
+    tenant_id: Optional[object] = None,
+):
+    from src.core.tenant_context import get_current_tenant_context, tenant_scoped_dir
+
+    ctx = get_current_tenant_context()
+    eff_tid = str(tenant_id) if tenant_id is not None else (str(ctx.tenant_id) if (ctx and profile_name is not None) else None)
+
+    if profile_name is None and eff_tid is None:
         _FEED_SCORED_CACHE.clear()
         _FEED_DISK_MTIMES.clear()
         if FEED_DISK_CACHE_DIR.exists():
@@ -246,21 +280,61 @@ def invalidate_feed_cache(profile_name: Optional[str] = None, prewarm: bool = Tr
                     p.unlink()
                 except OSError:
                     pass
-    else:
-        keys_to_drop = [k for k in _FEED_SCORED_CACHE if len(k) > 1 and k[0] == profile_name or (len(k) > 2 and k[0] == "search" and k[1] == profile_name)]
+        tenants_cache_root = FEED_DISK_CACHE_DIR.parent / "tenants"
+        if tenants_cache_root.exists():
+            for p in tenants_cache_root.glob("*/feed_score_cache/*.json"):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+    elif eff_tid is not None:
+        keys_to_drop = [
+            k for k in _FEED_SCORED_CACHE
+            if k[0] == eff_tid and (
+                profile_name is None
+                or (len(k) >= 2 and k[1] == profile_name)
+                or (len(k) >= 3 and k[1] == "search" and k[2] == profile_name)
+            )
+        ]
         for k in keys_to_drop:
             _FEED_SCORED_CACHE.pop(k, None)
-        for k in [k for k in _FEED_DISK_MTIMES if k[0] == profile_name]:
+        for k in [k for k in _FEED_DISK_MTIMES if k[0] == eff_tid and (profile_name is None or k[1] == profile_name)]:
             _FEED_DISK_MTIMES.pop(k, None)
+        t_dir = tenant_scoped_dir(FEED_DISK_CACHE_DIR, eff_tid)
+        if t_dir.exists():
+            glob_pat = f"{re.sub(r'[^a-zA-Z0-9_-]', '_', profile_name)}__*.json" if profile_name else "*.json"
+            for p in t_dir.glob(glob_pat):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+    else:
+        keys_to_drop = [
+            k for k in _FEED_SCORED_CACHE
+            if (len(k) >= 1 and k[0] == profile_name)
+            or (len(k) >= 2 and k[1] == profile_name)
+            or (len(k) >= 3 and k[1] == "search" and k[2] == profile_name)
+        ]
+        for k in keys_to_drop:
+            _FEED_SCORED_CACHE.pop(k, None)
+        for k in [k for k in _FEED_DISK_MTIMES if k[1] == profile_name]:
+            _FEED_DISK_MTIMES.pop(k, None)
+        safe_prof = re.sub(r"[^a-zA-Z0-9_-]", "_", profile_name or "")
         if FEED_DISK_CACHE_DIR.exists():
-            safe_prof = re.sub(r"[^a-zA-Z0-9_-]", "_", profile_name)
             for p in FEED_DISK_CACHE_DIR.glob(f"{safe_prof}__*.json"):
                 try:
                     p.unlink()
                 except OSError:
                     pass
+        tenants_cache_root = FEED_DISK_CACHE_DIR.parent / "tenants"
+        if tenants_cache_root.exists():
+            for p in tenants_cache_root.glob(f"*/feed_score_cache/{safe_prof}__*.json"):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
     if prewarm and not os.environ.get("PYTEST_CURRENT_TEST"):
-        schedule_feed_prewarm(profile_name)
+        schedule_feed_prewarm(profile_name, tenant_id=eff_tid)
 
 
 def _all_prewarm_targets(profile_name: Optional[str] = None) -> List[Tuple[str, str]]:
@@ -279,24 +353,31 @@ def _all_prewarm_targets(profile_name: Optional[str] = None) -> List[Tuple[str, 
     return targets
 
 
-def schedule_feed_prewarm(profile_name: Optional[str] = None) -> None:
-    """Schedules non-blocking background pre-warming of 24h scored feed pools."""
+def schedule_feed_prewarm(profile_name: Optional[str] = None, tenant_id: Optional[object] = None) -> None:
+    """Schedules non-blocking background pre-warming of 24h scored feed pools per tenant."""
     import asyncio
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
     targets = _all_prewarm_targets(profile_name)
-    loop.create_task(prewarm_feed_caches(targets))
+    eff_tid = _active_feed_tid_str(tenant_id)
+    loop.create_task(prewarm_feed_caches(targets, tenant_id=eff_tid))
 
 
-async def prewarm_feed_caches(targets: Optional[List[Tuple[str, str]]] = None) -> None:
+async def prewarm_feed_caches(
+    targets: Optional[List[Tuple[str, str]]] = None,
+    tenant_id: Optional[object] = None,
+) -> None:
     """Pre-computes 24h scored feed pools in the background so user requests are instant."""
+    from src.core.tenant_context import use_tenant_context
     from src.database.session import async_session_factory
     from src.api.auth import User
 
+    eff_tid = _active_feed_tid_str(tenant_id)
     if targets is None:
-        targets = _all_prewarm_targets()
+        with use_tenant_context(eff_tid):
+            targets = _all_prewarm_targets()
 
     dummy_admin = User(
         id="system-prewarm",
@@ -306,42 +387,44 @@ async def prewarm_feed_caches(targets: Optional[List[Tuple[str, str]]] = None) -
         role="admin",
         avatar_color="emerald",
         permissions=["*"],
+        tenant_id=eff_tid,
         allowed_profiles=["*"],
     )
     dummy_resp = Response()
 
-    for prof_id, src_type in targets:
-        base_key = (prof_id, src_type)
-        cached = _FEED_SCORED_CACHE.get(base_key)
-        if cached and (_time.monotonic() - cached[0]) < FEED_CACHE_TTL_SECONDS:
-            continue
-        if _load_disk_feed_cache(prof_id, src_type) is not None:
-            continue
-        try:
-            async with async_session_factory() as session:
-                await get_tender_feed(
-                    response=dummy_resp,
-                    profile_name=prof_id,
-                    min_score=0.0,
-                    search=None,
-                    region="all",
-                    category="all",
-                    urgency="all",
-                    published_within="all",
-                    status_filter="all",
-                    alignment_filter="all",
-                    studio_filter="all",
-                    exclude_closed=False,
-                    sort_by="score_desc",
-                    source_type=src_type,
-                    role="admin",
-                    limit=1,
-                    offset=0,
-                    session=session,
-                    user=dummy_admin,
-                )
-        except Exception as e:
-            logger.debug(f"[FeedPrewarm] Skipped {prof_id}/{src_type}: {e}")
+    with use_tenant_context(eff_tid, role="admin"):
+        for prof_id, src_t in targets:
+            base_key = (eff_tid, prof_id, src_t)
+            cached = _FEED_SCORED_CACHE.get(base_key)
+            if cached and (_time.monotonic() - cached[0]) < FEED_CACHE_TTL_SECONDS:
+                continue
+            if _load_disk_feed_cache(prof_id, src_t, tenant_id=eff_tid) is not None:
+                continue
+            try:
+                async with async_session_factory() as session:
+                    await get_tender_feed(
+                        response=dummy_resp,
+                        profile_name=prof_id,
+                        min_score=0.0,
+                        search=None,
+                        region="all",
+                        category="all",
+                        urgency="all",
+                        published_within="all",
+                        status_filter="all",
+                        alignment_filter="all",
+                        studio_filter="all",
+                        exclude_closed=False,
+                        sort_by="score_desc",
+                        source_type=src_t,
+                        role="admin",
+                        limit=1,
+                        offset=0,
+                        session=session,
+                        user=dummy_admin,
+                    )
+            except Exception as e:
+                logger.debug(f"[FeedPrewarm] Skipped {prof_id}/{src_t}: {e}")
 
 
 def _format_morocco_dt(dt: Optional[datetime]) -> str:
@@ -361,6 +444,116 @@ def _parse_display_deadline(dl_str: str) -> Optional[datetime]:
         return None
 
 
+def _matches_ao_type(ao_info: Optional[Dict[str, Any]], ao_type: Optional[str]) -> bool:
+    """Checks whether an AO item matches the selected Decree 2-22-431 contract type filter."""
+    key = (ao_type or "all").strip().lower()
+    if not key or key == "all":
+        return True
+    if not isinstance(ao_info, dict):
+        return False
+
+    cform = (ao_info.get("contract_form") or "").strip().lower()
+    proc = (ao_info.get("procedure_type") or "").strip().lower()
+    tags = {str(t).strip().lower() for t in (ao_info.get("ao_type_tags") or []) if t}
+    is_alloti = ao_info.get("is_alloti")
+    is_spont = bool(ao_info.get("is_offre_spontanee"))
+
+    if key in ("cadre", "marche_cadre"):
+        return cform == "cadre" or "marche_cadre" in tags
+    if key in ("reconductible", "marche_reconductible"):
+        return cform == "reconductible" or "marche_reconductible" in tags
+    if key == "tranches_conditionnelles":
+        return cform == "tranches_conditionnelles" or "tranches_conditionnelles" in tags
+    if key == "conception_realisation":
+        return cform == "conception_realisation" or "conception_realisation" in tags
+    if key == "alloti":
+        return is_alloti is True or "alloti" in tags
+    if key == "lot_unique":
+        return is_alloti is False or "lot_unique" in tags
+    if key == "dialogue_competitif":
+        return proc == "dialogue_competitif" or "dialogue_competitif" in tags
+    if key == "offre_spontanee":
+        return is_spont or "offre_spontanee" in tags
+    if key == "ordinaire":
+        return cform == "ordinaire"
+    if key == "non_determine":
+        return cform in ("", "non_determine")
+    if key in ("concours", "aor", "aoos", "aoo", "negocie", "preselection"):
+        return proc == key
+    return key in tags or cform == key or proc == key
+
+
+def _serialize_ao_detail_dict(
+    aod: AoDetail,
+    extra: Optional[Dict[str, Any]] = None,
+    *,
+    slim: bool = False,
+    tender_title: str = "",
+    dce_url_override: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Serializes AoDetail + extra cache consistently, preserving Decree 2-22-431 classification even in slim mode."""
+    from src.engine.ao_classifier import classify_ao_contract
+
+    ex = extra or {}
+    proc_label = getattr(aod, "procedure_label", None) or ex.get("procedure_label")
+    mode_raw = getattr(aod, "mode_passation_raw", None) or ex.get("mode_passation_raw")
+    db_cform = getattr(aod, "contract_form", None)
+    db_meta = getattr(aod, "ao_type_meta", None) or {}
+    db_tags = getattr(aod, "ao_type_tags", None)
+    db_is_alloti = getattr(aod, "is_alloti", None)
+    db_lots_count = getattr(aod, "lots_count", None)
+    db_spont = getattr(aod, "is_offre_spontanee", None)
+
+    if db_cform and db_meta:
+        cls_payload = {
+            "procedure_type": aod.procedure_type,
+            "procedure_label": proc_label,
+            "mode_passation_raw": mode_raw,
+            "contract_form": db_cform,
+            "is_alloti": db_is_alloti,
+            "lots_count": int(db_lots_count or 0),
+            "is_offre_spontanee": bool(db_spont),
+            "ao_type_tags": list(db_tags or []),
+            "ao_type_meta": dict(db_meta),
+        }
+    else:
+        cls_payload = classify_ao_contract(
+            title=tender_title,
+            procedure_raw=proc_label,
+            mode_passation_raw=mode_raw,
+            procedure_type_hint=aod.procedure_type,
+            lots=aod.lots or [],
+        )
+
+    out: Dict[str, Any] = {
+        "ref_consultation": aod.ref_consultation,
+        "org_acronyme": aod.org_acronyme,
+        "procedure_type": cls_payload["procedure_type"] or aod.procedure_type,
+        "procedure_label": cls_payload.get("procedure_label"),
+        "mode_passation_raw": cls_payload.get("mode_passation_raw"),
+        "attribution_mode": aod.attribution_mode,
+        "contract_form": cls_payload["contract_form"],
+        "is_alloti": cls_payload["is_alloti"],
+        "lots_count": cls_payload["lots_count"],
+        "is_offre_spontanee": cls_payload["is_offre_spontanee"],
+        "ao_type_tags": cls_payload["ao_type_tags"],
+        "ao_type_meta": cls_payload["ao_type_meta"],
+        "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
+        "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
+        "lots": [] if slim else (aod.lots or []),
+        "visite_obligatoire": bool(aod.visite_obligatoire),
+        "visite_date": aod.visite_date,
+        "references_requises": [] if slim else (aod.references_requises or []),
+        "dce_url": dce_url_override if dce_url_override is not None else aod.dce_url,
+        "portal_detail_url": aod.portal_detail_url,
+    }
+    if not slim:
+        for k, v in ex.items():
+            if k not in out or out[k] is None:
+                out[k] = v
+    return out
+
+
 def _filter_scored_pool(
     pool: List[TenderFeedItem],
     region: Optional[str],
@@ -369,6 +562,7 @@ def _filter_scored_pool(
     status_filter: Optional[str],
     exclude_closed: bool,
     published_within: Optional[str] = "all",
+    ao_type: Optional[str] = "all",
 ) -> List[TenderFeedItem]:
     """Applies region, category, urgency, publication recency, and status filters in-memory (<2ms) on a pre-scored pool."""
     now = datetime.now(timezone.utc)
@@ -453,6 +647,10 @@ def _filter_scored_pool(
             if pub_dt is None or pub_dt < pub_cutoff:
                 continue
 
+        if ao_type and ao_type.strip().lower() != "all":
+            if not _matches_ao_type(item.ao_detail, ao_type):
+                continue
+
         out.append(item)
     return out
 
@@ -504,17 +702,25 @@ async def recalculate_scores_endpoint(
     """
     if user.role == "viewer":
         raise HTTPException(status_code=403, detail="Permissions insuffisantes pour recalculer les scores.")
+    if profile_name:
+        if not user_can_access_profile(user, profile_name):
+            raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{profile_name}'.")
+    elif not (getattr(user, "is_platform_admin", False) or user.role == "admin" or "*" in (user.allowed_profiles or [])):
+        raise HTTPException(status_code=403, detail="Permissions insuffisantes pour recalculer tous les profils.")
 
     from src.core.redis_bus import QUEUE_FAST, bump_feed_cache_epoch, enqueue_job
+
+    from src.core.tenant_context import use_tenant_context
 
     _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
     if isinstance(_STAGE23_CACHE, dict):
         _STAGE23_CACHE.clear()
 
-    if not profile_name or profile_name in ("all", "special_ai_hybrid", "software_data"):
-        ai_matching_agent.invalidate_diagnosis(profile_id=profile_name)
-    invalidate_feed_cache(profile_name, prewarm=False)
-    await bump_feed_cache_epoch(profile_name)
+    with use_tenant_context(user.tenant_id):
+        if not profile_name or profile_name in ("all", "special_ai_hybrid", "software_data"):
+            ai_matching_agent.invalidate_diagnosis(profile_id=profile_name)
+        invalidate_feed_cache(profile_name, prewarm=False, tenant_id=user.tenant_id)
+    await bump_feed_cache_epoch(profile_name, tenant_id=user.tenant_id)
 
     targets = _all_prewarm_targets(profile_name)
     if source_type in ("bdc", "ao"):
@@ -522,12 +728,18 @@ async def recalculate_scores_endpoint(
 
     async def _local_fallback(job_id: str):
         from src.workers.tasks import task_recalculate_scores
-        return await task_recalculate_scores({"job_id": job_id}, profile_name=profile_name, source_type=source_type)
+        return await task_recalculate_scores(
+            {"job_id": job_id},
+            profile_name=profile_name,
+            source_type=source_type,
+            tenant_id=str(user.tenant_id),
+        )
 
     job_meta = await enqueue_job(
         "task_recalculate_scores",
         profile_name=profile_name,
         source_type=source_type,
+        tenant_id=str(user.tenant_id),
         queue_name=QUEUE_FAST,
         local_coro_factory=_local_fallback,
     )
@@ -739,27 +951,20 @@ async def _try_precomputed_profile_feed(
         rows = (await session.execute(page_stmt)).all()
 
         ao_ids = [int(r[0]) for r in rows if (r[1] or "bdc") == "ao"]
+        ao_titles_map = {int(r[0]): (r[3] or "") for r in rows if (r[1] or "bdc") == "ao"}
         ao_details_map: Dict[int, Dict[str, Any]] = {}
         if ao_ids:
             from src.ingestion.ao.dce_inbox import load_ao_extra_cache
             ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))
             for aod in ao_res.scalars().all():
-                extra = load_ao_extra_cache(int(aod.tender_id))
-                ao_details_map[int(aod.tender_id)] = {
-                    "ref_consultation": aod.ref_consultation,
-                    "org_acronyme": aod.org_acronyme,
-                    "procedure_type": aod.procedure_type,
-                    "attribution_mode": aod.attribution_mode,
-                    "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
-                    "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
-                    "lots": [] if slim else (aod.lots or []),
-                    "visite_obligatoire": bool(aod.visite_obligatoire),
-                    "visite_date": aod.visite_date,
-                    "references_requises": [] if slim else (aod.references_requises or []),
-                    "dce_url": aod.dce_url,
-                    "portal_detail_url": aod.portal_detail_url,
-                    **({} if slim else extra),
-                }
+                pid_int = int(aod.tender_id)
+                extra = load_ao_extra_cache(pid_int)
+                ao_details_map[pid_int] = _serialize_ao_detail_dict(
+                    aod,
+                    extra,
+                    slim=slim,
+                    tender_title=ao_titles_map.get(pid_int, ""),
+                )
 
         aligned_ids = set(feedback_manager.get_aligned_portal_ids(profile_name))
         misaligned_ids = set(feedback_manager.get_misaligned_portal_ids(profile_name))
@@ -830,6 +1035,7 @@ async def get_tender_feed(
     alignment_filter: Optional[str] = Query("all", description="Filter by expert alignment: 'all', 'aligned' (confirmés alignés), 'misaligned', 'unreviewed')"),
     studio_filter: Optional[str] = Query("all", description="Filter by Antigravity Studio diagnosis: 'all', 'studied', 'pending', 'p1', 'p2', 'go', 'consider', 'nogo'"),
     integrity_filter: Optional[str] = Query("all", description="Forensic integrity filter: 'all', 'hide_arranged', 'suspects_only'"),
+    ao_type: Optional[str] = Query("all", description="Filter by Decree 2-22-431 AO type (cadre, reconductible, tranches_conditionnelles, conception_realisation, alloti, lot_unique, dialogue_competitif, offre_spontanee, ordinaire, non_determine)"),
     fast_preview: bool = Query(False, description="Fast cold-start preview mode returning top nearest tenders immediately without full-pool lock"),
     slim: bool = Query(False, description="Omit heavy nested arrays for faster list rendering"),
     exclude_closed: bool = Query(False, description="Whether to eliminate closed/expired offers"),
@@ -862,6 +1068,7 @@ async def get_tender_feed(
     alignment_filter = _q(alignment_filter)
     studio_filter = _q(studio_filter)
     integrity_filter = (_q(integrity_filter) or "all").lower()
+    ao_type = (_q(ao_type) or "all").strip().lower()
     fast_preview = bool(_q(fast_preview))
     slim = bool(_q(slim))
     exclude_closed = _q(exclude_closed)
@@ -883,7 +1090,7 @@ async def get_tender_feed(
         profile = ALL_SECTORS_PROFILE
     else:
         try:
-            profile = load_profile(profile_name)
+            profile = load_profile(profile_name, tenant_id=user.tenant_id)
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail=f"Profile '{profile_name}' not found")
 
@@ -896,15 +1103,16 @@ async def get_tender_feed(
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     search_clean = (search or "").strip().lower()
     has_search = bool(search_clean)
+    tid_str = _active_feed_tid_str(getattr(user, "tenant_id", None))
 
-    base_key = (profile_name, source_type)
+    base_key = (tid_str, profile_name, source_type)
     cache_key = (
-        ("search", profile_name, source_type, search_clean, region or "all", category or "all", urgency or "all", published_within or "all", status_filter or "all", bool(exclude_closed))
+        (tid_str, "search", profile_name, source_type, search_clean, region or "all", category or "all", urgency or "all", published_within or "all", status_filter or "all", ao_type or "all", bool(exclude_closed))
         if has_search
         else base_key
     )
 
-    if use_cache and not has_search and not is_all_sectors and not fast_preview and source_type in ("bdc", "ao") and (alignment_filter or "all") == "all" and (studio_filter or "all") == "all" and integrity_filter == "all":
+    if use_cache and not has_search and not is_all_sectors and not fast_preview and source_type in ("bdc", "ao") and (alignment_filter or "all") == "all" and (studio_filter or "all") == "all" and integrity_filter == "all" and ao_type == "all":
         precomputed_items = await _try_precomputed_profile_feed(
             session=session,
             response=response,
@@ -948,6 +1156,7 @@ async def get_tender_feed(
                 status_filter=status_filter,
                 alignment_filter=alignment_filter,
                 studio_filter=studio_filter,
+                ao_type=ao_type,
                 exclude_closed=exclude_closed,
                 sort_by="score_desc",
                 source_type=sub_src,
@@ -968,7 +1177,7 @@ async def get_tender_feed(
                     scored_items = list(cached_list)
         else:
             base_pool: Optional[List[TenderFeedItem]] = None
-            disk_path = _safe_cache_filename(profile_name, source_type)
+            disk_path = _safe_cache_filename(profile_name, source_type, tenant_id=tid_str)
             disk_exists = disk_path.exists()
             disk_mtime = disk_path.stat().st_mtime if disk_exists else None
 
@@ -985,7 +1194,7 @@ async def get_tender_feed(
                     base_pool = cached_list
 
             if base_pool is None:
-                disk_pool = _load_disk_feed_cache(profile_name, source_type)
+                disk_pool = _load_disk_feed_cache(profile_name, source_type, tenant_id=tid_str)
                 if disk_pool is not None:
                     _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), disk_pool)
                     if disk_mtime is not None:
@@ -1001,11 +1210,12 @@ async def get_tender_feed(
                     status_filter=status_filter,
                     exclude_closed=exclude_closed,
                     published_within=published_within,
+                    ao_type=ao_type,
                 )
 
     pw_req = (published_within or "all").strip().lower()
     fast_scoped_recency = (not has_search) and (pw_req in ("24h", "48h", "7d", "1w"))
-    fast_pw_key = (profile_name, source_type, "pw", pw_req)
+    fast_pw_key = (tid_str, profile_name, source_type, "pw", pw_req)
 
     if use_cache and scored_items is None and fast_scoped_recency and fast_pw_key in _FEED_SCORED_CACHE:
         ts_pw, cached_pw_pool = _FEED_SCORED_CACHE[fast_pw_key]
@@ -1019,6 +1229,7 @@ async def get_tender_feed(
                 status_filter=status_filter,
                 exclude_closed=exclude_closed,
                 published_within=published_within,
+                ao_type=ao_type,
             )
 
     if scored_items is None:
@@ -1041,6 +1252,7 @@ async def get_tender_feed(
                         status_filter=status_filter,
                         exclude_closed=exclude_closed,
                         published_within=published_within,
+                        ao_type=ao_type,
                     )
 
             if scored_items is None:
@@ -1220,28 +1432,21 @@ async def get_tender_feed(
                     return []
 
                 ao_ids = [t.portal_id for t in tenders if getattr(t, "source_type", "bdc") == "ao"]
+                ao_titles_map = {t.portal_id: (t.title or "") for t in tenders if getattr(t, "source_type", "bdc") == "ao"}
                 ao_details_map: Dict[int, Dict[str, Any]] = {}
                 if ao_ids:
                     from src.ingestion.ao.dce_inbox import load_ao_extra_cache
 
                     ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))
                     for aod in ao_res.scalars().all():
-                        extra = load_ao_extra_cache(int(aod.tender_id))
-                        ao_details_map[int(aod.tender_id)] = {
-                            "ref_consultation": aod.ref_consultation,
-                            "org_acronyme": aod.org_acronyme,
-                            "procedure_type": aod.procedure_type,
-                            "attribution_mode": aod.attribution_mode,
-                            "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
-                            "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
-                            "lots": aod.lots or [],
-                            "visite_obligatoire": bool(aod.visite_obligatoire),
-                            "visite_date": aod.visite_date,
-                            "references_requises": aod.references_requises or [],
-                            "dce_url": aod.dce_url,
-                            "portal_detail_url": aod.portal_detail_url,
-                            **extra,
-                        }
+                        pid_int = int(aod.tender_id)
+                        extra = load_ao_extra_cache(pid_int)
+                        ao_details_map[pid_int] = _serialize_ao_detail_dict(
+                            aod,
+                            extra,
+                            slim=False,
+                            tender_title=ao_titles_map.get(pid_int, ""),
+                        )
 
                 # Preload alignment feedback for all sectors or specific profile
                 if is_all_sectors:
@@ -1411,7 +1616,7 @@ async def get_tender_feed(
 
                 if use_cache and not has_search and not fast_scoped_recency and not fast_preview:
                     _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), list(scored_items))
-                    _save_disk_feed_cache(profile_name, source_type, scored_items)
+                    _save_disk_feed_cache(profile_name, source_type, scored_items, tenant_id=tid_str)
                     scored_items = _filter_scored_pool(
                         scored_items,
                         region=region,
@@ -1420,6 +1625,7 @@ async def get_tender_feed(
                         status_filter=status_filter,
                         exclude_closed=exclude_closed,
                         published_within=published_within,
+                        ao_type=ao_type,
                     )
                 elif fast_preview:
                     response.headers["X-Score-Cache"] = "PREVIEW-MISS"
@@ -1431,6 +1637,7 @@ async def get_tender_feed(
                         status_filter=status_filter,
                         exclude_closed=exclude_closed,
                         published_within=published_within,
+                        ao_type=ao_type,
                     )
                 elif fast_scoped_recency:
                     if use_cache:
@@ -1445,6 +1652,7 @@ async def get_tender_feed(
                         status_filter=status_filter,
                         exclude_closed=exclude_closed,
                         published_within=published_within,
+                        ao_type=ao_type,
                     )
                 else:
                     pw_val = (published_within or "all").strip().lower()
@@ -1478,6 +1686,12 @@ async def get_tender_feed(
                         scored_items = [
                             item for item in scored_items
                             if item.decision_verdict == "ANNULÉ" or is_cancellation_notice(item.title, item.reference)
+                        ]
+
+                    if ao_type and ao_type != "all":
+                        scored_items = [
+                            item for item in scored_items
+                            if _matches_ao_type(item.ao_detail, ao_type)
                         ]
 
                     if use_cache:
@@ -1606,7 +1820,8 @@ async def get_tender_feed(
 
 @router.post("/reconcile-cancellations")
 async def trigger_cancellation_reconciliation(
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
 ):
     """
     Scans for cancellation notices and cross-links them to previous tenders published
@@ -1619,21 +1834,18 @@ async def trigger_cancellation_reconciliation(
         "details": result
     }
 
-@router.get("/tenders/{portal_id}", response_model=TenderDetailResponse)
-async def get_tender_detail(
+async def _build_tender_detail(
+    *,
     portal_id: int,
-    profile_name: str = Query("it_hardware", description="Profile configuration to score against"),
-    authorization: Optional[str] = Header(None),
-    session: AsyncSession = Depends(get_db_session)
-):
-    """Returns full details, specifications, line items, and real-time decision scoring for a tender"""
-    if authorization:
-        try:
-            current_user = await get_current_user(authorization=authorization, session=session)
-            if not user_can_access_profile(current_user, profile_name):
-                profile_name = current_user.default_profile or profile_name
-        except HTTPException:
-            pass
+    profile_name: str,
+    session: AsyncSession,
+    current_user: User,
+) -> TenderDetailResponse:
+    if not user_can_access_profile(current_user, profile_name):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Accès refusé au profil '{profile_name}' pour votre compte.",
+        )
     stmt = (
         select(Tender)
         .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
@@ -1653,21 +1865,13 @@ async def get_tender_detail(
         ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == t.portal_id))).scalar_one_or_none()
         ao_extra = await ensure_ao_enriched(t, ao_row, session)
         if ao_row:
-            ao_info_detail = {
-                "ref_consultation": ao_row.ref_consultation,
-                "org_acronyme": ao_row.org_acronyme,
-                "procedure_type": ao_row.procedure_type,
-                "attribution_mode": ao_row.attribution_mode,
-                "estimation_mad": float(ao_row.estimation_mad) if ao_row.estimation_mad is not None else None,
-                "caution_provisoire_mad": float(ao_row.caution_provisoire_mad) if ao_row.caution_provisoire_mad is not None else None,
-                "lots": ao_row.lots or [],
-                "visite_obligatoire": bool(ao_row.visite_obligatoire),
-                "visite_date": ao_row.visite_date,
-                "references_requises": ao_row.references_requises or [],
-                "dce_url": _normalize_ao_dce_url(ao_row.dce_url or t.attachment_url, ao_row, t.portal_id),
-                "portal_detail_url": ao_row.portal_detail_url,
-                **ao_extra,
-            }
+            ao_info_detail = _serialize_ao_detail_dict(
+                ao_row,
+                ao_extra,
+                slim=False,
+                tender_title=t.title,
+                dce_url_override=_normalize_ao_dce_url(ao_row.dce_url or t.attachment_url, ao_row, t.portal_id),
+            )
         elif ao_extra:
             ao_info_detail = ao_extra
 
@@ -1698,235 +1902,255 @@ async def get_tender_detail(
         ]
     }
 
-    is_all_sectors = bool(profile_name and profile_name.lower().strip() in ("all", "tous", "all_sectors", "*"))
-    if is_all_sectors:
-        profile = ALL_SECTORS_PROFILE
-    else:
-        try:
-            profile = load_profile(profile_name)
-        except FileNotFoundError:
-            try:
-                profile = load_profile("it_hardware")
-            except FileNotFoundError:
-                profile = load_all_profiles()[0]
+    from src.core.tenant_context import use_tenant_context
 
-    scoring_engine = ScoringCascadeEngine()
-    if is_all_sectors:
-        aligned_ids = set()
-        misaligned_ids = set()
-        all_profs = [p.profile_id for p in load_all_profiles()] + ["all"]
-        for p_id in all_profs:
-            aligned_ids.update(feedback_manager.get_aligned_portal_ids(p_id))
-            misaligned_ids.update(feedback_manager.get_misaligned_portal_ids(p_id))
-
-        user_feedback = None
-        if t.portal_id in aligned_ids:
-            user_feedback = "aligned"
-        elif t.portal_id in misaligned_ids:
-            user_feedback = "misaligned"
-
-        now_utc = datetime.now(timezone.utc)
-        hours_left = (t.deadline_at - now_utc).total_seconds() / 3600.0 if t.deadline_at else 999.0
-        is_urgent = 0 < hours_left < 24.0
-
-        if t.status in ("annule", "annulé", "cancelled") or is_cancellation_notice(t.title, t.reference):
-            score = 0.0
-            verdict = "ANNULÉ"
-        elif hours_left <= 0:
-            score = 0.0
-            verdict = "CLÔTURÉ"
-        elif user_feedback == "misaligned":
-            score = 20.0
-            verdict = "NO-GO"
-        elif user_feedback == "aligned":
-            score = 100.0
-            verdict = "GO"
-        elif is_urgent:
-            score = 75.0
-            verdict = "CONSIDER"
+    with use_tenant_context(current_user.tenant_id):
+        is_all_sectors = bool(profile_name and profile_name.lower().strip() in ("all", "tous", "all_sectors", "*"))
+        if is_all_sectors:
+            profile = ALL_SECTORS_PROFILE
         else:
-            score = 100.0
-            verdict = "GO"
+            try:
+                profile = load_profile(profile_name, tenant_id=current_user.tenant_id)
+            except FileNotFoundError:
+                try:
+                    profile = load_profile("it_hardware", tenant_id=current_user.tenant_id)
+                except FileNotFoundError:
+                    profile = load_all_profiles(tenant_id=current_user.tenant_id)[0]
 
-        cascade_res = CascadeEvaluationResult(
-            overall_score=score,
-            decision_recommendation=verdict,
-            coverage_score=1.0,
-            lexical_score=1.0,
-            feasibility_score=1.0,
-            line_item_matches=[],
-            red_flags=["⚠️ Consultation sous délai court (< 24h restantes)"] if is_urgent else [],
-            llm_reasoning="Mode Global (Tous les Secteurs) : Consultation affichée sans contraintes de profil sectoriel.",
-            alignment_feedback=user_feedback,
-            learned_exemplar_bonus=0.0
-        )
-    else:
-        cascade_res = await scoring_engine.evaluate_tender(tender_dict, profile)
+        scoring_engine = ScoringCascadeEngine()
+        if is_all_sectors:
+            aligned_ids = set()
+            misaligned_ids = set()
+            all_profs = [p.profile_id for p in load_all_profiles(tenant_id=current_user.tenant_id)] + ["all"]
+            for p_id in all_profs:
+                aligned_ids.update(feedback_manager.get_aligned_portal_ids(p_id, tenant_id=current_user.tenant_id))
+                misaligned_ids.update(feedback_manager.get_misaligned_portal_ids(p_id, tenant_id=current_user.tenant_id))
 
-    # Deep AI Diagnosis calibrated per active sector profile + feedback
-    ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id, profile_id=profile_name)
-    if ai_diag is None:
-        ai_diag = ai_matching_agent.diagnose_tender_dict(
-            tender_dict,
-            profile=None if is_all_sectors else profile,
-            profile_id=profile_name,
-        )
+            user_feedback = None
+            if t.portal_id in aligned_ids:
+                user_feedback = "aligned"
+            elif t.portal_id in misaligned_ids:
+                user_feedback = "misaligned"
 
-    # Enrich X/Y/Z with live Buyer Art.91 & AwardSimilarity market context when DB is available
-    from src.engine.antigravity_study import antigravity_study_manager
-    from src.engine.cps_extractor import CPSDeterministicExtractor
-    from src.engine.opportunity_xyz import OpportunityXYZEngine, OpportunityXYZResult, AttentionDriver, fetch_market_context_for_tender
+            now_utc = datetime.now(timezone.utc)
+            hours_left = (t.deadline_at - now_utc).total_seconds() / 3600.0 if t.deadline_at else 999.0
+            is_urgent = 0 < hours_left < 24.0
 
-    market_ctx = await fetch_market_context_for_tender(session, t)
-    ag_rec = antigravity_study_manager.get_study(t.portal_id)
-    cps_findings = CPSDeterministicExtractor.extract_multi_file_findings(tender_dict)
+            if t.status in ("annule", "annulé", "cancelled") or is_cancellation_notice(t.title, t.reference):
+                score = 0.0
+                verdict = "ANNULÉ"
+            elif hours_left <= 0:
+                score = 0.0
+                verdict = "CLÔTURÉ"
+            elif user_feedback == "misaligned":
+                score = 20.0
+                verdict = "NO-GO"
+            elif user_feedback == "aligned":
+                score = 100.0
+                verdict = "GO"
+            elif is_urgent:
+                score = 75.0
+                verdict = "CONSIDER"
+            else:
+                score = 100.0
+                verdict = "GO"
 
-    if ag_rec is not None:
-        ag_study_out = ag_rec.model_dump()
-        xyz_out = OpportunityXYZResult(
-            opportunity_score=ag_rec.opportunity_score,
-            technical_fit_x=ag_rec.technical_fit_x or ag_rec.opportunity_score,
-            commercial_value_y=ag_rec.commercial_value_y or 55.0,
-            win_probability_z=ag_rec.win_probability_z or 70.0,
-            priority_tier=ag_rec.priority_tier,
-            attention_drivers=[
-                AttentionDriver(axis="X", impact="ANTIGRAVITY", label="Analyse Experte", detail=r)
-                for r in ag_rec.why_reasons[:5]
-            ],
-            cps_findings=cps_findings,
-            source="antigravity",
-        ).model_dump()
-    else:
-        ag_study_out = cascade_res.antigravity_study
-        tech_x = (
-            cascade_res.xyz_evaluation.get("technical_fit_x", cascade_res.overall_score)
-            if cascade_res.xyz_evaluation
-            else (ai_diag.matching_rate if ai_diag else cascade_res.overall_score)
-        )
-        xyz_out = OpportunityXYZEngine.evaluate(
-            tender_data=tender_dict,
-            technical_fit_x=tech_x,
-            hardware_dependency=(ai_diag.hardware_dependency if ai_diag else "NONE"),
-            primary_domain=(ai_diag.primary_domain if ai_diag else ""),
-            cps_findings=cps_findings,
-            buyer_spent_ytd_mad=market_ctx.get("buyer_spent_ytd_mad"),
-            similar_awards_median_mad=market_ctx.get("similar_awards_median_mad"),
-            similar_awards_count=market_ctx.get("similar_awards_count", 0),
-            incumbent_share_pct=market_ctx.get("incumbent_share_pct"),
-            profile_name=getattr(profile, "profile_name", None),
-            show_hardware_dependency=bool(
-                getattr(profile, "show_hardware_dependency", None)
-                if getattr(profile, "show_hardware_dependency", None) is not None
-                else getattr(getattr(profile, "scoring_weights", None), "enable_hardware_damping", False)
-            ),
-        ).model_dump()
-
-    detail_portal_url = (
-        ao_info_detail["portal_detail_url"]
-        if (t_source == "ao" and ao_info_detail and ao_info_detail.get("portal_detail_url"))
-        else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
-    )
-
-    resolved_prestation = t.prestation_type
-    if not resolved_prestation and t_source == "ao" and ao_info_detail:
-        resolved_prestation = f"{ao_info_detail.get('procedure_type') or 'AOO'} · {ao_info_detail.get('attribution_mode') or 'Moins-disant'}"
-
-    cache_zip_path = Path("data/attachments") / f"tender_{t.portal_id}.zip"
-    has_cached_zip = cache_zip_path.exists() and cache_zip_path.stat().st_size > 0
-
-    show_hw = getattr(profile, "show_hardware_dependency", None)
-    if show_hw is None:
-        show_hw = bool(getattr(getattr(profile, "scoring_weights", None), "enable_hardware_damping", False))
-    p_defaults = getattr(profile, "pricing_defaults", None)
-    profile_cfg_payload = {
-        "profile_id": getattr(profile, "profile_id", None) or profile_name,
-        "profile_name": getattr(profile, "profile_name", profile_name),
-        "show_hardware_dependency": bool(show_hw),
-        "expert_prompt": getattr(profile, "expert_prompt", None) or (
-            f"Agis en expert marchés publics marocains ({getattr(profile, 'profile_name', profile_name)}). "
-            "Analyse cet avis (objet, articles, acheteur, délai) et propose une stratégie Go/No-Go et de prix."
-        ),
-        "pricing_defaults": p_defaults.model_dump() if p_defaults is not None else {
-            "default_margin_pct": 25.0,
-            "min_margin_pct": 10.0,
-            "max_margin_pct": 55.0,
-            "default_logistics_mad": 1500.0,
-            "default_tva_rate": 20.0,
-            "default_base_cost_ht": 25000.0,
-        },
-    }
-
-    buyer_name_str = t.buyer.official_name if t.buyer else "Acheteur Inconnu"
-    buyer_stats_map = await fetch_buyer_single_devis_stats(session, [buyer_name_str])
-    burst_map = await fetch_same_day_burst_counts(session, [t.portal_id])
-    items_blob = " ".join(
-        f"{li.designation or ''} {li.technical_specs or ''}"
-        for li in (t.line_items or [])
-    )
-    dedicated_risk_out = evaluate_dedicated_risk(
-        source_type=t_source,
-        published_at=t.published_at,
-        deadline_at=t.deadline_at,
-        title=t.title,
-        items_text=items_blob,
-        line_item_count=len(t.line_items or []),
-        attachment_available=bool(t.attachment_available),
-        same_day_count=burst_map.get(t.portal_id, 0),
-        buyer_stats=buyer_stats_map.get(buyer_name_str),
-    )
-
-    pipeline_action = await pipeline_manager.get_tender_action(t.portal_id, session=session)
-
-    attribution_outcome: Optional[Dict[str, Any]] = None
-    try:
-        from src.engine.dossier_followup import DossierFollowupService, _serialize_outcome
-        from src.models.tender import Award, TenderOutcome
-
-        out_row = (
-            await session.execute(
-                select(TenderOutcome).where(TenderOutcome.tender_id == t.portal_id).limit(1)
+            cascade_res = CascadeEvaluationResult(
+                overall_score=score,
+                decision_recommendation=verdict,
+                coverage_score=1.0,
+                lexical_score=1.0,
+                feasibility_score=1.0,
+                line_item_matches=[],
+                red_flags=["⚠️ Consultation sous délai court (< 24h restantes)"] if is_urgent else [],
+                llm_reasoning="Mode Global (Tous les Secteurs) : Consultation affichée sans contraintes de profil sectoriel.",
+                alignment_feedback=user_feedback,
+                learned_exemplar_bonus=0.0
             )
-        ).scalar_one_or_none()
-        aw_row = (
-            await session.execute(
-                select(Award)
-                .where(Award.tender_id == t.portal_id)
-                .order_by(desc(Award.amount_ttc))
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if aw_row is None and not (ao_info_detail and ao_info_detail.get("winner_name")):
-            aw_row = await DossierFollowupService._find_unlinked_award_for_tender(session, t)
+        else:
+            cascade_res = await scoring_engine.evaluate_tender(tender_dict, profile)
 
-        mem_entry = (
-            pipeline_manager._memory_pipeline.get(t.portal_id)
-            or pipeline_manager._memory_pipeline.get(str(t.portal_id))
-            or {}
-        )
-        bid_amt = mem_entry.get("bid_amount_mad")
-        serialized_out = _serialize_outcome(
-            out_row,
-            tender=t,
-            award=aw_row,
-            bid_amount_mad=bid_amt,
-        )
-        if serialized_out.get("status") != "attribue" and ao_info_detail and (
-            ao_info_detail.get("winner_name") or ao_info_detail.get("awarded_amount_mad")
+        # Deep AI Diagnosis calibrated per active sector profile + feedback
+        ai_diag = ai_matching_agent.get_cached_diagnosis(t.portal_id, profile_id=profile_name)
+        if ai_diag is None:
+            ai_diag = ai_matching_agent.diagnose_tender_dict(
+                tender_dict,
+                profile=None if is_all_sectors else profile,
+                profile_id=profile_name,
+            )
+
+        # Enrich X/Y/Z with live Buyer Art.91 & AwardSimilarity market context when DB is available
+        from src.engine.antigravity_study import antigravity_study_manager
+        from src.engine.cps_extractor import CPSDeterministicExtractor
+        from src.engine.opportunity_xyz import OpportunityXYZEngine, OpportunityXYZResult, AttentionDriver, fetch_market_context_for_tender
+
+        market_ctx = await fetch_market_context_for_tender(session, t)
+        ag_rec = antigravity_study_manager.get_study(t.portal_id)
+        cps_findings = CPSDeterministicExtractor.extract_multi_file_findings(tender_dict)
+        if (
+            t_source == "ao"
+            and isinstance(ao_info_detail, dict)
+            and cps_findings.ao_classification
+            and (cps_findings.ao_classification.get("ao_type_meta") or {}).get("dce_verified")
+            and not (ao_info_detail.get("ao_type_meta") or {}).get("dce_verified")
         ):
-            w_name = ao_info_detail.get("winner_name")
-            aw_amt = ao_info_detail.get("awarded_amount_mad")
-            serialized_out["status"] = "attribue"
-            serialized_out["winner_name"] = serialized_out.get("winner_name") or w_name
-            if serialized_out.get("awarded_amount_ttc") is None and aw_amt is not None:
-                serialized_out["awarded_amount_ttc"] = float(aw_amt)
-            if serialized_out.get("awarded_amount_ttc") is not None and bid_amt is not None and float(bid_amt) > 0:
-                serialized_out["bid_amount_mad"] = round(float(bid_amt), 2)
-                serialized_out["bid_delta_mad"] = round(float(bid_amt) - float(serialized_out["awarded_amount_ttc"]), 2)
+            ao_info_detail = {**ao_info_detail, **cps_findings.ao_classification}
 
-        if serialized_out.get("status") in ("attribue", "infructueux", "annule", "replaced"):
-            attribution_outcome = serialized_out
-    except Exception:
-        attribution_outcome = None
+        if ag_rec is not None:
+            ag_study_out = ag_rec.model_dump()
+            xyz_out = OpportunityXYZResult(
+                opportunity_score=ag_rec.opportunity_score,
+                technical_fit_x=ag_rec.technical_fit_x or ag_rec.opportunity_score,
+                commercial_value_y=ag_rec.commercial_value_y or 55.0,
+                win_probability_z=ag_rec.win_probability_z or 70.0,
+                priority_tier=ag_rec.priority_tier,
+                attention_drivers=[
+                    AttentionDriver(axis="X", impact="ANTIGRAVITY", label="Analyse Experte", detail=r)
+                    for r in ag_rec.why_reasons[:5]
+                ],
+                cps_findings=cps_findings,
+                source="antigravity",
+            ).model_dump()
+        else:
+            ag_study_out = cascade_res.antigravity_study
+            tech_x = (
+                cascade_res.xyz_evaluation.get("technical_fit_x", cascade_res.overall_score)
+                if cascade_res.xyz_evaluation
+                else (ai_diag.matching_rate if ai_diag else cascade_res.overall_score)
+            )
+            xyz_out = OpportunityXYZEngine.evaluate(
+                tender_data=tender_dict,
+                technical_fit_x=tech_x,
+                hardware_dependency=(ai_diag.hardware_dependency if ai_diag else "NONE"),
+                primary_domain=(ai_diag.primary_domain if ai_diag else ""),
+                cps_findings=cps_findings,
+                buyer_spent_ytd_mad=market_ctx.get("buyer_spent_ytd_mad"),
+                similar_awards_median_mad=market_ctx.get("similar_awards_median_mad"),
+                similar_awards_count=market_ctx.get("similar_awards_count", 0),
+                incumbent_share_pct=market_ctx.get("incumbent_share_pct"),
+                profile_name=getattr(profile, "profile_name", None),
+                show_hardware_dependency=bool(
+                    getattr(profile, "show_hardware_dependency", None)
+                    if getattr(profile, "show_hardware_dependency", None) is not None
+                    else getattr(getattr(profile, "scoring_weights", None), "enable_hardware_damping", False)
+                ),
+            ).model_dump()
+
+        detail_portal_url = (
+            ao_info_detail["portal_detail_url"]
+            if (t_source == "ao" and ao_info_detail and ao_info_detail.get("portal_detail_url"))
+            else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
+        )
+
+        resolved_prestation = t.prestation_type
+        if not resolved_prestation and t_source == "ao" and ao_info_detail:
+            resolved_prestation = f"{ao_info_detail.get('procedure_type') or 'AOO'} · {ao_info_detail.get('attribution_mode') or 'Moins-disant'}"
+
+        cache_zip_path = Path("data/attachments") / f"tender_{t.portal_id}.zip"
+        has_cached_zip = cache_zip_path.exists() and cache_zip_path.stat().st_size > 0
+
+        show_hw = getattr(profile, "show_hardware_dependency", None)
+        if show_hw is None:
+            show_hw = bool(getattr(getattr(profile, "scoring_weights", None), "enable_hardware_damping", False))
+        p_defaults = getattr(profile, "pricing_defaults", None)
+        profile_cfg_payload = {
+            "profile_id": getattr(profile, "profile_id", None) or profile_name,
+            "profile_name": getattr(profile, "profile_name", profile_name),
+            "show_hardware_dependency": bool(show_hw),
+            "expert_prompt": getattr(profile, "expert_prompt", None) or (
+                f"Agis en expert marchés publics marocains ({getattr(profile, 'profile_name', profile_name)}). "
+                "Analyse cet avis (objet, articles, acheteur, délai) et propose une stratégie Go/No-Go et de prix."
+            ),
+            "pricing_defaults": p_defaults.model_dump() if p_defaults is not None else {
+                "default_margin_pct": 25.0,
+                "min_margin_pct": 10.0,
+                "max_margin_pct": 55.0,
+                "default_logistics_mad": 1500.0,
+                "default_tva_rate": 20.0,
+                "default_base_cost_ht": 25000.0,
+            },
+        }
+
+        buyer_name_str = t.buyer.official_name if t.buyer else "Acheteur Inconnu"
+        buyer_stats_map = await fetch_buyer_single_devis_stats(session, [buyer_name_str])
+        burst_map = await fetch_same_day_burst_counts(session, [t.portal_id])
+        items_blob = " ".join(
+            f"{li.designation or ''} {li.technical_specs or ''}"
+            for li in (t.line_items or [])
+        )
+        dedicated_risk_out = evaluate_dedicated_risk(
+            source_type=t_source,
+            published_at=t.published_at,
+            deadline_at=t.deadline_at,
+            title=t.title,
+            items_text=items_blob,
+            line_item_count=len(t.line_items or []),
+            attachment_available=bool(t.attachment_available),
+            same_day_count=burst_map.get(t.portal_id, 0),
+            buyer_stats=buyer_stats_map.get(buyer_name_str),
+        )
+
+        pipeline_action = await pipeline_manager.get_tender_action(t.portal_id, session=session)
+
+        attribution_outcome: Optional[Dict[str, Any]] = None
+        try:
+            from src.engine.dossier_followup import DossierFollowupService, _serialize_outcome
+            from src.models.tender import Award, TenderOutcome
+
+            out_row = (
+                await session.execute(
+                    select(TenderOutcome).where(TenderOutcome.tender_id == t.portal_id).limit(1)
+                )
+            ).scalar_one_or_none()
+            aw_row = (
+                await session.execute(
+                    select(Award)
+                    .where(Award.tender_id == t.portal_id)
+                    .order_by(desc(Award.amount_ttc))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if aw_row is None and not (ao_info_detail and ao_info_detail.get("winner_name")):
+                aw_row = await DossierFollowupService._find_unlinked_award_for_tender(session, t)
+
+            mem_entry = (
+                pipeline_manager._memory_pipeline.get(t.portal_id)
+                or pipeline_manager._memory_pipeline.get(str(t.portal_id))
+                or {}
+            )
+            bid_amt = mem_entry.get("bid_amount_mad")
+            serialized_out = _serialize_outcome(
+                out_row,
+                tender=t,
+                award=aw_row,
+                bid_amount_mad=bid_amt,
+            )
+            if serialized_out.get("status") != "attribue" and ao_info_detail and (
+                ao_info_detail.get("winner_name") or ao_info_detail.get("awarded_amount_mad")
+            ):
+                w_name = ao_info_detail.get("winner_name")
+                aw_amt = ao_info_detail.get("awarded_amount_mad")
+                serialized_out["status"] = "attribue"
+                serialized_out["winner_name"] = serialized_out.get("winner_name") or w_name
+                if serialized_out.get("awarded_amount_ttc") is None and aw_amt is not None:
+                    serialized_out["awarded_amount_ttc"] = float(aw_amt)
+                if serialized_out.get("awarded_amount_ttc") is not None and bid_amt is not None and float(bid_amt) > 0:
+                    serialized_out["bid_amount_mad"] = round(float(bid_amt), 2)
+                    serialized_out["bid_delta_mad"] = round(float(bid_amt) - float(serialized_out["awarded_amount_ttc"]), 2)
+
+            if serialized_out.get("status") in ("attribue", "infructueux", "annule", "replaced"):
+                attribution_outcome = serialized_out
+        except Exception:
+            attribution_outcome = None
+
+    is_viewer = getattr(current_user, "role", "viewer") == "viewer"
+    if is_viewer:
+        pipeline_action = None
+        dedicated_risk_out = None
+        if isinstance(attribution_outcome, dict):
+            attribution_outcome.pop("bid_amount_mad", None)
+            attribution_outcome.pop("bid_delta_mad", None)
+            attribution_outcome.pop("bid_delta_pct", None)
 
     return TenderDetailResponse(
         portal_id=t.portal_id,
@@ -1973,6 +2197,22 @@ async def get_tender_detail(
         portal_url=detail_portal_url
     )
 
+
+@router.get("/tenders/{portal_id}", response_model=TenderDetailResponse)
+async def get_tender_detail(
+    portal_id: int,
+    profile_name: str = Query("it_hardware", description="Profile configuration to score against"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+):
+    """Returns full details, specifications, line items, and real-time decision scoring for a tender"""
+    return await _build_tender_detail(
+        portal_id=portal_id,
+        profile_name=profile_name,
+        session=session,
+        current_user=user,
+    )
+
 class PricingOverridePayload(BaseModel):
     line_costs_ht: Dict[str, float] = Field(default_factory=dict)
     logistics_cost_mad: Optional[float] = Field(default=None, ge=0.0, le=500000.0)
@@ -1982,16 +2222,25 @@ class PricingOverridePayload(BaseModel):
 
 
 async def _load_pricing_meta(
-    portal_id: int, session: AsyncSession
+    portal_id: int,
+    session: AsyncSession,
+    tenant_id: Optional[object] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    from src.core.tenant_context import parse_tenant_uuid
     from src.engine.bid_prep import load_prep_fallback
     from src.models.preparation import TenderPreparation
 
+    tid = parse_tenant_uuid(tenant_id)
     saved_ov: Optional[Dict[str, Any]] = None
     ai_snapshot: Optional[Dict[str, Any]] = None
     try:
         prep = (
-            await session.execute(select(TenderPreparation).where(TenderPreparation.portal_id == portal_id))
+            await session.execute(
+                select(TenderPreparation).where(
+                    TenderPreparation.tenant_id == tid,
+                    TenderPreparation.portal_id == portal_id,
+                )
+            )
         ).scalar_one_or_none()
         if prep and isinstance(prep.analysis_meta, dict):
             ov = prep.analysis_meta.get("pricing_override")
@@ -2003,7 +2252,7 @@ async def _load_pricing_meta(
     except Exception:
         pass
     if saved_ov is None or ai_snapshot is None:
-        fb = load_prep_fallback(portal_id)
+        fb = load_prep_fallback(portal_id, tenant_id=tid)
         if isinstance(fb, dict) and isinstance(fb.get("analysis_meta"), dict):
             if saved_ov is None and isinstance(fb["analysis_meta"].get("pricing_override"), dict):
                 saved_ov = fb["analysis_meta"].get("pricing_override")
@@ -2149,20 +2398,16 @@ def _compute_tender_pricing_payload(
     return payload
 
 
-@router.get("/tenders/{portal_id}/pricing")
-async def get_tender_pricing_intelligence(
+async def _build_tender_pricing_intelligence(
+    *,
     portal_id: int,
-    target_margin_pct: Optional[float] = Query(None, ge=0.0, le=80.0),
-    profile_name: Optional[str] = Query(None),
-    session: AsyncSession = Depends(get_db_session)
+    target_margin_pct: Optional[float] = None,
+    profile_name: Optional[str] = None,
+    session: AsyncSession,
+    user: User,
 ) -> Dict[str, Any]:
-    """
-    Returns line-by-line & dual-sided pricing corridor:
-    - Spec/unit/category-aware CostEstimator (with min/base/max HT range),
-    - Official AO estimation anchoring when present,
-    - Saved operator overrides from TenderPreparation,
-    - Historical comparables from TGR awards.
-    """
+    if profile_name and not user_can_access_profile(user, profile_name):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{profile_name}'.")
     stmt = (
         select(Tender)
         .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
@@ -2173,64 +2418,91 @@ async def get_tender_pricing_intelligence(
     if not t:
         raise HTTPException(status_code=404, detail=f"Tender #{portal_id} not found")
 
-    t_source = getattr(t, "source_type", "bdc") or "bdc"
-    ao_estimation_mad = None
-    if t_source == "ao":
-        ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == t.portal_id))).scalar_one_or_none()
-        if ao_row and ao_row.estimation_mad is not None and float(ao_row.estimation_mad) > 0:
-            ao_estimation_mad = float(ao_row.estimation_mad)
+    from src.core.tenant_context import use_tenant_context
 
-    default_margin = 25.0
-    default_logistics = 1500.0
-    default_tva = 20.0
-    if profile_name:
-        try:
-            prof = load_profile(profile_name)
-            pd = getattr(prof, "pricing_defaults", None)
-            if pd is not None:
-                default_margin = float(pd.default_margin_pct)
-                default_logistics = float(pd.default_logistics_mad)
-                default_tva = float(pd.default_tva_rate)
-        except Exception:
-            pass
+    with use_tenant_context(user.tenant_id):
+        t_source = getattr(t, "source_type", "bdc") or "bdc"
+        ao_estimation_mad = None
+        if t_source == "ao":
+            ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == t.portal_id))).scalar_one_or_none()
+            if ao_row and ao_row.estimation_mad is not None and float(ao_row.estimation_mad) > 0:
+                ao_estimation_mad = float(ao_row.estimation_mad)
 
-    eff_margin = float(target_margin_pct) if target_margin_pct is not None else default_margin
-    saved_override, ai_snapshot = await _load_pricing_meta(portal_id, session)
-    payload = _compute_tender_pricing_payload(
-        t=t,
-        ao_estimation_mad=ao_estimation_mad,
-        target_margin_pct=eff_margin,
-        default_logistics_mad=default_logistics,
-        default_tva_rate=default_tva,
-        saved_override=saved_override,
-    )
-    _attach_pricing_baselines(
-        payload,
-        t=t,
-        ao_estimation_mad=ao_estimation_mad,
-        eff_margin=eff_margin,
-        default_logistics_mad=default_logistics,
-        default_tva_rate=default_tva,
-        saved_override=saved_override,
-        ai_snapshot=ai_snapshot,
-    )
+        default_margin = 25.0
+        default_logistics = 1500.0
+        default_tva = 20.0
+        if profile_name:
+            try:
+                prof = load_profile(profile_name, tenant_id=user.tenant_id)
+                pd = getattr(prof, "pricing_defaults", None)
+                if pd is not None:
+                    default_margin = float(pd.default_margin_pct)
+                    default_logistics = float(pd.default_logistics_mad)
+                    default_tva = float(pd.default_tva_rate)
+            except Exception:
+                pass
 
-    # Query historical comparables using a meaningful domain keyword (not boilerplate like 'Fourniture'/'Achat')
-    from src.engine.award_similarity import extract_meaningful_tokens
-    meaningful = extract_meaningful_tokens(t.title or "")
-    best_kw = max(meaningful, key=len) if meaningful else ""
-    comparables = (
-        await PricingHelper.get_historical_comparables(
-            session=session,
-            buyer_name=t.buyer.official_name if t.buyer else "",
-            title_keyword=best_kw,
-            limit=3
+        eff_margin = float(target_margin_pct) if target_margin_pct is not None else default_margin
+        saved_override, ai_snapshot = await _load_pricing_meta(portal_id, session, tenant_id=user.tenant_id)
+        payload = _compute_tender_pricing_payload(
+            t=t,
+            ao_estimation_mad=ao_estimation_mad,
+            target_margin_pct=eff_margin,
+            default_logistics_mad=default_logistics,
+            default_tva_rate=default_tva,
+            saved_override=saved_override,
         )
-        if len(best_kw) >= 5
-        else []
+        _attach_pricing_baselines(
+            payload,
+            t=t,
+            ao_estimation_mad=ao_estimation_mad,
+            eff_margin=eff_margin,
+            default_logistics_mad=default_logistics,
+            default_tva_rate=default_tva,
+            saved_override=saved_override,
+            ai_snapshot=ai_snapshot,
+        )
+
+        # Query historical comparables using a meaningful domain keyword (not boilerplate like 'Fourniture'/'Achat')
+        from src.engine.award_similarity import extract_meaningful_tokens
+        meaningful = extract_meaningful_tokens(t.title or "")
+        best_kw = max(meaningful, key=len) if meaningful else ""
+        comparables = (
+            await PricingHelper.get_historical_comparables(
+                session=session,
+                buyer_name=t.buyer.official_name if t.buyer else "",
+                title_keyword=best_kw,
+                limit=3
+            )
+            if len(best_kw) >= 5
+            else []
+        )
+        payload["historical_comparables"] = comparables
+        return payload
+
+
+@router.get("/tenders/{portal_id}/pricing")
+async def get_tender_pricing_intelligence(
+    portal_id: int,
+    target_margin_pct: Optional[float] = Query(None, ge=0.0, le=80.0),
+    profile_name: Optional[str] = Query(None),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    Returns line-by-line & dual-sided pricing corridor:
+    - Spec/unit/category-aware CostEstimator (with min/base/max HT range),
+    - Official AO estimation anchoring when present,
+    - Saved operator overrides from TenderPreparation,
+    - Historical comparables from TGR awards.
+    """
+    return await _build_tender_pricing_intelligence(
+        portal_id=portal_id,
+        target_margin_pct=target_margin_pct,
+        profile_name=profile_name,
+        session=session,
+        user=user,
     )
-    payload["historical_comparables"] = comparables
-    return payload
 
 
 @router.put("/tenders/{portal_id}/pricing")
@@ -2681,11 +2953,13 @@ async def export_tender_pdf(
     - ``full``: Dossier Complet d'Analyse & Soumission
     """
     eff_profile = profile_name or getattr(user, "default_profile", None) or "special_ai_hybrid"
-    detail = await get_tender_detail(
+    if not user_can_access_profile(user, eff_profile):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{eff_profile}'.")
+    detail = await _build_tender_detail(
         portal_id=portal_id,
         profile_name=eff_profile,
-        authorization=None,
         session=session,
+        current_user=user,
     )
     tender_dict = detail.model_dump()
 
@@ -2695,51 +2969,56 @@ async def export_tender_pdf(
     brief_data: Optional[Dict[str, Any]] = None
     files_list: List[Dict[str, Any]] = []
 
-    if mode != "rfq":
-        try:
-            pricing_data = await get_tender_pricing_intelligence(
-                portal_id=portal_id,
-                target_margin_pct=max(10.0, min(60.0, float(margin_pct))),
-                session=session,
-            )
-        except Exception:
-            pricing_data = None
-        try:
-            similar_data = await get_tender_similar_awards(
-                portal_id=portal_id,
-                min_similarity=20.0,
-                limit=12,
-                session=session,
-            )
-        except Exception:
-            similar_data = None
-        if detail.buyer_name:
-            try:
-                from src.engine.buyer_radar import BuyerRadar
-                buyer_hint = await BuyerRadar(session).get_buyer_dossier(buyer_name=detail.buyer_name)
-            except Exception:
-                buyer_hint = None
-        try:
-            from src.api.routes.ao_brief import load_ao_brief
-            brief_data = load_ao_brief(portal_id)
-        except Exception:
-            brief_data = None
-        try:
-            from pathlib import Path as _Path
-            from src.api.routes.attachments import list_cached_zip_files
-            cache_zip = _Path("data/attachments") / f"tender_{portal_id}.zip"
-            if cache_zip.exists() and cache_zip.stat().st_size > 0:
-                zf_info = list_cached_zip_files(cache_zip, portal_id=portal_id)
-                files_list = list(zf_info.get("files") or [])
-        except Exception:
-            files_list = []
+    from src.core.tenant_context import use_tenant_context
 
-    company: Dict[str, Any] = {}
-    try:
-        from src.api.routes.company_profile import load_company_profile
-        company = load_company_profile()
-    except Exception:
-        company = {}
+    with use_tenant_context(user.tenant_id):
+        if mode != "rfq":
+            try:
+                pricing_data = await _build_tender_pricing_intelligence(
+                    portal_id=portal_id,
+                    target_margin_pct=max(10.0, min(60.0, float(margin_pct))),
+                    profile_name=eff_profile,
+                    session=session,
+                    user=user,
+                )
+            except Exception:
+                pricing_data = None
+            try:
+                similar_data = await get_tender_similar_awards(
+                    portal_id=portal_id,
+                    min_similarity=20.0,
+                    limit=12,
+                    session=session,
+                )
+            except Exception:
+                similar_data = None
+            if detail.buyer_name:
+                try:
+                    from src.engine.buyer_radar import BuyerRadar
+                    buyer_hint = await BuyerRadar(session).get_buyer_dossier(buyer_name=detail.buyer_name)
+                except Exception:
+                    buyer_hint = None
+            try:
+                from src.api.routes.ao_brief import load_ao_brief
+                brief_data = load_ao_brief(portal_id, tenant_id=user.tenant_id)
+            except Exception:
+                brief_data = None
+            try:
+                from pathlib import Path as _Path
+                from src.api.routes.attachments import list_cached_zip_files
+                cache_zip = _Path("data/attachments") / f"tender_{portal_id}.zip"
+                if cache_zip.exists() and cache_zip.stat().st_size > 0:
+                    zf_info = list_cached_zip_files(cache_zip, portal_id=portal_id)
+                    files_list = list(zf_info.get("files") or [])
+            except Exception:
+                files_list = []
+
+        company: Dict[str, Any] = {}
+        try:
+            from src.api.routes.company_profile import load_company_profile
+            company = load_company_profile(tenant_id=user.tenant_id)
+        except Exception:
+            company = {}
 
     from src.engine.pdf_dossier import build_tender_pdf_bytes
     pdf_bytes = build_tender_pdf_bytes(
@@ -2788,61 +3067,65 @@ async def submit_alignment_feedback(
     title = tender.title if tender else ""
     line_items_text = " ".join(item.designation for item in tender.line_items) if tender else ""
 
-    feedback_entry = feedback_manager.record_feedback(
-        portal_id=req.portal_id,
-        profile_name=req.profile_name,
-        is_aligned=req.is_aligned,
-        user_notes=req.user_notes,
-        tender_title=title,
-        line_items_text=line_items_text
-    )
+    from src.core.tenant_context import use_tenant_context
 
-    # Invalidate scoring & AI caches so the new score recalculates with the feedback
-    ai_matching_agent.invalidate_diagnosis(portal_id=req.portal_id, profile_id=req.profile_name)
-    ai_matching_agent._persist_ledger()
-    invalidate_tender_cache(req.portal_id, req.profile_name)
-    invalidate_feed_cache(req.profile_name)
+    with use_tenant_context(user.tenant_id):
+        feedback_manager.record_feedback(
+            portal_id=req.portal_id,
+            profile_name=req.profile_name,
+            is_aligned=req.is_aligned,
+            user_notes=req.user_notes,
+            tender_title=title,
+            line_items_text=line_items_text,
+            tenant_id=user.tenant_id,
+        )
 
-    is_all_sectors = bool(req.profile_name and req.profile_name.lower().strip() in ("all", "tous", "all_sectors", "*"))
-    if is_all_sectors:
-        profile = ALL_SECTORS_PROFILE
-    else:
-        try:
-            profile = load_profile(req.profile_name)
-        except FileNotFoundError:
-            profile = load_all_profiles()[0]
+        # Invalidate scoring & AI caches so the new score recalculates with the feedback
+        ai_matching_agent.invalidate_diagnosis(portal_id=req.portal_id, profile_id=req.profile_name)
+        ai_matching_agent._persist_ledger()
+        invalidate_tender_cache(req.portal_id, req.profile_name)
+        invalidate_feed_cache(req.profile_name, tenant_id=user.tenant_id)
 
-    scoring_engine = ScoringCascadeEngine()
+        is_all_sectors = bool(req.profile_name and req.profile_name.lower().strip() in ("all", "tous", "all_sectors", "*"))
+        if is_all_sectors:
+            profile = ALL_SECTORS_PROFILE
+        else:
+            try:
+                profile = load_profile(req.profile_name, tenant_id=user.tenant_id)
+            except FileNotFoundError:
+                profile = load_all_profiles(tenant_id=user.tenant_id)[0]
 
-    tender_dict = {
-        "portal_id": req.portal_id,
-        "title": title,
-        "reference": tender.reference if tender else f"#{req.portal_id}",
-        "status": tender.status if tender else "active",
-        "prestation_type": tender.prestation_type if tender else "",
-        "execution_location": tender.execution_location if tender else "Maroc",
-        "line_items": [
-            {
-                "item_order": i.item_order,
-                "designation": i.designation,
-                "technical_specs": i.technical_specs,
-                "unit": i.unit,
-                "quantity": float(i.quantity) if i.quantity is not None else 1.0,
-                "tva_rate": float(i.tva_rate or 20.0),
-                "warranty_required": i.warranty_required
-            }
-            for i in (tender.line_items if tender else [])
-        ]
-    }
-    if is_all_sectors:
-        score = 100.0 if req.is_aligned else 20.0
-        verdict = "GO" if req.is_aligned else "NO-GO"
-    else:
-        eval_res = await scoring_engine.evaluate_tender(tender_dict, profile)
-        score = eval_res.overall_score
-        verdict = eval_res.decision_recommendation
+        scoring_engine = ScoringCascadeEngine()
 
-    stats = feedback_manager.get_profile_stats(req.profile_name)
+        tender_dict = {
+            "portal_id": req.portal_id,
+            "title": title,
+            "reference": tender.reference if tender else f"#{req.portal_id}",
+            "status": tender.status if tender else "active",
+            "prestation_type": tender.prestation_type if tender else "",
+            "execution_location": tender.execution_location if tender else "Maroc",
+            "line_items": [
+                {
+                    "item_order": i.item_order,
+                    "designation": i.designation,
+                    "technical_specs": i.technical_specs,
+                    "unit": i.unit,
+                    "quantity": float(i.quantity) if i.quantity is not None else 1.0,
+                    "tva_rate": float(i.tva_rate or 20.0),
+                    "warranty_required": i.warranty_required
+                }
+                for i in (tender.line_items if tender else [])
+            ]
+        }
+        if is_all_sectors:
+            score = 100.0 if req.is_aligned else 20.0
+            verdict = "GO" if req.is_aligned else "NO-GO"
+        else:
+            eval_res = await scoring_engine.evaluate_tender(tender_dict, profile)
+            score = eval_res.overall_score
+            verdict = eval_res.decision_recommendation
+
+        stats = feedback_manager.get_profile_stats(req.profile_name, tenant_id=user.tenant_id)
 
     return AlignmentFeedbackResponse(
         success=True,
@@ -2864,19 +3147,25 @@ async def delete_alignment_feedback(
     """Resets human feedback for a tender back to neutral AI evaluation"""
     if not user_can_access_profile(user, profile_name):
         raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{profile_name}'.")
-    success = feedback_manager.delete_feedback(portal_id, profile_name)
-    ai_matching_agent.invalidate_diagnosis(portal_id=portal_id, profile_id=profile_name)
-    ai_matching_agent._persist_ledger()
-    invalidate_tender_cache(portal_id, profile_name)
-    invalidate_feed_cache(profile_name)
+    from src.core.tenant_context import use_tenant_context
+
+    with use_tenant_context(user.tenant_id):
+        success = feedback_manager.delete_feedback(portal_id, profile_name, tenant_id=user.tenant_id)
+        ai_matching_agent.invalidate_diagnosis(portal_id=portal_id, profile_id=profile_name)
+        ai_matching_agent._persist_ledger()
+        invalidate_tender_cache(portal_id, profile_name)
+        invalidate_feed_cache(profile_name, tenant_id=user.tenant_id)
     return {"success": success, "portal_id": portal_id, "profile_name": profile_name}
 
 @router.get("/feed/feedback/stats")
 async def get_feedback_learning_stats(
-    profile_name: str = Query("it_hardware", description="Profile name")
+    profile_name: str = Query("it_hardware", description="Profile name"),
+    user: User = Depends(get_current_user),
 ):
     """Returns RLHF alignment statistics and learned vocabulary for the profile"""
-    return feedback_manager.get_profile_stats(profile_name)
+    if not user_can_access_profile(user, profile_name):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{profile_name}'.")
+    return feedback_manager.get_profile_stats(profile_name, tenant_id=user.tenant_id)
 
 
 @router.get("/feed/high-score-alerts")
@@ -2892,6 +3181,8 @@ async def get_high_score_alerts(
     Fast >= 70% alert endpoint for BDC & AO notifications (desktop/mobile PWA & Plus menu).
     Checks max(match_score, ai_matching_rate, xyz_score) >= min_score and safely resolves allowed profile.
     """
+    from src.core.tenant_context import use_tenant_context
+
     chosen_profile = (profile_name or "").strip() or (user.default_profile or "it_hardware")
     if not user_can_access_profile(user, chosen_profile):
         allowed = [p for p in (user.allowed_profiles or []) if p and p != "*"]
@@ -2900,29 +3191,30 @@ async def get_high_score_alerts(
     # Query 'bdc' and 'ao' separately so we reuse the prewarmed per-source_type caches
     # instead of cold-recomputing an uncached ('profile', 'all') pool across 5,000+ tenders.
     all_open: List[TenderFeedItem] = []
-    for src_kind in ("bdc", "ao"):
-        part = await get_tender_feed(
-            response=response,
-            profile_name=chosen_profile,
-            min_score=0.0,
-            search=None,
-            region="all",
-            category="all",
-            urgency="all",
-            published_within="all",
-            status_filter="open",
-            alignment_filter="all",
-            studio_filter="all",
-            exclude_closed=False,
-            sort_by="score_desc",
-            source_type=src_kind,
-            role=user.role,
-            limit=5000,
-            offset=0,
-            session=session,
-            user=user,
-        )
-        all_open.extend(part or [])
+    with use_tenant_context(user.tenant_id):
+        for src_kind in ("bdc", "ao"):
+            part = await get_tender_feed(
+                response=response,
+                profile_name=chosen_profile,
+                min_score=0.0,
+                search=None,
+                region="all",
+                category="all",
+                urgency="all",
+                published_within="all",
+                status_filter="open",
+                alignment_filter="all",
+                studio_filter="all",
+                exclude_closed=False,
+                sort_by="score_desc",
+                source_type=src_kind,
+                role=user.role,
+                limit=5000,
+                offset=0,
+                session=session,
+                user=user,
+            )
+            all_open.extend(part or [])
 
     def _best_score(it: TenderFeedItem) -> float:
         s_rule = float(it.match_score or 0.0)

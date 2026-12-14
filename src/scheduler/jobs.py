@@ -622,17 +622,19 @@ async def run_awards_crawl_cycle(
         triggered_by="Daemon / Scheduler"
     )
 
-async def run_daily_digest_job(
+async def _run_daily_digest_for_tenant(
+    *,
+    tenant_id: Optional[object],
     min_score: Optional[float] = None,
     digest_date: Optional[str] = None,
     session_factory=None,
     email_dispatcher: Optional[EmailDispatcher] = None,
 ) -> dict:
-    """
-    Collects all active, never-notified tenders with AI score >= min_score (default 70%)
-    OR Cascade score >= min_score, sends a single consolidated HTML digest email,
-    and records sent portal_ids in DailyAlertLog so future digests only include new offers.
-    """
+    """Runs daily procurement digest strictly isolated to a single tenant workspace."""
+    from src.core.tenant_context import parse_tenant_uuid, use_tenant_context
+    from src.models.tenant import DEFAULT_TENANT_ID
+
+    tid = parse_tenant_uuid(tenant_id, default=DEFAULT_TENANT_ID)
     threshold = float(min_score if min_score is not None else settings.alert_min_score)
     tz = ZoneInfo(settings.digest_timezone)
     today_str = digest_date or datetime.now(tz).strftime("%Y-%m-%d")
@@ -643,179 +645,261 @@ async def run_daily_digest_job(
     from src.engine.ai_diagnostician import AIAvisDiagnostician
     from src.engine.opportunity_xyz import fetch_market_context_for_tender
 
-    try:
-        target_profile = load_profile("software_data")
-    except Exception:
-        profiles = load_all_profiles()
-        target_profile = profiles[0] if profiles else None
+    with use_tenant_context(tid):
+        try:
+            target_profile = load_profile("software_data", tenant_id=tid)
+        except Exception:
+            profiles = load_all_profiles(tenant_id=tid)
+            target_profile = profiles[0] if profiles else None
 
-    scoring_engine = ScoringCascadeEngine()
-    digest_items = []
+        scoring_engine = ScoringCascadeEngine()
+        digest_items = []
 
-    def _norm_utc(dt_val: Optional[datetime]) -> Optional[datetime]:
-        if dt_val is None:
-            return None
-        if dt_val.tzinfo is None:
-            return dt_val.replace(tzinfo=timezone.utc)
-        return dt_val.astimezone(timezone.utc)
+        def _norm_utc(dt_val: Optional[datetime]) -> Optional[datetime]:
+            if dt_val is None:
+                return None
+            if dt_val.tzinfo is None:
+                return dt_val.replace(tzinfo=timezone.utc)
+            return dt_val.astimezone(timezone.utc)
 
-    async with sf() as session:
-        # 1. Fetch already-notified logs (G6: also inspect last_alerted_deadline_at for amendment re-alerts)
-        sent_res = await session.execute(select(DailyAlertLog))
-        sent_logs_map = {
-            int(row.portal_id): row
-            for row in sent_res.scalars().all()
-            if row.portal_id is not None
-        }
+        async with sf() as session:
+            # 1. Fetch already-notified logs strictly for this tenant
+            sent_res = await session.execute(
+                select(DailyAlertLog).where(DailyAlertLog.tenant_id == tid)
+            )
+            sent_logs_map = {}
+            for row in sent_res.scalars().all():
+                if isinstance(row, int):
+                    sent_logs_map[int(row)] = None
+                elif getattr(row, "portal_id", None) is not None:
+                    sent_logs_map[int(row.portal_id)] = row
 
-        # 2. Fetch active tenders with deadline in the future
-        stmt = (
-            select(Tender)
-            .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
-            .where(Tender.status == "active", Tender.deadline_at > now_utc)
-            .order_by(Tender.deadline_at.asc())
-        )
-        tenders_res = await session.execute(stmt)
-        active_tenders = tenders_res.scalars().all()
+            # 2. Fetch active tenders with deadline in the future
+            stmt = (
+                select(Tender)
+                .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                .where(Tender.status == "active", Tender.deadline_at > now_utc)
+                .order_by(Tender.deadline_at.asc())
+            )
+            tenders_res = await session.execute(stmt)
+            active_tenders = tenders_res.scalars().all()
 
-        ao_ids = [t.portal_id for t in active_tenders if getattr(t, "source_type", "bdc") == "ao"]
-        ao_map = {}
-        if ao_ids:
-            ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))
-            for aod in ao_res.scalars().all():
-                ao_map[int(aod.tender_id)] = {
-                    "ref_consultation": aod.ref_consultation,
-                    "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
-                    "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
-                    "attribution_mode": aod.attribution_mode,
-                    "lots": aod.lots or [],
-                    "portal_detail_url": aod.portal_detail_url,
+            ao_ids = [t.portal_id for t in active_tenders if getattr(t, "source_type", "bdc") == "ao"]
+            ao_map = {}
+            if ao_ids:
+                ao_res = await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))
+                for aod in ao_res.scalars().all():
+                    ao_map[int(aod.tender_id)] = {
+                        "ref_consultation": aod.ref_consultation,
+                        "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
+                        "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
+                        "attribution_mode": aod.attribution_mode,
+                        "lots": aod.lots or [],
+                        "portal_detail_url": aod.portal_detail_url,
+                    }
+
+            from src.engine.ao_scorer import evaluate_ao_lots
+
+            for t in active_tenders:
+                pid_int = int(t.portal_id)
+                alert_reason = "new"
+                existing_log = sent_logs_map.get(pid_int)
+                if pid_int in sent_logs_map:
+                    if existing_log is None:
+                        continue
+                    prev_dl = _norm_utc(getattr(existing_log, "last_alerted_deadline_at", None))
+                    curr_dl = _norm_utc(t.deadline_at)
+                    if prev_dl is None or curr_dl is None or prev_dl == curr_dl:
+                        continue
+                    alert_reason = "deadline_extended"
+
+                tender_dict = {
+                    "portal_id": t.portal_id,
+                    "reference": t.reference,
+                    "title": t.title,
+                    "buyer_name": t.buyer.official_name if t.buyer else "Acheteur Inconnu",
+                    "execution_location": t.execution_location or "Maroc",
+                    "main_category": t.main_category,
+                    "prestation_type": t.prestation_type,
+                    "status": t.status,
+                    "deadline_at": t.deadline_at.isoformat() if t.deadline_at else "",
+                    "line_items": [
+                        {
+                            "item_order": li.item_order,
+                            "designation": li.designation,
+                            "technical_specs": li.technical_specs,
+                            "quantity": float(li.quantity) if li.quantity is not None else 1.0,
+                            "unit": li.unit or "U",
+                        }
+                        for li in sorted(t.line_items, key=lambda x: x.item_order)
+                    ],
                 }
 
-        from src.engine.ao_scorer import evaluate_ao_lots
+                diag = AIAvisDiagnostician.diagnose_tender(tender_dict)
+                ai_score = float(diag.matching_rate or 0.0)
+                t_source = getattr(t, "source_type", "bdc") or "bdc"
+                ao_info = ao_map.get(t.portal_id)
+                if t_source == "ao" and ao_info:
+                    ao_eval = evaluate_ao_lots(tender_dict, ao_info)
+                    ai_score = max(ai_score, float(ao_eval.get("best_lot_score", 0.0)))
 
-        for t in active_tenders:
-            existing_log = sent_logs_map.get(int(t.portal_id))
-            alert_reason = "new"
-            if existing_log is not None:
-                prev_dl = _norm_utc(getattr(existing_log, "last_alerted_deadline_at", None))
-                curr_dl = _norm_utc(t.deadline_at)
-                if prev_dl is None or curr_dl is None or prev_dl == curr_dl:
+                cascade_score = 0.0
+                red_flags = []
+                if target_profile is not None:
+                    cascade_res = await scoring_engine.evaluate_tender(tender_dict, target_profile)
+                    cascade_score = float(cascade_res.overall_score or 0.0)
+                    red_flags = list(cascade_res.red_flags or [])
+
+                if ai_score < threshold and cascade_score < threshold:
                     continue
-                alert_reason = "deadline_extended"
 
-            tender_dict = {
-                "portal_id": t.portal_id,
-                "reference": t.reference,
-                "title": t.title,
-                "buyer_name": t.buyer.official_name if t.buyer else "Acheteur Inconnu",
-                "execution_location": t.execution_location or "Maroc",
-                "main_category": t.main_category,
-                "prestation_type": t.prestation_type,
-                "status": t.status,
-                "deadline_at": t.deadline_at.isoformat() if t.deadline_at else "",
-                "line_items": [
-                    {
-                        "item_order": li.item_order,
-                        "designation": li.designation,
-                        "technical_specs": li.technical_specs,
-                        "quantity": float(li.quantity) if li.quantity is not None else 1.0,
-                        "unit": li.unit or "U",
-                    }
-                    for li in sorted(t.line_items, key=lambda x: x.item_order)
-                ],
-            }
+                headroom = None
+                if t_source != "ao":
+                    try:
+                        mkt = await fetch_market_context_for_tender(session, t)
+                        spent_ytd = mkt.get("buyer_spent_ytd_mad")
+                        headroom = max(0.0, 500000.0 - spent_ytd) if spent_ytd is not None else None
+                    except Exception:
+                        headroom = None
 
-            diag = AIAvisDiagnostician.diagnose_tender(tender_dict)
-            ai_score = float(diag.matching_rate or 0.0)
-            t_source = getattr(t, "source_type", "bdc") or "bdc"
-            ao_info = ao_map.get(t.portal_id)
-            if t_source == "ao" and ao_info:
-                ao_eval = evaluate_ao_lots(tender_dict, ao_info)
-                ai_score = max(ai_score, float(ao_eval.get("best_lot_score", 0.0)))
+                p_url = (
+                    ao_info["portal_detail_url"]
+                    if (t_source == "ao" and ao_info and ao_info.get("portal_detail_url"))
+                    else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
+                )
 
-            cascade_score = 0.0
-            red_flags = []
-            if target_profile is not None:
-                cascade_res = await scoring_engine.evaluate_tender(tender_dict, target_profile)
-                cascade_score = float(cascade_res.overall_score or 0.0)
-                red_flags = list(cascade_res.red_flags or [])
+                digest_items.append({
+                    **tender_dict,
+                    "source_type": t_source,
+                    "ao_detail": ao_info,
+                    "portal_url": p_url,
+                    "ai_score": ai_score,
+                    "cascade_score": cascade_score,
+                    "ai_domain": diag.primary_domain,
+                    "art91_headroom_mad": headroom,
+                    "red_flags": red_flags,
+                    "deadline_dt": t.deadline_at,
+                    "alert_reason": alert_reason,
+                })
 
-            if ai_score < threshold and cascade_score < threshold:
-                continue
-
-            headroom = None
-            if t_source != "ao":
-                try:
-                    mkt = await fetch_market_context_for_tender(session, t)
-                    spent_ytd = mkt.get("buyer_spent_ytd_mad")
-                    headroom = max(0.0, 500000.0 - spent_ytd) if spent_ytd is not None else None
-                except Exception:
-                    headroom = None
-
-            p_url = (
-                ao_info["portal_detail_url"]
-                if (t_source == "ao" and ao_info and ao_info.get("portal_detail_url"))
-                else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
+            # Sort highest score first, then earliest deadline
+            digest_items.sort(
+                key=lambda x: (-max(x["ai_score"], x["cascade_score"]), x.get("deadline_at", ""))
             )
 
-            digest_items.append({
-                **tender_dict,
-                "source_type": t_source,
-                "ao_detail": ao_info,
-                "portal_url": p_url,
-                "ai_score": ai_score,
-                "cascade_score": cascade_score,
-                "ai_domain": diag.primary_domain,
-                "art91_headroom_mad": headroom,
-                "red_flags": red_flags,
-                "deadline_dt": t.deadline_at,
-                "alert_reason": alert_reason,
-            })
+            if not digest_items:
+                logger.info(f"[DailyDigest:{tid}] 0 new active tenders >= {threshold:.0f}% for {today_str}.")
+                return {"sent": False, "count": 0, "digest_date": today_str, "tenant_id": str(tid)}
 
-        # Sort highest score first, then earliest deadline
-        digest_items.sort(
-            key=lambda x: (-max(x["ai_score"], x["cascade_score"]), x.get("deadline_at", ""))
+            sent_ok = await dispatcher.send_daily_digest(digest_items, digest_date=today_str, min_score=threshold)
+            if sent_ok:
+                for item in digest_items:
+                    pid = int(item["portal_id"])
+                    existing = sent_logs_map.get(pid)
+                    if existing is not None:
+                        existing.ai_score = round(float(item["ai_score"]), 2)
+                        existing.cascade_score = round(float(item["cascade_score"]), 2)
+                        existing.digest_date = today_str
+                        existing.recipient_email = dispatcher.recipient
+                        existing.sent_at = now_utc
+                        existing.last_alerted_deadline_at = item.get("deadline_dt")
+                        existing.last_alert_reason = item.get("alert_reason", "deadline_extended")
+                    else:
+                        session.add(DailyAlertLog(
+                            tenant_id=tid,
+                            portal_id=pid,
+                            ai_score=round(float(item["ai_score"]), 2),
+                            cascade_score=round(float(item["cascade_score"]), 2),
+                            digest_date=today_str,
+                            recipient_email=dispatcher.recipient,
+                            last_alerted_deadline_at=item.get("deadline_dt"),
+                            last_alert_reason=item.get("alert_reason", "new"),
+                        ))
+                await session.commit()
+                try:
+                    from src.ingestion.coordinator import IngestionCoordinator
+                    await IngestionCoordinator.set_watermark(
+                        session, "daily_digest", last_run_date=today_str, last_status="completed",
+                    )
+                    await session.commit()
+                except Exception:
+                    try:
+                        import inspect
+                        rb = session.rollback()
+                        if inspect.isawaitable(rb):
+                            await rb
+                    except Exception:
+                        pass
+                logger.info(f"[DailyDigest:{tid}] Dispatched {len(digest_items)} offers >= {threshold:.0f}% for {today_str}.")
+            return {"sent": bool(sent_ok), "count": len(digest_items), "digest_date": today_str, "tenant_id": str(tid)}
+
+
+async def run_daily_digest_job(
+    min_score: Optional[float] = None,
+    digest_date: Optional[str] = None,
+    session_factory=None,
+    email_dispatcher: Optional[EmailDispatcher] = None,
+    tenant_id: Optional[object] = None,
+) -> dict:
+    """Evaluates active matched tenders per tenant and dispatches non-duplicate daily digests."""
+    from src.core.tenant_context import parse_tenant_uuid
+    from src.models.tenant import DEFAULT_TENANT_ID, Tenant
+    from src.database.session import system_db_session
+
+    if tenant_id is not None or session_factory is not None:
+        return await _run_daily_digest_for_tenant(
+            tenant_id=tenant_id or DEFAULT_TENANT_ID,
+            min_score=min_score,
+            digest_date=digest_date,
+            session_factory=session_factory,
+            email_dispatcher=email_dispatcher,
         )
 
-        if not digest_items:
-            logger.info(f"[DailyDigest] 0 new active tenders >= {threshold:.0f}% for {today_str}.")
-            return {"sent": False, "count": 0, "digest_date": today_str}
-
-        sent_ok = await dispatcher.send_daily_digest(digest_items, digest_date=today_str, min_score=threshold)
-        if sent_ok:
-            for item in digest_items:
-                pid = int(item["portal_id"])
-                existing = sent_logs_map.get(pid)
-                if existing is not None:
-                    existing.ai_score = round(float(item["ai_score"]), 2)
-                    existing.cascade_score = round(float(item["cascade_score"]), 2)
-                    existing.digest_date = today_str
-                    existing.recipient_email = dispatcher.recipient
-                    existing.sent_at = now_utc
-                    existing.last_alerted_deadline_at = item.get("deadline_dt")
-                    existing.last_alert_reason = item.get("alert_reason", "deadline_extended")
-                else:
-                    session.add(DailyAlertLog(
-                        portal_id=pid,
-                        ai_score=round(float(item["ai_score"]), 2),
-                        cascade_score=round(float(item["cascade_score"]), 2),
-                        digest_date=today_str,
-                        recipient_email=dispatcher.recipient,
-                        last_alerted_deadline_at=item.get("deadline_dt"),
-                        last_alert_reason=item.get("alert_reason", "new"),
-                    ))
-            await session.commit()
-            try:
-                from src.ingestion.coordinator import IngestionCoordinator
-                await IngestionCoordinator.set_watermark(
-                    session, "daily_digest", last_run_date=today_str, last_status="completed",
+    tenant_ids = []
+    try:
+        async with system_db_session() as sys_session:
+            t_rows = (
+                await sys_session.execute(
+                    select(Tenant.id).where(Tenant.is_active.is_(True))
                 )
-                await session.commit()
-            except Exception:
-                await session.rollback()
-            logger.info(f"[DailyDigest] Dispatched {len(digest_items)} offers >= {threshold:.0f}% for {today_str}.")
-        return {"sent": bool(sent_ok), "count": len(digest_items), "digest_date": today_str}
+            ).scalars().all()
+            tenant_ids = [parse_tenant_uuid(tid) for tid in t_rows]
+    except Exception as exc:
+        logger.debug(f"[DailyDigest] Tenant discovery fallback to DEFAULT_TENANT_ID: {exc}")
+
+    if not tenant_ids:
+        tenant_ids = [DEFAULT_TENANT_ID]
+
+    per_tenant = []
+    total_count = 0
+    any_sent = False
+    resolved_date = digest_date or datetime.now(ZoneInfo(settings.digest_timezone)).strftime("%Y-%m-%d")
+
+    for tid in dict.fromkeys(tenant_ids):
+        try:
+            res = await _run_daily_digest_for_tenant(
+                tenant_id=tid,
+                min_score=min_score,
+                digest_date=resolved_date,
+                session_factory=session_factory,
+                email_dispatcher=email_dispatcher,
+            )
+            per_tenant.append(res)
+            total_count += int(res.get("count") or 0)
+            any_sent = any_sent or bool(res.get("sent"))
+        except Exception as exc:
+            logger.error(f"[DailyDigest:{tid}] Tenant digest failed cleanly: {exc}")
+            per_tenant.append({"sent": False, "count": 0, "digest_date": resolved_date, "tenant_id": str(tid), "error": str(exc)})
+
+    if len(per_tenant) == 1:
+        return per_tenant[0]
+    return {
+        "sent": any_sent,
+        "count": total_count,
+        "digest_date": resolved_date,
+        "tenants_processed": len(per_tenant),
+        "results": per_tenant,
+    }
 
 
 async def run_ao_crawl_cycle(

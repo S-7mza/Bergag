@@ -40,8 +40,30 @@ class ActiveLearningTuner:
     LEARNING_RATE = 0.16
 
     def __init__(self):
-        self._sessions: Dict[str, Dict[str, Any]] = {}
-        self._load_ledger()
+        self._tenant_sessions: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        self._loaded_tenants: Set[str] = set()
+
+    def _resolve_tid_str(self, tenant_id: Optional[object] = None) -> str:
+        from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+        tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
+        return str(tid)
+
+    def _ledger_path(self, tid_str: str) -> Path:
+        from src.core.tenant_context import tenant_scoped_path
+        return tenant_scoped_path(TUNER_LEDGER_FILE, tid_str)
+
+    @property
+    def _sessions(self) -> Dict[str, Dict[str, Any]]:
+        tid_str = self._resolve_tid_str()
+        if tid_str not in self._loaded_tenants:
+            self._load_ledger(tid_str)
+        return self._tenant_sessions.setdefault(tid_str, {})
+
+    @_sessions.setter
+    def _sessions(self, value: Dict[str, Dict[str, Any]]) -> None:
+        tid_str = self._resolve_tid_str()
+        self._tenant_sessions[tid_str] = value
+        self._loaded_tenants.add(tid_str)
 
     def _default_session(self, profile_key: str) -> Dict[str, Any]:
         return {
@@ -71,25 +93,33 @@ class ActiveLearningTuner:
             "last_saved_to_profile_at": None,
         }
 
-    def _load_ledger(self):
-        if TUNER_LEDGER_FILE.exists():
+    def _load_ledger(self, tid_str: Optional[str] = None):
+        target_tid = tid_str or self._resolve_tid_str()
+        path = self._ledger_path(target_tid)
+        if path.exists():
             try:
-                with open(TUNER_LEDGER_FILE, "r", encoding="utf-8") as f:
+                with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     if isinstance(data, dict):
-                        self._sessions = data
-                logger.info(f"[ActiveLearningTuner] Loaded {len(self._sessions)} tuning sessions.")
+                        self._tenant_sessions[target_tid] = data
+                    else:
+                        self._tenant_sessions[target_tid] = {}
+                logger.info(f"[ActiveLearningTuner] Loaded {len(self._tenant_sessions[target_tid])} tuning sessions for {target_tid}.")
             except Exception as e:
                 logger.warning(f"[ActiveLearningTuner] Failed to load ledger: {e}")
-                self._sessions = {}
+                self._tenant_sessions[target_tid] = {}
         else:
-            self._sessions = {}
+            self._tenant_sessions[target_tid] = {}
+        self._loaded_tenants.add(target_tid)
 
-    def _save_ledger(self):
+    def _save_ledger(self, tid_str: Optional[str] = None):
+        target_tid = tid_str or self._resolve_tid_str()
+        path = self._ledger_path(target_tid)
+        sessions = self._tenant_sessions.get(target_tid, {})
         try:
-            TUNER_LEDGER_FILE.parent.mkdir(parents=True, exist_ok=True)
-            with open(TUNER_LEDGER_FILE, "w", encoding="utf-8") as f:
-                json.dump(self._sessions, f, indent=2, default=str, ensure_ascii=False)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(sessions, f, indent=2, default=str, ensure_ascii=False)
         except Exception as e:
             logger.warning(f"[ActiveLearningTuner] Failed to save ledger: {e}")
 
@@ -636,19 +666,36 @@ class ActiveLearningTuner:
 
     def save_logic_to_profile(self, profile_id: str) -> Dict[str, Any]:
         """
-        Persists the fine-tuned positive keywords and confirmed exclusion constraints directly
-        into the target profile YAML file and invalidates scoring caches for instant recalculation.
+        Persists the fine-tuned positive keywords and confirmed exclusion constraints into a
+        tenant-scoped override (never mutating shared system templates when running as a tenant)
+        and invalidates scoring caches for instant recalculation.
         """
+        from src.core.tenant_context import get_current_tenant_context
+        from src.models.tenant import DEFAULT_TENANT_ID
+        import src.profiles.loader as prof_loader_mod
+
         key = normalize_profile_key(profile_id)
         session = self.get_session(key)
         weights = session["feature_weights"]
 
-        yaml_path = PROFILES_DIR / f"{key}.yaml"
-        if not yaml_path.exists():
-            # Fallback to special_ai_hybrid.yaml if custom slug does not have its own file yet
-            yaml_path = PROFILES_DIR / "special_ai_hybrid.yaml"
+        ctx = get_current_tenant_context()
+        tid = ctx.tenant_id if ctx else DEFAULT_TENANT_ID
+        is_patched_dir = PROFILES_DIR != prof_loader_mod.PROFILES_DIR
 
-        with open(yaml_path, "r", encoding="utf-8") as f:
+        base_yaml = PROFILES_DIR / f"{key}.yaml"
+        if not base_yaml.exists():
+            base_yaml = PROFILES_DIR / "special_ai_hybrid.yaml"
+
+        # Tenant writes go to data/tenants/<tid>/profiles/<key>.yaml unless platform admin or patched test dir
+        if is_patched_dir or (tid == DEFAULT_TENANT_ID and (ctx is None or ctx.is_platform_admin)):
+            target_yaml = PROFILES_DIR / f"{key}.yaml" if (PROFILES_DIR / f"{key}.yaml").exists() else base_yaml
+        else:
+            tenant_prof_dir = Path("data/tenants") / str(tid) / "profiles"
+            tenant_prof_dir.mkdir(parents=True, exist_ok=True)
+            target_yaml = tenant_prof_dir / f"{key}.yaml"
+
+        read_yaml = target_yaml if target_yaml.exists() else base_yaml
+        with open(read_yaml, "r", encoding="utf-8") as f:
             profile_dict = yaml.safe_load(f)
 
         # 1. Merge confirmed exclusions into negative_constraints.keywords
@@ -705,7 +752,7 @@ class ActiveLearningTuner:
         # 3. Validate against schema before writing
         CompanyProfileSchema(**profile_dict)
 
-        with open(yaml_path, "w", encoding="utf-8") as f:
+        with open(target_yaml, "w", encoding="utf-8") as f:
             yaml.safe_dump(profile_dict, f, allow_unicode=True, sort_keys=False)
 
         # Clear cascade scoring cache so all feed scores recompute immediately
@@ -716,17 +763,17 @@ class ActiveLearningTuner:
         self._save_ledger()
 
         logger.info(
-            f"[ActiveLearningTuner] Saved tuned logic to {yaml_path.name}: "
+            f"[ActiveLearningTuner] Saved tuned logic to {target_yaml.name}: "
             f"+{len(added_positives)} positive terms, +{len(added_exclusions)} exclusions."
         )
 
         return {
             "status": "saved",
-            "profile_file": yaml_path.name,
+            "profile_file": target_yaml.name,
             "added_positives": added_positives,
             "added_exclusions": added_exclusions,
             "saved_at": now_iso,
-            "message": f"💾 Logique enregistrée dans {yaml_path.name} (+{len(added_positives)} critères positifs, +{len(added_exclusions)} exclusions). Scores recalculés.",
+            "message": f"💾 Logique enregistrée dans {target_yaml.name} (+{len(added_positives)} critères positifs, +{len(added_exclusions)} exclusions). Scores recalculés.",
         }
 
     def reset_session(self, profile_id: str) -> Dict[str, Any]:

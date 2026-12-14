@@ -635,6 +635,11 @@ function radarPage() {
         async setContractScope(scope) {
             const eff = ['bdc', 'ao', 'all'].includes(scope) ? scope : 'bdc';
             this.radarFilters.sourceType = eff;
+            if (eff === 'ao' && ['ao_imminent', 'available'].includes(this.radarFilters.buyerAlert)) {
+                this.radarFilters.buyerAlert = 'all';
+            } else if (eff !== 'ao' && ['priced', 'open_ao'].includes(this.radarFilters.buyerAlert)) {
+                this.radarFilters.buyerAlert = 'all';
+            }
             if (!this._userPickedSort) {
                 this.radarFilters.sortBy = eff === 'ao' ? 'wins' : 'amount';
             }

@@ -142,65 +142,105 @@ class AlignmentFeedbackManager:
        search models for all future tenders in the sector.
     """
     def __init__(self):
-        # Key: (portal_id: int, profile_name: str) -> feedback_dict
-        self._feedbacks: Dict[Tuple[int, str], Dict[str, Any]] = {}
-        # Cached learned terms per profile
-        self._aligned_terms_cache: Dict[str, Set[str]] = {}
-        self._rejected_terms_cache: Dict[str, Set[str]] = {}
-        self._load_from_storage()
+        # Partitioned per-tenant maps: tenant_id_str -> store dicts
+        self._tenant_feedbacks: Dict[str, Dict[Tuple[int, str], Dict[str, Any]]] = {}
+        self._tenant_aligned_terms: Dict[str, Dict[str, Set[str]]] = {}
+        self._tenant_rejected_terms: Dict[str, Dict[str, Set[str]]] = {}
+        self._loaded_tenants: Set[str] = set()
 
-    def _load_from_storage(self):
-        """Loads feedback ledger from disk fallback"""
-        if STORAGE_FILE.exists():
+    def _resolve_tid_str(self, tenant_id: Optional[object] = None) -> str:
+        from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+        tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
+        return str(tid)
+
+    def _storage_path(self, tid_str: str) -> Path:
+        from src.core.tenant_context import tenant_scoped_path
+        return tenant_scoped_path(STORAGE_FILE, tid_str)
+
+    def _ensure_tenant_loaded(self, tenant_id: Optional[object] = None) -> str:
+        tid_str = self._resolve_tid_str(tenant_id)
+        if tid_str not in self._loaded_tenants:
+            self._tenant_feedbacks.setdefault(tid_str, {})
+            self._tenant_aligned_terms.setdefault(tid_str, {})
+            self._tenant_rejected_terms.setdefault(tid_str, {})
+            self._load_from_storage(tid_str)
+            self._loaded_tenants.add(tid_str)
+        return tid_str
+
+    @property
+    def _feedbacks(self) -> Dict[Tuple[int, str], Dict[str, Any]]:
+        tid_str = self._ensure_tenant_loaded()
+        return self._tenant_feedbacks[tid_str]
+
+    @_feedbacks.setter
+    def _feedbacks(self, value: Dict[Tuple[int, str], Dict[str, Any]]) -> None:
+        tid_str = self._resolve_tid_str()
+        self._tenant_feedbacks[tid_str] = value
+        self._loaded_tenants.add(tid_str)
+
+    @property
+    def _aligned_terms_cache(self) -> Dict[str, Set[str]]:
+        tid_str = self._ensure_tenant_loaded()
+        return self._tenant_aligned_terms[tid_str]
+
+    @property
+    def _rejected_terms_cache(self) -> Dict[str, Set[str]]:
+        tid_str = self._ensure_tenant_loaded()
+        return self._tenant_rejected_terms[tid_str]
+
+    def _load_from_storage(self, tid_str: Optional[str] = None):
+        """Loads feedback ledger from disk fallback for a tenant."""
+        target_tid = tid_str or self._resolve_tid_str()
+        fb_map = self._tenant_feedbacks.setdefault(target_tid, {})
+        fb_map.clear()
+        storage_path = self._storage_path(target_tid)
+        if storage_path.exists():
             try:
-                with open(STORAGE_FILE, "r", encoding="utf-8") as f:
+                with open(storage_path, "r", encoding="utf-8") as f:
                     raw_data = json.load(f)
                     for item in raw_data.values():
                         pid = int(item.get("portal_id", 0))
                         p_name = str(item.get("profile_name", ""))
                         if pid and p_name:
-                            self._feedbacks[(pid, p_name)] = item
-                self._rebuild_vocabulary_cache()
-                logger.info(f"[FeedbackManager] Loaded {len(self._feedbacks)} alignment feedbacks from storage.")
+                            fb_map[(pid, p_name)] = item
+                self._rebuild_vocabulary_cache(target_tid)
+                logger.info(f"[FeedbackManager] Loaded {len(fb_map)} alignment feedbacks for tenant {target_tid}.")
             except Exception as e:
                 logger.warning(f"[FeedbackManager] Could not read feedback ledger: {e}")
-                self._feedbacks = {}
-        else:
-            self._feedbacks = {}
+                fb_map.clear()
 
-    def _save_to_storage(self):
-        """Persists current feedback ledger to disk"""
+    def _save_to_storage(self, tid_str: Optional[str] = None):
+        """Persists current tenant feedback ledger to disk."""
+        target_tid = tid_str or self._resolve_tid_str()
+        fb_map = self._tenant_feedbacks.get(target_tid, {})
+        storage_path = self._storage_path(target_tid)
         try:
-            STORAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            # Serialize with string keys "portal_id:profile_name"
-            serialized = {
-                f"{k[0]}:{k[1]}": v for k, v in self._feedbacks.items()
-            }
-            with open(STORAGE_FILE, "w", encoding="utf-8") as f:
+            storage_path.parent.mkdir(parents=True, exist_ok=True)
+            serialized = {f"{k[0]}:{k[1]}": v for k, v in fb_map.items()}
+            with open(storage_path, "w", encoding="utf-8") as f:
                 json.dump(serialized, f, indent=2, default=str)
         except Exception as e:
             logger.warning(f"[FeedbackManager] Could not save feedback ledger: {e}")
 
-    def _rebuild_vocabulary_cache(self):
-        """Rebuilds the learned vocabulary sets per profile for active learning, pruning any stopwords"""
-        self._aligned_terms_cache.clear()
-        self._rejected_terms_cache.clear()
-        
-        for (pid, p_name), data in self._feedbacks.items():
+    def _rebuild_vocabulary_cache(self, tid_str: Optional[str] = None):
+        """Rebuilds the learned vocabulary sets per profile for active learning, pruning any stopwords."""
+        target_tid = tid_str or self._resolve_tid_str()
+        fb_map = self._tenant_feedbacks.setdefault(target_tid, {})
+        aligned_cache = self._tenant_aligned_terms.setdefault(target_tid, {})
+        rejected_cache = self._tenant_rejected_terms.setdefault(target_tid, {})
+        aligned_cache.clear()
+        rejected_cache.clear()
+
+        for (pid, p_name), data in fb_map.items():
             terms = set(data.get("learned_terms", []))
-            # Cleanse against current STOPWORDS
             clean_terms = {t for t in terms if t not in STOPWORDS and len(t) >= 4 and not t.isdigit()}
             data["learned_terms"] = list(clean_terms)
             if not clean_terms:
                 continue
             if data.get("is_aligned"):
-                if p_name not in self._aligned_terms_cache:
-                    self._aligned_terms_cache[p_name] = set()
-                self._aligned_terms_cache[p_name].update(clean_terms)
+                aligned_cache.setdefault(p_name, set()).update(clean_terms)
             else:
-                if p_name not in self._rejected_terms_cache:
-                    self._rejected_terms_cache[p_name] = set()
-                self._rejected_terms_cache[p_name].update(clean_terms)
+                rejected_cache.setdefault(p_name, set()).update(clean_terms)
 
     def record_feedback(
         self,
@@ -210,78 +250,114 @@ class AlignmentFeedbackManager:
         user_name: str = "Expert Métier",
         user_notes: Optional[str] = None,
         tender_title: Optional[str] = None,
-        line_items_text: Optional[str] = None
+        line_items_text: Optional[str] = None,
+        tenant_id: Optional[object] = None,
     ) -> Dict[str, Any]:
         """
         Records or updates human alignment feedback for a tender against a profile.
         Extracts key domain terms to feed the active learning vocabulary model.
         """
-        canonical_profile = normalize_profile_key(profile_name)
-        now_iso = datetime.now(timezone.utc).isoformat()
-        
-        # Mine vocabulary from title & line items
-        combined_text = f"{tender_title or ''} {line_items_text or ''}".strip()
-        learned_terms = list(extract_tokens(combined_text))
+        from contextlib import nullcontext
+        from src.core.tenant_context import use_tenant_context
 
-        feedback_entry = {
-            "portal_id": portal_id,
-            "profile_name": canonical_profile,
-            "is_aligned": is_aligned,
-            "user_name": user_name,
-            "user_notes": user_notes or ("Confirmé aligné avec le profil" if is_aligned else "Signalé hors secteur"),
-            "feedback_at": now_iso,
-            "learned_terms": learned_terms
-        }
+        ctx = use_tenant_context(tenant_id) if tenant_id is not None else nullcontext()
+        with ctx:
+            canonical_profile = normalize_profile_key(profile_name)
+            now_iso = datetime.now(timezone.utc).isoformat()
 
-        self._feedbacks[(portal_id, canonical_profile)] = feedback_entry
-        self._rebuild_vocabulary_cache()
-        self._save_to_storage()
+            # Mine vocabulary from title & line items
+            combined_text = f"{tender_title or ''} {line_items_text or ''}".strip()
+            learned_terms = list(extract_tokens(combined_text))
 
-        logger.info(
-            f"[FeedbackManager] Recorded feedback for #{portal_id} under '{canonical_profile}': "
-            f"aligned={is_aligned}, mined {len(learned_terms)} terms."
-        )
-        return feedback_entry
+            feedback_entry = {
+                "portal_id": portal_id,
+                "profile_name": canonical_profile,
+                "is_aligned": is_aligned,
+                "user_name": user_name,
+                "user_notes": user_notes or ("Confirmé aligné avec le profil" if is_aligned else "Signalé hors secteur"),
+                "feedback_at": now_iso,
+                "learned_terms": learned_terms
+            }
 
-    def delete_feedback(self, portal_id: int, profile_name: str) -> bool:
-        """Removes human feedback for a tender under a profile (reverts to AI-only scoring)"""
-        canonical_profile = normalize_profile_key(profile_name)
-        key = (portal_id, canonical_profile)
-        if key in self._feedbacks:
-            del self._feedbacks[key]
+            self._feedbacks[(portal_id, canonical_profile)] = feedback_entry
             self._rebuild_vocabulary_cache()
             self._save_to_storage()
-            logger.info(f"[FeedbackManager] Cleared feedback for #{portal_id} under '{canonical_profile}'.")
-            return True
-        return False
 
-    def get_feedback(self, portal_id: int, profile_name: str) -> Optional[Dict[str, Any]]:
+            logger.info(
+                f"[FeedbackManager] Recorded feedback for #{portal_id} under '{canonical_profile}': "
+                f"aligned={is_aligned}, mined {len(learned_terms)} terms."
+            )
+            return feedback_entry
+
+    def delete_feedback(self, portal_id: int, profile_name: str, tenant_id: Optional[object] = None) -> bool:
+        """Removes human feedback for a tender under a profile (reverts to AI-only scoring)"""
+        from contextlib import nullcontext
+        from src.core.tenant_context import use_tenant_context
+
+        ctx = use_tenant_context(tenant_id) if tenant_id is not None else nullcontext()
+        with ctx:
+            canonical_profile = normalize_profile_key(profile_name)
+            key = (portal_id, canonical_profile)
+            if key in self._feedbacks:
+                del self._feedbacks[key]
+                self._rebuild_vocabulary_cache()
+                self._save_to_storage()
+                logger.info(f"[FeedbackManager] Cleared feedback for #{portal_id} under '{canonical_profile}'.")
+                return True
+            return False
+
+    def get_feedback(self, portal_id: int, profile_name: str, tenant_id: Optional[object] = None) -> Optional[Dict[str, Any]]:
         """Returns recorded human feedback if present, otherwise None"""
-        canonical_profile = normalize_profile_key(profile_name)
-        return self._feedbacks.get((portal_id, canonical_profile))
+        from contextlib import nullcontext
+        from src.core.tenant_context import use_tenant_context
 
-    def get_aligned_portal_ids(self, profile_name: Optional[str] = None) -> Set[int]:
+        ctx = use_tenant_context(tenant_id) if tenant_id is not None else nullcontext()
+        with ctx:
+            canonical_profile = normalize_profile_key(profile_name)
+            return self._feedbacks.get((portal_id, canonical_profile))
+
+    def get_aligned_portal_ids(self, profile_name: Optional[str] = None, tenant_id: Optional[object] = None) -> Set[int]:
         """Returns the set of portal_ids confirmed as aligned for this profile (or all profiles if None)"""
-        canonical_profile = normalize_profile_key(profile_name) if profile_name else None
-        return {
-            pid for (pid, p), v in self._feedbacks.items()
-            if (canonical_profile is None or p == canonical_profile) and v.get("is_aligned")
-        }
+        from contextlib import nullcontext
+        from src.core.tenant_context import use_tenant_context
 
-    def get_misaligned_portal_ids(self, profile_name: Optional[str] = None) -> Set[int]:
+        ctx = use_tenant_context(tenant_id) if tenant_id is not None else nullcontext()
+        with ctx:
+            canonical_profile = normalize_profile_key(profile_name) if profile_name else None
+            return {
+                pid for (pid, p), v in self._feedbacks.items()
+                if (canonical_profile is None or p == canonical_profile) and v.get("is_aligned")
+            }
+
+    def get_misaligned_portal_ids(self, profile_name: Optional[str] = None, tenant_id: Optional[object] = None) -> Set[int]:
         """Returns the set of portal_ids rejected as misaligned for this profile"""
-        canonical_profile = normalize_profile_key(profile_name) if profile_name else None
-        return {
-            pid for (pid, p), v in self._feedbacks.items()
-            if (canonical_profile is None or p == canonical_profile) and not v.get("is_aligned")
-        }
+        from contextlib import nullcontext
+        from src.core.tenant_context import use_tenant_context
 
-    def get_learned_terms(self, profile_name: str) -> List[str]:
+        ctx = use_tenant_context(tenant_id) if tenant_id is not None else nullcontext()
+        with ctx:
+            canonical_profile = normalize_profile_key(profile_name) if profile_name else None
+            return {
+                pid for (pid, p), v in self._feedbacks.items()
+                if (canonical_profile is None or p == canonical_profile) and not v.get("is_aligned")
+            }
+
+    def get_learned_terms(self, profile_name: str, tenant_id: Optional[object] = None) -> List[str]:
         """Returns all terms learned from confirmed aligned tenders for this profile"""
-        canonical_profile = normalize_profile_key(profile_name)
-        return sorted(list(self._aligned_terms_cache.get(canonical_profile, set())))
+        from contextlib import nullcontext
+        from src.core.tenant_context import use_tenant_context
 
-    def calculate_active_learning_adjustment(self, tender_text: str, profile_name: str) -> Tuple[float, List[str]]:
+        ctx = use_tenant_context(tenant_id) if tenant_id is not None else nullcontext()
+        with ctx:
+            canonical_profile = normalize_profile_key(profile_name)
+            return sorted(list(self._aligned_terms_cache.get(canonical_profile, set())))
+
+    def calculate_active_learning_adjustment(
+        self,
+        tender_text: str,
+        profile_name: str,
+        tenant_id: Optional[object] = None,
+    ) -> Tuple[float, List[str]]:
         """
         Computes active learning score adjustment for unconfirmed tenders based on similarity
         to human-confirmed (bonus) vs human-rejected (penalty) tenders.
@@ -289,6 +365,9 @@ class AlignmentFeedbackManager:
         Returns:
             (adjustment_delta: float between -15.0 and +12.0, matched_exemplar_terms: list[str])
         """
+        from contextlib import nullcontext
+        from src.core.tenant_context import use_tenant_context
+
         if not tender_text:
             return 0.0, []
 
@@ -296,39 +375,46 @@ class AlignmentFeedbackManager:
         if not tokens:
             return 0.0, []
 
-        canonical_profile = normalize_profile_key(profile_name)
-        aligned_terms = self._aligned_terms_cache.get(canonical_profile, set())
-        rejected_terms = self._rejected_terms_cache.get(canonical_profile, set())
+        ctx = use_tenant_context(tenant_id) if tenant_id is not None else nullcontext()
+        with ctx:
+            canonical_profile = normalize_profile_key(profile_name)
+            aligned_terms = self._aligned_terms_cache.get(canonical_profile, set())
+            rejected_terms = self._rejected_terms_cache.get(canonical_profile, set())
 
-        aligned_hits = tokens.intersection(aligned_terms)
-        rejected_hits = tokens.intersection(rejected_terms)
+            aligned_hits = tokens.intersection(aligned_terms)
+            rejected_hits = tokens.intersection(rejected_terms)
 
-        delta = 0.0
-        if aligned_hits:
-            # Positive active learning bonus (+2.5% per distinctive hit, up to +12.0%)
-            delta += min(12.0, len(aligned_hits) * 2.5)
+            delta = 0.0
+            if aligned_hits:
+                # Positive active learning bonus (+2.5% per distinctive hit, up to +12.0%)
+                delta += min(12.0, len(aligned_hits) * 2.5)
 
-        if rejected_hits and not aligned_hits:
-            # Negative penalty if tender matches terms from rejected false positives
-            delta -= min(15.0, len(rejected_hits) * 3.0)
+            if rejected_hits and not aligned_hits:
+                # Negative penalty if tender matches terms from rejected false positives
+                delta -= min(15.0, len(rejected_hits) * 3.0)
 
-        return round(delta, 1), sorted(list(aligned_hits))
+            return round(delta, 1), sorted(list(aligned_hits))
 
-    def get_profile_stats(self, profile_name: str) -> Dict[str, Any]:
+    def get_profile_stats(self, profile_name: str, tenant_id: Optional[object] = None) -> Dict[str, Any]:
         """Returns statistics on human feedback and active learning for a profile"""
-        canonical_profile = normalize_profile_key(profile_name)
-        aligned_count = sum(1 for (pid, p), v in self._feedbacks.items() if p == canonical_profile and v.get("is_aligned"))
-        misaligned_count = sum(1 for (pid, p), v in self._feedbacks.items() if p == canonical_profile and not v.get("is_aligned"))
-        learned_terms = self._aligned_terms_cache.get(canonical_profile, set())
+        from contextlib import nullcontext
+        from src.core.tenant_context import use_tenant_context
 
-        return {
-            "profile_name": canonical_profile,
-            "total_feedbacks": aligned_count + misaligned_count,
-            "aligned_count": aligned_count,
-            "misaligned_count": misaligned_count,
-            "learned_terms_count": len(learned_terms),
-            "sample_learned_terms": sorted(list(learned_terms))[:15]
-        }
+        ctx = use_tenant_context(tenant_id) if tenant_id is not None else nullcontext()
+        with ctx:
+            canonical_profile = normalize_profile_key(profile_name)
+            aligned_count = sum(1 for (pid, p), v in self._feedbacks.items() if p == canonical_profile and v.get("is_aligned"))
+            misaligned_count = sum(1 for (pid, p), v in self._feedbacks.items() if p == canonical_profile and not v.get("is_aligned"))
+            learned_terms = self._aligned_terms_cache.get(canonical_profile, set())
+
+            return {
+                "profile_name": canonical_profile,
+                "total_feedbacks": aligned_count + misaligned_count,
+                "aligned_count": aligned_count,
+                "misaligned_count": misaligned_count,
+                "learned_terms_count": len(learned_terms),
+                "sample_learned_terms": sorted(list(learned_terms))[:15]
+            }
 
 # Global singleton feedback manager
 feedback_manager = AlignmentFeedbackManager()

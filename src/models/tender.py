@@ -152,9 +152,15 @@ def _enrich_award_before_write(mapper, connection, target) -> None:  # pragma: n
 
 
 class DailyAlertLog(Base):
-    """Tracks tenders already included in a 08:00 AM daily digest email (prevents duplicate alerts)."""
+    """Tracks tenders already included in a 08:00 AM daily digest email per tenant (prevents duplicate alerts)."""
     __tablename__ = "daily_alert_logs"
 
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        primary_key=True,
+        default=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+    )
     portal_id: Mapped[int] = mapped_column(
         BigInteger,
         ForeignKey("tenders.portal_id", ondelete="CASCADE"),
@@ -181,6 +187,13 @@ class EmailDispatchLog(Base):
         UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
+    )
+    tenant_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=True,
+        default=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+        index=True,
     )
     email_type: Mapped[str] = mapped_column(String(32), default="daily_digest", nullable=False, index=True)
     recipient: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -210,8 +223,16 @@ class AoDetail(Base):
     )
     ref_consultation: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
     org_acronyme: Mapped[str] = mapped_column(String(64), default="", nullable=False)
-    procedure_type: Mapped[str] = mapped_column(String(32), default="AOO", nullable=False)
+    procedure_type: Mapped[str] = mapped_column(String(32), default="AOO", nullable=False, index=True)
+    procedure_label: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    mode_passation_raw: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     attribution_mode: Mapped[str] = mapped_column(String(32), default="Moins-disant", nullable=False)
+    contract_form: Mapped[str] = mapped_column(String(32), default="non_determine", nullable=False, index=True)
+    is_alloti: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True, index=True)
+    lots_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_offre_spontanee: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    ao_type_tags: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    ao_type_meta: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     estimation_mad: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
     caution_provisoire_mad: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
     lots: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)

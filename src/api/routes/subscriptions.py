@@ -37,11 +37,21 @@ async def list_profile_subscriptions(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> List[Dict[str, Any]]:
-    """Lists per-profile alert recipients and score thresholds."""
+    """Lists per-profile alert recipients and score thresholds within caller tenant."""
     if not user_can_access_profile(user, profile_id):
         raise HTTPException(status_code=403, detail="Accès refusé à ce profil.")
-    stmt = select(ProfileAlertSubscription).where(ProfileAlertSubscription.profile_id == profile_id)
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
+    stmt = select(ProfileAlertSubscription).where(
+        ProfileAlertSubscription.tenant_id == tid,
+        ProfileAlertSubscription.profile_id == profile_id,
+    )
+    if user.role != "admin":
+        stmt = stmt.where(ProfileAlertSubscription.user_email == user.email.lower())
     rows = (await session.execute(stmt)).scalars().all()
+    if user.role != "admin":
+        rows = [r for r in rows if (r.user_email or "").lower() == user.email.lower()]
     return [
         {
             "id": str(r.id),
@@ -64,8 +74,14 @@ async def upsert_profile_subscription(
     user: User = Depends(require_role(["admin"])),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """Creates or updates an alert subscription for a specific sector profile."""
+    """Creates or updates an alert subscription for a specific sector profile inside caller tenant."""
+    if not user_can_access_profile(user, profile_id):
+        raise HTTPException(status_code=403, detail="Accès refusé à ce profil.")
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(user.tenant_id)
     stmt = select(ProfileAlertSubscription).where(
+        ProfileAlertSubscription.tenant_id == tid,
         ProfileAlertSubscription.profile_id == profile_id,
         ProfileAlertSubscription.user_email == str(req.user_email).lower(),
     )
@@ -73,6 +89,7 @@ async def upsert_profile_subscription(
     if row is None:
         row = ProfileAlertSubscription(
             id=uuid.uuid4(),
+            tenant_id=tid,
             profile_id=profile_id,
             user_email=str(req.user_email).lower(),
         )

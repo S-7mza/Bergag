@@ -54,19 +54,29 @@ async def get_redis_client():
         return None
 
 
-async def bump_feed_cache_epoch(profile_name: Optional[str] = None) -> str:
+def _resolve_redis_tid(tenant_id: Optional[object] = None) -> str:
+    from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+    tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
+    return str(tid)
+
+
+async def bump_feed_cache_epoch(
+    profile_name: Optional[str] = None,
+    tenant_id: Optional[object] = None,
+) -> str:
     """
-    Invalidates feed caches coherently across all Gunicorn web workers via Redis epoch key.
+    Invalidates feed caches coherently across all Gunicorn web workers via tenant-namespaced Redis epoch key.
     """
     epoch = f"{time.time_ns()}"
-    key = f"bergag:feed_epoch:{profile_name or 'all'}"
+    tid_str = _resolve_redis_tid(tenant_id)
+    key = f"bergag:t:{tid_str}:feed_epoch:{profile_name or 'all'}"
     _LOCAL_FEED_EPOCHS[key] = epoch
     r = await get_redis_client()
     if r is not None:
         try:
             await r.set(key, epoch, ex=86400)
             if profile_name is None:
-                await r.set("bergag:feed_epoch:global", epoch, ex=86400)
+                await r.set(f"bergag:t:{tid_str}:feed_epoch:global", epoch, ex=86400)
         except Exception as e:
             logger.debug(f"Redis epoch bump skipped: {e}")
         finally:
@@ -110,8 +120,9 @@ async def update_job_state(
     message: Optional[str] = None,
     result: Optional[Any] = None,
     error: Optional[str] = None,
+    tenant_id: Optional[object] = None,
 ) -> Dict[str, Any]:
-    """Updates job progress/result in Redis (with local in-memory fallback)."""
+    """Updates job progress/result in Redis with tenant attribution (and local fallback)."""
     record = dict(_LOCAL_JOBS.get(job_id) or {"job_id": job_id, "created_at": _now_iso()})
     r = await get_redis_client()
     if r is not None:
@@ -122,6 +133,8 @@ async def update_job_state(
         except Exception:
             pass
 
+    if tenant_id is not None or not record.get("tenant_id"):
+        record["tenant_id"] = _resolve_redis_tid(tenant_id)
     if status is not None:
         record["status"] = status
         if status in ("complete", "failed"):
@@ -167,12 +180,21 @@ async def get_job_status(job_id: str) -> Optional[Dict[str, Any]]:
     return _LOCAL_JOBS.get(job_id)
 
 
-async def list_active_jobs(max_age_seconds: int = 1200) -> List[Dict[str, Any]]:
-    """Lists recent queued or in-progress jobs across Redis and local fallback, ignoring stale zombies."""
+async def list_active_jobs(
+    max_age_seconds: int = 1200,
+    tenant_id: Optional[object] = None,
+    is_platform_admin: bool = False,
+) -> List[Dict[str, Any]]:
+    """Lists recent queued/in-progress jobs filtered by caller tenant_id unless platform admin."""
     now_ts = time.time()
+    filter_tid = str(tenant_id) if (tenant_id is not None and not is_platform_admin) else None
 
     def _is_fresh_active(rec: Any) -> bool:
         if not isinstance(rec, dict) or rec.get("status") not in ("queued", "in_progress"):
+            return False
+        if filter_tid and str(rec.get("tenant_id") or "") not in ("", filter_tid):
+            return False
+        if filter_tid and str(rec.get("tenant_id") or "") != filter_tid:
             return False
         upd = rec.get("updated_at") or rec.get("created_at")
         if not upd:
@@ -222,12 +244,14 @@ async def enqueue_job(
     queue_name: str = QUEUE_FAST,
     local_coro_factory: Optional[Callable[[str], Awaitable[Any]]] = None,
     _defer_by: Optional[Any] = None,
+    tenant_id: Optional[object] = None,
     **kwargs: Any,
 ) -> Dict[str, Any]:
     """
-    Enqueues an async job onto Redis/ARQ (optionally deferred by timedelta).
+    Enqueues an async job onto Redis/ARQ (optionally deferred by timedelta) with tenant attribution.
     If Redis/ARQ is unavailable (e.g., pytest or single-process dev), executes cleanly in local background asyncio.
     """
+    eff_tid = _resolve_redis_tid(tenant_id)
     job_id = uuid.uuid4().hex
     meta = await update_job_state(
         job_id,
@@ -235,6 +259,7 @@ async def enqueue_job(
         progress=0,
         message=f"Tâche '{task_name}' mise en file ({queue_name})",
         result={"task_name": task_name},
+        tenant_id=eff_tid,
     )
     meta["task_name"] = task_name
     meta["queue_name"] = queue_name
@@ -256,7 +281,9 @@ async def enqueue_job(
                     enq_kwargs["_defer_by"] = _defer_by
                 await pool.enqueue_job(task_name, *args, **enq_kwargs)
                 meta["backend"] = "arq"
-                await update_job_state(job_id, status="queued", progress=5, message=f"En file ARQ ({queue_name})")
+                await update_job_state(
+                    job_id, status="queued", progress=5, message=f"En file ARQ ({queue_name})", tenant_id=eff_tid
+                )
                 return meta
             finally:
                 await pool.aclose()
@@ -267,6 +294,8 @@ async def enqueue_job(
     meta["backend"] = "local_asyncio"
     if local_coro_factory is not None:
         async def _runner():
+            from src.core.tenant_context import use_tenant_context
+
             if _defer_by is not None:
                 try:
                     delay_s = max(0.0, float(_defer_by.total_seconds()))
@@ -274,13 +303,20 @@ async def enqueue_job(
                         await asyncio.sleep(delay_s)
                 except Exception:
                     pass
-            await update_job_state(job_id, status="in_progress", progress=15, message="Traitement en cours...")
-            try:
-                res = await local_coro_factory(job_id)
-                await update_job_state(job_id, status="complete", progress=100, message="Terminé", result=res)
-            except Exception as exc:
-                logger.warning(f"Local background task {task_name} failed: {exc}")
-                await update_job_state(job_id, status="failed", progress=100, error=str(exc))
+            with use_tenant_context(eff_tid):
+                await update_job_state(
+                    job_id, status="in_progress", progress=15, message="Traitement en cours...", tenant_id=eff_tid
+                )
+                try:
+                    res = await local_coro_factory(job_id)
+                    await update_job_state(
+                        job_id, status="complete", progress=100, message="Terminé", result=res, tenant_id=eff_tid
+                    )
+                except Exception as exc:
+                    logger.warning(f"Local background task {task_name} failed: {exc}")
+                    await update_job_state(
+                        job_id, status="failed", progress=100, error=str(exc), tenant_id=eff_tid
+                    )
 
         try:
             asyncio.get_running_loop().create_task(_runner())

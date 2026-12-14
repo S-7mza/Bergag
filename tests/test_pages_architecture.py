@@ -58,9 +58,26 @@ def test_ao_detail_page_renders():
     assert "Pas pour moi" not in res.text
     assert "Annexe E" not in res.text
 
-    ocr_res = client.get("/api/tenders/999999/attachment/ocr-status")
-    assert ocr_res.status_code == 200
-    assert ocr_res.json()["status"] == "no_archive"
+    from src.api.auth import User, get_current_user
+
+    assert client.get("/api/tenders/999999/attachment/ocr-status").status_code == 401
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="1",
+        email="admin@bergag.local",
+        full_name="Admin",
+        role="admin",
+        title="Admin",
+        avatar_color="#10b981",
+        permissions=["*"],
+        default_profile="special_ai_hybrid",
+        allowed_profiles=["*"],
+    )
+    try:
+        ocr_res = client.get("/api/tenders/999999/attachment/ocr-status")
+        assert ocr_res.status_code == 200
+        assert ocr_res.json()["status"] == "no_archive"
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 
 def test_dossier_preparer_endpoint_loads_bdc_with_cached_zip(tmp_path, monkeypatch):
@@ -561,6 +578,19 @@ def test_ao_tender_detail_endpoint_normalizes_dce_url_without_name_error():
     mock_session = AsyncMock()
     mock_session.execute.side_effect = [res_tender, res_ao]
 
+    from src.api.auth import User, get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="1",
+        email="admin@bergag.local",
+        full_name="Admin",
+        role="admin",
+        title="Admin",
+        avatar_color="#10b981",
+        permissions=["*"],
+        default_profile="special_ai_hybrid",
+        allowed_profiles=["*"],
+    )
     app.dependency_overrides[get_db_session] = lambda: mock_session
     try:
         res = client.get("/api/tenders/10001058786?profile_name=special_ai_hybrid")
@@ -666,7 +696,20 @@ def test_detail_pages_show_attribution_only_when_awarded():
             return res_tender
         return default_res
 
+    from src.api.auth import User, get_current_user
+
     mock_session.execute.side_effect = _exec_side_effect
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="1",
+        email="admin@bergag.local",
+        full_name="Admin",
+        role="admin",
+        title="Admin",
+        avatar_color="#10b981",
+        permissions=["*"],
+        default_profile="special_ai_hybrid",
+        allowed_profiles=["*"],
+    )
     app.dependency_overrides[get_db_session] = lambda: mock_session
     try:
         res = client.get("/api/tenders/423653?profile_name=special_ai_hybrid")
@@ -878,8 +921,21 @@ def test_closed_outcomes_and_pricing_baselines_preserved(monkeypatch):
         yield mock_session
 
     # Preserve pipeline_manager state safely across test
+    from src.api.auth import User, get_current_user
+
     saved_mem = dict(pipeline_manager._memory_pipeline)
     monkeypatch.setattr(pipeline_manager, "_save_to_storage", lambda: None)
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="1",
+        email="admin@bergag.local",
+        full_name="Admin",
+        role="admin",
+        title="Admin",
+        avatar_color="#10b981",
+        permissions=["*"],
+        default_profile="special_ai_hybrid",
+        allowed_profiles=["*"],
+    )
     app.dependency_overrides[get_db_session] = override_get_db
     try:
         # 1. Cancelled tender exposes closed outcome with saved bid_amount_mad
@@ -1165,3 +1221,38 @@ def test_radar_share_link_and_pdf_export(tmp_path, monkeypatch):
             assert client.get(f"/api/share/radar/{tok}/data").status_code == 410
     finally:
         app.dependency_overrides.clear()
+
+
+def test_phase0_phase1_tokens_icons_zebra_and_detail_layout():
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+
+    client = TestClient(app)
+
+    # Static assets: icon registry & CSS tokens
+    icons_js = client.get("/static/js/core/icons.js")
+    assert icons_js.status_code == 200
+    assert "BergagIcons" in icons_js.text
+
+    css_res = client.get("/static/css/app.css")
+    assert css_res.status_code == 200
+    for token in ("--text-display", "--row-alt", "--row-hover", "--row-selected", ".detail-container", ".detail-rail"):
+        assert token in css_res.text
+
+    # Home feed: SVG sprite, vector sector icons, and index-based zebra striping
+    home = client.get("/")
+    assert home.status_code == 200
+    assert 'id="i-monitor"' in home.text
+    assert "profileIconHref" in home.text
+    assert "feed-table-row" in home.text
+    assert "'row-alt': idx % 2 === 1" in home.text
+
+    # Detail pages (/avis/{id} and /ao/{id}): shared .detail-container, .detail-grid, and sticky rail
+    for path in ("/avis/429318", "/ao/1001047164"):
+        res = client.get(path)
+        assert res.status_code == 200
+        assert "detail-container" in res.text
+        assert "detail-grid" in res.text
+        assert "detail-rail" in res.text
+        assert "offer_side_rail" in res.text or "Décision &amp; Suite" in res.text
+

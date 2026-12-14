@@ -45,35 +45,91 @@ class CompanyProfilePayload(BaseModel):
     participation_mode: str = Field(default="solo", max_length=40)
 
 
-def load_company_profile() -> Dict[str, Any]:
+def _tenant_company_profile_path(tenant_id: Optional[object] = None) -> Path:
+    from src.core.tenant_context import tenant_scoped_path
+    return tenant_scoped_path(COMPANY_PROFILE_PATH, tenant_id)
+
+
+def load_company_profile(tenant_id: Optional[object] = None) -> Dict[str, Any]:
     default_downloads = str(Path.home() / "Downloads")
     defaults = CompanyProfilePayload(dce_inbox_dir=default_downloads).model_dump()
-    if not COMPANY_PROFILE_PATH.exists():
+    target_path = _tenant_company_profile_path(tenant_id)
+    if not target_path.exists():
         return defaults
     try:
-        saved = json.loads(COMPANY_PROFILE_PATH.read_text(encoding="utf-8"))
+        saved = json.loads(target_path.read_text(encoding="utf-8"))
         return {**defaults, **{k: v for k, v in saved.items() if k in defaults}}
     except Exception as e:
         logger.warning(f"Failed to read company profile: {e}")
         return defaults
 
 
-def save_company_profile(payload: CompanyProfilePayload) -> Dict[str, Any]:
-    COMPANY_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+def save_company_profile(payload: CompanyProfilePayload, tenant_id: Optional[object] = None) -> Dict[str, Any]:
+    target_path = _tenant_company_profile_path(tenant_id)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
     data = payload.model_dump()
-    COMPANY_PROFILE_PATH.write_text(
+    target_path.write_text(
         json.dumps(data, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     return data
 
 
+async def load_company_profile_db(session: Any, tenant_id: Optional[object] = None) -> Dict[str, Any]:
+    """Reads Tenant.company_details from PostgreSQL with per-tenant JSON file fallback."""
+    from sqlalchemy import select
+    from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+    from src.models.tenant import Tenant
+
+    tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
+    defaults = CompanyProfilePayload(dce_inbox_dir=str(Path.home() / "Downloads")).model_dump()
+    try:
+        tenant = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+        if tenant is not None and isinstance(tenant.company_details, dict) and tenant.company_details:
+            return {**defaults, **{k: v for k, v in tenant.company_details.items() if k in defaults}}
+    except Exception:
+        pass
+    return load_company_profile(tenant_id=tid)
+
+
+async def save_company_profile_db(
+    session: Any,
+    payload: CompanyProfilePayload,
+    tenant_id: Optional[object] = None,
+) -> Dict[str, Any]:
+    """Persists Tenant.company_details to PostgreSQL alongside per-tenant JSON fallback."""
+    from sqlalchemy import select
+    from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+    from src.models.tenant import Tenant
+
+    tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
+    data = save_company_profile(payload, tenant_id=tid)
+    try:
+        tenant = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+        if tenant is not None:
+            tenant.company_details = data
+            if payload.raison_social.strip():
+                tenant.company_name = payload.raison_social.strip()[:255]
+            await session.commit()
+    except Exception as exc:
+        logger.debug("DB save_company_profile_db fallback: %s", exc)
+    return data
+
+
 @router.get("")
 async def get_company_profile(
-    current_user: User = Depends(require_role(["admin", "analyst"])),
+    current_user: User = Depends(require_role(["admin"])),
 ) -> Dict[str, Any]:
-    """Returns the saved real company profile used for Atexo DCE autofill & Downloads watcher."""
-    return {"success": True, "profile": load_company_profile()}
+    """Returns the saved real company profile for the authenticated tenant workspace."""
+    from src.database.session import async_session_factory
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(current_user.tenant_id)
+    try:
+        async with async_session_factory() as session:
+            return {"success": True, "profile": await load_company_profile_db(session, tid)}
+    except Exception:
+        return {"success": True, "profile": load_company_profile(tenant_id=tid)}
 
 
 @router.put("")
@@ -81,9 +137,18 @@ async def update_company_profile(
     payload: CompanyProfilePayload,
     current_user: User = Depends(require_role(["admin"])),
 ) -> Dict[str, Any]:
-    """Saves the organization's real company profile."""
-    saved = save_company_profile(payload)
-    return {"success": True, "profile": saved, "message": "Profil entreprise enregistré."}
+    """Saves the authenticated tenant organization's real company profile."""
+    from src.database.session import async_session_factory
+    from src.core.tenant_context import parse_tenant_uuid
+
+    tid = parse_tenant_uuid(current_user.tenant_id)
+    try:
+        async with async_session_factory() as session:
+            saved = await save_company_profile_db(session, payload, tid)
+            return {"success": True, "profile": saved, "message": "Profil entreprise enregistré."}
+    except Exception:
+        saved = save_company_profile(payload, tenant_id=tid)
+        return {"success": True, "profile": saved, "message": "Profil entreprise enregistré."}
 
 
 def _render_userscript(profile: Dict[str, Any], server_url: str = "") -> str:
@@ -341,10 +406,10 @@ def _render_userscript(profile: Dict[str, Any], server_url: str = "") -> str:
 @router.get("/userscript.user.js")
 async def download_company_userscript(
     request: Request,
-    current_user: User = Depends(require_role(["admin", "analyst"])),
+    current_user: User = Depends(require_role(["admin"])),
 ):
-    """Serves a ready-to-install Tampermonkey userscript using the saved company profile."""
-    profile = load_company_profile()
+    """Serves a ready-to-install Tampermonkey userscript using the caller tenant's company profile."""
+    profile = load_company_profile(tenant_id=current_user.tenant_id)
     forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
     forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
     if forwarded_proto and forwarded_host:

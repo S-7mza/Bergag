@@ -5,11 +5,11 @@
 
 {% block head_scripts %}
 <script src="/static/js/components/radar_dossiers.js?v=20261212g"></script>
-<script src="/static/js/pages/ao_detail.js?v=20261212a"></script>
+<script src="/static/js/pages/ao_detail.js?v=20261214a"></script>
 {% endblock %}
 
 {% block content %}
-<div x-data="aoDetailPage({{ portal_id }})" class="max-w-4xl mx-auto space-y-3">
+<div x-data="aoDetailPage({{ portal_id }})" class="detail-container space-y-3">
     <!-- Loading / Error -->
     <div x-show="loading" class="doc-sheet rounded-2xl p-12 text-center text-xs text-slate-400">
         Chargement du dossier officiel d'Appel d'Offres #{{ portal_id }}...
@@ -23,8 +23,9 @@
         <div class="space-y-3">
             {% include "partials/offer_top_toolbar.html" %}
 
-            <!-- 3-STAGE DECISION FUNNEL (Print unifies seamlessly via .doc-sheet print rules) -->
-            <article class="space-y-4 print:space-y-0 flex flex-col">
+            <!-- 3-STAGE DECISION FUNNEL + XL STICKY RAIL (Print unifies seamlessly via .doc-sheet print rules) -->
+            <div class="detail-grid">
+            <article class="detail-main space-y-4 print:space-y-0 flex flex-col min-w-0">
 
                 <!-- STAGE 1 CARD: QUALIFICATION & ELIGIBILITY GATE (1st Glance) -->
                 <section class="doc-sheet rounded-2xl overflow-hidden border-t-2 border-t-cyan-500/70">
@@ -48,8 +49,21 @@
                     <div class="flex items-start justify-between gap-2.5">
                         <div class="space-y-1 min-w-0">
                             <div class="flex flex-wrap items-center gap-1.5">
-                                <span class="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 font-mono font-extrabold text-[10px] tracking-wider uppercase"
-                                      x-text="'AO · ' + (tender.ao_detail?.procedure_type || 'AOO')"></span>
+                                <span class="px-2 py-0.5 rounded font-mono font-extrabold text-[10px] tracking-wider uppercase border"
+                                      :class="aoTypeInfo().procedureClass"
+                                      :title="'Procédure : ' + aoTypeInfo().procedureFull"
+                                      x-text="'AO · ' + aoTypeInfo().procedureShort"></span>
+                                <span class="px-2 py-0.5 rounded font-bold text-[10px] border"
+                                      :class="aoTypeInfo().formClass"
+                                      :title="aoTypeInfo().confidenceLabel + (aoTypeInfo().evidence ? ' — ' + aoTypeInfo().evidence : '')"
+                                      x-text="aoTypeInfo().formShort"></span>
+                                <span class="px-2 py-0.5 rounded font-mono font-semibold text-[10px] border"
+                                      :class="aoTypeInfo().allotmentClass"
+                                      x-text="aoTypeInfo().allotmentShort || 'Allotissement à vérifier'"></span>
+                                <span x-show="aoTypeInfo().isOffreSpontanee" x-cloak
+                                      class="px-2 py-0.5 rounded bg-pink-500/15 border border-pink-500/35 text-pink-300 font-bold text-[10px]">
+                                    💡 Offre spontanée
+                                </span>
                                 <span class="px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 font-mono font-bold text-[10px] text-indigo-300"
                                       x-text="tender.ao_detail?.attribution_mode || 'Moins-disant'"></span>
                                 <span class="px-2 py-0.5 rounded bg-slate-900/80 border border-slate-700/80 font-mono text-[11px] text-slate-200 truncate max-w-[170px] sm:max-w-none"
@@ -113,6 +127,32 @@
                         <span x-show="tender.ao_detail?.estimation_mad" x-cloak
                               class="px-2.5 py-1 rounded-lg doc-inset font-bold text-emerald-400"
                               x-text="'Est. MO : ' + Math.round(tender.ao_detail.estimation_mad).toLocaleString('fr-FR') + ' DH'"></span>
+                    </div>
+
+                    <!-- Decree 2-22-431 Contract Typology Strip -->
+                    <div class="rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div class="space-y-0.5 min-w-0">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="text-[10px] font-mono uppercase tracking-wider text-slate-500">Typologie Décret 2-22-431 :</span>
+                                <span class="font-bold text-slate-100" x-text="aoTypeInfo().formFull"></span>
+                                <span class="text-slate-500">&bull;</span>
+                                <span class="text-cyan-300 font-medium" x-text="aoTypeInfo().procedureFull"></span>
+                            </div>
+                            <div x-show="aoTypeInfo().evidence || aoTypeInfo().details?.min_raw || aoTypeInfo().details?.duration_hint || !aoTypeInfo().dceVerified"
+                                 class="text-[10px] text-slate-400 leading-snug">
+                                <span x-show="aoTypeInfo().details?.min_raw || aoTypeInfo().details?.max_raw" class="font-mono text-amber-300 mr-2"
+                                      x-text="'Min: ' + (aoTypeInfo().details?.min_raw || '?') + ' DH · Max: ' + (aoTypeInfo().details?.max_raw || '?') + ' DH'"></span>
+                                <span x-show="aoTypeInfo().details?.duration_hint" class="font-mono text-indigo-300 mr-2"
+                                      x-text="'Durée : ' + aoTypeInfo().details?.duration_hint"></span>
+                                <span x-show="aoTypeInfo().evidence" class="italic" x-text="aoTypeInfo().evidence"></span>
+                                <span x-show="!aoTypeInfo().evidence && !aoTypeInfo().dceVerified" class="text-slate-500">
+                                    Téléchargez ou importez le DCE (.ZIP) ci-dessous pour confirmer la forme du marché (cadre, reconductible, tranches, lots) depuis le CPS/RC.
+                                </span>
+                            </div>
+                        </div>
+                        <span class="px-2 py-0.5 rounded font-mono text-[10px] border shrink-0"
+                              :class="aoTypeInfo().dceVerified ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-slate-900 border-slate-700 text-slate-400'"
+                              x-text="aoTypeInfo().confidenceLabel"></span>
                     </div>
 
                     {% include "partials/offer_attribution_banner.html" %}
@@ -434,10 +474,13 @@
                         </div>
                     </div>
                 </section>
-
-                <!-- ZONE 4: STICKY BOTTOM DECISION BAR -->
-                {% include "partials/offer_decision_bar.html" %}
             </article>
+
+            {% include "partials/offer_side_rail.html" %}
+            </div>
+
+            <!-- ZONE 4: STICKY BOTTOM DECISION BAR -->
+            {% include "partials/offer_decision_bar.html" %}
         </div>
     </template>
 

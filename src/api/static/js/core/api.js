@@ -22,6 +22,133 @@ window.BergagAPI = {
         } catch (e) {}
     },
 
+    _tenantSafeId(raw) {
+        return String(raw || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+    },
+
+    getCurrentUser() {
+        try {
+            if (window.__BERGAG_SSR_USER__ && window.__BERGAG_SSR_USER__.email) {
+                return window.__BERGAG_SSR_USER__;
+            }
+            if (window.Alpine && typeof Alpine.store === 'function') {
+                const appUser = Alpine.store('app')?.currentUser;
+                if (appUser && appUser.email) return appUser;
+            }
+            const raw = localStorage.getItem('bergag_user');
+            if (raw) return JSON.parse(raw);
+        } catch (e) {}
+        return null;
+    },
+
+    getTenantId() {
+        const u = this.getCurrentUser();
+        return (u && u.tenant_id) ? String(u.tenant_id) : 'default';
+    },
+
+    isPlatformAdmin() {
+        return Boolean(this.getCurrentUser()?.is_platform_admin);
+    },
+
+    tenantKey(baseKey, tenantId = null) {
+        const tid = this._tenantSafeId(tenantId || this.getTenantId());
+        return `${baseKey}__t_${tid}`;
+    },
+
+    getTenantItem(baseKey, storageType = 'local', tenantId = null) {
+        try {
+            const store = storageType === 'session' ? sessionStorage : localStorage;
+            const tid = tenantId || this.getTenantId();
+            const val = store.getItem(this.tenantKey(baseKey, tid));
+            if (val !== null) return val;
+            if (tid === 'default' || tid === '00000000-0000-0000-0000-000000000001') {
+                return store.getItem(baseKey);
+            }
+        } catch (e) {}
+        return null;
+    },
+
+    setTenantItem(baseKey, value, storageType = 'local', tenantId = null) {
+        try {
+            const store = storageType === 'session' ? sessionStorage : localStorage;
+            store.setItem(this.tenantKey(baseKey, tenantId), String(value));
+        } catch (e) {}
+    },
+
+    removeTenantItem(baseKey, storageType = 'local', tenantId = null) {
+        try {
+            const store = storageType === 'session' ? sessionStorage : localStorage;
+            store.removeItem(this.tenantKey(baseKey, tenantId));
+            store.removeItem(baseKey);
+        } catch (e) {}
+    },
+
+    getActiveProfile(fallback = '') {
+        const saved = (this.getTenantItem('bergag_active_profile') || this.getTenantItem('bergag_selected_profile') || '').trim();
+        if (saved) return saved;
+        const u = this.getCurrentUser();
+        return (u && u.default_profile) ? u.default_profile : fallback;
+    },
+
+    setActiveProfile(profileId) {
+        if (!profileId) return;
+        const norm = String(profileId).trim();
+        this.setTenantItem('bergag_active_profile', norm);
+        this.setTenantItem('bergag_selected_profile', norm);
+    },
+
+    clearClientCaches({ keepAuth = false } = {}) {
+        const prefixes = [
+            'bergag_feed_swr_',
+            'bergag_feed_nav_v1_',
+            'bergag_prompt_cache_v1_',
+            'bergag_jobs_center',
+            'bergag_pwa_notified_70_v1',
+            'bergag_active_profile',
+            'bergag_selected_profile',
+            'bergag_ag_prompt',
+            'bergag_last_source_type',
+            'bergag_post_update_sync',
+        ];
+        try {
+            [localStorage, sessionStorage].forEach((store) => {
+                Object.keys(store).forEach((k) => {
+                    if (prefixes.some((p) => k.startsWith(p))) {
+                        store.removeItem(k);
+                    }
+                });
+                if (!keepAuth) {
+                    store.removeItem('bergag_token');
+                    store.removeItem('bergag_user');
+                }
+            });
+        } catch (e) {}
+    },
+
+    syncUserSession(userObj, token = null) {
+        try {
+            const prevRaw = localStorage.getItem('bergag_user');
+            const prev = prevRaw ? JSON.parse(prevRaw) : null;
+            const prevTid = prev?.tenant_id ? String(prev.tenant_id) : '';
+            const nextTid = userObj?.tenant_id ? String(userObj.tenant_id) : '';
+            const prevEmail = String(prev?.email || '').toLowerCase();
+            const nextEmail = String(userObj?.email || '').toLowerCase();
+            if ((prevTid && nextTid && prevTid !== nextTid) || (prevEmail && nextEmail && prevEmail !== nextEmail)) {
+                this.clearClientCaches({ keepAuth: true });
+            }
+            if (token) {
+                localStorage.setItem('bergag_token', token);
+            }
+            if (userObj) {
+                localStorage.setItem('bergag_user', JSON.stringify(userObj));
+                if (userObj.default_profile && !this.getTenantItem('bergag_active_profile', 'local', nextTid || null)) {
+                    this.setTenantItem('bergag_active_profile', userObj.default_profile, 'local', nextTid || null);
+                    this.setTenantItem('bergag_selected_profile', userObj.default_profile, 'local', nextTid || null);
+                }
+            }
+        } catch (e) {}
+    },
+
     authHeaders(extra = {}) {
         const tok = this.getToken();
         const headers = { ...extra };

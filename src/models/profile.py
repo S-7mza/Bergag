@@ -2,22 +2,37 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, JSON, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from src.models.base import Base, TimestampMixin
+from src.models.tenant import DEFAULT_TENANT_ID
+
+JSONType = JSON().with_variant(JSONB, "postgresql")
+
 
 class CompanyProfile(Base, TimestampMixin):
     """Declarative company profile entity"""
     __tablename__ = "company_profiles"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "profile_name", name="uq_company_profile_tenant_name"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), 
         primary_key=True, 
         default=uuid.uuid4
     )
-    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     profile_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    profile_slug: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    parent_slug: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     config_yaml: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
@@ -32,6 +47,13 @@ class ProfileMatch(Base):
         UUID(as_uuid=True), 
         primary_key=True, 
         default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
     )
     profile_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), 
@@ -52,10 +74,10 @@ class ProfileMatch(Base):
     commercial_score: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
     decision_recommendation: Mapped[str] = mapped_column(String(16), nullable=False) # 'GO', 'CONSIDER', 'NO-GO'
     ai_matching_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), nullable=True)
-    line_item_matches: Mapped[Any] = mapped_column(JSONB, nullable=False)
-    red_flags: Mapped[Any] = mapped_column(JSONB, default=list, nullable=False)
-    ai_diagnosis: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
-    xyz_evaluation: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
+    line_item_matches: Mapped[Any] = mapped_column(JSONType, nullable=False)
+    red_flags: Mapped[Any] = mapped_column(JSONType, default=list, nullable=False)
+    ai_diagnosis: Mapped[Optional[Any]] = mapped_column(JSONType, nullable=True)
+    xyz_evaluation: Mapped[Optional[Any]] = mapped_column(JSONType, nullable=True)
     llm_reasoning: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     evaluated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 
@@ -68,13 +90,20 @@ class ProfileAlertSubscription(Base, TimestampMixin):
     """Per-profile email & webhook alert routing (replaces single global recipient)."""
     __tablename__ = "profile_alert_subscriptions"
     __table_args__ = (
-        UniqueConstraint("profile_id", "user_email", name="uq_profile_alert_subscription"),
+        UniqueConstraint("tenant_id", "profile_id", "user_email", name="uq_tenant_profile_alert_subscription"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
     )
     profile_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     user_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
@@ -96,6 +125,13 @@ class UserTenderAction(Base):
         primary_key=True, 
         default=uuid.uuid4
     )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     profile_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), 
         ForeignKey("company_profiles.id", ondelete="CASCADE"), 
@@ -106,9 +142,11 @@ class UserTenderAction(Base):
         ForeignKey("tenders.portal_id", ondelete="CASCADE"), 
         nullable=False
     )
+    user_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     action: Mapped[str] = mapped_column(String(32), nullable=False) # 'viewed', 'shortlisted', 'bidded', 'won', 'lost', 'rejected'
     rejection_reason: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     user_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    extra_data: Mapped[Any] = mapped_column(JSONType, default=dict, nullable=False)
     actioned_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 
         server_default=func.now(), 

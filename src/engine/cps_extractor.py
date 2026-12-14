@@ -25,6 +25,7 @@ class CPSFindings(BaseModel):
     unreadable_files: List[str] = Field(default_factory=list)
     has_additif: bool = False
     blocking_alerts: List[str] = Field(default_factory=list)
+    ao_classification: Optional[Dict[str, Any]] = None
 
 
 class CPSDeterministicExtractor:
@@ -86,7 +87,7 @@ class CPSDeterministicExtractor:
                 per_file_sections.append(f"[{role}: {ef.filename}]\n{txt}")
 
         combined = "\n\n".join(per_file_sections)
-        findings = cls.extract(tender_data, attachment_text=combined)
+        findings = cls.extract(tender_data, attachment_text=combined, dce_sources=files_analyzed)
         findings.files_analyzed = files_analyzed[:25]
         findings.unreadable_files = unreadable_files[:15]
         findings.has_additif = has_additif
@@ -126,7 +127,12 @@ class CPSDeterministicExtractor:
         return ""
 
     @classmethod
-    def extract(cls, tender_data: Dict[str, Any], attachment_text: Optional[str] = None) -> CPSFindings:
+    def extract(
+        cls,
+        tender_data: Dict[str, Any],
+        attachment_text: Optional[str] = None,
+        dce_sources: Optional[List[str]] = None,
+    ) -> CPSFindings:
         portal_id = tender_data.get("portal_id")
         raw_att = attachment_text if attachment_text is not None else (
             cls.get_cached_attachment_text(int(portal_id)) if portal_id else ""
@@ -243,6 +249,21 @@ class CPSDeterministicExtractor:
         if raw_att:
             excerpt = " ".join(raw_att.split())[:1500]
 
+        ao_cls = None
+        if (tender_data.get("source_type") or "").lower() == "ao" or tender_data.get("ao_detail"):
+            from src.engine.ao_classifier import classify_ao_contract
+
+            ao_det = tender_data.get("ao_detail") or {}
+            ao_cls = classify_ao_contract(
+                title=tender_data.get("title") or "",
+                procedure_raw=ao_det.get("procedure_label"),
+                mode_passation_raw=ao_det.get("mode_passation_raw"),
+                procedure_type_hint=ao_det.get("procedure_type"),
+                lots=ao_det.get("lots") or [],
+                dce_text=raw_att or "",
+                dce_sources=dce_sources,
+            )
+
         return CPSFindings(
             has_attachment_text=bool(raw_att),
             caution_provisoire=caution,
@@ -254,4 +275,5 @@ class CPSDeterministicExtractor:
             penalties_mentioned=penalties,
             cps_excerpt=excerpt,
             blocking_alerts=blocking_alerts[:10],
+            ao_classification=ao_cls,
         )

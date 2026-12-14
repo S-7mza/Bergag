@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 from bs4 import BeautifulSoup
 
+from src.engine.ao_classifier import classify_ao_contract, normalize_procedure_type
 from src.ingestion.utils import is_non_company_winner
 from src.scraper.client import PortalHttpClient
 from src.scraper.parser import clean_text, parse_date
@@ -257,8 +258,8 @@ class AoIngestionSpider:
                 buyer_name = re.sub(r"^acheteur\s+public\s*:\s*", "", buyer_raw, flags=re.IGNORECASE).strip()
 
                 proc_el = box.select_one(".verticalText, .rightColumn")
-                proc_txt = clean_text(proc_el.get_text(" ", strip=True)).upper() if proc_el else "AOO"
-                proc_type = "AOR" if "AOR" in proc_txt or "RESTREINT" in proc_txt else "AOO"
+                proc_txt = clean_text(proc_el.get_text(" ", strip=True)) if proc_el else "AOO"
+                proc_type = normalize_procedure_type(raw_procedure=proc_txt, title=title)
 
                 est_el = box.select_one(".num.p-card:not(.caution-provisoire) .estim-mad")
                 caut_el = box.select_one(".caution-provisoire .estim-mad")
@@ -344,6 +345,7 @@ class AoIngestionSpider:
                     "execution_location": exec_loc[:255] if exec_loc else "Maroc",
                     "main_category": cat,
                     "procedure_type": proc_type,
+                    "procedure_label": proc_txt if proc_txt and proc_txt.upper() not in ("AOO", "AOR") else None,
                     "estimation_mad": estimation_mad,
                     "caution_provisoire_mad": caution_mad,
                     "winner_name": inline_winner,
@@ -408,7 +410,7 @@ class AoIngestionSpider:
             else:
                 cat = "Fournitures"
 
-            proc_type = "AOR" if "restreint" in (row.get_text(" ", strip=True).lower()) else "AOO"
+            proc_type = normalize_procedure_type(raw_procedure=row.get_text(" ", strip=True), title=title)
 
             results.append({
                 "portal_id": portal_id,
@@ -492,6 +494,12 @@ class AoIngestionSpider:
         proc_span = _summary_val("typeProcedure")
         if proc_span:
             data["procedure_label"] = proc_span
+        if mode_span:
+            data["mode_passation_raw"] = mode_span
+        if not data.get("title"):
+            obj_span = _summary_val("objet")
+            if obj_span:
+                data["title"] = obj_span
         if "mieux-disant" in low or "mieux disant" in low or "offre économiquement la plus avantageuse" in low or "mieux" in mode_span.lower():
             data["attribution_mode"] = "Mieux-disant"
         else:
@@ -665,6 +673,16 @@ class AoIngestionSpider:
             parsed_amt = _parse_mad_amount(m_award_amt.group(1))
             if parsed_amt and parsed_amt > 0:
                 data["awarded_amount_mad"] = parsed_amt
+
+        classification = classify_ao_contract(
+            title=data.get("title") or "",
+            procedure_raw=proc_span or data.get("procedure_label"),
+            mode_passation_raw=mode_span or data.get("mode_passation_raw"),
+            procedure_type_hint=data.get("procedure_type"),
+            lots=data.get("lots") or [],
+            html_text=full_text,
+        )
+        data.update(classification)
 
         return data
 

@@ -105,6 +105,12 @@ async def _persist_dce_state(
                     dce_updated_at=datetime.now(timezone.utc),
                 )
             )
+            if mapped_status == "downloaded_cached":
+                try:
+                    from src.ingestion.ao.dce_inbox import reclassify_ao_from_dce
+                    await reclassify_ao_from_dce(int(portal_id), session=sess, commit=False)
+                except Exception as cls_err:
+                    logger.debug(f"[DceDownloader] Reclassification skipped for #{portal_id}: {cls_err}")
             await sess.commit()
     except Exception as e:
         logger.debug(f"[DceDownloader] DB state persist skipped for #{portal_id}: {e}")

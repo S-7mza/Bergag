@@ -207,19 +207,26 @@ async def ensure_user_notification_defaults(
     Idempotently ensures a user has a NotificationPreference row and at least one
     sensible default NotificationRule matching their RBAC sector scope.
     """
+    from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid
+
     clean_email = (user_email or "").strip().lower()
     if not clean_email:
         return {"created_pref": False, "created_rules": 0}
 
+    tid = get_current_tenant_id()
     pref = (
         await session.execute(
-            select(NotificationPreference).where(NotificationPreference.user_email == clean_email)
+            select(NotificationPreference).where(
+                NotificationPreference.tenant_id == tid,
+                NotificationPreference.user_email == clean_email,
+            )
         )
     ).scalar_one_or_none()
     created_pref = False
     if pref is None:
         pref = NotificationPreference(
             id=uuid.uuid4(),
+            tenant_id=tid,
             user_email=clean_email,
             timezone="Africa/Casablanca",
             quiet_hours_enabled=True,
@@ -237,7 +244,10 @@ async def ensure_user_notification_defaults(
     existing_rules = list(
         (
             await session.execute(
-                select(NotificationRule).where(NotificationRule.user_email == clean_email)
+                select(NotificationRule).where(
+                    NotificationRule.tenant_id == tid,
+                    NotificationRule.user_email == clean_email,
+                )
             )
         ).scalars().all()
     )
@@ -250,6 +260,7 @@ async def ensure_user_notification_defaults(
     if not existing_rules:
         core_rule = NotificationRule(
             id=uuid.uuid4(),
+            tenant_id=tid,
             user_email=clean_email,
             name="Secteur Principal — Sniper BDC & AO",
             tier="core",
@@ -274,6 +285,7 @@ async def ensure_user_notification_defaults(
             adj_profiles = ["*"] if "*" in scope else [p for p in scope if p != primary_sector]
             adj_rule = NotificationRule(
                 id=uuid.uuid4(),
+                tenant_id=tid,
                 user_email=clean_email,
                 name="Secteurs Adjacents — Haute Pertinence",
                 tier="adjacent",
@@ -329,6 +341,9 @@ async def preview_rule_matches(
     Simulates how many recent tenders (last N days) would trigger a candidate rule.
     Helps pre-sales users tune thresholds before saving to avoid alert fatigue.
     """
+    from src.core.tenant_context import get_current_tenant_id
+
+    tid = get_current_tenant_id()
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=max(1, min(int(days), 30)))
 
@@ -339,6 +354,7 @@ async def preview_rule_matches(
         .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
         .options(selectinload(Tender.buyer))
         .where(
+            CompanyProfile.tenant_id == tid,
             Tender.status == "active",
             Tender.published_at >= cutoff,
         )

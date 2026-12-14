@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.models.base import Base, TimestampMixin
+from src.models.tenant import DEFAULT_TENANT_ID
 
 JSONType = JSON().with_variant(JSONB, "postgresql")
 
@@ -28,13 +29,23 @@ class NotificationPreference(Base, TimestampMixin):
     """Per-user notification channels, quiet hours (Africa/Casablanca), and visit cursor."""
 
     __tablename__ = "notification_preferences"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "user_email", name="uq_notif_pref_tenant_email"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
     )
-    user_email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    user_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     timezone: Mapped[str] = mapped_column(String(64), default="Africa/Casablanca", nullable=False)
     quiet_hours_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     quiet_start: Mapped[str] = mapped_column(String(5), default="20:00", nullable=False)
@@ -57,6 +68,13 @@ class NotificationRule(Base, TimestampMixin):
         UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
     )
     user_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -85,13 +103,20 @@ class EntityWatch(Base, TimestampMixin):
 
     __tablename__ = "entity_watches"
     __table_args__ = (
-        UniqueConstraint("user_email", "entity_type", "entity_key", name="uq_entity_watch_user_entity"),
+        UniqueConstraint("tenant_id", "user_email", "entity_type", "entity_key", name="uq_entity_watch_tenant_user_entity"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
     )
     user_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     entity_type: Mapped[str] = mapped_column(String(24), nullable=False, index=True)  # tender | buyer | competitor
@@ -106,13 +131,20 @@ class Notification(Base, TimestampMixin):
 
     __tablename__ = "notifications"
     __table_args__ = (
-        UniqueConstraint("user_email", "dedupe_key", name="uq_notification_user_dedupe"),
+        UniqueConstraint("tenant_id", "user_email", "dedupe_key", name="uq_notification_tenant_user_dedupe"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
     )
     user_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     priority: Mapped[str] = mapped_column(String(8), default="P1", nullable=False, index=True)  # P0 | P1 | P2
@@ -153,6 +185,13 @@ class NotificationDelivery(Base):
         UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
     )
     notification_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

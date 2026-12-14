@@ -4,7 +4,7 @@
 function adminProfilesPage() {
     return {
         availableProfiles: [],
-        selectedProfile: localStorage.getItem('bergag_selected_profile') || 'it_hardware',
+        selectedProfile: window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile('') : (localStorage.getItem('bergag_selected_profile') || ''),
         statusFilter: 'all',
         loading: false,
         saving: false,
@@ -98,7 +98,11 @@ function adminProfilesPage() {
 
         activateProfile(profileId) {
             this.selectedProfile = profileId;
-            localStorage.setItem('bergag_selected_profile', profileId);
+            if (window.BergagAPI?.setActiveProfile) {
+                window.BergagAPI.setActiveProfile(profileId);
+            } else {
+                localStorage.setItem('bergag_selected_profile', profileId);
+            }
             window.location.href = `/?profile=${encodeURIComponent(profileId)}`;
         },
 

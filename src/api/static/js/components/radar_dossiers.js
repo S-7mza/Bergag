@@ -72,9 +72,8 @@ window.BergagDossierMixin = function () {
             }
 
             this.pdfGenerating = true;
-            const profile = localStorage.getItem('bergag_selected_profile')
-                || Alpine.store('app')?.user?.default_profile
-                || 'special_ai_hybrid';
+            const userDef = Alpine.store('app')?.currentUser?.default_profile || Alpine.store('app')?.user?.default_profile || 'all';
+            const profile = (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile(userDef) : (localStorage.getItem('bergag_selected_profile') || userDef)) || 'all';
             const margin = Number(this.targetMarginPct || 25);
             const url = `/api/tenders/${portalId}/export-pdf?mode=${encodeURIComponent(effMode)}&profile_name=${encodeURIComponent(profile)}&margin_pct=${encodeURIComponent(margin)}`;
 
@@ -701,11 +700,16 @@ window.BergagDossierMixin = function () {
                 const pid = this.tender?.portal_id;
                 if (pid) {
                     try {
-                        localStorage.setItem(`bergag_prompt_cache_v1_${pid}`, JSON.stringify({
+                        const cacheVal = JSON.stringify({
                             prompt: nextVal,
                             meta: { ...(this.aoPromptMeta || {}), char_count: nextVal.length },
                             generatedAt: Date.now(),
-                        }));
+                        });
+                        if (window.BergagAPI?.setTenantItem) {
+                            window.BergagAPI.setTenantItem(`bergag_prompt_cache_v1_${pid}`, cacheVal);
+                        } else {
+                            localStorage.setItem(`bergag_prompt_cache_v1_${pid}`, cacheVal);
+                        }
                     } catch (e) {}
                 }
                 Alpine.store('app').showToast('✓ Prompt mis à jour.', 'success');
@@ -1177,9 +1181,8 @@ window.BergagDossierMixin = function () {
             if (!pid || this.shareCreating) return;
             this.shareCreating = true;
             try {
-                const profile = localStorage.getItem('bergag_selected_profile')
-                    || Alpine.store('app')?.currentUser?.default_profile
-                    || 'special_ai_hybrid';
+                const userDef = Alpine.store('app')?.currentUser?.default_profile || 'all';
+                const profile = (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile(userDef) : (localStorage.getItem('bergag_selected_profile') || userDef)) || 'all';
                 const res = await window.BergagAPI.post(`/api/tenders/${pid}/shares`, {
                     profile_name: profile,
                     label: this.shareForm.label || null,
@@ -1260,7 +1263,7 @@ window.BergagDossierMixin = function () {
             if (!pid) return;
             try {
                 const payload = {
-                    profile_id: '00000000-0000-0000-0000-000000000000',
+                    profile_id: window.BergagAPI?.getActiveProfile ? (window.BergagAPI.getActiveProfile('') || null) : null,
                     tender_id: Number(pid),
                     action,
                 };
@@ -1309,7 +1312,7 @@ window.BergagDossierMixin = function () {
             try {
                 const actionToSave = (this.pipelineAction && this.pipelineAction !== 'rejected') ? this.pipelineAction : 'bidded';
                 const res = await window.BergagAPI.post('/api/actions', {
-                    profile_id: '00000000-0000-0000-0000-000000000000',
+                    profile_id: window.BergagAPI?.getActiveProfile ? (window.BergagAPI.getActiveProfile('') || null) : null,
                     tender_id: Number(pid),
                     action: actionToSave,
                     bid_amount_mad: bidVal,
@@ -1481,7 +1484,9 @@ window.BergagDossierMixin = function () {
 
             // Restore previously generated prompt from localStorage if still fresh (< 7 days)
             try {
-                const cachedRaw = localStorage.getItem(`bergag_prompt_cache_v1_${portalId}`);
+                const cachedRaw = window.BergagAPI?.getTenantItem
+                    ? window.BergagAPI.getTenantItem(`bergag_prompt_cache_v1_${portalId}`)
+                    : localStorage.getItem(`bergag_prompt_cache_v1_${portalId}`);
                 if (cachedRaw) {
                     const cached = JSON.parse(cachedRaw);
                     if (cached && cached.prompt && (Date.now() - (cached.generatedAt || 0)) < 7 * 86400 * 1000) {
@@ -1674,11 +1679,16 @@ window.BergagDossierMixin = function () {
                     this.aoPromptMeta = data;
                     this.aoPromptShowPreview = true;
                     try {
-                        localStorage.setItem(`bergag_prompt_cache_v1_${portalId}`, JSON.stringify({
+                        const cacheVal = JSON.stringify({
                             prompt: this.aoPromptText,
                             meta: data,
                             generatedAt: Date.now(),
-                        }));
+                        });
+                        if (window.BergagAPI?.setTenantItem) {
+                            window.BergagAPI.setTenantItem(`bergag_prompt_cache_v1_${portalId}`, cacheVal);
+                        } else {
+                            localStorage.setItem(`bergag_prompt_cache_v1_${portalId}`, cacheVal);
+                        }
                     } catch (e) {}
                     const cpsBadge = data.cps_included ? ' · CPS inclus' : (data.has_zip ? ' · PJ incluses' : ' · Sans PJ');
                     const copied = await this._copyPromptText(this.aoPromptText);
@@ -1915,7 +1925,8 @@ window.BergagDossierMixin = function () {
             const t = this.tender;
             const itemsText = (t.line_items || []).map(i => `- [${i.item_order || ''}] ${i.designation || i.title} (${i.quantity || ''} ${i.unit || ''}) : ${i.technical_specs || ''}`).join('\n');
             const cps = t.xyz_evaluation?.cps_findings || {};
-            const activePrompt = localStorage.getItem('bergag_ag_prompt') || t.profile_config?.expert_prompt || 'Analyse ce marché public marocain en tant qu’expert.';
+            const customPrompt = window.BergagAPI?.getTenantItem ? window.BergagAPI.getTenantItem('bergag_ag_prompt') : localStorage.getItem('bergag_ag_prompt');
+            const activePrompt = customPrompt || t.profile_config?.expert_prompt || 'Analyse ce marché public marocain en tant qu’expert.';
             const promptPack = [
                 activePrompt,
                 `Avis #${t.portal_id} | Réf: ${t.reference} | Acheteur: ${t.buyer_name} | Lieu: ${t.execution_location} | Clôture: ${t.deadline_at}`,

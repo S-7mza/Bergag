@@ -351,7 +351,10 @@ def _inspect_ocr_status_sync(cache_file: Path) -> Dict[str, Any]:
 
 
 @router.get("/tenders/{portal_id}/attachment/ocr-status")
-async def get_tender_ocr_status(portal_id: int) -> Dict[str, Any]:
+async def get_tender_ocr_status(
+    portal_id: int,
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
     """Reports live background OCR/text-extraction readiness for a tender's cached .zip archive."""
     import asyncio
     from src.scraper.attachment_worker import HAS_TESSERACT
@@ -438,6 +441,11 @@ async def upload_tender_attachment_archive(
     t_source = getattr(t, "source_type", "bdc") or "bdc"
     portal_direct_url = None
     if t_source == "ao":
+        try:
+            from src.ingestion.ao.dce_inbox import reclassify_ao_from_dce
+            await reclassify_ao_from_dce(int(portal_id), session=session, commit=True)
+        except Exception:
+            pass
         ao_row = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
         portal_direct_url = _normalize_ao_dce_url(ao_row.dce_url if ao_row else t.attachment_url, ao_row, portal_id)
     elif t.attachment_url:

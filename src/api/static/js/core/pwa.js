@@ -42,9 +42,13 @@
         return Boolean(window.isSecureContext || ['localhost', '127.0.0.1'].includes(window.location.hostname));
     }
 
+    function _tenantStorageKey(baseKey) {
+        return window.BergagAPI?.tenantKey ? window.BergagAPI.tenantKey(baseKey) : baseKey;
+    }
+
     function readNotifiedLedger() {
         try {
-            const raw = localStorage.getItem(NOTIFIED_LEDGER_KEY);
+            const raw = localStorage.getItem(_tenantStorageKey(NOTIFIED_LEDGER_KEY));
             const parsed = raw ? JSON.parse(raw) : {};
             return (parsed && typeof parsed === 'object') ? parsed : {};
         } catch (e) {
@@ -60,7 +64,7 @@
                 .filter(([, ts]) => typeof ts === 'number' && ts >= cutoff)
                 .sort((a, b) => b[1] - a[1])
                 .slice(0, 300);
-            localStorage.setItem(NOTIFIED_LEDGER_KEY, JSON.stringify(Object.fromEntries(entries)));
+            localStorage.setItem(_tenantStorageKey(NOTIFIED_LEDGER_KEY), JSON.stringify(Object.fromEntries(entries)));
         } catch (e) {}
     }
 
@@ -68,7 +72,11 @@
         try {
             const urlProf = new URLSearchParams(window.location.search).get('profile');
             if (urlProf) return urlProf;
-            const saved = localStorage.getItem(PROFILE_STORAGE_KEY) || localStorage.getItem('bergag_selected_profile');
+            if (window.BergagAPI?.getActiveProfile) {
+                const apiProf = window.BergagAPI.getActiveProfile('');
+                if (apiProf) return apiProf;
+            }
+            const saved = localStorage.getItem(_tenantStorageKey(PROFILE_STORAGE_KEY)) || localStorage.getItem(_tenantStorageKey('bergag_selected_profile'));
             if (saved) return saved;
             const userJson = localStorage.getItem('bergag_user');
             if (userJson) {
@@ -84,7 +92,7 @@
                 return window.Alpine.store('app').currentUser.default_profile;
             }
         } catch (e) {}
-        return 'it_hardware';
+        return 'all';
     }
 
     function showToastMessage(msg, type, duration = 5000) {
@@ -215,8 +223,8 @@
             let storedEnabled = false;
             let storedBatchEnabled = true;
             try {
-                storedEnabled = localStorage.getItem(ALERTS_ENABLED_KEY) === '1';
-                const rawBatch = localStorage.getItem(BATCH_ALERTS_ENABLED_KEY);
+                storedEnabled = localStorage.getItem(_tenantStorageKey(ALERTS_ENABLED_KEY)) === '1';
+                const rawBatch = localStorage.getItem(_tenantStorageKey(BATCH_ALERTS_ENABLED_KEY));
                 if (rawBatch === '0') storedBatchEnabled = false;
             } catch (e) {}
 
@@ -251,9 +259,15 @@
             const normalized = String(profileId).trim();
             let prev = '';
             try {
-                prev = localStorage.getItem(PROFILE_STORAGE_KEY) || '';
-                localStorage.setItem(PROFILE_STORAGE_KEY, normalized);
-                localStorage.setItem('bergag_selected_profile', normalized);
+                prev = window.BergagAPI?.getActiveProfile
+                    ? window.BergagAPI.getActiveProfile('')
+                    : (localStorage.getItem(_tenantStorageKey(PROFILE_STORAGE_KEY)) || '');
+                if (window.BergagAPI?.setActiveProfile) {
+                    window.BergagAPI.setActiveProfile(normalized);
+                } else {
+                    localStorage.setItem(_tenantStorageKey(PROFILE_STORAGE_KEY), normalized);
+                    localStorage.setItem(_tenantStorageKey('bergag_selected_profile'), normalized);
+                }
             } catch (e) {}
             if (normalized !== prev || forceRefresh) {
                 this.recentAlerts = [];
@@ -265,7 +279,7 @@
         },
 
         async refreshSectorAlerts({ profile = null } = {}) {
-            const targetProfile = (profile || resolveActiveProfile() || 'it_hardware').trim();
+            const targetProfile = (profile || resolveActiveProfile() || 'all').trim();
             const seq = ++alertsReqSeq;
             try {
                 const { status, items } = await this._fetchAlertsPayload(targetProfile, { forceRefresh: true });
@@ -344,7 +358,7 @@
                     Object.keys(localStorage).forEach((k) => {
                         if (k.startsWith('bergag_feed_swr_')) localStorage.removeItem(k);
                     });
-                    sessionStorage.setItem('bergag_post_update_sync', String(Date.now()));
+                    sessionStorage.setItem(_tenantStorageKey('bergag_post_update_sync'), String(Date.now()));
                 } catch (e) {}
 
                 setStep(4, 100, 'Rechargement progressif des opportunités...');
@@ -405,7 +419,7 @@
         async toggleScoreAlerts() {
             this.syncState();
             if (this.notifEnabled) {
-                try { localStorage.setItem(ALERTS_ENABLED_KEY, '0'); } catch (e) {}
+                try { localStorage.setItem(_tenantStorageKey(ALERTS_ENABLED_KEY), '0'); } catch (e) {}
                 this.notifEnabled = false;
                 this.diagNote = '';
                 if (pollTimer) {
@@ -417,7 +431,7 @@
             }
 
             // Enable alerts first so permission issues still support reliable in-app live alerts
-            try { localStorage.setItem(ALERTS_ENABLED_KEY, '1'); } catch (e) {}
+            try { localStorage.setItem(_tenantStorageKey(ALERTS_ENABLED_KEY), '1'); } catch (e) {}
             this.notifEnabled = true;
 
             if (this.notifSupported && Notification.permission === 'default') {
@@ -762,7 +776,7 @@
         toggleBatchProgressAlerts() {
             this.batchProgressEnabled = !this.batchProgressEnabled;
             try {
-                localStorage.setItem(BATCH_ALERTS_ENABLED_KEY, this.batchProgressEnabled ? '1' : '0');
+                localStorage.setItem(_tenantStorageKey(BATCH_ALERTS_ENABLED_KEY), this.batchProgressEnabled ? '1' : '0');
             } catch (e) {}
             if (this.notifEnabled && this.batchProgressEnabled) {
                 batchNotifForbidden = false;
@@ -898,6 +912,7 @@
         async checkActiveBatchProgress({ forceNotify = false } = {}) {
             if (batchCheckInFlight || batchNotifForbidden) return false;
             if (!this.batchProgressEnabled) return false;
+            if (window.BergagAPI?.isPlatformAdmin && !window.BergagAPI.isPlatformAdmin()) return false;
 
             const headers = { 'Accept': 'application/json' };
             let hasToken = false;

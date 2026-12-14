@@ -8,43 +8,71 @@ from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.models.profile import UserTenderAction
+from src.core.tenant_context import get_current_tenant_id, parse_tenant_uuid, tenant_scoped_path
+from src.models.profile import CompanyProfile, UserTenderAction
 from src.models.tender import Tender
 
 logger = logging.getLogger(__name__)
 
 STORAGE_FILE = Path("data/pipeline_ledger.json")
 
+
 class PipelineManager:
     """
     Manages the founder and team procurement pipeline:
     Shortlisted, In Preparation (Chiffrage), Bidded, Won, Lost, and Rejected tenders.
-    Dual persistence: PostgreSQL with resilient JSON file fallback.
+    Dual persistence per tenant: PostgreSQL with isolated JSON file fallback.
     """
-    def __init__(self):
-        self._memory_pipeline: Dict[int, Dict[str, Any]] = {}
-        self._load_from_storage()
 
-    def _load_from_storage(self):
-        """Loads saved actions from disk fallback"""
-        if STORAGE_FILE.exists():
+    def __init__(self):
+        self._tenant_pipelines: Dict[str, Dict[int, Dict[str, Any]]] = {}
+        self._loaded_tenants: set[str] = set()
+
+    def _resolve_tid_str(self, tenant_id: Optional[object] = None) -> str:
+        tid = parse_tenant_uuid(tenant_id) if tenant_id is not None else get_current_tenant_id()
+        return str(tid)
+
+    def _storage_path(self, tid_str: str) -> Path:
+        return tenant_scoped_path(STORAGE_FILE, tid_str)
+
+    @property
+    def _memory_pipeline(self) -> Dict[int, Dict[str, Any]]:
+        tid_str = self._resolve_tid_str()
+        if tid_str not in self._loaded_tenants:
+            self._load_from_storage(tid_str)
+        return self._tenant_pipelines.setdefault(tid_str, {})
+
+    @_memory_pipeline.setter
+    def _memory_pipeline(self, value: Dict[int, Dict[str, Any]]) -> None:
+        tid_str = self._resolve_tid_str()
+        self._tenant_pipelines[tid_str] = value
+        self._loaded_tenants.add(tid_str)
+
+    def _load_from_storage(self, tid_str: Optional[str] = None):
+        """Loads saved actions from per-tenant disk fallback."""
+        target_tid = tid_str or self._resolve_tid_str()
+        path = self._storage_path(target_tid)
+        loaded: Dict[int, Dict[str, Any]] = {}
+        if path.exists():
             try:
-                with open(STORAGE_FILE, "r", encoding="utf-8") as f:
+                with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    self._memory_pipeline = {int(k): v for k, v in data.items()}
-                logger.info(f"Loaded {len(self._memory_pipeline)} pipeline items from storage.")
+                    loaded = {int(k): v for k, v in data.items()}
+                logger.info(f"Loaded {len(loaded)} pipeline items for tenant {target_tid}.")
             except Exception as e:
                 logger.warning(f"Could not read pipeline storage: {e}")
-                self._memory_pipeline = {}
-        else:
-            self._memory_pipeline = {}
+        self._tenant_pipelines[target_tid] = loaded
+        self._loaded_tenants.add(target_tid)
 
-    def _save_to_storage(self):
-        """Saves pipeline state to disk fallback"""
+    def _save_to_storage(self, tid_str: Optional[str] = None):
+        """Saves per-tenant pipeline state to disk fallback."""
+        target_tid = tid_str or self._resolve_tid_str()
+        path = self._storage_path(target_tid)
+        mem = self._tenant_pipelines.get(target_tid, {})
         try:
-            STORAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            with open(STORAGE_FILE, "w", encoding="utf-8") as f:
-                json.dump(self._memory_pipeline, f, indent=2, default=str)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(mem, f, indent=2, default=str)
         except Exception as e:
             logger.warning(f"Could not save pipeline to storage: {e}")
 
@@ -125,17 +153,37 @@ class PipelineManager:
             except Exception as e:
                 logger.debug(f"Pipeline metadata lookup skipped for #{portal_id}: {e}")
 
-        # 1. Save to memory & JSON
+        # 1. Resolve current tenant workspace
+        tid = get_current_tenant_id()
+        eff_prof_id = profile_id
+        if not eff_prof_id and session:
+            try:
+                cp = (
+                    await session.execute(
+                        select(CompanyProfile.id).where(CompanyProfile.tenant_id == tid).limit(1)
+                    )
+                ).scalar_one_or_none()
+                if cp is not None:
+                    eff_prof_id = str(cp)
+            except Exception:
+                pass
+        entry["profile_id"] = eff_prof_id or str(tid)
+        entry["tenant_id"] = str(tid)
+
+        # 2. Save to per-tenant memory & JSON
         self._memory_pipeline[portal_id] = entry
         self._save_to_storage()
 
-        # 2. Sync to PostgreSQL if session is active
+        # 3. Sync to PostgreSQL if session is active
         if session:
             try:
-                prof_uuid = uuid.UUID(entry["profile_id"])
+                prof_uuid = parse_tenant_uuid(entry["profile_id"], default=tid)
                 stmt = (
                     select(UserTenderAction)
-                    .where(UserTenderAction.tender_id == portal_id)
+                    .where(
+                        UserTenderAction.tenant_id == tid,
+                        UserTenderAction.tender_id == portal_id,
+                    )
                     .order_by(desc(UserTenderAction.actioned_at))
                 )
                 res = await session.execute(stmt)
@@ -143,7 +191,6 @@ class PipelineManager:
                 now_dt = datetime.now(timezone.utc)
 
                 if existing_rows:
-                    # Prefer row already matching target (profile_id, action) to avoid uq_user_action collision
                     keeper = next(
                         (r for r in existing_rows if r.profile_id == prof_uuid and r.action == action),
                         existing_rows[0],
@@ -155,14 +202,21 @@ class PipelineManager:
                     keeper.action = action
                     if user_notes is not None:
                         keeper.user_notes = user_notes
+                    if user_email:
+                        keeper.user_email = user_email
+                    if hasattr(keeper, "extra_data"):
+                        keeper.extra_data = entry
                     keeper.actioned_at = now_dt
                 else:
                     new_action = UserTenderAction(
                         id=uuid.UUID(action_id),
+                        tenant_id=tid,
                         profile_id=prof_uuid,
                         tender_id=portal_id,
+                        user_email=user_email,
                         action=action,
                         user_notes=user_notes,
+                        extra_data=entry,
                         actioned_at=now_dt,
                     )
                     session.add(new_action)
@@ -171,7 +225,7 @@ class PipelineManager:
                 await session.rollback()
                 logger.warning(f"DB sync error for pipeline action #{portal_id}: {e}")
 
-            # Auto-follow / auto-mute in EntityWatch for lifecycle notifications
+            # Auto-follow / auto-mute in EntityWatch for lifecycle notifications scoped by tenant
             if user_email:
                 try:
                     from src.models.notification import EntityWatch
@@ -181,6 +235,7 @@ class PipelineManager:
                     watch = (
                         await session.execute(
                             select(EntityWatch).where(
+                                EntityWatch.tenant_id == tid,
                                 EntityWatch.user_email == clean_email,
                                 EntityWatch.entity_type == "tender",
                                 EntityWatch.entity_key == str(portal_id),
@@ -192,6 +247,7 @@ class PipelineManager:
                             session.add(
                                 EntityWatch(
                                     id=uuid.uuid4(),
+                                    tenant_id=tid,
                                     user_email=clean_email,
                                     entity_type="tender",
                                     entity_key=str(portal_id),
@@ -215,15 +271,16 @@ class PipelineManager:
         return entry
 
     async def get_pipeline_items(
-        self, 
+        self,
         session: Optional[AsyncSession] = None,
-        action_filter: Optional[str] = None
+        action_filter: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Retrieves all active items in the team pipeline.
-        Tries DB first, then enriches with memory store.
+        Retrieves all active items in the active tenant's pipeline.
+        Tries DB first, then enriches with per-tenant memory store.
         """
         items: List[Dict[str, Any]] = []
+        tid = get_current_tenant_id()
 
         if session:
             try:
@@ -231,7 +288,10 @@ class PipelineManager:
                     select(UserTenderAction, Tender)
                     .join(Tender, UserTenderAction.tender_id == Tender.portal_id)
                     .options(selectinload(Tender.buyer))
-                    .where(UserTenderAction.action != "deleted")
+                    .where(
+                        UserTenderAction.tenant_id == tid,
+                        UserTenderAction.action != "deleted",
+                    )
                     .order_by(desc(UserTenderAction.actioned_at))
                 )
                 if action_filter and action_filter != "all":
@@ -260,7 +320,11 @@ class PipelineManager:
                         "main_category": t.main_category,
                         "action": act.action,
                         "user_notes": act.user_notes or mem_data.get("user_notes", ""),
-                        "bid_amount_mad": mem_data.get("bid_amount_mad"),
+                        "bid_amount_mad": (
+                            mem_data.get("bid_amount_mad")
+                            if mem_data.get("bid_amount_mad") is not None
+                            else (act.extra_data or {}).get("bid_amount_mad")
+                        ),
                         "match_score": mem_data.get("match_score", 88.0),
                         "actioned_at": act.actioned_at.strftime("%d/%m/%Y %H:%M") if act.actioned_at else ""
                     })
@@ -335,12 +399,16 @@ class PipelineManager:
         return items
 
     async def get_tender_action(self, portal_id: int, session: Optional[AsyncSession] = None) -> Optional[str]:
-        """Returns the current active pipeline stage for a tender (or None)."""
+        """Returns the current active pipeline stage for a tender within current tenant (or None)."""
+        tid = get_current_tenant_id()
         if session:
             try:
                 stmt = (
                     select(UserTenderAction.action)
-                    .where(UserTenderAction.tender_id == portal_id)
+                    .where(
+                        UserTenderAction.tenant_id == tid,
+                        UserTenderAction.tender_id == portal_id,
+                    )
                     .order_by(desc(UserTenderAction.actioned_at))
                     .limit(1)
                 )
@@ -363,7 +431,8 @@ class PipelineManager:
         session: Optional[AsyncSession] = None,
         user_email: Optional[str] = None,
     ) -> bool:
-        """Soft-deletes a tender from active pipeline tracking while preserving audit history."""
+        """Soft-deletes a tender from active tenant pipeline tracking while preserving audit history."""
+        tid = get_current_tenant_id()
         now_iso = datetime.now(timezone.utc).isoformat()
         existing = dict(self._memory_pipeline.get(portal_id) or {"portal_id": portal_id})
         existing["action"] = "deleted"
@@ -377,7 +446,10 @@ class PipelineManager:
             try:
                 stmt = (
                     select(UserTenderAction)
-                    .where(UserTenderAction.tender_id == portal_id)
+                    .where(
+                        UserTenderAction.tenant_id == tid,
+                        UserTenderAction.tender_id == portal_id,
+                    )
                     .order_by(desc(UserTenderAction.actioned_at))
                 )
                 res = await session.execute(stmt)
@@ -402,6 +474,7 @@ class PipelineManager:
                     watch = (
                         await session.execute(
                             select(EntityWatch).where(
+                                EntityWatch.tenant_id == tid,
                                 EntityWatch.user_email == user_email.strip().lower(),
                                 EntityWatch.entity_type == "tender",
                                 EntityWatch.entity_key == str(portal_id),
