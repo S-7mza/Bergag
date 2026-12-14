@@ -941,22 +941,51 @@ class BuyerRadar:
         all_awards: List[Dict[str, Any]] = []
 
         ao_tender_ids: List[int] = []
+        linked_tender_ids: List[int] = []
         for a, t_src in rows:
-            if _resolve_award_source_type(a, t_src) == "ao" and isinstance(getattr(a, "tender_id", None), int):
-                ao_tender_ids.append(int(a.tender_id))
+            tid_val = getattr(a, "tender_id", None)
+            if isinstance(tid_val, int):
+                linked_tender_ids.append(int(tid_val))
+                if _resolve_award_source_type(a, t_src) == "ao":
+                    ao_tender_ids.append(int(tid_val))
         ao_meta_map = await _load_ao_meta_map(self.session, ao_tender_ids)
+
+        line_items_text_map: Dict[int, str] = {}
+        if linked_tender_ids:
+            try:
+                from src.models.tender import LineItem
+                li_stmt = select(LineItem.tender_id, LineItem.designation, LineItem.technical_specs).where(
+                    LineItem.tender_id.in_(list(set(linked_tender_ids)))
+                )
+                li_res = await self.session.execute(li_stmt)
+                buf_map: Dict[int, List[str]] = {}
+                for li_r in li_res.all():
+                    tid_k = getattr(li_r, "tender_id", None)
+                    if isinstance(tid_k, int):
+                        parts = [p for p in (getattr(li_r, "designation", None), getattr(li_r, "technical_specs", None)) if isinstance(p, str) and p.strip()]
+                        if parts:
+                            buf_map.setdefault(tid_k, []).append(" ".join(parts))
+                line_items_text_map = {k: " | ".join(v)[:1200] for k, v in buf_map.items()}
+            except (StopIteration, Exception):
+                line_items_text_map = {}
+
+        from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
+        annexe4_cat = load_art91_mappings().get("annexe4_catalog") or {}
 
         for a, t_src in rows:
             src_type = _resolve_award_source_type(a, t_src)
             amt = float(a.amount_ttc or 0.0)
+            tid_int = a.tender_id if isinstance(getattr(a, "tender_id", None), int) else None
+            detail_txt = line_items_text_map.get(tid_int, "") if tid_int is not None else ""
+            combined_txt = f"{a.title_raw or ''} {detail_txt}".strip()
             sec_slug = getattr(a, "sector_slug", None)
-            if sec_slug:
+            if sec_slug and sec_slug != "autre":
                 ligne = sector_label_for_slug(sec_slug)
             else:
-                sec_info = classify_award_sector(a.title_raw)
+                sec_info = classify_award_sector(combined_txt)
                 sec_slug = sec_info["slug"]
                 ligne = sec_info["label"]
-            tid_int = a.tender_id if isinstance(getattr(a, "tender_id", None), int) else None
+            suggested_ann4 = match_annexe4_signals(combined_txt, annexe4_cat)
             ao_meta = ao_meta_map.get(tid_int, {}) if (src_type == "ao" and tid_int is not None) else {}
             est_mad = ao_meta.get("estimation_mad")
             disc_pct = (
@@ -990,6 +1019,9 @@ class BuyerRadar:
                 "award_status": _safe_opt_str(a, "status"),
                 "authority_scope_key": _safe_opt_str(a, "authority_scope_key"),
                 "legal_nature_code": _safe_opt_str(a, "legal_nature_code"),
+                "detail_snippet": detail_txt[:240] if detail_txt else "",
+                "suggested_legal_nature": suggested_ann4["code"] if suggested_ann4 else None,
+                "suggested_legal_label": suggested_ann4["label"] if suggested_ann4 else None,
             }
             all_awards.append(item)
             if src_type == "ao":

@@ -20,6 +20,8 @@ function adminProfilesPage() {
         newAuthScope: '',
         newNatRaw: '',
         newNatCode: '',
+        art91Requests: [],
+        art91AiPrompt: '',
 
         // Create / Clone Modal state
         createOpen: false,
@@ -438,6 +440,12 @@ function adminProfilesPage() {
                 this.art91Authorities = { ...(data.authority_scopes || {}) };
                 this.art91Natures = { ...(data.legal_natures || {}) };
                 this.art91RawYaml = data.yaml_content || '';
+                const reqRes = await window.BergagAPI.get('/api/profiles/art91-mappings/requests');
+                if (reqRes.ok) {
+                    const rData = await reqRes.json();
+                    this.art91Requests = rData.requests || [];
+                    this.art91AiPrompt = rData.ai_review_prompt || '';
+                }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur chargement Art. 91.', 'error');
             }
@@ -511,6 +519,26 @@ function adminProfilesPage() {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
             } finally {
                 this.saving = false;
+            }
+        },
+
+        async copyArt91AiPrompt() {
+            try {
+                await navigator.clipboard.writeText(this.art91AiPrompt || '');
+                Alpine.store('app').showToast('Prompt IA copié dans le presse-papiers.', 'success');
+            } catch (e) {
+                Alpine.store('app').showToast('Copie manuelle requise.', 'error');
+            }
+        },
+
+        async deleteArt91Request(reqId) {
+            try {
+                const res = await window.BergagAPI.request(`/api/profiles/art91-mappings/requests/${encodeURIComponent(reqId)}`, { method: 'DELETE' });
+                if (res.ok) {
+                    await this.openArt91Modal();
+                }
+            } catch (e) {
+                // ignore
             }
         },
     };

@@ -8,6 +8,7 @@ Strict separation from commercial Before-Sales analytics:
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -201,3 +202,56 @@ def resolve_art91_dimensions(
         "is_fully_resolved": fully_resolved,
         "mapping_version": mapping_version,
     }
+
+
+def _strip_accents_lower(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text or "")
+    return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
+
+
+def match_annexe4_signals(
+    text: Optional[str],
+    annexe4_catalog: Optional[Mapping[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Advisory matcher using `annexe4_exact_strings`, `line_item_signals` (strong/contextual),
+    and `line_item_exclusions` over combined title + line-item detail text.
+    """
+    norm_txt = _strip_accents_lower(text or "")
+    if not norm_txt.strip():
+        return None
+    cat = dict(annexe4_catalog) if annexe4_catalog is not None else dict(load_art91_mappings().get("annexe4_catalog") or {})
+    best: Optional[Dict[str, Any]] = None
+    best_score = 0
+
+    for code, meta in cat.items():
+        if not isinstance(meta, dict):
+            continue
+        excls = meta.get("line_item_exclusions") or []
+        if any(_strip_accents_lower(str(ex)) in norm_txt for ex in excls if ex):
+            continue
+        score = 0
+        matched: list[str] = []
+        for exact in (meta.get("annexe4_exact_strings") or []):
+            if exact and _strip_accents_lower(str(exact)) in norm_txt:
+                score += 5
+                matched.append(str(exact))
+        sigs = meta.get("line_item_signals") if isinstance(meta.get("line_item_signals"), dict) else {}
+        for kw in (sigs.get("strong") or []):
+            if kw and _strip_accents_lower(str(kw)) in norm_txt:
+                score += 3
+                matched.append(str(kw))
+        for kw in (sigs.get("contextual") or []):
+            if kw and _strip_accents_lower(str(kw)) in norm_txt:
+                score += 1
+                matched.append(str(kw))
+        if score > best_score:
+            best_score = score
+            best = {
+                "code": code,
+                "label": meta.get("label") or code,
+                "macro_category": meta.get("macro_category"),
+                "score": score,
+                "matched_signals": matched[:5],
+            }
+    return best

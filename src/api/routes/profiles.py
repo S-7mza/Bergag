@@ -1,6 +1,8 @@
+import json
 import logging
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List
 
 import yaml
@@ -260,6 +262,117 @@ async def sync_art91_mappings_db_admin(
     load_art91_mappings.cache_clear()
     await sync_art91_main(dry_run=False)
     return {"success": True, "message": "Synchronisation Art. 91 DB + YAML terminée."}
+
+
+def _art91_requests_file() -> Path:
+    return Path("data/art91_category_requests.json")
+
+
+def _load_art91_requests() -> List[Dict[str, Any]]:
+    p = _art91_requests_file()
+    if not p.exists():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_art91_requests(items: List[Dict[str, Any]]) -> None:
+    p = _art91_requests_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _build_art91_ai_prompt(requests_list: List[Dict[str, Any]], mappings: Dict[str, Any]) -> str:
+    cat_keys = sorted((mappings.get("annexe4_catalog") or {}).keys())
+    req_lines = []
+    for idx, r in enumerate(requests_list, 1):
+        req_lines.append(
+            f"{idx}. Ref={r.get('reference') or 'N/A'} | Acheteur={r.get('buyer_name') or 'N/A'}\n"
+            f"   Objet={r.get('title') or ''}\n"
+            f"   Detail={r.get('detail_snippet') or 'N/A'}\n"
+            f"   Catégorie actuelle={r.get('current_category') or 'unresolved'} -> Demandée={r.get('requested_category') or 'À définir'}\n"
+            f"   Note={r.get('note') or ''}"
+        )
+    req_block = "\n".join(req_lines) if req_lines else "(Aucune demande en attente.)"
+    return (
+        "Tu es un expert en marchés publics marocains (Décret n° 2-22-431, Art. 91 & Annexe 4).\n"
+        "Analyse les demandes de correction ci-dessous et propose UNIQUEMENT un patch YAML valide pour `src/profiles/art91_mappings.yaml`.\n\n"
+        "RÈGLES DE SÉCURITÉ OBLIGATOIRES :\n"
+        "1. Utilise la clé racine `annexe4_catalog` (jamais `categories`) et `legal_natures`.\n"
+        "2. Chaque code de `legal_natures` DOIT exister dans `annexe4_catalog`.\n"
+        "3. Ne supprime aucune catégorie existante ; enrichis `line_item_signals.strong`, `line_item_signals.contextual`, `line_item_exclusions` et `legal_natures`.\n"
+        "4. Chaque entrée doit indiquer `macro_category` parmi Travaux | Fournitures | Services | Hors_Champ.\n"
+        "5. Ne devine jamais un `authority_scopes` (ordonnateur) sans preuve explicite.\n\n"
+        f"CODES EXISTANTS ({len(cat_keys)}) : {', '.join(cat_keys)}\n\n"
+        f"DEMANDES CONSOLIDÉES ({len(requests_list)}) :\n{req_block}\n\n"
+        "FORMAT DE SORTIE ATTENDU : uniquement un bloc YAML valide prêt à coller dans l'éditeur YAML brut de `/admin/profils`."
+    )
+
+
+@router.get("/profiles/art91-mappings/requests")
+async def list_art91_category_requests(
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Lists consolidated category correction requests and returns a ready-to-copy secured AI review prompt."""
+    from src.engine.art91_mapping import load_art91_mappings
+
+    items = _load_art91_requests()
+    mappings = load_art91_mappings()
+    return {
+        "count": len(items),
+        "requests": items,
+        "ai_review_prompt": _build_art91_ai_prompt(items, mappings),
+    }
+
+
+@router.post("/profiles/art91-mappings/requests")
+async def create_art91_category_request(
+    payload: Dict[str, Any],
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Records a missing or incorrect category request from /radar Contracts History."""
+    import uuid as _uuid
+    from datetime import datetime, timezone
+
+    title = str(payload.get("title") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Titre du contrat requis.")
+    items = _load_art91_requests()
+    award_id = str(payload.get("award_id") or "").strip()
+    req_id = str(_uuid.uuid4())[:12]
+    entry = {
+        "id": req_id,
+        "award_id": award_id,
+        "reference": str(payload.get("reference") or "").strip(),
+        "buyer_name": str(payload.get("buyer_name") or "").strip(),
+        "title": title,
+        "detail_snippet": str(payload.get("detail_snippet") or "").strip()[:300],
+        "current_category": str(payload.get("current_category") or "").strip(),
+        "requested_category": str(payload.get("requested_category") or "").strip(),
+        "note": str(payload.get("note") or "").strip()[:400],
+        "requested_by": user.email,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    # Deduplicate by award_id if re-submitted
+    if award_id:
+        items = [x for x in items if x.get("award_id") != award_id]
+    items.insert(0, entry)
+    _save_art91_requests(items[:500])
+    return {"success": True, "request": entry, "count": len(items[:500])}
+
+
+@router.delete("/profiles/art91-mappings/requests/{request_id}")
+async def delete_art91_category_request(
+    request_id: str,
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    items = _load_art91_requests()
+    filtered = [x for x in items if x.get("id") != request_id]
+    _save_art91_requests(filtered)
+    return {"success": True, "count": len(filtered)}
 
 
 @router.get("/profiles/{profile_id}")

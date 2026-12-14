@@ -61,7 +61,66 @@ def test_admin_art91_mappings_endpoints_and_ui_markers(tmp_path, monkeypatch):
         # 4) Admin UI markers
         html = client.get("/admin/profils").text
         assert "Mappings Art. 91 (Annexe 4)" in html
-        assert "admin_profiles.js?v=20261214a" in html
+        assert "Demandes &amp; Prompt IA" in html
+        assert "copyArt91AiPrompt()" in html
+        assert "admin_profiles.js?v=20261214b" in html
+
+        # 5) Radar UI markers
+        radar_html = client.get("/radar").text
+        assert "openCatRequestModal(aw)" in radar_html
+        assert "radar.js?v=20261214d" in radar_html
     finally:
         app.dependency_overrides.clear()
         art91_mapping.load_art91_mappings.cache_clear()
+
+
+def test_art91_category_requests_and_detail_signal_matcher(tmp_path, monkeypatch):
+    from src.api.routes import profiles as profiles_route
+
+    req_file = tmp_path / "art91_requests.json"
+    monkeypatch.setattr(profiles_route, "_art91_requests_file", lambda: req_file)
+
+    # 1) Detail-level signal matcher picks up line-item detail even when title is generic
+    sig = art91_mapping.match_annexe4_signals("Achat de matériel divers | Imprimante à badges et ruban Evolis")
+    assert sig is not None
+    assert sig["code"] == "annexe4_fourn_it_materiel"
+
+    # Respects line_item_exclusions
+    excl = art91_mapping.match_annexe4_signals("Entretien annuel remplacement d'ascenseurs")
+    assert excl is None or excl["code"] != "annexe4_trav_equipements_techniques"
+
+    # 2) Consolidated requests + secured AI review prompt
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="adm-2", email="admin@bergag.ma", full_name="Admin", title="Admin",
+        role="admin", avatar_color="#6366f1", permissions=["*"], is_active=True,
+    )
+    try:
+        client = TestClient(app)
+        r_post = client.post(
+            "/api/profiles/art91-mappings/requests",
+            json={
+                "award_id": "aw-999",
+                "reference": "12/2026",
+                "buyer_name": "CHU RABAT",
+                "title": "Achat de matériel divers",
+                "detail_snippet": "Imprimante à badges Evolis",
+                "current_category": "Autre / Divers",
+                "requested_category": "annexe4_fourn_it_materiel",
+                "note": "Le détail concerne des imprimantes à badges",
+            },
+        )
+        assert r_post.status_code == 200
+        req_id = r_post.json()["request"]["id"]
+
+        r_list = client.get("/api/profiles/art91-mappings/requests")
+        assert r_list.status_code == 200
+        data = r_list.json()
+        assert data["count"] == 1
+        assert "annexe4_catalog" in data["ai_review_prompt"]
+        assert "Imprimante à badges Evolis" in data["ai_review_prompt"]
+
+        r_del = client.delete(f"/api/profiles/art91-mappings/requests/{req_id}")
+        assert r_del.status_code == 200
+        assert r_del.json()["count"] == 0
+    finally:
+        app.dependency_overrides.clear()

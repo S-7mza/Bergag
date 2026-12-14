@@ -92,6 +92,9 @@ function radarPage() {
         dataQualityOpen: false,
         activeDataTrust: null,
         methodologyOpen: false,
+        catReqOpen: false,
+        catReqSaving: false,
+        catReqForm: { award_id: '', reference: '', buyer_name: '', title: '', detail_snippet: '', current_category: '', requested_category: '', note: '' },
         activeQuestionPreset: '',
         companySubTab: 'overview',
         companyWinSearch: '',
@@ -526,6 +529,47 @@ function radarPage() {
             if (s === 'high') return 'text-rose-200 border-rose-500/35 bg-rose-500/10';
             if (s === 'medium') return 'text-amber-200 border-amber-500/35 bg-amber-500/10';
             return 'text-slate-300 border-slate-700/80 bg-slate-900/70';
+        },
+
+        openCatRequestModal(aw) {
+            this.catReqForm = {
+                award_id: String(aw?.award_id || ''),
+                reference: String(aw?.reference || ''),
+                buyer_name: String(this.selectedBuyer?.buyer_name || ''),
+                title: String(aw?.title || ''),
+                detail_snippet: String(aw?.detail_snippet || ''),
+                current_category: String(aw?.legal_nature_code && aw.legal_nature_code !== 'unresolved' ? aw.legal_nature_code : (aw?.ligne_label || 'Autre / Divers')),
+                requested_category: String(aw?.suggested_legal_nature || ''),
+                note: '',
+            };
+            this.catReqOpen = true;
+        },
+
+        async submitCatRequest() {
+            if (!this.catReqForm.title) return;
+            this.catReqSaving = true;
+            try {
+                const res = await window.BergagAPI.request('/api/profiles/art91-mappings/requests', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.catReqForm),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    this.catReqOpen = false;
+                    if (window.Alpine?.store('app')?.showToast) {
+                        window.Alpine.store('app').showToast('Demande consolidée pour révision IA dans /admin/profils.', 'success');
+                    }
+                } else if (window.Alpine?.store('app')?.showToast) {
+                    window.Alpine.store('app').showToast(data.detail || 'Erreur envoi demande.', 'error');
+                }
+            } catch (e) {
+                if (window.Alpine?.store('app')?.showToast) {
+                    window.Alpine.store('app').showToast('Erreur réseau.', 'error');
+                }
+            } finally {
+                this.catReqSaving = false;
+            }
         },
 
         trustTone() {

@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261214c"></script>
+<script src="/static/js/pages/radar.js?v=20261214d"></script>
 {% endblock %}
 
 {% block content %}
@@ -2198,6 +2198,20 @@
                                               x-text="'Est: ' + formatCompactMad(aw.estimation_mad)"></span>
                                     </div>
                                     <div class="font-semibold text-slate-100 leading-snug" x-text="aw.title"></div>
+                                    <div class="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+                                        <span class="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300"
+                                              x-text="'🏷️ ' + (aw.ligne_label || 'Autre / Divers')"></span>
+                                        <span x-show="aw.legal_nature_code && aw.legal_nature_code !== 'unresolved'"
+                                              class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono"
+                                              x-text="'⚖️ ' + aw.legal_nature_code"></span>
+                                        <span x-show="(!aw.legal_nature_code || aw.legal_nature_code === 'unresolved') && aw.suggested_legal_label"
+                                              class="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300"
+                                              x-text="'Sugg: ' + aw.suggested_legal_label"></span>
+                                        <button type="button" @click="openCatRequestModal(aw)"
+                                                class="px-1.5 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 font-semibold">
+                                            ✏️ Catégorie
+                                        </button>
+                                    </div>
                                     <div class="text-[11px] text-slate-400">
                                         Titulaire :
                                         <button type="button" @click="openCompetitorDossier(aw.winner_name, null)"
@@ -2226,6 +2240,38 @@
                 </div>
             </div>
         </template>
+    </div>
+
+    <!-- Category Correction Request Modal -->
+    <div x-show="catReqOpen" x-cloak role="dialog" aria-modal="true" @keydown.escape.window="catReqOpen = false"
+         class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3">
+        <div @click.away="catReqOpen = false" class="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-4 space-y-3 text-xs shadow-2xl">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                <h3 class="text-sm font-bold text-white">✏️ Demande de Catégorie / Correction YAML</h3>
+                <button type="button" @click="catReqOpen = false" class="text-slate-400 hover:text-white text-lg px-1">&times;</button>
+            </div>
+            <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+                <div class="text-[10px] font-mono text-slate-400" x-text="(catReqForm.reference || '') + ' · Actuelle: ' + (catReqForm.current_category || 'Autre')"></div>
+                <div class="text-slate-100 font-semibold line-clamp-2" x-text="catReqForm.title"></div>
+            </div>
+            <div>
+                <label class="block text-[10px] uppercase text-slate-400 mb-1">Catégorie souhaitée (Annexe 4 ou nouvelle)</label>
+                <input type="text" x-model="catReqForm.requested_category" placeholder="Ex: annexe4_fourn_it_materiel ou Fourniture de..."
+                       class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-100" />
+            </div>
+            <div>
+                <label class="block text-[10px] uppercase text-slate-400 mb-1">Justification / Mots-clés observés (optionnel)</label>
+                <textarea rows="2" x-model="catReqForm.note" placeholder="Ex: Le détail contient 'imprimante à badges'..."
+                          class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-100"></textarea>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-1">
+                <button type="button" @click="catReqOpen = false" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300">Annuler</button>
+                <button type="button" @click="submitCatRequest()" :disabled="catReqSaving"
+                        class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold">
+                    <span x-text="catReqSaving ? 'Envoi...' : 'Consolider pour Admin IA'"></span>
+                </button>
+            </div>
+        </div>
     </div>
 
     <!-- Buyer Ligne Budgétaire Dossier Modal -->
