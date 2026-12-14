@@ -4,7 +4,9 @@ from pathlib import Path
 
 from src.engine.art91_mapping import (
     ART91_MAPPING_VERSION,
+    STATUTORY_MACRO_CATEGORIES,
     UNRESOLVED_CODE,
+    load_art91_mappings,
     resolve_art91_dimensions,
     resolve_authority_scope,
     resolve_budget_year,
@@ -70,3 +72,33 @@ def test_ordonnateur_hint_resolves_without_buyer_map():
     assert auth["confidence"] == 1.0
     assert resolve_budget_year(None) is None
     assert resolve_budget_year(None, fiscal_year_hint=2025) == 2025
+
+
+def test_load_art91_mappings_yaml_and_custom_file(tmp_path):
+    load_art91_mappings.cache_clear()
+    default_maps = load_art91_mappings()
+    assert default_maps["version"] == ART91_MAPPING_VERSION
+    assert STATUTORY_MACRO_CATEGORIES == ("Travaux", "Fournitures", "Services")
+    assert isinstance(default_maps["annexe4_catalog"], dict)
+    assert isinstance(default_maps["legal_natures"], dict)
+    assert isinstance(default_maps["authority_scopes"], dict)
+    # Every mapped legal nature must point to a real Annexe 4 catalog entry (never commercial yaml_*)
+    for code in default_maps["legal_natures"].values():
+        assert code.startswith("annexe4_")
+        assert code in default_maps["annexe4_catalog"]
+        assert default_maps["annexe4_catalog"][code]["macro_category"] in STATUTORY_MACRO_CATEGORIES
+    assert default_maps["legal_natures"].get("Services informatiques et développement logiciel") == "annexe4_serv_entretien_it"
+
+    custom_yaml = tmp_path / "custom_art91.yaml"
+    custom_yaml.write_text(
+        'version: "2026.12.v2"\n'
+        'legal_natures:\n'
+        '  "Fournitures de bureau": "annex4_bureau"\n'
+        'authority_scopes:\n'
+        '  "COMMUNE TEST": "ord_commune_test"\n',
+        encoding="utf-8",
+    )
+    loaded = load_art91_mappings(str(custom_yaml))
+    assert loaded["version"] == "2026.12.v2"
+    assert loaded["legal_natures"]["Fournitures de bureau"] == "annex4_bureau"
+    assert loaded["authority_scopes"]["COMMUNE TEST"] == "ord_commune_test"

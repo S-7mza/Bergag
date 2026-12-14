@@ -149,6 +149,22 @@ class AwardsIngestionService:
         prov_lifecycle = award_data.get("record_lifecycle_status") or (
             "cancelled" if "annul" in status.lower() else "active"
         )
+        from src.engine.art91_mapping import load_art91_mappings, resolve_art91_dimensions
+        art91_maps = load_art91_mappings()
+        art91_dims = resolve_art91_dimensions(
+            published_at=pub_dt,
+            buyer_name_raw=buyer_name,
+            ordonnateur_hint=award_data.get("ordonnateur_hint"),
+            nature_raw=award_data.get("nature_raw"),
+            category_raw=award_data.get("category_raw"),
+            explicit_authority_map=art91_maps["authority_scopes"],
+            explicit_nature_map=art91_maps["legal_natures"],
+            mapping_version=art91_maps["version"],
+        )
+        art91_conf = max(
+            float(art91_dims["authority"]["confidence"]),
+            float(art91_dims["legal_nature"]["confidence"]),
+        ) if (art91_dims["authority_scope_key"] != "unresolved" or art91_dims["legal_nature_code"] != "unresolved") else 0.0
 
         if award:
             # Update existing record
@@ -173,6 +189,10 @@ class AwardsIngestionService:
                 award.extraction_method = prov_extraction_method
             if prov_verification and not award.verification_status:
                 award.verification_status = prov_verification
+            award.authority_scope_key = art91_dims["authority_scope_key"]
+            award.legal_nature_code = art91_dims["legal_nature_code"]
+            award.art91_mapping_version = art91_dims["mapping_version"]
+            award.art91_mapping_confidence = art91_conf
             logger.debug(f"Updated existing award {compound_key} [{winner_name}]")
         else:
             # Create new award record
@@ -197,6 +217,10 @@ class AwardsIngestionService:
                 verification_status=prov_verification,
                 tax_basis=prov_tax_basis,
                 record_lifecycle_status=prov_lifecycle,
+                authority_scope_key=art91_dims["authority_scope_key"],
+                legal_nature_code=art91_dims["legal_nature_code"],
+                art91_mapping_version=art91_dims["mapping_version"],
+                art91_mapping_confidence=art91_conf,
             )
             self.session.add(award)
             logger.debug(f"Created new award {compound_key} [{winner_name}] -> #{tender_id or 'unlinked'}")

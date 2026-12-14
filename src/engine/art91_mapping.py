@@ -9,10 +9,42 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
-ART91_MAPPING_VERSION = "2026.12.v1"
+import yaml
+
+ART91_MAPPING_VERSION = "2026.12.annexe4.v1"
 UNRESOLVED_CODE = "unresolved"
+STATUTORY_MACRO_CATEGORIES = ("Travaux", "Fournitures", "Services")
+DEFAULT_MAPPINGS_PATH = Path(__file__).resolve().parent.parent / "profiles" / "art91_mappings.yaml"
+
+
+@lru_cache(maxsize=4)
+def load_art91_mappings(path_str: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Loads official Decree 2-22-431 (Annexe 4) legal_natures and verified authority_scopes.
+    Commercial profile YAMLs (src/profiles/configs/*.yaml) are NEVER used as legal categories.
+    """
+    target = Path(path_str) if path_str else DEFAULT_MAPPINGS_PATH
+    if not target.exists():
+        return {
+            "version": ART91_MAPPING_VERSION,
+            "annexe4_catalog": {},
+            "legal_natures": {},
+            "authority_scopes": {},
+        }
+    try:
+        raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+    except Exception:
+        raw = {}
+    return {
+        "version": str(raw.get("version") or ART91_MAPPING_VERSION),
+        "annexe4_catalog": dict(raw.get("annexe4_catalog") or {}),
+        "legal_natures": dict(raw.get("legal_natures") or {}),
+        "authority_scopes": dict(raw.get("authority_scopes") or {}),
+    }
 
 
 def _norm_key(value: Optional[str]) -> str:

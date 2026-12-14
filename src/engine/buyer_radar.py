@@ -1421,7 +1421,24 @@ class BuyerRadar:
 
         from src.engine.competitor_radar import summarize_amount_statuses
         amt_summary = summarize_amount_statuses(scoped_awards)
-        art91_monitor = compute_art91_monitor(all_bdcs, fiscal_year=target_year)
+        coverage_rows: List[Dict[str, Any]] = []
+        try:
+            from src.models.tender import SourceCoverageLedger
+            eff_cov_year = int(target_year) if target_year else datetime.now(timezone.utc).year
+            cov_stmt = select(SourceCoverageLedger).where(SourceCoverageLedger.fiscal_year == eff_cov_year)
+            cov_res = await self.session.execute(cov_stmt)
+            for cr in cov_res.scalars().all():
+                sf = getattr(cr, "source_family", None)
+                if isinstance(sf, str) and sf:
+                    coverage_rows.append({
+                        "source_family": sf,
+                        "fiscal_year": int(getattr(cr, "fiscal_year", eff_cov_year) or eff_cov_year),
+                        "coverage_status": getattr(cr, "coverage_status", "unknown"),
+                        "pages_failed": int(getattr(cr, "pages_failed", 0) or 0),
+                    })
+        except (StopIteration, Exception):
+            coverage_rows = []
+        art91_monitor = compute_art91_monitor(all_bdcs, fiscal_year=target_year, coverage_rows=coverage_rows)
         recent_awards = [
             {k: v for k, v in x.items() if k not in ("_month", "_pub_dt")}
             for x in scoped_awards[:250]

@@ -1,0 +1,94 @@
+# Official Moroccan Public Procurement Legal Categories for Article 91
+# Reference: Décret n° 2-22-431 du 8 mars 2023 relatif aux marchés publics (Art. 4 & Annexe n° 4)
+#
+# Strict rule:
+# - Macro-categories (Art. 4): Travaux, Fournitures, Services (NOT sufficient alone for Art. 91).
+# - Legal "prestations de même nature" (Art. 91): Annexe n° 4 official categories below.
+# - Any portal string not explicitly mapped here stays 'unresolved' (never guessed from commercial sector_slug).
+
+version: "2026.12.annexe4.v1"
+
+# Official Annexe n° 4 canonical codes -> metadata
+annexe4_catalog:
+  # I. TRAVAUX (Annexe 4)
+  annexe4_trav_amenagement_entretien:
+    macro_category: "Travaux"
+    label: "Aménagement, entretien et réparation des bâtiments administratifs"
+  annexe4_trav_voirie_reseaux:
+    macro_category: "Travaux"
+    label: "Travaux d'entretien et de réparation des voies, réseaux et ouvrages"
+  annexe4_trav_espaces_verts:
+    macro_category: "Travaux"
+    label: "Aménagement et entretien des espaces verts"
+
+  # II. FOURNITURES (Annexe 4)
+  annexe4_fourn_bureau_papeterie:
+    macro_category: "Fournitures"
+    label: "Fournitures de bureau, documentation et imprimés"
+  annexe4_fourn_it_logiciels:
+    macro_category: "Fournitures"
+    label: "Matériel informatique, logiciels et pièces de rechange"
+  annexe4_fourn_mobilier:
+    macro_category: "Fournitures"
+    label: "Mobilier de bureau et matériel d'équipement"
+  annexe4_fourn_carburants:
+    macro_category: "Fournitures"
+    label: "Carburants, lubrifiants et pneumatiques"
+  annexe4_fourn_medicaments_reactifs:
+    macro_category: "Fournitures"
+    label: "Produits pharmaceutiques, consommables médicaux et réactifs"
+  annexe4_fourn_hygiene_desinfection:
+    macro_category: "Fournitures"
+    label: "Produits d'hygiène, de nettoyage et de désinfection"
+  annexe4_fourn_materiaux_outillage:
+    macro_category: "Fournitures"
+    label: "Matériaux de construction, plomberie, électricité et petit outillage"
+  annexe4_fourn_habillement:
+    macro_category: "Fournitures"
+    label: "Habillement, tenues de travail et articles textiles"
+  annexe4_fourn_pieces_auto:
+    macro_category: "Fournitures"
+    label: "Pièces de rechange et accessoires pour véhicules et engins"
+
+  # III. SERVICES (Annexe 4)
+  annexe4_serv_entretien_it:
+    macro_category: "Services"
+    label: "Entretien et maintenance du matériel informatique et des logiciels"
+  annexe4_serv_entretien_clim_elec:
+    macro_category: "Services"
+    label: "Entretien et réparation des équipements techniques, climatisation et ascenseurs"
+  annexe4_serv_entretien_vehicules:
+    macro_category: "Services"
+    label: "Entretien et réparation des véhicules et engins"
+  annexe4_serv_nettoyage_gardiennage:
+    macro_category: "Services"
+    label: "Nettoyage des locaux et gardiennage"
+  annexe4_serv_etudes_conseil_formation:
+    macro_category: "Services"
+    label: "Études, conseil, audit et formation"
+  annexe4_serv_impression_evenementiel:
+    macro_category: "Services"
+    label: "Impression, reliure, restauration, hébergement et organisation d'événements"
+  annexe4_serv_transport_courrier:
+    macro_category: "Services"
+    label: "Transport, déménagement et prestations postales"
+
+# Exact official portal "Nature de prestation" strings -> Annexe 4 canonical code
+legal_natures:
+  "Achat de matériel technique, de logiciels et de matériel informatique": "annexe4_fourn_it_logiciels"
+  "Matériel informatique, logiciels et pièces de rechange": "annexe4_fourn_it_logiciels"
+  "Entretien et maintenance de logiciels et de progiciels": "annexe4_serv_entretien_it"
+  "Services informatiques et développement logiciel": "annexe4_serv_entretien_it"
+  "Études, conseil et formation": "annexe4_serv_etudes_conseil_formation"
+  "Prestations d'études et d'assistance technique": "annexe4_serv_etudes_conseil_formation"
+  "Fournitures de bureau et papeterie": "annexe4_fourn_bureau_papeterie"
+  "Fournitures de bureau, documentation et imprimés": "annexe4_fourn_bureau_papeterie"
+  "Entretien et réparation des bâtiments administratifs": "annexe4_trav_amenagement_entretien"
+  "Nettoyage des locaux et gardiennage": "annexe4_serv_nettoyage_gardiennage"
+  "Carburants, lubrifiants et pneumatiques": "annexe4_fourn_carburants"
+  "Mobilier de bureau et matériel d'équipement": "annexe4_fourn_mobilier"
+
+# Verified buyer_name_raw -> ordonnateur / sous-ordonnateur scope key
+authority_scopes: {}
+  # Add only verified ordonnateur / sous-ordonnateur mappings here:
+  # "CHU IBN SINA": "ord_chu_ibn_sina_rabat"
