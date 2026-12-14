@@ -571,3 +571,231 @@ def test_competitor_analytics_3_modes_ao_and_consolidated():
         channel_mix={"ao_count": 1, "bdc_count": 1, "ao_share_pct": 93.4, "bdc_share_pct": 6.6, "ao_bdc_ticket_ratio": 14.2, "shared_channel_buyers": 1},
     )
     assert any("Mix consolidé" in i["title"] for i in all_dash["before_sales_insights"])
+
+
+def test_ao_unpriced_awards_and_count_vs_value_in_company_360():
+    from src.engine.competitor_radar import (
+        _compute_ao_analytics,
+        _compute_company_dashboard_analytics,
+        _summarize_split,
+    )
+
+    dt_mar = datetime(2026, 3, 10, tzinfo=timezone.utc)
+    dt_nov = datetime(2026, 11, 15, tzinfo=timezone.utc)
+    dt_dec = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    # 1 priced AO (2M DH in March) + 4 unpriced AOs (0 DH; 3 in Q4, 2 with MO estimation = 600k each)
+    ao_wins = [
+        {
+            "source_type": "ao", "nature": "Software, Web & Data / IA", "buyer": "Ministère A",
+            "amount_ttc": 2000000.0, "estimation_mad": 2200000.0, "discount_vs_est_pct": -9.1,
+            "caution_provisoire_mad": 40000.0, "procedure_type": "AOO", "attribution_mode": "Mieux-disant",
+            "lots_count": 2, "devis_count": None, "_pub_dt": dt_mar, "award_year": 2026,
+        },
+        {
+            "source_type": "ao", "nature": "Software, Web & Data / IA", "buyer": "Ministère B",
+            "amount_ttc": 0.0, "estimation_mad": 600000.0, "discount_vs_est_pct": None,
+            "caution_provisoire_mad": None, "procedure_type": "AOO", "attribution_mode": "Moins-disant",
+            "lots_count": 1, "devis_count": None, "_pub_dt": dt_nov, "award_year": 2026,
+        },
+        {
+            "source_type": "ao", "nature": "Software, Web & Data / IA", "buyer": "Ministère B",
+            "amount_ttc": 0.0, "estimation_mad": 600000.0, "discount_vs_est_pct": None,
+            "caution_provisoire_mad": None, "procedure_type": "AOO", "attribution_mode": "Moins-disant",
+            "lots_count": 1, "devis_count": None, "_pub_dt": dt_nov, "award_year": 2026,
+        },
+        {
+            "source_type": "ao", "nature": "Matériel IT & Réseaux", "buyer": "CHU C",
+            "amount_ttc": 0.0, "estimation_mad": None, "discount_vs_est_pct": None,
+            "caution_provisoire_mad": None, "procedure_type": "AOO", "attribution_mode": "Moins-disant",
+            "lots_count": 1, "devis_count": None, "_pub_dt": dt_dec, "award_year": 2026,
+        },
+        {
+            "source_type": "ao", "nature": "Matériel IT & Réseaux", "buyer": "CHU C",
+            "amount_ttc": 0.0, "estimation_mad": None, "discount_vs_est_pct": None,
+            "caution_provisoire_mad": None, "procedure_type": "AOO", "attribution_mode": "Moins-disant",
+            "lots_count": 1, "devis_count": None, "_pub_dt": dt_mar, "award_year": 2026,
+        },
+    ]
+
+    ao_split = _summarize_split(ao_wins)
+    assert ao_split["count"] == 5
+    assert ao_split["priced_count"] == 1
+    assert ao_split["unpriced_count"] == 4
+    assert ao_split["avg_mad"] == 2000000.0  # averaged over 1 priced AO, never / 5
+    assert ao_split["estimated_total_mad"] == 3400000.0
+
+    ao_an = _compute_ao_analytics(ao_wins)
+    assert ao_an["unpriced_ao_count"] == 4
+    assert ao_an["unpriced_with_est_count"] == 2
+
+    nature_breakdown = [
+        {"nature": "Software, Web & Data / IA", "count": 3, "priced_count": 1, "ao_count": 3, "bdc_count": 0, "total_mad": 2000000.0},
+        {"nature": "Matériel IT & Réseaux", "count": 2, "priced_count": 0, "ao_count": 2, "bdc_count": 0, "total_mad": 0.0},
+    ]
+    top_buyers = [
+        {"buyer_name": "Ministère B", "wins_count": 2, "priced_count": 0, "ao_count": 2, "bdc_count": 0, "total_mad": 0.0},
+        {"buyer_name": "CHU C", "wins_count": 2, "priced_count": 0, "ao_count": 2, "bdc_count": 0, "total_mad": 0.0},
+        {"buyer_name": "Ministère A", "wins_count": 1, "priced_count": 1, "ao_count": 1, "bdc_count": 0, "total_mad": 2000000.0},
+    ]
+    dash = _compute_company_dashboard_analytics(
+        wins=ao_wins,
+        raw_dates=[w["_pub_dt"] for w in ao_wins],
+        total_mad=2000000.0,
+        nature_breakdown=nature_breakdown,
+        top_client_buyers_detail=top_buyers,
+        source_type="ao",
+        ao_analytics=ao_an,
+    )
+
+    assert dash["default_metric"] == "count"
+    assert dash["priced_count"] == 1 and dash["unpriced_count"] == 4
+    # Second sector (unpriced) must NOT collapse to 0% share in count-first AO mode
+    it_nat = next(n for n in nature_breakdown if n["nature"] == "Matériel IT & Réseaux")
+    assert it_nat["share_count_pct"] == 40.0
+    assert it_nat["share_pct"] == 40.0
+    assert nature_breakdown[0]["avg_mad"] == 2000000.0  # priced-only average
+
+    # Q4 holds 3/5 unpriced contracts (60%)
+    assert dash["monthly_trend"]["q4_count_pct"] == 60.0
+    assert dash["monthly_trend"]["q4_share_pct"] == 60.0
+    # Ticket distribution exposes unpriced bucket cleanly
+    unpriced_tb = next(b for b in dash["ticket_distribution"] if b["label"] == "Montant non publié")
+    assert unpriced_tb["is_unpriced"] is True
+    assert unpriced_tb["count"] == 4
+    assert unpriced_tb["share_pct"] == 80.0
+    assert unpriced_tb["estimated_mad"] == 1200000.0
+    assert any("Couverture prix" in i["title"] for i in dash["before_sales_insights"])
+
+
+@pytest.mark.asyncio
+async def test_buyer_radar_ao_velocity_and_dossier_count_mode():
+    from fastapi.testclient import TestClient
+    from src.api.auth import User, get_current_user
+    from src.api.main import app
+    from src.database.session import get_db_session
+    from src.engine.buyer_radar import BuyerRadar
+    from src.engine.competitor_radar import AO_PLACEHOLDER_WINNER
+
+    # 1) get_buyer_spending_velocity(source_type='ao') returns real AO buyer cards
+    agg_res = MagicMock()
+    agg_res.all.return_value = [
+        MagicMock(
+            buyer_name_raw="MINISTERE EQUIPEMENT",
+            ao_count=6,
+            ao_priced_count=2,
+            ao_total_mad=1200000.0,
+            ao_estimated_mad=4500000.0,
+            named_ao_count=3,
+        )
+    ]
+    detail_res = MagicMock()
+    detail_res.all.return_value = [
+        ("MINISTERE EQUIPEMENT", "Travaux route régionale", "BUILD MAROC", Decimal("700000"), "btp_travaux"),
+        ("MINISTERE EQUIPEMENT", "Réhabilitation ouvrage", "ROAD PRO", Decimal("500000"), "btp_travaux"),
+        ("MINISTERE EQUIPEMENT", "Étude voirie urbaine", AO_PLACEHOLDER_WINNER, Decimal("0"), "etudes_conseil"),
+    ]
+    open_res = MagicMock()
+    open_res.all.return_value = [MagicMock(official_name="MINISTERE EQUIPEMENT", open_ao_cnt=2)]
+
+    sess_vel = AsyncMock()
+    sess_vel.execute.side_effect = [agg_res, detail_res, open_res]
+    ao_buyers = await BuyerRadar(sess_vel).get_buyer_spending_velocity(source_type="ao", limit=10)
+    assert len(ao_buyers) == 1
+    assert ao_buyers[0]["source_type"] == "ao"
+    assert ao_buyers[0]["ao_count"] == 6
+    assert ao_buyers[0]["ao_priced_count"] == 2
+    assert ao_buyers[0]["ao_unpriced_count"] == 4
+    assert ao_buyers[0]["open_ao_count"] == 2
+    assert ao_buyers[0]["unnamed_ao_count"] == 3
+    assert ao_buyers[0]["ao_estimated_mad"] == 4500000.0
+    assert ao_buyers[0]["top_ligne"]["contracts_count"] == 2
+
+    # 2) Route /api/analytics/buyers?source_type=ao works for analyst role
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="u-1", email="analyst@bergag.ma", full_name="Analyst",
+        title="BS", role="analyst", avatar_color="#6366f1", permissions=["view:radar"], is_active=True,
+    )
+    sess_route = AsyncMock()
+    sess_route.execute.side_effect = [
+        MagicMock(all=MagicMock(return_value=agg_res.all.return_value)),
+        MagicMock(all=MagicMock(return_value=detail_res.all.return_value)),
+        MagicMock(all=MagicMock(return_value=open_res.all.return_value)),
+    ]
+    app.dependency_overrides[get_db_session] = lambda: sess_route
+    try:
+        r = TestClient(app).get("/api/analytics/buyers?source_type=ao")
+        assert r.status_code == 200
+        assert r.json()[0]["source_type"] == "ao"
+        assert r.json()[0]["ao_count"] == 6
+    finally:
+        app.dependency_overrides.clear()
+
+    # 3) Buyer dossier in AO mode handles placeholder winners & unpriced contracts cleanly
+    now = datetime(2026, 11, 10, tzinfo=timezone.utc)
+    ao_rows = [
+        (Award(compound_ref_key="AO:1", reference="AO-1/2026", buyer_name_raw="CHU AO", title_raw="Serveurs", winner_name="IT CORP", amount_ttc=Decimal("0"), tender_id=1000100001, status="Attribué", published_at=now, sector_slug="it_hardware"), "ao"),
+        (Award(compound_ref_key="AO:2", reference="AO-2/2026", buyer_name_raw="CHU AO", title_raw="Réseaux", winner_name="IT CORP", amount_ttc=Decimal("1500000"), tender_id=1000100002, status="Attribué", published_at=now, sector_slug="it_hardware"), "ao"),
+        (Award(compound_ref_key="AO:3", reference="AO-3/2026", buyer_name_raw="CHU AO", title_raw="Cloud", winner_name=AO_PLACEHOLDER_WINNER, amount_ttc=Decimal("0"), tender_id=1000100003, status="Attribué", published_at=now, sector_slug="software_data"), "ao"),
+        (Award(compound_ref_key="AO:4", reference="AO-4/2026", buyer_name_raw="CHU AO", title_raw="ERP", winner_name=AO_PLACEHOLDER_WINNER, amount_ttc=Decimal("0"), tender_id=1000100004, status="Attribué", published_at=now, sector_slug="software_data"), "ao"),
+    ]
+    sess_dos = AsyncMock()
+    sess_dos.execute.side_effect = [
+        MagicMock(all=MagicMock(return_value=[MagicMock(yr=2026)])),
+        MagicMock(all=MagicMock(return_value=ao_rows)),
+        MagicMock(all=MagicMock(return_value=[])),
+        MagicMock(scalar=MagicMock(return_value=0)),
+        MagicMock(scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))),
+    ]
+    dossier = await BuyerRadar(sess_dos).get_buyer_dossier("CHU AO", year=2026, source_type="ao")
+    assert dossier["default_metric"] == "count"
+    assert dossier["summary_kpis"]["priced_count"] == 1
+    assert dossier["summary_kpis"]["unpriced_count"] == 3
+    assert dossier["supplier_concentration"]["unnamed_ao_count"] == 2
+    assert dossier["supplier_concentration"]["unnamed_ao_pct"] == 50.0
+    assert dossier["top_winners"][0]["share_count_pct"] == 50.0  # 2 / 4 AO contracts
+    assert any(b["label"] == "Montant non publié" and b["count"] == 3 for b in dossier["ticket_distribution"])
+
+
+def test_pdf_export_and_radar_count_vs_value_ui_markers():
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.engine.pdf_radar import build_radar_entity_pdf_bytes
+
+    zero_mad_ao_profile = {
+        "winner_name": "AO COUNT ONLY SA",
+        "source_type": "ao",
+        "default_metric": "count",
+        "total_recorded_wins": 5,
+        "priced_wins_count": 0,
+        "unpriced_wins_count": 5,
+        "total_awarded_mad": 0.0,
+        "estimated_total_mad": 1500000.0,
+        "avg_amount_mad": 0.0,
+        "unique_buyers_count": 2,
+        "bdc_summary": {"count": 0},
+        "ao_summary": {"count": 5},
+        "buyer_concentration": {"top1_share_pct": 60.0, "top3_share_pct": 100.0},
+        "ao_analytics": {"discount_stats": {}, "caution_stats": {}, "priced_ratio_pct": 0.0, "procedure_split": [], "multi_lot_count": 0},
+        "nature_breakdown": [{"nature": "Software, Web & Data / IA", "count": 5, "share_pct": 100.0, "avg_mad": 0.0}],
+        "top_client_buyers_detail": [{"buyer_name": "MINISTERE X", "wins_count": 3, "share_pct": 60.0, "total_mad": 0.0}],
+        "recent_wins": [{"awarded_at": "10/11/2026", "reference": "AO-1/2026", "title": "Portail IA", "buyer": "MINISTERE X", "amount_ttc": 0.0, "estimation_mad": 500000.0}],
+    }
+    pdf_bytes = build_radar_entity_pdf_bytes(
+        entity_type="company", entity_name="AO COUNT ONLY SA", profile_data=zero_mad_ao_profile, year=2026,
+    )
+    assert pdf_bytes.startswith(b"%PDF")
+
+    client = TestClient(app)
+    html = client.get("/radar").text
+    assert "marketSectorMetric" in html
+    assert "companyChartMetric" in html
+    assert "buyerChartMetric" in html
+    assert "companyMonthlyBarHeight(" in html
+    assert "buyerMonthlyBarHeight(" in html
+    assert "selectedBuyer.unnamed_ao_count" in html
+
+    js = client.get("/static/js/pages/radar.js").text
+    assert "Montant non publié" in js
+    assert "buyerChartMetric" in js
+    assert "companyChartMetric" in js
+    assert "marketSectorMetric" in js

@@ -15,7 +15,10 @@ function radarPage() {
             competitors: [],
             buyers: [],
             aoAwards: [],
+            aoAwardsTotalCount: 0,
+            aoAwardsPricedCount: 0,
             aoAwardsTotalMad: 0,
+            aoAwardsTotalEstMad: 0,
             sectorOverview: {
                 total_awards: 0,
                 total_mad: 0,
@@ -37,6 +40,11 @@ function radarPage() {
             },
         },
         seasonalityMetric: 'mad',
+        marketSectorMetric: 'mad',
+        companyChartMetric: 'mad',
+        buyerChartMetric: 'mad',
+        _userPickedSort: false,
+        _userPickedSeasonalityMetric: false,
         seasonalityDateBasis: 'award',
         seasonalityYear: '',
         seasonalityLoading: false,
@@ -342,9 +350,10 @@ function radarPage() {
                 });
                 const sectorParams = new URLSearchParams({ source_type: sourceType });
                 const seasonParams = this.buildSeasonalityParams(sourceType);
-                const aoParams = new URLSearchParams({ limit: '50' });
+                const aoParams = new URLSearchParams({ limit: '100' });
                 const buyerParams = new URLSearchParams({
                     alert: this.radarFilters.buyerAlert || 'all',
+                    source_type: sourceType,
                     limit: '30',
                 });
 
@@ -387,10 +396,9 @@ function radarPage() {
                 }
 
                 const needStats = this.awardsStats === null;
-                const needBuyers = sourceType !== 'ao';
                 const requests = [
                     window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString(), { signal }),
-                    needBuyers ? window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal }) : Promise.resolve(null),
+                    window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal }),
                     window.BergagAPI.get('/api/analytics/sector-overview?' + sectorParams.toString(), { signal }),
                     window.BergagAPI.get('/api/analytics/seasonality?' + seasonParams.toString(), { signal }),
                     needStats ? window.BergagAPI.get('/api/admin/ingestion/awards/stats', { signal }) : Promise.resolve(null),
@@ -408,28 +416,41 @@ function radarPage() {
                 if (compRes && compRes.ok) this.marketRadar.competitors = await compRes.json();
                 if (buyerRes && buyerRes.ok) {
                     this.marketRadar.buyers = await buyerRes.json();
-                } else if (!needBuyers) {
+                } else {
                     this.marketRadar.buyers = [];
                 }
                 if (sectorRes && sectorRes.ok) {
                     const secData = await sectorRes.json();
                     this.marketRadar.sectorOverview = secData;
+                    if (secData?.default_metric) {
+                        this.marketSectorMetric = secData.default_metric;
+                    }
                     if (Array.isArray(secData?.catalog) && secData.catalog.length > 0) {
                         this.natureTags = secData.catalog;
                     }
                 }
                 if (seasonRes && seasonRes.ok) {
-                    this.marketRadar.seasonality = await seasonRes.json();
+                    const seasonData = await seasonRes.json();
+                    this.marketRadar.seasonality = seasonData;
+                    if (!this._userPickedSeasonalityMetric && seasonData?.default_metric) {
+                        this.seasonalityMetric = seasonData.default_metric;
+                    }
                 }
                 if (statsRes && statsRes.ok) this.awardsStats = await statsRes.json();
                 this.fetchDataQuality(sourceType);
                 if (sourceType !== 'bdc' && aoRes && aoRes.ok) {
                     const aoData = await aoRes.json();
                     this.marketRadar.aoAwards = Array.isArray(aoData.items) ? aoData.items : [];
+                    this.marketRadar.aoAwardsTotalCount = Number(aoData.total_count || this.marketRadar.aoAwards.length || 0);
+                    this.marketRadar.aoAwardsPricedCount = Number(aoData.priced_count || 0);
                     this.marketRadar.aoAwardsTotalMad = Number(aoData.total_amount_mad || 0);
+                    this.marketRadar.aoAwardsTotalEstMad = Number(aoData.total_estimation_mad || 0);
                 } else {
                     this.marketRadar.aoAwards = [];
+                    this.marketRadar.aoAwardsTotalCount = 0;
+                    this.marketRadar.aoAwardsPricedCount = 0;
                     this.marketRadar.aoAwardsTotalMad = 0;
+                    this.marketRadar.aoAwardsTotalEstMad = 0;
                 }
                 if (failed.length > 0) {
                     this.radarError = `Certaines données Radar n'ont pas pu être chargées (HTTP ${failed[0].status}).`;
@@ -471,6 +492,8 @@ function radarPage() {
         },
 
         resetRadarFilters() {
+            this._userPickedSort = false;
+            this._userPickedSeasonalityMetric = false;
             this.radarFilters = {
                 winner: '',
                 keyword: '',
@@ -515,6 +538,25 @@ function radarPage() {
             return maxVal;
         },
 
+        maxCompanyMonthlyCount() {
+            const months = this.selectedCompetitor?.monthly_trend?.months || [];
+            let maxVal = 1;
+            for (const m of months) {
+                const v = Number(m.count || 0);
+                if (v > maxVal) maxVal = v;
+            }
+            return maxVal;
+        },
+
+        companyMonthlyBarHeight(m) {
+            const cnt = Number(m?.count || 0);
+            if (cnt === 0) return 4;
+            if (this.companyChartMetric === 'count' || !(Number(m?.total_mad || 0) > 0 && this.maxCompanyMonthlyMad() > 1)) {
+                return Math.max(14, Math.round((cnt / this.maxCompanyMonthlyCount()) * 100));
+            }
+            return Math.max(12, Math.round((Number(m.total_mad || 0) / this.maxCompanyMonthlyMad()) * 100));
+        },
+
         maxTicketBucketCount() {
             const buckets = this.selectedCompetitor?.ticket_distribution || [];
             let maxVal = 1;
@@ -535,6 +577,7 @@ function radarPage() {
         _matchesAmountBand(amountTtc, bandLabel) {
             if (!bandLabel) return true;
             const amt = Number(amountTtc || 0);
+            if (bandLabel === 'Montant non publié') return !(amt > 0);
             if (!(amt > 0)) return false;
             if (bandLabel === '< 50k DH') return amt < 50000;
             if (bandLabel === '50k–150k DH') return amt >= 50000 && amt < 150000;
@@ -592,9 +635,10 @@ function radarPage() {
         async setContractScope(scope) {
             const eff = ['bdc', 'ao', 'all'].includes(scope) ? scope : 'bdc';
             this.radarFilters.sourceType = eff;
-            if (eff === 'ao' && this.mobileTab === 'buyers') {
-                this.mobileTab = 'competitors';
+            if (!this._userPickedSort) {
+                this.radarFilters.sortBy = eff === 'ao' ? 'wins' : 'amount';
             }
+            this._userPickedSeasonalityMetric = false;
             this.companyAmountBandFilter = null;
             this.companyDevisBandFilter = null;
             this.companyDiscountBandFilter = null;
@@ -804,6 +848,7 @@ function radarPage() {
                 const res = await window.BergagAPI.get(`/api/analytics/competitors/${encodeURIComponent(cleanName)}${qs}`);
                 if (res.ok) {
                     this.selectedCompetitor = await res.json();
+                    this.companyChartMetric = this.selectedCompetitor?.default_metric || 'mad';
                 } else {
                     this.selectedCompetitor = {
                         winner_name: cleanName,
@@ -877,14 +922,50 @@ function radarPage() {
             this.fetchMarketRadar();
         },
 
+        sectorMonthlyShares(sec) {
+            if (this.marketSectorMetric === 'count' && Array.isArray(sec?.monthly_count_shares) && sec.monthly_count_shares.length === 12) {
+                return sec.monthly_count_shares;
+            }
+            return sec?.monthly_shares || [];
+        },
+
         sectorMaxShare(sec) {
-            const arr = sec?.monthly_shares || [];
+            const arr = this.sectorMonthlyShares(sec);
             let maxVal = 1;
             for (const v of arr) {
                 const num = Number(v || 0);
                 if (num > maxVal) maxVal = num;
             }
             return maxVal;
+        },
+
+        maxBuyerMonthlyMad() {
+            const months = this.selectedBuyer?.monthly_trend?.months || this.selectedBuyer?.monthly_seasonality || [];
+            let m = 1;
+            for (const row of months) {
+                const v = Number(row.total_mad || 0);
+                if (v > m) m = v;
+            }
+            return m;
+        },
+
+        maxBuyerMonthlyCount() {
+            const months = this.selectedBuyer?.monthly_trend?.months || this.selectedBuyer?.monthly_seasonality || [];
+            let m = 1;
+            for (const row of months) {
+                const v = Number(row.count || 0);
+                if (v > m) m = v;
+            }
+            return m;
+        },
+
+        buyerMonthlyBarHeight(row) {
+            const cnt = Number(row?.count || 0);
+            if (cnt === 0) return 4;
+            if (this.buyerChartMetric === 'count' || !(Number(row?.total_mad || 0) > 0 && this.maxBuyerMonthlyMad() > 1)) {
+                return Math.max(14, Math.round((cnt / this.maxBuyerMonthlyCount()) * 100));
+            }
+            return Math.max(12, Math.round((Number(row.total_mad || 0) / this.maxBuyerMonthlyMad()) * 100));
         },
 
         async openBuyerDashboard(buyerName, yearOverride = undefined) {
@@ -916,6 +997,7 @@ function radarPage() {
                 const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(cleanName)}?year=${encodeURIComponent(yr)}&source_type=${encodeURIComponent(st)}`);
                 if (res.ok) {
                     this.selectedBuyer = await res.json();
+                    this.buyerChartMetric = this.selectedBuyer?.default_metric || 'mad';
                 } else {
                     this.selectedBuyer = { buyer_name: cleanName, found: false, lignes_budgetaires: [], ao_awards: [] };
                 }
@@ -948,16 +1030,6 @@ function radarPage() {
             });
         },
 
-        maxBuyerMonthlyMad() {
-            const months = this.selectedBuyer?.monthly_trend?.months || this.selectedBuyer?.monthly_seasonality || [];
-            let m = 1;
-            for (const row of months) {
-                const v = Number(row.total_mad || 0);
-                if (v > m) m = v;
-            }
-            return m;
-        },
-
         maxBuyerTicketBucketCount() {
             const list = this.selectedBuyer?.ticket_distribution || [];
             let m = 1;
@@ -981,6 +1053,7 @@ function radarPage() {
                 const res = await window.BergagAPI.get(`/api/analytics/buyers/${encodeURIComponent(buyerName)}${qs}`);
                 if (res.ok) {
                     this.selectedBuyer = await res.json();
+                    this.buyerChartMetric = this.selectedBuyer?.default_metric || 'mad';
                 } else {
                     this.selectedBuyer = { buyer_name: buyerName, found: false, lignes_budgetaires: [], ao_awards: [] };
                 }

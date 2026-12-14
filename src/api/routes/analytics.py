@@ -317,6 +317,7 @@ async def compare_competitors(
         return {
             "winner_name": p.get("winner_name"),
             "total_wins": p.get("total_recorded_wins", 0),
+            "priced_wins": p.get("priced_count", 0),
             "total_volume_mad": p.get("total_awarded_mad", 0.0),
             "avg_ticket_mad": p.get("avg_amount_mad", 0.0),
             "median_mad": corridor.get("median_mad", 0.0),
@@ -462,22 +463,23 @@ async def get_closed_award_detail(
 
 @router.get("/buyers")
 async def get_buyer_spending_velocity(
-    year: Optional[int] = Query(None, description="Fiscal year (defaults to current year)"),
+    year: Optional[int] = Query(None, description="Fiscal year (defaults to current year for BDC Art. 91; all years for AO)"),
     buyer: Optional[str] = Query(None, description="Filter by buyer name or city"),
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
     winner: Optional[str] = Query(None, description="Filter by winning supplier name"),
     nature: Optional[str] = Query(None, description="Filter by procurement nature/section tag"),
-    alert: str = Query("all", description="Alert filter: all, ao_imminent, warning, available, monopoly"),
+    alert: str = Query("all", description="Alert filter: all, ao_imminent, warning, available, monopoly, priced, open_ao"),
+    source_type: str = Query("bdc", description="Contract scope: bdc, ao, all"),
     limit: int = Query(30, ge=1, le=100),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> List[Dict[str, Any]]:
     """
     Tracks annual BDC spending per public buyer against the 500,000 MAD Article 91
-    statutory limit, flagging upcoming formal Marchés Publics (Appels d'Offres).
+    statutory limit, or ranks AO public buyers by contract count & volume when `source_type='ao'`.
     """
     from src.core.redis_bus import get_cached_json, set_cached_json
-    cache_key = f"bergag:radar:buyers:{year or ''}:{buyer or ''}:{keyword or ''}:{winner or ''}:{nature or ''}:{alert}:{limit}"
+    cache_key = f"bergag:radar:buyers:{year or ''}:{buyer or ''}:{keyword or ''}:{winner or ''}:{nature or ''}:{alert}:{limit}:{source_type}"
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     if use_cache:
         cached = await get_cached_json(cache_key)
@@ -493,6 +495,7 @@ async def get_buyer_spending_velocity(
         nature=nature,
         alert_filter=alert,
         limit=limit,
+        source_type=source_type,
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=300)

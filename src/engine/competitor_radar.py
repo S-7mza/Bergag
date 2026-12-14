@@ -35,11 +35,22 @@ def _named_winner_expr():
     )
 
 
+def _safe_int_col(row: Any, attr: str, fallback: int = 0) -> int:
+    """Safely extracts a numeric SQL column without misinterpreting unset MagicMock attributes as 1."""
+    val = getattr(row, attr, None)
+    if isinstance(val, bool):
+        return int(val)
+    if isinstance(val, (int, float, Decimal)):
+        return int(val)
+    return fallback
+
+
 def _is_ao_award_expr():
-    """SQLAlchemy NULL-safe expression identifying AO awards via Tender.source_type or AO: key prefix."""
+    """SQLAlchemy NULL-safe expression identifying AO awards via Tender.source_type, AO: key prefix, or AO portal ID range."""
     return or_(
         func.coalesce(Tender.source_type, "") == "ao",
         func.coalesce(Award.compound_ref_key, "").like("AO:%"),
+        func.coalesce(Award.tender_id, 0) >= 10_000_000_000,
     )
 
 
@@ -49,13 +60,20 @@ def _resolve_award_source_type(award: Award, tender_source_type: Optional[str]) 
         return "ao"
     if (award.compound_ref_key or "").startswith("AO:"):
         return "ao"
+    tid = getattr(award, "tender_id", None)
+    if isinstance(tid, int) and tid >= 10_000_000_000:
+        return "ao"
     return "bdc"
 
 
 def _summarize_split(items: List[Dict[str, Any]], include_devis: bool = False) -> Dict[str, Any]:
-    """Computes count, total MAD, average ticket, and top natures for a subset of wins."""
+    """Computes count, priced coverage, total MAD, average over priced items, estimation reference, and top natures."""
     count = len(items)
-    total_mad = sum(float(i.get("amount_ttc") or 0.0) for i in items)
+    priced_items = [i for i in items if float(i.get("amount_ttc") or 0.0) > 0]
+    priced_count = len(priced_items)
+    unpriced_count = count - priced_count
+    total_mad = sum(float(i.get("amount_ttc") or 0.0) for i in priced_items)
+    est_vals = [float(i["estimation_mad"]) for i in items if i.get("estimation_mad") and float(i["estimation_mad"]) > 0]
     nature_counts: Dict[str, int] = {}
     for i in items:
         n = i.get("nature") or "Autre / Divers"
@@ -66,8 +84,13 @@ def _summarize_split(items: List[Dict[str, Any]], include_devis: bool = False) -
     ]
     summary: Dict[str, Any] = {
         "count": count,
+        "priced_count": priced_count,
+        "unpriced_count": unpriced_count,
+        "priced_ratio_pct": round((priced_count / count) * 100.0, 1) if count else 0.0,
         "total_mad": round(total_mad, 2),
-        "avg_mad": round(total_mad / count, 2) if count else 0.0,
+        "avg_mad": round(total_mad / priced_count, 2) if priced_count else 0.0,
+        "estimated_count": len(est_vals),
+        "estimated_total_mad": round(sum(est_vals), 2),
         "top_natures": top_natures,
     }
     if include_devis:
@@ -144,9 +167,9 @@ def _compute_ticket_distribution(
             ("300k–500k (Art. 91)", 300000.0, 500000.01),
             ("> 500k (AO)", 500000.01, float("inf")),
         ]
-    buckets = [{"label": lbl, "count": 0, "total_mad": 0.0, "share_pct": 0.0} for lbl, _, _ in bands]
+    buckets = [{"label": lbl, "count": 0, "total_mad": 0.0, "share_pct": 0.0, "is_unpriced": False} for lbl, _, _ in bands]
     positive_wins = [w for w in wins if float(w.get("amount_ttc") or 0.0) > 0]
-    total_cnt = len(positive_wins)
+    unpriced_wins = [w for w in wins if float(w.get("amount_ttc") or 0.0) <= 0]
     for w in positive_wins:
         amt = float(w.get("amount_ttc") or 0.0)
         for idx, (_, lo, hi) in enumerate(bands):
@@ -154,8 +177,26 @@ def _compute_ticket_distribution(
                 buckets[idx]["count"] += 1
                 buckets[idx]["total_mad"] = round(buckets[idx]["total_mad"] + amt, 2)
                 break
+    if unpriced_wins:
+        unpriced_est = round(
+            sum(
+                float(w["estimation_mad"])
+                for w in unpriced_wins
+                if w.get("estimation_mad") and float(w["estimation_mad"]) > 0
+            ),
+            2,
+        )
+        buckets.append({
+            "label": "Montant non publié",
+            "count": len(unpriced_wins),
+            "total_mad": 0.0,
+            "estimated_mad": unpriced_est,
+            "share_pct": 0.0,
+            "is_unpriced": True,
+        })
+    denom = len(wins) if unpriced_wins else len(positive_wins)
     for b in buckets:
-        b["share_pct"] = round((b["count"] / total_cnt) * 100.0, 1) if total_cnt else 0.0
+        b["share_pct"] = round((b["count"] / denom) * 100.0, 1) if denom else 0.0
     return buckets
 
 
@@ -248,9 +289,17 @@ def _compute_ao_analytics(items: List[Dict[str, Any]]) -> Dict[str, Any]:
         if int(x.get("lots_count") or 0) > 1:
             multi_lot_count += 1
 
+    unpriced_ao_count = ao_count - priced_ao_count
+    unpriced_with_est_count = sum(
+        1 for x in ao_items
+        if float(x.get("amount_ttc") or 0.0) <= 0 and x.get("estimation_mad") and float(x["estimation_mad"]) > 0
+    )
+
     return {
         "ao_count": ao_count,
         "priced_ao_count": priced_ao_count,
+        "unpriced_ao_count": unpriced_ao_count,
+        "unpriced_with_est_count": unpriced_with_est_count,
         "priced_ratio_pct": round((priced_ao_count / ao_count) * 100.0, 1) if ao_count else 0.0,
         "estimated_count": len(ests),
         "total_estimation_mad": round(sum(ests), 2),
@@ -283,37 +332,80 @@ def _compute_company_dashboard_analytics(
     """Computes before-sales decision KPIs, monthly cadence, concentration, and tactical insights."""
     st_clean = (source_type or "all").strip().lower()
     amounts = [float(w.get("amount_ttc") or 0.0) for w in wins]
+    total_wins = len(wins)
+    priced_count = sum(1 for a in amounts if a > 0)
+    unpriced_count = max(0, total_wins - priced_count)
+    priced_ratio_pct = round((priced_count / total_wins) * 100.0, 1) if total_wins else 0.0
+    estimated_total_mad = round(
+        sum(
+            float(w["estimation_mad"])
+            for w in wins
+            if w.get("estimation_mad") and float(w["estimation_mad"]) > 0
+        ),
+        2,
+    )
+    default_metric = "count" if ((st_clean == "ao" and priced_ratio_pct < 50.0) or total_mad <= 0) else "mad"
+
     price_corridor = _compute_price_corridor(amounts)
     ticket_distribution = _compute_ticket_distribution(wins, total_mad, source_type=st_clean)
     eff_ao = ao_analytics if isinstance(ao_analytics, dict) else _compute_ao_analytics(wins)
 
-    # Enrich nature shares & avg ticket
-    total_wins = len(wins)
+    # Enrich nature shares (both MAD & Count) and avg ticket strictly over priced contracts
     for nat in nature_breakdown:
         cnt = int(nat.get("count") or 0)
         n_mad = float(nat.get("total_mad") or 0.0)
-        nat["avg_mad"] = round(n_mad / cnt, 2) if cnt else 0.0
-        nat["share_pct"] = round((n_mad / total_mad) * 100.0, 1) if total_mad > 0 else (
-            round((cnt / total_wins) * 100.0, 1) if total_wins else 0.0
-        )
+        n_priced = nat.get("priced_count")
+        if n_priced is None:
+            n_priced = sum(
+                1 for w in wins
+                if (w.get("nature") or "") == (nat.get("nature") or "") and float(w.get("amount_ttc") or 0.0) > 0
+            )
+            if n_priced == 0 and n_mad > 0 and not wins:
+                n_priced = cnt
+            nat["priced_count"] = int(n_priced)
+        else:
+            n_priced = int(n_priced)
+        nat["unpriced_count"] = max(0, cnt - n_priced)
+        nat["avg_mad"] = round(n_mad / n_priced, 2) if n_priced > 0 else 0.0
+        nat["share_count_pct"] = round((cnt / total_wins) * 100.0, 1) if total_wins else 0.0
+        nat["share_mad_pct"] = round((n_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0
+        nat["share_pct"] = nat["share_count_pct"] if default_metric == "count" else nat["share_mad_pct"]
 
-    # Enrich buyer shares & concentration (top1 / top3 share of company turnover)
+    # Enrich buyer shares & concentration (top1 / top3 share of company turnover & wins)
     for b in top_client_buyers_detail:
         b_cnt = int(b.get("wins_count") or 0)
         b_mad = float(b.get("total_mad") or 0.0)
-        b["avg_mad"] = round(b_mad / b_cnt, 2) if b_cnt else 0.0
-        b["share_pct"] = round((b_mad / total_mad) * 100.0, 1) if total_mad > 0 else (
-            round((b_cnt / total_wins) * 100.0, 1) if total_wins else 0.0
-        )
+        b_priced = b.get("priced_count")
+        if b_priced is None:
+            b_priced = sum(
+                1 for w in wins
+                if (w.get("buyer") or "") == (b.get("buyer_name") or "") and float(w.get("amount_ttc") or 0.0) > 0
+            )
+            if b_priced == 0 and b_mad > 0 and not wins:
+                b_priced = b_cnt
+            b["priced_count"] = int(b_priced)
+        else:
+            b_priced = int(b_priced)
+        b["unpriced_count"] = max(0, b_cnt - b_priced)
+        b["avg_mad"] = round(b_mad / b_priced, 2) if b_priced > 0 else 0.0
+        b["share_count_pct"] = round((b_cnt / total_wins) * 100.0, 1) if total_wins else 0.0
+        b["share_mad_pct"] = round((b_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0
+        b["share_pct"] = b["share_count_pct"] if default_metric == "count" else b["share_mad_pct"]
 
-    top1_buyer = top_client_buyers_detail[0] if top_client_buyers_detail else None
+    ranked_by_count = sorted(top_client_buyers_detail, key=lambda b: (-int(b.get("wins_count") or 0), -float(b.get("total_mad") or 0.0)))
+    top1_buyer = (ranked_by_count[0] if (default_metric == "count" and ranked_by_count) else (top_client_buyers_detail[0] if top_client_buyers_detail else None))
     top1_share_pct = round(float(top1_buyer.get("share_pct") or 0.0), 1) if top1_buyer else 0.0
-    top3_share_pct = round(sum(float(b.get("share_pct") or 0.0) for b in top_client_buyers_detail[:3]), 1)
+    top3_pool = ranked_by_count[:3] if default_metric == "count" else top_client_buyers_detail[:3]
+    top3_share_pct = round(sum(float(b.get("share_pct") or 0.0) for b in top3_pool), 1)
+    top1_count_share_pct = round(float(ranked_by_count[0].get("share_count_pct") or 0.0), 1) if ranked_by_count else 0.0
+    top3_count_share_pct = round(min(100.0, sum(float(b.get("share_count_pct") or 0.0) for b in ranked_by_count[:3])), 1)
     repeat_buyers_count = sum(1 for b in top_client_buyers_detail if int(b.get("wins_count") or 0) >= 2)
     buyer_concentration = {
         "top1_buyer_name": top1_buyer.get("buyer_name") if top1_buyer else None,
         "top1_share_pct": top1_share_pct,
         "top3_share_pct": min(100.0, top3_share_pct),
+        "top1_count_share_pct": top1_count_share_pct,
+        "top3_count_share_pct": top3_count_share_pct,
         "repeat_buyers_count": repeat_buyers_count,
     }
 
@@ -368,18 +460,31 @@ def _compute_company_dashboard_analytics(
     }
 
     # Monthly trend & 90-day momentum
-    monthly = [{"month": m, "count": 0, "total_mad": 0.0} for m in range(1, 13)]
-    for m_idx, w in enumerate(wins):
+    monthly = [{"month": m, "count": 0, "priced_count": 0, "total_mad": 0.0, "estimated_mad": 0.0} for m in range(1, 13)]
+    dated_wins = 0
+    for w in wins:
         dt = w.get("_pub_dt")
         if isinstance(dt, datetime):
             mon = int(dt.month)
             if 1 <= mon <= 12:
+                dated_wins += 1
+                amt_w = float(w.get("amount_ttc") or 0.0)
+                est_w = float(w.get("estimation_mad") or 0.0)
                 monthly[mon - 1]["count"] += 1
-                monthly[mon - 1]["total_mad"] = round(monthly[mon - 1]["total_mad"] + float(w.get("amount_ttc") or 0.0), 2)
+                if amt_w > 0:
+                    monthly[mon - 1]["priced_count"] += 1
+                    monthly[mon - 1]["total_mad"] = round(monthly[mon - 1]["total_mad"] + amt_w, 2)
+                if est_w > 0:
+                    monthly[mon - 1]["estimated_mad"] = round(monthly[mon - 1]["estimated_mad"] + est_w, 2)
 
     q4_mad = sum(monthly[m]["total_mad"] for m in (9, 10, 11))
-    q4_share_pct = round((q4_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0
-    peak_entry = max(monthly, key=lambda x: (x["total_mad"], x["count"]))
+    q4_cnt = sum(monthly[m]["count"] for m in (9, 10, 11))
+    q4_mad_pct = round((q4_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0
+    q4_count_pct = round((q4_cnt / dated_wins) * 100.0, 1) if dated_wins > 0 else 0.0
+    q4_share_pct = q4_count_pct if default_metric == "count" else q4_mad_pct
+    peak_entry_mad = max(monthly, key=lambda x: (x["total_mad"], x["count"]))
+    peak_entry_count = max(monthly, key=lambda x: (x["count"], x["total_mad"]))
+    peak_entry = peak_entry_count if default_metric == "count" else peak_entry_mad
     now_utc = datetime.now(timezone.utc)
     cutoff_90 = now_utc - timedelta(days=90)
     wins_90d = 0
@@ -397,8 +502,12 @@ def _compute_company_dashboard_analytics(
     monthly_trend = {
         "months": monthly,
         "peak_month": peak_entry["month"] if peak_entry["count"] > 0 else None,
-        "peak_month_mad": peak_entry["total_mad"] if peak_entry["count"] > 0 else 0.0,
+        "peak_month_by_count": peak_entry_count["month"] if peak_entry_count["count"] > 0 else None,
+        "peak_month_mad": peak_entry_mad["total_mad"] if peak_entry_mad["count"] > 0 else 0.0,
+        "peak_month_count": peak_entry_count["count"] if peak_entry_count["count"] > 0 else 0,
         "q4_share_pct": q4_share_pct,
+        "q4_count_pct": q4_count_pct,
+        "q4_mad_pct": q4_mad_pct,
         "wins_90d": wins_90d,
         "mad_90d": round(mad_90d, 2),
         "last_win_at": last_win_dt.strftime("%d/%m/%Y") if last_win_dt else None,
@@ -530,24 +639,40 @@ def _compute_company_dashboard_analytics(
     for w in wins:
         yr = w.get("award_year")
         if isinstance(yr, int):
-            y_entry = yr_map.setdefault(yr, {"year": yr, "count": 0, "total_mad": 0.0})
+            y_entry = yr_map.setdefault(yr, {"year": yr, "count": 0, "priced_count": 0, "total_mad": 0.0, "estimated_mad": 0.0})
             y_entry["count"] += 1
-            y_entry["total_mad"] = round(y_entry["total_mad"] + float(w.get("amount_ttc") or 0.0), 2)
+            amt_w = float(w.get("amount_ttc") or 0.0)
+            est_w = float(w.get("estimation_mad") or 0.0)
+            if amt_w > 0:
+                y_entry["priced_count"] += 1
+                y_entry["total_mad"] = round(y_entry["total_mad"] + amt_w, 2)
+            if est_w > 0:
+                y_entry["estimated_mad"] = round(y_entry["estimated_mad"] + est_w, 2)
     yearly_list = []
     for yr in sorted(yr_map.keys()):
         item = yr_map[yr]
-        item["avg_mad"] = round(item["total_mad"] / item["count"], 2) if item["count"] else 0.0
+        item["avg_mad"] = round(item["total_mad"] / item["priced_count"], 2) if item["priced_count"] else 0.0
         yearly_list.append(item)
 
     yoy_delta_pct = None
+    yoy_count_delta_pct = None
     momentum = "stable"
     if len(yearly_list) >= 2:
         prev_y, curr_y = yearly_list[-2], yearly_list[-1]
-        if prev_y["total_mad"] > 0:
+        if prev_y["count"] > 0:
+            yoy_count_delta_pct = round(((curr_y["count"] - prev_y["count"]) / prev_y["count"]) * 100.0, 1)
+        if prev_y["total_mad"] > 0 and default_metric != "count":
             yoy_delta_pct = round(((curr_y["total_mad"] - prev_y["total_mad"]) / prev_y["total_mad"]) * 100.0, 1)
-            if yoy_delta_pct >= 20.0:
+            ref_delta = yoy_delta_pct
+        elif prev_y["count"] > 0:
+            yoy_delta_pct = round(((curr_y["total_mad"] - prev_y["total_mad"]) / prev_y["total_mad"]) * 100.0, 1) if prev_y["total_mad"] > 0 else None
+            ref_delta = yoy_count_delta_pct
+        else:
+            ref_delta = None
+        if ref_delta is not None:
+            if ref_delta >= 20.0:
                 momentum = "growing"
-            elif yoy_delta_pct <= -25.0:
+            elif ref_delta <= -25.0:
                 momentum = "declining"
     elif len(yearly_list) == 1:
         if yearly_list[0]["year"] < now_utc.year and wins_90d == 0:
@@ -559,11 +684,30 @@ def _compute_company_dashboard_analytics(
     yearly_trend = {
         "years": yearly_list,
         "yoy_delta_pct": yoy_delta_pct,
+        "yoy_count_delta_pct": yoy_count_delta_pct,
         "momentum": momentum,
     }
 
+    if total_wins > 0 and unpriced_count > 0 and (st_clean == "ao" or priced_ratio_pct < 50.0):
+        est_hint = (
+            f" Estimations MO de référence : {round(estimated_total_mad):,} DH.".replace(",", " ")
+            if estimated_total_mad > 0
+            else " Raisonnement basé en priorité sur le nombre de marchés."
+        )
+        insights.append({
+            "tone": "cyan" if st_clean == "ao" else "slate",
+            "icon": "📊",
+            "title": f"Couverture prix : {priced_count}/{total_wins} marché(s) chiffré(s) ({priced_ratio_pct}%)",
+            "detail": f"{unpriced_count} attribution(s) sans montant publié sur le portail.{est_hint}",
+        })
+
     return {
         "source_type": st_clean,
+        "default_metric": default_metric,
+        "priced_count": priced_count,
+        "unpriced_count": unpriced_count,
+        "priced_ratio_pct": priced_ratio_pct,
+        "estimated_total_mad": estimated_total_mad,
         "price_corridor": price_corridor,
         "competition_profile": competition_profile,
         "ao_discount_stats": ao_discount_stats,
@@ -883,13 +1027,15 @@ class CompetitorRadar:
             select(
                 winner_col,
                 func.count(Award.id).label("total_wins"),
-                func.sum(Award.amount_ttc).label("total_awarded_mad"),
-                func.avg(Award.amount_ttc).label("avg_contract_mad"),
-                func.sum(Award.devis_received_count).label("total_devis"),
+                func.coalesce(func.sum(Award.amount_ttc), 0).label("total_awarded_mad"),
+                func.avg(case((Award.amount_ttc > 0, Award.amount_ttc), else_=None)).label("avg_contract_mad"),
+                func.coalesce(func.sum(Award.devis_received_count), 0).label("total_devis"),
                 func.sum(case((is_ao_expr, 1), else_=0)).label("ao_wins"),
                 func.sum(case((is_ao_expr, 0), else_=1)).label("bdc_wins"),
-                func.sum(case((is_ao_expr, Award.amount_ttc), else_=0)).label("ao_total_mad"),
-                func.sum(case((is_ao_expr, 0), else_=Award.amount_ttc)).label("bdc_total_mad"),
+                func.coalesce(func.sum(case((is_ao_expr, Award.amount_ttc), else_=0)), 0).label("ao_total_mad"),
+                func.coalesce(func.sum(case((is_ao_expr, 0), else_=Award.amount_ttc)), 0).label("bdc_total_mad"),
+                func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_wins"),
+                func.sum(case((and_(is_ao_expr, Award.amount_ttc > 0), 1), else_=0)).label("ao_priced_wins"),
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
@@ -970,22 +1116,27 @@ class CompetitorRadar:
             canon = company_group_key(raw_name) or raw_name.lower()
             cur = merged.get(canon)
             t_wins = int(r.total_wins or 0)
-            a_wins = int(r.ao_wins or 0)
-            b_wins = int(r.bdc_wins or 0)
+            a_wins = _safe_int_col(r, "ao_wins", 0)
+            b_wins = _safe_int_col(r, "bdc_wins", max(0, t_wins - a_wins))
             t_amt = float(r.total_awarded_mad or 0.0)
-            a_amt = float(r.ao_total_mad or 0.0)
-            b_amt = float(r.bdc_total_mad or 0.0)
-            t_dev = int(r.total_devis or 0)
+            a_amt = float(getattr(r, "ao_total_mad", 0.0) or 0.0)
+            b_amt = float(getattr(r, "bdc_total_mad", 0.0) or 0.0)
+            t_dev = _safe_int_col(r, "total_devis", 0)
+            p_wins = _safe_int_col(r, "priced_wins", t_wins if t_amt > 0 else 0)
+            a_p_wins = _safe_int_col(r, "ao_priced_wins", a_wins if a_amt > 0 else 0)
             if cur is None:
                 merged[canon] = {
                     "winner_name": raw_name,
                     "total_wins": t_wins,
                     "ao_wins": a_wins,
                     "bdc_wins": b_wins,
+                    "priced_wins": p_wins,
+                    "unpriced_wins": max(0, t_wins - p_wins),
+                    "ao_priced_wins": a_p_wins,
                     "total_awarded_mad": t_amt,
                     "ao_total_mad": a_amt,
                     "bdc_total_mad": b_amt,
-                    "avg_contract_mad": (t_amt / t_wins) if t_wins > 0 else 0.0,
+                    "avg_contract_mad": round(t_amt / p_wins, 2) if p_wins > 0 else 0.0,
                     "total_devis": t_dev,
                 }
             else:
@@ -994,11 +1145,14 @@ class CompetitorRadar:
                 cur["total_wins"] += t_wins
                 cur["ao_wins"] += a_wins
                 cur["bdc_wins"] += b_wins
+                cur["priced_wins"] += p_wins
+                cur["unpriced_wins"] = max(0, cur["total_wins"] - cur["priced_wins"])
+                cur["ao_priced_wins"] += a_p_wins
                 cur["total_awarded_mad"] += t_amt
                 cur["ao_total_mad"] += a_amt
                 cur["bdc_total_mad"] += b_amt
                 cur["total_devis"] += t_dev
-                cur["avg_contract_mad"] = (cur["total_awarded_mad"] / cur["total_wins"]) if cur["total_wins"] > 0 else 0.0
+                cur["avg_contract_mad"] = round(cur["total_awarded_mad"] / cur["priced_wins"], 2) if cur["priced_wins"] > 0 else 0.0
 
         deduped = list(merged.values())
         sort_key_map = {
@@ -1163,32 +1317,52 @@ class CompetitorRadar:
                 "_pub_dt": pub_dt,
             })
             if nature not in nature_stats:
-                nature_stats[nature] = {"nature": nature, "count": 0, "ao_count": 0, "bdc_count": 0, "total_mad": 0.0}
+                nature_stats[nature] = {
+                    "nature": nature,
+                    "count": 0,
+                    "priced_count": 0,
+                    "ao_count": 0,
+                    "bdc_count": 0,
+                    "total_mad": 0.0,
+                    "estimated_mad": 0.0,
+                }
             nature_stats[nature]["count"] += 1
             nature_stats[nature]["ao_count" if src_type == "ao" else "bdc_count"] += 1
-            nature_stats[nature]["total_mad"] += amt
+            if amt > 0:
+                nature_stats[nature]["priced_count"] += 1
+                nature_stats[nature]["total_mad"] += amt
+            if est_mad and est_mad > 0:
+                nature_stats[nature]["estimated_mad"] += float(est_mad)
 
             b_key = a.buyer_name_raw or "Organisme Public"
             b_entry = buyer_stats.setdefault(b_key, {
                 "buyer_name": b_key,
                 "wins_count": 0,
+                "priced_count": 0,
                 "ao_count": 0,
                 "bdc_count": 0,
                 "total_mad": 0.0,
+                "estimated_mad": 0.0,
             })
             b_entry["wins_count"] += 1
             b_entry["ao_count" if src_type == "ao" else "bdc_count"] += 1
-            b_entry["total_mad"] += amt
+            if amt > 0:
+                b_entry["priced_count"] += 1
+                b_entry["total_mad"] += amt
+            if est_mad and est_mad > 0:
+                b_entry["estimated_mad"] += float(est_mad)
 
         # Sort awards by nature (grouped), then highest price first within each nature
         wins.sort(key=lambda w: (w["nature"], -w["amount_ttc"]))
+        priced_wins_cnt = sum(1 for w in wins if float(w.get("amount_ttc") or 0.0) > 0)
+        count_first_mode = (st_clean == "ao" and priced_wins_cnt * 2 < len(wins)) or float(total_mad) <= 0.0
         nature_breakdown = sorted(
             nature_stats.values(),
             key=lambda n: (-n["count"], -n["total_mad"]),
         )
         top_client_buyers_detail = sorted(
             buyer_stats.values(),
-            key=lambda b: (-b["total_mad"], -b["wins_count"]),
+            key=(lambda b: (-b["wins_count"], -b["total_mad"])) if count_first_mode else (lambda b: (-b["total_mad"], -b["wins_count"])),
         )[:10]
 
         ao_wins_list = [w for w in wins if w["source_type"] == "ao"]
@@ -1311,9 +1485,11 @@ class CompetitorRadar:
             "active_year": year,
             "years_available": years_available,
             "total_recorded_wins": len(rows),
+            "priced_wins_count": priced_wins_cnt,
+            "unpriced_wins_count": max(0, len(rows) - priced_wins_cnt),
             "rows_truncated": len(rows) >= PROFILE_ROW_CAP,
             "total_awarded_mad": float(total_mad),
-            "avg_amount_mad": float(total_mad / len(rows)) if rows else 0.0,
+            "avg_amount_mad": round(float(total_mad) / priced_wins_cnt, 2) if priced_wins_cnt else 0.0,
             "ao_summary": ao_summary,
             "bdc_summary": bdc_summary,
             "unique_buyers_count": len(buyers_set),
@@ -1484,8 +1660,9 @@ class CompetitorRadar:
         """
         is_ao_expr = _is_ao_award_expr()
         stmt = (
-            select(Award, Tender.portal_id)
+            select(Award, Tender.portal_id, AoDetail.estimation_mad, AoDetail.procedure_type)
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
             .where(is_ao_expr)
         )
@@ -1516,11 +1693,30 @@ class CompetitorRadar:
 
         items: List[Dict[str, Any]] = []
         total_mad = 0.0
-        for a, t_pid in rows:
+        total_est_mad = 0.0
+        priced_count = 0
+        named_winner_count = 0
+        estimated_count = 0
+        for row in rows:
+            if isinstance(row, tuple) or hasattr(row, "_mapping") or (hasattr(row, "__len__") and len(row) >= 2):
+                a = row[0]
+                t_pid = row[1]
+                est_raw = row[2] if len(row) > 2 else None
+                proc_raw = row[3] if len(row) > 3 else None
+            else:
+                a, t_pid, est_raw, proc_raw = row, getattr(row, "tender_id", None), None, None
             amt = float(a.amount_ttc or 0.0)
+            est_val = float(est_raw) if isinstance(est_raw, (int, float, Decimal)) and float(est_raw) > 0 else None
             total_mad += amt
+            if amt > 0:
+                priced_count += 1
+            if est_val is not None:
+                estimated_count += 1
+                total_est_mad += est_val
             raw_w = (a.winner_name or "").strip()
             has_named = not is_non_company_winner(raw_w)
+            if has_named:
+                named_winner_count += 1
             w_name = raw_w if has_named else AO_PLACEHOLDER_WINNER
             items.append({
                 "award_id": str(a.id),
@@ -1532,12 +1728,20 @@ class CompetitorRadar:
                 "winner_name": w_name,
                 "has_named_winner": has_named,
                 "amount_ttc": amt,
+                "estimation_mad": est_val,
+                "procedure_type": str(proc_raw).strip() if isinstance(proc_raw, str) and proc_raw.strip() else None,
                 "awarded_at": a.published_at.strftime("%d/%m/%Y") if a.published_at else "—",
             })
 
+        total_count = len(items)
         return {
-            "total_count": len(items),
+            "total_count": total_count,
+            "priced_count": priced_count,
+            "unpriced_count": max(0, total_count - priced_count),
+            "named_winner_count": named_winner_count,
+            "estimated_count": estimated_count,
             "total_amount_mad": round(total_mad, 2),
+            "total_estimation_mad": round(total_est_mad, 2),
             "items": items,
         }
 
@@ -1718,6 +1922,7 @@ class CompetitorRadar:
         distinct_winners: int,
         distinct_buyers: int,
     ) -> Dict[str, Any]:
+        default_metric = "count" if (total_mad <= 0 or (priced_awards * 2 < total_awards)) else "mad"
         sectors = []
         for s in sector_map.values():
             cnt = s["awards_count"]
@@ -1725,10 +1930,17 @@ class CompetitorRadar:
             m_mad = s["months_mad"]
             m_cnt = s["months_cnt"]
             dated_mad = sum(m_mad)
+            dated_cnt = sum(m_cnt)
             q4_mad = m_mad[9] + m_mad[10] + m_mad[11]
-            q4_share = round((q4_mad / dated_mad) * 100.0, 1) if dated_mad > 0 else 0.0
-            max_m_idx = max(range(12), key=lambda idx: (m_mad[idx], m_cnt[idx]))
-            peak_month = (max_m_idx + 1) if (m_mad[max_m_idx] > 0 or m_cnt[max_m_idx] > 0) else None
+            q4_cnt = m_cnt[9] + m_cnt[10] + m_cnt[11]
+            q4_mad_pct = round((q4_mad / dated_mad) * 100.0, 1) if dated_mad > 0 else 0.0
+            q4_count_pct = round((q4_cnt / dated_cnt) * 100.0, 1) if dated_cnt > 0 else 0.0
+            q4_share = q4_count_pct if default_metric == "count" else (q4_mad_pct if dated_mad > 0 else q4_count_pct)
+            max_m_idx_mad = max(range(12), key=lambda idx: (m_mad[idx], m_cnt[idx]))
+            max_m_idx_cnt = max(range(12), key=lambda idx: (m_cnt[idx], m_mad[idx]))
+            peak_month_mad = (max_m_idx_mad + 1) if (m_mad[max_m_idx_mad] > 0 or m_cnt[max_m_idx_mad] > 0) else None
+            peak_month_cnt = (max_m_idx_cnt + 1) if m_cnt[max_m_idx_cnt] > 0 else None
+            peak_month = peak_month_cnt if default_metric == "count" else peak_month_mad
 
             sweet_month = peak_month
             scored_months = []
@@ -1736,38 +1948,60 @@ class CompetitorRadar:
                 if m_cnt[idx] > 0:
                     d_c = s["months_devis_cnt"][idx]
                     avg_d_m = (s["months_devis_sum"][idx] / d_c) if d_c > 0 else 2.5
-                    scored_months.append((idx + 1, m_mad[idx] / max(1.0, avg_d_m)))
+                    base_val = m_cnt[idx] if default_metric == "count" else (m_mad[idx] if m_mad[idx] > 0 else m_cnt[idx])
+                    scored_months.append((idx + 1, base_val / max(1.0, avg_d_m)))
             if scored_months:
                 sweet_month = max(scored_months, key=lambda pair: pair[1])[0]
 
             monthly_shares = [
-                round((m_mad[idx] / dated_mad) * 100.0, 1) if dated_mad > 0 else 0.0
+                round((m_mad[idx] / dated_mad) * 100.0, 1) if dated_mad > 0 else (
+                    round((m_cnt[idx] / dated_cnt) * 100.0, 1) if dated_cnt > 0 else 0.0
+                )
                 for idx in range(12)
             ]
+            monthly_count_shares = [
+                round((m_cnt[idx] / dated_cnt) * 100.0, 1) if dated_cnt > 0 else 0.0
+                for idx in range(12)
+            ]
+            share_count_pct = round((cnt / total_awards) * 100.0, 1) if total_awards > 0 else 0.0
+            share_mad_pct = round((s_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0
+            share_pct = share_count_pct if default_metric == "count" else share_mad_pct
+
             d_cnt = s["devis_cnt"]
             dw_cnt = s["distinct_winners_count"] if s["distinct_winners_count"] is not None else len(s["winners"])
             db_cnt = s["distinct_buyers_count"] if s["distinct_buyers_count"] is not None else len(s["buyers"])
             sectors.append({
                 "nature": s["nature"],
                 "awards_count": cnt,
+                "priced_count": s["priced_count"],
+                "unpriced_count": max(0, cnt - s["priced_count"]),
                 "total_mad": round(s_mad, 2),
                 "avg_ticket_mad": round(s_mad / s["priced_count"], 2) if s["priced_count"] > 0 else 0.0,
-                "priced_count": s["priced_count"],
-                "share_pct": round((s_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0,
+                "share_pct": share_pct,
+                "share_count_pct": share_count_pct,
+                "share_mad_pct": share_mad_pct,
                 "distinct_winners": dw_cnt,
                 "distinct_buyers": db_cnt,
                 "avg_devis": round(s["devis_sum"] / d_cnt, 1) if d_cnt > 0 else None,
                 "peak_month": peak_month,
+                "peak_month_by_count": peak_month_cnt,
                 "sweet_spot_month": sweet_month,
                 "q4_share_pct": q4_share,
+                "q4_count_pct": q4_count_pct,
+                "q4_mad_pct": q4_mad_pct,
                 "monthly_shares": monthly_shares,
+                "monthly_count_shares": monthly_count_shares,
             })
-        sectors.sort(key=lambda x: (-x["total_mad"], -x["awards_count"]))
+        sectors.sort(
+            key=(lambda x: (-x["awards_count"], -x["total_mad"])) if default_metric == "count" else (lambda x: (-x["total_mad"], -x["awards_count"]))
+        )
 
         return {
             "total_awards": total_awards,
             "priced_awards": priced_awards,
             "unpriced_awards": total_awards - priced_awards,
+            "priced_ratio_pct": round((priced_awards / total_awards) * 100.0, 1) if total_awards > 0 else 0.0,
+            "default_metric": default_metric,
             "total_mad": round(total_mad, 2),
             "avg_ticket_mad": round(total_mad / priced_awards, 2) if priced_awards > 0 else 0.0,
             "avg_devis": round(all_devis_sum / all_devis_cnt, 1) if all_devis_cnt > 0 else None,

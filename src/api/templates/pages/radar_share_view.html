@@ -102,14 +102,18 @@
             <!-- 4 KPI Cards -->
             <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
-                    <span class="block text-[10px] font-semibold uppercase text-slate-400" x-text="isBuyer ? 'Budget Attribué' : 'CA Attribué'"></span>
-                    <span class="block text-base sm:text-lg font-mono font-black text-emerald-400"
-                          x-text="fmtMad(isBuyer ? profile.summary_kpis?.total_volume_mad : profile.total_awarded_mad)"></span>
+                    <span class="block text-[10px] font-semibold uppercase text-slate-400"
+                          x-text="((isBuyer ? profile.summary_kpis?.total_volume_mad : profile.total_awarded_mad) || 0) > 0 ? (isBuyer ? 'Budget Attribué' : 'CA Attribué') : 'Volume &amp; Contrats'"></span>
+                    <span class="block text-base sm:text-lg font-mono font-black"
+                          :class="((isBuyer ? profile.summary_kpis?.total_volume_mad : profile.total_awarded_mad) || 0) > 0 ? 'text-emerald-400' : 'text-cyan-300'"
+                          x-text="((isBuyer ? profile.summary_kpis?.total_volume_mad : profile.total_awarded_mad) || 0) > 0 ? fmtMad(isBuyer ? profile.summary_kpis?.total_volume_mad : profile.total_awarded_mad) : (((isBuyer ? profile.summary_kpis?.total_contracts : profile.total_recorded_wins) || 0) + ' marché(s)')"></span>
+                    <span class="block text-[10px] font-mono text-slate-400"
+                          x-text="(profile.priced_count !== undefined && (profile.unpriced_count || 0) > 0) ? (profile.priced_count + '/' + ((isBuyer ? profile.summary_kpis?.total_contracts : profile.total_recorded_wins) || 0) + ' chiffrés') : ''"></span>
                 </div>
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
                     <span class="block text-[10px] font-semibold uppercase text-slate-400">Prix Médian</span>
                     <span class="block text-base sm:text-lg font-mono font-black text-cyan-300"
-                          x-text="fmtMad(profile.price_corridor?.median_mad || (isBuyer ? profile.summary_kpis?.avg_ticket_mad : profile.avg_amount_mad))"></span>
+                          x-text="(profile.price_corridor?.median_mad || (isBuyer ? profile.summary_kpis?.avg_ticket_mad : profile.avg_amount_mad) || 0) > 0 ? fmtMad(profile.price_corridor?.median_mad || (isBuyer ? profile.summary_kpis?.avg_ticket_mad : profile.avg_amount_mad)) : 'N/P'"></span>
                 </div>
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
                     <span class="block text-[10px] font-semibold uppercase text-slate-400"
@@ -132,9 +136,10 @@
                     <h2 class="text-xs font-bold text-white uppercase tracking-wider">🧭 Secteurs</h2>
                     <template x-for="sec in (isBuyer ? (profile.sector_breakdown || []) : (profile.nature_breakdown || [])).slice(0, 8)" :key="'ss-' + (sec.slug || sec.nature)">
                         <div class="space-y-1 text-xs">
-                            <div class="flex items-center justify-between">
+                            <div class="flex items-center justify-between gap-2">
                                 <span class="text-slate-200 font-medium truncate" x-text="isBuyer ? sec.label : sec.nature"></span>
-                                <span class="font-mono text-emerald-300 font-bold" x-text="sec.share_pct + '%'"></span>
+                                <span class="font-mono text-emerald-300 font-bold shrink-0"
+                                      x-text="((isBuyer ? sec.contracts_count : sec.count) || 0) + ' ctr · ' + (sec.share_pct || 0) + '%'"></span>
                             </div>
                             <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden">
                                 <div class="h-full bg-emerald-500 rounded-full" :style="'width:' + Math.min(100, sec.share_pct || 0) + '%'"></div>
@@ -150,7 +155,8 @@
                         <template x-for="pt in (isBuyer ? (profile.top_winners || []) : (profile.top_client_buyers_detail || [])).slice(0, 8)" :key="'sp-' + (pt.winner_name || pt.buyer_name)">
                             <div class="py-2 flex items-center justify-between gap-2 text-xs">
                                 <span class="text-slate-200 font-medium truncate" x-text="isBuyer ? pt.winner_name : pt.buyer_name"></span>
-                                <span class="font-mono text-emerald-300 font-bold shrink-0" x-text="fmtMad(pt.total_mad) + ' (' + pt.share_pct + '%)'"></span>
+                                <span class="font-mono text-emerald-300 font-bold shrink-0"
+                                      x-text="(pt.wins_count || 0) + ' ctr · ' + (pt.total_mad > 0 ? fmtMad(pt.total_mad) : 'N/P') + ' (' + pt.share_pct + '%)'"></span>
                             </div>
                         </template>
                     </div>
@@ -169,7 +175,9 @@
                                 <div class="text-[10px] font-mono text-slate-400" x-text="(c.reference || '') + ' · ' + (c.awarded_at || '') + ' · ' + ((isBuyer ? c.winner_name : c.buyer) || '—')"></div>
                                 <div class="text-slate-100 font-medium leading-snug" x-text="c.title"></div>
                             </div>
-                            <span class="font-mono font-bold text-emerald-300 shrink-0" x-text="fmtMad(c.amount_ttc)"></span>
+                            <span class="font-mono font-bold shrink-0"
+                                  :class="c.amount_ttc > 0 ? 'text-emerald-300' : 'text-slate-400'"
+                                  x-text="c.amount_ttc > 0 ? fmtMad(c.amount_ttc) : (c.estimation_mad > 0 ? ('Est. ' + fmtMad(c.estimation_mad)) : 'Montant N/P')"></span>
                         </div>
                     </template>
                 </div>

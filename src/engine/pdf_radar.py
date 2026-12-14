@@ -34,6 +34,22 @@ def _fmt_mad(val: Any) -> str:
     return f"{round(num):,}".replace(",", " ") + " DH"
 
 
+def _fmt_contract_amt(amount_ttc: Any, estimation_mad: Any = None) -> str:
+    try:
+        amt = float(amount_ttc or 0.0)
+    except (TypeError, ValueError):
+        amt = 0.0
+    if amt > 0:
+        return _fmt_mad(amt)
+    try:
+        est = float(estimation_mad or 0.0)
+    except (TypeError, ValueError):
+        est = 0.0
+    if est > 0:
+        return f"Est. {_fmt_mad(est)}"
+    return "N/P"
+
+
 def _p(text: Any, style: ParagraphStyle) -> Paragraph:
     return Paragraph(escape(str(text or "")).replace("\n", "<br/>"), style)
 
@@ -127,11 +143,23 @@ def build_radar_entity_pdf_bytes(
     ao_an = profile_data.get("ao_analytics") or {}
     ao_disc = (ao_an.get("discount_stats") or {})
     ao_caut = (ao_an.get("caution_stats") or {})
+    is_count_mode = (profile_data.get("default_metric") or "").strip().lower() == "count"
+    share_unit = "marchés" if is_count_mode else "vol."
     if is_buyer:
         kpis = profile_data.get("summary_kpis") or {}
         pc = profile_data.get("price_corridor") or {}
         cp = profile_data.get("competition_profile") or {}
         sc = profile_data.get("supplier_concentration") or {}
+        tot_cnt = int(kpis.get("total_contracts") or 0)
+        tot_vol = float(kpis.get("total_volume_mad") or 0.0)
+        priced_cnt = int(profile_data.get("priced_count") or kpis.get("priced_count") or 0)
+        est_tot = float(profile_data.get("estimated_total_mad") or kpis.get("estimated_total_mad") or 0.0)
+        kpi1_lbl = "Budget Attribué Total" if tot_vol > 0 else "Volume & Contrats"
+        kpi1_val = _fmt_mad(tot_vol) if tot_vol > 0 else f"{tot_cnt} marché(s)"
+        priced_hint = f" ({priced_cnt}/{tot_cnt} ch.)" if tot_cnt > 0 and priced_cnt < tot_cnt else ""
+        kpi1_sub = f"{profile_data.get('total_bdc_count', 0)} BDC · {profile_data.get('total_ao_count', 0)} AO{priced_hint}"
+        if tot_vol <= 0 and est_tot > 0:
+            kpi1_sub += f" · Est. {_fmt_mad(est_tot)}"
         if scope == "ao":
             kpi_3 = (
                 "Décote AO vs Est. MO",
@@ -155,12 +183,13 @@ def build_radar_entity_pdf_bytes(
             )
             kpi_4 = (
                 "Concentration Top 1",
-                f"{sc.get('top1_share_pct', 0)}% vol.",
+                f"{sc.get('top1_share_pct', 0)}% {share_unit}",
                 f"Top 3 : {sc.get('top3_share_pct', 0)}% · {kpis.get('unique_winners_count', 0)} titulaires",
             )
+        med_val = pc.get("median_mad") or kpis.get("avg_ticket_mad") or 0
         kpi_cells = [
-            ("Budget Attribué Total", _fmt_mad(kpis.get("total_volume_mad")), f"{profile_data.get('total_bdc_count', 0)} BDC · {profile_data.get('total_ao_count', 0)} AO"),
-            ("Prix Médian (IQR)", _fmt_mad(pc.get("median_mad") or kpis.get("avg_ticket_mad")), f"P25–P75 : {_fmt_mad(pc.get('p25_mad'))} – {_fmt_mad(pc.get('p75_mad'))}" if pc.get("sample_size") else "—"),
+            (kpi1_lbl, kpi1_val, kpi1_sub),
+            ("Prix Médian (IQR)", _fmt_mad(med_val) if float(med_val or 0) > 0 else "N/P", f"P25–P75 : {_fmt_mad(pc.get('p25_mad'))} – {_fmt_mad(pc.get('p75_mad'))}" if pc.get("sample_size") else "Montants non publiés"),
             kpi_3,
             kpi_4,
         ]
@@ -168,6 +197,16 @@ def build_radar_entity_pdf_bytes(
         pc = profile_data.get("price_corridor") or {}
         cp = profile_data.get("competition_profile") or {}
         bc = profile_data.get("buyer_concentration") or {}
+        tot_cnt = int(profile_data.get("total_recorded_wins") or 0)
+        tot_vol = float(profile_data.get("total_awarded_mad") or 0.0)
+        priced_cnt = int(profile_data.get("priced_wins_count") or profile_data.get("priced_count") or 0)
+        est_tot = float(profile_data.get("estimated_total_mad") or 0.0)
+        kpi1_lbl = "CA Attribué Total" if tot_vol > 0 else "Volume & Contrats"
+        kpi1_val = _fmt_mad(tot_vol) if tot_vol > 0 else f"{tot_cnt} marché(s)"
+        priced_hint = f" ({priced_cnt}/{tot_cnt} ch.)" if tot_cnt > 0 and priced_cnt < tot_cnt else ""
+        kpi1_sub = f"{(profile_data.get('bdc_summary') or {}).get('count', 0)} BDC · {(profile_data.get('ao_summary') or {}).get('count', 0)} AO{priced_hint}"
+        if tot_vol <= 0 and est_tot > 0:
+            kpi1_sub += f" · Est. {_fmt_mad(est_tot)}"
         if scope == "ao":
             kpi_3 = (
                 "Décote AO vs Est. MO",
@@ -182,11 +221,12 @@ def build_radar_entity_pdf_bytes(
                 f"{cp.get('avg_devis_count')} devis moy." if cp.get("avg_devis_count") else "N/C",
                 f"{cp.get('single_devis_pct', 0)}% mono · {cp.get('high_comp_pct', 0)}% ≥5 devis",
             )
+        med_val = pc.get("median_mad") or profile_data.get("avg_amount_mad") or 0
         kpi_cells = [
-            ("CA Attribué Total", _fmt_mad(profile_data.get("total_awarded_mad")), f"{(profile_data.get('bdc_summary') or {}).get('count', 0)} BDC · {(profile_data.get('ao_summary') or {}).get('count', 0)} AO"),
-            ("Prix Médian (IQR)", _fmt_mad(pc.get("median_mad") or profile_data.get("avg_amount_mad")), f"P25–P75 : {_fmt_mad(pc.get('p25_mad'))} – {_fmt_mad(pc.get('p75_mad'))}" if pc.get("sample_size") else "—"),
+            (kpi1_lbl, kpi1_val, kpi1_sub),
+            ("Prix Médian (IQR)", _fmt_mad(med_val) if float(med_val or 0) > 0 else "N/P", f"P25–P75 : {_fmt_mad(pc.get('p25_mad'))} – {_fmt_mad(pc.get('p75_mad'))}" if pc.get("sample_size") else "Montants non publiés"),
             kpi_3,
-            ("Portefeuille Acheteurs", f"{profile_data.get('unique_buyers_count', 0)} acheteur(s)", f"Top 1 : {bc.get('top1_share_pct', 0)}% · Top 3 : {bc.get('top3_share_pct', 0)}%"),
+            ("Portefeuille Acheteurs", f"{profile_data.get('unique_buyers_count', 0)} acheteur(s)", f"Top 1 : {bc.get('top1_share_pct', 0)}% · Top 3 : {bc.get('top3_share_pct', 0)}% ({share_unit})"),
         ]
 
     kpi_row = [
@@ -238,8 +278,9 @@ def build_radar_entity_pdf_bytes(
     # 4. Sectors Breakdown
     sectors = (profile_data.get("sector_breakdown") if is_buyer else profile_data.get("nature_breakdown")) or []
     if sectors:
+        part_hdr = "Part (Nb)" if is_count_mode else "Part %"
         story.append(_section_heading("Répartition par Secteur", s_h2))
-        sec_rows = [[_p("Secteur", s_th), _p("Contrats", s_th_r), _p("Part %", s_th_r), _p("Ticket Moy.", s_th_r)]]
+        sec_rows = [[_p("Secteur", s_th), _p("Contrats", s_th_r), _p(part_hdr, s_th_r), _p("Ticket Moy.", s_th_r)]]
         for sec in sectors[:10]:
             lbl = sec.get("label") if is_buyer else sec.get("nature")
             cnt = sec.get("contracts_count") if is_buyer else sec.get("count")
@@ -248,7 +289,7 @@ def build_radar_entity_pdf_bytes(
                 _p(lbl or "—", s_cell),
                 _p(str(cnt or 0), s_cell_right),
                 _p(f"{sec.get('share_pct', 0)}%", s_cell_right),
-                _p(_fmt_mad(avg), s_cell_right),
+                _p(_fmt_mad(avg) if float(avg or 0) > 0 else "N/P", s_cell_right),
             ])
         sec_tbl = Table(sec_rows, colWidths=[usable_w * 0.50, usable_w * 0.14, usable_w * 0.14, usable_w * 0.22], repeatRows=1)
         sec_tbl.setStyle(TableStyle([
@@ -266,16 +307,17 @@ def build_radar_entity_pdf_bytes(
     if is_buyer:
         partners = profile_data.get("top_winners") or []
         if partners:
+            part_hdr = "Part (Nb)" if is_count_mode else "Part %"
             story.append(_section_heading("Principaux Titulaires Gagnants", s_h2))
-            p_rows = [[_p("Titulaire", s_th), _p("Gains", s_th_r), _p("Part %", s_th_r), _p("Volume TTC", s_th_r)]]
+            p_rows = [[_p("Titulaire", s_th), _p("Gains (BDC/AO)", s_th_r), _p(part_hdr, s_th_r), _p("Volume TTC", s_th_r)]]
             for w in partners[:12]:
                 p_rows.append([
                     _p(w.get("winner_name") or "—", s_cell),
-                    _p(f"{w.get('wins_count', 0)} ({w.get('bdc_wins', 0)} BDC)", s_cell_right),
+                    _p(f"{w.get('wins_count', 0)} ({w.get('bdc_wins', 0)}B / {w.get('ao_wins', 0)}A)", s_cell_right),
                     _p(f"{w.get('share_pct', 0)}%", s_cell_right),
-                    _p(_fmt_mad(w.get("total_mad")), s_cell_right),
+                    _p(_fmt_contract_amt(w.get("total_mad")), s_cell_right),
                 ])
-            p_tbl = Table(p_rows, colWidths=[usable_w * 0.46, usable_w * 0.18, usable_w * 0.14, usable_w * 0.22], repeatRows=1)
+            p_tbl = Table(p_rows, colWidths=[usable_w * 0.44, usable_w * 0.20, usable_w * 0.14, usable_w * 0.22], repeatRows=1)
             p_tbl.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, 0), _pd.FILL_HEADER),
                 ("GRID", (0, 0), (-1, -1), 0.4, _pd.BORDER_SOFT),
@@ -289,14 +331,15 @@ def build_radar_entity_pdf_bytes(
     else:
         partners = profile_data.get("top_client_buyers_detail") or []
         if partners:
+            part_hdr = "Part (Nb)" if is_count_mode else "Part CA"
             story.append(_section_heading("Principaux Acheteurs Clients", s_h2))
-            p_rows = [[_p("Acheteur Public", s_th), _p("Marchés", s_th_r), _p("Part CA", s_th_r), _p("Volume TTC", s_th_r)]]
+            p_rows = [[_p("Acheteur Public", s_th), _p("Marchés", s_th_r), _p(part_hdr, s_th_r), _p("Volume TTC", s_th_r)]]
             for b in partners[:12]:
                 p_rows.append([
                     _p(b.get("buyer_name") or "—", s_cell),
                     _p(str(b.get("wins_count", 0)), s_cell_right),
                     _p(f"{b.get('share_pct', 0)}%", s_cell_right),
-                    _p(_fmt_mad(b.get("total_mad")), s_cell_right),
+                    _p(_fmt_contract_amt(b.get("total_mad")), s_cell_right),
                 ])
             p_tbl = Table(p_rows, colWidths=[usable_w * 0.48, usable_w * 0.14, usable_w * 0.14, usable_w * 0.24], repeatRows=1)
             p_tbl.setStyle(TableStyle([
@@ -321,7 +364,7 @@ def build_radar_entity_pdf_bytes(
                 _p(f"{c.get('awarded_at') or '—'}\n{c.get('reference') or ''}", s_cell_muted),
                 _p((c.get("title") or "—")[:140], s_cell),
                 _p((other_party or "—")[:45], s_cell_muted),
-                _p(_fmt_mad(c.get("amount_ttc")), s_cell_right),
+                _p(_fmt_contract_amt(c.get("amount_ttc"), c.get("estimation_mad")), s_cell_right),
             ])
         c_tbl = Table(c_rows, colWidths=[usable_w * 0.17, usable_w * 0.43, usable_w * 0.22, usable_w * 0.18], repeatRows=1)
         c_tbl.setStyle(TableStyle([

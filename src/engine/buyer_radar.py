@@ -3,7 +3,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Dict, Any, Optional
-from sqlalchemy import select, func, desc, extract
+from sqlalchemy import select, func, desc, extract, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import AoDetail, Award, Buyer, Tender
 from src.engine.competitor_radar import (
@@ -16,7 +16,9 @@ from src.engine.competitor_radar import (
     _has_null_sector_slug,
     _is_ao_award_expr,
     _is_postgres_session,
+    _named_winner_expr,
     _resolve_award_source_type,
+    _safe_int_col,
     _compute_ao_analytics,
     _compute_price_corridor,
     _compute_ticket_distribution,
@@ -41,7 +43,9 @@ def _compute_concentration_metrics(bdcs: List[Dict[str, Any]]) -> Dict[str, Any]
     Computes supplier concentration (monopoly vs competitive) across a list of BDC dicts.
     """
     bdc_count = len(bdcs)
+    priced_count = sum(1 for b in bdcs if float(b.get("amount_ttc") or 0.0) > 0)
     total_mad = sum(float(b.get("amount_ttc") or 0.0) for b in bdcs)
+    count_first = (total_mad <= 0) or (bdc_count > 0 and priced_count * 2 < bdc_count)
     winner_map: Dict[str, Dict[str, Any]] = {}
     for b in bdcs:
         w = (b.get("winner_name") or "").strip()
@@ -53,19 +57,21 @@ def _compute_concentration_metrics(bdcs: List[Dict[str, Any]]) -> Dict[str, Any]
 
     winners_breakdown = []
     for entry in winner_map.values():
-        share = (
-            round((entry["total_mad"] / total_mad) * 100.0, 1)
-            if total_mad > 0
-            else round((entry["wins_count"] / bdc_count) * 100.0, 1) if bdc_count else 0.0
-        )
+        share_cnt = round((entry["wins_count"] / bdc_count) * 100.0, 1) if bdc_count else 0.0
+        share_mad = round((entry["total_mad"] / total_mad) * 100.0, 1) if total_mad > 0 else 0.0
+        share = share_cnt if count_first else share_mad
         winners_breakdown.append({
             "winner_name": entry["winner_name"],
             "wins_count": entry["wins_count"],
             "total_mad": round(entry["total_mad"], 2),
             "share_pct": share,
+            "share_count_pct": share_cnt,
+            "share_mad_pct": share_mad,
         })
 
-    winners_breakdown.sort(key=lambda x: (-x["total_mad"], -x["wins_count"]))
+    winners_breakdown.sort(
+        key=(lambda x: (-x["wins_count"], -x["total_mad"])) if count_first else (lambda x: (-x["total_mad"], -x["wins_count"]))
+    )
     distinct_winners_count = len([w for w in winners_breakdown if w["winner_name"] != "Non précisé"]) or len(winners_breakdown)
     top_winner_name = winners_breakdown[0]["winner_name"] if winners_breakdown else None
     top_winner_share_pct = winners_breakdown[0]["share_pct"] if winners_breakdown else 0.0
@@ -132,7 +138,7 @@ class BuyerRadar:
             .where(Award.status == "Attribué")
             .where(and_(*conditions))
             .group_by(Award.buyer_name_raw)
-            .order_by(desc("total_mad"), desc("total_contracts"))
+            .order_by(desc("total_contracts"), desc("total_mad"))
             .limit(limit)
         )
         res = await self.session.execute(stmt)
@@ -167,6 +173,212 @@ class BuyerRadar:
             if getattr(r, "buyer_name", None)
         ]
 
+    async def _get_ao_buyers_ranking(
+        self,
+        *,
+        year: Optional[int],
+        buyer_keyword: Optional[str],
+        title_keyword: Optional[str],
+        winner_keyword: Optional[str],
+        nature: Optional[str],
+        alert_filter: str,
+        limit: int,
+    ) -> List[Dict[str, Any]]:
+        """Ranks public buyers by Appel d'Offres (AO) count, priced volume, estimation MO, and active AO pipeline."""
+        is_pg = _is_postgres_session(self.session)
+        has_null_sec = await _has_null_sector_slug(self.session) if is_pg else True
+        nature_expr = build_nature_filter_expr(nature, include_legacy_fallback=has_null_sec)
+        is_ao_expr = _is_ao_award_expr()
+        named_expr = _named_winner_expr()
+
+        stmt = (
+            select(
+                Award.buyer_name_raw,
+                func.count(Award.id).label("ao_count"),
+                func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("ao_priced_count"),
+                func.coalesce(func.sum(Award.amount_ttc), 0).label("ao_total_mad"),
+                func.coalesce(func.sum(AoDetail.estimation_mad), 0).label("ao_estimated_mad"),
+                func.sum(case((named_expr, 1), else_=0)).label("named_ao_count"),
+            )
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+            .where(Award.status == "Attribué")
+            .where(is_ao_expr)
+        )
+        if year and int(year) > 0:
+            yr_start, yr_end = _year_bounds(int(year))
+            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
+        if buyer_keyword and buyer_keyword.strip():
+            stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
+        if title_keyword and title_keyword.strip():
+            stmt = stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+        if winner_keyword and winner_keyword.strip():
+            stmt = stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+        if nature_expr is not None:
+            stmt = stmt.where(nature_expr)
+
+        stmt = (
+            stmt.group_by(Award.buyer_name_raw)
+            .order_by(desc("ao_count"), desc("ao_total_mad"))
+            .limit(max(limit * 2, 60))
+        )
+        rows = (await self.session.execute(stmt)).all()
+        if not rows:
+            return []
+
+        buyer_names = [r.buyer_name_raw for r in rows if getattr(r, "buyer_name_raw", None)]
+        buyer_awards_map: Dict[str, List[Dict[str, Any]]] = {bn: [] for bn in buyer_names}
+        open_ao_map: Dict[str, int] = {}
+
+        if buyer_names:
+            detail_stmt = (
+                select(
+                    Award.buyer_name_raw,
+                    Award.title_raw,
+                    Award.winner_name,
+                    Award.amount_ttc,
+                    Award.sector_slug,
+                )
+                .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                .where(Award.buyer_name_raw.in_(buyer_names))
+                .where(Award.status == "Attribué")
+                .where(is_ao_expr)
+            )
+            if year and int(year) > 0:
+                yr_start, yr_end = _year_bounds(int(year))
+                detail_stmt = detail_stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
+            if title_keyword and title_keyword.strip():
+                detail_stmt = detail_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+            if winner_keyword and winner_keyword.strip():
+                detail_stmt = detail_stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+            if nature_expr is not None:
+                detail_stmt = detail_stmt.where(nature_expr)
+            try:
+                for row in (await self.session.execute(detail_stmt)).all():
+                    b_raw = row[0] if isinstance(row, tuple) or hasattr(row, "_mapping") else getattr(row, "buyer_name_raw", None)
+                    t_raw = row[1] if isinstance(row, tuple) or hasattr(row, "_mapping") else getattr(row, "title_raw", None)
+                    w_name = row[2] if isinstance(row, tuple) or hasattr(row, "_mapping") else getattr(row, "winner_name", None)
+                    amt = row[3] if isinstance(row, tuple) or hasattr(row, "_mapping") else getattr(row, "amount_ttc", 0.0)
+                    s_slug = row[4] if (isinstance(row, tuple) or hasattr(row, "_mapping")) and len(row) > 4 else getattr(row, "sector_slug", None)
+                    if not isinstance(b_raw, str) or not isinstance(t_raw, str):
+                        continue
+                    buyer_awards_map.setdefault(b_raw, []).append({
+                        "title": t_raw,
+                        "sector_slug": s_slug if isinstance(s_slug, str) else None,
+                        "winner_name": w_name if isinstance(w_name, str) else "",
+                        "amount_ttc": float(amt or 0.0),
+                    })
+            except Exception:
+                pass
+
+            try:
+                open_stmt = (
+                    select(
+                        Buyer.official_name,
+                        func.count(Tender.portal_id).label("open_ao_cnt"),
+                    )
+                    .join(Buyer, Tender.buyer_id == Buyer.id)
+                    .where(Buyer.official_name.in_(buyer_names))
+                    .where(Tender.source_type == "ao")
+                    .where(Tender.status == "active")
+                    .group_by(Buyer.official_name)
+                )
+                for orow in (await self.session.execute(open_stmt)).all():
+                    if getattr(orow, "official_name", None):
+                        open_ao_map[orow.official_name] = _safe_int_col(orow, "open_ao_cnt", 0)
+            except Exception:
+                pass
+
+        results: List[Dict[str, Any]] = []
+        for r in rows:
+            bn = r.buyer_name_raw
+            ao_cnt = int(r.ao_count or 0)
+            ao_priced = _safe_int_col(r, "ao_priced_count", 0)
+            ao_unpriced = max(0, ao_cnt - ao_priced)
+            ao_mad = round(float(r.ao_total_mad or 0.0), 2)
+            ao_est = round(float(getattr(r, "ao_estimated_mad", 0.0) or 0.0), 2)
+            named_cnt = _safe_int_col(r, "named_ao_count", 0)
+            open_cnt = open_ao_map.get(bn, 0)
+            b_items = buyer_awards_map.get(bn, [])
+
+            sec_counts: Dict[str, Dict[str, Any]] = {}
+            for item in b_items:
+                slug = item.get("sector_slug")
+                lbl = sector_label_for_slug(slug) if slug else classify_award_nature(item["title"])
+                entry = sec_counts.setdefault(lbl, {"ligne_label": lbl, "contracts_count": 0, "total_spent_mad": 0.0})
+                entry["contracts_count"] += 1
+                entry["total_spent_mad"] += float(item.get("amount_ttc") or 0.0)
+            top_ligne = None
+            if sec_counts:
+                top_s = sorted(sec_counts.values(), key=lambda s: (-s["contracts_count"], -s["total_spent_mad"]))[0]
+                top_ligne = {
+                    "ligne_label": top_s["ligne_label"],
+                    "contracts_count": top_s["contracts_count"],
+                    "bdc_count": top_s["contracts_count"],
+                    "total_spent_mad": round(top_s["total_spent_mad"], 2),
+                    "share_count_pct": round((top_s["contracts_count"] / ao_cnt) * 100.0, 1) if ao_cnt > 0 else 0.0,
+                }
+
+            named_only_items = [
+                it for it in b_items
+                if (it.get("winner_name") or "").strip() not in ("", "—", AO_PLACEHOLDER_WINNER)
+            ]
+            overall_conc = _compute_concentration_metrics(named_only_items) if named_only_items else {
+                "distinct_winners_count": 0,
+                "top_winner_name": None,
+                "top_winner_share_pct": 0.0,
+                "hhi_index": 0,
+                "competition_verdict": "pv_pending" if ao_cnt > 0 else "single",
+            }
+            priced_pct = round((ao_priced / ao_cnt) * 100.0, 1) if ao_cnt > 0 else 0.0
+
+            if alert_filter == "priced" and ao_priced <= 0:
+                continue
+            if alert_filter == "open_ao" and open_cnt <= 0:
+                continue
+            if alert_filter == "monopoly" and overall_conc.get("competition_verdict") != "monopoly":
+                continue
+
+            parts = [f"{ao_cnt} AO attribué(s) ({ao_priced} chiffré(s) · {ao_unpriced} N/P)"]
+            if ao_est > 0 and ao_mad <= 0:
+                parts.append(f"Est. MO : {round(ao_est):,} DH".replace(",", " "))
+            if open_cnt > 0:
+                parts.append(f"{open_cnt} AO actif(s)")
+
+            results.append({
+                "buyer_name": bn,
+                "year": year or 0,
+                "source_type": "ao",
+                "bdc_count": 0,
+                "ao_count": ao_cnt,
+                "ao_priced_count": ao_priced,
+                "ao_unpriced_count": ao_unpriced,
+                "ao_priced_pct": priced_pct,
+                "ao_total_mad": ao_mad,
+                "ao_estimated_mad": ao_est,
+                "ao_avg_mad": round(ao_mad / ao_priced, 2) if ao_priced > 0 else 0.0,
+                "named_ao_count": named_cnt,
+                "unnamed_ao_count": max(0, ao_cnt - named_cnt),
+                "open_ao_count": open_cnt,
+                "total_spent_mad": ao_mad,
+                "avg_bdc_mad": round(ao_mad / ao_priced, 2) if ao_priced > 0 else 0.0,
+                "budget_exhaustion_pct": priced_pct,
+                "cap_ratio": 0.0,
+                "cap_status": "ao_mode",
+                "upcoming_ao_signal": open_cnt > 0,
+                "signal_rationale": " · ".join(parts),
+                "lignes_count": len(sec_counts),
+                "top_ligne": top_ligne,
+                "distinct_winners_count": overall_conc["distinct_winners_count"],
+                "competition_verdict": overall_conc["competition_verdict"],
+                "top_winner_name": overall_conc["top_winner_name"],
+                "top_winner_share_pct": overall_conc["top_winner_share_pct"],
+            })
+            if len(results) >= limit:
+                break
+
+        return results
+
     async def get_buyer_spending_velocity(
         self,
         year: Optional[int] = None,
@@ -176,11 +388,24 @@ class BuyerRadar:
         nature: Optional[str] = None,
         alert_filter: str = "all",
         limit: int = 30,
+        source_type: str = "bdc",
     ) -> List[Dict[str, Any]]:
         """
-        Calculates cumulative annual BDC spend per public buyer and flags
-        those approaching the 500,000 MAD statutory limit (Article 91).
+        Calculates cumulative annual BDC spend per public buyer against the 500,000 MAD limit
+        (Article 91), or ranks public buyers by AO volume & contract counts when `source_type='ao'`.
         """
+        st_clean = (source_type or "bdc").strip().lower()
+        if st_clean == "ao":
+            return await self._get_ao_buyers_ranking(
+                year=year,
+                buyer_keyword=buyer_keyword,
+                title_keyword=title_keyword,
+                winner_keyword=winner_keyword,
+                nature=nature,
+                alert_filter=alert_filter,
+                limit=limit,
+            )
+
         target_year = year or datetime.now().year
         is_pg = _is_postgres_session(self.session)
         has_null_sec = await _has_null_sector_slug(self.session) if is_pg else True
@@ -337,22 +562,33 @@ class BuyerRadar:
                 select(
                     Award.buyer_name_raw,
                     func.count(Award.id).label("ao_count"),
-                    func.sum(Award.amount_ttc).label("ao_total_mad"),
+                    func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("ao_priced_count"),
+                    func.coalesce(func.sum(Award.amount_ttc), 0).label("ao_total_mad"),
+                    func.coalesce(func.sum(AoDetail.estimation_mad), 0).label("ao_estimated_mad"),
                 )
                 .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
                 .where(Award.buyer_name_raw.in_(buyer_names))
                 .where(Award.status == "Attribué")
                 .where(is_ao_expr)
                 .where(Award.published_at >= yr_start)
                 .where(Award.published_at < yr_end)
-                .group_by(Award.buyer_name_raw)
             )
+            if title_keyword and title_keyword.strip():
+                ao_agg_stmt = ao_agg_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
+            if winner_keyword and winner_keyword.strip():
+                ao_agg_stmt = ao_agg_stmt.where(Award.winner_name.ilike(f"%{winner_keyword.strip()}%"))
+            if nature_expr is not None:
+                ao_agg_stmt = ao_agg_stmt.where(nature_expr)
+            ao_agg_stmt = ao_agg_stmt.group_by(Award.buyer_name_raw)
             try:
                 ao_agg_res = await self.session.execute(ao_agg_stmt)
                 for ar in ao_agg_res.all():
                     buyer_ao_map[ar.buyer_name_raw] = {
                         "ao_count": int(ar.ao_count or 0),
+                        "ao_priced_count": _safe_int_col(ar, "ao_priced_count", 0),
                         "ao_total_mad": round(float(ar.ao_total_mad or 0.0), 2),
+                        "ao_estimated_mad": round(float(getattr(ar, "ao_estimated_mad", 0.0) or 0.0), 2),
                     }
             except Exception:
                 pass
@@ -437,9 +673,12 @@ class BuyerRadar:
             results.append({
                 "buyer_name": r.buyer_name_raw,
                 "year": target_year,
+                "source_type": st_clean,
                 "bdc_count": r.bdc_count,
                 "ao_count": buyer_ao_map.get(r.buyer_name_raw, {}).get("ao_count", 0),
+                "ao_priced_count": buyer_ao_map.get(r.buyer_name_raw, {}).get("ao_priced_count", 0),
                 "ao_total_mad": buyer_ao_map.get(r.buyer_name_raw, {}).get("ao_total_mad", 0.0),
+                "ao_estimated_mad": buyer_ao_map.get(r.buyer_name_raw, {}).get("ao_estimated_mad", 0.0),
                 "total_spent_mad": spent,
                 "avg_bdc_mad": round(float(r.avg_bdc_mad or 0.0), 2),
                 "budget_exhaustion_pct": round(exhaustion_pct, 1),
@@ -570,6 +809,12 @@ class BuyerRadar:
                 "buyer_name": buyer_name,
                 "found": False,
                 "source_type": st_clean,
+                "default_metric": "count" if st_clean == "ao" else "mad",
+                "priced_count": 0,
+                "unpriced_count": 0,
+                "priced_ratio_pct": 0.0,
+                "estimated_total_mad": 0.0,
+                "unnamed_ao_count": 0,
                 "active_year": target_year,
                 "years_available": years_available,
                 "lignes_budgetaires": [],
@@ -685,6 +930,16 @@ class BuyerRadar:
         total_ao_mad = round(sum(x["amount_ttc"] for x in ao_awards), 2)
         combined_volume_mad = round(total_bdc_mad + total_ao_mad, 2)
         total_volume_mad = round(sum(x["amount_ttc"] for x in scoped_awards), 2)
+        scoped_count = len(scoped_awards)
+        priced_vals = [x["amount_ttc"] for x in scoped_awards if (x.get("amount_ttc") or 0.0) > 0]
+        priced_count = len(priced_vals)
+        unpriced_count = max(0, scoped_count - priced_count)
+        priced_ratio_pct = round((priced_count / scoped_count) * 100.0, 1) if scoped_count else 0.0
+        estimated_total_mad = round(
+            sum(float(x["estimation_mad"]) for x in scoped_awards if x.get("estimation_mad") and float(x["estimation_mad"]) > 0),
+            2,
+        )
+        default_metric = "count" if ((st_clean == "ao" and priced_ratio_pct < 50.0) or total_volume_mad <= 0) else "mad"
 
         channel_mix = {
             "bdc_count": len(all_bdcs),
@@ -698,9 +953,12 @@ class BuyerRadar:
 
         # Before-Sales 360: Top winning competitors at this buyer (within active source_type scope)
         winner_groups: Dict[str, Dict[str, Any]] = {}
+        unnamed_ao_count = 0
         for x in scoped_awards:
             w_raw = (x.get("winner_name") or "").strip()
             if not w_raw or w_raw in ("—", AO_PLACEHOLDER_WINNER):
+                if x.get("source_type") == "ao":
+                    unnamed_ao_count += 1
                 continue
             w_key = company_group_key(w_raw) or w_raw.lower()
             entry = winner_groups.setdefault(
@@ -708,6 +966,7 @@ class BuyerRadar:
                 {
                     "winner_name": w_raw,
                     "wins_count": 0,
+                    "priced_wins": 0,
                     "bdc_wins": 0,
                     "ao_wins": 0,
                     "total_mad": 0.0,
@@ -724,7 +983,10 @@ class BuyerRadar:
                 entry["ao_wins"] += 1
             else:
                 entry["bdc_wins"] += 1
-            entry["total_mad"] += float(x.get("amount_ttc") or 0.0)
+            amt_x = float(x.get("amount_ttc") or 0.0)
+            if amt_x > 0:
+                entry["priced_wins"] += 1
+                entry["total_mad"] += amt_x
             if x.get("devis_count") is not None:
                 entry["devis_sum"] += float(x["devis_count"])
                 entry["devis_cnt"] += 1
@@ -734,18 +996,26 @@ class BuyerRadar:
         top_winners: List[Dict[str, Any]] = []
         for entry in winner_groups.values():
             top_secs = [s for s, _ in sorted(entry["_sectors"].items(), key=lambda kv: -kv[1])[:2]]
+            sh_cnt = round((entry["wins_count"] / scoped_count) * 100.0, 1) if scoped_count > 0 else 0.0
+            sh_mad = round((entry["total_mad"] / total_volume_mad) * 100.0, 1) if total_volume_mad > 0 else 0.0
             top_winners.append({
                 "winner_name": entry["winner_name"],
                 "wins_count": entry["wins_count"],
+                "priced_wins": entry["priced_wins"],
                 "bdc_wins": entry["bdc_wins"],
                 "ao_wins": entry["ao_wins"],
                 "total_mad": round(entry["total_mad"], 2),
-                "share_pct": round((entry["total_mad"] / total_volume_mad) * 100.0, 1) if total_volume_mad > 0 else 0.0,
+                "avg_ticket_mad": round(entry["total_mad"] / entry["priced_wins"], 2) if entry["priced_wins"] > 0 else 0.0,
+                "share_pct": sh_cnt if default_metric == "count" else sh_mad,
+                "share_count_pct": sh_cnt,
+                "share_mad_pct": sh_mad,
                 "avg_devis": round(entry["devis_sum"] / entry["devis_cnt"], 1) if entry["devis_cnt"] > 0 else None,
                 "last_awarded_at": entry["last_awarded_at"],
                 "top_sectors": top_secs,
             })
-        top_winners.sort(key=lambda w: (-w["total_mad"], -w["wins_count"]))
+        top_winners.sort(
+            key=(lambda w: (-w["wins_count"], -w["total_mad"])) if default_metric == "count" else (lambda w: (-w["total_mad"], -w["wins_count"]))
+        )
 
         # Before-Sales 360: Sector breakdown across scoped awards
         sec_map: Dict[str, Dict[str, Any]] = {}
@@ -781,37 +1051,52 @@ class BuyerRadar:
 
         sector_breakdown: List[Dict[str, Any]] = []
         for s_entry in sec_map.values():
+            sh_cnt = round((s_entry["contracts_count"] / scoped_count) * 100.0, 1) if scoped_count > 0 else 0.0
+            sh_mad = round((s_entry["total_mad"] / total_volume_mad) * 100.0, 1) if total_volume_mad > 0 else 0.0
             sector_breakdown.append({
                 "slug": s_entry["slug"],
                 "label": s_entry["label"],
                 "contracts_count": s_entry["contracts_count"],
+                "priced_count": s_entry["priced_count"],
+                "unpriced_count": max(0, s_entry["contracts_count"] - s_entry["priced_count"]),
                 "bdc_count": s_entry["bdc_count"],
                 "ao_count": s_entry["ao_count"],
                 "total_mad": round(s_entry["total_mad"], 2),
-                "share_pct": round((s_entry["total_mad"] / total_volume_mad) * 100.0, 1) if total_volume_mad > 0 else round((s_entry["contracts_count"] / max(len(scoped_awards), 1)) * 100.0, 1),
+                "share_pct": sh_cnt if default_metric == "count" else sh_mad,
+                "share_count_pct": sh_cnt,
+                "share_mad_pct": sh_mad,
                 "avg_ticket_mad": round(s_entry["total_mad"] / s_entry["priced_count"], 2) if s_entry["priced_count"] > 0 else 0.0,
                 "avg_devis": round(s_entry["devis_sum"] / s_entry["devis_cnt"], 1) if s_entry["devis_cnt"] > 0 else None,
             })
-        sector_breakdown.sort(key=lambda s: (-s["total_mad"], -s["contracts_count"]))
+        sector_breakdown.sort(
+            key=(lambda s: (-s["contracts_count"], -s["total_mad"])) if default_metric == "count" else (lambda s: (-s["total_mad"], -s["contracts_count"]))
+        )
 
         # Before-Sales 360: Monthly seasonality (1..12)
         month_names = ["Jan", "Fév", "Mar", "Avr", "Mai", "Jun", "Jul", "Aoû", "Sep", "Oct", "Nov", "Déc"]
         monthly_bins = {
-            m: {"month": m, "label": month_names[m - 1], "count": 0, "bdc_count": 0, "ao_count": 0, "total_mad": 0.0}
+            m: {"month": m, "label": month_names[m - 1], "count": 0, "priced_count": 0, "bdc_count": 0, "ao_count": 0, "total_mad": 0.0, "estimated_mad": 0.0}
             for m in range(1, 13)
         }
+        dated_count = 0
         for x in scoped_awards:
             m = x.get("_month")
             if m in monthly_bins:
+                dated_count += 1
+                amt_x = float(x.get("amount_ttc") or 0.0)
+                est_x = float(x.get("estimation_mad") or 0.0)
                 monthly_bins[m]["count"] += 1
                 if x["source_type"] == "ao":
                     monthly_bins[m]["ao_count"] += 1
                 else:
                     monthly_bins[m]["bdc_count"] += 1
-                monthly_bins[m]["total_mad"] = round(monthly_bins[m]["total_mad"] + float(x.get("amount_ttc") or 0.0), 2)
+                if amt_x > 0:
+                    monthly_bins[m]["priced_count"] += 1
+                    monthly_bins[m]["total_mad"] = round(monthly_bins[m]["total_mad"] + amt_x, 2)
+                if est_x > 0:
+                    monthly_bins[m]["estimated_mad"] = round(monthly_bins[m]["estimated_mad"] + est_x, 2)
         monthly_seasonality = [monthly_bins[m] for m in range(1, 13)]
 
-        priced_vals = [x["amount_ttc"] for x in scoped_awards if (x.get("amount_ttc") or 0.0) > 0]
         price_corridor = _compute_price_corridor(priced_vals)
         ticket_distribution = _compute_ticket_distribution(scoped_awards, total_volume_mad, source_type=st_clean)
         ao_analytics = _compute_ao_analytics(ao_awards if st_clean != "bdc" else [])
@@ -856,21 +1141,33 @@ class BuyerRadar:
         price_compression_pct = round(((high_med - low_med) / low_med) * 100.0, 1) if (low_med > 0 and high_med > 0) else None
 
         # Supplier concentration at this buyer
+        winners_by_count = sorted(top_winners, key=lambda w: (-int(w["wins_count"]), -float(w["total_mad"])))
         top1_winner = top_winners[0] if top_winners else None
         top1_share_pct = round(float(top1_winner["share_pct"]), 1) if top1_winner else 0.0
         top3_share_pct = round(min(100.0, sum(float(w["share_pct"]) for w in top_winners[:3])), 1)
+        top1_count_share_pct = round(float(winners_by_count[0]["share_count_pct"]), 1) if winners_by_count else 0.0
+        top3_count_share_pct = round(min(100.0, sum(float(w["share_count_pct"]) for w in winners_by_count[:3])), 1)
         repeat_winners_count = sum(1 for w in top_winners if w["wins_count"] >= 2)
         supplier_concentration = {
             "top1_winner_name": top1_winner["winner_name"] if top1_winner else None,
             "top1_share_pct": top1_share_pct,
             "top3_share_pct": top3_share_pct,
+            "top1_count_share_pct": top1_count_share_pct,
+            "top3_count_share_pct": top3_count_share_pct,
             "repeat_winners_count": repeat_winners_count,
+            "unnamed_ao_count": unnamed_ao_count,
+            "unnamed_ao_pct": round((unnamed_ao_count / scoped_count) * 100.0, 1) if scoped_count else 0.0,
         }
 
-        # Monthly trend (peak, Q4 share, 90d velocity)
+        # Monthly trend (peak, Q4 share, 90d velocity — count + value aware)
         q4_mad = sum(monthly_bins[m]["total_mad"] for m in (10, 11, 12))
-        q4_share_pct = round((q4_mad / total_volume_mad) * 100.0, 1) if total_volume_mad > 0 else 0.0
-        peak_entry = max(monthly_seasonality, key=lambda m: (m["total_mad"], m["count"]))
+        q4_count = sum(monthly_bins[m]["count"] for m in (10, 11, 12))
+        q4_mad_pct = round((q4_mad / total_volume_mad) * 100.0, 1) if total_volume_mad > 0 else 0.0
+        q4_count_pct = round((q4_count / dated_count) * 100.0, 1) if dated_count > 0 else 0.0
+        q4_share_pct = q4_count_pct if default_metric == "count" else q4_mad_pct
+        peak_entry_mad = max(monthly_seasonality, key=lambda m: (m["total_mad"], m["count"]))
+        peak_entry_count = max(monthly_seasonality, key=lambda m: (m["count"], m["total_mad"]))
+        peak_entry = peak_entry_count if default_metric == "count" else peak_entry_mad
         cutoff_90 = datetime.now(timezone.utc) - timedelta(days=90)
         wins_90d = 0
         mad_90d = 0.0
@@ -885,7 +1182,11 @@ class BuyerRadar:
             "months": monthly_seasonality,
             "peak_month": peak_entry["month"] if peak_entry["count"] > 0 else None,
             "peak_label": peak_entry["label"] if peak_entry["count"] > 0 else None,
+            "peak_month_by_count": peak_entry_count["month"] if peak_entry_count["count"] > 0 else None,
+            "peak_label_by_count": peak_entry_count["label"] if peak_entry_count["count"] > 0 else None,
             "q4_share_pct": q4_share_pct,
+            "q4_count_pct": q4_count_pct,
+            "q4_mad_pct": q4_mad_pct,
             "wins_90d": wins_90d,
             "mad_90d": round(mad_90d, 2),
         }
@@ -1006,6 +1307,15 @@ class BuyerRadar:
                 "title": f"Taux d'infructueux notable : {other_counts.get('Infructueux', 0)} marché(s)",
                 "detail": "Vérifier strictement les pièces administratives, échantillons et prix plafonds avant dépôt.",
             })
+        if scoped_count > 0 and (unpriced_count > 0 or unnamed_ao_count > 0) and (st_clean == "ao" or priced_ratio_pct < 50.0):
+            pv_hint = f" {unnamed_ao_count} AO attribué(s) sans nom publié (voir PV PDF)." if unnamed_ao_count > 0 else ""
+            est_hint = f" Estimations MO de réf. : {round(estimated_total_mad):,} DH.".replace(",", " ") if estimated_total_mad > 0 else ""
+            before_sales_insights.append({
+                "tone": "cyan",
+                "icon": "📊",
+                "title": f"Couverture prix AO : {priced_count}/{scoped_count} chiffré(s) ({priced_ratio_pct}%)",
+                "detail": f"Classement basé en priorité sur le nombre de marchés.{pv_hint}{est_hint}",
+            })
 
         recent_awards = [
             {k: v for k, v in x.items() if k not in ("_month", "_pub_dt")}
@@ -1016,6 +1326,12 @@ class BuyerRadar:
             "buyer_name": buyer_name,
             "found": True,
             "source_type": st_clean,
+            "default_metric": default_metric,
+            "priced_count": priced_count,
+            "unpriced_count": unpriced_count,
+            "priced_ratio_pct": priced_ratio_pct,
+            "estimated_total_mad": estimated_total_mad,
+            "unnamed_ao_count": unnamed_ao_count,
             "scoped_empty": len(scoped_awards) == 0,
             "active_year": target_year,
             "years_available": years_available,
@@ -1047,10 +1363,15 @@ class BuyerRadar:
             "recent_awards": recent_awards,
             "summary_kpis": {
                 "total_contracts": len(scoped_awards),
+                "priced_count": priced_count,
+                "unpriced_count": unpriced_count,
+                "priced_ratio_pct": priced_ratio_pct,
                 "total_volume_mad": total_volume_mad,
+                "estimated_total_mad": estimated_total_mad,
                 "avg_ticket_mad": round(sum(priced_vals) / len(priced_vals), 2) if priced_vals else 0.0,
                 "avg_devis": avg_devis,
                 "unique_winners_count": len(winner_groups),
+                "unnamed_ao_count": unnamed_ao_count,
                 "top_winner_share_pct": top_winners[0]["share_pct"] if top_winners else 0.0,
             },
             "reconciliation": {
@@ -1104,6 +1425,7 @@ class BuyerRadar:
                     extract("month", Tender.published_at).label("month"),
                     func.count(func.distinct(Tender.portal_id)).label("awards_count"),
                     func.sum(func.coalesce(Award.amount_ttc, AoDetail.estimation_mad, 0)).label("monthly_mad"),
+                    func.sum(case((func.coalesce(Award.amount_ttc, AoDetail.estimation_mad, 0) > 0, 1), else_=0)).label("priced_count"),
                     func.avg(Award.devis_received_count).label("avg_devis"),
                     func.count(func.distinct(Buyer.official_name)).label("unique_buyers"),
                     func.count(func.distinct(func.date(Tender.published_at))).label("active_days"),
@@ -1132,7 +1454,8 @@ class BuyerRadar:
                 select(
                     extract("month", Award.published_at).label("month"),
                     func.count(Award.id).label("awards_count"),
-                    func.sum(Award.amount_ttc).label("monthly_mad"),
+                    func.coalesce(func.sum(Award.amount_ttc), 0).label("monthly_mad"),
+                    func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_count"),
                     func.avg(Award.devis_received_count).label("avg_devis"),
                     func.count(func.distinct(Award.buyer_name_raw)).label("unique_buyers"),
                     func.count(func.distinct(func.date(Award.published_at))).label("active_days"),
@@ -1235,6 +1558,7 @@ class BuyerRadar:
             }
 
         row_by_month: Dict[int, Dict[str, Any]] = {}
+        priced_total = 0
         for r in rows:
             if getattr(r, "month", None) is None:
                 continue
@@ -1245,6 +1569,7 @@ class BuyerRadar:
             cnt = int(cnt_raw) if isinstance(cnt_raw, (int, float, Decimal)) else 0
             mad_raw = getattr(r, "monthly_mad", 0.0)
             mad = float(mad_raw) if isinstance(mad_raw, (int, float, Decimal)) else 0.0
+            p_cnt = _safe_int_col(r, "priced_count", cnt if mad > 0 else 0)
             avg_d_raw = getattr(r, "avg_devis", None)
             avg_d = (
                 round(float(avg_d_raw), 1)
@@ -1261,6 +1586,7 @@ class BuyerRadar:
 
             total_spend += mad
             total_awards += cnt
+            priced_total += p_cnt
             if m in [10, 11, 12]:
                 q4_spend += mad
                 q4_awards += cnt
@@ -1268,8 +1594,9 @@ class BuyerRadar:
             entry = {
                 "month": m,
                 "awards_count": cnt,
+                "priced_count": p_cnt,
                 "total_mad": round(mad, 2),
-                "avg_ticket_mad": round(mad / cnt, 2) if cnt > 0 else 0.0,
+                "avg_ticket_mad": round(mad / p_cnt, 2) if p_cnt > 0 else 0.0,
                 "avg_devis": avg_d,
                 "unique_buyers": ub,
                 "active_days": active_days,
@@ -1287,6 +1614,7 @@ class BuyerRadar:
                 row_by_month.get(m, {
                     "month": m,
                     "awards_count": 0,
+                    "priced_count": 0,
                     "total_mad": 0.0,
                     "avg_ticket_mad": 0.0,
                     "avg_devis": None,
@@ -1300,14 +1628,20 @@ class BuyerRadar:
                 for m in range(1, 13)
             ]
 
+        default_metric = "count" if (total_spend <= 0 or (priced_total * 2 < total_awards)) else "mad"
         active_months = [x for x in monthly_stats if x["awards_count"] > 0]
-        peak_entry = max(active_months, key=lambda x: (x["total_mad"], x["awards_count"])) if active_months else None
-        # Sweet spot: active months scored by spend / avg_devis
+        peak_by_count = max(active_months, key=lambda x: (x["awards_count"], x["total_mad"])) if active_months else None
+        peak_by_mad = max(active_months, key=lambda x: (x["total_mad"], x["awards_count"])) if active_months else None
+        peak_entry = peak_by_count if default_metric == "count" else peak_by_mad
+        # Sweet spot: active months scored by spend / avg_devis (or count / avg_devis when unpriced)
         sweet_entry = None
         if active_months:
             with_devis = [x for x in active_months if x.get("avg_devis")]
             if with_devis:
-                sweet_entry = max(with_devis, key=lambda x: x["total_mad"] / max(1.0, float(x["avg_devis"])))
+                sweet_entry = max(
+                    with_devis,
+                    key=lambda x: (x["awards_count"] if default_metric == "count" else (x["total_mad"] if x["total_mad"] > 0 else x["awards_count"])) / max(1.0, float(x["avg_devis"])),
+                )
             else:
                 sweet_entry = peak_entry
 
@@ -1357,6 +1691,7 @@ class BuyerRadar:
         return {
             "monthly_distribution": monthly_stats,
             "date_basis": resolved_basis,
+            "default_metric": default_metric,
             "q4_concentration_pct": round(q4_concentration_pct, 1),
             "q4_awards_pct": round(q4_awards_pct, 1),
             "q4_normalized_count_pct": round(q4_normalized_count_pct, 1),
@@ -1364,8 +1699,10 @@ class BuyerRadar:
             "avg_day_coverage_pct": avg_day_coverage_pct,
             "covered_months": len(active_months),
             "peak_month": peak_entry["month"] if peak_entry else None,
+            "peak_month_by_count": peak_by_count["month"] if peak_by_count else None,
             "sweet_spot_month": sweet_entry["month"] if sweet_entry else None,
             "total_awards": total_awards,
+            "priced_awards": priced_total,
             "total_mad": round(total_spend, 2),
             "is_filtered_empty": False,
             "seasonality_insight": insight,
