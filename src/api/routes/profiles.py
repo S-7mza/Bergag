@@ -160,6 +160,104 @@ async def get_available_profiles(
     return res
 
 
+@router.get("/profiles/art91-mappings")
+async def get_art91_mappings_admin(
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Returns official Annexe 4 catalog, authority_scopes, legal_natures, and raw art91_mappings.yaml."""
+    from src.engine.art91_mapping import DEFAULT_MAPPINGS_PATH, load_art91_mappings
+
+    load_art91_mappings.cache_clear()
+    data = load_art91_mappings()
+    yaml_text = DEFAULT_MAPPINGS_PATH.read_text(encoding="utf-8") if DEFAULT_MAPPINGS_PATH.exists() else ""
+    return {
+        "file_name": "art91_mappings.yaml",
+        "version": data["version"],
+        "annexe4_catalog": data["annexe4_catalog"],
+        "legal_natures": data["legal_natures"],
+        "authority_scopes": data["authority_scopes"],
+        "yaml_content": yaml_text,
+    }
+
+
+@router.put("/profiles/art91-mappings")
+async def update_art91_mappings_admin(
+    payload: Dict[str, Any],
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Validates and saves art91_mappings.yaml (structured maps or raw YAML) and clears caches."""
+    from src.core.redis_bus import invalidate_radar_caches
+    from src.engine.art91_mapping import ART91_MAPPING_VERSION, DEFAULT_MAPPINGS_PATH, load_art91_mappings
+
+    current = load_art91_mappings()
+    catalog = dict(current.get("annexe4_catalog") or {})
+
+    if isinstance(payload.get("yaml_content"), str) and payload["yaml_content"].strip():
+        try:
+            parsed = yaml.safe_load(payload["yaml_content"])
+            if not isinstance(parsed, dict):
+                raise ValueError("Le document YAML doit être un objet clé/valeur.")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"YAML invalide : {exc}")
+        new_doc = parsed
+        catalog = dict(new_doc.get("annexe4_catalog") or catalog)
+    else:
+        auth_scopes = payload.get("authority_scopes")
+        legal_nats = payload.get("legal_natures")
+        if auth_scopes is not None and not isinstance(auth_scopes, dict):
+            raise HTTPException(status_code=400, detail="authority_scopes doit être un dictionnaire.")
+        if legal_nats is not None and not isinstance(legal_nats, dict):
+            raise HTTPException(status_code=400, detail="legal_natures doit être un dictionnaire.")
+        new_doc = {
+            "version": str(payload.get("version") or current.get("version") or ART91_MAPPING_VERSION),
+            "annexe4_catalog": catalog,
+            "legal_natures": {
+                str(k).strip(): str(v).strip()
+                for k, v in (legal_nats if legal_nats is not None else current.get("legal_natures", {})).items()
+                if str(k).strip() and str(v).strip()
+            },
+            "authority_scopes": {
+                str(k).strip(): str(v).strip()
+                for k, v in (auth_scopes if auth_scopes is not None else current.get("authority_scopes", {})).items()
+                if str(k).strip() and str(v).strip()
+            },
+        }
+
+    for raw_label, code in (new_doc.get("legal_natures") or {}).items():
+        if code not in catalog:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Code légal invalide '{code}' pour '{raw_label}' : doit appartenir à annexe4_catalog.",
+            )
+
+    DEFAULT_MAPPINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    rendered = yaml.safe_dump(new_doc, allow_unicode=True, sort_keys=False, width=120)
+    DEFAULT_MAPPINGS_PATH.write_text(rendered, encoding="utf-8")
+    load_art91_mappings.cache_clear()
+    await invalidate_radar_caches()
+
+    return {
+        "success": True,
+        "message": "art91_mappings.yaml enregistré et validé (Annexe 4).",
+        "version": new_doc.get("version"),
+        "legal_natures_count": len(new_doc.get("legal_natures") or {}),
+        "authority_scopes_count": len(new_doc.get("authority_scopes") or {}),
+    }
+
+
+@router.post("/profiles/art91-mappings/sync")
+async def sync_art91_mappings_db_admin(
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Re-applies art91_mappings.yaml + coverage ledger sync on existing DB records without portal scraping."""
+    from scripts.sync_art91_from_db import main as sync_art91_main
+    from src.engine.art91_mapping import load_art91_mappings
+
+    load_art91_mappings.cache_clear()
+    await sync_art91_main(dry_run=False)
+    return {"success": True, "message": "Synchronisation Art. 91 DB + YAML terminée."}
+
+
 @router.get("/profiles/{profile_id}")
 async def get_profile_detail(profile_id: str, user: User = Depends(get_current_user)):
     """Returns full details of an authorized sector profile including catalog items and weights."""

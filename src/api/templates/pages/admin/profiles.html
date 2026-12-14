@@ -3,7 +3,7 @@
 {% block title %}Profils YAML &amp; IA &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_profiles.js?v=20261212a"></script>
+<script src="/static/js/pages/admin_profiles.js?v=20261214a"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -20,6 +20,10 @@
                 </p>
             </div>
             <div class="flex items-center gap-2 flex-wrap shrink-0">
+                <button type="button" @click="openArt91Modal()"
+                        class="px-3.5 py-2 rounded-xl bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-bold shadow transition-colors">
+                    ⚖️ Mappings Art. 91 (Annexe 4)
+                </button>
                 <button type="button" @click="openCreateModal('')"
                         class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow transition-colors">
                     + Nouveau Profil YAML
@@ -403,6 +407,108 @@
                         class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
                     <span x-text="saving ? 'Validation...' : 'Valider &amp; Écrire YAML'"></span>
                 </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Art. 91 Legal Mappings Modal (art91_mappings.yaml) -->
+    <div x-show="art91Open" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3">
+        <div @click.away="art91Open = false" class="w-full max-w-3xl bg-[#11141b] border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/70">
+                <div>
+                    <h2 class="text-sm font-bold text-white">⚖️ Mappings Légaux Art. 91 (Décret 2-22-431 · Annexe 4)</h2>
+                    <p class="text-[11px] text-slate-400">Gérer <code class="font-mono">src/profiles/art91_mappings.yaml</code> : ordonnateurs &amp; natures officielles.</p>
+                </div>
+                <button type="button" @click="art91Open = false" class="text-slate-400 hover:text-white text-lg px-2">&times;</button>
+            </div>
+
+            <div class="px-5 pt-3 flex items-center gap-2 border-b border-slate-800/80 text-xs">
+                <button type="button" @click="art91Tab = 'authorities'"
+                        :class="art91Tab === 'authorities' ? 'border-b-2 border-amber-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
+                        class="pb-2 px-2">🏛️ Ordonnateurs (<span x-text="Object.keys(art91Authorities || {}).length"></span>)</button>
+                <button type="button" @click="art91Tab = 'natures'"
+                        :class="art91Tab === 'natures' ? 'border-b-2 border-emerald-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
+                        class="pb-2 px-2">📜 Natures Annexe 4 (<span x-text="Object.keys(art91Natures || {}).length"></span>)</button>
+                <button type="button" @click="art91Tab = 'yaml'"
+                        :class="art91Tab === 'yaml' ? 'border-b-2 border-indigo-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
+                        class="pb-2 px-2">📄 YAML brut</button>
+            </div>
+
+            <div class="p-5 overflow-y-auto space-y-4 text-xs flex-1">
+                <!-- Authorities Tab -->
+                <div x-show="art91Tab === 'authorities'" class="space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <input type="text" x-model="newAuthBuyer" placeholder="Nom acheteur portail (ex: CHU IBN SINA)"
+                               class="sm:col-span-6 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-100" />
+                        <input type="text" x-model="newAuthScope" placeholder="Clé ordonnateur (ex: ord_chu_ibn_sina)"
+                               class="sm:col-span-4 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl font-mono text-slate-100" />
+                        <button type="button" @click="addArt91Authority()"
+                                class="sm:col-span-2 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold">+ Ajouter</button>
+                    </div>
+                    <div class="divide-y divide-slate-800/70 border border-slate-800 rounded-xl bg-slate-950/60">
+                        <template x-for="[bName, ordKey] in Object.entries(art91Authorities || {})" :key="'auth-' + bName">
+                            <div class="px-3 py-2 flex items-center justify-between gap-2">
+                                <div class="min-w-0">
+                                    <span class="text-slate-200 font-medium" x-text="bName"></span>
+                                    <span class="text-slate-500 mx-1.5">&rarr;</span>
+                                    <span class="font-mono text-amber-300" x-text="ordKey"></span>
+                                </div>
+                                <button type="button" @click="removeArt91Authority(bName)" class="text-rose-400 hover:text-rose-300 text-[11px]">Supprimer</button>
+                            </div>
+                        </template>
+                        <div x-show="Object.keys(art91Authorities || {}).length === 0" class="px-3 py-4 text-center text-slate-500">
+                            Aucun ordonnateur mappé (tous les acheteurs restent « unresolved » par sécurité).
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Legal Natures Tab -->
+                <div x-show="art91Tab === 'natures'" class="space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <input type="text" x-model="newNatRaw" placeholder="Nature portail exacte..."
+                               class="sm:col-span-5 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-100" />
+                        <select x-model="newNatCode" class="sm:col-span-5 px-2.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-100">
+                            <option value="">-- Code Annexe 4 --</option>
+                            <template x-for="[code, meta] in Object.entries(art91Catalog || {})" :key="'cat-' + code">
+                                <option :value="code" x-text="'[' + (meta.macro_category || '') + '] ' + (meta.label || code)"></option>
+                            </template>
+                        </select>
+                        <button type="button" @click="addArt91Nature()"
+                                class="sm:col-span-2 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold">+ Ajouter</button>
+                    </div>
+                    <div class="divide-y divide-slate-800/70 border border-slate-800 rounded-xl bg-slate-950/60 max-h-64 overflow-y-auto">
+                        <template x-for="[rawStr, natCode] in Object.entries(art91Natures || {})" :key="'nat-' + rawStr">
+                            <div class="px-3 py-2 flex items-center justify-between gap-2">
+                                <div class="min-w-0">
+                                    <span class="text-slate-200" x-text="rawStr"></span>
+                                    <span class="text-slate-500 mx-1.5">&rarr;</span>
+                                    <span class="font-mono text-emerald-300" x-text="natCode"></span>
+                                </div>
+                                <button type="button" @click="removeArt91Nature(rawStr)" class="text-rose-400 hover:text-rose-300 text-[11px] shrink-0">Supprimer</button>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Raw YAML Tab -->
+                <div x-show="art91Tab === 'yaml'" class="space-y-2">
+                    <textarea rows="15" x-model="art91RawYaml" spellcheck="false"
+                              class="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl font-mono text-[11px] text-emerald-300 outline-none focus:border-indigo-500"></textarea>
+                </div>
+            </div>
+
+            <div class="px-5 py-3.5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-950/70">
+                <button type="button" @click="syncArt91Db()" :disabled="saving"
+                        class="px-3.5 py-2 rounded-xl bg-indigo-600/85 hover:bg-indigo-500 text-white text-xs font-bold">
+                    🔄 Synchroniser DB (sans ré-ingestion)
+                </button>
+                <div class="flex items-center gap-2">
+                    <button type="button" @click="art91Open = false" class="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs">Fermer</button>
+                    <button type="button" @click="saveArt91Mappings()" :disabled="saving"
+                            class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
+                        <span x-text="saving ? 'Enregistrement...' : '💾 Enregistrer YAML'"></span>
+                    </button>
+                </div>
             </div>
         </div>
     </div>

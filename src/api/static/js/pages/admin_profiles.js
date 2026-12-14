@@ -9,6 +9,18 @@ function adminProfilesPage() {
         loading: false,
         saving: false,
 
+        // Art. 91 YAML Mappings Modal state
+        art91Open: false,
+        art91Tab: 'authorities',
+        art91Catalog: {},
+        art91Authorities: {},
+        art91Natures: {},
+        art91RawYaml: '',
+        newAuthBuyer: '',
+        newAuthScope: '',
+        newNatRaw: '',
+        newNatCode: '',
+
         // Create / Clone Modal state
         createOpen: false,
         createForm: {
@@ -405,6 +417,95 @@ function adminProfilesPage() {
                     await this.fetchProfiles();
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Suppression refusée.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        async openArt91Modal() {
+            this.art91Open = true;
+            try {
+                const res = await window.BergagAPI.get('/api/profiles/art91-mappings');
+                if (!res.ok) {
+                    Alpine.store('app').showToast('Impossible de charger art91_mappings.yaml.', 'error');
+                    return;
+                }
+                const data = await res.json();
+                this.art91Catalog = data.annexe4_catalog || {};
+                this.art91Authorities = { ...(data.authority_scopes || {}) };
+                this.art91Natures = { ...(data.legal_natures || {}) };
+                this.art91RawYaml = data.yaml_content || '';
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur chargement Art. 91.', 'error');
+            }
+        },
+
+        addArt91Authority() {
+            const b = (this.newAuthBuyer || '').trim();
+            const k = (this.newAuthScope || '').trim();
+            if (!b || !k) return;
+            this.art91Authorities = { ...this.art91Authorities, [b]: k };
+            this.newAuthBuyer = '';
+            this.newAuthScope = '';
+        },
+
+        removeArt91Authority(bName) {
+            const next = { ...this.art91Authorities };
+            delete next[bName];
+            this.art91Authorities = next;
+        },
+
+        addArt91Nature() {
+            const raw = (this.newNatRaw || '').trim();
+            const code = (this.newNatCode || '').trim();
+            if (!raw || !code) return;
+            this.art91Natures = { ...this.art91Natures, [raw]: code };
+            this.newNatRaw = '';
+        },
+
+        removeArt91Nature(rawStr) {
+            const next = { ...this.art91Natures };
+            delete next[rawStr];
+            this.art91Natures = next;
+        },
+
+        async saveArt91Mappings() {
+            this.saving = true;
+            try {
+                const body = this.art91Tab === 'yaml'
+                    ? { yaml_content: this.art91RawYaml }
+                    : { authority_scopes: this.art91Authorities, legal_natures: this.art91Natures };
+                const res = await window.BergagAPI.request('/api/profiles/art91-mappings', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    Alpine.store('app').showToast(data.message || 'art91_mappings.yaml enregistré.', 'success');
+                    await this.openArt91Modal();
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde Art. 91.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            } finally {
+                this.saving = false;
+            }
+        },
+
+        async syncArt91Db() {
+            this.saving = true;
+            try {
+                const res = await window.BergagAPI.request('/api/profiles/art91-mappings/sync', { method: 'POST' });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    Alpine.store('app').showToast(data.message || 'Synchronisation DB terminée.', 'success');
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur synchronisation DB.', 'error');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
