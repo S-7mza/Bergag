@@ -84,8 +84,8 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "achat de matériel technique, de logiciels et de matériel informatique"
     line_item_signals:
-      strong: ["éclairage public", "candélabres", "luminaires LED", "débitmètre", "compteur d'eau", "électropompe", "protection cathodique", "compresseur", "groupe électrogène", "chaudière"]
-      contextual: ["matériel technique", "équipements hydromécaniques", "pièces de rechange industrielles"]
+      strong: ["éclairage public", "candélabres", "luminaires LED", "débitmètre", "compteur d'eau", "électropompe", "protection cathodique", "compresseur", "groupe électrogène", "chaudière", "pompes solaires", "panneaux solaires", "citernes souples"]
+      contextual: ["matériel technique", "équipements hydromécaniques", "pièces de rechange industrielles", "solaire"]
     line_item_exclusions: []
   annexe4_fourn_mobilier:
     macro_category: "Fournitures"
@@ -97,8 +97,14 @@ annexe4_catalog:
     macro_category: "Fournitures"
     label: "Carburants, lubrifiants et pneumatiques"
     line_item_signals:
-      strong: ["gasoil", "gazole", "carburant", "carburants", "lubrifiant", "lubrifiants", "vignettes carburant", "bons de carburant", "pneumatiques", "pneus"]
+      strong: ["gasoil", "gazole", "gaz-oil", "gaz oil", "carburant", "carburants", "lubrifiant", "lubrifiants", "vignettes carburant", "bons de carburant", "pneumatiques", "pneus"]
       contextual: ["essence", "diesel", "huile moteur"]
+  annexe4_fourn_agriculture_elevage:
+    macro_category: "Fournitures"
+    label: "Intrants agricoles, aliments de bétail, cheptel, plants et matériel d'élevage"
+    line_item_signals:
+      strong: ["aliments composés", "aliment composé", "alimentation du bétail", "intrants agricoles", "matériel d'élevage", "valorisation des produits agricoles", "chamelles", "vaches", "génisses", "palmier dattier", "brise vent", "sacherie", "conditionnement", "produits de terroir"]
+      contextual: ["emballage", "plants", "élevage", "agricole"]
   annexe4_fourn_medicaments_reactifs:
     macro_category: "Fournitures"
     label: "Produits pharmaceutiques, consommables médicaux et réactifs"
@@ -166,6 +172,11 @@ annexe4_catalog:
         - "élaboration des études techniques"
         - "suivi et contrôle des travaux"
         - "renforcement des capacités"
+        - "audit préalable"
+        - "assistance technique"
+        - "programme de formation"
+        - "journées d'études"
+      contextual: ["audit", "formation", "conseil", "étude technique"]
   annexe4_serv_entretien_mobilier_bureau:
     macro_category: "Services"
     default_work_type: "maintenance"
@@ -179,9 +190,15 @@ annexe4_catalog:
   annexe4_serv_impression_evenementiel:
     macro_category: "Services"
     label: "Impression, reliure, restauration, hébergement et organisation d'événements"
+    line_item_signals:
+      strong: ["frais de réception", "restauration", "hébergement", "organisation d'événements", "conférences", "congrès", "rencontres de sensibilisation", "édition d'impression", "frais d'édition", "portraits, fanions", "médailles et drapeaux", "salon international", "fournitures symboliques"]
+      contextual: ["impression", "reliure", "traiteur", "événementiel", "communication"]
   annexe4_serv_transport_courrier:
     macro_category: "Services"
     label: "Transport, déménagement et prestations postales"
+    line_item_signals:
+      strong: ["prestations postales", "courrier", "déménagement", "transport de marchandises", "tickets de visite", "billetterie"]
+      contextual: ["transport", "affranchissement"]
 
   # IV. HORS CHAMP ART. 91 (Concessions / Affermage)
   hors_champ_affermage_concession:

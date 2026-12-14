@@ -531,6 +531,61 @@ function adminProfilesPage() {
             }
         },
 
+        art91Unclassified: [],
+        art91UnclassifiedStats: null,
+        art91UnclassifiedLoading: false,
+        art91MissingPrompt: '',
+        art91UnclassifiedSearch: '',
+
+        get filteredArt91Unclassified() {
+            const q = (this.art91UnclassifiedSearch || '').trim().toLowerCase();
+            return (this.art91Unclassified || []).filter((it) => {
+                if (!q) return true;
+                const hay = `${it.sample_title || ''} ${it.detail_snippet || ''} ${it.sample_buyer || ''}`.toLowerCase();
+                return hay.includes(q);
+            });
+        },
+
+        async loadArt91Unclassified(force = false) {
+            if (this.art91UnclassifiedLoading) return;
+            if (!force && this.art91UnclassifiedStats) return;
+            this.art91UnclassifiedLoading = true;
+            try {
+                const res = await window.BergagAPI.get('/api/profiles/art91-mappings/unclassified?limit=80');
+                if (res.ok) {
+                    const d = await res.json();
+                    this.art91UnclassifiedStats = {
+                        total: d.total_bdc_awards || 0,
+                        classified: d.classified_count || 0,
+                        unclassified: d.unclassified_count || 0,
+                        distinct: d.distinct_patterns_count || 0,
+                        coverage_pct: d.coverage_pct ?? 0,
+                    };
+                    this.art91Unclassified = d.items || [];
+                    this.art91MissingPrompt = d.ai_missing_prompt || '';
+                } else {
+                    Alpine.store('app').showToast('Impossible de charger le rapport des avis non classés.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur chargement rapport Art. 91.', 'error');
+            } finally {
+                this.art91UnclassifiedLoading = false;
+            }
+        },
+
+        async generateAndCopyMissingArt91Prompt() {
+            if (!this.art91MissingPrompt) {
+                await this.loadArt91Unclassified(true);
+            }
+            if (!this.art91MissingPrompt) return;
+            try {
+                await navigator.clipboard.writeText(this.art91MissingPrompt);
+                Alpine.store('app').showToast('Prompt YAML (catégories manquantes) copié !', 'success');
+            } catch (e) {
+                Alpine.store('app').showToast('Prompt généré ci-dessous (copie manuelle requise).', 'info');
+            }
+        },
+
         async deleteArt91Request(reqId) {
             try {
                 const res = await window.BergagAPI.request(`/api/profiles/art91-mappings/requests/${encodeURIComponent(reqId)}`, { method: 'DELETE' });

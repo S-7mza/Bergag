@@ -435,6 +435,9 @@
                 <button type="button" @click="art91Tab = 'requests'"
                         :class="art91Tab === 'requests' ? 'border-b-2 border-cyan-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
                         class="pb-2 px-2">🤖 Demandes &amp; Prompt IA (<span x-text="art91Requests.length"></span>)</button>
+                <button type="button" @click="art91Tab = 'unclassified'; loadArt91Unclassified()"
+                        :class="art91Tab === 'unclassified' ? 'border-b-2 border-rose-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
+                        class="pb-2 px-2">📊 Rapport Non Classés (<span x-text="art91UnclassifiedStats ? art91UnclassifiedStats.distinct : '…'"></span>)</button>
             </div>
 
             <div class="p-5 overflow-y-auto space-y-4 text-xs flex-1">
@@ -527,6 +530,67 @@
                         <label class="block text-[10px] uppercase text-cyan-400 mb-1">Prompt IA sécurisé (prêt à copier)</label>
                         <textarea rows="9" readonly x-model="art91AiPrompt"
                                   class="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl font-mono text-[10px] text-cyan-200"></textarea>
+                    </div>
+                </div>
+
+                <!-- Unclassified BDC Report & Missing Categories Prompt Tab -->
+                <div x-show="art91Tab === 'unclassified'" class="space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                        <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+                            <span class="text-slate-300">Couverture YAML : <strong class="text-emerald-400" x-text="(art91UnclassifiedStats?.coverage_pct ?? 0) + '%'"></strong></span>
+                            <span class="text-slate-400">Classés : <strong class="text-white" x-text="art91UnclassifiedStats?.classified ?? '—'"></strong></span>
+                            <span class="text-rose-300">Non classés : <strong x-text="art91UnclassifiedStats?.unclassified ?? '—'"></strong></span>
+                            <span class="text-amber-300">Motifs distincts : <strong x-text="art91UnclassifiedStats?.distinct ?? '—'"></strong></span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" @click="loadArt91Unclassified(true)" :disabled="art91UnclassifiedLoading"
+                                    class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold border border-slate-700 disabled:opacity-50">
+                                <span x-text="art91UnclassifiedLoading ? 'Analyse...' : '🔄 Actualiser'"></span>
+                            </button>
+                            <button type="button" @click="generateAndCopyMissingArt91Prompt()" :disabled="art91UnclassifiedLoading"
+                                    class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold">
+                                ✨ Générer &amp; Copier Prompt YAML (Manquants)
+                            </button>
+                        </div>
+                    </div>
+
+                    <input type="search" x-model="art91UnclassifiedSearch"
+                           placeholder="Filtrer par objet, détail bordereau ou acheteur..."
+                           class="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 outline-none focus:border-rose-400" />
+
+                    <div class="divide-y divide-slate-800/70 border border-slate-800 rounded-xl bg-slate-950/60 max-h-56 overflow-y-auto">
+                        <div x-show="art91UnclassifiedLoading" class="px-3 py-5 text-center text-slate-400">
+                            Analyse des BDC + lignes de bordereau en cours...
+                        </div>
+                        <template x-for="u in filteredArt91Unclassified" :key="'uncls-' + u.key">
+                            <div class="px-3 py-2.5 flex items-start justify-between gap-3 text-[11px]">
+                                <div class="min-w-0 flex-1 space-y-1">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-200 font-mono text-[10px] font-bold"
+                                              x-text="u.occurrences + ' BDC'"></span>
+                                        <span class="font-semibold text-slate-100" x-text="u.sample_title"></span>
+                                    </div>
+                                    <div x-show="u.detail_snippet" class="text-[10px] text-amber-200/90 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1"
+                                         x-text="'📋 Détail Avis : ' + u.detail_snippet"></div>
+                                    <div class="text-[10px] font-mono text-slate-400"
+                                         x-text="(u.sample_buyer || 'Acheteur') + (u.sample_reference ? (' · ' + u.sample_reference) : '')"></div>
+                                </div>
+                                <div class="text-right shrink-0 space-y-1">
+                                    <div class="font-mono font-bold text-emerald-300" x-text="Math.round((u.total_mad || 0) / 1000) + 'k DH'"></div>
+                                    <a x-show="u.portal_id" :href="'/avis/' + u.portal_id" target="_blank"
+                                       class="inline-block px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-indigo-300 text-[10px]">Avis →</a>
+                                </div>
+                            </div>
+                        </template>
+                        <div x-show="!art91UnclassifiedLoading && filteredArt91Unclassified.length === 0" class="px-3 py-4 text-center text-slate-500">
+                            Aucun motif BDC non classé trouvé.
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-[10px] uppercase text-indigo-300 mb-1">Prompt d'amélioration `art91_mappings.yaml` (Objet + Détail Bordereau)</label>
+                        <textarea rows="8" readonly x-model="art91MissingPrompt"
+                                  class="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl font-mono text-[10px] text-indigo-200"></textarea>
                     </div>
                 </div>
             </div>

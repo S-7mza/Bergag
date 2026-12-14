@@ -7,8 +7,10 @@ from typing import Any, Dict, List
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth import User, get_current_user, require_role, user_can_access_profile
+from src.database.session import get_db_session
 from src.engine.scoring_cascade import ScoringCascadeEngine
 from src.profiles.loader import (
     DEFAULT_SECTOR_ICONS,
@@ -373,6 +375,151 @@ async def delete_art91_category_request(
     filtered = [x for x in items if x.get("id") != request_id]
     _save_art91_requests(filtered)
     return {"success": True, "count": len(filtered)}
+
+
+def _build_art91_missing_prompt(missing_items: List[Dict[str, Any]], mappings: Dict[str, Any]) -> str:
+    cat_keys = sorted((mappings.get("annexe4_catalog") or {}).keys())
+    lines = []
+    for idx, item in enumerate(missing_items[:35], 1):
+        detail_txt = item.get("detail_snippet") or "N/A"
+        lines.append(
+            f"{idx}. Occurrences={item.get('occurrences', 1)} | Volume={round(float(item.get('total_mad') or 0)):,} DH | Acheteur={item.get('sample_buyer') or 'N/A'}\n"
+            f"   Objet={item.get('sample_title') or ''}\n"
+            f"   Détail Avis / Bordereau={detail_txt}".replace(",", " ")
+        )
+    block = "\n".join(lines) if lines else "(Aucun avis BDC non classé détecté.)"
+    return (
+        "Tu es un expert en marchés publics marocains (Décret n° 2-22-431, Art. 91 & Annexe n° 4).\n"
+        "Voici le rapport consolidé des catégories d'Avis BDC actuellement NON CLASSÉES par `src/profiles/art91_mappings.yaml` "
+        "(en incluant l'objet ET le détail des lignes du bordereau).\n"
+        "Propose un patch YAML valide pour améliorer `src/profiles/art91_mappings.yaml` :\n"
+        "1. Enrichis en priorité `line_item_signals.strong` et `line_item_signals.contextual` des codes existants quand la nature correspond.\n"
+        "2. Crée de nouveaux codes `annexe4_*` UNIQUEMENT si une nature légale distincte manque réellement.\n"
+        "3. Utilise strictement `annexe4_catalog` (avec `macro_category` parmi Travaux | Fournitures | Services | Hors_Champ) et `legal_natures`.\n"
+        "4. Ajoute des `line_item_exclusions` si un signal risque de créer des faux positifs.\n\n"
+        f"CODES EXISTANTS ({len(cat_keys)}) : {', '.join(cat_keys)}\n\n"
+        f"MOTIFS NON CLASSÉS À COUVRIR ({len(missing_items)}) :\n{block}\n\n"
+        "FORMAT DE SORTIE : uniquement un bloc YAML propre prêt à fusionner dans `src/profiles/art91_mappings.yaml`."
+    )
+
+
+@router.get("/profiles/art91-mappings/unclassified")
+async def get_art91_unclassified_report(
+    limit: int = Query(60, ge=10, le=200),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Scans awarded BDCs (title + LineItem designations/specs) against art91_mappings.yaml to surface distinct unmapped categories."""
+    from sqlalchemy import desc, func, or_, select
+    from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
+    from src.models.tender import Award, LineItem, Tender
+
+    load_art91_mappings.cache_clear()
+    mappings = load_art91_mappings()
+    annexe4_cat = mappings.get("annexe4_catalog") or {}
+
+    is_ao_expr = or_(
+        Tender.source_type == "ao",
+        func.coalesce(Award.compound_ref_key, "").like("AO:%"),
+        func.coalesce(Award.tender_id, 0) >= 10_000_000_000,
+    )
+    stmt = (
+        select(
+            Award.id,
+            Award.tender_id,
+            Award.reference,
+            Award.buyer_name_raw,
+            Award.title_raw,
+            Award.amount_ttc,
+            Award.legal_nature_code,
+        )
+        .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+        .where(Award.status == "Attribué")
+        .where(~is_ao_expr)
+        .order_by(desc(Award.published_at))
+        .limit(4000)
+    )
+    rows = (await session.execute(stmt)).all()
+
+    tender_ids = list({int(r.tender_id) for r in rows if isinstance(getattr(r, "tender_id", None), int)})
+    details_map: Dict[int, str] = {}
+    if tender_ids:
+        for i in range(0, len(tender_ids), 800):
+            chunk = tender_ids[i : i + 800]
+            li_rows = (
+                await session.execute(
+                    select(LineItem.tender_id, LineItem.designation, LineItem.technical_specs)
+                    .where(LineItem.tender_id.in_(chunk))
+                    .order_by(LineItem.tender_id, LineItem.item_order)
+                )
+            ).all()
+            acc: Dict[int, List[str]] = {}
+            for tid, des, spec in li_rows:
+                part = " ".join(p for p in (des, spec) if p).strip()
+                if part:
+                    acc.setdefault(int(tid), []).append(part[:120])
+            for tid, parts in acc.items():
+                details_map[tid] = " | ".join(parts[:6])
+
+    total_bdc = len(rows)
+    classified_cnt = 0
+    unclassified_cnt = 0
+    grouped: Dict[str, Dict[str, Any]] = {}
+
+    for r in rows:
+        nat_code = getattr(r, "legal_nature_code", None)
+        if nat_code and nat_code != "unresolved" and nat_code in annexe4_cat:
+            classified_cnt += 1
+            continue
+        title = str(r.title_raw or "").strip()
+        tid_int = int(r.tender_id) if isinstance(getattr(r, "tender_id", None), int) else None
+        detail_txt = details_map.get(tid_int, "") if tid_int is not None else ""
+        combined = f"{title} {detail_txt}".strip()
+        if match_annexe4_signals(combined, annexe4_cat) is not None:
+            classified_cnt += 1
+            continue
+
+        unclassified_cnt += 1
+        norm_key = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9àâçéèêëîïôûùüÿñæœ]+", " ", title.lower())).strip()[:85]
+        if not norm_key:
+            norm_key = f"award_{r.id}"
+        amt = float(r.amount_ttc or 0.0)
+        buyer_s = str(r.buyer_name_raw or "").strip()
+        entry = grouped.get(norm_key)
+        if entry is None:
+            grouped[norm_key] = {
+                "key": norm_key,
+                "sample_title": title,
+                "sample_reference": str(r.reference or ""),
+                "sample_buyer": buyer_s,
+                "buyers": [buyer_s] if buyer_s else [],
+                "portal_id": tid_int,
+                "award_id": str(r.id),
+                "detail_snippet": detail_txt[:320],
+                "occurrences": 1,
+                "total_mad": round(amt, 2),
+            }
+        else:
+            entry["occurrences"] += 1
+            entry["total_mad"] = round(entry["total_mad"] + amt, 2)
+            if not entry["detail_snippet"] and detail_txt:
+                entry["detail_snippet"] = detail_txt[:320]
+            if not entry["portal_id"] and tid_int:
+                entry["portal_id"] = tid_int
+            if buyer_s and buyer_s not in entry["buyers"] and len(entry["buyers"]) < 4:
+                entry["buyers"].append(buyer_s)
+
+    distinct_list = sorted(grouped.values(), key=lambda x: (-x["occurrences"], -x["total_mad"]))[:limit]
+    cov_pct = round((classified_cnt / total_bdc) * 100.0, 1) if total_bdc > 0 else 100.0
+    return {
+        "total_bdc_awards": total_bdc,
+        "classified_count": classified_cnt,
+        "unclassified_count": unclassified_cnt,
+        "distinct_patterns_count": len(grouped),
+        "coverage_pct": cov_pct,
+        "items": distinct_list,
+        "ai_missing_prompt": _build_art91_missing_prompt(distinct_list, mappings),
+    }
 
 
 @router.get("/profiles/{profile_id}")
