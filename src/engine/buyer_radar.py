@@ -122,8 +122,10 @@ def compute_art91_monitor(
     `(budget_year, authority_scope_key, legal_nature_code)`, tracking excluded
     counts by reason and gating `remaining_mad` on sufficient source coverage.
     """
-    from src.engine.art91_mapping import ART91_MAPPING_VERSION, UNRESOLVED_CODE
+    from src.engine.art91_mapping import ART91_MAPPING_VERSION, UNRESOLVED_CODE, load_art91_mappings
     from src.engine.data_trust import classify_amount_status, is_coverage_sufficient_for_art91
+
+    annexe4_cat = load_art91_mappings().get("annexe4_catalog") or {}
 
     eff_year = int(fiscal_year) if fiscal_year else datetime.now(timezone.utc).year
     cov = is_coverage_sufficient_for_art91(coverage_rows or [], fiscal_year=eff_year)
@@ -175,8 +177,11 @@ def compute_art91_monitor(
     for g in sorted(groups_map.values(), key=lambda x: (-x["confirmed_ttc_mad"], -x["eligible_count"])):
         spent = round(g["confirmed_ttc_mad"], 2)
         rem = round(max(0.0, ceiling_mad - spent), 2) if cov["sufficient"] else None
+        cat_meta = annexe4_cat.get(g["legal_nature_code"]) if isinstance(annexe4_cat, dict) else None
         groups.append({
             **g,
+            "legal_nature_label": (cat_meta.get("label") if isinstance(cat_meta, dict) else None) or g["legal_nature_code"],
+            "macro_category": cat_meta.get("macro_category") if isinstance(cat_meta, dict) else None,
             "confirmed_ttc_mad": spent,
             "ceiling_mad": ceiling_mad,
             "exceeds_ceiling": spent > ceiling_mad,

@@ -2105,6 +2105,27 @@
                                 Couverture insuffisante — reliquat non calculable
                             </span>
                         </div>
+                        <div x-show="(selectedBuyer.art91_monitor?.groups || []).length > 0" x-cloak class="space-y-2">
+                            <div class="text-[10px] font-mono uppercase tracking-wider text-emerald-400">
+                                Catégories légales Annexe 4 (Décret 2-22-431)
+                            </div>
+                            <template x-for="ag in (selectedBuyer.art91_monitor?.groups || [])" :key="ag.budget_year + ':' + ag.authority_scope_key + ':' + ag.legal_nature_code">
+                                <div class="p-3 rounded-xl bg-slate-950/80 border border-emerald-500/25 space-y-1 text-xs">
+                                    <div class="flex items-start justify-between gap-2">
+                                        <div class="min-w-0">
+                                            <span x-show="ag.macro_category" class="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 mr-1" x-text="ag.macro_category"></span>
+                                            <span class="font-bold text-white" x-text="ag.legal_nature_label || ag.legal_nature_code"></span>
+                                        </div>
+                                        <span class="font-mono font-bold shrink-0" :class="ag.exceeds_ceiling ? 'text-rose-400' : 'text-emerald-300'"
+                                              x-text="formatCompactMad(ag.confirmed_ttc_mad) + ' / 500k'"></span>
+                                    </div>
+                                    <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                                        <span x-text="ag.budget_year + ' · ' + ag.authority_scope_key + ' · ' + ag.eligible_count + ' BDC TTC'"></span>
+                                        <span x-text="ag.remaining_mad !== null ? ('Reste ' + formatCompactMad(ag.remaining_mad)) : 'Reliquat N/C'"></span>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
                         <template x-for="(lg, lIdx) in (selectedBuyer.lignes_budgetaires || [])" :key="'blg-' + lg.ligne_label">
                             <div class="bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
                                 <button type="button" @click="buyerExpandedLine = (buyerExpandedLine === lIdx ? -1 : lIdx)"

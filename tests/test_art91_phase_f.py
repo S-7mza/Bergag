@@ -76,3 +76,4 @@ def test_radar_html_displays_art91_monitor_coverage_caveat():
     html = TestClient(app).get("/radar").text
     assert "selectedBuyer.art91_monitor" in html
     assert "Couverture insuffisante" in html
+    assert "Catégories légales Annexe 4" in html
