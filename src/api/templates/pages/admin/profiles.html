@@ -543,13 +543,28 @@
                             <span class="text-amber-300">Motifs distincts : <strong x-text="art91UnclassifiedStats?.distinct ?? '—'"></strong></span>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
+                            <select x-model.number="art91MissingBatchSize" @change="changeArt91BatchSize()"
+                                    class="px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-[11px] font-mono outline-none">
+                                <option value="100">Lot : 100</option>
+                                <option value="150">Lot : 150</option>
+                                <option value="300">Lot : 300</option>
+                                <option value="500">Lot : 500</option>
+                                <option value="1500">Tout (≤1500)</option>
+                            </select>
+                            <div class="flex items-center gap-1 text-[11px] font-mono text-slate-300">
+                                <button type="button" @click="prevArt91MissingLot()" :disabled="art91UnclassifiedLoading || art91MissingOffset <= 0"
+                                        class="px-2 py-1 rounded bg-slate-900 border border-slate-700 hover:bg-slate-800 disabled:opacity-40">◀</button>
+                                <span x-text="'Lot ' + art91MissingCurrentLot + '/' + art91MissingTotalLots"></span>
+                                <button type="button" @click="nextArt91MissingLot()" :disabled="art91UnclassifiedLoading || (art91MissingOffset + Number(art91MissingBatchSize)) >= (art91UnclassifiedStats?.distinct || 0)"
+                                        class="px-2 py-1 rounded bg-slate-900 border border-slate-700 hover:bg-slate-800 disabled:opacity-40">▶</button>
+                            </div>
                             <button type="button" @click="loadArt91Unclassified(true)" :disabled="art91UnclassifiedLoading"
                                     class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold border border-slate-700 disabled:opacity-50">
                                 <span x-text="art91UnclassifiedLoading ? 'Analyse...' : '🔄 Actualiser'"></span>
                             </button>
                             <button type="button" @click="generateAndCopyMissingArt91Prompt()" :disabled="art91UnclassifiedLoading"
                                     class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold">
-                                ✨ Générer &amp; Copier Prompt YAML (Manquants)
+                                <span x-text="'✨ Copier Prompt (' + (art91UnclassifiedStats?.returned ?? art91Unclassified.length) + ' / ' + (art91UnclassifiedStats?.distinct ?? '—') + ')'"></span>
                             </button>
                         </div>
                     </div>

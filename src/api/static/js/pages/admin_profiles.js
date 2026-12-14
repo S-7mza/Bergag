@@ -536,6 +536,20 @@ function adminProfilesPage() {
         art91UnclassifiedLoading: false,
         art91MissingPrompt: '',
         art91UnclassifiedSearch: '',
+        art91MissingBatchSize: 150,
+        art91MissingOffset: 0,
+        art91MissingScanLimit: 20000,
+
+        get art91MissingTotalLots() {
+            const total = this.art91UnclassifiedStats?.distinct || 0;
+            const size = Number(this.art91MissingBatchSize) || 150;
+            return Math.max(1, Math.ceil(total / size));
+        },
+
+        get art91MissingCurrentLot() {
+            const size = Number(this.art91MissingBatchSize) || 150;
+            return Math.floor((this.art91MissingOffset || 0) / size) + 1;
+        },
 
         get filteredArt91Unclassified() {
             const q = (this.art91UnclassifiedSearch || '').trim().toLowerCase();
@@ -546,12 +560,35 @@ function adminProfilesPage() {
             });
         },
 
+        async changeArt91BatchSize() {
+            this.art91MissingOffset = 0;
+            await this.loadArt91Unclassified(true);
+        },
+
+        async prevArt91MissingLot() {
+            const size = Number(this.art91MissingBatchSize) || 150;
+            if (this.art91MissingOffset <= 0) return;
+            this.art91MissingOffset = Math.max(0, this.art91MissingOffset - size);
+            await this.loadArt91Unclassified(true);
+        },
+
+        async nextArt91MissingLot() {
+            const size = Number(this.art91MissingBatchSize) || 150;
+            const total = this.art91UnclassifiedStats?.distinct || 0;
+            if (this.art91MissingOffset + size >= total) return;
+            this.art91MissingOffset += size;
+            await this.loadArt91Unclassified(true);
+        },
+
         async loadArt91Unclassified(force = false) {
             if (this.art91UnclassifiedLoading) return;
             if (!force && this.art91UnclassifiedStats) return;
             this.art91UnclassifiedLoading = true;
             try {
-                const res = await window.BergagAPI.get('/api/profiles/art91-mappings/unclassified?limit=80');
+                const limit = Number(this.art91MissingBatchSize) || 150;
+                const offset = Math.max(0, Number(this.art91MissingOffset) || 0);
+                const scanLimit = Number(this.art91MissingScanLimit) || 20000;
+                const res = await window.BergagAPI.get(`/api/profiles/art91-mappings/unclassified?limit=${limit}&offset=${offset}&scan_limit=${scanLimit}`);
                 if (res.ok) {
                     const d = await res.json();
                     this.art91UnclassifiedStats = {
@@ -559,6 +596,7 @@ function adminProfilesPage() {
                         classified: d.classified_count || 0,
                         unclassified: d.unclassified_count || 0,
                         distinct: d.distinct_patterns_count || 0,
+                        returned: d.returned_count ?? (d.items || []).length,
                         coverage_pct: d.coverage_pct ?? 0,
                     };
                     this.art91Unclassified = d.items || [];
@@ -580,7 +618,8 @@ function adminProfilesPage() {
             if (!this.art91MissingPrompt) return;
             try {
                 await navigator.clipboard.writeText(this.art91MissingPrompt);
-                Alpine.store('app').showToast('Prompt YAML (catégories manquantes) copié !', 'success');
+                const lotInfo = `${this.art91MissingCurrentLot}/${this.art91MissingTotalLots}`;
+                Alpine.store('app').showToast(`Prompt YAML (Lot ${lotInfo}) copié !`, 'success');
             } catch (e) {
                 Alpine.store('app').showToast('Prompt généré ci-dessous (copie manuelle requise).', 'info');
             }

@@ -124,3 +124,26 @@ def test_art91_category_requests_and_detail_signal_matcher(tmp_path, monkeypatch
         assert r_del.json()["count"] == 0
     finally:
         app.dependency_overrides.clear()
+
+
+def test_art91_missing_prompt_no_35_truncation_and_batch_offset():
+    from src.api.routes.profiles import _build_art91_missing_prompt
+
+    items = [
+        {
+            "occurrences": 2,
+            "total_mad": 15000.0,
+            "sample_buyer": f"Acheteur {i}",
+            "sample_title": f"Objet manquant {i}",
+            "detail_snippet": f"Ligne détail {i}",
+        }
+        for i in range(1, 61)
+    ]
+    mappings = {"annexe4_catalog": {"annexe4_fourn_it_materiel": {}}}
+
+    prompt = _build_art91_missing_prompt(items, mappings, offset=150, total_distinct=1023)
+    assert "Lot 151-210 sur 1023" in prompt
+    assert "151. Occurrences=2" in prompt
+    assert "210. Occurrences=2" in prompt
+    assert "Objet manquant 60" in prompt
+    assert "match_annexe4_signals" in prompt

@@ -377,35 +377,53 @@ async def delete_art91_category_request(
     return {"success": True, "count": len(filtered)}
 
 
-def _build_art91_missing_prompt(missing_items: List[Dict[str, Any]], mappings: Dict[str, Any]) -> str:
+def _build_art91_missing_prompt(
+    missing_items: List[Dict[str, Any]],
+    mappings: Dict[str, Any],
+    *,
+    offset: int = 0,
+    total_distinct: int | None = None,
+) -> str:
     cat_keys = sorted((mappings.get("annexe4_catalog") or {}).keys())
+    total_count = total_distinct if total_distinct is not None else len(missing_items)
+    compact_detail = len(missing_items) > 80
     lines = []
-    for idx, item in enumerate(missing_items[:35], 1):
+    for idx, item in enumerate(missing_items, offset + 1):
         detail_txt = item.get("detail_snippet") or "N/A"
+        if compact_detail and len(detail_txt) > 180:
+            detail_txt = detail_txt[:177] + "..."
         lines.append(
             f"{idx}. Occurrences={item.get('occurrences', 1)} | Volume={round(float(item.get('total_mad') or 0)):,} DH | Acheteur={item.get('sample_buyer') or 'N/A'}\n"
             f"   Objet={item.get('sample_title') or ''}\n"
             f"   Détail Avis / Bordereau={detail_txt}".replace(",", " ")
         )
     block = "\n".join(lines) if lines else "(Aucun avis BDC non classé détecté.)"
+    if missing_items:
+        range_label = f"{offset + 1}-{offset + len(missing_items)} sur {total_count}"
+    else:
+        range_label = f"0 sur {total_count}"
     return (
         "Tu es un expert en marchés publics marocains (Décret n° 2-22-431, Art. 91 & Annexe n° 4).\n"
         "Voici le rapport consolidé des catégories d'Avis BDC actuellement NON CLASSÉES par `src/profiles/art91_mappings.yaml` "
         "(en incluant l'objet ET le détail des lignes du bordereau).\n"
         "Propose un patch YAML valide pour améliorer `src/profiles/art91_mappings.yaml` :\n"
         "1. Enrichis en priorité `line_item_signals.strong` et `line_item_signals.contextual` des codes existants quand la nature correspond.\n"
-        "2. Crée de nouveaux codes `annexe4_*` UNIQUEMENT si une nature légale distincte manque réellement.\n"
-        "3. Utilise strictement `annexe4_catalog` (avec `macro_category` parmi Travaux | Fournitures | Services | Hors_Champ) et `legal_natures`.\n"
-        "4. Ajoute des `line_item_exclusions` si un signal risque de créer des faux positifs.\n\n"
+        "2. Règle du moteur (`match_annexe4_signals`) : correspondance par sous-chaîne normalisée (sans accents, minuscules, >= 5 caractères recommandés). "
+        "Inclus les variantes utiles (singulier/pluriel, fautes fréquentes ex: `tonner`, `pecticides`).\n"
+        "3. Crée de nouveaux codes `annexe4_*` UNIQUEMENT si une nature légale distincte manque réellement.\n"
+        "4. Utilise strictement `annexe4_catalog` (avec `macro_category` parmi Travaux | Fournitures | Services | Hors_Champ, `label`, `line_item_signals: {strong: [...], contextual: [...]}`) et `legal_natures`.\n"
+        "5. Ajoute `line_item_exclusions` si un signal risque de créer des faux positifs.\n\n"
         f"CODES EXISTANTS ({len(cat_keys)}) : {', '.join(cat_keys)}\n\n"
-        f"MOTIFS NON CLASSÉS À COUVRIR ({len(missing_items)}) :\n{block}\n\n"
+        f"MOTIFS NON CLASSÉS À COUVRIR (Lot {range_label}) :\n{block}\n\n"
         "FORMAT DE SORTIE : uniquement un bloc YAML propre prêt à fusionner dans `src/profiles/art91_mappings.yaml`."
     )
 
 
 @router.get("/profiles/art91-mappings/unclassified")
 async def get_art91_unclassified_report(
-    limit: int = Query(60, ge=10, le=200),
+    limit: int = Query(200, ge=10, le=2000),
+    offset: int = Query(0, ge=0),
+    scan_limit: int = Query(20000, ge=1000, le=50000),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin"])),
 ) -> Dict[str, Any]:
@@ -437,7 +455,7 @@ async def get_art91_unclassified_report(
         .where(Award.status == "Attribué")
         .where(~is_ao_expr)
         .order_by(desc(Award.published_at))
-        .limit(4000)
+        .limit(scan_limit)
     )
     rows = (await session.execute(stmt)).all()
 
@@ -509,16 +527,26 @@ async def get_art91_unclassified_report(
             if buyer_s and buyer_s not in entry["buyers"] and len(entry["buyers"]) < 4:
                 entry["buyers"].append(buyer_s)
 
-    distinct_list = sorted(grouped.values(), key=lambda x: (-x["occurrences"], -x["total_mad"]))[:limit]
+    sorted_all = sorted(grouped.values(), key=lambda x: (-x["occurrences"], -x["total_mad"]))
+    distinct_list = sorted_all[offset : offset + limit]
     cov_pct = round((classified_cnt / total_bdc) * 100.0, 1) if total_bdc > 0 else 100.0
     return {
         "total_bdc_awards": total_bdc,
         "classified_count": classified_cnt,
         "unclassified_count": unclassified_cnt,
         "distinct_patterns_count": len(grouped),
+        "returned_count": len(distinct_list),
+        "offset": offset,
+        "limit": limit,
+        "scan_limit": scan_limit,
         "coverage_pct": cov_pct,
         "items": distinct_list,
-        "ai_missing_prompt": _build_art91_missing_prompt(distinct_list, mappings),
+        "ai_missing_prompt": _build_art91_missing_prompt(
+            distinct_list,
+            mappings,
+            offset=offset,
+            total_distinct=len(grouped),
+        ),
     }
 
 
