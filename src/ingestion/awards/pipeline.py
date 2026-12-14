@@ -495,9 +495,10 @@ class AwardsIngestionPipeline:
                 pass
         if total_ingested > 0:
             try:
-                from src.core.redis_bus import set_cached_json
+                from src.core.redis_bus import invalidate_radar_caches, set_cached_json
                 await set_cached_json("bergag:awards_tgr_audit_cache", {}, ttl_seconds=1)
                 await set_cached_json("bergag:awards_global_stats", {}, ttl_seconds=1)
+                await invalidate_radar_caches()
             except Exception:
                 pass
 

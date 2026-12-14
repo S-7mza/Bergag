@@ -1,0 +1,334 @@
+"""Pure, deterministic Data Trust helpers for Bergag Radar.
+
+Zero database queries, zero global mutable state, and strict separation between:
+- Published awarded amounts (`amount_ttc > 0`)
+- Reference MO estimates (`AoDetail.estimation_mad`)
+- Unpublished amounts (`Award.amount_ttc <= 0` under the Award table convention)
+- Unknown / invalid amounts (`None`, unparseable, negative)
+"""
+from __future__ import annotations
+
+import math
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any, Dict, Iterable, List, Optional, Sequence
+
+from src.ingestion.utils import company_group_key, is_non_company_winner
+
+AO_PLACEHOLDER_WINNER = "Attribué (Voir Avis AO)"
+AO_PORTAL_ID_THRESHOLD = 10_000_000_000
+LEGAL_BDC_CEILING_MAD = 500_000.0
+
+
+def normalize_optional_float(value: Any) -> Optional[float]:
+    """Converts Decimal/int/float/numeric string to float without turning missing values into 0.0."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            return None
+        return float(value)
+    if isinstance(value, (int, float)):
+        num = float(value)
+        return num if math.isfinite(num) else None
+    if isinstance(value, str):
+        cleaned = value.strip().replace("\u00a0", "").replace(" ", "").replace(",", ".")
+        if not cleaned:
+            return None
+        try:
+            dec = Decimal(cleaned)
+        except InvalidOperation:
+            return None
+        return float(dec) if dec.is_finite() else None
+    return None
+
+
+def classify_amount_status(
+    amount_ttc: Any,
+    estimation_mad: Any = None,
+    *,
+    zero_means_unpublished: bool = True,
+) -> Dict[str, Any]:
+    """
+    Classifies an award amount without conflating published values, estimates, and missing data.
+
+    Returns:
+        status: 'published' | 'estimated' | 'unpublished' | 'unknown' | 'invalid'
+        published_amount: float (> 0) if eligible for published-value totals/averages, else None
+        estimated_amount: float (> 0) if positive MO reference estimate exists, else None
+        eligible_for_published_stats: bool
+    """
+    amt = normalize_optional_float(amount_ttc)
+    est_raw = normalize_optional_float(estimation_mad)
+    est = round(est_raw, 2) if (est_raw is not None and est_raw > 0) else None
+
+    if amt is not None:
+        if amt < 0:
+            return {
+                "status": "invalid",
+                "published_amount": None,
+                "estimated_amount": est,
+                "eligible_for_published_stats": False,
+            }
+        if amt > 0:
+            return {
+                "status": "published",
+                "published_amount": round(amt, 2),
+                "estimated_amount": est,
+                "eligible_for_published_stats": True,
+            }
+        # amt == 0.0
+        if est is not None:
+            return {
+                "status": "estimated",
+                "published_amount": None,
+                "estimated_amount": est,
+                "eligible_for_published_stats": False,
+            }
+        return {
+            "status": "unpublished" if zero_means_unpublished else "unknown",
+            "published_amount": None,
+            "estimated_amount": None,
+            "eligible_for_published_stats": False,
+        }
+
+    if est is not None:
+        return {
+            "status": "estimated",
+            "published_amount": None,
+            "estimated_amount": est,
+            "eligible_for_published_stats": False,
+        }
+    return {
+        "status": "unknown",
+        "published_amount": None,
+        "estimated_amount": None,
+        "eligible_for_published_stats": False,
+    }
+
+
+def published_award_amount(amount_ttc: Any) -> Optional[float]:
+    """Returns the rounded positive MAD amount eligible for published-value math, or None."""
+    amt = normalize_optional_float(amount_ttc)
+    if amt is None or amt <= 0:
+        return None
+    return round(amt, 2)
+
+
+def classify_source_evidence(
+    *,
+    tender_source_type: Optional[str] = None,
+    compound_ref_key: Optional[str] = None,
+    tender_id: Optional[int] = None,
+    amount_ttc: Any = None,
+) -> Dict[str, Any]:
+    """
+    Classifies AO vs BDC using the documented project rules and surfaces matched rules + conflicts.
+    """
+    t_src = (tender_source_type or "").strip().lower()
+    ck = (compound_ref_key or "").strip()
+    tid = tender_id if isinstance(tender_id, int) and not isinstance(tender_id, bool) else None
+
+    matched_rules: List[str] = []
+    if t_src == "ao":
+        matched_rules.append("tender_source_type_ao")
+    if ck.startswith("AO:"):
+        matched_rules.append("compound_ref_key_ao_prefix")
+    if tid is not None and tid >= AO_PORTAL_ID_THRESHOLD:
+        matched_rules.append("synthetic_ao_portal_id")
+
+    resolved_type = "ao" if matched_rules else "bdc"
+    conflict = False
+    conflict_reason: Optional[str] = None
+
+    if t_src == "bdc" and matched_rules:
+        conflict = True
+        conflict_reason = "tender_bdc_conflicts_with_ao_signal"
+    elif resolved_type == "bdc":
+        pub_amt = published_award_amount(amount_ttc)
+        if pub_amt is not None and pub_amt > LEGAL_BDC_CEILING_MAD:
+            conflict = True
+            conflict_reason = "bdc_above_art91_ceiling"
+
+    reason = matched_rules[0] if matched_rules else "default_bdc_no_ao_signal"
+    return {
+        "source_type": resolved_type,
+        "matched_rules": matched_rules,
+        "classification_reason": reason,
+        "conflict": conflict,
+        "conflict_reason": conflict_reason,
+        "verification_status": "needs_review" if conflict else "observed",
+    }
+
+
+def classify_winner_identity(winner_name: Optional[str]) -> Dict[str, Any]:
+    """Classifies whether a winner string identifies a real company or placeholder/criterion."""
+    raw = (winner_name or "").strip()
+    if not raw:
+        return {
+            "winner_status": "missing",
+            "canonical_key": None,
+            "eligible_for_leaderboard": False,
+        }
+    if raw == AO_PLACEHOLDER_WINNER or "voir avis ao" in raw.lower():
+        return {
+            "winner_status": "placeholder",
+            "canonical_key": None,
+            "eligible_for_leaderboard": False,
+        }
+    if is_non_company_winner(raw):
+        return {
+            "winner_status": "criterion_or_invalid",
+            "canonical_key": None,
+            "eligible_for_leaderboard": False,
+        }
+    canon = company_group_key(raw) or raw.lower()
+    return {
+        "winner_status": "identified",
+        "canonical_key": canon,
+        "eligible_for_leaderboard": True,
+    }
+
+
+def compute_priced_average(amounts: Iterable[Any]) -> Dict[str, Any]:
+    """Computes total MAD and average ticket strictly over valid published positive amounts."""
+    priced_vals: List[float] = []
+    for raw in amounts:
+        val = published_award_amount(raw)
+        if val is not None:
+            priced_vals.append(val)
+    priced_count = len(priced_vals)
+    total_mad = round(sum(priced_vals), 2)
+    avg_mad = round(total_mad / priced_count, 2) if priced_count > 0 else None
+    return {
+        "total_mad": total_mad,
+        "priced_count": priced_count,
+        "avg_mad": avg_mad,
+    }
+
+
+def compute_count_and_value_shares(
+    *,
+    part_count: int,
+    total_count: int,
+    part_mad: Any,
+    total_mad: Any,
+) -> Dict[str, float]:
+    """Computes count share and published value share independently with divide-by-zero guards."""
+    share_count_pct = round((part_count / total_count) * 100.0, 1) if total_count > 0 else 0.0
+    p_mad = normalize_optional_float(part_mad) or 0.0
+    t_mad = normalize_optional_float(total_mad) or 0.0
+    share_mad_pct = round((p_mad / t_mad) * 100.0, 1) if t_mad > 0 and p_mad > 0 else 0.0
+    return {
+        "share_count_pct": share_count_pct,
+        "share_mad_pct": share_mad_pct,
+    }
+
+
+def build_data_trust_summary(
+    records: Sequence[Dict[str, Any]],
+    *,
+    source_type: str = "all",
+    date_basis: str = "award",
+    filters: Optional[Dict[str, Any]] = None,
+    last_ingested_at: Optional[datetime] = None,
+    latest_publication_at: Optional[datetime] = None,
+    now_utc: Optional[datetime] = None,
+    freshness_window_hours: int = 48,
+) -> Dict[str, Any]:
+    """Builds an additive `data_trust` metadata summary from already-loaded record dicts."""
+    total_count = len(records)
+    published_count = 0
+    estimated_count = 0
+    unpublished_count = 0
+    unknown_count = 0
+    invalid_count = 0
+    identified_winners = 0
+    unidentified_winners = 0
+    warning_count = 0
+
+    for rec in records:
+        amt_info = classify_amount_status(
+            rec.get("amount_ttc"),
+            rec.get("estimation_mad"),
+        )
+        st = amt_info["status"]
+        if st == "published":
+            published_count += 1
+        elif st == "estimated":
+            estimated_count += 1
+        elif st == "unpublished":
+            unpublished_count += 1
+        elif st == "invalid":
+            invalid_count += 1
+            warning_count += 1
+        else:
+            unknown_count += 1
+
+        w_info = classify_winner_identity(rec.get("winner_name"))
+        if w_info["eligible_for_leaderboard"]:
+            identified_winners += 1
+        else:
+            unidentified_winners += 1
+
+        ev = classify_source_evidence(
+            tender_source_type=rec.get("tender_source_type"),
+            compound_ref_key=rec.get("compound_ref_key"),
+            tender_id=rec.get("tender_id"),
+            amount_ttc=rec.get("amount_ttc"),
+        )
+        if ev["conflict"]:
+            warning_count += 1
+
+    priced_ratio_pct = round((published_count / total_count) * 100.0, 1) if total_count > 0 else 0.0
+
+    ref_now = now_utc or datetime.now(timezone.utc)
+    if last_ingested_at is not None:
+        ing_aware = last_ingested_at if last_ingested_at.tzinfo else last_ingested_at.replace(tzinfo=timezone.utc)
+        age_hours = (ref_now - ing_aware).total_seconds() / 3600.0
+        freshness_status = "current" if age_hours <= freshness_window_hours else "stale"
+    else:
+        ing_aware = None
+        freshness_status = "unknown"
+
+    if total_count == 0:
+        quality_status = "empty"
+    elif priced_ratio_pct >= 90.0 and warning_count == 0:
+        quality_status = "complete"
+    else:
+        quality_status = "partial"
+
+    return {
+        "contract_version": 1,
+        "filters": {
+            "source_type": (source_type or "all").strip().lower(),
+            "date_basis": (date_basis or "award").strip().lower(),
+            **(filters or {}),
+        },
+        "coverage": {
+            "total_count": total_count,
+            "published_amount_count": published_count,
+            "estimated_amount_count": estimated_count,
+            "unpublished_amount_count": unpublished_count,
+            "unknown_amount_count": unknown_count,
+            "invalid_amount_count": invalid_count,
+            "priced_ratio_pct": priced_ratio_pct,
+            "identified_winner_count": identified_winners,
+            "unidentified_winner_count": unidentified_winners,
+        },
+        "freshness": {
+            "last_ingested_at": ing_aware.isoformat() if ing_aware else None,
+            "latest_source_publication_date": (
+                latest_publication_at.date().isoformat() if isinstance(latest_publication_at, datetime) else None
+            ),
+            "status": freshness_status,
+        },
+        "quality": {
+            "status": quality_status,
+            "warning_count": warning_count,
+        },
+        "methodology": {
+            "amount_basis": "published_awarded_amount_only",
+            "average_denominator": "published_amount_count",
+        },
+    }

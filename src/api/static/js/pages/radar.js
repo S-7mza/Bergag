@@ -90,6 +90,8 @@ function radarPage() {
         dataQuality: null,
         _dqCache: {},
         dataQualityOpen: false,
+        activeDataTrust: null,
+        methodologyOpen: false,
         activeQuestionPreset: '',
         companySubTab: 'overview',
         companyWinSearch: '',
@@ -494,10 +496,36 @@ function radarPage() {
                     const data = await res.json();
                     this._dqCache[st] = data;
                     this.dataQuality = data;
+                    this.syncDataTrust(data);
                 }
             } catch (e) {
                 // Trust strip is informative only; never block the Radar.
             }
+        },
+
+        syncDataTrust(payload) {
+            if (payload && typeof payload === 'object' && payload.data_trust) {
+                this.activeDataTrust = payload.data_trust;
+            }
+        },
+
+        formatTrustScopeLabel() {
+            const st = String(this.activeDataTrust?.source_type || this.radarFilters?.sourceType || 'bdc').toLowerCase();
+            if (st === 'ao') return 'AO seuls';
+            if (st === 'all') return 'BDC + AO';
+            return 'BDC seuls';
+        },
+
+        formatTrustDateBasis() {
+            const db = String(this.activeDataTrust?.date_basis || (this.radarTab === 'seasonality' ? this.seasonalityDateBasis : 'award') || 'award').toLowerCase();
+            return db === 'publication' ? 'Date publication AO' : 'Date attribution';
+        },
+
+        trustFindingTone(sev) {
+            const s = String(sev || 'info').toLowerCase();
+            if (s === 'high') return 'text-rose-200 border-rose-500/35 bg-rose-500/10';
+            if (s === 'medium') return 'text-amber-200 border-amber-500/35 bg-amber-500/10';
+            return 'text-slate-300 border-slate-700/80 bg-slate-900/70';
         },
 
         trustTone() {

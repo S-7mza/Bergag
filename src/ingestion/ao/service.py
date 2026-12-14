@@ -280,8 +280,22 @@ class AoIngestionService:
         existing_aw = (
             await self.session.execute(select(Award).where(Award.tender_id == portal_id))
         ).scalar_one_or_none()
-        raw_amt = ao_data.get("awarded_amount_mad") or ao_data.get("estimation_mad")
-        amt = Decimal(str(raw_amt)) if raw_amt is not None else Decimal("0.00")
+        awarded_amt_raw = ao_data.get("awarded_amount_mad")
+        est_amt_raw = ao_data.get("estimation_mad")
+        if awarded_amt_raw is not None and Decimal(str(awarded_amt_raw)) > 0:
+            amt = Decimal(str(awarded_amt_raw))
+            ao_amount_status = "published"
+        elif est_amt_raw is not None and Decimal(str(est_amt_raw)) > 0:
+            # Keep Award.amount_ttc distinct from AoDetail.estimation_mad (never mix estimates into awarded totals)
+            amt = Decimal("0.00")
+            ao_amount_status = "estimated"
+        else:
+            amt = Decimal("0.00")
+            ao_amount_status = "unpublished"
+
+        prov_source_url = ao_data.get("portal_detail_url") or getattr(tender, "portal_url", None)
+        prov_extraction = ao_data.get("extraction_method") or "ao_result_card"
+        prov_verification = "verified_source" if prov_source_url else None
         raw_winner = (ao_data.get("winner_name") or "").strip()
         real_winner = "" if is_non_company_winner(raw_winner) else raw_winner
 
@@ -296,6 +310,11 @@ class AoIngestionService:
                 amount_ttc=amt,
                 status="Attribué",
                 published_at=tender.published_at,
+                source_category="ao_attribution",
+                source_url=prov_source_url,
+                extraction_method=prov_extraction,
+                amount_status=ao_amount_status,
+                verification_status=prov_verification,
             ))
             save_ao_extra_cache(portal_id, ao_data)
         else:
@@ -306,8 +325,17 @@ class AoIngestionService:
                 existing_aw.winner_name = real_winner
             elif not real_winner and is_non_company_winner(existing_aw.winner_name):
                 existing_aw.winner_name = "Attribué (Voir Avis AO)"
-            if amt > 0 and (existing_aw.amount_ttc or Decimal("0.00")) <= 0:
+            if ao_amount_status == "published" and amt > 0 and (existing_aw.amount_ttc or Decimal("0.00")) <= 0:
                 existing_aw.amount_ttc = amt
+            existing_aw.amount_status = ao_amount_status
+            if not existing_aw.source_category:
+                existing_aw.source_category = "ao_attribution"
+            if prov_source_url and not existing_aw.source_url:
+                existing_aw.source_url = prov_source_url
+            if not existing_aw.extraction_method:
+                existing_aw.extraction_method = prov_extraction
+            if prov_verification and not existing_aw.verification_status:
+                existing_aw.verification_status = prov_verification
             save_ao_extra_cache(portal_id, ao_data)
         await self.session.flush()
         return tender

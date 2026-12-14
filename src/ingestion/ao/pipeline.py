@@ -2360,13 +2360,14 @@ class AoIngestionPipeline:
         except Exception:
             pass
         try:
-            from src.core.redis_bus import get_redis_client
+            from src.core.redis_bus import get_redis_client, invalidate_radar_caches
             r = await get_redis_client()
             if r is not None:
                 try:
                     await r.delete("bergag:ao_audit_cache")
                 finally:
                     await r.aclose()
+            await invalidate_radar_caches()
         except Exception:
             pass
 

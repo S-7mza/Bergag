@@ -799,3 +799,70 @@ def test_pdf_export_and_radar_count_vs_value_ui_markers():
     assert "buyerChartMetric" in js
     assert "companyChartMetric" in js
     assert "marketSectorMetric" in js
+
+
+@pytest.mark.asyncio
+async def test_data_quality_structured_findings_and_amount_status_isolation():
+    from src.engine.competitor_radar import CompetitorRadar, summarize_amount_statuses
+
+    # Task 4: estimated-only rows never inflate published totals/averages
+    items = [
+        {"amount_ttc": 120000.0, "amount_status": "published", "estimation_mad": 130000.0},
+        {"amount_ttc": 900000.0, "amount_status": "estimated", "estimation_mad": 900000.0},
+        {"amount_ttc": 0.0, "amount_status": "unpublished", "estimation_mad": None},
+        {"amount_ttc": None, "estimation_mad": None},
+    ]
+    amt_summary = summarize_amount_statuses(items)
+    assert amt_summary["published_amount_count"] == 1
+    assert amt_summary["estimated_amount_count"] == 1
+    assert amt_summary["unpublished_amount_count"] == 1
+    assert amt_summary["unknown_amount_count"] == 1
+    assert amt_summary["total_mad"] == 120000.0
+    assert amt_summary["avg_mad"] == 120000.0
+
+    # Task 5: structured findings with neutral wording
+    base_row = MagicMock(
+        total=100,
+        not_enriched=4,
+        unclassified=10,
+        stale=2,
+        priced=80,
+        named=90,
+        low_confidence=5,
+        raw_winners=42,
+        canonical_winners=40,
+        bdc_over_cap=1,
+        missing_required=2,
+        negative_amounts=1,
+        estimated_only=3,
+        future_dated=1,
+        classification_conflict=1,
+        distinct_refs=97,
+    )
+    session = AsyncMock()
+    session.execute.side_effect = [
+        MagicMock(first=MagicMock(return_value=base_row)),
+        MagicMock(all=MagicMock(return_value=[("Matériel divers", 6)])),
+    ]
+    dq = await CompetitorRadar(session).get_data_quality("bdc")
+    assert "findings" in dq and "findings_summary" in dq
+    codes = {f["rule_code"] for f in dq["findings"]}
+    assert {
+        "DQ_MISSING_REQUIRED",
+        "DQ_NEGATIVE_AMOUNT",
+        "DQ_BDC_OVER_CAP",
+        "DQ_UNPUBLISHED_AMOUNTS",
+        "DQ_FUTURE_DATE",
+        "DQ_CLASSIFICATION_CONFLICT",
+        "DQ_POSSIBLE_DUPLICATE_REF",
+        "DQ_WINNER_VARIANTS",
+        "DQ_NOT_ENRICHED",
+        "DQ_STALE_CATALOG",
+    }.issubset(codes)
+    for f in dq["findings"]:
+        msg_lower = f["message"].lower()
+        assert "fraude" not in msg_lower and "fraud" not in msg_lower
+        assert "fractionnement" not in msg_lower
+        assert "detected_at" in f and "evidence" in f
+    assert dq["findings_summary"]["total"] == len(dq["findings"])
+    assert dq["findings_summary"]["high"] == 2

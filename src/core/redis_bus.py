@@ -112,6 +112,30 @@ async def get_cached_json(key: str) -> Optional[Any]:
         await r.aclose()
 
 
+async def invalidate_radar_caches(prefix: str = "bergag:radar:") -> int:
+    """Deletes only scoped Radar cache keys (`bergag:radar:*`) without flushing other Redis keys."""
+    r = await get_redis_client()
+    if r is None:
+        return 0
+    deleted = 0
+    pattern = f"{prefix}*"
+    try:
+        batch: list[str] = []
+        async for key in r.scan_iter(match=pattern, count=200):
+            batch.append(key)
+            if len(batch) >= 200:
+                deleted += int(await r.delete(*batch))
+                batch.clear()
+        if batch:
+            deleted += int(await r.delete(*batch))
+        return deleted
+    except Exception as e:
+        logger.debug(f"Redis invalidate_radar_caches skipped ({pattern}): {e}")
+        return deleted
+    finally:
+        await r.aclose()
+
+
 async def update_job_state(
     job_id: str,
     *,

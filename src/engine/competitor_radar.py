@@ -9,6 +9,7 @@ from sqlalchemy import select, func, desc, extract, or_, and_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import AoDetail, Award, Tender
 from src.ingestion.utils import normalize_company_key, company_group_key, is_non_company_winner
+from src.engine.data_trust import classify_amount_status, compute_priced_average
 
 AO_PLACEHOLDER_WINNER = "Attribué (Voir Avis AO)"
 # Dossier loads every award of a company up to this safety cap (flagged via `rows_truncated`).
@@ -66,14 +67,52 @@ def _resolve_award_source_type(award: Award, tender_source_type: Optional[str]) 
     return "bdc"
 
 
+def summarize_amount_statuses(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Classifies each record's amount status and computes published-only totals/averages."""
+    counts = {
+        "published_amount_count": 0,
+        "estimated_amount_count": 0,
+        "unpublished_amount_count": 0,
+        "unknown_amount_count": 0,
+    }
+    published_amounts: List[float] = []
+    est_vals: List[float] = []
+    for item in items:
+        stored_status = (item.get("amount_status") or "").strip().lower()
+        raw_amt = item.get("amount_ttc")
+        raw_est = item.get("estimation_mad")
+        # Never allow an estimated-only row to inflate published award totals/averages
+        effective_amt = None if stored_status == "estimated" else raw_amt
+        res = classify_amount_status(effective_amt, raw_est)
+        st = res["status"]
+        if st == "published" and res["published_amount"] is not None:
+            counts["published_amount_count"] += 1
+            published_amounts.append(float(res["published_amount"]))
+        elif st == "estimated":
+            counts["estimated_amount_count"] += 1
+        elif st == "unpublished":
+            counts["unpublished_amount_count"] += 1
+        else:
+            counts["unknown_amount_count"] += 1
+        if res["estimated_amount"] is not None:
+            est_vals.append(float(res["estimated_amount"]))
+    priced_stats = compute_priced_average(published_amounts)
+    return {
+        **counts,
+        "total_mad": priced_stats["total_mad"],
+        "priced_count": priced_stats["priced_count"],
+        "avg_mad": priced_stats["avg_mad"],
+        "estimated_count": len(est_vals),
+        "estimated_total_mad": round(sum(est_vals), 2),
+    }
+
+
 def _summarize_split(items: List[Dict[str, Any]], include_devis: bool = False) -> Dict[str, Any]:
     """Computes count, priced coverage, total MAD, average over priced items, estimation reference, and top natures."""
     count = len(items)
-    priced_items = [i for i in items if float(i.get("amount_ttc") or 0.0) > 0]
-    priced_count = len(priced_items)
+    amt_summary = summarize_amount_statuses(items)
+    priced_count = amt_summary["priced_count"]
     unpriced_count = count - priced_count
-    total_mad = sum(float(i.get("amount_ttc") or 0.0) for i in priced_items)
-    est_vals = [float(i["estimation_mad"]) for i in items if i.get("estimation_mad") and float(i["estimation_mad"]) > 0]
     nature_counts: Dict[str, int] = {}
     for i in items:
         n = i.get("nature") or "Autre / Divers"
@@ -86,11 +125,15 @@ def _summarize_split(items: List[Dict[str, Any]], include_devis: bool = False) -
         "count": count,
         "priced_count": priced_count,
         "unpriced_count": unpriced_count,
+        "published_amount_count": amt_summary["published_amount_count"],
+        "estimated_amount_count": amt_summary["estimated_amount_count"],
+        "unpublished_amount_count": amt_summary["unpublished_amount_count"],
+        "unknown_amount_count": amt_summary["unknown_amount_count"],
         "priced_ratio_pct": round((priced_count / count) * 100.0, 1) if count else 0.0,
-        "total_mad": round(total_mad, 2),
-        "avg_mad": round(total_mad / priced_count, 2) if priced_count else 0.0,
-        "estimated_count": len(est_vals),
-        "estimated_total_mad": round(sum(est_vals), 2),
+        "total_mad": amt_summary["total_mad"],
+        "avg_mad": amt_summary["avg_mad"],
+        "estimated_count": amt_summary["estimated_count"],
+        "estimated_total_mad": amt_summary["estimated_total_mad"],
         "top_natures": top_natures,
     }
     if include_devis:
@@ -331,19 +374,16 @@ def _compute_company_dashboard_analytics(
 ) -> Dict[str, Any]:
     """Computes before-sales decision KPIs, monthly cadence, concentration, and tactical insights."""
     st_clean = (source_type or "all").strip().lower()
-    amounts = [float(w.get("amount_ttc") or 0.0) for w in wins]
+    amt_summary = summarize_amount_statuses(wins)
+    amounts = [
+        0.0 if (w.get("amount_status") or "").strip().lower() == "estimated" else float(w.get("amount_ttc") or 0.0)
+        for w in wins
+    ]
     total_wins = len(wins)
-    priced_count = sum(1 for a in amounts if a > 0)
+    priced_count = amt_summary["published_amount_count"]
     unpriced_count = max(0, total_wins - priced_count)
     priced_ratio_pct = round((priced_count / total_wins) * 100.0, 1) if total_wins else 0.0
-    estimated_total_mad = round(
-        sum(
-            float(w["estimation_mad"])
-            for w in wins
-            if w.get("estimation_mad") and float(w["estimation_mad"]) > 0
-        ),
-        2,
-    )
+    estimated_total_mad = amt_summary["estimated_total_mad"]
     default_metric = "count" if ((st_clean == "ao" and priced_ratio_pct < 50.0) or total_mad <= 0) else "mad"
 
     price_corridor = _compute_price_corridor(amounts)
@@ -706,6 +746,10 @@ def _compute_company_dashboard_analytics(
         "default_metric": default_metric,
         "priced_count": priced_count,
         "unpriced_count": unpriced_count,
+        "published_amount_count": amt_summary["published_amount_count"],
+        "estimated_amount_count": amt_summary["estimated_amount_count"],
+        "unpublished_amount_count": amt_summary["unpublished_amount_count"],
+        "unknown_amount_count": amt_summary["unknown_amount_count"],
         "priced_ratio_pct": priced_ratio_pct,
         "estimated_total_mad": estimated_total_mad,
         "price_corridor": price_corridor,
@@ -2155,6 +2199,8 @@ class CompetitorRadar:
         is_ao_expr = _is_ao_award_expr()
         version = sector_catalog_version()
         named = _named_winner_expr()
+        now_utc = datetime.now(timezone.utc)
+        future_cutoff = now_utc + timedelta(days=2)
 
         base = (
             select(
@@ -2168,6 +2214,40 @@ class CompetitorRadar:
                 func.count(func.distinct(case((named, Award.winner_name), else_=None))).label("raw_winners"),
                 func.count(func.distinct(Award.winner_key)).label("canonical_winners"),
                 func.sum(case((and_(~is_ao_expr, Award.amount_ttc > 500000), 1), else_=0)).label("bdc_over_cap"),
+                func.sum(
+                    case(
+                        (
+                            or_(
+                                Award.buyer_name_raw.is_(None),
+                                Award.buyer_name_raw == "",
+                                Award.title_raw.is_(None),
+                                Award.title_raw == "",
+                                Award.published_at.is_(None),
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ).label("missing_required"),
+                func.sum(case((Award.amount_ttc < 0, 1), else_=0)).label("negative_amounts"),
+                func.sum(case((Award.amount_status == "estimated", 1), else_=0)).label("estimated_only"),
+                func.sum(case((Award.published_at > future_cutoff, 1), else_=0)).label("future_dated"),
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                Tender.source_type == "bdc",
+                                or_(
+                                    func.coalesce(Award.compound_ref_key, "").like("AO:%"),
+                                    func.coalesce(Award.tender_id, 0) >= 10_000_000_000,
+                                ),
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ).label("classification_conflict"),
+                func.count(func.distinct(Award.compound_ref_key)).label("distinct_refs"),
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
@@ -2182,7 +2262,7 @@ class CompetitorRadar:
 
         def _i(name: str) -> int:
             v = getattr(row, name, 0) if row is not None else 0
-            return int(v) if isinstance(v, (int, float)) else 0
+            return int(v) if isinstance(v, (int, float, Decimal)) else 0
 
         total = _i("total")
 
@@ -2206,21 +2286,156 @@ class CompetitorRadar:
 
         not_enriched = _i("not_enriched")
         unclassified = _i("unclassified")
+        stale = _i("stale")
         priced = _i("priced")
         named_n = _i("named")
         raw_w = _i("raw_winners")
         canon_w = _i("canonical_winners")
+        bdc_over_cap = _i("bdc_over_cap")
+        missing_required = _i("missing_required")
+        negative_amounts = _i("negative_amounts")
+        estimated_only = _i("estimated_only")
+        future_dated = _i("future_dated")
+        classification_conflict = _i("classification_conflict")
+        distinct_refs = _i("distinct_refs")
+        dup_ref_count = max(0, total - distinct_refs) if distinct_refs > 0 else 0
+        merged_variants = max(0, raw_w - canon_w) if canon_w else 0
+
         issues: List[str] = []
         if not_enriched:
             issues.append(f"{not_enriched} attribution(s) pas encore enrichies : lancer scripts/backfill_award_enrichment.py")
-        if _i("stale"):
-            issues.append(f"{_i('stale')} attribution(s) classées avec d'anciens mots-clés YAML : relancer le backfill")
+        if stale:
+            issues.append(f"{stale} attribution(s) classées avec d'anciens mots-clés YAML : relancer le backfill")
         if total and _pct(unclassified) >= 15.0:
             issues.append(f"{_pct(unclassified)}% sans secteur (Autre / Divers) : enrichir les mots-clés YAML")
         if total and _pct(priced) < 90.0:
             issues.append(f"{round(100 - _pct(priced), 1)}% sans montant : moyennes calculées sur les marchés chiffrés uniquement")
-        if _i("bdc_over_cap"):
-            issues.append(f"{_i('bdc_over_cap')} BDC > 500 000 MAD (plafond Art. 91) : vérifier le montant ou le type")
+        if bdc_over_cap:
+            issues.append(f"{bdc_over_cap} BDC > 500 000 MAD (plafond Art. 91) : vérifier le montant ou le type")
+
+        detected_at = now_utc.isoformat()
+        findings: List[Dict[str, Any]] = []
+        if missing_required > 0:
+            findings.append({
+                "rule_code": "DQ_MISSING_REQUIRED",
+                "severity": "high",
+                "category": "required_fields",
+                "entity_type": "award",
+                "affected_ids": [],
+                "count": missing_required,
+                "message": f"{missing_required} attribution(s) avec acheteur, objet ou date manquant(e) (à vérifier).",
+                "evidence": {"missing_required": missing_required, "total_awards": total},
+                "detected_at": detected_at,
+            })
+        if negative_amounts > 0:
+            findings.append({
+                "rule_code": "DQ_NEGATIVE_AMOUNT",
+                "severity": "high",
+                "category": "amount_consistency",
+                "entity_type": "award",
+                "affected_ids": [],
+                "count": negative_amounts,
+                "message": f"{negative_amounts} montant(s) négatif(s) exclu(s) des moyennes chiffrées.",
+                "evidence": {"negative_amounts": negative_amounts},
+                "detected_at": detected_at,
+            })
+        if bdc_over_cap > 0:
+            findings.append({
+                "rule_code": "DQ_BDC_OVER_CAP",
+                "severity": "medium",
+                "category": "amount_consistency",
+                "entity_type": "award",
+                "affected_ids": [],
+                "count": bdc_over_cap,
+                "message": f"Signal de revue : {bdc_over_cap} BDC supérieur(s) à 500 000 MAD (vérifier montant ou classification AO/BDC).",
+                "evidence": {"bdc_over_cap": bdc_over_cap, "threshold_mad": 500000},
+                "detected_at": detected_at,
+            })
+        if total > 0 and _pct(priced) < 90.0:
+            unpriced = max(0, total - priced)
+            findings.append({
+                "rule_code": "DQ_UNPUBLISHED_AMOUNTS",
+                "severity": "info" if st_clean == "ao" else "medium",
+                "category": "amount_consistency",
+                "entity_type": "award",
+                "affected_ids": [],
+                "count": unpriced,
+                "message": f"{unpriced} attribution(s) sans montant publié ({round(100.0 - _pct(priced), 1)}%) ; moyennes calculées sur les marchés chiffrés uniquement.",
+                "evidence": {"unpriced_count": unpriced, "priced_pct": _pct(priced), "estimated_only": estimated_only},
+                "detected_at": detected_at,
+            })
+        if future_dated > 0:
+            findings.append({
+                "rule_code": "DQ_FUTURE_DATE",
+                "severity": "medium",
+                "category": "date_classification",
+                "entity_type": "award",
+                "affected_ids": [],
+                "count": future_dated,
+                "message": f"{future_dated} attribution(s) avec date postérieure à J+2 (à vérifier).",
+                "evidence": {"future_dated": future_dated},
+                "detected_at": detected_at,
+            })
+        if classification_conflict > 0:
+            findings.append({
+                "rule_code": "DQ_CLASSIFICATION_CONFLICT",
+                "severity": "medium",
+                "category": "date_classification",
+                "entity_type": "award",
+                "affected_ids": [],
+                "count": classification_conflict,
+                "message": f"Conflit de classification potentiel : {classification_conflict} dossier(s) marqué(s) BDC avec référence/ID AO.",
+                "evidence": {"classification_conflict": classification_conflict},
+                "detected_at": detected_at,
+            })
+        if dup_ref_count > 0:
+            findings.append({
+                "rule_code": "DQ_POSSIBLE_DUPLICATE_REF",
+                "severity": "info",
+                "category": "identity_conflict",
+                "entity_type": "award",
+                "affected_ids": [],
+                "count": dup_ref_count,
+                "message": f"{dup_ref_count} attribution(s) partagent une même clé compound_ref_key (multi-lots ou doublon potentiel à vérifier).",
+                "evidence": {"total_awards": total, "distinct_refs": distinct_refs, "shared_ref_rows": dup_ref_count},
+                "detected_at": detected_at,
+            })
+        if merged_variants > 0:
+            findings.append({
+                "rule_code": "DQ_WINNER_VARIANTS",
+                "severity": "info",
+                "category": "identity_conflict",
+                "entity_type": "award",
+                "affected_ids": [],
+                "count": merged_variants,
+                "message": f"{merged_variants} variante(s) orthographique(s) de noms d'entreprises fusionnée(s) via winner_key.",
+                "evidence": {"raw_winner_names": raw_w, "canonical_winners": canon_w, "merged_variants": merged_variants},
+                "detected_at": detected_at,
+            })
+        if not_enriched > 0:
+            findings.append({
+                "rule_code": "DQ_NOT_ENRICHED",
+                "severity": "medium",
+                "category": "reconciliation",
+                "entity_type": "award",
+                "affected_ids": [],
+                "count": not_enriched,
+                "message": f"{not_enriched} attribution(s) sans secteur persisté (relancer backfill_award_enrichment.py).",
+                "evidence": {"not_enriched": not_enriched, "not_enriched_pct": _pct(not_enriched)},
+                "detected_at": detected_at,
+            })
+        if stale > 0:
+            findings.append({
+                "rule_code": "DQ_STALE_CATALOG",
+                "severity": "low",
+                "category": "reconciliation",
+                "entity_type": "award",
+                "affected_ids": [],
+                "count": stale,
+                "message": f"{stale} attribution(s) classées avec une version antérieure du catalogue YAML.",
+                "evidence": {"stale_count": stale, "catalog_version": version},
+                "detected_at": detected_at,
+            })
 
         score = 100.0
         score -= min(40.0, _pct(not_enriched) * 0.8)
@@ -2235,16 +2450,24 @@ class CompetitorRadar:
             "classified_pct": round(100.0 - _pct(unclassified) - _pct(not_enriched), 1) if total else 0.0,
             "unclassified_pct": _pct(unclassified),
             "not_enriched_pct": _pct(not_enriched),
-            "stale_count": _i("stale"),
+            "stale_count": stale,
             "low_confidence_pct": _pct(_i("low_confidence")),
             "priced_pct": _pct(priced),
             "named_winner_pct": _pct(named_n),
             "raw_winner_names": raw_w,
             "canonical_winners": canon_w,
-            "merged_name_variants": max(0, raw_w - canon_w) if canon_w else 0,
-            "bdc_over_cap": _i("bdc_over_cap"),
+            "merged_name_variants": merged_variants,
+            "bdc_over_cap": bdc_over_cap,
             "trust_score": round(max(0.0, score), 1) if total else 0.0,
             "issues": issues,
+            "findings": findings,
+            "findings_summary": {
+                "total": len(findings),
+                "high": sum(1 for f in findings if f["severity"] == "high"),
+                "medium": sum(1 for f in findings if f["severity"] == "medium"),
+                "low": sum(1 for f in findings if f["severity"] == "low"),
+                "info": sum(1 for f in findings if f["severity"] == "info"),
+            },
             "top_unclassified_titles": [
                 {"title": getattr(r, "title_raw", r[0]), "count": int(getattr(r, "n", r[1]))}
                 for r in unc_rows

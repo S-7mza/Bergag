@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261214b"></script>
+<script src="/static/js/pages/radar.js?v=20261214c"></script>
 {% endblock %}
 
 {% block content %}
@@ -320,13 +320,38 @@
             <span class="text-slate-400 text-xs shrink-0" x-text="dataQualityOpen ? '−' : '+'"></span>
         </button>
         <div x-show="dataQualityOpen" x-cloak class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2.5 text-[11px]">
+            <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                <span class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-300"
+                      x-text="'Périmètre : ' + formatTrustScopeLabel()"></span>
+                <span class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-300"
+                      x-text="'Base dates : ' + formatTrustDateBasis()"></span>
+                <span x-show="activeDataTrust?.last_ingested_at" x-cloak
+                      class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-400"
+                      x-text="'MàJ : ' + String(activeDataTrust?.last_ingested_at || '').slice(0, 16).replace('T', ' ')"></span>
+                <button type="button" @click="methodologyOpen = !methodologyOpen"
+                        class="ml-auto px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 hover:bg-indigo-500/25 font-semibold"
+                        x-text="methodologyOpen ? 'Masquer méthode −' : 'Comment est-ce calculé ?'">Comment est-ce calculé ?</button>
+            </div>
+            <div x-show="methodologyOpen" x-cloak class="p-2.5 rounded-lg bg-slate-900/90 border border-indigo-500/25 text-[10px] text-slate-300 space-y-1">
+                <p>• <strong class="text-slate-100">Moyennes chiffrées uniquement :</strong> calculées strictement sur les marchés avec montant attribué publié (&gt; 0 MAD).</p>
+                <p>• <strong class="text-slate-100">Estimations MO séparées :</strong> les estimations (AoDetail) ne sont jamais additionnées aux montants attribués.</p>
+                <p>• <strong class="text-slate-100">Base de dates :</strong> attribution (Award.published_at) par défaut ; publication AO (Tender.published_at) disponible en saisonnalité.</p>
+            </div>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono">
                 <div><span class="block text-[9px] uppercase text-slate-500">Sans secteur</span><span class="text-slate-100" x-text="(dataQuality?.unclassified_pct || 0) + '%'"></span></div>
                 <div><span class="block text-[9px] uppercase text-slate-500">Non enrichies</span><span class="text-slate-100" x-text="(dataQuality?.not_enriched_pct || 0) + '%'"></span></div>
                 <div><span class="block text-[9px] uppercase text-slate-500">Noms fusionnés</span><span class="text-slate-100" x-text="(dataQuality?.merged_name_variants || 0) + ' variantes'"></span></div>
                 <div><span class="block text-[9px] uppercase text-slate-500">Sociétés uniques</span><span class="text-slate-100" x-text="(dataQuality?.canonical_winners || 0).toLocaleString('fr-FR')"></span></div>
             </div>
-            <ul x-show="(dataQuality?.issues || []).length > 0" class="space-y-1 text-amber-200">
+            <div x-show="(dataQuality?.findings || []).length > 0" class="space-y-1">
+                <template x-for="(fn, fIdx) in (dataQuality?.findings || []).slice(0, 6)" :key="'dqf-' + fIdx">
+                    <div class="flex items-start justify-between gap-2 px-2 py-1 rounded-lg border text-[10px]" :class="trustFindingTone(fn.severity)">
+                        <span x-text="fn.message"></span>
+                        <span class="font-mono uppercase text-[9px] shrink-0 opacity-80" x-text="fn.rule_code"></span>
+                    </div>
+                </template>
+            </div>
+            <ul x-show="(dataQuality?.findings || []).length === 0 && (dataQuality?.issues || []).length > 0" class="space-y-1 text-amber-200">
                 <template x-for="(iss, iIdx) in (dataQuality?.issues || [])" :key="'dq-' + iIdx">
                     <li class="flex items-start gap-1.5"><span>⚠️</span><span x-text="iss"></span></li>
                 </template>

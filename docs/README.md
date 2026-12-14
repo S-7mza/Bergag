@@ -16,6 +16,9 @@
 | **Work on PDF, DOCX, or Tesseract OCR extraction** | [`docs/modules/attachment-worker.md`](./modules/attachment-worker.md) |
 | **Modify FastAPI endpoints, RBAC, or Radar logic** | [`docs/modules/api-and-analytics.md`](./modules/api-and-analytics.md) |
 | **Diagnose or extend Radar & Concurrence (`/radar` dashboards, AO/BDC, segmentation)** | [`docs/modules/radar-and-concurrence.md`](./modules/radar-and-concurrence.md) |
+| **Verify Radar Data Trust definitions & unresolved rules** | [`docs/radar/data-trust-dictionary.md`](./radar/data-trust-dictionary.md) |
+| **Verify exact Radar KPI formulas & denominators** | [`docs/radar/kpi-contracts.md`](./radar/kpi-contracts.md) |
+| **Operate Radar migrations, backfill & cache invalidation** | [`docs/radar/operational-runbook.md`](./radar/operational-runbook.md) |
 | **Clarify Moroccan procurement laws (Decree 2-22-431)** | [`docs/domain/moroccan-procurement.md`](./domain/moroccan-procurement.md) |
 | **Run tests, create migrations, or debug locally** | [`docs/runbooks/testing-and-dev.md`](./runbooks/testing-and-dev.md) |
 | **Deploy or configure subdomain / reverse proxy** | [`docs/runbooks/subdomain-deployment.md`](./runbooks/subdomain-deployment.md) |

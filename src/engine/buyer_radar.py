@@ -1317,6 +1317,8 @@ class BuyerRadar:
                 "detail": f"Classement basé en priorité sur le nombre de marchés.{pv_hint}{est_hint}",
             })
 
+        from src.engine.competitor_radar import summarize_amount_statuses
+        amt_summary = summarize_amount_statuses(scoped_awards)
         recent_awards = [
             {k: v for k, v in x.items() if k not in ("_month", "_pub_dt")}
             for x in scoped_awards[:250]
@@ -1329,6 +1331,10 @@ class BuyerRadar:
             "default_metric": default_metric,
             "priced_count": priced_count,
             "unpriced_count": unpriced_count,
+            "published_amount_count": amt_summary["published_amount_count"],
+            "estimated_amount_count": amt_summary["estimated_amount_count"],
+            "unpublished_amount_count": amt_summary["unpublished_amount_count"],
+            "unknown_amount_count": amt_summary["unknown_amount_count"],
             "priced_ratio_pct": priced_ratio_pct,
             "estimated_total_mad": estimated_total_mad,
             "unnamed_ao_count": unnamed_ao_count,
@@ -1365,6 +1371,10 @@ class BuyerRadar:
                 "total_contracts": len(scoped_awards),
                 "priced_count": priced_count,
                 "unpriced_count": unpriced_count,
+                "published_amount_count": amt_summary["published_amount_count"],
+                "estimated_amount_count": amt_summary["estimated_amount_count"],
+                "unpublished_amount_count": amt_summary["unpublished_amount_count"],
+                "unknown_amount_count": amt_summary["unknown_amount_count"],
                 "priced_ratio_pct": priced_ratio_pct,
                 "total_volume_mad": total_volume_mad,
                 "estimated_total_mad": estimated_total_mad,
@@ -1424,8 +1434,9 @@ class BuyerRadar:
                 select(
                     extract("month", Tender.published_at).label("month"),
                     func.count(func.distinct(Tender.portal_id)).label("awards_count"),
-                    func.sum(func.coalesce(Award.amount_ttc, AoDetail.estimation_mad, 0)).label("monthly_mad"),
-                    func.sum(case((func.coalesce(Award.amount_ttc, AoDetail.estimation_mad, 0) > 0, 1), else_=0)).label("priced_count"),
+                    # Keep published Award.amount_ttc strictly separate from AoDetail.estimation_mad
+                    func.coalesce(func.sum(case((Award.amount_ttc > 0, Award.amount_ttc), else_=0)), 0).label("monthly_mad"),
+                    func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_count"),
                     func.avg(Award.devis_received_count).label("avg_devis"),
                     func.count(func.distinct(Buyer.official_name)).label("unique_buyers"),
                     func.count(func.distinct(func.date(Tender.published_at))).label("active_days"),

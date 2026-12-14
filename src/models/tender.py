@@ -131,6 +131,18 @@ class Award(Base):
     sector_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     sector_version: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     winner_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True)
+    # Source provenance & amount status (nullable for historical rows; never fabricated)
+    raw_log_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("raw_ingestion_log.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    source_category: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, index=True)
+    source_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    extraction_method: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    amount_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True, index=True)
+    verification_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
     scraped_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 
         server_default=func.now(), 

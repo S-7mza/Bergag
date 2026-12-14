@@ -133,22 +133,27 @@ class RadarSegmentationEngine:
             else Award.winner_name
         )
         winner_label_expr = func.max(Award.winner_name).label("winner_name") if is_pg else Award.winner_name
-        priced_amt_expr = case((Award.amount_ttc > 0, Award.amount_ttc), else_=None)
+        is_published_amt = and_(
+            Award.amount_ttc > 0,
+            or_(Award.amount_status.is_(None), Award.amount_status != "estimated"),
+        )
+        priced_amt_expr = case((is_published_amt, Award.amount_ttc), else_=None)
+        published_amt_sum_expr = func.coalesce(func.sum(case((is_published_amt, Award.amount_ttc), else_=0)), 0)
         devis_pos_expr = case((Award.devis_received_count > 0, Award.devis_received_count), else_=None)
         disc_expr = case(
-            (and_(Award.amount_ttc > 0, AoDetail.estimation_mad > 0), ((Award.amount_ttc - AoDetail.estimation_mad) / AoDetail.estimation_mad) * 100.0),
+            (and_(is_published_amt, AoDetail.estimation_mad > 0), ((Award.amount_ttc - AoDetail.estimation_mad) / AoDetail.estimation_mad) * 100.0),
             else_=None,
         )
         near_ceil_expr = case(
-            (and_(~is_ao_expr, Award.amount_ttc >= 450_000.0, Award.amount_ttc <= LEGAL_BDC_CEILING_MAD), 1),
+            (and_(~is_ao_expr, is_published_amt, Award.amount_ttc >= 450_000.0, Award.amount_ttc <= LEGAL_BDC_CEILING_MAD), 1),
             else_=0,
         )
         over_cap_expr = case(
-            (and_(~is_ao_expr, Award.amount_ttc > LEGAL_BDC_CEILING_MAD), 1),
+            (and_(~is_ao_expr, is_published_amt, Award.amount_ttc > LEGAL_BDC_CEILING_MAD), 1),
             else_=0,
         )
         extreme_disc_expr = case(
-            (and_(Award.amount_ttc > 0, AoDetail.estimation_mad > 0, or_(disc_expr < -30.0, disc_expr > 20.0)), 1),
+            (and_(is_published_amt, AoDetail.estimation_mad > 0, or_(disc_expr < -30.0, disc_expr > 20.0)), 1),
             else_=0,
         )
 
@@ -157,8 +162,8 @@ class RadarSegmentationEngine:
             select(
                 winner_label_expr,
                 func.count(Award.id).label("total_wins"),
-                func.sum(case((Award.amount_ttc > 0, 1), else_=0)).label("priced_wins"),
-                func.coalesce(func.sum(Award.amount_ttc), 0).label("total_mad"),
+                func.sum(case((is_published_amt, 1), else_=0)).label("priced_wins"),
+                published_amt_sum_expr.label("total_mad"),
                 func.avg(priced_amt_expr).label("avg_mad"),
                 func.sum(case((is_ao_expr, 1), else_=0)).label("ao_wins"),
                 func.sum(case((is_ao_expr, 0), else_=1)).label("bdc_wins"),

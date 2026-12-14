@@ -56,6 +56,12 @@ async def main(force_all: bool, dry_run: bool) -> None:
             processed += len(rows)
             last_id = rows[-1].id
             print(f"  {processed}/{total}")
+    try:
+        from src.core.redis_bus import invalidate_radar_caches
+        cleared = await invalidate_radar_caches()
+        print(f"Invalidated {cleared} Radar cache key(s).")
+    except Exception:
+        pass
     print("Backfill complete.")
 
 

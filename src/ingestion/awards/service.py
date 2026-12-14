@@ -61,6 +61,9 @@ class AwardsIngestionService:
         and ensures transactional consistency.
         """
         if raw_log:
+            if getattr(raw_log, "id", None) is None:
+                import uuid as _uuid
+                raw_log.id = _uuid.uuid4()
             self.session.add(raw_log)
 
         buyer_name = (award_data.get("buyer_name") or "Acheteur Inconnu").strip()
@@ -134,15 +137,35 @@ class AwardsIngestionService:
             res_dup = await self.session.execute(stmt.limit(1))
             award = res_dup.scalars().first()
 
+        prov_raw_log_id = getattr(raw_log, "id", None) if raw_log else None
+        prov_source_url = (
+            getattr(raw_log, "source_url", None) if raw_log else None
+        ) or award_data.get("source_url")
+        prov_source_category = award_data.get("source_category") or ("bdc_result" if raw_log else None)
+        prov_extraction_method = award_data.get("extraction_method") or ("structured_html" if raw_log else None)
+        prov_amount_status = "published" if amount > Decimal("0") else "unpublished"
+        prov_verification = "verified_source" if (raw_log or prov_source_url) else None
+
         if award:
             # Update existing record
             award.amount_ttc = amount
+            award.amount_status = prov_amount_status
             award.devis_received_count = devis_count
             award.status = status
             award.title_raw = title
             award.buyer_name_raw = buyer_name
             if tender_id and not award.tender_id:
                 award.tender_id = tender_id
+            if prov_raw_log_id is not None:
+                award.raw_log_id = prov_raw_log_id
+            if prov_source_url and not award.source_url:
+                award.source_url = prov_source_url
+            if prov_source_category and not award.source_category:
+                award.source_category = prov_source_category
+            if prov_extraction_method and not award.extraction_method:
+                award.extraction_method = prov_extraction_method
+            if prov_verification and not award.verification_status:
+                award.verification_status = prov_verification
             logger.debug(f"Updated existing award {compound_key} [{winner_name}]")
         else:
             # Create new award record
@@ -158,7 +181,13 @@ class AwardsIngestionService:
                 amount_ttc=amount,
                 devis_received_count=devis_count,
                 status=status,
-                published_at=pub_dt
+                published_at=pub_dt,
+                raw_log_id=prov_raw_log_id,
+                source_category=prov_source_category,
+                source_url=prov_source_url,
+                extraction_method=prov_extraction_method,
+                amount_status=prov_amount_status,
+                verification_status=prov_verification,
             )
             self.session.add(award)
             logger.debug(f"Created new award {compound_key} [{winner_name}] -> #{tender_id or 'unlinked'}")

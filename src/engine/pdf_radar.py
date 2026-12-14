@@ -137,7 +137,28 @@ def build_radar_entity_pdf_bytes(
         ("RIGHTPADDING", (0, 0), (-1, -1), 10),
     ]))
     story.append(banner)
-    story.append(Spacer(1, 5 * mm))
+    dt_meta = profile_data.get("data_trust") if isinstance(profile_data.get("data_trust"), dict) else {}
+    dt_cov = dt_meta.get("coverage") if isinstance(dt_meta.get("coverage"), dict) else {}
+    dt_as_of = dt_meta.get("data_as_of") or dt_meta.get("last_ingested_at")
+    dt_basis = "Publication AO" if dt_meta.get("date_basis") == "publication" else "Attribution"
+    pub_cnt = dt_cov.get("published_amount_count")
+    if pub_cnt is None:
+        pub_cnt = profile_data.get("priced_count") or profile_data.get("priced_wins_count")
+    tot_cnt = dt_cov.get("total_records")
+    if tot_cnt is None:
+        tot_cnt = profile_data.get("total_recorded_wins") or (profile_data.get("summary_kpis") or {}).get("total_contracts")
+    est_tot = dt_cov.get("estimated_total_mad") or profile_data.get("estimated_total_mad") or 0
+    cov_txt = f"Couverture prix : {pub_cnt}/{tot_cnt} chiffré(s)" if (pub_cnt is not None and tot_cnt is not None) else "Moyennes sur marchés chiffrés uniquement"
+    est_txt = f" · Estimations MO séparées : {_fmt_mad(est_tot)}" if float(est_tot or 0) > 0 else ""
+    as_of_txt = f" · Données au {str(dt_as_of)[:16].replace('T', ' ')}" if dt_as_of else ""
+    story.append(
+        Paragraph(
+            f"<font size='7.2' color='#475569'>Fiabilité &amp; Périmètre : {escape(scope_label)} · Base dates : {escape(dt_basis)} · "
+            f"{escape(cov_txt)}{escape(est_txt)}{escape(as_of_txt)} · Généré le {escape(generated_str)}</font>",
+            s_sub,
+        )
+    )
+    story.append(Spacer(1, 4 * mm))
 
     # 2. KPI Summary Grid (4 columns)
     ao_an = profile_data.get("ao_analytics") or {}

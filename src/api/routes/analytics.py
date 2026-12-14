@@ -2,8 +2,9 @@ import asyncio
 import logging
 import os
 import time
+from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any, Tuple
-from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi import APIRouter, Depends, Query, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.auth import User, get_current_user, require_role
 from src.database.session import get_db_session
@@ -18,6 +19,106 @@ router = APIRouter(prefix="/api/analytics", tags=["Market Intelligence Radar"])
 _MARKET_PULSE_CACHE: Optional[Tuple[float, Dict[str, Any]]] = None
 _MARKET_PULSE_LOCK = asyncio.Lock()
 _MARKET_PULSE_TTL_SECONDS = 60.0
+
+
+def _attach_data_trust(
+    payload: Dict[str, Any],
+    *,
+    endpoint: str,
+    source_type: str = "all",
+    date_basis: str = "award",
+    filters: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Attaches a non-breaking additive `data_trust` block to dictionary analytics responses."""
+    if not isinstance(payload, dict):
+        return payload
+
+    summary_kpis = payload.get("summary_kpis") if isinstance(payload.get("summary_kpis"), dict) else {}
+    total_records = (
+        payload.get("total_awards")
+        or payload.get("total_contracts")
+        or payload.get("total_recorded_wins")
+        or summary_kpis.get("total_contracts")
+        or payload.get("count")
+        or 0
+    )
+    priced_count = (
+        payload.get("published_amount_count")
+        if payload.get("published_amount_count") is not None
+        else payload.get("priced_count")
+        if payload.get("priced_count") is not None
+        else payload.get("priced_wins_count")
+        if payload.get("priced_wins_count") is not None
+        else payload.get("priced_awards")
+        if payload.get("priced_awards") is not None
+        else summary_kpis.get("priced_count")
+    )
+    estimated_count = (
+        payload.get("estimated_amount_count")
+        if payload.get("estimated_amount_count") is not None
+        else summary_kpis.get("estimated_amount_count")
+    )
+    unpublished_count = (
+        payload.get("unpublished_amount_count")
+        if payload.get("unpublished_amount_count") is not None
+        else payload.get("unpriced_count")
+        if payload.get("unpriced_count") is not None
+        else payload.get("unpriced_wins_count")
+        if payload.get("unpriced_wins_count") is not None
+        else summary_kpis.get("unpriced_count")
+    )
+    unknown_count = (
+        payload.get("unknown_amount_count")
+        if payload.get("unknown_amount_count") is not None
+        else summary_kpis.get("unknown_amount_count")
+    )
+
+    priced_pct = payload.get("priced_ratio_pct")
+    if priced_pct is None:
+        priced_pct = payload.get("priced_pct")
+    if priced_pct is None and isinstance(total_records, (int, float)) and total_records > 0 and isinstance(priced_count, (int, float)):
+        priced_pct = round((float(priced_count) / float(total_records)) * 100.0, 1)
+
+    last_ing = payload.get("last_ingested_at") or payload.get("data_as_of")
+    payload["data_trust"] = {
+        "schema_version": "1.0",
+        "endpoint": endpoint,
+        "source_type": (source_type or "all").strip().lower(),
+        "date_basis": date_basis,
+        "filters": {k: v for k, v in (filters or {}).items() if v not in (None, "", "all")},
+        "data_as_of": last_ing,
+        "last_ingested_at": last_ing,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "coverage": {
+            "total_records": int(total_records or 0),
+            "published_amount_count": int(priced_count) if isinstance(priced_count, (int, float)) else None,
+            "estimated_amount_count": int(estimated_count) if isinstance(estimated_count, (int, float)) else None,
+            "unpublished_amount_count": int(unpublished_count) if isinstance(unpublished_count, (int, float)) else None,
+            "unknown_amount_count": int(unknown_count) if isinstance(unknown_count, (int, float)) else None,
+            "priced_ratio_pct": float(priced_pct) if isinstance(priced_pct, (int, float)) else None,
+            "estimated_total_mad": payload.get("estimated_total_mad") or summary_kpis.get("estimated_total_mad"),
+        },
+        "freshness": {
+            "status": "unknown" if not last_ing else "fresh",
+            "last_ingested_at": last_ing,
+        },
+        "quality": {
+            "trust_score": payload.get("trust_score"),
+            "findings_summary": payload.get("findings_summary"),
+            "issues_count": len(payload.get("issues") or []) if isinstance(payload.get("issues"), list) else None,
+            "default_metric": payload.get("default_metric"),
+        },
+        "methodology": {
+            "priced_average_rule": "Moyennes calculées exclusivement sur les attributions à montant publié (> 0 MAD).",
+            "estimation_separation_rule": "Les estimations MO (AoDetail.estimation_mad) ne sont jamais additionnées aux montants attribués.",
+            "date_basis_rule": (
+                "Date de publication de l'avis d'appel d'offres (Tender.published_at)."
+                if date_basis == "publication"
+                else "Date de publication de l'avis d'attribution (Award.published_at)."
+            ),
+        },
+    }
+    return payload
 
 @router.get("/market-pulse")
 async def get_market_pulse(
@@ -113,6 +214,7 @@ async def get_market_pulse(
 
 @router.get("/competitors")
 async def get_top_competitors(
+    response: Response,
     limit: int = Query(15, ge=1, le=100),
     offset: int = Query(0, ge=0),
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
@@ -131,7 +233,7 @@ async def get_top_competitors(
     total value (MAD TTC), and average pricing density.
     """
     from src.core.redis_bus import get_cached_json, set_cached_json
-    cache_key = f"bergag:radar:comp:{limit}:{offset}:{keyword or ''}:{buyer or ''}:{winner or ''}:{year or ''}:{months or ''}:{sort_by}:{nature or ''}:{source_type}"
+    cache_key = f"bergag:radar:comp:v3:{limit}:{offset}:{keyword or ''}:{buyer or ''}:{winner or ''}:{year or ''}:{months or ''}:{sort_by}:{nature or ''}:{source_type}"
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     if use_cache:
         cached = await get_cached_json(cache_key)
@@ -153,6 +255,8 @@ async def get_top_competitors(
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=300)
+    response.headers["X-Data-Trust-Scope"] = (source_type or "all").strip().lower()
+    response.headers["X-Data-Trust-Date-Basis"] = "award"
     return res
 
 
@@ -178,7 +282,7 @@ async def get_sector_market_overview(
     """Returns per-sector volume, average ticket, and active buyers/competitors for BDC market analysis."""
     from src.core.redis_bus import get_cached_json, set_cached_json
 
-    cache_key = f"bergag:radar:sectors:{keyword or ''}:{buyer or ''}:{winner or ''}:{year or ''}:{months or ''}:{source_type}"
+    cache_key = f"bergag:radar:sectors:v3:{keyword or ''}:{buyer or ''}:{winner or ''}:{year or ''}:{months or ''}:{source_type}"
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     if use_cache:
         cached = await get_cached_json(cache_key)
@@ -193,6 +297,13 @@ async def get_sector_market_overview(
         year=year,
         months=months,
         source_type=source_type,
+    )
+    res = _attach_data_trust(
+        res,
+        endpoint="/api/analytics/sector-overview",
+        source_type=source_type,
+        date_basis="award",
+        filters={"keyword": keyword, "buyer": buyer, "winner": winner, "year": year, "months": months},
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=300)
@@ -216,7 +327,7 @@ async def get_ao_awards_radar(
     records whose winner is still 'Attribué (Voir Avis AO)'.
     """
     radar = CompetitorRadar(session)
-    return await radar.get_ao_awards(
+    res = await radar.get_ao_awards(
         title_keyword=keyword,
         buyer_keyword=buyer,
         winner_keyword=winner,
@@ -224,6 +335,13 @@ async def get_ao_awards_radar(
         months=months,
         nature=nature,
         limit=limit,
+    )
+    return _attach_data_trust(
+        res,
+        endpoint="/api/analytics/ao-awards",
+        source_type="ao",
+        date_basis="award",
+        filters={"keyword": keyword, "buyer": buyer, "winner": winner, "year": year, "months": months, "nature": nature},
     )
 
 @router.get("/supplier-awards")
@@ -261,13 +379,19 @@ async def get_radar_data_quality(
     named-winner share, merged company name variants, and the top unclassified titles to tune YAML keywords.
     """
     from src.core.redis_bus import get_cached_json, set_cached_json
-    cache_key = f"bergag:radar:data-quality:{source_type}"
+    cache_key = f"bergag:radar:data-quality:v3:{source_type}"
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     if use_cache:
         cached = await get_cached_json(cache_key)
         if isinstance(cached, dict) and "trust_score" in cached:
             return cached
     res = await CompetitorRadar(session).get_data_quality(source_type=source_type)
+    res = _attach_data_trust(
+        res,
+        endpoint="/api/analytics/data-quality",
+        source_type=source_type,
+        date_basis="award",
+    )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=900)
     return res
@@ -415,10 +539,10 @@ async def get_competitor_profile(
             from src.core.redis_bus import get_cached_json
             overview = None
             if not os.environ.get("PYTEST_CURRENT_TEST"):
-                cache_key = f"bergag:radar:sectors::::::{source_type}"
+                cache_key = f"bergag:radar:sectors:v3::::::{source_type}"
                 overview = await get_cached_json(cache_key)
                 if not isinstance(overview, dict):
-                    overview = await get_cached_json("bergag:radar:sectors::::::all")
+                    overview = await get_cached_json("bergag:radar:sectors:v3::::::all")
             if not isinstance(overview, dict) and not os.environ.get("PYTEST_CURRENT_TEST"):
                 overview = await radar.get_sector_market_overview(source_type=source_type)
             if isinstance(overview, dict):
@@ -443,7 +567,13 @@ async def get_competitor_profile(
         except Exception:
             pass
 
-    return result
+    return _attach_data_trust(
+        result,
+        endpoint="/api/analytics/competitors/{winner_name}",
+        source_type=source_type,
+        date_basis="award",
+        filters={"year": year, "months": months, "keyword": keyword, "buyer": buyer, "nature": norm_nature},
+    )
 
 @router.get("/awards/{award_id}")
 async def get_closed_award_detail(
@@ -463,6 +593,7 @@ async def get_closed_award_detail(
 
 @router.get("/buyers")
 async def get_buyer_spending_velocity(
+    response: Response,
     year: Optional[int] = Query(None, description="Fiscal year (defaults to current year for BDC Art. 91; all years for AO)"),
     buyer: Optional[str] = Query(None, description="Filter by buyer name or city"),
     keyword: Optional[str] = Query(None, description="Filter by title keyword"),
@@ -479,7 +610,7 @@ async def get_buyer_spending_velocity(
     statutory limit, or ranks AO public buyers by contract count & volume when `source_type='ao'`.
     """
     from src.core.redis_bus import get_cached_json, set_cached_json
-    cache_key = f"bergag:radar:buyers:{year or ''}:{buyer or ''}:{keyword or ''}:{winner or ''}:{nature or ''}:{alert}:{limit}:{source_type}"
+    cache_key = f"bergag:radar:buyers:v3:{year or ''}:{buyer or ''}:{keyword or ''}:{winner or ''}:{nature or ''}:{alert}:{limit}:{source_type}"
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     if use_cache:
         cached = await get_cached_json(cache_key)
@@ -499,6 +630,8 @@ async def get_buyer_spending_velocity(
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=300)
+    response.headers["X-Data-Trust-Scope"] = (source_type or "bdc").strip().lower()
+    response.headers["X-Data-Trust-Date-Basis"] = "award"
     return res
 
 
@@ -536,7 +669,13 @@ async def get_buyer_dossier(
     )
     if not result.get("found"):
         raise HTTPException(status_code=404, detail=f"No award records found for buyer '{buyer_name}'")
-    return result
+    return _attach_data_trust(
+        result,
+        endpoint="/api/analytics/buyers/{buyer_name}",
+        source_type=source_type,
+        date_basis="award",
+        filters={"year": year, "keyword": keyword},
+    )
 
 @router.get("/seasonality")
 async def get_seasonality_radar(
@@ -558,7 +697,7 @@ async def get_seasonality_radar(
     norm_nature = None if (not nature or nature.strip().lower() == "all") else nature.strip()
     norm_basis = "publication" if (date_basis or "").strip().lower() in ("publication", "tender", "tender_published_at", "pub") else "award"
     cache_key = (
-        f"bergag:radar:seasonality:{norm_nature or ''}:{keyword or ''}:"
+        f"bergag:radar:seasonality:v3:{norm_nature or ''}:{keyword or ''}:"
         f"{buyer or ''}:{winner or ''}:{year or ''}:{source_type}:{norm_basis}"
     )
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
@@ -576,6 +715,13 @@ async def get_seasonality_radar(
         year=year,
         source_type=source_type,
         date_basis=norm_basis,
+    )
+    res = _attach_data_trust(
+        res,
+        endpoint="/api/analytics/seasonality",
+        source_type=source_type,
+        date_basis=norm_basis,
+        filters={"nature": norm_nature, "keyword": keyword, "buyer": buyer, "winner": winner, "year": year},
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=300)
@@ -599,7 +745,7 @@ async def get_seasonality_by_sector(
     """
     from src.core.redis_bus import get_cached_json, set_cached_json
     cache_key = (
-        f"bergag:radar:seasonality-matrix:{keyword or ''}:{buyer or ''}:"
+        f"bergag:radar:seasonality-matrix:v3:{keyword or ''}:{buyer or ''}:"
         f"{winner or ''}:{year or ''}:{months or ''}:{source_type}"
     )
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
@@ -616,6 +762,13 @@ async def get_seasonality_by_sector(
         year=year,
         months=months,
         source_type=source_type,
+    )
+    res = _attach_data_trust(
+        res,
+        endpoint="/api/analytics/seasonality-by-sector",
+        source_type=source_type,
+        date_basis="award",
+        filters={"keyword": keyword, "buyer": buyer, "winner": winner, "year": year, "months": months},
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=300)
@@ -643,7 +796,7 @@ async def get_radar_segmentation(
     from src.engine.radar_segmentation import RadarSegmentationEngine
 
     cache_key = (
-        f"bergag:radar:segmentation:v2:{keyword or ''}:{nature or ''}:"
+        f"bergag:radar:segmentation:v3:{keyword or ''}:{nature or ''}:"
         f"{year or ''}:{months or ''}:{source_type}:{limit}"
     )
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
@@ -659,6 +812,13 @@ async def get_radar_segmentation(
         months=months,
         keyword=keyword,
         limit_per_list=limit,
+    )
+    res = _attach_data_trust(
+        res,
+        endpoint="/api/analytics/segmentation",
+        source_type=source_type,
+        date_basis="award",
+        filters={"keyword": keyword, "nature": nature, "year": year, "months": months},
     )
     if use_cache:
         await set_cached_json(cache_key, res, ttl_seconds=300)
