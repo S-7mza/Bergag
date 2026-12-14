@@ -229,6 +229,23 @@ def test_extract_ao_award_result_from_text_real_ocr_samples():
     assert res_concat["winner_name"] == "AGIRH SARL"
     assert res_concat["awarded_amount_mad"] == 961800.0
 
+    # Regression for AO 1032183 (02/BF/2026/ENA): dot thousands + Dhs/TTC + multi-line right-column winner
+    sample_ena = """
+    Maître d'ouvrage : L'Ecole Nationale d'Agriculture de Meknès
+    Objet : Achat d'aliment de Bétail pour la Ferme Pédagogique et de Recherche de l'Ecole Nationale d'Agriculture de Meknès.
+
+                                        Date et heure  Date d'achèvement des                Montânt de
+                  Objet                                                  Concurrent retenu
+                                     d'ouverture des plis travaux de la commission         L'offre retenue
+       Achat d'aliment de Bétail pour la Ferme Le mardi 14 juillet 2026 Le mercredi 22 juillet SOCiété ACHMEK
+       Pédagogique et de Recherche de l'Ecole                                            277.090,00 Dhs/TTC
+                                        à 10heures          2026          SARL-Meknès
+        Nationale d'Agriculture de Meknès
+    """
+    res_ena = extract_ao_award_result_from_text(sample_ena)
+    assert res_ena["winner_name"] == "ACHMEK SARL-Meknès"
+    assert res_ena["awarded_amount_mad"] == 277090.0
+
     html = """
     <a href="index.php?page=entreprise.EntrepriseDownloadAvisJAL&refConsultation=1048233&orgAcronyme=w9x&idAvis=536870">Fichier joint</a>
     <a href="index.php?page=entreprise.EntrepriseDownloadAvisJAL&refConsultation=1048233&orgAcronyme=w9x&idAvis=">Vide</a>

@@ -56,12 +56,30 @@ def _parse_ao_deadline(raw: Optional[str]) -> Optional[datetime]:
 def _parse_mad_amount(text: str) -> Optional[float]:
     if not text:
         return None
-    cleaned = text.replace("\xa0", " ").replace(" ", "")
-    m = re.search(r"(\d+(?:[.,]\d{1,2})?)", cleaned)
+    cleaned = text.replace("\xa0", "").replace(" ", "")
+    m = re.search(r"(\d[\d.,]*)", cleaned)
     if not m:
         return None
+    num = m.group(1).strip(".,")
+    if not num:
+        return None
+    if "," in num and "." in num:
+        last_comma = num.rfind(",")
+        last_dot = num.rfind(".")
+        if last_comma > last_dot:
+            num = num.replace(".", "").replace(",", ".")
+        else:
+            num = num.replace(",", "")
+    elif "," in num:
+        if re.search(r",\d{3}$", num) and num.count(",") >= 1 and not re.search(r",\d{1,2}$", num):
+            num = num.replace(",", "")
+        else:
+            num = num.replace(",", ".")
+    elif "." in num:
+        if re.search(r"\.\d{3}(?:\.\d{3})*$", num):
+            num = num.replace(".", "")
     try:
-        return float(m.group(1).replace(",", "."))
+        return float(num)
     except ValueError:
         return None
 
@@ -122,10 +140,32 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
         return {}
 
     norm = text.replace("\xa0", " ")
-    # Match MAD/TTC monetary amounts like "4 677 334,36 2115 TTC", "3 295 200,00 DH TTC", "4 758 952,62 DHS TTC"
+    raw_lines = norm.splitlines()
+
+    # Detect header-aligned "Concurrent retenu" column (common in space-aligned Tesseract table OCR)
+    winner_col_start: Optional[int] = None
+    winner_col_end: Optional[int] = None
+    for ln in raw_lines:
+        if "|" in ln:
+            continue
+        m_hdr = re.search(r"\b(?:concurrent\s+retenu|entreprise\s+attributaire|soci[ée]t[ée]\s+retenue|attributaire)\b", ln, re.IGNORECASE)
+        if m_hdr:
+            winner_col_start = max(0, m_hdr.start() - 4)
+            m_next = re.search(r"\b(?:mont[aâ]nt|offre\s+retenue|observations?)\b", ln[m_hdr.end():], re.IGNORECASE)
+            if m_next:
+                winner_col_end = m_hdr.end() + m_next.start() - 1
+            break
+
+    # Extract declared "Objet : ..." text so multi-line Objet wraps aren't mistaken for winner names
+    objet_norm = ""
+    m_obj = re.search(r"\bObjet\s*:\s*([^\n]+)", norm, re.IGNORECASE)
+    if m_obj:
+        objet_norm = re.sub(r"\s+", " ", m_obj.group(1)).strip().lower()
+
+    # Match MAD/TTC monetary amounts like "4 677 334,36 2115 TTC", "3 295 200,00 DH TTC", "277.090,00 Dhs/TTC"
     amt_pattern = re.compile(
-        r"(\d[\d\s]{1,14}[.,]\d{2})\s*(?:dh|dhs|mad|dirhams?|\d{3,4})?\s*(?:ttc|ht)\b"
-        r"|(\d[\d\s]{1,14}[.,]\d{2})\s*(?:dh|dhs|mad|dirhams?)\b",
+        r"(\d[\d\s.]{1,16}[.,]\d{2})\s*(?:dh|dhs|mad|dirhams?|\d{3,4})?[/\s]*(?:ttc|ht)\b"
+        r"|(\d[\d\s.]{1,16}[.,]\d{2})\s*(?:dh|dhs|mad|dirhams?)\b",
         re.IGNORECASE,
     )
 
@@ -135,7 +175,7 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
     for m in amt_pattern.finditer(norm):
         raw_num = (m.group(1) or m.group(2) or "").strip()
         # Handle OCR gluing adjacent 4-digit year (e.g. "2026 463 897,92")
-        m_glued_year = re.match(r"^(202\d)\s+(\d[\d\s]{2,}[.,]\d{2})$", raw_num)
+        m_glued_year = re.match(r"^(202\d)\s+(\d[\d\s.]{2,}[.,]\d{2})$", raw_num)
         if m_glued_year:
             raw_num = m_glued_year.group(2)
         val = _parse_mad_amount(raw_num)
@@ -147,15 +187,44 @@ def extract_ao_award_result_from_text(text: str) -> Dict[str, Any]:
             continue
         amounts.append(val)
 
-        # Look immediately before the amount on the same line/row/column for the winner cell
-        line_chunk = norm[max(0, m.start() - 180) : m.start()]
-        parts = [p.strip() for p in re.split(r"[\n|]+|\s{2,}", line_chunk) if p.strip()]
         cand_raw = ""
-        for p in reversed(parts):
-            cleaned_p = _clean_award_winner_text(p)
-            if cleaned_p and re.search(r"[A-Za-zÀ-ÿ]{2,}", cleaned_p):
+        # 1) Prefer column-aligned multi-line winner when table uses space-aligned OCR columns
+        if winner_col_start is not None:
+            line_idx = norm[: m.start()].count("\n")
+            col_slices: List[str] = []
+            for li in range(max(0, line_idx - 2), min(len(raw_lines), line_idx + 3)):
+                ln = raw_lines[li]
+                if re.search(r"\b(?:concurrent\s+retenu|mont[aâ]nt|ouverture\s+des\s+plis|travaux\s+de\s+la\s+commission|l['’]offre\s+retenue)\b", ln, re.IGNORECASE):
+                    continue
+                end_pos = winner_col_end if (winner_col_end and winner_col_end > winner_col_start + 8) else len(ln)
+                seg = ln[winner_col_start:end_pos]
+                # Remove the matched amount text and any adjacent date/year fragments from previous column
+                seg = amt_pattern.sub("", seg).strip()
+                seg = re.sub(
+                    r"^.*?\b(?:janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre)(?:\s+\d{4})?\s+",
+                    "",
+                    seg,
+                    flags=re.IGNORECASE,
+                ).strip()
+                seg = re.sub(r"^(?:[A-Za-zÀ-ÿ]{1,3}\s+)?\d{4}\b\s*", "", seg).strip()
+                if seg:
+                    col_slices.append(seg)
+            if col_slices:
+                cand_raw = _clean_award_winner_text(" ".join(col_slices))
+
+        # 2) Fallback: look immediately before the amount on the same line/row/column
+        if not cand_raw:
+            line_chunk = norm[max(0, m.start() - 180) : m.start()]
+            parts = [p.strip() for p in re.split(r"[\n|]+|\s{2,}", line_chunk) if p.strip()]
+            for p in reversed(parts):
+                cleaned_p = _clean_award_winner_text(p)
+                if not cleaned_p or not re.search(r"[A-Za-zÀ-ÿ]{2,}", cleaned_p):
+                    continue
+                if objet_norm and len(cleaned_p) >= 8 and cleaned_p.lower() in objet_norm:
+                    continue
                 cand_raw = cleaned_p
                 break
+
         if cand_raw and cand_raw.lower() not in {w.lower() for w in winners}:
             winners.append(cand_raw)
 
