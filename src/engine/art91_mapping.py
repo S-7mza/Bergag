@@ -1,0 +1,171 @@
+"""Canonical Art. 91 legal-dimension mappings (Decree 2-22-431).
+
+Strict separation from commercial Before-Sales analytics:
+- `Award.sector_slug` is NEVER used as a legal Art. 91 "prestation de même nature".
+- `Award.buyer_name_raw` is NEVER used alone to infer an ordonnateur / sous-ordonnateur.
+- Unmapped or uncertain records remain explicitly `'unresolved'` and reviewable.
+"""
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from typing import Any, Dict, Mapping, Optional
+
+ART91_MAPPING_VERSION = "2026.12.v1"
+UNRESOLVED_CODE = "unresolved"
+
+
+def _norm_key(value: Optional[str]) -> str:
+    if not value:
+        return ""
+    return re.sub(r"\s+", " ", value.strip()).upper()
+
+
+def resolve_budget_year(
+    published_at: Optional[datetime],
+    *,
+    fiscal_year_hint: Optional[int] = None,
+) -> Optional[int]:
+    """Resolves explicit budget/fiscal year without guessing from missing dates."""
+    if isinstance(fiscal_year_hint, int) and 2000 <= fiscal_year_hint <= 2100:
+        return fiscal_year_hint
+    if isinstance(published_at, datetime):
+        return int(published_at.year)
+    return None
+
+
+def resolve_authority_scope(
+    buyer_name_raw: Optional[str],
+    *,
+    ordonnateur_hint: Optional[str] = None,
+    explicit_authority_map: Optional[Mapping[str, str]] = None,
+    mapping_version: str = ART91_MAPPING_VERSION,
+) -> Dict[str, Any]:
+    """
+    Resolves verified ordonnateur / sous-ordonnateur scope.
+    Never infers legal authority from buyer display name without an explicit reviewed mapping.
+    """
+    if ordonnateur_hint and ordonnateur_hint.strip():
+        clean_hint = re.sub(r"\s+", " ", ordonnateur_hint.strip())
+        slug = re.sub(r"[^a-z0-9]+", "_", clean_hint.lower()).strip("_")[:64] or UNRESOLVED_CODE
+        if slug != UNRESOLVED_CODE:
+            return {
+                "authority_scope_key": slug,
+                "authority_label": clean_hint,
+                "mapping_status": "resolved_source",
+                "confidence": 1.0,
+                "reason": "Ordonnateur / sous-ordonnateur issu d'un champ source explicite.",
+                "mapping_version": mapping_version,
+            }
+
+    norm_buyer = _norm_key(buyer_name_raw)
+    if norm_buyer and explicit_authority_map:
+        normalized_map = {_norm_key(k): v for k, v in explicit_authority_map.items() if k and v}
+        mapped = normalized_map.get(norm_buyer)
+        if mapped and mapped.strip() and mapped.strip().lower() != UNRESOLVED_CODE:
+            return {
+                "authority_scope_key": mapped.strip()[:64],
+                "authority_label": buyer_name_raw.strip() if buyer_name_raw else mapped.strip(),
+                "mapping_status": "resolved_reviewed",
+                "confidence": 0.95,
+                "reason": "Correspondance ordonnateur vérifiée dans la table de mapping.",
+                "mapping_version": mapping_version,
+            }
+
+    return {
+        "authority_scope_key": UNRESOLVED_CODE,
+        "authority_label": None,
+        "mapping_status": UNRESOLVED_CODE,
+        "confidence": 0.0,
+        "reason": "Ordonnateur / sous-ordonnateur non vérifié (non inféré du nom d'affichage).",
+        "mapping_version": mapping_version,
+    }
+
+
+def resolve_legal_nature(
+    *,
+    nature_raw: Optional[str] = None,
+    category_raw: Optional[str] = None,
+    explicit_nature_map: Optional[Mapping[str, str]] = None,
+    mapping_version: str = ART91_MAPPING_VERSION,
+) -> Dict[str, Any]:
+    """
+    Resolves verified legal Art. 91 'prestation de même nature'.
+    Commercial `sector_slug` is intentionally ignored here.
+    """
+    if nature_raw and explicit_nature_map:
+        normalized_map = {_norm_key(k): v for k, v in explicit_nature_map.items() if k and v}
+        mapped = normalized_map.get(_norm_key(nature_raw))
+        if mapped and mapped.strip() and mapped.strip().lower() != UNRESOLVED_CODE:
+            return {
+                "legal_nature_code": mapped.strip()[:64],
+                "legal_nature_label": nature_raw.strip(),
+                "mapping_status": "resolved_reviewed",
+                "confidence": 0.95,
+                "reason": "Nature juridique Art. 91 mappée depuis la nomenclature officielle.",
+                "mapping_version": mapping_version,
+            }
+
+    if category_raw and explicit_nature_map:
+        normalized_map = {_norm_key(k): v for k, v in explicit_nature_map.items() if k and v}
+        mapped = normalized_map.get(_norm_key(category_raw))
+        if mapped and mapped.strip() and mapped.strip().lower() != UNRESOLVED_CODE:
+            return {
+                "legal_nature_code": mapped.strip()[:64],
+                "legal_nature_label": category_raw.strip(),
+                "mapping_status": "resolved_reviewed",
+                "confidence": 0.85,
+                "reason": "Nature juridique Art. 91 mappée depuis la catégorie source.",
+                "mapping_version": mapping_version,
+            }
+
+    return {
+        "legal_nature_code": UNRESOLVED_CODE,
+        "legal_nature_label": None,
+        "mapping_status": UNRESOLVED_CODE,
+        "confidence": 0.0,
+        "reason": "Nature juridique Art. 91 non mappée (le secteur commercial YAML ne vaut pas nature légale).",
+        "mapping_version": mapping_version,
+    }
+
+
+def resolve_art91_dimensions(
+    *,
+    published_at: Optional[datetime],
+    buyer_name_raw: Optional[str],
+    fiscal_year_hint: Optional[int] = None,
+    ordonnateur_hint: Optional[str] = None,
+    nature_raw: Optional[str] = None,
+    category_raw: Optional[str] = None,
+    explicit_authority_map: Optional[Mapping[str, str]] = None,
+    explicit_nature_map: Optional[Mapping[str, str]] = None,
+    mapping_version: str = ART91_MAPPING_VERSION,
+) -> Dict[str, Any]:
+    """Resolves canonical `(budget_year, authority_scope_key, legal_nature_code)` without guessing."""
+    yr = resolve_budget_year(published_at, fiscal_year_hint=fiscal_year_hint)
+    auth = resolve_authority_scope(
+        buyer_name_raw,
+        ordonnateur_hint=ordonnateur_hint,
+        explicit_authority_map=explicit_authority_map,
+        mapping_version=mapping_version,
+    )
+    nat = resolve_legal_nature(
+        nature_raw=nature_raw,
+        category_raw=category_raw,
+        explicit_nature_map=explicit_nature_map,
+        mapping_version=mapping_version,
+    )
+    fully_resolved = (
+        yr is not None
+        and auth["authority_scope_key"] != UNRESOLVED_CODE
+        and nat["legal_nature_code"] != UNRESOLVED_CODE
+    )
+    return {
+        "budget_year": yr,
+        "authority_scope_key": auth["authority_scope_key"],
+        "authority": auth,
+        "legal_nature_code": nat["legal_nature_code"],
+        "legal_nature": nat,
+        "is_fully_resolved": fully_resolved,
+        "mapping_version": mapping_version,
+    }

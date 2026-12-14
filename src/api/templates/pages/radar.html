@@ -2090,6 +2090,21 @@
 
                     <!-- Sub-Tab 2: Art. 91 Budget Lines -->
                     <div x-show="buyerSubTab === 'art91'" class="p-3 sm:p-4 space-y-2.5">
+                        <div x-show="selectedBuyer.art91_monitor" x-cloak
+                             class="px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
+                            <div class="flex flex-wrap items-center gap-2 text-slate-300">
+                                <span class="text-slate-400">Art. 91 vérifié :</span>
+                                <span class="text-emerald-300 font-bold"
+                                      x-text="formatCompactMad(selectedBuyer.art91_monitor?.confirmed_ttc_mad || 0) + ' TTC'"></span>
+                                <span x-show="(selectedBuyer.art91_monitor?.excluded_count || 0) > 0"
+                                      class="text-amber-300"
+                                      x-text="'· ' + (selectedBuyer.art91_monitor?.excluded_count || 0) + ' exclu(s) (non mappés / HT / annulés)'"></span>
+                            </div>
+                            <span x-show="selectedBuyer.art91_monitor && !selectedBuyer.art91_monitor.coverage_sufficient"
+                                  class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-400">
+                                Couverture insuffisante — reliquat non calculable
+                            </span>
+                        </div>
                         <template x-for="(lg, lIdx) in (selectedBuyer.lignes_budgetaires || [])" :key="'blg-' + lg.ligne_label">
                             <div class="bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
                                 <button type="button" @click="buyerExpandedLine = (buyerExpandedLine === lIdx ? -1 : lIdx)"

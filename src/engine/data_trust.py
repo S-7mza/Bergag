@@ -48,6 +48,10 @@ def classify_amount_status(
     estimation_mad: Any = None,
     *,
     zero_means_unpublished: bool = True,
+    tax_basis: Optional[str] = None,
+    record_lifecycle_status: Optional[str] = None,
+    award_status: Optional[str] = None,
+    stored_amount_status: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Classifies an award amount without conflating published values, estimates, and missing data.
@@ -57,53 +61,152 @@ def classify_amount_status(
         published_amount: float (> 0) if eligible for published-value totals/averages, else None
         estimated_amount: float (> 0) if positive MO reference estimate exists, else None
         eligible_for_published_stats: bool
+        tax_basis: normalized tax basis ('ttc' | 'ht' | 'unknown')
+        record_lifecycle_status: normalized lifecycle ('active' | 'cancelled' | 'superseded' | 'duplicate')
+        eligible_for_art91_ttc: bool (strictly requires published TTC + active status)
+        art91_exclusion_reason: Optional[str]
     """
-    amt = normalize_optional_float(amount_ttc)
+    norm_tax = (tax_basis or "unknown").strip().lower()
+    if norm_tax not in ("ttc", "ht", "unknown"):
+        norm_tax = "unknown"
+
+    raw_lc = (record_lifecycle_status or "").strip().lower()
+    raw_aw = (award_status or "").strip().lower()
+    if raw_lc in ("cancelled", "superseded", "duplicate"):
+        norm_lc = raw_lc
+    elif "annul" in raw_aw:
+        norm_lc = "cancelled"
+    else:
+        norm_lc = "active"
+
+    stored_st = (stored_amount_status or "").strip().lower()
+    amt = None if stored_st == "estimated" else normalize_optional_float(amount_ttc)
     est_raw = normalize_optional_float(estimation_mad)
     est = round(est_raw, 2) if (est_raw is not None and est_raw > 0) else None
 
     if amt is not None:
         if amt < 0:
-            return {
-                "status": "invalid",
-                "published_amount": None,
-                "estimated_amount": est,
-                "eligible_for_published_stats": False,
-            }
-        if amt > 0:
-            return {
-                "status": "published",
-                "published_amount": round(amt, 2),
-                "estimated_amount": est,
-                "eligible_for_published_stats": True,
-            }
-        # amt == 0.0
-        if est is not None:
-            return {
-                "status": "estimated",
-                "published_amount": None,
-                "estimated_amount": est,
-                "eligible_for_published_stats": False,
-            }
-        return {
-            "status": "unpublished" if zero_means_unpublished else "unknown",
-            "published_amount": None,
-            "estimated_amount": None,
-            "eligible_for_published_stats": False,
-        }
+            status, pub_amt, elig_pub = "invalid", None, False
+        elif amt > 0:
+            status, pub_amt, elig_pub = "published", round(amt, 2), True
+        elif est is not None:
+            status, pub_amt, elig_pub = "estimated", None, False
+        else:
+            status = "unpublished" if zero_means_unpublished else "unknown"
+            pub_amt, elig_pub = None, False
+    elif est is not None:
+        status, pub_amt, elig_pub = "estimated", None, False
+    else:
+        status, pub_amt, elig_pub = "unknown", None, False
 
-    if est is not None:
+    if norm_lc != "active":
+        elig_pub = False
+        art91_ok, art91_reason = False, norm_lc
+    elif status != "published" or pub_amt is None:
+        art91_ok, art91_reason = False, status
+    elif norm_tax != "ttc":
+        art91_ok, art91_reason = False, f"tax_basis_{norm_tax}"
+    else:
+        art91_ok, art91_reason = True, None
+
+    return {
+        "status": status,
+        "published_amount": pub_amt if elig_pub else None,
+        "estimated_amount": est,
+        "eligible_for_published_stats": elig_pub,
+        "tax_basis": norm_tax,
+        "record_lifecycle_status": norm_lc,
+        "eligible_for_art91_ttc": art91_ok,
+        "art91_exclusion_reason": art91_reason,
+    }
+
+
+def evaluate_art91_individual_bdc(
+    amount_ttc: Any,
+    *,
+    tax_basis: Optional[str] = None,
+    record_lifecycle_status: Optional[str] = None,
+    award_status: Optional[str] = None,
+    amount_status: Optional[str] = None,
+    ceiling_mad: float = LEGAL_BDC_CEILING_MAD,
+) -> Dict[str, Any]:
+    """
+    Assesses a single BDC against the Moroccan Art. 91 ceiling (500,000.00 MAD TTC).
+    Only active, published, explicitly TTC amounts are assessable; 500,000.00 is compliant.
+    """
+    classified = classify_amount_status(
+        amount_ttc,
+        tax_basis=tax_basis,
+        record_lifecycle_status=record_lifecycle_status,
+        award_status=award_status,
+        stored_amount_status=amount_status,
+    )
+    if not classified["eligible_for_art91_ttc"]:
         return {
-            "status": "estimated",
-            "published_amount": None,
-            "estimated_amount": est,
-            "eligible_for_published_stats": False,
+            "assessment": "not_assessable",
+            "exceeds_ceiling": None,
+            "amount_ttc": None,
+            "ceiling_mad": ceiling_mad,
+            "exclusion_reason": classified["art91_exclusion_reason"],
+        }
+    val = float(classified["published_amount"])
+    exceeds = val > float(ceiling_mad)
+    return {
+        "assessment": "exceeds_ceiling" if exceeds else "compliant",
+        "exceeds_ceiling": exceeds,
+        "amount_ttc": val,
+        "ceiling_mad": ceiling_mad,
+        "exclusion_reason": None,
+    }
+
+
+def is_coverage_sufficient_for_art91(
+    coverage_rows: Iterable[Dict[str, Any]],
+    *,
+    fiscal_year: int,
+    required_families: Sequence[str] = ("bdc_results",),
+) -> Dict[str, Any]:
+    """
+    Determines whether collected portal coverage justifies computing an Art. 91 remaining budget.
+    Missing or partial coverage never implies 'not published on portal'.
+    """
+    by_fam: Dict[str, Dict[str, Any]] = {}
+    for row in coverage_rows:
+        if int(row.get("fiscal_year") or 0) == int(fiscal_year):
+            fam = str(row.get("source_family") or "").strip()
+            if fam:
+                by_fam[fam] = dict(row)
+
+    missing_or_partial: List[str] = []
+    for fam in required_families:
+        rec = by_fam.get(fam)
+        if not rec:
+            missing_or_partial.append(f"{fam}:non_collecte")
+        elif str(rec.get("coverage_status") or "").lower() != "complete" or int(rec.get("pages_failed") or 0) > 0:
+            missing_or_partial.append(f"{fam}:{rec.get('coverage_status', 'partial')}")
+
+    if not by_fam:
+        return {
+            "sufficient": False,
+            "status": "unknown",
+            "reason": "Non trouvé dans les sources collectées (aucun journal de couverture pour cet exercice).",
+            "families_checked": list(required_families),
+            "gaps": missing_or_partial,
+        }
+    if missing_or_partial:
+        return {
+            "sufficient": False,
+            "status": "partial",
+            "reason": "Couverture partielle ou pages en échec ; reliquat Art. 91 non calculable avec certitude.",
+            "families_checked": list(required_families),
+            "gaps": missing_or_partial,
         }
     return {
-        "status": "unknown",
-        "published_amount": None,
-        "estimated_amount": None,
-        "eligible_for_published_stats": False,
+        "sufficient": True,
+        "status": "complete",
+        "reason": None,
+        "families_checked": list(required_families),
+        "gaps": [],
     }
 
 

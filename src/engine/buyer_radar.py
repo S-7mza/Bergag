@@ -105,6 +105,102 @@ def _line_cap_status(spent: float) -> str:
         return "approaching"
     return "open"
 
+def _safe_opt_str(obj: Any, attr: str) -> Optional[str]:
+    v = getattr(obj, attr, None)
+    return v if isinstance(v, str) and v.strip() else None
+
+
+def compute_art91_monitor(
+    bdc_records: List[Dict[str, Any]],
+    *,
+    fiscal_year: Optional[int],
+    coverage_rows: Optional[List[Dict[str, Any]]] = None,
+    ceiling_mad: float = 500_000.0,
+) -> Dict[str, Any]:
+    """
+    Computes legal Art. 91 observed TTC spend grouped strictly by verified
+    `(budget_year, authority_scope_key, legal_nature_code)`, tracking excluded
+    counts by reason and gating `remaining_mad` on sufficient source coverage.
+    """
+    from src.engine.art91_mapping import ART91_MAPPING_VERSION, UNRESOLVED_CODE
+    from src.engine.data_trust import classify_amount_status, is_coverage_sufficient_for_art91
+
+    eff_year = int(fiscal_year) if fiscal_year else datetime.now(timezone.utc).year
+    cov = is_coverage_sufficient_for_art91(coverage_rows or [], fiscal_year=eff_year)
+
+    excluded_by_reason: Dict[str, int] = {}
+    groups_map: Dict[Tuple[int, str, str], Dict[str, Any]] = {}
+    eligible_count = 0
+    total_confirmed_ttc = 0.0
+
+    for rec in bdc_records:
+        cls = classify_amount_status(
+            rec.get("amount_ttc"),
+            rec.get("estimation_mad"),
+            tax_basis=rec.get("tax_basis"),
+            record_lifecycle_status=rec.get("record_lifecycle_status"),
+            award_status=rec.get("award_status"),
+            stored_amount_status=rec.get("amount_status"),
+        )
+        if not cls["eligible_for_art91_ttc"]:
+            reason = str(cls["art91_exclusion_reason"] or "ineligible")
+            excluded_by_reason[reason] = excluded_by_reason.get(reason, 0) + 1
+            continue
+
+        pub_dt = rec.get("_pub_dt")
+        b_year = rec.get("budget_year") or (pub_dt.year if isinstance(pub_dt, datetime) else None)
+        auth_key = rec.get("authority_scope_key") or UNRESOLVED_CODE
+        nat_code = rec.get("legal_nature_code") or UNRESOLVED_CODE
+
+        if b_year is None or auth_key == UNRESOLVED_CODE or nat_code == UNRESOLVED_CODE:
+            excluded_by_reason["unresolved_mapping"] = excluded_by_reason.get("unresolved_mapping", 0) + 1
+            continue
+
+        amt = float(cls["published_amount"])
+        eligible_count += 1
+        total_confirmed_ttc += amt
+        g_key = (int(b_year), str(auth_key), str(nat_code))
+        if g_key not in groups_map:
+            groups_map[g_key] = {
+                "budget_year": int(b_year),
+                "authority_scope_key": str(auth_key),
+                "legal_nature_code": str(nat_code),
+                "eligible_count": 0,
+                "confirmed_ttc_mad": 0.0,
+            }
+        groups_map[g_key]["eligible_count"] += 1
+        groups_map[g_key]["confirmed_ttc_mad"] += amt
+
+    groups: List[Dict[str, Any]] = []
+    for g in sorted(groups_map.values(), key=lambda x: (-x["confirmed_ttc_mad"], -x["eligible_count"])):
+        spent = round(g["confirmed_ttc_mad"], 2)
+        rem = round(max(0.0, ceiling_mad - spent), 2) if cov["sufficient"] else None
+        groups.append({
+            **g,
+            "confirmed_ttc_mad": spent,
+            "ceiling_mad": ceiling_mad,
+            "exceeds_ceiling": spent > ceiling_mad,
+            "remaining_mad": rem,
+            "remaining_reason": None if cov["sufficient"] else cov["reason"],
+        })
+
+    excluded_count = sum(excluded_by_reason.values())
+    return {
+        "fiscal_year": eff_year,
+        "ceiling_mad": ceiling_mad,
+        "mapping_version": ART91_MAPPING_VERSION,
+        "total_bdc_evaluated": len(bdc_records),
+        "eligible_count": eligible_count,
+        "excluded_count": excluded_count,
+        "excluded_counts_by_reason": excluded_by_reason,
+        "confirmed_ttc_mad": round(total_confirmed_ttc, 2),
+        "coverage_sufficient": cov["sufficient"],
+        "coverage_status": cov["status"],
+        "remaining_reason": None if cov["sufficient"] else cov["reason"],
+        "groups": groups,
+    }
+
+
 class BuyerRadar:
     """
     Monitors public buyer spending velocity, seasonality, and detects
@@ -883,6 +979,12 @@ class BuyerRadar:
                 "awarded_at": a.published_at.strftime("%d/%m/%Y") if a.published_at else "",
                 "_month": a.published_at.month if a.published_at else None,
                 "_pub_dt": a.published_at,
+                "tax_basis": _safe_opt_str(a, "tax_basis"),
+                "record_lifecycle_status": _safe_opt_str(a, "record_lifecycle_status"),
+                "amount_status": _safe_opt_str(a, "amount_status"),
+                "award_status": _safe_opt_str(a, "status"),
+                "authority_scope_key": _safe_opt_str(a, "authority_scope_key"),
+                "legal_nature_code": _safe_opt_str(a, "legal_nature_code"),
             }
             all_awards.append(item)
             if src_type == "ao":
@@ -1319,6 +1421,7 @@ class BuyerRadar:
 
         from src.engine.competitor_radar import summarize_amount_statuses
         amt_summary = summarize_amount_statuses(scoped_awards)
+        art91_monitor = compute_art91_monitor(all_bdcs, fiscal_year=target_year)
         recent_awards = [
             {k: v for k, v in x.items() if k not in ("_month", "_pub_dt")}
             for x in scoped_awards[:250]
@@ -1353,6 +1456,7 @@ class BuyerRadar:
             "overall_concentration": overall_conc,
             "ao_concentration": ao_conc,
             "lignes_budgetaires": lignes_budgetaires if st_clean != "ao" else [],
+            "art91_monitor": art91_monitor,
             "ao_awards": ao_awards,
             "active_tenders": active_tenders,
             "top_winners": top_winners[:20],

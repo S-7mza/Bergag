@@ -145,11 +145,18 @@ class AwardsIngestionService:
         prov_extraction_method = award_data.get("extraction_method") or ("structured_html" if raw_log else None)
         prov_amount_status = "published" if amount > Decimal("0") else "unpublished"
         prov_verification = "verified_source" if (raw_log or prov_source_url) else None
+        prov_tax_basis = award_data.get("tax_basis") or ("ttc" if raw_log else None)
+        prov_lifecycle = award_data.get("record_lifecycle_status") or (
+            "cancelled" if "annul" in status.lower() else "active"
+        )
 
         if award:
             # Update existing record
             award.amount_ttc = amount
             award.amount_status = prov_amount_status
+            award.record_lifecycle_status = prov_lifecycle
+            if prov_tax_basis:
+                award.tax_basis = prov_tax_basis
             award.devis_received_count = devis_count
             award.status = status
             award.title_raw = title
@@ -188,6 +195,8 @@ class AwardsIngestionService:
                 extraction_method=prov_extraction_method,
                 amount_status=prov_amount_status,
                 verification_status=prov_verification,
+                tax_basis=prov_tax_basis,
+                record_lifecycle_status=prov_lifecycle,
             )
             self.session.add(award)
             logger.debug(f"Created new award {compound_key} [{winner_name}] -> #{tender_id or 'unlinked'}")

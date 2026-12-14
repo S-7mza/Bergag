@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import List, Optional
 from sqlalchemy import (
     BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, 
-    Numeric, String, Text, event, func
+    Numeric, String, Text, UniqueConstraint, event, func
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -143,6 +143,13 @@ class Award(Base):
     extraction_method: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     amount_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True, index=True)
     verification_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    tax_basis: Mapped[Optional[str]] = mapped_column(String(16), nullable=True, index=True)
+    record_lifecycle_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True, index=True)
+    # Canonical Art. 91 legal dimensions (distinct from commercial sector_slug / buyer display name)
+    authority_scope_key: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    legal_nature_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    art91_mapping_version: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    art91_mapping_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     scraped_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 
         server_default=func.now(), 
@@ -324,6 +331,32 @@ class TenderOutcome(Base):
     superseded_by_portal_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     check_source: Mapped[str] = mapped_column(String(32), default="db", nullable=False)
     last_checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+class SourceCoverageLedger(Base):
+    """Tracks portal collection coverage by (source_family, fiscal_year) so missing data is never conflated with unpublished notices."""
+    __tablename__ = "source_coverage_ledger"
+    __table_args__ = (
+        UniqueConstraint("source_family", "fiscal_year", name="uq_source_coverage_family_year"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    source_family: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    fiscal_year: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    pages_fetched: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    pages_failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    records_collected: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    date_min: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    date_max: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    coverage_status: Mapped[str] = mapped_column(String(24), nullable=False, default="unknown")
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
         onupdate=func.now(),

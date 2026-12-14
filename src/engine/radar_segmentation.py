@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+import hashlib
+import re
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import and_, case, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +30,179 @@ from src.ingestion.utils import company_group_key, is_non_company_winner
 from src.models.tender import AoDetail, Award, Tender
 
 LEGAL_BDC_CEILING_MAD = 500_000.0
+
+_PROCUREMENT_STOPWORDS = frozenset({
+    "achat", "achats", "fourniture", "fournitures", "acquisition", "prestation", "prestations",
+    "service", "services", "travaux", "materiel", "equipement", "equipements", "divers",
+    "pour", "avec", "sans", "dans", "par", "sur", "des", "les", "aux", "une", "pour",
+    "profit", "centre", "direction", "commune", "province", "region", "ministere",
+    "lot", "lots", "bon", "commande", "marche", "annee", "relative", "relatif",
+})
+
+
+def _tokenize_object(text: Optional[str]) -> Set[str]:
+    if not text:
+        return set()
+    cleaned = re.sub(r"[^a-z0-9àâäéèêëïîôöùûüç]+", " ", text.lower())
+    return {t for t in cleaned.split() if len(t) >= 3 and t not in _PROCUREMENT_STOPWORDS}
+
+
+def _jaccard_similarity(a: Set[str], b: Set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    union = a | b
+    return len(a & b) / len(union) if union else 0.0
+
+
+def build_candidate_bdc_clusters(
+    records: List[Dict[str, Any]],
+    *,
+    date_window_days: int = 60,
+    ceiling_mad: float = LEGAL_BDC_CEILING_MAD,
+    min_token_overlap: float = 0.25,
+) -> List[Dict[str, Any]]:
+    """
+    Detects candidate clusters of potentially related BDCs using multiple explainable signals.
+    Same buyer + sector + year alone is NEVER sufficient: requires date proximity plus at least
+    one substantive link (object/specification similarity, shared ref prefix, or same supplier + close dates).
+    Every result is labeled as a human-review candidate, never a legal finding.
+    """
+    from src.engine.data_trust import classify_amount_status
+
+    eligible: List[Dict[str, Any]] = []
+    for rec in records:
+        cls = classify_amount_status(
+            rec.get("amount_ttc"),
+            rec.get("estimation_mad"),
+            tax_basis=rec.get("tax_basis") or "ttc",
+            record_lifecycle_status=rec.get("record_lifecycle_status"),
+            award_status=rec.get("award_status") or rec.get("status"),
+            stored_amount_status=rec.get("amount_status"),
+        )
+        if not cls["eligible_for_published_stats"] or cls["record_lifecycle_status"] != "active":
+            continue
+        if (rec.get("tax_basis") or "").strip().lower() == "ht":
+            continue
+        pub_dt = rec.get("published_at") or rec.get("_pub_dt")
+        if not isinstance(pub_dt, datetime):
+            continue
+        b_name = (rec.get("buyer_name_raw") or rec.get("buyer_name") or "").strip()
+        if not b_name:
+            continue
+        auth_key = (rec.get("authority_scope_key") or "").strip()
+        nat_code = (rec.get("legal_nature_code") or "").strip()
+        sec_slug = (rec.get("sector_slug") or "").strip()
+        scope_group = auth_key if (auth_key and auth_key != "unresolved") else b_name.upper()
+        nat_group = nat_code if (nat_code and nat_code != "unresolved") else (sec_slug or "unclassified")
+        eligible.append({
+            **rec,
+            "_amt": float(cls["published_amount"]),
+            "_dt": pub_dt,
+            "_year": int(rec.get("budget_year") or pub_dt.year),
+            "_scope_group": scope_group,
+            "_nat_group": nat_group,
+            "_tokens": _tokenize_object(rec.get("title_raw") or rec.get("title")),
+            "_w_key": company_group_key(rec.get("winner_name") or "") or (rec.get("winner_name") or "").strip().lower(),
+            "_ref_stem": re.sub(r"[-_/]?\d+$", "", str(rec.get("reference") or "").strip()).upper(),
+        })
+
+    grouped: Dict[Tuple[int, str, str], List[Dict[str, Any]]] = {}
+    for item in eligible:
+        grouped.setdefault((item["_year"], item["_scope_group"], item["_nat_group"]), []).append(item)
+
+    clusters: List[Dict[str, Any]] = []
+    for (yr, scope_g, nat_g), items in grouped.items():
+        if len(items) < 2:
+            continue
+        items_sorted = sorted(items, key=lambda x: x["_dt"])
+        n = len(items_sorted)
+        visited = [False] * n
+
+        for i in range(n):
+            if visited[i]:
+                continue
+            comp = [items_sorted[i]]
+            visited[i] = True
+            queue = [items_sorted[i]]
+            reasons: Set[str] = set()
+
+            while queue:
+                curr = queue.pop(0)
+                for j in range(n):
+                    if visited[j]:
+                        continue
+                    cand = items_sorted[j]
+                    gap_days = abs((cand["_dt"] - curr["_dt"]).days)
+                    if gap_days > date_window_days:
+                        continue
+                    sim = _jaccard_similarity(curr["_tokens"], cand["_tokens"])
+                    same_ref = bool(curr["_ref_stem"] and curr["_ref_stem"] == cand["_ref_stem"] and len(curr["_ref_stem"]) >= 3)
+                    same_sup = bool(curr["_w_key"] and curr["_w_key"] == cand["_w_key"])
+
+                    # Require at least one substantive link beyond buyer/sector/year
+                    linked = False
+                    if sim >= min_token_overlap:
+                        linked = True
+                        reasons.add(f"Similarité d'objet (≥ {int(min_token_overlap * 100)}%)")
+                    if same_ref:
+                        linked = True
+                        reasons.add("Préfixe de référence partagé")
+                    if same_sup and gap_days <= min(30, date_window_days):
+                        linked = True
+                        reasons.add(f"Même attributaire sur fenêtre ≤ {min(30, date_window_days)}j")
+
+                    if linked:
+                        visited[j] = True
+                        comp.append(cand)
+                        queue.append(cand)
+
+            if len(comp) < 2 or not reasons:
+                continue
+            total_ttc = round(sum(c["_amt"] for c in comp), 2)
+            if total_ttc <= ceiling_mad:
+                continue
+
+            span_days = abs((max(c["_dt"] for c in comp) - min(c["_dt"] for c in comp)).days)
+            reasons_list = sorted(reasons) + [f"Proximité temporelle ({span_days} j)"]
+
+            missing_ev: List[str] = []
+            if any((c.get("authority_scope_key") or "unresolved") == "unresolved" for c in comp):
+                missing_ev.append("Ordonnateur non vérifié")
+            if any((c.get("legal_nature_code") or "unresolved") == "unresolved" for c in comp):
+                missing_ev.append("Nature juridique Art. 91 non mappée (regroupement analytique)")
+            if any((c.get("tax_basis") or "unknown") != "ttc" for c in comp):
+                missing_ev.append("Base TTC/HT non confirmée sur source")
+
+            if not missing_ev and len(reasons) >= 2:
+                conf = "high"
+            elif len(missing_ev) <= 1 and len(reasons) >= 1:
+                conf = "medium"
+            else:
+                conf = "low"
+
+            member_ids = [str(c.get("award_id") or c.get("id") or c.get("reference") or idx) for idx, c in enumerate(comp)]
+            cid = hashlib.sha1(f"{yr}:{scope_g}:{nat_g}:{','.join(sorted(member_ids))}".encode("utf-8")).hexdigest()[:12]
+            clusters.append({
+                "cluster_id": f"bdc-cand-{cid}",
+                "review_status": "candidate_for_review",
+                "label": "BDC potentiellement liés — à vérifier",
+                "budget_year": yr,
+                "buyer_name": comp[0].get("buyer_name_raw") or comp[0].get("buyer_name") or scope_g,
+                "authority_scope_key": comp[0].get("authority_scope_key") or "unresolved",
+                "legal_nature_code": comp[0].get("legal_nature_code") or "unresolved",
+                "sector_slug": comp[0].get("sector_slug"),
+                "member_award_ids": member_ids,
+                "member_count": len(comp),
+                "total_ttc_mad": total_ttc,
+                "amount_coverage_pct": 100.0,
+                "date_window_days_used": date_window_days,
+                "match_reasons": reasons_list,
+                "missing_evidence": missing_ev,
+                "confidence_level": conf,
+            })
+
+    clusters.sort(key=lambda c: (-c["total_ttc_mad"], -c["member_count"]))
+    return clusters
 
 PRICE_ZONE_DEFS = [
     ("micro", "< 50k DH", "Micro-marchés & fournitures courantes (< 50k DH)"),
@@ -140,8 +315,9 @@ class RadarSegmentationEngine:
         priced_amt_expr = case((is_published_amt, Award.amount_ttc), else_=None)
         published_amt_sum_expr = func.coalesce(func.sum(case((is_published_amt, Award.amount_ttc), else_=0)), 0)
         devis_pos_expr = case((Award.devis_received_count > 0, Award.devis_received_count), else_=None)
+        is_comparable_ttc = or_(Award.tax_basis.is_(None), Award.tax_basis == "ttc")
         disc_expr = case(
-            (and_(is_published_amt, AoDetail.estimation_mad > 0), ((Award.amount_ttc - AoDetail.estimation_mad) / AoDetail.estimation_mad) * 100.0),
+            (and_(is_published_amt, is_comparable_ttc, AoDetail.estimation_mad > 0), ((Award.amount_ttc - AoDetail.estimation_mad) / AoDetail.estimation_mad) * 100.0),
             else_=None,
         )
         near_ceil_expr = case(
@@ -244,6 +420,9 @@ class RadarSegmentationEngine:
                 .where(Award.status == "Attribué")
                 .where(~is_ao_expr)
                 .where(Award.sector_slug.isnot(None))
+                .where(Award.amount_ttc > 0)
+                .where(or_(Award.amount_status.is_(None), Award.amount_status != "estimated"))
+                .where(or_(Award.record_lifecycle_status.is_(None), ~Award.record_lifecycle_status.in_(["cancelled", "superseded", "duplicate"])))
                 .group_by(Award.buyer_name_raw, Award.sector_slug)
                 .having(and_(func.count(Award.id) >= 3, func.sum(Award.amount_ttc) > LEGAL_BDC_CEILING_MAD))
                 .order_by(desc("bdc_mad"))
@@ -257,6 +436,8 @@ class RadarSegmentationEngine:
                 select(
                     Award.buyer_name_raw.label("buyer_name"),
                     func.count(Award.id).label("infruct_cnt"),
+                    func.sum(case((Award.status == "Infructueux", 1), else_=0)).label("infruct_only_cnt"),
+                    func.sum(case((Award.status == "Annulé", 1), else_=0)).label("annule_only_cnt"),
                 )
                 .where(Award.status.in_(["Infructueux", "Annulé"]))
                 .group_by(Award.buyer_name_raw)
@@ -315,10 +496,15 @@ class RadarSegmentationEngine:
             })
 
         buyer_infruct: Dict[str, int] = {}
+        buyer_infruct_only: Dict[str, int] = {}
+        buyer_annule_only: Dict[str, int] = {}
         for ir in infruct_rows:
             bn = (getattr(ir, "buyer_name", None) or "").strip()
             if bn:
-                buyer_infruct[bn] = _safe_int_col(ir, "infruct_cnt", 0)
+                tot_ir = _safe_int_col(ir, "infruct_cnt", 0)
+                buyer_infruct[bn] = tot_ir
+                buyer_infruct_only[bn] = _safe_int_col(ir, "infruct_only_cnt", tot_ir)
+                buyer_annule_only[bn] = _safe_int_col(ir, "annule_only_cnt", 0)
 
         # Merge canonical company variants & classify every company
         merged_comps: Dict[str, Dict[str, Any]] = {}
@@ -527,16 +713,21 @@ class RadarSegmentationEngine:
                 })
                 risk_score += 15
             if inf_cnt >= 3:
+                inf_only = buyer_infruct_only.get(bn, inf_cnt)
+                ann_only = buyer_annule_only.get(bn, 0)
                 anomalies.append({
                     "code": "high_infructueux",
                     "severity": "medium",
-                    "detail": f"{inf_cnt} marchés Infructueux ou Annulés",
+                    "detail": f"{inf_cnt} marchés ({inf_only} Infructueux · {ann_only} Annulé(s))",
                 })
                 risk_score += 15
 
             buyers.append({
                 "buyer_name": bn,
                 "total_contracts": t_cnt,
+                "unknown_devis_count": max(0, t_cnt - d_samp),
+                "infructueux_count": buyer_infruct_only.get(bn, 0),
+                "annule_count": buyer_annule_only.get(bn, 0),
                 "priced_contracts": p_cnt,
                 "ao_count": ao_c,
                 "bdc_count": bdc_c,
@@ -546,7 +737,6 @@ class RadarSegmentationEngine:
                 "single_devis_pct": single_pct,
                 "distinct_winners": d_winners,
                 "top1_winner_share_pct": top_w_share_mad,
-                "infructueux_count": inf_cnt,
                 "profile_segment": b_prof,
                 "price_zone": pzone,
                 "anomaly_codes": [a["code"] for a in anomalies],
@@ -617,4 +807,5 @@ class RadarSegmentationEngine:
                 "signals": anomaly_summary,
                 "items": anomaly_entities[:limit_per_list],
             },
+            "candidate_bdc_clusters": [],
         }

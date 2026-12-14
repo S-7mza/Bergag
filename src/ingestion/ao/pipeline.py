@@ -1576,6 +1576,31 @@ class AoIngestionPipeline:
             self._persist_history(new_entry=run_summary)
             await self._save_ao_batch_to_db(run_summary)
             await self._invalidate_audit_cache()
+            try:
+                from src.ingestion.coverage import record_source_coverage
+                async with async_session_factory() as cov_sess:
+                    await record_source_coverage(
+                        cov_sess,
+                        source_family="ao_notices",
+                        fiscal_year=datetime.now(timezone.utc).year,
+                        pages_fetched=1 if ingested > 0 else 0,
+                        pages_failed=int(errors or 0),
+                        records_collected=int(ingested or 0),
+                        coverage_status="partial" if (windowed or catchup_missing or errors > 0) else "complete",
+                    )
+                    if include_awards:
+                        await record_source_coverage(
+                            cov_sess,
+                            source_family="ao_results",
+                            fiscal_year=datetime.now(timezone.utc).year,
+                            pages_fetched=1 if awards_ingested > 0 else 0,
+                            pages_failed=int(errors or 0),
+                            records_collected=int(awards_ingested or 0),
+                            coverage_status="partial" if (windowed or catchup_missing or errors > 0) else "complete",
+                        )
+                    await cov_sess.commit()
+            except Exception:
+                pass
 
         if was_cancelled:
             raise asyncio.CancelledError()

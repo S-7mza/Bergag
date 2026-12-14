@@ -501,6 +501,22 @@ class AwardsIngestionPipeline:
                 await invalidate_radar_caches()
             except Exception:
                 pass
+        try:
+            from src.ingestion.coverage import record_source_coverage
+            cov_status = "complete" if (reached_archive_end and total_errors == 0 and status == "completed") else "partial"
+            async with async_session_factory() as cov_sess:
+                await record_source_coverage(
+                    cov_sess,
+                    source_family="bdc_results",
+                    fiscal_year=datetime.now(timezone.utc).year,
+                    pages_fetched=int(pages_completed or 0),
+                    pages_failed=int(total_errors or 0),
+                    records_collected=int(total_ingested or 0),
+                    coverage_status=cov_status,
+                )
+                await cov_sess.commit()
+        except Exception:
+            pass
 
         self._persist_to_ledger(summary)
         try:

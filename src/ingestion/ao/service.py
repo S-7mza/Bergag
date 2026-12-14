@@ -296,6 +296,10 @@ class AoIngestionService:
         prov_source_url = ao_data.get("portal_detail_url") or getattr(tender, "portal_url", None)
         prov_extraction = ao_data.get("extraction_method") or "ao_result_card"
         prov_verification = "verified_source" if prov_source_url else None
+        prov_tax_basis = ao_data.get("tax_basis") or ("ttc" if ao_amount_status == "published" else "unknown")
+        prov_lifecycle = ao_data.get("record_lifecycle_status") or (
+            "cancelled" if "annul" in str(ao_data.get("status") or "").lower() else "active"
+        )
         raw_winner = (ao_data.get("winner_name") or "").strip()
         real_winner = "" if is_non_company_winner(raw_winner) else raw_winner
 
@@ -315,6 +319,8 @@ class AoIngestionService:
                 extraction_method=prov_extraction,
                 amount_status=ao_amount_status,
                 verification_status=prov_verification,
+                tax_basis=prov_tax_basis,
+                record_lifecycle_status=prov_lifecycle,
             ))
             save_ao_extra_cache(portal_id, ao_data)
         else:
@@ -328,6 +334,8 @@ class AoIngestionService:
             if ao_amount_status == "published" and amt > 0 and (existing_aw.amount_ttc or Decimal("0.00")) <= 0:
                 existing_aw.amount_ttc = amt
             existing_aw.amount_status = ao_amount_status
+            existing_aw.tax_basis = prov_tax_basis
+            existing_aw.record_lifecycle_status = prov_lifecycle
             if not existing_aw.source_category:
                 existing_aw.source_category = "ao_attribution"
             if prov_source_url and not existing_aw.source_url:
