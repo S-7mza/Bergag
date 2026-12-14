@@ -2440,8 +2440,9 @@ class CompetitorRadar:
         score = 100.0
         score -= min(40.0, _pct(not_enriched) * 0.8)
         score -= min(25.0, _pct(unclassified) * 0.8)
-        score -= min(20.0, (100.0 - _pct(priced)) * 0.5) if total else 0.0
-        score -= min(15.0, (100.0 - _pct(named_n)) * 0.3) if total else 0.0
+        if st_clean == "bdc":
+            score -= min(20.0, (100.0 - _pct(priced)) * 0.5) if total else 0.0
+            score -= min(15.0, (100.0 - _pct(named_n)) * 0.3) if total else 0.0
 
         return {
             "source_type": st_clean,

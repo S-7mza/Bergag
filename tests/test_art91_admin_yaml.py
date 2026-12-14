@@ -68,7 +68,7 @@ def test_admin_art91_mappings_endpoints_and_ui_markers(tmp_path, monkeypatch):
         # 5) Radar UI markers
         radar_html = client.get("/radar").text
         assert "openCatRequestModal(aw)" in radar_html
-        assert "radar.js?v=20261214d" in radar_html
+        assert "/static/js/pages/radar.js?v=" in radar_html
     finally:
         app.dependency_overrides.clear()
         art91_mapping.load_art91_mappings.cache_clear()

@@ -104,7 +104,7 @@ def test_e2e_api_data_trust_ui_and_pdf_share_markers():
 
         radar_html = client.get("/radar").text
         assert "Comment est-ce calculé ?" in radar_html
-        assert "radar.js?v=20261214c" in radar_html
+        assert "/static/js/pages/radar.js?v=" in radar_html
         assert "formatTrustScopeLabel()" in radar_html
 
         from pathlib import Path

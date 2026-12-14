@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261214d"></script>
+<script src="/static/js/pages/radar.js?v=20261214e"></script>
 {% endblock %}
 
 {% block content %}
@@ -13,9 +13,17 @@
     <div class="bg-slate-900/95 rounded-2xl border border-slate-800/90 px-3.5 py-2.5 sm:px-5 sm:py-3.5 shadow-lg space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2.5">
             <div class="flex items-center justify-between gap-2 w-full lg:w-auto">
-                <h1 class="text-sm sm:text-base font-bold text-white tracking-tight truncate">
-                    Radar &amp; Concurrence (Art. 91)
-                </h1>
+                <div class="flex items-center gap-2 min-w-0">
+                    <h1 class="text-sm sm:text-base font-bold text-white tracking-tight truncate">
+                        Radar &amp; Concurrence
+                    </h1>
+                    <button type="button" x-show="dataQuality && dataQuality.total_awards > 0" x-cloak
+                            @click="dataQualityOpen = !dataQualityOpen"
+                            :aria-expanded="dataQualityOpen ? 'true' : 'false'"
+                            class="px-2 py-0.5 rounded-lg border font-mono text-[10px] font-bold shrink-0 transition-opacity hover:opacity-90"
+                            :class="trustTone().cls"
+                            x-text="'Fiabilité ' + Math.round(dataQuality?.trust_score || 0) + '% · ' + (dataQuality?.classified_pct || 0) + '% classées'"></button>
+                </div>
                 <div class="flex lg:hidden items-center gap-1.5 shrink-0">
                     <button type="button"
                             @click="showHeaderInfo = !showHeaderInfo"
@@ -276,20 +284,20 @@
         </div>
     </div>
 
-    <!-- Before-Sales Question Presets (1-Tap Decision Triggers) -->
+    <!-- Before-Sales Question Presets (Scope-Respecting 1-Tap Decision Triggers) -->
     <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 shrink-0 mr-1">Questions :</span>
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 shrink-0 mr-1">Accès rapide :</span>
         <button type="button"
-                @click="applyQuestionPreset('open_buyers')"
-                :class="activeQuestionPreset === 'open_buyers' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/45 font-bold' : 'bg-slate-900/90 text-slate-300 border-slate-800 hover:border-emerald-500/35'"
+                @click="applyQuestionPreset('top_buyers')"
+                :class="(activeQuestionPreset === 'top_buyers' || activeQuestionPreset === 'open_buyers') ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/45 font-bold' : 'bg-slate-900/90 text-slate-300 border-slate-800 hover:border-emerald-500/35'"
                 class="px-2.5 py-1.5 rounded-xl border text-[11px] whitespace-nowrap shrink-0 transition-colors">
-            💡 Budget Art. 91 dispo
+            🏛️ Top Acheteurs
         </button>
         <button type="button"
-                @click="applyQuestionPreset('closing_ao')"
-                :class="activeQuestionPreset === 'closing_ao' ? 'bg-amber-500/20 text-amber-300 border-amber-500/45 font-bold' : 'bg-slate-900/90 text-slate-300 border-slate-800 hover:border-amber-500/35'"
+                @click="applyQuestionPreset('captive_buyers')"
+                :class="(activeQuestionPreset === 'captive_buyers' || activeQuestionPreset === 'closing_ao') ? 'bg-rose-500/20 text-rose-300 border-rose-500/45 font-bold' : 'bg-slate-900/90 text-slate-300 border-slate-800 hover:border-rose-500/35'"
                 class="px-2.5 py-1.5 rounded-xl border text-[11px] whitespace-nowrap shrink-0 transition-colors">
-            ⚠️ Bascule AO proche
+            🔒 Acheteurs Captifs
         </button>
         <button type="button"
                 @click="applyQuestionPreset('price_winners')"
@@ -305,21 +313,35 @@
         </button>
     </div>
 
-    <!-- Data Trust Strip: how reliable are the numbers below? -->
-    <div x-show="dataQuality && dataQuality.total_awards > 0" x-cloak class="space-y-1.5">
-        <button type="button" @click="dataQualityOpen = !dataQualityOpen"
-                :aria-expanded="dataQualityOpen ? 'true' : 'false'"
-                class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900/95 border border-slate-800 text-left">
-            <span class="flex items-center gap-2 min-w-0">
-                <span class="px-2 py-0.5 rounded-lg border font-mono text-[10px] font-bold shrink-0"
-                      :class="trustTone().cls"
-                      x-text="'Fiabilité ' + Math.round(dataQuality?.trust_score || 0) + '% · ' + trustTone().label"></span>
-                <span class="text-[10px] font-mono text-slate-400 truncate"
-                      x-text="(dataQuality?.classified_pct || 0) + '% classées · ' + (dataQuality?.priced_pct || 0) + '% chiffrées · ' + (dataQuality?.named_winner_pct || 0) + '% attributaires'"></span>
-            </span>
-            <span class="text-slate-400 text-xs shrink-0" x-text="dataQualityOpen ? '−' : '+'"></span>
+    <!-- Active Filter Chips (only visible when at least 1 filter is active) -->
+    <div x-show="activeFiltersCount() > 0" x-cloak class="flex flex-wrap items-center gap-1.5 text-[10px]">
+        <span class="text-slate-500 font-semibold uppercase tracking-wider">Filtres actifs :</span>
+        <button x-show="radarFilters.nature && radarFilters.nature !== 'all'" type="button"
+                @click="radarFilters.nature = 'all'; fetchMarketRadar()"
+                class="px-2 py-0.5 rounded-lg bg-indigo-500/15 border border-indigo-500/35 text-indigo-200 hover:bg-indigo-500/25">
+            <span x-text="radarFilters.nature + ' ×'"></span>
         </button>
-        <div x-show="dataQualityOpen" x-cloak class="p-3 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2.5 text-[11px]">
+        <button x-show="radarFilters.period && radarFilters.period !== 'all'" type="button"
+                @click="radarFilters.period = 'all'; fetchMarketRadar()"
+                class="px-2 py-0.5 rounded-lg bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 hover:bg-cyan-500/25">
+            <span x-text="radarFilters.period + ' ×'"></span>
+        </button>
+        <button x-show="(radarFilters.keyword || '').trim()" type="button"
+                @click="radarFilters.keyword = ''; fetchMarketRadar()"
+                class="px-2 py-0.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700">
+            <span x-text="'🔍 ' + radarFilters.keyword + ' ×'"></span>
+        </button>
+        <button type="button" @click="resetRadarFilters()" class="text-slate-400 hover:text-white underline ml-1">Tout effacer</button>
+    </div>
+
+    <!-- Data Trust Drawer (toggled from compact header Fiabilité badge) -->
+    <div x-show="dataQuality && dataQuality.total_awards > 0 && dataQualityOpen" x-cloak class="space-y-1.5">
+        <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2.5 text-[11px]">
+            <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-800/70">
+                <span class="text-[10px] font-mono text-slate-300"
+                      x-text="(dataQuality?.classified_pct || 0) + '% classées · ' + (dataQuality?.priced_pct || 0) + '% chiffrées · ' + (dataQuality?.named_winner_pct || 0) + '% attributaires'"></span>
+                <button type="button" @click="dataQualityOpen = false" class="text-slate-400 hover:text-white text-xs px-1">✕</button>
+            </div>
             <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
                 <span class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-300"
                       x-text="'Périmètre : ' + formatTrustScopeLabel()"></span>
@@ -369,58 +391,59 @@
         </div>
     </div>
 
-    <!-- Primary Segmented Workspace Switch (Buyers/Competitors lists, Company/Buyer 360 Dashboard, Market, or Segmentation) -->
-    <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5 bg-slate-900/95 p-1 rounded-2xl border border-slate-800/90 shadow-md">
+    <!-- Primary Single-Row Workspace Switch (scrollable on mobile, 4 equal columns on desktop) -->
+    <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:grid sm:grid-cols-4 bg-slate-900/95 p-1 rounded-2xl border border-slate-800/90 shadow-md">
         <button type="button"
                 @click="mobileTab = 'buyers'; syncUrl()"
                 :class="mobileTab === 'buyers'
                     ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold shadow-sm'
                     : 'text-slate-400 hover:text-white border-transparent'"
-                class="min-h-[40px] px-2 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1 transition-colors">
+                class="min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors">
             <span>🏛️</span>
-            <span class="truncate">Acheteurs</span>
-            <span class="hidden sm:inline font-mono text-[10px] opacity-80" x-text="'(' + marketRadar.buyers.length + ')'"></span>
+            <span class="whitespace-nowrap">Acheteurs</span>
+            <span class="font-mono text-[10px] opacity-75" x-text="'(' + marketRadar.buyers.length + ')'"></span>
         </button>
         <button type="button"
                 @click="mobileTab = 'competitors'; syncUrl()"
                 :class="mobileTab === 'competitors'
                     ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40 font-bold shadow-sm'
                     : 'text-slate-400 hover:text-white border-transparent'"
-                class="min-h-[40px] px-2 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1 transition-colors">
+                class="min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors">
             <span>🏆</span>
-            <span class="truncate">Concurrents</span>
-            <span class="hidden sm:inline font-mono text-[10px] opacity-80" x-text="'(' + marketRadar.competitors.length + ')'"></span>
-        </button>
-        <button type="button"
-                @click="mobileTab = (mobileTab === 'buyer' || (!selectedCompetitor?.winner_name && selectedBuyer?.buyer_name)) ? 'buyer' : 'company'; syncUrl()"
-                :class="(mobileTab === 'company' || mobileTab === 'buyer')
-                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 font-bold shadow-sm'
-                    : 'text-slate-400 hover:text-white border-transparent'"
-                class="min-h-[40px] px-2 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1 transition-colors">
-            <span x-text="mobileTab === 'buyer' ? '🏛️' : '🏢'"></span>
-            <span class="truncate"
-                  x-text="mobileTab === 'buyer'
-                    ? (selectedBuyer?.buyer_name ? ('Acheteur : ' + selectedBuyer.buyer_name.slice(0, 12) + (selectedBuyer.buyer_name.length > 12 ? '…' : '')) : 'Acheteur')
-                    : (selectedCompetitor?.winner_name ? ('Société : ' + selectedCompetitor.winner_name.slice(0, 12) + (selectedCompetitor.winner_name.length > 12 ? '…' : '')) : 'Société')"></span>
+            <span class="whitespace-nowrap">Concurrents</span>
+            <span class="font-mono text-[10px] opacity-75" x-text="'(' + marketRadar.competitors.length + ')'"></span>
         </button>
         <button type="button"
                 @click="mobileTab = 'market'; syncUrl()"
                 :class="mobileTab === 'market'
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-bold shadow-sm'
                     : 'text-slate-400 hover:text-white border-transparent'"
-                class="min-h-[40px] px-2 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1 transition-colors">
+                class="min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors">
             <span>📊</span>
-            <span class="truncate">Marché</span>
+            <span class="whitespace-nowrap">Marché</span>
         </button>
         <button type="button"
                 @click="openSegmentationTab()"
                 :class="mobileTab === 'segments'
                     ? 'bg-rose-500/20 text-rose-200 border-rose-500/40 font-bold shadow-sm'
                     : 'text-slate-400 hover:text-white border-transparent'"
-                class="min-h-[40px] px-2 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1 transition-colors col-span-2 sm:col-span-1">
+                class="min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors">
             <span>🧩</span>
-            <span class="truncate">Segments &amp; Alertes</span>
+            <span class="whitespace-nowrap">Segments &amp; Alertes</span>
         </button>
+    </div>
+
+    <!-- Contextual 360° Dossier Breadcrumb (shown only when viewing a Company or Buyer 360 dashboard) -->
+    <div x-show="mobileTab === 'company' || mobileTab === 'buyer'" x-cloak
+         class="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-slate-900/95 border border-cyan-500/30 text-xs">
+        <div class="flex items-center gap-2 min-w-0">
+            <button type="button" @click="mobileTab = (previousRadarTab && previousRadarTab !== 'company' && previousRadarTab !== 'buyer') ? previousRadarTab : (mobileTab === 'buyer' ? 'buyers' : 'competitors'); syncUrl()"
+                    class="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-semibold shrink-0">
+                ← Retour
+            </button>
+            <span class="text-cyan-300 font-bold truncate"
+                  x-text="mobileTab === 'buyer' ? ('🏛️ ' + (selectedBuyer?.buyer_name || 'Acheteur 360°')) : ('🏢 ' + (selectedCompetitor?.winner_name || 'Société 360°'))"></span>
+        </div>
     </div>
 
     <!-- Inline Error State -->

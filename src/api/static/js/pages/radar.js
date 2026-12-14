@@ -998,22 +998,29 @@ function radarPage() {
 
         applyQuestionPreset(presetId) {
             this.activeQuestionPreset = presetId;
-            if (presetId === 'open_buyers') {
+            if (presetId === 'top_buyers' || presetId === 'open_buyers') {
                 this.mobileTab = 'buyers';
-                this.radarFilters.buyerAlert = 'available';
-                this.radarFilters.sourceType = 'bdc';
-            } else if (presetId === 'closing_ao') {
+                this.radarFilters.buyerAlert = 'all';
+            } else if (presetId === 'captive_buyers' || presetId === 'closing_ao') {
                 this.mobileTab = 'buyers';
-                this.radarFilters.buyerAlert = 'ao_imminent';
-                this.radarFilters.sourceType = 'bdc';
+                this.radarFilters.buyerAlert = 'monopoly';
             } else if (presetId === 'price_winners') {
                 this.mobileTab = 'competitors';
                 this.radarFilters.sortBy = 'amount';
             } else if (presetId === 'sector_timing') {
                 this.mobileTab = 'market';
-                this.radarFilters.sourceType = 'bdc';
             }
             this.fetchMarketRadar();
+        },
+
+        activeFiltersCount() {
+            let n = 0;
+            if ((this.radarFilters.keyword || '').trim()) n += 1;
+            if ((this.radarFilters.buyer || '').trim()) n += 1;
+            if ((this.radarFilters.winner || '').trim()) n += 1;
+            if (this.radarFilters.nature && this.radarFilters.nature !== 'all') n += 1;
+            if (this.radarFilters.period && this.radarFilters.period !== 'all') n += 1;
+            return n;
         },
 
         sectorMonthlyShares(sec) {
