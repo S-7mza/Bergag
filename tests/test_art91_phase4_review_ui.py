@@ -264,3 +264,68 @@ def test_unclassified_near_fallback_stays_in_unclassified_report_while_showing_i
     assert report["unclassified_count"] == 1
     assert report["items"][0]["nearest_code"] == "annexe4_serv_transport_courrier"
     assert report["items"][0]["fallback_code"] == "annexe4_serv_transport_courrier"
+
+
+def test_art91_unclassified_closed_avis_scope_and_cta():
+    art91_mapping.load_art91_mappings.cache_clear()
+
+    row_unclassified = SimpleNamespace(
+        id=None,
+        award_id=None,
+        tender_id=499001,
+        reference="404/2026",
+        buyer_name_raw="COMMUNE CLOSED TEST",
+        title_raw="Fourniture de matériel non identifié XYZ",
+        amount_ttc=45_000.0,
+        legal_nature_code="unresolved",
+        legal_nature_source=None,
+        prestation_type=None,
+        main_category="Fournitures",
+    )
+    row_resolved = SimpleNamespace(
+        id=None,
+        award_id=None,
+        tender_id=499002,
+        reference="405/2026",
+        buyer_name_raw="COMMUNE CLOSED TEST",
+        title_raw="Acquisition de PC portables et serveurs",
+        amount_ttc=120_000.0,
+        legal_nature_code="unresolved",
+        legal_nature_source=None,
+        prestation_type="Matériel informatique, logiciels et pièces de rechange",
+        main_category="Fournitures",
+    )
+
+    res_tenders = MagicMock()
+    res_tenders.all.return_value = [row_unclassified, row_resolved]
+    res_lines = MagicMock()
+    res_lines.all.return_value = []
+
+    fake_session = AsyncMock()
+    fake_session.execute = AsyncMock(side_effect=[res_tenders, res_lines])
+
+    async def _fake_db():
+        yield fake_session
+
+    app.dependency_overrides[get_current_user] = _admin_user
+    app.dependency_overrides[get_db_session] = _fake_db
+    try:
+        client = TestClient(app)
+        res = client.get("/api/profiles/art91-mappings/unclassified?scope=closed_avis&limit=50&scan_limit=500")
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["scope"] == "closed_avis"
+        assert data["total_bdc_awards"] == 2
+        assert data["classified_count"] >= 1
+        assert data["unclassified_count"] == 1
+        assert len(data["items"]) == 1
+        item = data["items"][0]
+        assert item["portal_id"] == 499001
+        assert item["award_id"] is None
+
+        html_res = client.get("/admin/profils")
+        assert html_res.status_code == 200
+        assert "toggleClosedAvisUnclassified()" in html_res.text
+        assert "Analyser Avis Clôturés (Non-Actifs)" in html_res.text
+    finally:
+        app.dependency_overrides.clear()

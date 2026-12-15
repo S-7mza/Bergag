@@ -523,52 +523,83 @@ async def _compute_art91_unclassified_report(
     limit: int,
     offset: int,
     scan_limit: int,
+    scope: str = "attributed",
     progress_cb: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Scans awarded BDCs (title + LineItem designations/specs) with optional progress callbacks."""
+    """Scans awarded BDCs (`attributed`) or closed/expired Avis (`closed_avis`) against art91_mappings.yaml."""
     import asyncio
+    from datetime import datetime, timezone
     from sqlalchemy import desc, func, or_, select
     from src.engine.art91_mapping import (
+        UNRESOLVED_CODE,
         build_art91_text_bundle,
         diagnose_annexe4_near_miss,
         load_art91_mappings,
         match_annexe4_signals,
+        resolve_legal_nature,
     )
-    from src.models.tender import Award, LineItem, Tender
+    from src.models.tender import Award, Buyer, LineItem, Tender
 
     async def _emit(pct: int, stage: str, scanned: int = 0, total: int = 0) -> None:
         if progress_cb is not None:
             await progress_cb({"type": "progress", "pct": pct, "stage": stage, "scanned": scanned, "total": total})
 
+    eff_scope = "closed_avis" if str(scope or "").strip().lower() == "closed_avis" else "attributed"
     await _emit(5, "Chargement du référentiel art91_mappings.yaml...")
     load_art91_mappings.cache_clear()
     mappings = load_art91_mappings()
     annexe4_cat = mappings.get("annexe4_catalog") or {}
+    legal_natures_map = mappings.get("legal_natures") or {}
 
-    await _emit(12, f"Lecture des {scan_limit:,} derniers BDC attribués en base...".replace(",", " "))
-    is_ao_expr = or_(
-        Tender.source_type == "ao",
-        func.coalesce(Award.compound_ref_key, "").like("AO:%"),
-        func.coalesce(Award.tender_id, 0) >= 10_000_000_000,
-    )
-    stmt = (
-        select(
-            Award.id,
-            Award.tender_id,
-            Award.reference,
-            Award.buyer_name_raw,
-            Award.title_raw,
-            Award.amount_ttc,
-            Award.legal_nature_code,
-            Award.legal_nature_source,
-            Tender.main_category,
+    if eff_scope == "closed_avis":
+        await _emit(12, f"Lecture des {scan_limit:,} derniers Avis BDC clôturés (non-actifs)...".replace(",", " "))
+        now_utc = datetime.now(timezone.utc)
+        stmt = (
+            select(
+                Tender.portal_id.label("tender_id"),
+                Tender.reference,
+                Buyer.official_name.label("buyer_name_raw"),
+                Tender.title.label("title_raw"),
+                Tender.main_category,
+                Tender.prestation_type,
+                Award.id.label("award_id"),
+                Award.amount_ttc,
+                Award.legal_nature_code,
+                Award.legal_nature_source,
+            )
+            .outerjoin(Buyer, Tender.buyer_id == Buyer.id)
+            .outerjoin(Award, Award.tender_id == Tender.portal_id)
+            .where(Tender.source_type == "bdc")
+            .where(or_(Tender.status != "active", Tender.deadline_at <= now_utc))
+            .order_by(desc(Tender.published_at))
+            .limit(scan_limit)
         )
-        .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-        .where(Award.status == "Attribué")
-        .where(~is_ao_expr)
-        .order_by(desc(Award.published_at))
-        .limit(scan_limit)
-    )
+    else:
+        await _emit(12, f"Lecture des {scan_limit:,} derniers BDC attribués en base...".replace(",", " "))
+        is_ao_expr = or_(
+            Tender.source_type == "ao",
+            func.coalesce(Award.compound_ref_key, "").like("AO:%"),
+            func.coalesce(Award.tender_id, 0) >= 10_000_000_000,
+        )
+        stmt = (
+            select(
+                Award.id,
+                Award.tender_id,
+                Award.reference,
+                Award.buyer_name_raw,
+                Award.title_raw,
+                Award.amount_ttc,
+                Award.legal_nature_code,
+                Award.legal_nature_source,
+                Tender.main_category,
+                Tender.prestation_type,
+            )
+            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            .where(Award.status == "Attribué")
+            .where(~is_ao_expr)
+            .order_by(desc(Award.published_at))
+            .limit(scan_limit)
+        )
     rows = (await session.execute(stmt)).all()
     total_bdc = len(rows)
 
@@ -639,6 +670,12 @@ async def _compute_art91_unclassified_report(
         if nat_code and nat_code != "unresolved" and nat_code in annexe4_cat and nat_src not in ("near_fallback", "unresolved"):
             classified_cnt += 1
             continue
+        prest_raw = getattr(r, "prestation_type", None)
+        if isinstance(prest_raw, str) and prest_raw.strip():
+            exact_res = resolve_legal_nature(nature_raw=prest_raw, explicit_nature_map=legal_natures_map)
+            if exact_res["legal_nature_code"] != UNRESOLVED_CODE and exact_res["legal_nature_code"] in annexe4_cat:
+                classified_cnt += 1
+                continue
         title = str(r.title_raw or "").strip()
         tid_int = int(r.tender_id) if isinstance(getattr(r, "tender_id", None), int) else None
         bundle = build_art91_text_bundle(title, line_items_map.get(tid_int) if tid_int is not None else None)
@@ -659,11 +696,12 @@ async def _compute_art91_unclassified_report(
             continue
 
         unclassified_cnt += 1
+        aw_uuid_val = getattr(r, "award_id", None) or getattr(r, "id", None)
         norm_key = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9àâçéèêëîïôûùüÿñæœ]+", " ", title.lower())).strip()[:85]
         if not norm_key:
-            norm_key = f"award_{r.id}"
-        amt = float(r.amount_ttc or 0.0)
-        buyer_s = str(r.buyer_name_raw or "").strip()
+            norm_key = f"avis_{tid_int or aw_uuid_val or idx}"
+        amt = float(getattr(r, "amount_ttc", None) or 0.0)
+        buyer_s = str(getattr(r, "buyer_name_raw", None) or "").strip()
         entry = grouped.get(norm_key)
         if entry is None:
             near = diagnose_annexe4_near_miss(
@@ -677,11 +715,11 @@ async def _compute_art91_unclassified_report(
             grouped[norm_key] = {
                 "key": norm_key,
                 "sample_title": title,
-                "sample_reference": str(r.reference or ""),
+                "sample_reference": str(getattr(r, "reference", None) or ""),
                 "sample_buyer": buyer_s,
                 "buyers": [buyer_s] if buyer_s else [],
                 "portal_id": tid_int,
-                "award_id": str(r.id),
+                "award_id": str(aw_uuid_val) if aw_uuid_val else None,
                 "detail_snippet": detail_txt[:320],
                 "occurrences": 1,
                 "total_mad": round(amt, 2),
@@ -702,6 +740,7 @@ async def _compute_art91_unclassified_report(
     distinct_list = sorted_all[offset : offset + limit]
     cov_pct = round((classified_cnt / total_bdc) * 100.0, 1) if total_bdc > 0 else 100.0
     return {
+        "scope": eff_scope,
         "total_bdc_awards": total_bdc,
         "classified_count": classified_cnt,
         "unclassified_count": unclassified_cnt,
@@ -726,11 +765,14 @@ async def get_art91_unclassified_report(
     limit: int = Query(200, ge=10, le=2000),
     offset: int = Query(0, ge=0),
     scan_limit: int = Query(5000, ge=500, le=20000),
+    scope: str = Query("attributed", pattern="^(attributed|closed_avis)$"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin"])),
 ) -> Dict[str, Any]:
-    """Scans awarded BDCs (title + LineItem designations/specs) against art91_mappings.yaml to surface distinct unmapped categories."""
-    return await _compute_art91_unclassified_report(session, limit=limit, offset=offset, scan_limit=scan_limit)
+    """Scans awarded BDCs (`attributed`) or closed/non-active Avis (`closed_avis`) against art91_mappings.yaml."""
+    return await _compute_art91_unclassified_report(
+        session, limit=limit, offset=offset, scan_limit=scan_limit, scope=scope
+    )
 
 
 def _stream_ndjson_job(runner: Any, error_context: str):
@@ -780,16 +822,18 @@ async def stream_art91_unclassified_report(
     limit: int = Query(200, ge=10, le=2000),
     offset: int = Query(0, ge=0),
     scan_limit: int = Query(5000, ge=500, le=20000),
+    scope: str = Query("attributed", pattern="^(attributed|closed_avis)$"),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin"])),
 ):
-    """Streams real-time NDJSON progress updates while scanning BDC awards & LineItems for unmapped Art. 91 categories."""
+    """Streams real-time NDJSON progress updates while scanning awarded BDCs or closed Avis."""
     return _stream_ndjson_job(
         lambda push: _compute_art91_unclassified_report(
             session,
             limit=limit,
             offset=offset,
             scan_limit=scan_limit,
+            scope=scope,
             progress_cb=push,
         ),
         error_context="Art. 91 unclassified stream",

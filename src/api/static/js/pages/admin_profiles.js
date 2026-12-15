@@ -673,6 +673,7 @@ function adminProfilesPage() {
         art91MissingBatchSize: 150,
         art91MissingOffset: 0,
         art91MissingScanLimit: 5000,
+        art91UnclassifiedScope: 'attributed',
 
         get art91MissingTotalLots() {
             const total = this.art91UnclassifiedStats?.distinct || 0;
@@ -856,17 +857,26 @@ function adminProfilesPage() {
             const limit = Number(this.art91MissingBatchSize) || 150;
             const offset = Math.max(0, Number(this.art91MissingOffset) || 0);
             const scanLimit = Number(this.art91MissingScanLimit) || 5000;
-            const qs = `limit=${limit}&offset=${offset}&scan_limit=${scanLimit}`;
+            const scope = this.art91UnclassifiedScope === 'closed_avis' ? 'closed_avis' : 'attributed';
+            const qs = `limit=${limit}&offset=${offset}&scan_limit=${scanLimit}&scope=${scope}`;
             await this._runArt91NdjsonStream({
                 loadingKey: 'art91UnclassifiedLoading',
                 progressKey: 'art91UnclassifiedProgress',
                 streamUrl: `/api/profiles/art91-mappings/unclassified/stream?${qs}`,
                 fallbackUrl: `/api/profiles/art91-mappings/unclassified?${qs}`,
-                initialMessage: 'Initialisation du scan des BDC & lignes de bordereau...',
+                initialMessage: scope === 'closed_avis'
+                    ? 'Scan des Avis BDC clôturés (non-actifs) & lignes de bordereau...'
+                    : 'Initialisation du scan des BDC attribués & lignes de bordereau...',
                 errorTitle: 'Impossible de charger le rapport des BDC non classés',
                 errorToast: 'Erreur chargement rapport Art. 91.',
                 onComplete: (d, dur) => this._applyArt91UnclassifiedResult(d, dur),
             });
+        },
+
+        async toggleClosedAvisUnclassified() {
+            this.art91UnclassifiedScope = this.art91UnclassifiedScope === 'closed_avis' ? 'attributed' : 'closed_avis';
+            this.art91MissingOffset = 0;
+            await this.loadArt91Unclassified(true);
         },
 
         async generateAndCopyMissingArt91Prompt() {

@@ -3,7 +3,7 @@
 {% block title %}Profils YAML &amp; IA &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_profiles.js?v=20261215g"></script>
+<script src="/static/js/pages/admin_profiles.js?v=20261215h"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -586,6 +586,11 @@
                 <div x-show="art91Tab === 'unclassified'" class="space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
                         <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+                            <span class="px-2 py-0.5 rounded border text-[10px] font-semibold"
+                                  :class="art91UnclassifiedScope === 'closed_avis'
+                                      ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'
+                                      : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'"
+                                  x-text="art91UnclassifiedScope === 'closed_avis' ? '📂 Avis Clôturés (Non-Actifs)' : '🏆 BDC Attribués'"></span>
                             <span class="text-slate-300">Couverture YAML : <strong class="text-emerald-400" x-text="(art91UnclassifiedStats?.coverage_pct ?? 0) + '%'"></strong></span>
                             <span class="text-slate-400">Classés : <strong class="text-white" x-text="art91UnclassifiedStats?.classified ?? '—'"></strong></span>
                             <span class="text-rose-300">Non classés : <strong x-text="art91UnclassifiedStats?.unclassified ?? '—'"></strong></span>
@@ -607,6 +612,13 @@
                                 <button type="button" @click="nextArt91MissingLot()" :disabled="art91UnclassifiedLoading || (art91MissingOffset + Number(art91MissingBatchSize)) >= (art91UnclassifiedStats?.distinct || 0)"
                                         class="px-2 py-1 rounded bg-slate-900 border border-slate-700 hover:bg-slate-800 disabled:opacity-40">▶</button>
                             </div>
+                            <button type="button" @click="toggleClosedAvisUnclassified()" :disabled="art91UnclassifiedLoading"
+                                    :class="art91UnclassifiedScope === 'closed_avis'
+                                        ? 'bg-cyan-600 hover:bg-cyan-500 text-white border-cyan-400'
+                                        : 'bg-slate-900 hover:bg-slate-800 text-cyan-300 border-cyan-500/40'"
+                                    class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border disabled:opacity-50">
+                                <span x-text="art91UnclassifiedScope === 'closed_avis' ? '🏆 Voir BDC Attribués' : '📂 Analyser Avis Clôturés (Non-Actifs)'"></span>
+                            </button>
                             <button type="button" @click="loadArt91Unclassified(true)" :disabled="art91UnclassifiedLoading"
                                     class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold border border-slate-700 disabled:opacity-50">
                                 <span x-text="art91UnclassifiedLoading ? 'Analyse...' : '🔄 Actualiser'"></span>
