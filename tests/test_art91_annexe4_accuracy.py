@@ -62,6 +62,18 @@ def test_annexe4_signals_cover_all_major_moroccan_bdc_categories_without_false_p
         ("Formation des enseignants - intelligence artificielle appliquée", "annexe4_serv_etudes_conseil_formation"),
         ("Entretien et réparation du matériel de bureau | Réparation du Photocopieur Canon IR 2425", "annexe4_serv_entretien_mobilier_bureau"),
         ("Entretien, réparation et remplacement des pièces défectueuses de matériels informatiques", "annexe4_serv_entretien_it"),
+        ("Acquisition de buses armées | Buses armées Ø 600 Classe 135A", "annexe4_fourn_materiaux_outillage"),
+        ("Achat d'enrobé à froid pour les travaux de réfection des voies", "annexe4_fourn_materiaux_outillage"),
+        ("Achat de papier blanc laser A4 pour impression pour le compte de la DR", "annexe4_fourn_bureau_papeterie"),
+        ("Achat des produits afférents à l'hygiène, à la désinfection et au nettoyage des locaux", "annexe4_fourn_hygiene_desinfection"),
+        ("Entretien et réparations des climatiseurs | Recharge en gaz frigorigène", "annexe4_serv_entretien_clim_elec"),
+        ("ENTRETIEN ET MAINTENANCE DES PHOTOCOPIEURS", "annexe4_serv_entretien_mobilier_bureau"),
+        ("Maintenance et réparation d'échographe de marque GE MEDICAL SYSTEMS", "annexe4_serv_entretien_clim_elec"),
+        ("Entretien et réparation des immeubles | Démolition des murs et peinture", "annexe4_trav_amenagement_entretien"),
+        ("Achat de produits d'impressions | RICOH SP 330L CARTOUCHE D'IMPRESSION NOIR", "annexe4_fourn_it_logiciels"),
+        ("Acquisition de matelas | Matelas à ressorts 90x190 cm", "annexe4_fourn_mobilier"),
+        ("Achat des instruments médicaux chirurgicaux", "annexe4_fourn_medicaments_reactifs"),
+        ("Impression d'un ouvrage | couverture couleur 300 g", "annexe4_serv_impression_evenementiel"),
     ]
 
     for title, expected_code in positive_cases:

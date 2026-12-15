@@ -725,17 +725,9 @@ async def get_art91_unclassified_report(
     return await _compute_art91_unclassified_report(session, limit=limit, offset=offset, scan_limit=scan_limit)
 
 
-@router.get("/profiles/art91-mappings/unclassified/stream")
-async def stream_art91_unclassified_report(
-    limit: int = Query(200, ge=10, le=2000),
-    offset: int = Query(0, ge=0),
-    scan_limit: int = Query(5000, ge=500, le=20000),
-    session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
-):
-    """Streams real-time NDJSON progress updates while scanning BDC awards & LineItems for unmapped Art. 91 categories."""
+def _stream_ndjson_job(runner: Any, error_context: str):
+    """Shared StreamingResponse wrapper for NDJSON progress + complete + error streams."""
     import asyncio
-    import json
     import time
     from fastapi.responses import StreamingResponse
 
@@ -747,18 +739,12 @@ async def stream_art91_unclassified_report(
     async def _worker() -> None:
         t0 = time.monotonic()
         try:
-            result = await _compute_art91_unclassified_report(
-                session,
-                limit=limit,
-                offset=offset,
-                scan_limit=scan_limit,
-                progress_cb=_push,
-            )
+            result = await runner(_push)
             dur = round(time.monotonic() - t0, 2)
             await _push({"type": "complete", "pct": 100, "duration_s": dur, "data": result})
         except Exception as exc:
-            logger.exception("Art. 91 unclassified stream failed")
-            await _push({"type": "error", "detail": str(exc) or "Erreur interne lors de l'analyse Art. 91."})
+            logger.exception("%s failed", error_context)
+            await _push({"type": "error", "detail": str(exc) or f"Erreur interne ({error_context})."})
         finally:
             await queue.put(None)
 
@@ -781,27 +767,53 @@ async def stream_art91_unclassified_report(
     )
 
 
-@router.get("/profiles/art91-mappings/review")
-async def get_art91_review_queue(
-    limit: int = Query(100, ge=10, le=500),
-    scan_limit: int = Query(3000, ge=200, le=10000),
+@router.get("/profiles/art91-mappings/unclassified/stream")
+async def stream_art91_unclassified_report(
+    limit: int = Query(200, ge=10, le=2000),
+    offset: int = Query(0, ge=0),
+    scan_limit: int = Query(5000, ge=500, le=20000),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin"])),
+):
+    """Streams real-time NDJSON progress updates while scanning BDC awards & LineItems for unmapped Art. 91 categories."""
+    return _stream_ndjson_job(
+        lambda push: _compute_art91_unclassified_report(
+            session,
+            limit=limit,
+            offset=offset,
+            scan_limit=scan_limit,
+            progress_cb=push,
+        ),
+        error_context="Art. 91 unclassified stream",
+    )
+
+
+async def _compute_art91_review_queue(
+    session: AsyncSession,
+    limit: int,
+    scan_limit: int,
+    progress_cb: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Surfaces ambiguous (`review`) or multi-nature BDC awards for 1-click manual confirmation."""
+    """Surfaces ambiguous (`review`) or multi-nature BDC awards with optional progress callbacks."""
+    import asyncio
     from sqlalchemy import desc, func, or_, select
     from src.engine.art91_mapping import (
         build_art91_text_bundle,
-        diagnose_annexe4_near_miss,
         load_art91_mappings,
         match_annexe4_signals,
     )
     from src.models.tender import Award, LineItem, Tender
 
+    async def _emit(pct: int, stage: str, scanned: int = 0, total: int = 0) -> None:
+        if progress_cb is not None:
+            await progress_cb({"type": "progress", "pct": pct, "stage": stage, "scanned": scanned, "total": total})
+
+    await _emit(5, "Chargement du référentiel art91_mappings.yaml...")
     load_art91_mappings.cache_clear()
     mappings = load_art91_mappings()
     annexe4_cat = mappings.get("annexe4_catalog") or {}
 
+    await _emit(14, f"Lecture des {scan_limit:,} derniers BDC à contrôler...".replace(",", " "))
     is_ao_expr = or_(
         Tender.source_type == "ao",
         func.coalesce(Award.compound_ref_key, "").like("AO:%"),
@@ -831,15 +843,34 @@ async def get_art91_review_queue(
         .limit(scan_limit)
     )
     rows = (await session.execute(stmt)).all()
+    total_rows = len(rows)
 
-    tids = sorted({int(r.tender_id) for r in rows if isinstance(getattr(r, "tender_id", None), int)})
+    # Skip LineItem queries for clearly matched rows with no runner-up already persisted
+    candidate_rows = []
+    for r in rows:
+        ms = getattr(r, "legal_nature_match_status", None)
+        ru = getattr(r, "legal_nature_runner_up", None)
+        code = getattr(r, "legal_nature_code", None)
+        if ms == "matched" and not ru and code and code != "unresolved":
+            continue
+        candidate_rows.append(r)
+
+    tids = sorted({int(r.tender_id) for r in candidate_rows if isinstance(getattr(r, "tender_id", None), int)})
+    await _emit(
+        24,
+        f"{total_rows:,} BDC lus · chargement des bordereaux ({len(tids):,} avis à vérifier)...".replace(",", " "),
+        scanned=0,
+        total=total_rows,
+    )
     li_map: Dict[int, List[tuple[str, str]]] = {}
     if tids:
-        for i in range(0, len(tids), 800):
+        total_tids = len(tids)
+        for i in range(0, total_tids, 800):
+            chunk = tids[i : i + 800]
             li_rows = (
                 await session.execute(
                     select(LineItem.tender_id, LineItem.designation, LineItem.technical_specs)
-                    .where(LineItem.tender_id.in_(tids[i : i + 800]))
+                    .where(LineItem.tender_id.in_(chunk))
                     .order_by(LineItem.tender_id, LineItem.item_order)
                 )
             ).all()
@@ -847,11 +878,32 @@ async def get_art91_review_queue(
                 ds, ss = str(des or "").strip(), str(spec or "").strip()
                 if ds or ss:
                     li_map.setdefault(int(tid), []).append((ds, ss))
+            done_tids = min(total_tids, i + len(chunk))
+            li_pct = 24 + round((done_tids / max(1, total_tids)) * 22)
+            await _emit(
+                li_pct,
+                f"Bordereaux chargés : {done_tids:,} / {total_tids:,} avis...".replace(",", " "),
+                scanned=0,
+                total=total_rows,
+            )
 
     review_items: List[Dict[str, Any]] = []
     review_cnt = 0
     multi_cnt = 0
-    for r in rows:
+    total_cand = len(candidate_rows)
+    await _emit(48, f"Analyse des marges & multi-natures (0 / {total_cand:,})...".replace(",", " "), scanned=0, total=total_rows)
+    step_emit = max(150, total_cand // 10) if total_cand > 0 else 150
+
+    for idx, r in enumerate(candidate_rows):
+        if idx > 0 and idx % step_emit == 0:
+            pct = 48 + round((idx / max(1, total_cand)) * 46)
+            await _emit(
+                min(94, pct),
+                f"Analyse marges & multi-natures : {idx:,} / {total_cand:,} ({len(review_items):,} cas)...".replace(",", " "),
+                scanned=idx,
+                total=total_cand,
+            )
+            await asyncio.sleep(0)
         title = str(getattr(r, "title_raw", None) or "").strip()
         tid_int = int(r.tender_id) if isinstance(getattr(r, "tender_id", None), int) else None
         bundle = build_art91_text_bundle(title, li_map.get(tid_int) if tid_int is not None else None)
@@ -901,14 +953,45 @@ async def get_art91_review_queue(
             "multi_nature_flag": is_multi,
         })
 
+    await _emit(96, "Tri et consolidation de la file de révision...", scanned=total_rows, total=total_rows)
     review_items.sort(key=lambda x: (-x["amount_ttc"], x["margin"]))
     return {
-        "scanned": len(rows),
+        "scanned": total_rows,
         "review_count": review_cnt,
         "multi_nature_count": multi_cnt,
         "returned_count": min(len(review_items), limit),
         "items": review_items[:limit],
     }
+
+
+@router.get("/profiles/art91-mappings/review")
+async def get_art91_review_queue(
+    limit: int = Query(100, ge=10, le=500),
+    scan_limit: int = Query(3000, ge=200, le=10000),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Surfaces ambiguous (`review`) or multi-nature BDC awards for 1-click manual confirmation."""
+    return await _compute_art91_review_queue(session, limit=limit, scan_limit=scan_limit)
+
+
+@router.get("/profiles/art91-mappings/review/stream")
+async def stream_art91_review_queue(
+    limit: int = Query(100, ge=10, le=500),
+    scan_limit: int = Query(3000, ge=200, le=10000),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+):
+    """Streams real-time NDJSON progress updates while scanning ambiguous / multi-nature BDC awards."""
+    return _stream_ndjson_job(
+        lambda push: _compute_art91_review_queue(
+            session,
+            limit=limit,
+            scan_limit=scan_limit,
+            progress_cb=push,
+        ),
+        error_context="Art. 91 review stream",
+    )
 
 
 @router.get("/profiles/{profile_id}")

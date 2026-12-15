@@ -531,6 +531,8 @@ def detect_title_action(title_text: Optional[str]) -> Optional[str]:
         head,
     ):
         return "etude"
+    if re.search(r"^(?:location\s+d)\b", head):
+        return "service"
     if re.search(
         r"\b(?:billet\s+d['\s]?avion|titre\s+de\s+transport|hebergement|hotellerie|restauration|pause[-\s]?cafe|traiteur)\b",
         head,
@@ -538,13 +540,15 @@ def detect_title_action(title_text: Optional[str]) -> Optional[str]:
         return "service"
     if re.search(r"^(?:achat|acquisition|approvisionnement|fournitures?\s+(?:de|du|des|d'))\b", head):
         return "fourniture"
+    if re.search(r"^(?:refection|travaux\s+de\s+refection)\b", head):
+        return "travaux"
     if re.search(r"\b(?:maintenance|infogerance|depannage|vidange|rechargement|remise\s+a\s+niveau|reparation)\b", head):
         if re.search(r"\b(?:voirie|chaussee|voies|pistes?|batiments?|immeubles?|ouvrage)\b", head) and "travaux" in head:
             return "travaux"
         return "maintenance"
-    if re.search(r"\bentretien(?:\s+annuel|\s+courant|\s+et\s+reparation|\s+preventi[fv]e?)?\b", head):
+    if re.search(r"\bentret?ien(?:\s+annuel|\s+courant|\s+et\s+reparation|\s+preventi[fv]e?)?\b", head):
         if re.search(
-            r"\b(?:espaces?\s+verts?|voirie|voies|pistes?|batiments?|immeubles?|locaux\s+administratifs|logements?|ouvrage)\b",
+            r"\b(?:espaces?\s+verts?|voirie|voies|pistes?|batiments?|immeubles?|locaux\s+administratifs|logements?|complexe|salles?|magasin|ouvrage)\b",
             head,
         ) and not re.search(r"\b(?:nettoyage|gardiennage|climatiseur|climatisation|ascenseur|vehicule|materiel\s+(?:informatique|de\s+bureau)|mobilier)\b", head):
             return "travaux"
@@ -698,11 +702,13 @@ def match_annexe4_signals(
         ctx_score = sum(v / (1.0 + 0.15 * idx) for idx, v in enumerate(ctx_sorted))
         score = sum(strong_terms.values()) + ctx_score - excl_penalty
 
+        neg_penalty = 0.0
         neg_pat = entry["neg_pat"]
         if neg_pat is not None:
             neg_hits = list(dict.fromkeys(neg_pat.findall(full_norm)))
             if neg_hits:
-                score -= min(7.0, 3.5 * len(neg_hits))
+                neg_penalty = min(7.0, 3.5 * len(neg_hits))
+                score -= neg_penalty
 
         title_strong_hits = 0
         if norm_title:
@@ -720,16 +726,25 @@ def match_annexe4_signals(
             if not has_sections and title_strong_hits > 0:
                 score += 1.5 * min(title_strong_hits, 2)
 
+        heuristic_adj = 0.0
         entry_work = entry.get("default_work_type") or ""
         if detected_action and entry_work:
-            score += _ACTION_COMPAT.get(detected_action, {}).get(entry_work, 0.0)
+            heuristic_adj += _ACTION_COMPAT.get(detected_action, {}).get(entry_work, 0.0)
 
         entry_macro_norm = _strip_accents_lower(str(entry.get("macro_category") or "")).strip()
         if macro_hint_norm in ("travaux", "fournitures", "services") and entry_macro_norm in ("travaux", "fournitures", "services"):
             if entry_macro_norm == macro_hint_norm:
-                score += 3.0
+                heuristic_adj += 3.0
             else:
-                score -= 2.5
+                heuristic_adj -= 2.5
+
+        # Cap heuristic action+macro penalty at -3.0 and never let heuristic priors erase
+        # a genuine strong domain match (when no explicit negative/exclusion penalty fired)
+        if heuristic_adj < -3.0:
+            heuristic_adj = -3.0
+        score += heuristic_adj
+        if strong_hits >= 1 and excl_penalty == 0.0 and neg_penalty == 0.0 and score < 1.5:
+            score = 1.5
 
         if score < min_score:
             continue
@@ -881,7 +896,7 @@ def diagnose_annexe4_near_miss(
                 veto_terms.extend(entry["excl_pat"].findall(title_scope))
         veto_terms = list(dict.fromkeys(v.strip() for v in veto_terms if v and v.strip()))
 
-        if strong_hits == 0 and contextual_hits == 0 and not veto_terms:
+        if strong_hits == 0 and contextual_hits == 0:
             continue
 
         ctx_sorted = sorted(ctx_terms.values(), reverse=True)

@@ -112,12 +112,30 @@ def test_art91_review_queue_endpoint_and_ui_markers():
         assert body["items"][0]["award_id"] == str(aw_id)
         assert body["items"][0]["multi_nature_flag"] is True or body["items"][0]["match_status"] == "review"
 
+        # Verify NDJSON streaming endpoint for Cas Ambigus
+        import json as _json
+        call_n["i"] = 0
+        r_stream = client.get("/api/profiles/art91-mappings/review/stream")
+        assert r_stream.status_code == 200
+        evts = [_json.loads(ln) for ln in r_stream.text.splitlines() if ln.strip()]
+        assert any(e.get("type") == "progress" and 0 < e.get("pct", 0) < 100 for e in evts)
+        done_evts = [e for e in evts if e.get("type") == "complete"]
+        assert len(done_evts) == 1
+        assert done_evts[0]["pct"] == 100
+        assert done_evts[0]["data"]["scanned"] == 1
+        assert len(done_evts[0]["data"]["items"]) == 1
+
         admin_html = client.get("/admin/profils").text
         assert "art91Tab = 'review'" in admin_html
         assert "loadArt91Review()" in admin_html
+        assert "art91ReviewProgress" in admin_html
         assert "confirmArt91ReviewItem(rv" in admin_html
         assert "confirmArt91UnclassifiedNearest(u)" in admin_html
         assert "Plus proche :" in admin_html
+
+        admin_js = client.get("/static/js/pages/admin_profiles.js").text
+        assert "/api/profiles/art91-mappings/review/stream" in admin_js
+        assert "_runArt91NdjsonStream" in admin_js
 
         radar_html = client.get("/radar").text
         assert "⚖️ À vérifier" in radar_html

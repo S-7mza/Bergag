@@ -28,6 +28,16 @@ function adminProfilesPage() {
         art91ReviewLoading: false,
         art91ReviewStats: null,
         art91ReviewSearch: '',
+        art91ReviewProgress: {
+            status: 'idle',
+            pct: 0,
+            message: '',
+            detail: '',
+            elapsed: '0.0s',
+            scanned: 0,
+            total: 0,
+        },
+        _art91StreamTimers: {},
 
         // Create / Clone Modal state
         createOpen: false,
@@ -481,6 +491,8 @@ function adminProfilesPage() {
                 }
                 if (this.art91Tab === 'unclassified') {
                     this.loadArt91Unclassified(false);
+                } else if (this.art91Tab === 'review') {
+                    this.loadArt91Review(false);
                 }
             } catch (e) {
                 this.art91Progress = {
@@ -725,35 +737,28 @@ function adminProfilesPage() {
             };
         },
 
-        async loadArt91Unclassified(force = false) {
-            if (this.art91UnclassifiedLoading) return;
-            if (!force && this.art91UnclassifiedStats) return;
-            this.art91UnclassifiedLoading = true;
+        async _runArt91NdjsonStream({ loadingKey, progressKey, streamUrl, fallbackUrl, initialMessage, errorTitle, errorToast, onComplete }) {
+            this[loadingKey] = true;
             const startedAt = Date.now();
-            if (this._art91ScanTimer) clearInterval(this._art91ScanTimer);
-            this.art91UnclassifiedProgress = {
+            if (this._art91StreamTimers[progressKey]) {
+                clearInterval(this._art91StreamTimers[progressKey]);
+            }
+            this[progressKey] = {
                 status: 'loading',
                 pct: 5,
-                message: 'Initialisation du scan des BDC & lignes de bordereau...',
+                message: initialMessage,
                 detail: '',
                 elapsed: '0.0s',
                 scanned: 0,
                 total: 0,
             };
-            this._art91ScanTimer = setInterval(() => {
+            this._art91StreamTimers[progressKey] = setInterval(() => {
                 const sec = ((Date.now() - startedAt) / 1000).toFixed(1) + 's';
-                this.art91UnclassifiedProgress = {
-                    ...this.art91UnclassifiedProgress,
-                    elapsed: sec,
-                };
+                this[progressKey] = { ...this[progressKey], elapsed: sec };
             }, 250);
 
             try {
-                const limit = Number(this.art91MissingBatchSize) || 150;
-                const offset = Math.max(0, Number(this.art91MissingOffset) || 0);
-                const scanLimit = Number(this.art91MissingScanLimit) || 5000;
-                const qs = `limit=${limit}&offset=${offset}&scan_limit=${scanLimit}`;
-                const res = await fetch(`/api/profiles/art91-mappings/unclassified/stream?${qs}`, {
+                const res = await fetch(streamUrl, {
                     method: 'GET',
                     headers: window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {},
                     credentials: 'same-origin',
@@ -761,13 +766,8 @@ function adminProfilesPage() {
 
                 if (!res.ok) {
                     const errBody = await res.json().catch(() => ({}));
-                    const errMsg = errBody.detail || `Erreur HTTP ${res.status} lors du scan des avis non classés.`;
-                    this.art91UnclassifiedProgress = {
-                        ...this.art91UnclassifiedProgress,
-                        status: 'error',
-                        message: 'Impossible de charger le rapport des BDC non classés',
-                        detail: errMsg,
-                    };
+                    const errMsg = errBody.detail || `Erreur HTTP ${res.status}.`;
+                    this[progressKey] = { ...this[progressKey], status: 'error', message: errorTitle, detail: errMsg };
                     Alpine.store('app').showToast(errMsg, 'error');
                     return;
                 }
@@ -777,6 +777,28 @@ function adminProfilesPage() {
                     const decoder = new TextDecoder();
                     let buf = '';
                     let completed = false;
+                    const handleEvt = (evt) => {
+                        if (!evt || typeof evt !== 'object') return;
+                        if (evt.type === 'progress') {
+                            this[progressKey] = {
+                                ...this[progressKey],
+                                status: 'loading',
+                                pct: Math.max(this[progressKey].pct, Number(evt.pct || 0)),
+                                message: evt.stage || this[progressKey].message,
+                                scanned: Number(evt.scanned || 0),
+                                total: Number(evt.total || 0),
+                            };
+                        } else if (evt.type === 'complete' && evt.data) {
+                            completed = true;
+                            const dur = evt.duration_s ?? ((Date.now() - startedAt) / 1000).toFixed(1);
+                            onComplete(evt.data, dur);
+                        } else if (evt.type === 'error') {
+                            completed = true;
+                            const errMsg = evt.detail || errorTitle;
+                            this[progressKey] = { ...this[progressKey], status: 'error', message: errorTitle, detail: errMsg };
+                            Alpine.store('app').showToast(errMsg, 'error');
+                        }
+                    };
                     while (true) {
                         const { done, value } = await reader.read();
                         if (done) break;
@@ -786,90 +808,65 @@ function adminProfilesPage() {
                         for (const rawLine of lines) {
                             const line = rawLine.trim();
                             if (!line) continue;
-                            let evt;
-                            try { evt = JSON.parse(line); } catch (_) { continue; }
-                            if (evt.type === 'progress') {
-                                this.art91UnclassifiedProgress = {
-                                    ...this.art91UnclassifiedProgress,
-                                    status: 'loading',
-                                    pct: Math.max(this.art91UnclassifiedProgress.pct, Number(evt.pct || 0)),
-                                    message: evt.stage || this.art91UnclassifiedProgress.message,
-                                    scanned: Number(evt.scanned || 0),
-                                    total: Number(evt.total || 0),
-                                };
-                            } else if (evt.type === 'complete' && evt.data) {
-                                completed = true;
-                                const dur = evt.duration_s ?? ((Date.now() - startedAt) / 1000).toFixed(1);
-                                this._applyArt91UnclassifiedResult(evt.data, dur);
-                            } else if (evt.type === 'error') {
-                                completed = true;
-                                const errMsg = evt.detail || 'Erreur serveur pendant le scan Art. 91.';
-                                this.art91UnclassifiedProgress = {
-                                    ...this.art91UnclassifiedProgress,
-                                    status: 'error',
-                                    message: 'Erreur pendant l’analyse des BDC non classés',
-                                    detail: errMsg,
-                                };
-                                Alpine.store('app').showToast(errMsg, 'error');
-                            }
+                            try { handleEvt(JSON.parse(line)); } catch (_) {}
                         }
                     }
                     if (!completed && buf.trim()) {
-                        try {
-                            const evt = JSON.parse(buf.trim());
-                            if (evt.type === 'complete' && evt.data) {
-                                completed = true;
-                                this._applyArt91UnclassifiedResult(evt.data, evt.duration_s ?? null);
-                            } else if (evt.type === 'error') {
-                                completed = true;
-                                this.art91UnclassifiedProgress = {
-                                    ...this.art91UnclassifiedProgress,
-                                    status: 'error',
-                                    message: 'Erreur pendant l’analyse des BDC non classés',
-                                    detail: evt.detail || '',
-                                };
-                            }
-                        } catch (_) {}
+                        try { handleEvt(JSON.parse(buf.trim())); } catch (_) {}
                     }
-                    if (!completed && this.art91UnclassifiedProgress.status === 'loading') {
-                        this.art91UnclassifiedProgress = {
-                            ...this.art91UnclassifiedProgress,
+                    if (!completed && this[progressKey].status === 'loading') {
+                        this[progressKey] = {
+                            ...this[progressKey],
                             status: 'error',
                             message: 'Flux interrompu avant la fin de l’analyse',
                             detail: 'La connexion s’est fermée prématurément. Cliquez sur Réessayer.',
                         };
                     }
                 } else {
-                    const fallback = await window.BergagAPI.get(`/api/profiles/art91-mappings/unclassified?${qs}`);
+                    const fallback = await window.BergagAPI.get(fallbackUrl);
                     if (fallback.ok) {
                         const d = await fallback.json();
                         const dur = ((Date.now() - startedAt) / 1000).toFixed(1);
-                        this._applyArt91UnclassifiedResult(d, dur);
+                        onComplete(d, dur);
                     } else {
                         const errBody = await fallback.json().catch(() => ({}));
-                        this.art91UnclassifiedProgress = {
-                            ...this.art91UnclassifiedProgress,
-                            status: 'error',
-                            message: 'Impossible de charger le rapport des avis non classés',
-                            detail: errBody.detail || `HTTP ${fallback.status}`,
-                        };
+                        this[progressKey] = { ...this[progressKey], status: 'error', message: errorTitle, detail: errBody.detail || `HTTP ${fallback.status}` };
                     }
                 }
             } catch (e) {
-                this.art91UnclassifiedProgress = {
-                    ...this.art91UnclassifiedProgress,
+                this[progressKey] = {
+                    ...this[progressKey],
                     status: 'error',
                     message: 'Erreur réseau ou délai dépassé lors de l’analyse',
                     detail: e?.message || 'Vérifiez la connexion et réessayez.',
                 };
-                Alpine.store('app').showToast('Erreur chargement rapport Art. 91.', 'error');
+                Alpine.store('app').showToast(errorToast, 'error');
             } finally {
-                if (this._art91ScanTimer) {
-                    clearInterval(this._art91ScanTimer);
-                    this._art91ScanTimer = null;
+                if (this._art91StreamTimers[progressKey]) {
+                    clearInterval(this._art91StreamTimers[progressKey]);
+                    delete this._art91StreamTimers[progressKey];
                 }
-                this.art91UnclassifiedLoading = false;
+                this[loadingKey] = false;
             }
+        },
+
+        async loadArt91Unclassified(force = false) {
+            if (this.art91UnclassifiedLoading) return;
+            if (!force && this.art91UnclassifiedStats) return;
+            const limit = Number(this.art91MissingBatchSize) || 150;
+            const offset = Math.max(0, Number(this.art91MissingOffset) || 0);
+            const scanLimit = Number(this.art91MissingScanLimit) || 5000;
+            const qs = `limit=${limit}&offset=${offset}&scan_limit=${scanLimit}`;
+            await this._runArt91NdjsonStream({
+                loadingKey: 'art91UnclassifiedLoading',
+                progressKey: 'art91UnclassifiedProgress',
+                streamUrl: `/api/profiles/art91-mappings/unclassified/stream?${qs}`,
+                fallbackUrl: `/api/profiles/art91-mappings/unclassified?${qs}`,
+                initialMessage: 'Initialisation du scan des BDC & lignes de bordereau...',
+                errorTitle: 'Impossible de charger le rapport des BDC non classés',
+                errorToast: 'Erreur chargement rapport Art. 91.',
+                onComplete: (d, dur) => this._applyArt91UnclassifiedResult(d, dur),
+            });
         },
 
         async generateAndCopyMissingArt91Prompt() {
@@ -909,27 +906,39 @@ function adminProfilesPage() {
             );
         },
 
+        _applyArt91ReviewResult(data, durationSec = null) {
+            this.art91ReviewItems = data.items || [];
+            this.art91ReviewStats = {
+                scanned: data.scanned || 0,
+                review_count: data.review_count || 0,
+                multi_nature_count: data.multi_nature_count || 0,
+                returned_count: data.returned_count || 0,
+            };
+            const durTxt = durationSec !== null ? ` en ${durationSec}s` : '';
+            this.art91ReviewProgress = {
+                status: 'success',
+                pct: 100,
+                message: `Analyse terminée${durTxt} — ${(data.scanned || 0).toLocaleString('fr-FR')} BDC contrôlés`,
+                detail: `${data.review_count || 0} faible marge · ${data.multi_nature_count || 0} multi-natures`,
+                elapsed: durationSec !== null ? `${durationSec}s` : this.art91ReviewProgress.elapsed,
+                scanned: data.scanned || 0,
+                total: data.scanned || 0,
+            };
+        },
+
         async loadArt91Review(force = false) {
             if (this.art91ReviewLoading) return;
             if (!force && this.art91ReviewStats) return;
-            this.art91ReviewLoading = true;
-            try {
-                const res = await window.BergagAPI.get('/api/profiles/art91-mappings/review?limit=100&scan_limit=3000');
-                if (res.ok) {
-                    const data = await res.json();
-                    this.art91ReviewItems = data.items || [];
-                    this.art91ReviewStats = {
-                        scanned: data.scanned || 0,
-                        review_count: data.review_count || 0,
-                        multi_nature_count: data.multi_nature_count || 0,
-                        returned_count: data.returned_count || 0,
-                    };
-                }
-            } catch (e) {
-                Alpine.store('app').showToast('Erreur lors du chargement des cas ambigus Art. 91.', 'error');
-            } finally {
-                this.art91ReviewLoading = false;
-            }
+            await this._runArt91NdjsonStream({
+                loadingKey: 'art91ReviewLoading',
+                progressKey: 'art91ReviewProgress',
+                streamUrl: '/api/profiles/art91-mappings/review/stream?limit=100&scan_limit=3000',
+                fallbackUrl: '/api/profiles/art91-mappings/review?limit=100&scan_limit=3000',
+                initialMessage: 'Initialisation du contrôle des marges & multi-natures...',
+                errorTitle: 'Impossible de charger les cas ambigus Art. 91',
+                errorToast: 'Erreur lors du chargement des cas ambigus Art. 91.',
+                onComplete: (d, dur) => this._applyArt91ReviewResult(d, dur),
+            });
         },
 
         async confirmArt91ReviewItem(item, chosenCode) {

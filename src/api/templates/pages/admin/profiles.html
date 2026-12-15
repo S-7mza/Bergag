@@ -3,7 +3,7 @@
 {% block title %}Profils YAML &amp; IA &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_profiles.js?v=20261215e"></script>
+<script src="/static/js/pages/admin_profiles.js?v=20261215f"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -445,7 +445,7 @@
 
             <div class="p-5 overflow-y-auto space-y-4 text-xs flex-1">
                 <!-- Unified Modal Action Progress / Error / Completion Banner -->
-                <div x-show="art91Progress.status !== 'idle'" x-cloak
+                <div x-show="art91Progress.status !== 'idle' && !(art91Progress.status === 'success' && (art91Tab === 'unclassified' || art91Tab === 'review'))" x-cloak
                      class="rounded-xl border p-3 space-y-2 transition-colors"
                      :class="art91Progress.status === 'error'
                          ? 'bg-rose-500/10 border-rose-500/40 text-rose-200'
@@ -749,12 +749,73 @@
                         </button>
                     </div>
 
+                    <!-- Dedicated Live Progress Bar / Error / Green Completion Banner for Ambiguous Review Queue -->
+                    <div x-show="art91ReviewProgress.status !== 'idle'" x-cloak
+                         class="rounded-xl border p-3 space-y-2 transition-colors"
+                         :class="art91ReviewProgress.status === 'error'
+                             ? 'bg-rose-500/10 border-rose-500/40 text-rose-200'
+                             : (art91ReviewProgress.status === 'success'
+                                 ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-200'
+                                 : 'bg-slate-950 border-amber-500/35 text-slate-200')">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                                <span x-show="art91ReviewProgress.status === 'loading'"
+                                      class="inline-block w-4 h-4 border-2 border-amber-400 border-t-transparent rounded-full animate-spin shrink-0"></span>
+                                <span x-show="art91ReviewProgress.status === 'success'"
+                                      class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500/25 border border-emerald-400/60 text-emerald-300 text-xs font-bold shrink-0">✓</span>
+                                <span x-show="art91ReviewProgress.status === 'error'"
+                                      class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-500/25 border border-rose-400/60 text-rose-300 text-xs font-bold shrink-0">⚠️</span>
+                                <div class="min-w-0">
+                                    <div class="font-semibold text-xs truncate" x-text="art91ReviewProgress.message"></div>
+                                    <div x-show="art91ReviewProgress.detail" class="text-[11px] opacity-85 truncate" x-text="art91ReviewProgress.detail"></div>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2 shrink-0 font-mono text-[11px]">
+                                <span x-show="art91ReviewProgress.elapsed"
+                                      class="px-2 py-0.5 rounded bg-slate-900/90 border border-slate-800 text-slate-300"
+                                      x-text="art91ReviewProgress.elapsed"></span>
+                                <span class="px-2 py-0.5 rounded font-bold border"
+                                      :class="art91ReviewProgress.status === 'error'
+                                          ? 'bg-rose-500/20 text-rose-200 border-rose-500/40'
+                                          : (art91ReviewProgress.status === 'success'
+                                              ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40'
+                                              : 'bg-amber-500/20 text-amber-200 border-amber-500/40')"
+                                      x-text="(art91ReviewProgress.pct || 0) + '%'"></span>
+                                <button x-show="art91ReviewProgress.status === 'error'" type="button"
+                                        @click="loadArt91Review(true)"
+                                        class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-sans text-[11px] font-bold">
+                                    🔄 Réessayer
+                                </button>
+                            </div>
+                        </div>
+                        <div class="w-full h-2.5 rounded-full bg-slate-900 border border-slate-800/80 overflow-hidden">
+                            <div class="h-full rounded-full transition-all duration-300"
+                                 :class="art91ReviewProgress.status === 'error'
+                                     ? 'bg-rose-500'
+                                     : (art91ReviewProgress.status === 'success'
+                                         ? 'bg-emerald-500'
+                                         : 'bg-gradient-to-r from-amber-500 via-cyan-400 to-emerald-400')"
+                                 :style="'width:' + Math.max(4, art91ReviewProgress.pct || 0) + '%'"></div>
+                        </div>
+                    </div>
+
                     <input type="search" x-model="art91ReviewSearch"
                            placeholder="Filtrer les cas ambigus par objet, détail, acheteur ou code..."
                            class="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 outline-none focus:border-amber-400" />
 
                     <div class="divide-y divide-slate-800/70 border border-slate-800 rounded-xl bg-slate-950/60 max-h-80 overflow-y-auto">
-                        <div x-show="art91ReviewLoading" class="p-4 text-center text-slate-400">Analyse des marges et multi-natures en cours...</div>
+                        <div x-show="art91ReviewLoading" class="p-3 space-y-2">
+                            <div class="h-12 rounded-lg bg-slate-800/50 animate-pulse"></div>
+                            <div class="h-12 rounded-lg bg-slate-800/40 animate-pulse"></div>
+                            <div class="h-12 rounded-lg bg-slate-800/30 animate-pulse"></div>
+                        </div>
+                        <div x-show="!art91ReviewLoading && art91ReviewProgress.status === 'error'" class="px-4 py-5 text-center space-y-2">
+                            <p class="text-rose-300 font-semibold" x-text="art91ReviewProgress.detail || 'Une erreur est survenue pendant l’analyse.'"></p>
+                            <button type="button" @click="loadArt91Review(true)"
+                                    class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold">
+                                🔄 Relancer l'analyse
+                            </button>
+                        </div>
                         <template x-for="rv in filteredArt91Review" :key="'rev-' + rv.award_id">
                             <div class="px-3 py-2.5 space-y-1.5 text-[11px]">
                                 <div class="flex items-start justify-between gap-2">
@@ -785,7 +846,7 @@
                                 </div>
                             </div>
                         </template>
-                        <div x-show="!art91ReviewLoading && filteredArt91Review.length === 0" class="px-3 py-4 text-center text-slate-500">
+                        <div x-show="!art91ReviewLoading && art91ReviewProgress.status !== 'error' && filteredArt91Review.length === 0" class="px-3 py-4 text-center text-slate-500">
                             Aucun cas ambigu ou multi-natures détecté.
                         </div>
                     </div>
