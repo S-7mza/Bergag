@@ -3,7 +3,7 @@ import logging
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -456,24 +456,29 @@ def _build_art91_missing_prompt(
     )
 
 
-@router.get("/profiles/art91-mappings/unclassified")
-async def get_art91_unclassified_report(
-    limit: int = Query(200, ge=10, le=2000),
-    offset: int = Query(0, ge=0),
-    scan_limit: int = Query(5000, ge=500, le=20000),
-    session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
+async def _compute_art91_unclassified_report(
+    session: AsyncSession,
+    limit: int,
+    offset: int,
+    scan_limit: int,
+    progress_cb: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Scans awarded BDCs (title + LineItem designations/specs) against art91_mappings.yaml to surface distinct unmapped categories."""
+    """Scans awarded BDCs (title + LineItem designations/specs) with optional progress callbacks."""
     import asyncio
     from sqlalchemy import desc, func, or_, select
     from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
     from src.models.tender import Award, LineItem, Tender
 
+    async def _emit(pct: int, stage: str, scanned: int = 0, total: int = 0) -> None:
+        if progress_cb is not None:
+            await progress_cb({"type": "progress", "pct": pct, "stage": stage, "scanned": scanned, "total": total})
+
+    await _emit(5, "Chargement du référentiel art91_mappings.yaml...")
     load_art91_mappings.cache_clear()
     mappings = load_art91_mappings()
     annexe4_cat = mappings.get("annexe4_catalog") or {}
 
+    await _emit(12, f"Lecture des {scan_limit:,} derniers BDC attribués en base...".replace(",", " "))
     is_ao_expr = or_(
         Tender.source_type == "ao",
         func.coalesce(Award.compound_ref_key, "").like("AO:%"),
@@ -497,11 +502,30 @@ async def get_art91_unclassified_report(
         .limit(scan_limit)
     )
     rows = (await session.execute(stmt)).all()
+    total_bdc = len(rows)
 
-    tender_ids = list({int(r.tender_id) for r in rows if isinstance(getattr(r, "tender_id", None), int)})
+    # Skip LineItem queries for awards already resolved by Award.legal_nature_code
+    candidate_tids: set[int] = set()
+    for r in rows:
+        nat_code = getattr(r, "legal_nature_code", None)
+        if nat_code and nat_code != "unresolved" and nat_code in annexe4_cat:
+            continue
+        tid_val = getattr(r, "tender_id", None)
+        if isinstance(tid_val, int):
+            candidate_tids.add(tid_val)
+    tender_ids = list(candidate_tids)
+
+    await _emit(
+        22,
+        f"{total_bdc:,} BDC chargés · récupération des bordereaux ({len(tender_ids):,} à inspecter)...".replace(",", " "),
+        scanned=0,
+        total=total_bdc,
+    )
+
     details_map: Dict[int, str] = {}
     if tender_ids:
-        for i in range(0, len(tender_ids), 800):
+        total_tids = len(tender_ids)
+        for i in range(0, total_tids, 800):
             chunk = tender_ids[i : i + 800]
             li_rows = (
                 await session.execute(
@@ -517,15 +541,31 @@ async def get_art91_unclassified_report(
                     acc.setdefault(int(tid), []).append(part[:120])
             for tid, parts in acc.items():
                 details_map[tid] = " | ".join(parts[:6])
+            done_tids = min(total_tids, i + len(chunk))
+            li_pct = 22 + round((done_tids / max(1, total_tids)) * 23)
+            await _emit(
+                li_pct,
+                f"Bordereaux chargés : {done_tids:,} / {total_tids:,} avis...".replace(",", " "),
+                scanned=0,
+                total=total_bdc,
+            )
 
-    total_bdc = len(rows)
     classified_cnt = 0
     unclassified_cnt = 0
     grouped: Dict[str, Dict[str, Any]] = {}
     sig_cache: Dict[tuple[str, str], Optional[Dict[str, Any]]] = {}
 
+    await _emit(46, f"Classification Annexe 4 en cours (0 / {total_bdc:,})...".replace(",", " "), scanned=0, total=total_bdc)
+    step_emit = max(200, total_bdc // 10) if total_bdc > 0 else 200
     for idx, r in enumerate(rows):
-        if idx % 1000 == 999:
+        if idx > 0 and idx % step_emit == 0:
+            cls_pct = 46 + round((idx / max(1, total_bdc)) * 48)
+            await _emit(
+                min(94, cls_pct),
+                f"Analyse Annexe 4 : {idx:,} / {total_bdc:,} BDC ({len(grouped):,} motifs non classés)...".replace(",", " "),
+                scanned=idx,
+                total=total_bdc,
+            )
             await asyncio.sleep(0)
         nat_code = getattr(r, "legal_nature_code", None)
         if nat_code and nat_code != "unresolved" and nat_code in annexe4_cat:
@@ -578,6 +618,7 @@ async def get_art91_unclassified_report(
             if buyer_s and buyer_s not in entry["buyers"] and len(entry["buyers"]) < 4:
                 entry["buyers"].append(buyer_s)
 
+    await _emit(96, "Génération du rapport & du prompt YAML...", scanned=total_bdc, total=total_bdc)
     sorted_all = sorted(grouped.values(), key=lambda x: (-x["occurrences"], -x["total_mad"]))
     distinct_list = sorted_all[offset : offset + limit]
     cov_pct = round((classified_cnt / total_bdc) * 100.0, 1) if total_bdc > 0 else 100.0
@@ -599,6 +640,74 @@ async def get_art91_unclassified_report(
             total_distinct=len(grouped),
         ),
     }
+
+
+@router.get("/profiles/art91-mappings/unclassified")
+async def get_art91_unclassified_report(
+    limit: int = Query(200, ge=10, le=2000),
+    offset: int = Query(0, ge=0),
+    scan_limit: int = Query(5000, ge=500, le=20000),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Scans awarded BDCs (title + LineItem designations/specs) against art91_mappings.yaml to surface distinct unmapped categories."""
+    return await _compute_art91_unclassified_report(session, limit=limit, offset=offset, scan_limit=scan_limit)
+
+
+@router.get("/profiles/art91-mappings/unclassified/stream")
+async def stream_art91_unclassified_report(
+    limit: int = Query(200, ge=10, le=2000),
+    offset: int = Query(0, ge=0),
+    scan_limit: int = Query(5000, ge=500, le=20000),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+):
+    """Streams real-time NDJSON progress updates while scanning BDC awards & LineItems for unmapped Art. 91 categories."""
+    import asyncio
+    import json
+    import time
+    from fastapi.responses import StreamingResponse
+
+    queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
+
+    async def _push(evt: Dict[str, Any]) -> None:
+        await queue.put(json.dumps(evt, ensure_ascii=False) + "\n")
+
+    async def _worker() -> None:
+        t0 = time.monotonic()
+        try:
+            result = await _compute_art91_unclassified_report(
+                session,
+                limit=limit,
+                offset=offset,
+                scan_limit=scan_limit,
+                progress_cb=_push,
+            )
+            dur = round(time.monotonic() - t0, 2)
+            await _push({"type": "complete", "pct": 100, "duration_s": dur, "data": result})
+        except Exception as exc:
+            logger.exception("Art. 91 unclassified stream failed")
+            await _push({"type": "error", "detail": str(exc) or "Erreur interne lors de l'analyse Art. 91."})
+        finally:
+            await queue.put(None)
+
+    async def _gen():
+        task = asyncio.create_task(_worker())
+        try:
+            while True:
+                line = await queue.get()
+                if line is None:
+                    break
+                yield line
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(
+        _gen(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/profiles/{profile_id}")

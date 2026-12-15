@@ -57,6 +57,11 @@ def test_annexe4_signals_cover_all_major_moroccan_bdc_categories_without_false_p
         ("Travaux d’entretien et de réparation courants des bâtiments administratifs", "annexe4_trav_amenagement_entretien"),
         ("Travaux d'entretien, de peinture, de menuiserie et d'aménagement intérieur", "annexe4_trav_amenagement_entretien"),
         ("Fourniture de tuyaux en polyéthylène haute densité (PEHD) destinés aux travaux d'entretien", "annexe4_fourn_materiaux_outillage"),
+        ("Travaux d'entretien et de réparation | GROS ŒUVRE - REVETEMENT Démolition de cloisons", "annexe4_trav_amenagement_entretien"),
+        ("Achat de fourniture de bureau | Coffret VIP personnalisé avec impression de logo", "annexe4_fourn_bureau_papeterie"),
+        ("Formation des enseignants - intelligence artificielle appliquée", "annexe4_serv_etudes_conseil_formation"),
+        ("Entretien et réparation du matériel de bureau | Réparation du Photocopieur Canon IR 2425", "annexe4_serv_entretien_mobilier_bureau"),
+        ("Entretien, réparation et remplacement des pièces défectueuses de matériels informatiques", "annexe4_serv_entretien_it"),
     ]
 
     for title, expected_code in positive_cases:

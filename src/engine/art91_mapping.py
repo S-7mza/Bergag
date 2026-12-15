@@ -16,7 +16,7 @@ from typing import Any, Dict, Mapping, Optional
 
 import yaml
 
-ART91_MAPPING_VERSION = "2026.12.annexe4.v5"
+ART91_MAPPING_VERSION = "2026.12.annexe4.v6"
 UNRESOLVED_CODE = "unresolved"
 STATUTORY_MACRO_CATEGORIES = ("Travaux", "Fournitures", "Services")
 DEFAULT_MAPPINGS_PATH = Path(__file__).resolve().parent.parent / "profiles" / "art91_mappings.yaml"
@@ -230,6 +230,10 @@ def _strip_accents_lower(text: str) -> str:
         .replace("\u2212", "-")
         .replace("\u00a0", " ")
         .replace("\u202f", " ")
+        .replace("œ", "oe")
+        .replace("Œ", "oe")
+        .replace("æ", "ae")
+        .replace("Æ", "ae")
     )
     nfkd = unicodedata.normalize("NFKD", cleaned)
     return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()

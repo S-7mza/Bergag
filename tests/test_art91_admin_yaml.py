@@ -149,3 +149,94 @@ def test_art91_missing_prompt_no_35_truncation_and_batch_offset():
     assert "210. Occurrences=2" in prompt
     assert "Objet manquant 60" in prompt
     assert "match_annexe4_signals" in prompt
+
+
+def test_art91_unclassified_stream_progress_error_and_ui_markers():
+    import json
+    from unittest.mock import MagicMock
+    from src.database.session import get_db_session
+
+    class _FakeDb:
+        def __init__(self, fail=False):
+            self.fail = fail
+            self.calls = []
+
+        async def execute(self, stmt):
+            if self.fail:
+                raise RuntimeError("DB timeout during scan")
+            sql = str(stmt).lower()
+            self.calls.append(sql)
+            res = MagicMock()
+            if "from awards" in sql:
+                res.all.return_value = [
+                    MagicMock(
+                        id="aw-1",
+                        tender_id=101,
+                        reference="01/2026",
+                        buyer_name_raw="CHU Rabat",
+                        title_raw="Acquisition PC",
+                        amount_ttc=50000.0,
+                        legal_nature_code="annexe4_fourn_it_materiel",
+                        main_category="Fournitures",
+                    ),
+                    MagicMock(
+                        id="aw-2",
+                        tender_id=202,
+                        reference="02/2026",
+                        buyer_name_raw="Commune Casa",
+                        title_raw="Prestation inclassable xyz",
+                        amount_ttc=25000.0,
+                        legal_nature_code="unresolved",
+                        main_category="Services",
+                    ),
+                ]
+            else:
+                res.all.return_value = [(202, "Article inconnu abc", "Spec abc")]
+            return res
+
+    fake_db = _FakeDb(fail=False)
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id="adm-3", email="admin@bergag.ma", full_name="Admin", title="Admin",
+        role="admin", avatar_color="#6366f1", permissions=["*"], is_active=True,
+    )
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    try:
+        client = TestClient(app)
+
+        # 1) Streaming NDJSON progress + completion
+        r_stream = client.get("/api/profiles/art91-mappings/unclassified/stream?limit=50&offset=0&scan_limit=500")
+        assert r_stream.status_code == 200
+        events = [json.loads(line) for line in r_stream.text.splitlines() if line.strip()]
+        assert any(e.get("type") == "progress" and 0 < e.get("pct", 0) < 100 for e in events)
+        done_evts = [e for e in events if e.get("type") == "complete"]
+        assert len(done_evts) == 1
+        assert done_evts[0]["pct"] == 100
+        assert done_evts[0]["data"]["total_bdc_awards"] == 2
+        assert done_evts[0]["data"]["classified_count"] == 1
+        assert done_evts[0]["data"]["unclassified_count"] == 1
+        assert done_evts[0]["data"]["items"][0]["detail_snippet"] == "Article inconnu abc Spec abc"
+
+        # Verify LineItem query skipped tender_id=101 (already classified) and only queried 202
+        li_sqls = [s for s in fake_db.calls if "line_items" in s]
+        assert len(li_sqls) == 1
+
+        # 2) Error event streamed cleanly when DB fails
+        app.dependency_overrides[get_db_session] = lambda: _FakeDb(fail=True)
+        r_err = client.get("/api/profiles/art91-mappings/unclassified/stream?limit=50&offset=0&scan_limit=500")
+        assert r_err.status_code == 200
+        err_events = [json.loads(line) for line in r_err.text.splitlines() if line.strip()]
+        assert any(e.get("type") == "error" and "DB timeout" in (e.get("detail") or "") for e in err_events)
+
+        # 3) UI & JS markers for progress bar, error state, and emerald completion state
+        html = client.get("/admin/profils").text
+        assert "art91UnclassifiedProgress" in html
+        assert "art91Progress" in html
+        assert "bg-emerald-500" in html
+        assert "bg-rose-500" in html
+        assert "Réessayer" in html
+
+        js = client.get("/static/js/pages/admin_profiles.js").text
+        assert "/api/profiles/art91-mappings/unclassified/stream" in js
+        assert "_applyArt91UnclassifiedResult" in js
+    finally:
+        app.dependency_overrides.clear()

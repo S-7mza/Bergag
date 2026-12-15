@@ -12,6 +12,7 @@ function adminProfilesPage() {
         // Art. 91 YAML Mappings Modal state
         art91Open: false,
         art91Loading: false,
+        art91Progress: { status: 'idle', pct: 0, message: '', detail: '' },
         art91Tab: 'authorities',
         art91Catalog: {},
         art91Authorities: {},
@@ -433,16 +434,27 @@ function adminProfilesPage() {
         },
 
 
-        async openArt91Modal() {
+        async openArt91Modal(keepStatusBanner = false) {
             this.art91Open = true;
             this.art91Loading = true;
+            if (!keepStatusBanner) {
+                this.art91Progress = {
+                    status: 'loading',
+                    pct: 35,
+                    message: 'Chargement de art91_mappings.yaml et des demandes en attente...',
+                    detail: '',
+                };
+            }
             try {
                 const [res, reqRes] = await Promise.all([
                     window.BergagAPI.get('/api/profiles/art91-mappings'),
                     window.BergagAPI.get('/api/profiles/art91-mappings/requests'),
                 ]);
                 if (!res.ok) {
-                    Alpine.store('app').showToast('Impossible de charger art91_mappings.yaml.', 'error');
+                    const errBody = await res.json().catch(() => ({}));
+                    const errMsg = errBody.detail || `Erreur HTTP ${res.status} lors du chargement de art91_mappings.yaml.`;
+                    this.art91Progress = { status: 'error', pct: 100, message: 'Impossible de charger les mappings Art. 91', detail: errMsg };
+                    Alpine.store('app').showToast(errMsg, 'error');
                     return;
                 }
                 const data = await res.json();
@@ -455,7 +467,24 @@ function adminProfilesPage() {
                     this.art91Requests = rData.requests || [];
                     this.art91AiPrompt = rData.ai_review_prompt || '';
                 }
+                if (!keepStatusBanner) {
+                    this.art91Progress = {
+                        status: 'success',
+                        pct: 100,
+                        message: 'Référentiel Art. 91 chargé',
+                        detail: `${Object.keys(this.art91Authorities).length} ordonnateur(s) · ${Object.keys(this.art91Natures).length} nature(s) Annexe 4`,
+                    };
+                }
+                if (this.art91Tab === 'unclassified') {
+                    this.loadArt91Unclassified(false);
+                }
             } catch (e) {
+                this.art91Progress = {
+                    status: 'error',
+                    pct: 100,
+                    message: 'Erreur réseau lors du chargement Art. 91',
+                    detail: e?.message || 'Vérifiez la connexion serveur et réessayez.',
+                };
                 Alpine.store('app').showToast('Erreur chargement Art. 91.', 'error');
             } finally {
                 this.art91Loading = false;
@@ -493,6 +522,7 @@ function adminProfilesPage() {
 
         async saveArt91Mappings() {
             this.saving = true;
+            this.art91Progress = { status: 'loading', pct: 45, message: 'Validation et sauvegarde de art91_mappings.yaml...', detail: '' };
             try {
                 const body = this.art91Tab === 'yaml'
                     ? { yaml_content: this.art91RawYaml }
@@ -504,13 +534,22 @@ function adminProfilesPage() {
                 });
                 const data = await res.json().catch(() => ({}));
                 if (res.ok) {
+                    this.art91Progress = {
+                        status: 'success',
+                        pct: 100,
+                        message: data.message || 'art91_mappings.yaml enregistré.',
+                        detail: 'Fichier YAML validé et appliqué.',
+                    };
                     Alpine.store('app').showToast(data.message || 'art91_mappings.yaml enregistré.', 'success');
-                    await this.openArt91Modal();
+                    await this.openArt91Modal(true);
                 } else {
                     console.error('Art. 91 YAML validation error:', data);
-                    Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde Art. 91.', 'error');
+                    const errTxt = data.detail || `Erreur HTTP ${res.status} lors de la sauvegarde YAML.`;
+                    this.art91Progress = { status: 'error', pct: 100, message: 'Validation YAML refusée', detail: errTxt };
+                    Alpine.store('app').showToast(errTxt, 'error');
                 }
             } catch (e) {
+                this.art91Progress = { status: 'error', pct: 100, message: 'Erreur réseau lors de la sauvegarde YAML', detail: e?.message || '' };
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
             } finally {
                 this.saving = false;
@@ -519,6 +558,7 @@ function adminProfilesPage() {
 
         async saveAndSyncArt91Mappings() {
             this.saving = true;
+            this.art91Progress = { status: 'loading', pct: 30, message: 'Étape 1/2 : Validation et sauvegarde du YAML...', detail: '' };
             try {
                 const body = this.art91Tab === 'yaml'
                     ? { yaml_content: this.art91RawYaml }
@@ -531,18 +571,30 @@ function adminProfilesPage() {
                 const saveData = await saveRes.json().catch(() => ({}));
                 if (!saveRes.ok) {
                     console.error('Art. 91 YAML validation error:', saveData);
-                    Alpine.store('app').showToast(saveData.detail || 'YAML invalide — sync annulée.', 'error');
+                    const errTxt = saveData.detail || 'YAML invalide — sync annulée.';
+                    this.art91Progress = { status: 'error', pct: 100, message: 'YAML invalide — synchronisation annulée', detail: errTxt };
+                    Alpine.store('app').showToast(errTxt, 'error');
                     return;
                 }
+                this.art91Progress = { status: 'loading', pct: 68, message: 'Étape 2/2 : Synchronisation des attributions en base...', detail: 'Mise à jour des codes légaux Annexe 4 & invalidation du cache Radar.' };
                 const syncRes = await window.BergagAPI.request('/api/profiles/art91-mappings/sync', { method: 'POST' });
                 const syncData = await syncRes.json().catch(() => ({}));
                 if (syncRes.ok) {
+                    this.art91Progress = {
+                        status: 'success',
+                        pct: 100,
+                        message: syncData.message || 'YAML enregistré & base synchronisée.',
+                        detail: 'Tous les caches Radar ont été actualisés.',
+                    };
                     Alpine.store('app').showToast(syncData.message || 'YAML enregistré & base synchronisée.', 'success');
-                    await this.openArt91Modal();
+                    await this.openArt91Modal(true);
                 } else {
-                    Alpine.store('app').showToast(syncData.detail || 'YAML enregistré, mais erreur lors de la sync DB.', 'error');
+                    const errTxt = syncData.detail || `Erreur HTTP ${syncRes.status} lors de la sync DB.`;
+                    this.art91Progress = { status: 'error', pct: 100, message: 'YAML enregistré, mais erreur de synchronisation DB', detail: errTxt };
+                    Alpine.store('app').showToast(errTxt, 'error');
                 }
             } catch (e) {
+                this.art91Progress = { status: 'error', pct: 100, message: 'Erreur réseau pendant Enregistrer & Sync DB', detail: e?.message || '' };
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
             } finally {
                 this.saving = false;
@@ -552,15 +604,25 @@ function adminProfilesPage() {
 
         async syncArt91Db() {
             this.saving = true;
+            this.art91Progress = { status: 'loading', pct: 55, message: 'Synchronisation des attributions en base en cours...', detail: 'Ré-application de art91_mappings.yaml sans ré-ingestion.' };
             try {
                 const res = await window.BergagAPI.request('/api/profiles/art91-mappings/sync', { method: 'POST' });
                 const data = await res.json().catch(() => ({}));
                 if (res.ok) {
+                    this.art91Progress = {
+                        status: 'success',
+                        pct: 100,
+                        message: data.message || 'Synchronisation DB terminée.',
+                        detail: 'Base et cache Radar synchronisés.',
+                    };
                     Alpine.store('app').showToast(data.message || 'Synchronisation DB terminée.', 'success');
                 } else {
-                    Alpine.store('app').showToast(data.detail || 'Erreur synchronisation DB.', 'error');
+                    const errTxt = data.detail || `Erreur HTTP ${res.status} lors de la synchronisation DB.`;
+                    this.art91Progress = { status: 'error', pct: 100, message: 'Échec de la synchronisation DB', detail: errTxt };
+                    Alpine.store('app').showToast(errTxt, 'error');
                 }
             } catch (e) {
+                this.art91Progress = { status: 'error', pct: 100, message: 'Erreur réseau lors de la synchronisation DB', detail: e?.message || '' };
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
             } finally {
                 this.saving = false;
@@ -580,6 +642,16 @@ function adminProfilesPage() {
         art91Unclassified: [],
         art91UnclassifiedStats: null,
         art91UnclassifiedLoading: false,
+        art91UnclassifiedProgress: {
+            status: 'idle',
+            pct: 0,
+            message: '',
+            detail: '',
+            elapsed: '0.0s',
+            scanned: 0,
+            total: 0,
+        },
+        _art91ScanTimer: null,
         art91MissingPrompt: '',
         art91UnclassifiedSearch: '',
         art91MissingBatchSize: 150,
@@ -626,33 +698,172 @@ function adminProfilesPage() {
             await this.loadArt91Unclassified(true);
         },
 
+        _applyArt91UnclassifiedResult(d, durationSec = null) {
+            this.art91UnclassifiedStats = {
+                total: d.total_bdc_awards || 0,
+                classified: d.classified_count || 0,
+                unclassified: d.unclassified_count || 0,
+                distinct: d.distinct_patterns_count || 0,
+                returned: d.returned_count ?? (d.items || []).length,
+                coverage_pct: d.coverage_pct ?? 0,
+            };
+            this.art91Unclassified = d.items || [];
+            this.art91MissingPrompt = d.ai_missing_prompt || '';
+            const durTxt = durationSec !== null ? ` en ${durationSec}s` : '';
+            this.art91UnclassifiedProgress = {
+                status: 'success',
+                pct: 100,
+                message: `Analyse terminée${durTxt} — ${(d.total_bdc_awards || 0).toLocaleString('fr-FR')} BDC analysés`,
+                detail: `${d.coverage_pct ?? 0}% couverts · ${(d.distinct_patterns_count || 0).toLocaleString('fr-FR')} motif(s) distinct(s) à mapper`,
+                elapsed: durationSec !== null ? `${durationSec}s` : this.art91UnclassifiedProgress.elapsed,
+                scanned: d.total_bdc_awards || 0,
+                total: d.total_bdc_awards || 0,
+            };
+        },
+
         async loadArt91Unclassified(force = false) {
             if (this.art91UnclassifiedLoading) return;
             if (!force && this.art91UnclassifiedStats) return;
             this.art91UnclassifiedLoading = true;
+            const startedAt = Date.now();
+            if (this._art91ScanTimer) clearInterval(this._art91ScanTimer);
+            this.art91UnclassifiedProgress = {
+                status: 'loading',
+                pct: 5,
+                message: 'Initialisation du scan des BDC & lignes de bordereau...',
+                detail: '',
+                elapsed: '0.0s',
+                scanned: 0,
+                total: 0,
+            };
+            this._art91ScanTimer = setInterval(() => {
+                const sec = ((Date.now() - startedAt) / 1000).toFixed(1) + 's';
+                this.art91UnclassifiedProgress = {
+                    ...this.art91UnclassifiedProgress,
+                    elapsed: sec,
+                };
+            }, 250);
+
             try {
                 const limit = Number(this.art91MissingBatchSize) || 150;
                 const offset = Math.max(0, Number(this.art91MissingOffset) || 0);
-                const scanLimit = Number(this.art91MissingScanLimit) || 20000;
-                const res = await window.BergagAPI.get(`/api/profiles/art91-mappings/unclassified?limit=${limit}&offset=${offset}&scan_limit=${scanLimit}`);
-                if (res.ok) {
-                    const d = await res.json();
-                    this.art91UnclassifiedStats = {
-                        total: d.total_bdc_awards || 0,
-                        classified: d.classified_count || 0,
-                        unclassified: d.unclassified_count || 0,
-                        distinct: d.distinct_patterns_count || 0,
-                        returned: d.returned_count ?? (d.items || []).length,
-                        coverage_pct: d.coverage_pct ?? 0,
+                const scanLimit = Number(this.art91MissingScanLimit) || 5000;
+                const qs = `limit=${limit}&offset=${offset}&scan_limit=${scanLimit}`;
+                const res = await fetch(`/api/profiles/art91-mappings/unclassified/stream?${qs}`, {
+                    method: 'GET',
+                    headers: window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {},
+                    credentials: 'same-origin',
+                });
+
+                if (!res.ok) {
+                    const errBody = await res.json().catch(() => ({}));
+                    const errMsg = errBody.detail || `Erreur HTTP ${res.status} lors du scan des avis non classés.`;
+                    this.art91UnclassifiedProgress = {
+                        ...this.art91UnclassifiedProgress,
+                        status: 'error',
+                        message: 'Impossible de charger le rapport des BDC non classés',
+                        detail: errMsg,
                     };
-                    this.art91Unclassified = d.items || [];
-                    this.art91MissingPrompt = d.ai_missing_prompt || '';
+                    Alpine.store('app').showToast(errMsg, 'error');
+                    return;
+                }
+
+                if (res.body && typeof res.body.getReader === 'function') {
+                    const reader = res.body.getReader();
+                    const decoder = new TextDecoder();
+                    let buf = '';
+                    let completed = false;
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        buf += decoder.decode(value, { stream: true });
+                        const lines = buf.split('\n');
+                        buf = lines.pop() || '';
+                        for (const rawLine of lines) {
+                            const line = rawLine.trim();
+                            if (!line) continue;
+                            let evt;
+                            try { evt = JSON.parse(line); } catch (_) { continue; }
+                            if (evt.type === 'progress') {
+                                this.art91UnclassifiedProgress = {
+                                    ...this.art91UnclassifiedProgress,
+                                    status: 'loading',
+                                    pct: Math.max(this.art91UnclassifiedProgress.pct, Number(evt.pct || 0)),
+                                    message: evt.stage || this.art91UnclassifiedProgress.message,
+                                    scanned: Number(evt.scanned || 0),
+                                    total: Number(evt.total || 0),
+                                };
+                            } else if (evt.type === 'complete' && evt.data) {
+                                completed = true;
+                                const dur = evt.duration_s ?? ((Date.now() - startedAt) / 1000).toFixed(1);
+                                this._applyArt91UnclassifiedResult(evt.data, dur);
+                            } else if (evt.type === 'error') {
+                                completed = true;
+                                const errMsg = evt.detail || 'Erreur serveur pendant le scan Art. 91.';
+                                this.art91UnclassifiedProgress = {
+                                    ...this.art91UnclassifiedProgress,
+                                    status: 'error',
+                                    message: 'Erreur pendant l’analyse des BDC non classés',
+                                    detail: errMsg,
+                                };
+                                Alpine.store('app').showToast(errMsg, 'error');
+                            }
+                        }
+                    }
+                    if (!completed && buf.trim()) {
+                        try {
+                            const evt = JSON.parse(buf.trim());
+                            if (evt.type === 'complete' && evt.data) {
+                                completed = true;
+                                this._applyArt91UnclassifiedResult(evt.data, evt.duration_s ?? null);
+                            } else if (evt.type === 'error') {
+                                completed = true;
+                                this.art91UnclassifiedProgress = {
+                                    ...this.art91UnclassifiedProgress,
+                                    status: 'error',
+                                    message: 'Erreur pendant l’analyse des BDC non classés',
+                                    detail: evt.detail || '',
+                                };
+                            }
+                        } catch (_) {}
+                    }
+                    if (!completed && this.art91UnclassifiedProgress.status === 'loading') {
+                        this.art91UnclassifiedProgress = {
+                            ...this.art91UnclassifiedProgress,
+                            status: 'error',
+                            message: 'Flux interrompu avant la fin de l’analyse',
+                            detail: 'La connexion s’est fermée prématurément. Cliquez sur Réessayer.',
+                        };
+                    }
                 } else {
-                    Alpine.store('app').showToast('Impossible de charger le rapport des avis non classés.', 'error');
+                    const fallback = await window.BergagAPI.get(`/api/profiles/art91-mappings/unclassified?${qs}`);
+                    if (fallback.ok) {
+                        const d = await fallback.json();
+                        const dur = ((Date.now() - startedAt) / 1000).toFixed(1);
+                        this._applyArt91UnclassifiedResult(d, dur);
+                    } else {
+                        const errBody = await fallback.json().catch(() => ({}));
+                        this.art91UnclassifiedProgress = {
+                            ...this.art91UnclassifiedProgress,
+                            status: 'error',
+                            message: 'Impossible de charger le rapport des avis non classés',
+                            detail: errBody.detail || `HTTP ${fallback.status}`,
+                        };
+                    }
                 }
             } catch (e) {
+                this.art91UnclassifiedProgress = {
+                    ...this.art91UnclassifiedProgress,
+                    status: 'error',
+                    message: 'Erreur réseau ou délai dépassé lors de l’analyse',
+                    detail: e?.message || 'Vérifiez la connexion et réessayez.',
+                };
                 Alpine.store('app').showToast('Erreur chargement rapport Art. 91.', 'error');
             } finally {
+                if (this._art91ScanTimer) {
+                    clearInterval(this._art91ScanTimer);
+                    this._art91ScanTimer = null;
+                }
                 this.art91UnclassifiedLoading = false;
             }
         },
