@@ -1311,11 +1311,11 @@ def rank_annexe4_candidates(
 def format_line_items_preview(
     line_items: Optional[Sequence[Tuple[str, str]]],
     *,
-    max_items: int = 12,
-    max_desig_chars: int = 180,
+    max_items: int = 60,
+    max_desig_chars: int = 200,
     max_specs_chars: int = 220,
 ) -> Tuple[list[Dict[str, str]], int]:
-    """Formats raw `(designation, technical_specs)` pairs for compact UI preview cards."""
+    """Formats & deduplicates `(designation, technical_specs)` pairs for clean UI preview cards."""
     if not line_items:
         return [], 0
     cleaned: list[Dict[str, str]] = []
@@ -1324,8 +1324,18 @@ def format_line_items_preview(
         spec = " ".join(str(raw_pair[1] or "").split()) if len(raw_pair) > 1 else ""
         if not des and not spec:
             continue
+        if not des and spec:
+            des, spec = spec, ""
+        d_norm = _strip_accents_lower(des)
+        s_norm = _strip_accents_lower(spec)
+        if not s_norm or s_norm == d_norm:
+            spec_out = ""
+        elif d_norm and len(d_norm) >= 10 and s_norm.startswith(d_norm):
+            spec_out = spec[len(des):].lstrip(" :-—–,;./\t") if len(spec) > len(des) else ""
+        else:
+            spec_out = spec
         cleaned.append({
             "designation": (des[: max_desig_chars - 1] + "…") if len(des) > max_desig_chars else des,
-            "specs": (spec[: max_specs_chars - 1] + "…") if len(spec) > max_specs_chars else spec,
+            "specs": (spec_out[: max_specs_chars - 1] + "…") if len(spec_out) > max_specs_chars else spec_out,
         })
     return cleaned[:max_items], len(cleaned)

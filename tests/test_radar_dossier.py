@@ -776,6 +776,57 @@ def test_radar_before_sales_endpoints_and_ui_markers():
         app.dependency_overrides.clear()
 
 
+def test_radar_browser_history_navigation_support():
+    """Radar pushes filter/tab/dossier state onto browser history and restores on popstate."""
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.api.auth import User, get_current_user
 
+    fake_user = User(
+        id="1",
+        email="analyst@bergag.ma",
+        full_name="Analyst",
+        title="Before-Sales",
+        role="analyst",
+        avatar_color="#6366f1",
+        permissions=["view:radar"],
+        is_active=True,
+    )
+    app.dependency_overrides[get_current_user] = lambda: fake_user
+    try:
+        client = TestClient(app)
+        radar_html = client.get("/radar").text
+        for marker in [
+            "/static/js/pages/radar.js?v=20261215c",
+            "setMobileTab('buyers')",
+            "setMobileTab('competitors')",
+            "setMobileTab('market')",
+            "backToRadarLists()",
+            "setCompanySubTab('wins')",
+            "setBuyerSubTab('art91')",
+            "setBuyerSubTab('contracts')",
+            "setSegSubTab('companies')",
+        ]:
+            assert marker in radar_html
 
+        radar_js = client.get("/static/js/pages/radar.js").text
+        for js_marker in [
+            "window.history.pushState",
+            "window.history.replaceState",
+            "addEventListener('popstate'",
+            "handlePopState()",
+            "_buildRadarUrlParams()",
+            "_applyUrlParams(",
+            "_restoringHistory",
+            "preserveSubFilters",
+            "'b_sub'",
+            "'c_sub'",
+            "'s_sub'",
+            "'sort_by'",
+            "'alert'",
+            "'period'",
+        ]:
+            assert js_marker in radar_js
+    finally:
+        app.dependency_overrides.clear()
 

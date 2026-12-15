@@ -389,16 +389,30 @@ def test_rank_annexe4_candidates_endpoint_and_radar_modal_ui():
         assert "filteredCatCandidates" in radar_html
         assert "Lignes de l’Avis" in radar_html
         assert "toggleBdcLines" in radar_html
+        assert "copyBdcWithLines" in radar_html
+        assert "awardModalLinesOpen" in radar_html
+        assert "catReqIncludeLines" in radar_html
 
         radar_js = client.get("/static/js/pages/radar.js").text
         assert "/api/profiles/art91-mappings/candidates" in radar_js
         assert "selectCatCandidate" in radar_js
         assert "toggleBdcLines" in radar_js
+        assert "_dedupeLineItems" in radar_js
+        assert "formatBdcCopyText" in radar_js
 
-        # format_line_items_preview formats designation + technical specs cleanly
-        pv, tot = art91_mapping.format_line_items_preview([("PC portable", "16 Go RAM"), ("", "")])
-        assert tot == 1
-        assert pv == [{"designation": "PC portable", "specs": "16 Go RAM"}]
+        # format_line_items_preview deduplicates identical/prefix specs and preserves up to 60 items
+        pv, tot = art91_mapping.format_line_items_preview([
+            ("PC portable", "16 Go RAM"),
+            ("3-Carène", "3-Carène"),
+            ("Tapis de gymnastique en mousse", "Tapis de gymnastique en mousse — Housse PVC M2"),
+            ("", ""),
+        ])
+        assert tot == 3
+        assert pv == [
+            {"designation": "PC portable", "specs": "16 Go RAM"},
+            {"designation": "3-Carène", "specs": ""},
+            {"designation": "Tapis de gymnastique en mousse", "specs": "Housse PVC M2"},
+        ]
         assert "line_items_preview" in data
     finally:
         app.dependency_overrides.clear()

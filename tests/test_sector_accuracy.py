@@ -5,7 +5,12 @@ import json
 from pathlib import Path
 
 from scripts.lint_sectors import lint_sector_configs
-from src.engine.art91_mapping import UNRESOLVED_CODE, resolve_legal_nature
+from src.engine.art91_mapping import (
+    UNRESOLVED_CODE,
+    load_art91_mappings,
+    match_annexe4_signals,
+    resolve_legal_nature,
+)
 from src.engine.award_enrichment import compute_award_enrichment
 from src.engine.competitor_radar import (
     UNCLASSIFIED_SECTOR_SLUG,
@@ -100,3 +105,45 @@ def test_hard_filters_allow_btp_prestations_while_blocking_disjoint_ones():
     )
     assert not bad
     assert any("incompatible" in r.lower() for r in sw_reasons)
+
+
+def test_ramadan_aid_clothing_sports_gifts_and_velomoteurs_annexe4_and_sector():
+    load_art91_mappings.cache_clear()
+    annexe4_cat = load_art91_mappings()["annexe4_catalog"]
+    cases = [
+        (
+            "Dons et secours en faveur des indigents à l’occasion du mois de Ramadan.",
+            None,
+            "annexe4_fourn_denrees_alimentaires",
+            "restauration_alimentaire",
+        ),
+        (
+            "Achat de vêtements pour enfants indigents en situation d’abandon, pris en charge par la Charité Islamique",
+            "Fournitures",
+            "annexe4_fourn_habillement",
+            "textile_habillement_epi",
+        ),
+        (
+            "Achat de cadeaux sportifs au profit des différentes manifestations sportives",
+            "Fournitures",
+            "annexe4_fourn_habillement",
+            "textile_habillement_epi",
+        ),
+        (
+            "ACQUISITION DES VELOMOTEURS POUR LES DIVERS SERVICES DU CONSEIL PROVINCIAL",
+            "Fournitures",
+            "annexe4_fourn_vehicules_engins",
+            "transport_vehicules",
+        ),
+        (
+            "Dons et secours : achat de fauteuils roulants pour personnes handicapées",
+            "Fournitures",
+            "annexe4_fourn_medicaments_reactifs",
+            "medical_pharma",
+        ),
+    ]
+    for title, macro, exp_a4, exp_sec in cases:
+        a4 = match_annexe4_signals(title, annexe4_cat, macro_category_hint=macro, title_text=title)
+        assert a4 is not None and a4["code"] == exp_a4, f"Annexe 4 mismatch for {title!r}: {a4}"
+        sec = classify_award_sector(title, main_category=macro)
+        assert sec["slug"] == exp_sec, f"Sector mismatch for {title!r}: {sec}"

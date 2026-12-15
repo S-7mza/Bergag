@@ -135,6 +135,13 @@ radar:
       - "lunch box"
       - "prestations d'hôtellerie"
       - "chambre simple"
+      - "mois de ramadan"
+      - "occasion du ramadan"
+      - "opération ramadan"
+      - "panier ramadan"
+      - "panier alimentaire"
+      - "paniers alimentaires"
+      - "aide alimentaire"
     strong:
       - "traiteur"
       - "restauration"
@@ -151,6 +158,8 @@ radar:
     contextual:
       - "boissons"
       - "réception"
+      - "dons et secours"
+      - "indigents"
   title_exclusions:
     - "restauration de la base"
     - "restauration des données"
@@ -162,4 +171,8 @@ radar:
     - "aliments composés"
     - "alimentation du bétail"
     - "alimentation en eau potable"
+    - "vêtement"
+    - "vêtements"
+    - "fauteuil roulant"
+    - "médicament"
   min_score: 2.0
