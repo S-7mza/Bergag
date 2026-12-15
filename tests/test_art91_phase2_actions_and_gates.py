@@ -152,3 +152,33 @@ def test_purpose_clause_split_separates_receptions_stands_and_lab_analyses_from_
     anchor_title = "fourniture d’ancre pour le navire école Al Mounir de l’ITPM Larache"
     anchor_res = match_annexe4_signals(anchor_title, cat, macro_category_hint="Fournitures", title_text=anchor_title)
     assert anchor_res is not None and anchor_res["code"] == "annexe4_fourn_equipements_techniques_industriels", anchor_res
+
+
+def test_action_confirmed_contextual_gate_and_macro_nature_layer():
+    from src.engine.art91_mapping import infer_macro_nature_layer
+
+    load_art91_mappings.cache_clear()
+    cat = load_art91_mappings()["annexe4_catalog"]
+
+    # Action ("Acquisition" -> fourniture) + 1 aligned domain cue ("mobilier") resolves cleanly
+    mob_res = match_annexe4_signals("Acquisition de mobilier pour la faculté", cat, title_text="Acquisition de mobilier pour la faculté")
+    assert mob_res is not None and mob_res["code"] == "annexe4_fourn_mobilier"
+    assert mob_res["action_confirmed"] is True
+
+    # "Achat" + "nettoyage" -> hygiene supplies (Fournitures), whereas "Prestation" + "nettoyage" -> cleaning service
+    buy_clean = match_annexe4_signals("Achat de matériel de nettoyage", cat, title_text="Achat de matériel de nettoyage")
+    assert buy_clean is not None and buy_clean["code"] == "annexe4_fourn_hygiene_desinfection"
+    serv_clean = match_annexe4_signals("Prestation de nettoyage des bureaux", cat, title_text="Prestation de nettoyage des bureaux")
+    assert serv_clean is not None and serv_clean["code"] == "annexe4_serv_nettoyage_gardiennage"
+
+    # Residual opaque title with "Achat" returns None for Annexe 4, while macro fallback layer identifies Fournitures
+    assert match_annexe4_signals("Achat de matériel pour LSSMM", cat, title_text="Achat de matériel pour LSSMM") is None
+    macro_fourn = infer_macro_nature_layer("Achat de matériel pour LSSMM")
+    assert macro_fourn["macro_category"] == "Fournitures"
+    assert macro_fourn["icon"] == "📦"
+    macro_serv = infer_macro_nature_layer("Prestation de support logistique diverse")
+    assert macro_serv["macro_category"] == "Services"
+    assert macro_serv["icon"] == "🛠️"
+    macro_trav = infer_macro_nature_layer("Travaux divers de génie")
+    assert macro_trav["macro_category"] == "Travaux"
+    assert macro_trav["icon"] == "🏗️"

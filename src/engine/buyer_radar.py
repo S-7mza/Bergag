@@ -1002,6 +1002,7 @@ class BuyerRadar:
             build_art91_text_bundle,
             diagnose_annexe4_near_miss,
             format_line_items_preview,
+            infer_macro_nature_layer,
             load_art91_mappings,
             match_annexe4_signals,
             resolve_legal_nature,
@@ -1097,6 +1098,7 @@ class BuyerRadar:
                 and not str(suggested_ann4.get("code") or "").startswith("hors_champ_")
                 and ru_score >= 4.0
             )
+            macro_layer = infer_macro_nature_layer(a.title_raw, macro_arg)
             item = {
                 "award_id": str(a.id),
                 "tender_id": tid_int,
@@ -1140,6 +1142,9 @@ class BuyerRadar:
                 "suggested_is_near_fallback": False if portal_prest_code else (bool(suggested_ann4.get("is_near_fallback")) if suggested_ann4 else False),
                 "suggested_runner_up": None if portal_prest_code else ru_code,
                 "multi_nature_flag": False if portal_prest_code else is_multi_nature,
+                "unresolved_macro": macro_layer.get("macro_category"),
+                "unresolved_macro_icon": macro_layer.get("icon"),
+                "unresolved_macro_label": macro_layer.get("label"),
             }
             all_awards.append(item)
             if src_type == "ao":
@@ -1247,11 +1252,22 @@ class BuyerRadar:
             remaining = round(max(0.0, LEGAL_BDC_ANNUAL_CEILING_MAD - spent), 2)
             conc = _compute_concentration_metrics(items)
             sorted_bdcs = sorted(items, key=lambda x: (-x["amount_ttc"], x["awarded_at"]))
+            macro_breakdown: List[Dict[str, Any]] = []
+            if grp["is_unresolved"]:
+                mb_map: Dict[str, Dict[str, Any]] = {}
+                for x in items:
+                    m_name = x.get("unresolved_macro") or "Indéterminé"
+                    m_icon = x.get("unresolved_macro_icon") or "❓"
+                    b_ent = mb_map.setdefault(m_name, {"macro": m_name, "icon": m_icon, "count": 0, "spent_mad": 0.0})
+                    b_ent["count"] += 1
+                    b_ent["spent_mad"] = round(b_ent["spent_mad"] + float(x.get("amount_ttc") or 0.0), 2)
+                macro_breakdown = sorted(mb_map.values(), key=lambda z: -z["spent_mad"])
             art91_yaml_lines.append({
                 "legal_nature_code": grp["legal_nature_code"],
                 "ligne_label": grp["ligne_label"],
                 "macro_category": grp["macro_category"],
                 "is_unresolved": grp["is_unresolved"],
+                "macro_breakdown": macro_breakdown,
                 "bdc_count": len(items),
                 "review_count": sum(1 for x in items if x.get("art91_is_tentative") or (x.get("legal_nature_match_status") or x.get("suggested_match_status")) == "review"),
                 "near_fallback_count": sum(1 for x in items if x.get("suggested_is_near_fallback")),

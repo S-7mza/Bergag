@@ -2168,6 +2168,13 @@
                                         <span class="text-emerald-300" x-text="'✓ Confirmé : ' + formatCompactMad(lg.confirmed_spent_mad || 0)"></span>
                                         <span class="text-amber-300" x-text="'· À vérifier : ' + formatCompactMad(lg.tentative_spent_mad || 0)"></span>
                                     </div>
+                                    <div x-show="lg.is_unresolved && (lg.macro_breakdown || []).length > 0"
+                                         class="flex flex-wrap items-center gap-1.5 text-[10px] pt-0.5">
+                                        <template x-for="mb in (lg.macro_breakdown || [])" :key="'mb-' + mb.macro">
+                                            <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-mono"
+                                                  x-text="mb.icon + ' ' + mb.macro + ' : ' + mb.count + ' BDC (' + formatCompactMad(mb.spent_mad) + ')'"></span>
+                                        </template>
+                                    </div>
                                 </button>
                                 <div x-show="buyerExpandedLine === lIdx" class="border-t border-slate-800/80 divide-y divide-slate-800/50">
                                     <template x-for="bdc in (lg.bdcs || [])" :key="'bbdc-' + bdc.award_id">
@@ -2237,6 +2244,9 @@
                                                           class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">
                                                         ⚖️ À vérifier
                                                     </span>
+                                                    <span x-show="bdc.art91_classification_source === 'unresolved' && bdc.unresolved_macro_label"
+                                                          class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-200 font-semibold"
+                                                          x-text="(bdc.unresolved_macro_icon || '❓') + ' ' + bdc.unresolved_macro_label"></span>
                                                     <span x-show="(bdc.suggested_matched_signals || []).length > 0"
                                                           class="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300 font-mono"
                                                           x-text="'Signaux : ' + (bdc.suggested_matched_signals || []).slice(0, 3).join(', ')"></span>

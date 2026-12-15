@@ -703,6 +703,9 @@
                                     <div class="flex flex-wrap items-center gap-1.5">
                                         <span class="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-200 font-mono text-[10px] font-bold"
                                               x-text="u.occurrences + ' BDC'"></span>
+                                        <span x-show="u.macro_layer"
+                                              class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 text-[10px] font-semibold"
+                                              x-text="(u.macro_layer_icon || '') + ' ' + u.macro_layer"></span>
                                         <span class="font-semibold text-slate-100" x-text="u.sample_title"></span>
                                     </div>
                                     <div x-show="u.detail_snippet" class="text-[10px] text-amber-200/90 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1"

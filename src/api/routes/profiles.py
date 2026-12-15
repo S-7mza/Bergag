@@ -626,6 +626,7 @@ async def _compute_art91_unclassified_report(
         UNRESOLVED_CODE,
         build_art91_text_bundle,
         diagnose_annexe4_near_miss,
+        infer_macro_nature_layer,
         load_art91_mappings,
         match_annexe4_signals,
         resolve_legal_nature,
@@ -812,6 +813,7 @@ async def _compute_art91_unclassified_report(
                 designations_text=bundle["designations_text"] or None,
                 specs_text=bundle["specs_text"] or None,
             )
+            macro_info = infer_macro_nature_layer(title, macro_hint or None)
             grouped[norm_key] = {
                 "key": norm_key,
                 "sample_title": title,
@@ -823,6 +825,9 @@ async def _compute_art91_unclassified_report(
                 "detail_snippet": detail_txt[:320],
                 "occurrences": 1,
                 "total_mad": round(amt, 2),
+                "macro_layer": macro_info.get("macro_category"),
+                "macro_layer_icon": macro_info.get("icon"),
+                "macro_layer_label": macro_info.get("label"),
                 **near,
             }
         else:

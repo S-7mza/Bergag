@@ -589,15 +589,18 @@ def detect_title_action(title_text: Optional[str]) -> Optional[str]:
         head,
     ):
         return "etude"
-    if re.search(r"^(?:location\s+d(?:e|u|es|'))\b", head):
+    if re.search(r"^(?:location\s+d(?:e|u|es|')|transit\s+d(?:e|u|es|'))\b", head) or re.search(
+        r"^la\s+location\s+d(?:e|u|es|')\b", head
+    ):
         return "service"
-    if re.search(r"\b(?:travaux\s+d['\s]?(?:impression|edition)|prestations?\s+d['\s]?impression)\b", head):
+    if re.search(r"\b(?:travaux\s+d['\s]?(?:impression|edition)|prestations?\s+d['\s]?impression|edition\s+et\s+pose)\b", head):
         return "service"
     if (
         re.search(
             r"\b(?:billet\s+d['\s]?avion|titre\s+de\s+transport|hebergement|hotellerie|restauration|"
-            r"pause[-\s]?cafe|traiteur|stand\s+d['\s]?exposition|grand\s+menage|"
-            r"(?:amenagement|equipement|fabrication|location)\s+(?:du|de|d['\s]?)\s*stands?|"
+            r"pause[-\s]?cafe|traiteur|stand\s+d['\s]?exposition|grand\s+menage|ceremonie\s+d(?:e|u|es|')|"
+            r"production\s+d['\s]?un\s+contenu\s+institutionnel|supports?\s+(?:de\s+communication|pour\s+affichage)|"
+            r"(?:amenagement|equipement|fabrication|location)\s+(?:du|de|d['\s]?)\s*(?:deux\s+|un\s+)?stands?|"
             r"(?:demande|realisation)\s+d['\s]?analyses?|"
             r"analyses?\s+(?:physico[-\s]?chimiques?|microbiologiques?|biologiques?|medicales?))\b",
             head,
@@ -608,11 +611,11 @@ def detect_title_action(title_text: Optional[str]) -> Optional[str]:
         )
     ):
         return "service"
-    if re.search(r"^(?:achat|acquisition|approvisionnement|fournitures?\s+(?:de|du|des|d'))\b", head):
+    if re.search(r"^(?:l['\s]?)?(?:achat|acquisition|approvisionnement|fournitures?\s+(?:de|du|des|d'|administratives?))\b", head):
         return "fourniture"
     if re.search(r"^(?:refection|travaux\s+de\s+refection)\b", head):
         return "travaux"
-    if re.search(r"\b(?:maintenance|infogerance|depannage|vidange|rechargement|remise\s+a\s+niveau|reparation)\b", head):
+    if re.search(r"\b(?:maintenance|infogerance|depannage|vidange|rechargement|remise\s+a\s+niveau|reparation|defectueux|defectueuse|renouvellement\s+de\s+certificat)\b", head):
         if re.search(
             r"\b(?:points?\s+d['\s]?eau|installations?\s+d['\s]?eau|reseau(?:x)?\s+(?:d['\s]?eau|d['\s]?assainissement|d['\s]?eclairage)|eclairage\s+public)\b",
             head,
@@ -638,19 +641,54 @@ def detect_title_action(title_text: Optional[str]) -> Optional[str]:
     ):
         return "travaux"
     if re.search(
-        r"\b(?:location\s+d(?:e|u|es|')|prestations?\s+d(?:e|u|es|')|nettoyage\s+des?\s+locaux|gardiennage|restauration|hebergement|"
+        r"\b(?:location\s+d(?:e|u|es|')|prestations?\s+d(?:e|u|es|')|sous[-\s]?traitance\s+d(?:e|u|es|')|"
+        r"externalisation\s+d(?:e|u|es|')|nettoyage\s+des?\s+locaux|gardiennage|restauration|hebergement|"
         r"hotellerie|pause[-\s]?cafe|traiteur|billet\s+d['\s]?avion|analyses?\s+medicales?|impression\s+d(?:e|u|es|'))\b",
         head,
     ):
         return "service"
-    if re.search(r"^(?:achat|acquisition|fournitures?\s+d|fourniture\s+d|approvisionnement)\b", head) or re.search(
-        r"\b(?:achat\s+d|acquisition\s+d|fourniture\s+de\s+(?:materiel|fournitures|produits|denrees|carburant|mobilier|tuyaux|pieces|tenues|equipements?))\b",
-        head,
+    if (
+        re.search(r"^(?:l['\s]?)?(?:demande\s+d['\s]?achat|achat|acquisition|fournitures?\s+d|fourniture\s+d|approvisionnement|besoins\s+en)\b", head)
+        or re.search(
+            r"\b(?:demande\s+de\s+prix\s+relative\s+a\s+l['\s]?(?:achat|acquisition)|"
+            r"achat\s+d|acquisition\s+d|fourniture\s+de\s+(?:materiel|fournitures|produits|denrees|carburant|mobilier|tuyaux|pieces|tenues|equipements?))\b",
+            head,
+        )
     ):
         return "fourniture"
-    if "travaux" in head:
+    if re.search(r"\b(?:travaux|realisation\s+des\s+travaux|rehabilitation|amenagement|forage|approfondissement\s+de\s+puits|construction\s+d)\b", head):
         return "travaux"
     return None
+
+
+def infer_macro_nature_layer(
+    title_text: Optional[str],
+    macro_category_hint: Optional[str] = None,
+) -> Dict[str, Optional[str]]:
+    """
+    Complementary Macro-Nature triage layer (`Fournitures` / `Services` / `Travaux` / `Hors_Champ`)
+    derived from the primary procurement verb (`Achat`, `Prestation`, `Travaux`, etc.) or portal macro category.
+    Used ONLY for informational grouping/filtering when specific Annexe 4 line signals are unresolved;
+    never counted toward legal 500k Art. 91 ceilings.
+    """
+    act = detect_title_action(title_text)
+    if act == "fourniture":
+        return {"macro_category": "Fournitures", "icon": "📦", "detected_action": act, "label": "Macro : Fournitures (Annexe 4 à préciser)"}
+    if act in ("service", "maintenance", "etude"):
+        return {"macro_category": "Services", "icon": "🛠️", "detected_action": act, "label": "Macro : Services (Annexe 4 à préciser)"}
+    if act in ("travaux", "installation"):
+        return {"macro_category": "Travaux", "icon": "🏗️", "detected_action": act, "label": "Macro : Travaux (Annexe 4 à préciser)"}
+    if act == "concession":
+        return {"macro_category": "Hors_Champ", "icon": "⚖️", "detected_action": act, "label": "Hors champ Art. 91 (Concession / Affermage)"}
+
+    macro_norm = _strip_accents_lower(macro_category_hint or "").strip()
+    if macro_norm == "fournitures":
+        return {"macro_category": "Fournitures", "icon": "📦", "detected_action": None, "label": "Macro portail : Fournitures (Annexe 4 à préciser)"}
+    if macro_norm == "services":
+        return {"macro_category": "Services", "icon": "🛠️", "detected_action": None, "label": "Macro portail : Services (Annexe 4 à préciser)"}
+    if macro_norm == "travaux":
+        return {"macro_category": "Travaux", "icon": "🏗️", "detected_action": None, "label": "Macro portail : Travaux (Annexe 4 à préciser)"}
+    return {"macro_category": None, "icon": "❓", "detected_action": None, "label": "Nature indéterminée"}
 
 
 def _spans_overlap(a: Tuple[int, int], b: Tuple[int, int]) -> bool:
@@ -758,7 +796,24 @@ def match_annexe4_signals(
                         seen_display.add(raw_hit)
                         matched_display.append(raw_hit)
 
-        if strong_hits == 0 and contextual_hits < 2:
+        entry_work = entry.get("default_work_type") or ""
+        entry_macro_norm = _strip_accents_lower(str(entry.get("macro_category") or "")).strip()
+        action_compat_score = _ACTION_COMPAT.get(detected_action, {}).get(entry_work, 0.0) if (detected_action and entry_work) else 0.0
+        macro_disagrees = bool(
+            macro_hint_norm in ("travaux", "fournitures", "services")
+            and entry_macro_norm in ("travaux", "fournitures", "services")
+            and entry_macro_norm != macro_hint_norm
+        )
+        action_confirmed_ctx = bool(
+            strong_hits == 0
+            and contextual_hits == 1
+            and detected_action
+            and entry_work
+            and action_compat_score >= 2.0
+            and excl_penalty == 0.0
+            and not macro_disagrees
+        )
+        if strong_hits == 0 and contextual_hits < 2 and not action_confirmed_ctx:
             continue
 
         # Sublinear dampening on contextual hits so huge lexicons cannot swamp targeted hits
@@ -773,6 +828,8 @@ def match_annexe4_signals(
             if neg_hits:
                 neg_penalty = min(7.0, 3.5 * len(neg_hits))
                 score -= neg_penalty
+        if action_confirmed_ctx and neg_penalty > 0.0:
+            continue
 
         title_strong_hits = 0
         if title_head:
@@ -790,12 +847,7 @@ def match_annexe4_signals(
             if not has_sections and title_strong_hits > 0:
                 score += 1.5 * min(title_strong_hits, 2)
 
-        heuristic_adj = 0.0
-        entry_work = entry.get("default_work_type") or ""
-        if detected_action and entry_work:
-            heuristic_adj += _ACTION_COMPAT.get(detected_action, {}).get(entry_work, 0.0)
-
-        entry_macro_norm = _strip_accents_lower(str(entry.get("macro_category") or "")).strip()
+        heuristic_adj = action_compat_score
         if macro_hint_norm in ("travaux", "fournitures", "services") and entry_macro_norm in ("travaux", "fournitures", "services"):
             if entry_macro_norm == macro_hint_norm:
                 heuristic_adj += 3.0
@@ -820,6 +872,7 @@ def match_annexe4_signals(
             "macro_category": entry["macro_category"],
             "score": round(score, 2),
             "matched_signals": matched_display[:5],
+            "action_confirmed": action_confirmed_ctx,
             "_title_hits": title_strong_hits,
             "_max_span_len": max_span_len,
         })

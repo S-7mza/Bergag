@@ -165,6 +165,23 @@ def test_annexe4_closed_avis_wave_precision_and_recall():
         ("ACHAT DE MATERIEL D’ENTRETIEN POINT D’EAU POUR LES PUITS ET POINTS D'EAU DANS DIFFERENTES ZONES DE LA COMMUNAUTE DE BOUKRAA", "", "annexe4_fourn_materiaux_outillage"),
         ("Entretien d'installations d'eau publique", "", "annexe4_trav_vrd_eau_genie_civil"),
         ("REPARATION DES POINTS D'EAU PUBLICS POUR LA COMMUNE BOUKRAA", "", "annexe4_trav_vrd_eau_genie_civil"),
+        ("Fourniture, installation et mise en service d'une station de tête et de réseaux d'irrigation.", "", "annexe4_trav_vrd_eau_genie_civil"),
+        ("fourniture, installation et mise en service des serres, des cultures plein champ et des cultures arboricultures.", "", "annexe4_trav_espaces_verts"),
+        ("Acquisition D'équipements du coworking destines à la CMC MARRAKECH.", "", "annexe4_fourn_mobilier"),
+        ("Fourniture administrative et de bureau pour le siège social de l'OFPPT", "", "annexe4_fourn_bureau_papeterie"),
+        ("La location de deux stands personnalisés et équipés pour la participation de l'OFPPT", "", "annexe4_serv_impression_evenementiel"),
+        ("Demande de prix relative à l'acquisition Système KNX et Automatisation", "", "annexe4_fourn_equipements_techniques_industriels"),
+        ("Renouvèlement de certificat SSL", "", "annexe4_serv_entretien_it"),
+        ("transit des toolbox mechatronics", "", "annexe4_serv_transport_courrier"),
+        ("Fourniture, installation et mise en service d'un système de caméras individuelles", "", "annexe4_trav_equipements_techniques"),
+        ("Achat de matériel, de câbles, coffrets de distribution", "", "annexe4_fourn_equipements_techniques_industriels"),
+        ("Installation et mise en service d'un ascenseur neuf", "", "annexe4_trav_equipements_techniques"),
+        ("Fourniture des sacs à paquetage militaire de sport", "", "annexe4_fourn_habillement"),
+        ("Entretien et réparation des installations techniques", "", "annexe4_serv_entretien_clim_elec"),
+        ("Achat des consommables d'impression pour la presse numérique Xerox", "", "annexe4_fourn_it_logiciels"),
+        ("Achat de produits d'impression pour le compte du Ministère de l'Agriculture", "", "annexe4_fourn_it_logiciels"),
+        ("Fourniture de graines, plants et fleurs", "", "annexe4_trav_espaces_verts"),
+        ("Fourniture de matériel hydraulique.", "", "annexe4_fourn_equipements_techniques_industriels"),
     ]
     for title, desig, expected in cases:
         res = match_annexe4_signals(f"{title} {desig}".strip(), cat, title_text=title, designations_text=desig or None)
