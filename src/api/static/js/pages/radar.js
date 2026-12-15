@@ -608,17 +608,22 @@ function radarPage() {
             const ranked = this.oppAllNiches().filter((n) => n.ranked && n.matrix);
             const top12 = ranked.slice(0, 12);
             const maxAddr = Math.max(1, ...top12.map((n) => Number(n.matrix?.bubble_v_addr || n.kpis?.v || 1)));
-            return top12.map((n) => {
+            return top12.map((n, idx) => {
                 const val = Number(n.matrix?.bubble_v_addr || n.kpis?.v || 0);
-                const r = 7 + Math.round(Math.sqrt(Math.max(0, val) / maxAddr) * 14);
+                const ratio = Math.sqrt(Math.max(0, val) / maxAddr);
+                const r = 7 + Math.round(ratio * 14);
+                const px = 18 + Math.round(ratio * 26);
                 return {
                     id: n.id,
                     label: n.label,
                     short: n.label.length > 18 ? n.label.slice(0, 16) + '…' : n.label,
                     verdict: n.verdict,
-                    x: Math.max(6, Math.min(94, Number(n.matrix?.x_accessibility ?? 50))),
-                    y: Math.max(8, Math.min(92, 100 - Number(n.matrix?.y_attractiveness ?? 50))),
+                    score: n.score,
+                    showLabel: idx < 3 || (this.selectedNiche && this.selectedNiche.id === n.id),
+                    x: Math.max(8, Math.min(92, Number(n.matrix?.x_accessibility ?? 50))),
+                    y: Math.max(12, Math.min(88, 100 - Number(n.matrix?.y_attractiveness ?? 50))),
                     r,
+                    px,
                     color: this.verdictDotColor(n.verdict),
                     raw: n,
                 };

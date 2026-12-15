@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261215k"></script>
+<script src="/static/js/pages/radar.js?v=20261215l"></script>
 {% endblock %}
 
 {% block shell %}
@@ -425,23 +425,38 @@
                         </div>
                         <span class="text-xs text-slate-400">Taille = volume adressable</span>
                     </div>
-                    <div class="relative bg-slate-950 rounded-xl border border-slate-800 p-2">
-                        <svg viewBox="0 0 100 100" class="w-full h-56 overflow-visible" role="img"
-                             aria-label="Graphique à bulles comparant l'accessibilité (axe horizontal) et l'attractivité (axe vertical) des principales niches">
-                            <line x1="50" y1="4" x2="50" y2="96" stroke="#334155" stroke-dasharray="2 2" stroke-width="0.5"/>
-                            <line x1="4" y1="50" x2="96" y2="50" stroke="#334155" stroke-dasharray="2 2" stroke-width="0.5"/>
-                            <text x="96" y="10" text-anchor="end" fill="#34d399" font-size="3.2" font-weight="600">Priorité immédiate</text>
-                            <text x="6" y="10" text-anchor="start" fill="#38bdf8" font-size="3.2" font-weight="600">Marchés disputés</text>
-                            <text x="96" y="94" text-anchor="end" fill="#fbbf24" font-size="3.2" font-weight="600">Niches de repli</text>
-                            <text x="6" y="94" text-anchor="start" fill="#f87171" font-size="3.2" font-weight="600">Hors cible</text>
-                            <template x-for="b in oppBubbleChartItems()" :key="'bub-' + b.id">
-                                <g class="cursor-pointer" @click="selectNiche(b.raw, true)" tabindex="0" @keydown.enter="selectNiche(b.raw, true)">
-                                    <circle :cx="b.x" :cy="b.y" :r="b.r / 2.6" :fill="b.color" fill-opacity="0.78"
-                                            :stroke="selectedNiche?.id === b.id ? '#ffffff' : '#0f172a'" stroke-width="0.8"/>
-                                    <title x-text="b.label + ' (' + b.verdict + ')'"></title>
-                                </g>
-                            </template>
+                    <div class="relative h-64 bg-slate-950 rounded-xl border border-slate-800 overflow-hidden"
+                         role="region"
+                         aria-label="Graphique à bulles comparant l'accessibilité (axe horizontal) et l'attractivité (axe vertical) des principales niches">
+                        <!-- Static SVG Quadrant Grid (never nest Alpine <template x-for> inside <svg>) -->
+                        <svg viewBox="0 0 100 100" preserveAspectRatio="none"
+                             class="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+                            <line x1="50" y1="4" x2="50" y2="96" stroke="#334155" stroke-dasharray="2 2" stroke-width="0.6"/>
+                            <line x1="4" y1="50" x2="96" y2="50" stroke="#334155" stroke-dasharray="2 2" stroke-width="0.6"/>
                         </svg>
+
+                        <!-- Quadrant Corner Labels -->
+                        <span class="pointer-events-none absolute top-2 left-2.5 text-[11px] font-semibold text-cyan-400">Marchés disputés</span>
+                        <span class="pointer-events-none absolute top-2 right-2.5 text-[11px] font-semibold text-emerald-400">Priorité immédiate</span>
+                        <span class="pointer-events-none absolute bottom-2 left-2.5 text-[11px] font-semibold text-rose-400">Hors cible</span>
+                        <span class="pointer-events-none absolute bottom-2 right-2.5 text-[11px] font-semibold text-amber-400">Niches de repli</span>
+
+                        <!-- Accessible HTML Bubble Buttons -->
+                        <template x-for="b in oppBubbleChartItems()" :key="'bub-' + b.id">
+                            <button type="button"
+                                    @click="selectNiche(b.raw, true)"
+                                    :aria-label="b.label + ' — ' + b.verdict + (b.score !== null && b.score !== undefined ? (' (' + Math.round(b.score) + '/100)') : '')"
+                                    :title="b.label + ' (' + b.verdict + ')'"
+                                    :style="'left:' + b.x + '%; top:' + b.y + '%; transform: translate(-50%, -50%);'"
+                                    class="absolute min-w-[44px] min-h-[44px] flex flex-col items-center justify-center group focus:outline-none z-10">
+                                <span class="rounded-full transition-transform group-hover:scale-110 shadow-md"
+                                      :class="selectedNiche?.id === b.id ? 'ring-2 ring-white' : 'ring-1 ring-slate-900'"
+                                      :style="'width:' + b.px + 'px; height:' + b.px + 'px; background-color:' + b.color + '; opacity:0.85;'"></span>
+                                <span x-show="b.showLabel"
+                                      class="mt-0.5 px-1.5 py-0.5 rounded bg-slate-900/90 border border-slate-700/80 text-[10px] font-medium text-slate-100 whitespace-nowrap pointer-events-none shadow"
+                                      x-text="b.short"></span>
+                            </button>
+                        </template>
                     </div>
                     <div class="flex flex-wrap items-center gap-3 text-xs text-slate-300">
                         <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>Prioriser</span>

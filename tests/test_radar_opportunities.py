@@ -435,6 +435,13 @@ def test_radar_tab1_and_mobile_shell_m1_to_m13_contract():
     assert ".radar-num" in css
     assert "radar-sticky-bar" in css
 
+    # Bubble chart must NEVER place <template x-for> inside <svg> (HTML5 foreign-content strips .content)
+    import re
+    for svg_body in re.findall(r"<svg\b[^>]*>(.*?)</svg>", html, re.S):
+        assert not re.search(r"<template\s+x-for=", svg_body), (
+            "Alpine <template x-for> inside <svg> breaks rendering in HTML5 browsers!"
+        )
+
 
 def test_compiled_profile_matcher_matches_lexical_matcher_exact_parity():
     from src.engine.radar_opportunities import _compile_profile_matcher, _profile_matches_award
