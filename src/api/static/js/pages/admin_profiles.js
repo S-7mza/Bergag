@@ -677,7 +677,7 @@ function adminProfilesPage() {
             const q = (this.art91UnclassifiedSearch || '').trim().toLowerCase();
             return (this.art91Unclassified || []).filter((it) => {
                 if (!q) return true;
-                const hay = `${it.sample_title || ''} ${it.detail_snippet || ''} ${it.sample_buyer || ''}`.toLowerCase();
+                const hay = `${it.sample_title || ''} ${it.detail_snippet || ''} ${it.sample_buyer || ''} ${it.nearest_code || ''} ${it.miss_reason || ''}`.toLowerCase();
                 return hay.includes(q);
             });
         },
@@ -956,6 +956,32 @@ function adminProfilesPage() {
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Échec de la confirmation manuelle.', 'error');
+            }
+        },
+
+        async confirmArt91UnclassifiedNearest(u) {
+            if (!u || !u.nearest_code || !u.award_id) return;
+            try {
+                const res = await window.BergagAPI.request('/api/profiles/art91-mappings/requests', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        award_id: u.award_id,
+                        reference: u.sample_reference,
+                        buyer_name: u.sample_buyer,
+                        title: u.sample_title,
+                        detail_snippet: u.detail_snippet || '',
+                        current_category: 'unresolved',
+                        requested_category: u.nearest_code,
+                        note: `Validation proche depuis Rapport Non Classés (${u.miss_reason || ''})`,
+                        apply_to_db: true,
+                    }),
+                });
+                if (res.ok) {
+                    this.art91Unclassified = (this.art91Unclassified || []).filter((x) => x.key !== u.key);
+                    Alpine.store('app').showToast(`Catégorie '${u.nearest_code}' appliquée pour cet avis.`, 'success');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Échec de la confirmation.', 'error');
             }
         },
     };

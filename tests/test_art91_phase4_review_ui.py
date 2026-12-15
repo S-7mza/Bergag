@@ -116,9 +116,62 @@ def test_art91_review_queue_endpoint_and_ui_markers():
         assert "art91Tab = 'review'" in admin_html
         assert "loadArt91Review()" in admin_html
         assert "confirmArt91ReviewItem(rv" in admin_html
+        assert "confirmArt91UnclassifiedNearest(u)" in admin_html
+        assert "Plus proche :" in admin_html
 
         radar_html = client.get("/radar").text
         assert "⚖️ À vérifier" in radar_html
         assert "🔀 Multi-natures" in radar_html
     finally:
         app.dependency_overrides.clear()
+
+
+def test_diagnose_annexe4_near_miss_and_prompt_inclusion():
+    from src.api.routes.profiles import _build_art91_missing_prompt
+
+    mini_cat = {
+        "annexe4_serv_impression_test": {
+            "macro_category": "Services",
+            "label": "Impression et reliure",
+            "line_item_signals": {
+                "strong": ["impression de registre"],
+                "contextual": ["impression"],
+            },
+            "title_exclusions": ["photocopieur"],
+        },
+        "annexe4_fourn_it_test": {
+            "macro_category": "Fournitures",
+            "label": "Matériel IT",
+            "line_item_signals": {"contextual": ["serveur"]},
+        },
+    }
+
+    # 1) Blocked by title veto -> nearest_code still surfaced with veto reason
+    veto_diag = art91_mapping.diagnose_annexe4_near_miss(
+        "Impression de registre pour photocopieur | format A4",
+        mini_cat,
+        title_text="Impression de registre pour photocopieur",
+    )
+    assert veto_diag["nearest_code"] == "annexe4_serv_impression_test"
+    assert veto_diag["miss_reason_code"] == "title_veto"
+    assert "photocopieur" in veto_diag["veto_terms"]
+
+    # 2) Single contextual hit -> nearest_code surfaced with single_contextual_hit reason
+    ctx_diag = art91_mapping.diagnose_annexe4_near_miss("Acquisition serveur lame", mini_cat, title_text="Acquisition serveur lame")
+    assert ctx_diag["nearest_code"] == "annexe4_fourn_it_test"
+    assert ctx_diag["miss_reason_code"] == "single_contextual_hit"
+
+    # 3) Missing prompt includes Diagnostic= when near-miss metadata is attached
+    prompt = _build_art91_missing_prompt(
+        [{
+            "occurrences": 3,
+            "total_mad": 42000.0,
+            "sample_buyer": "CHU TEST",
+            "sample_title": "Acquisition serveur lame",
+            "detail_snippet": "Baie lame",
+            **ctx_diag,
+        }],
+        {"annexe4_catalog": mini_cat},
+    )
+    assert "Diagnostic=Plus proche : annexe4_fourn_it_test" in prompt
+    assert "1 seul signal contextuel" in prompt

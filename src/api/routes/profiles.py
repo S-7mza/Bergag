@@ -477,10 +477,19 @@ def _build_art91_missing_prompt(
         detail_txt = item.get("detail_snippet") or "N/A"
         if compact_detail and len(detail_txt) > 180:
             detail_txt = detail_txt[:177] + "..."
+        diag_part = ""
+        if item.get("nearest_code") or item.get("miss_reason"):
+            near_c = item.get("nearest_code") or "aucune"
+            raw_s = item.get("nearest_raw_score") or 0
+            sigs = ", ".join(item.get("nearest_signals") or [])
+            reason_s = item.get("miss_reason") or ""
+            diag_part = f"\n   Diagnostic=Plus proche : {near_c} (brut={raw_s}) | {reason_s}"
+            if sigs:
+                diag_part += f" | Signaux : {sigs}"
         lines.append(
             f"{idx}. Occurrences={item.get('occurrences', 1)} | Volume={round(float(item.get('total_mad') or 0)):,} DH | Acheteur={item.get('sample_buyer') or 'N/A'}\n"
             f"   Objet={item.get('sample_title') or ''}\n"
-            f"   Détail Avis / Bordereau={detail_txt}".replace(",", " ")
+            f"   Détail Avis / Bordereau={detail_txt}{diag_part}".replace(",", " ")
         )
     block = "\n".join(lines) if lines else "(Aucun avis BDC non classé détecté.)"
     if missing_items:
@@ -514,7 +523,12 @@ async def _compute_art91_unclassified_report(
     """Scans awarded BDCs (title + LineItem designations/specs) with optional progress callbacks."""
     import asyncio
     from sqlalchemy import desc, func, or_, select
-    from src.engine.art91_mapping import build_art91_text_bundle, load_art91_mappings, match_annexe4_signals
+    from src.engine.art91_mapping import (
+        build_art91_text_bundle,
+        diagnose_annexe4_near_miss,
+        load_art91_mappings,
+        match_annexe4_signals,
+    )
     from src.models.tender import Award, LineItem, Tender
 
     async def _emit(pct: int, stage: str, scanned: int = 0, total: int = 0) -> None:
@@ -644,6 +658,14 @@ async def _compute_art91_unclassified_report(
         buyer_s = str(r.buyer_name_raw or "").strip()
         entry = grouped.get(norm_key)
         if entry is None:
+            near = diagnose_annexe4_near_miss(
+                bundle["combined_text"],
+                annexe4_cat,
+                macro_category_hint=macro_hint or None,
+                title_text=bundle["title_text"] or None,
+                designations_text=bundle["designations_text"] or None,
+                specs_text=bundle["specs_text"] or None,
+            )
             grouped[norm_key] = {
                 "key": norm_key,
                 "sample_title": title,
@@ -655,6 +677,7 @@ async def _compute_art91_unclassified_report(
                 "detail_snippet": detail_txt[:320],
                 "occurrences": 1,
                 "total_mad": round(amt, 2),
+                **near,
             }
         else:
             entry["occurrences"] += 1
@@ -767,7 +790,12 @@ async def get_art91_review_queue(
 ) -> Dict[str, Any]:
     """Surfaces ambiguous (`review`) or multi-nature BDC awards for 1-click manual confirmation."""
     from sqlalchemy import desc, func, or_, select
-    from src.engine.art91_mapping import build_art91_text_bundle, load_art91_mappings, match_annexe4_signals
+    from src.engine.art91_mapping import (
+        build_art91_text_bundle,
+        diagnose_annexe4_near_miss,
+        load_art91_mappings,
+        match_annexe4_signals,
+    )
     from src.models.tender import Award, LineItem, Tender
 
     load_art91_mappings.cache_clear()

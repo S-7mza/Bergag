@@ -770,3 +770,190 @@ def match_annexe4_signals(
     if return_review_as_unresolved and best["match_status"] != "accepted":
         return None
     return best
+
+
+def diagnose_annexe4_near_miss(
+    text: Optional[str],
+    annexe4_catalog: Optional[Mapping[str, Any]] = None,
+    *,
+    macro_category_hint: Optional[str] = None,
+    title_text: Optional[str] = None,
+    designations_text: Optional[str] = None,
+    specs_text: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Explains WHY an unclassified BDC missed classification by scoring all categories without
+    hard exclusion veto or contextual floor drops, surfacing the nearest candidate category,
+    any triggered exclusion/veto terms, single-contextual hits, or action/macro penalties.
+    """
+    norm_txt = _strip_accents_lower(text or "")
+    norm_title = _strip_accents_lower(title_text or "") if title_text else ""
+    norm_desig = _strip_accents_lower(designations_text or "") if designations_text else ""
+    norm_specs = _strip_accents_lower(specs_text or "") if specs_text else ""
+
+    if not any(s.strip() for s in (norm_txt, norm_title, norm_desig, norm_specs)):
+        return {
+            "nearest_code": None,
+            "nearest_label": None,
+            "nearest_raw_score": 0.0,
+            "nearest_effective_score": 0.0,
+            "nearest_signals": [],
+            "veto_terms": [],
+            "miss_reason_code": "no_signal",
+            "miss_reason": "Texte vide — aucun mot-clé Annexe 4 détectable",
+        }
+
+    has_sections = bool(norm_desig.strip() or norm_specs.strip())
+    if has_sections:
+        sections: list[Tuple[str, str, float]] = []
+        if norm_title.strip():
+            sections.append(("title", norm_title, 1.5))
+        if norm_desig.strip():
+            sections.append(("desig", norm_desig, 1.15))
+        if norm_specs.strip():
+            sections.append(("specs", norm_specs, 0.75))
+        full_norm = " ".join(s for _, s, _ in sections)
+    else:
+        sections = [("combined", norm_txt, 1.0)]
+        full_norm = norm_txt
+
+    title_scope = norm_title.strip() if norm_title.strip() else norm_txt[:180].strip()
+    detected_action = detect_title_action(title_scope)
+
+    cat = dict(annexe4_catalog) if annexe4_catalog is not None else dict(load_art91_mappings().get("annexe4_catalog") or {})
+    compiled_bundle = _get_compiled_catalog(cat)
+    entries = compiled_bundle["entries"]
+    idf_map: Dict[str, float] = compiled_bundle["idf_map"]
+    macro_hint_norm = _strip_accents_lower(macro_category_hint or "").strip()
+
+    tier_defs = (
+        ("exact_pat", 6.0, True),
+        ("priority_pat", 5.0, True),
+        ("strong_pat", 3.0, True),
+        ("ctx_pat", 1.0, False),
+    )
+
+    best_miss: Optional[Dict[str, Any]] = None
+    for entry in entries:
+        strong_terms: Dict[str, float] = {}
+        ctx_terms: Dict[str, float] = {}
+        matched_display: list[str] = []
+        seen_display: set[str] = set()
+        strong_hits = 0
+        contextual_hits = 0
+
+        for _sec_name, sec_txt, sec_mult in sections:
+            occupied: list[Tuple[int, int]] = []
+            for pat_key, base_w, is_strong in tier_defs:
+                pat = entry[pat_key]
+                if pat is None:
+                    continue
+                for m in pat.finditer(sec_txt):
+                    sp = m.span()
+                    if any(_spans_overlap(sp, prev) for prev in occupied):
+                        continue
+                    occupied.append(sp)
+                    raw_hit = m.group(0).strip()
+                    sk = _norm_surface_key(raw_hit)
+                    if not sk:
+                        continue
+                    idf = idf_map.get(sk, 1.0)
+                    term_score = base_w * sec_mult * idf
+                    if is_strong:
+                        if sk not in strong_terms:
+                            strong_hits += 1
+                        if term_score > strong_terms.get(sk, 0.0):
+                            strong_terms[sk] = term_score
+                    else:
+                        if sk not in strong_terms and sk not in ctx_terms:
+                            contextual_hits += 1
+                        if term_score > ctx_terms.get(sk, 0.0):
+                            ctx_terms[sk] = term_score
+                    if raw_hit not in seen_display:
+                        seen_display.add(raw_hit)
+                        matched_display.append(raw_hit)
+
+        veto_terms: list[str] = []
+        if title_scope:
+            if entry["title_excl_pat"] is not None:
+                veto_terms.extend(entry["title_excl_pat"].findall(title_scope))
+            if entry["excl_pat"] is not None:
+                veto_terms.extend(entry["excl_pat"].findall(title_scope))
+        veto_terms = list(dict.fromkeys(v.strip() for v in veto_terms if v and v.strip()))
+
+        if strong_hits == 0 and contextual_hits == 0 and not veto_terms:
+            continue
+
+        ctx_sorted = sorted(ctx_terms.values(), reverse=True)
+        ctx_score = sum(v / (1.0 + 0.15 * idx) for idx, v in enumerate(ctx_sorted))
+        raw_score = sum(strong_terms.values()) + ctx_score
+
+        penalties = 0.0
+        penalty_notes: list[str] = []
+        if entry["excl_pat"] is not None and not veto_terms:
+            d_excl = list(dict.fromkeys(entry["excl_pat"].findall(full_norm)))
+            if d_excl:
+                penalties += min(6.0, 3.0 * len(d_excl))
+                penalty_notes.append(f"exclusion détail: {', '.join(d_excl[:2])}")
+        if entry["neg_pat"] is not None:
+            n_hits = list(dict.fromkeys(entry["neg_pat"].findall(full_norm)))
+            if n_hits:
+                penalties += min(7.0, 3.5 * len(n_hits))
+                penalty_notes.append(f"négatifs: {', '.join(n_hits[:2])}")
+
+        entry_work = entry.get("default_work_type") or ""
+        act_adj = _ACTION_COMPAT.get(detected_action, {}).get(entry_work, 0.0) if (detected_action and entry_work) else 0.0
+        if act_adj < 0:
+            penalty_notes.append(f"action '{detected_action}' vs '{entry_work}' ({act_adj:+.1f})")
+
+        entry_macro_norm = _strip_accents_lower(str(entry.get("macro_category") or "")).strip()
+        mac_adj = 0.0
+        if macro_hint_norm in ("travaux", "fournitures", "services") and entry_macro_norm in ("travaux", "fournitures", "services"):
+            mac_adj = 3.0 if entry_macro_norm == macro_hint_norm else -2.5
+            if mac_adj < 0:
+                penalty_notes.append(f"macro '{macro_category_hint}' vs '{entry.get('macro_category')}' (-2.5)")
+
+        eff_score = raw_score - penalties + act_adj + mac_adj
+
+        if veto_terms:
+            reason_code = "title_veto"
+            reason_txt = f"Veto titre (« {', '.join(veto_terms[:3])} »)"
+        elif strong_hits == 0 and contextual_hits == 1:
+            reason_code = "single_contextual_hit"
+            reason_txt = f"1 seul signal contextuel (« {matched_display[0] if matched_display else ''} ») — requiert ≥2 ou un signal strong"
+        elif penalties > 0 or act_adj < 0 or mac_adj < 0:
+            reason_code = "penalized_below_floor"
+            reason_txt = f"Sous le seuil après pénalités ({'; '.join(penalty_notes[:2])})"
+        else:
+            reason_code = "below_score_floor"
+            reason_txt = f"Score insuffisant ({round(eff_score, 2)} < 1.0)"
+
+        # Rank near-misses prioritizing real signal strength (raw_score), then contextual count, then vetoed titles
+        rank_tuple = (round(raw_score, 2), strong_hits, contextual_hits, 1 if veto_terms else 0, round(eff_score, 2))
+        if best_miss is None or rank_tuple > best_miss["_rank"]:
+            best_miss = {
+                "nearest_code": entry["code"],
+                "nearest_label": entry["label"],
+                "nearest_raw_score": round(raw_score, 2),
+                "nearest_effective_score": round(eff_score, 2),
+                "nearest_signals": matched_display[:4],
+                "veto_terms": veto_terms[:4],
+                "miss_reason_code": reason_code,
+                "miss_reason": reason_txt,
+                "_rank": rank_tuple,
+            }
+
+    if best_miss is None:
+        return {
+            "nearest_code": None,
+            "nearest_label": None,
+            "nearest_raw_score": 0.0,
+            "nearest_effective_score": 0.0,
+            "nearest_signals": [],
+            "veto_terms": [],
+            "miss_reason_code": "no_signal",
+            "miss_reason": "Aucun signal YAML correspondant dans l'objet ni le bordereau",
+        }
+
+    best_miss.pop("_rank", None)
+    return best_miss
