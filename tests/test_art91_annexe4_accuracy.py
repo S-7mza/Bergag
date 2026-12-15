@@ -110,3 +110,16 @@ def test_annexe4_word_boundary_and_exclusion_anti_false_positive_guards():
     # Anti-FP: Book/register printing with "couverture" must NOT match habillement
     reg = match_annexe4_signals("IMPRESSION DE REGISTRES ET DE CAHIERS | couverture cartonnée", cat)
     assert reg is not None and reg["code"] == "annexe4_serv_impression_evenementiel"
+
+    # Anti-FP: SUV purchase for "Groupement Sanitaire" with "Transmission / carburant : Essence"
+    # must match annexe4_fourn_vehicules_engins (NOT materiaux_outillage via "sanitaire" nor carburants)
+    veh_suv = match_annexe4_signals(
+        "Achat de véhicule de fonction pour les besoins du Groupement Sanitaire Territorial",
+        cat,
+        macro_category_hint="Fournitures",
+        title_text="Achat de véhicule de fonction pour les besoins du Groupement Sanitaire Territorial",
+        designations_text="SUV hybride rechargeable (PHEV), neuf — Transmission / carburant : Intégrale AWD / Essence",
+    )
+    assert veh_suv is not None
+    assert veh_suv["code"] == "annexe4_fourn_vehicules_engins"
+    assert veh_suv["match_status"] == "accepted"

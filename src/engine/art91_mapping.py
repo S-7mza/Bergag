@@ -238,12 +238,13 @@ def _strip_accents_lower(text: str) -> str:
         .replace("Æ", "ae")
     )
     nfkd = unicodedata.normalize("NFKD", cleaned)
-    return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
+    lowered = "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
+    return re.sub(r"\s*,\s*", ", ", lowered)
 
 
 _SIGNAL_PATTERN_CACHE: Dict[str, re.Pattern] = {}
 _CATEGORY_REGEX_CACHE: Dict[str, Dict[str, Any]] = {}
-_SHORT_PLURAL_NOUNS = {"kit", "lit", "sac", "bac", "lot", "pot", "rat", "fut"}
+_SHORT_PLURAL_NOUNS = {"kit", "lit", "sac", "bac", "lot", "pot", "rat", "fut", "cle"}
 
 
 def build_art91_text_bundle(
