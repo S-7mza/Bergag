@@ -6,7 +6,7 @@
 # - Legal "prestations de même nature" (Art. 91): Annexe n° 4 official categories below.
 # - Word-boundary matching + explicit `line_item_exclusions` prevent cross-category false positives.
 
-version: "2026.12.annexe4.v6"
+version: "2026.12.annexe4.v7"
 
 annexe4_catalog:
   # =========================================================================
@@ -583,6 +583,7 @@ annexe4_catalog:
     label: "Matériel informatique, logiciels et pièces de rechange"
     annexe4_exact_strings:
       - "matériel informatique, logiciels et pièces de rechange"
+      - "achat de matériel technique, de logiciels et de matériel informatique"
     line_item_signals:
       priority:
         - "système de copie"
@@ -738,6 +739,8 @@ annexe4_catalog:
     macro_category: "Fournitures"
     default_work_type: "fourniture"
     label: "Matériel informatique, datacenter, terminaux, audiovisuel et consommables"
+    annexe4_exact_strings:
+      - "matériel informatique, datacenter et équipements réseaux"
     line_item_signals:
       priority:
         - "équipement de visioconférence"
@@ -912,6 +915,8 @@ annexe4_catalog:
     macro_category: "Fournitures"
     default_work_type: "fourniture"
     label: "Équipements de cuisine, électroménager, réfrigération et vaisselle"
+    annexe4_exact_strings:
+      - "équipements de cuisine, électroménager et vaisselle"
     line_item_signals:
       priority:
         - "articles de cuisine"
@@ -1464,7 +1469,7 @@ annexe4_catalog:
     default_work_type: "fourniture"
     label: "Équipements hydrauliques, électriques, éclairage public et matériel industriel"
     annexe4_exact_strings:
-      - "achat de matériel technique, de logiciels et de matériel informatique"
+      - "équipements électriques, électroniques et éclairage"
     line_item_signals:
       priority:
         - "pompe solaire"
@@ -1767,6 +1772,8 @@ annexe4_catalog:
     macro_category: "Fournitures"
     default_work_type: "fourniture"
     label: "Acquisition de véhicules, motocycles et engins"
+    annexe4_exact_strings:
+      - "acquisition de véhicules, camions et engins"
     line_item_signals:
       strong:
         - "acquisition de véhicule"
@@ -2063,6 +2070,8 @@ annexe4_catalog:
     macro_category: "Services"
     default_work_type: "service"
     label: "Prestations médicales, analyses biologiques, soins et déchets médicaux"
+    annexe4_exact_strings:
+      - "prestations médicales et analyses biologiques"
     line_item_signals:
       strong:
         - "analyses médicales"
@@ -2480,5 +2489,16 @@ legal_natures:
   "Fournitures de consommables médicaux": "annexe4_fourn_medicaments_reactifs"
   "Équipements de cuisine, électroménager et vaisselle": "annexe4_fourn_cuisine_electromenager"
   "Prestations médicales et analyses biologiques": "annexe4_serv_sante_analyses"
+  "Travaux d'entretien et de réparation des voies, réseaux et ouvrages": "annexe4_trav_voirie_reseaux"
+  "Aménagement et entretien des espaces verts": "annexe4_trav_espaces_verts"
+  "Travaux d'installation de matériels": "annexe4_trav_equipements_techniques"
+  "Matériel informatique, datacenter et équipements réseaux": "annexe4_fourn_it_materiel"
+  "Habillement, tenues de travail et articles textiles": "annexe4_fourn_habillement"
+  "Pièces de rechange et accessoires pour véhicules et engins": "annexe4_fourn_pieces_auto"
+  "Denrées alimentaires": "annexe4_fourn_denrees_alimentaires"
+  "Acquisition de véhicules, camions et engins": "annexe4_fourn_vehicules_engins"
+  "Entretien et réparation des équipements techniques, climatisation et ascenseurs": "annexe4_serv_entretien_clim_elec"
+  "Entretien et réparation des véhicules et engins": "annexe4_serv_entretien_vehicules"
+  "Impression, reliure, restauration, hébergement et organisation d'événements": "annexe4_serv_impression_evenementiel"
 
 authority_scopes: {}

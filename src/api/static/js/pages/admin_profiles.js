@@ -24,6 +24,10 @@ function adminProfilesPage() {
         newNatCode: '',
         art91Requests: [],
         art91AiPrompt: '',
+        art91ReviewItems: [],
+        art91ReviewLoading: false,
+        art91ReviewStats: null,
+        art91ReviewSearch: '',
 
         // Create / Clone Modal state
         createOpen: false,
@@ -890,6 +894,68 @@ function adminProfilesPage() {
                 }
             } catch (e) {
                 // ignore
+            }
+        },
+
+        get filteredArt91Review() {
+            const q = (this.art91ReviewSearch || '').trim().toLowerCase();
+            if (!q) return this.art91ReviewItems;
+            return (this.art91ReviewItems || []).filter((r) =>
+                (r.title || '').toLowerCase().includes(q)
+                || (r.detail_snippet || '').toLowerCase().includes(q)
+                || (r.buyer_name || '').toLowerCase().includes(q)
+                || (r.code || '').toLowerCase().includes(q)
+                || (r.runner_up_code || '').toLowerCase().includes(q)
+            );
+        },
+
+        async loadArt91Review(force = false) {
+            if (this.art91ReviewLoading) return;
+            if (!force && this.art91ReviewStats) return;
+            this.art91ReviewLoading = true;
+            try {
+                const res = await window.BergagAPI.get('/api/profiles/art91-mappings/review?limit=100&scan_limit=3000');
+                if (res.ok) {
+                    const data = await res.json();
+                    this.art91ReviewItems = data.items || [];
+                    this.art91ReviewStats = {
+                        scanned: data.scanned || 0,
+                        review_count: data.review_count || 0,
+                        multi_nature_count: data.multi_nature_count || 0,
+                        returned_count: data.returned_count || 0,
+                    };
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur lors du chargement des cas ambigus Art. 91.', 'error');
+            } finally {
+                this.art91ReviewLoading = false;
+            }
+        },
+
+        async confirmArt91ReviewItem(item, chosenCode) {
+            const code = (chosenCode || '').trim();
+            if (!code) return;
+            try {
+                const res = await window.BergagAPI.request('/api/profiles/art91-mappings/requests', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        award_id: item.award_id,
+                        reference: item.reference,
+                        buyer_name: item.buyer_name,
+                        title: item.title,
+                        detail_snippet: item.detail_snippet || '',
+                        current_category: item.code || 'unresolved',
+                        requested_category: code,
+                        note: `Confirmation manuelle depuis Cas Ambigus (score=${item.score}, margin=${item.margin})`,
+                        apply_to_db: true,
+                    }),
+                });
+                if (res.ok) {
+                    this.art91ReviewItems = (this.art91ReviewItems || []).filter((x) => x.award_id !== item.award_id);
+                    Alpine.store('app').showToast(`Catégorie '${code}' verrouillée manuellement.`, 'success');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Échec de la confirmation manuelle.', 'error');
             }
         },
     };

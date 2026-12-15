@@ -264,6 +264,12 @@ async def update_art91_mappings_admin(
                     f"Code légal invalide '{code}' pour '{raw_label}' : doit appartenir à annexe4_catalog."
                 )
 
+        from scripts.lint_art91 import lint_art91_dict
+
+        lint_errors, lint_warnings = lint_art91_dict(new_doc, require_exact_strings=False)
+        if lint_errors:
+            raise ValueError(" ; ".join(lint_errors[:5]))
+
         rendered = yaml.safe_dump(new_doc, allow_unicode=True, sort_keys=False, width=120)
         try:
             DEFAULT_MAPPINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -282,6 +288,7 @@ async def update_art91_mappings_admin(
             "version": new_doc.get("version"),
             "legal_natures_count": len(legal_nats_map),
             "authority_scopes_count": len(new_doc.get("authority_scopes") or {}) if isinstance(new_doc.get("authority_scopes"), dict) else 0,
+            "lint_warnings": lint_warnings[:10],
         }
     except HTTPException:
         raise
@@ -292,6 +299,7 @@ async def update_art91_mappings_admin(
 
 @router.post("/profiles/art91-mappings/sync")
 async def sync_art91_mappings_db_admin(
+    force: bool = False,
     user: User = Depends(require_role(["admin"])),
 ) -> Dict[str, Any]:
     """Re-applies art91_mappings.yaml + coverage ledger sync on existing DB records without portal scraping."""
@@ -299,8 +307,12 @@ async def sync_art91_mappings_db_admin(
     from src.engine.art91_mapping import load_art91_mappings
 
     load_art91_mappings.cache_clear()
-    await sync_art91_main(dry_run=False)
-    return {"success": True, "message": "Synchronisation Art. 91 DB + YAML terminée."}
+    stats = await sync_art91_main(dry_run=False, force=force)
+    return {
+        "success": True,
+        "message": "Synchronisation Art. 91 DB + YAML terminée.",
+        "stats": stats if isinstance(stats, dict) else {},
+    }
 
 
 def _art91_requests_file() -> Path:
@@ -372,7 +384,12 @@ async def create_art91_category_request(
     payload: Dict[str, Any],
     user: User = Depends(require_role(["admin", "analyst"])),
 ) -> Dict[str, Any]:
-    """Records a missing or incorrect category request from /radar Contracts History."""
+    """Records a missing or incorrect category request from /radar Contracts History.
+
+    When `apply_to_db=True` is sent by an admin with a valid `award_id` and `requested_category`,
+    also persists `Award.legal_nature_code` with `legal_nature_source='manual'` so future
+    YAML re-syncs preserve the human decision.
+    """
     import uuid as _uuid
     from datetime import datetime, timezone
 
@@ -381,6 +398,7 @@ async def create_art91_category_request(
         raise HTTPException(status_code=400, detail="Titre du contrat requis.")
     items = _load_art91_requests()
     award_id = str(payload.get("award_id") or "").strip()
+    requested_category = str(payload.get("requested_category") or "").strip()
     req_id = str(_uuid.uuid4())[:12]
     entry = {
         "id": req_id,
@@ -390,7 +408,7 @@ async def create_art91_category_request(
         "title": title,
         "detail_snippet": str(payload.get("detail_snippet") or "").strip()[:300],
         "current_category": str(payload.get("current_category") or "").strip(),
-        "requested_category": str(payload.get("requested_category") or "").strip(),
+        "requested_category": requested_category,
         "note": str(payload.get("note") or "").strip()[:400],
         "requested_by": user.email,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -400,7 +418,37 @@ async def create_art91_category_request(
         items = [x for x in items if x.get("award_id") != award_id]
     items.insert(0, entry)
     _save_art91_requests(items[:500])
-    return {"success": True, "request": entry, "count": len(items[:500])}
+
+    applied_to_db = False
+    if bool(payload.get("apply_to_db")) and str(getattr(user, "role", "")).lower() == "admin" and award_id and requested_category:
+        from sqlalchemy import update
+        from src.database.session import async_session_factory
+        from src.engine.art91_mapping import ART91_MAPPING_VERSION, load_art91_mappings
+        from src.models.tender import Award
+
+        cat = load_art91_mappings().get("annexe4_catalog") or {}
+        if requested_category == "unresolved" or requested_category in cat:
+            try:
+                aw_uuid = _uuid.UUID(award_id)
+                async with async_session_factory() as db_sess:
+                    await db_sess.execute(
+                        update(Award)
+                        .where(Award.id == aw_uuid)
+                        .values(
+                            legal_nature_code=requested_category,
+                            legal_nature_source="manual",
+                            legal_nature_match_status="accepted" if requested_category != "unresolved" else "unresolved",
+                            art91_mapping_version=ART91_MAPPING_VERSION,
+                            art91_mapping_confidence=1.0 if requested_category != "unresolved" else 0.0,
+                        )
+                    )
+                    await db_sess.commit()
+                await invalidate_radar_caches()
+                applied_to_db = True
+            except Exception as exc:
+                logger.warning(f"Manual Art. 91 override DB save skipped for {award_id}: {exc}")
+
+    return {"success": True, "request": entry, "count": len(items[:500]), "applied_to_db": applied_to_db}
 
 
 @router.delete("/profiles/art91-mappings/requests/{request_id}")
@@ -466,7 +514,7 @@ async def _compute_art91_unclassified_report(
     """Scans awarded BDCs (title + LineItem designations/specs) with optional progress callbacks."""
     import asyncio
     from sqlalchemy import desc, func, or_, select
-    from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
+    from src.engine.art91_mapping import build_art91_text_bundle, load_art91_mappings, match_annexe4_signals
     from src.models.tender import Award, LineItem, Tender
 
     async def _emit(pct: int, stage: str, scanned: int = 0, total: int = 0) -> None:
@@ -522,7 +570,7 @@ async def _compute_art91_unclassified_report(
         total=total_bdc,
     )
 
-    details_map: Dict[int, str] = {}
+    line_items_map: Dict[int, List[tuple[str, str]]] = {}
     if tender_ids:
         total_tids = len(tender_ids)
         for i in range(0, total_tids, 800):
@@ -534,13 +582,11 @@ async def _compute_art91_unclassified_report(
                     .order_by(LineItem.tender_id, LineItem.item_order)
                 )
             ).all()
-            acc: Dict[int, List[str]] = {}
             for tid, des, spec in li_rows:
-                part = " ".join(p for p in (des, spec) if p).strip()
-                if part:
-                    acc.setdefault(int(tid), []).append(part[:120])
-            for tid, parts in acc.items():
-                details_map[tid] = " | ".join(parts[:6])
+                des_s = str(des or "").strip()
+                spec_s = str(spec or "").strip()
+                if des_s or spec_s:
+                    line_items_map.setdefault(int(tid), []).append((des_s, spec_s))
             done_tids = min(total_tids, i + len(chunk))
             li_pct = 22 + round((done_tids / max(1, total_tids)) * 23)
             await _emit(
@@ -553,7 +599,7 @@ async def _compute_art91_unclassified_report(
     classified_cnt = 0
     unclassified_cnt = 0
     grouped: Dict[str, Dict[str, Any]] = {}
-    sig_cache: Dict[tuple[str, str], Optional[Dict[str, Any]]] = {}
+    sig_cache: Dict[tuple[str, str, str, str], Optional[Dict[str, Any]]] = {}
 
     await _emit(46, f"Classification Annexe 4 en cours (0 / {total_bdc:,})...".replace(",", " "), scanned=0, total=total_bdc)
     step_emit = max(200, total_bdc // 10) if total_bdc > 0 else 200
@@ -573,16 +619,18 @@ async def _compute_art91_unclassified_report(
             continue
         title = str(r.title_raw or "").strip()
         tid_int = int(r.tender_id) if isinstance(getattr(r, "tender_id", None), int) else None
-        detail_txt = details_map.get(tid_int, "") if tid_int is not None else ""
-        combined = f"{title} {detail_txt}".strip()
+        bundle = build_art91_text_bundle(title, line_items_map.get(tid_int) if tid_int is not None else None)
+        detail_txt = bundle["detail_snippet"]
         macro_hint = str(getattr(r, "main_category", None) or "").strip()
-        cache_k = (combined, macro_hint)
+        cache_k = (bundle["title_text"], bundle["designations_text"], bundle["specs_text"], macro_hint)
         if cache_k not in sig_cache:
             sig_cache[cache_k] = match_annexe4_signals(
-                combined,
+                bundle["combined_text"],
                 annexe4_cat,
                 macro_category_hint=macro_hint or None,
-                title_text=title or None,
+                title_text=bundle["title_text"] or None,
+                designations_text=bundle["designations_text"] or None,
+                specs_text=bundle["specs_text"] or None,
             )
         if sig_cache[cache_k] is not None:
             classified_cnt += 1
@@ -708,6 +756,131 @@ async def stream_art91_unclassified_report(
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.get("/profiles/art91-mappings/review")
+async def get_art91_review_queue(
+    limit: int = Query(100, ge=10, le=500),
+    scan_limit: int = Query(3000, ge=200, le=10000),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Surfaces ambiguous (`review`) or multi-nature BDC awards for 1-click manual confirmation."""
+    from sqlalchemy import desc, func, or_, select
+    from src.engine.art91_mapping import build_art91_text_bundle, load_art91_mappings, match_annexe4_signals
+    from src.models.tender import Award, LineItem, Tender
+
+    load_art91_mappings.cache_clear()
+    mappings = load_art91_mappings()
+    annexe4_cat = mappings.get("annexe4_catalog") or {}
+
+    is_ao_expr = or_(
+        Tender.source_type == "ao",
+        func.coalesce(Award.compound_ref_key, "").like("AO:%"),
+        func.coalesce(Award.tender_id, 0) >= 10_000_000_000,
+    )
+    stmt = (
+        select(
+            Award.id,
+            Award.tender_id,
+            Award.reference,
+            Award.buyer_name_raw,
+            Award.title_raw,
+            Award.amount_ttc,
+            Award.legal_nature_code,
+            Award.legal_nature_source,
+            Award.legal_nature_score,
+            Award.legal_nature_margin,
+            Award.legal_nature_runner_up,
+            Award.legal_nature_match_status,
+            Tender.main_category,
+        )
+        .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+        .where(Award.status == "Attribué")
+        .where(~is_ao_expr)
+        .where(func.coalesce(Award.legal_nature_source, "") != "manual")
+        .order_by(desc(Award.published_at))
+        .limit(scan_limit)
+    )
+    rows = (await session.execute(stmt)).all()
+
+    tids = sorted({int(r.tender_id) for r in rows if isinstance(getattr(r, "tender_id", None), int)})
+    li_map: Dict[int, List[tuple[str, str]]] = {}
+    if tids:
+        for i in range(0, len(tids), 800):
+            li_rows = (
+                await session.execute(
+                    select(LineItem.tender_id, LineItem.designation, LineItem.technical_specs)
+                    .where(LineItem.tender_id.in_(tids[i : i + 800]))
+                    .order_by(LineItem.tender_id, LineItem.item_order)
+                )
+            ).all()
+            for tid, des, spec in li_rows:
+                ds, ss = str(des or "").strip(), str(spec or "").strip()
+                if ds or ss:
+                    li_map.setdefault(int(tid), []).append((ds, ss))
+
+    review_items: List[Dict[str, Any]] = []
+    review_cnt = 0
+    multi_cnt = 0
+    for r in rows:
+        title = str(getattr(r, "title_raw", None) or "").strip()
+        tid_int = int(r.tender_id) if isinstance(getattr(r, "tender_id", None), int) else None
+        bundle = build_art91_text_bundle(title, li_map.get(tid_int) if tid_int is not None else None)
+        macro_hint = str(getattr(r, "main_category", None) or "").strip()
+        sig = match_annexe4_signals(
+            bundle["combined_text"],
+            annexe4_cat,
+            macro_category_hint=macro_hint or None,
+            title_text=bundle["title_text"] or None,
+            designations_text=bundle["designations_text"] or None,
+            specs_text=bundle["specs_text"] or None,
+        )
+        if sig is None:
+            continue
+        ru_code = sig.get("runner_up_code")
+        ru_score = float(sig.get("runner_up_score") or 0.0)
+        is_multi = bool(
+            ru_code
+            and ru_code != sig.get("code")
+            and not str(ru_code).startswith("hors_champ_")
+            and not str(sig.get("code") or "").startswith("hors_champ_")
+            and ru_score >= 4.0
+        )
+        is_review = sig.get("match_status") == "review"
+        if not (is_review or is_multi):
+            continue
+        if is_review:
+            review_cnt += 1
+        if is_multi:
+            multi_cnt += 1
+        review_items.append({
+            "award_id": str(r.id),
+            "portal_id": tid_int,
+            "reference": str(getattr(r, "reference", None) or ""),
+            "buyer_name": str(getattr(r, "buyer_name_raw", None) or ""),
+            "title": title,
+            "detail_snippet": bundle["detail_snippet"][:260],
+            "amount_ttc": float(getattr(r, "amount_ttc", None) or 0.0),
+            "code": sig["code"],
+            "label": sig["label"],
+            "score": sig["score"],
+            "margin": sig["margin"],
+            "runner_up_code": ru_code,
+            "runner_up_label": sig.get("runner_up_label"),
+            "runner_up_score": ru_score,
+            "match_status": sig.get("match_status"),
+            "multi_nature_flag": is_multi,
+        })
+
+    review_items.sort(key=lambda x: (-x["amount_ttc"], x["margin"]))
+    return {
+        "scanned": len(rows),
+        "review_count": review_cnt,
+        "multi_nature_count": multi_cnt,
+        "returned_count": min(len(review_items), limit),
+        "items": review_items[:limit],
+    }
 
 
 @router.get("/profiles/{profile_id}")

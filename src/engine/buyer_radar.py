@@ -158,6 +158,18 @@ def compute_art91_monitor(
             excluded_by_reason["unresolved_mapping"] = excluded_by_reason.get("unresolved_mapping", 0) + 1
             continue
 
+        cat_meta = annexe4_cat.get(nat_code) if isinstance(annexe4_cat, dict) else None
+        is_hors_champ = (
+            str(nat_code).startswith("hors_champ_")
+            or (
+                isinstance(cat_meta, dict)
+                and str(cat_meta.get("macro_category") or "").strip().lower() == "hors_champ"
+            )
+        )
+        if is_hors_champ:
+            excluded_by_reason["hors_champ_art91"] = excluded_by_reason.get("hors_champ_art91", 0) + 1
+            continue
+
         amt = float(cls["published_amount"])
         eligible_count += 1
         total_confirmed_ttc += amt
@@ -832,7 +844,7 @@ class BuyerRadar:
         )
 
         stmt = (
-            select(Award, Tender.source_type)
+            select(Award, Tender.source_type, Tender.main_category)
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.buyer_name_raw.ilike(clean_buyer))
             .where(Award.status == "Attribué")
@@ -920,6 +932,7 @@ class BuyerRadar:
                 "years_available": years_available,
                 "lignes_budgetaires": [],
                 "art91_yaml_lines": [],
+                "art91_hors_champ_items": [],
                 "ao_awards": [],
                 "active_tenders": active_tenders,
                 "top_winners": [],
@@ -943,7 +956,9 @@ class BuyerRadar:
 
         ao_tender_ids: List[int] = []
         linked_tender_ids: List[int] = []
-        for a, t_src in rows:
+        for row in rows:
+            a = row[0]
+            t_src = row[1] if len(row) > 1 else None
             tid_val = getattr(a, "tender_id", None)
             if isinstance(tid_val, int):
                 linked_tender_ids.append(int(tid_val))
@@ -951,34 +966,44 @@ class BuyerRadar:
                     ao_tender_ids.append(int(tid_val))
         ao_meta_map = await _load_ao_meta_map(self.session, ao_tender_ids)
 
-        line_items_text_map: Dict[int, str] = {}
+        line_items_map: Dict[int, List[tuple[str, str]]] = {}
         if linked_tender_ids:
             try:
                 from src.models.tender import LineItem
-                li_stmt = select(LineItem.tender_id, LineItem.designation, LineItem.technical_specs).where(
-                    LineItem.tender_id.in_(list(set(linked_tender_ids)))
+                li_stmt = (
+                    select(LineItem.tender_id, LineItem.designation, LineItem.technical_specs)
+                    .where(LineItem.tender_id.in_(list(set(linked_tender_ids))))
+                    .order_by(LineItem.tender_id, LineItem.item_order)
                 )
                 li_res = await self.session.execute(li_stmt)
-                buf_map: Dict[int, List[str]] = {}
                 for li_r in li_res.all():
                     tid_k = getattr(li_r, "tender_id", None)
+                    if tid_k is None and isinstance(li_r, (tuple, list)) and len(li_r) > 0:
+                        tid_k = li_r[0]
                     if isinstance(tid_k, int):
-                        parts = [p for p in (getattr(li_r, "designation", None), getattr(li_r, "technical_specs", None)) if isinstance(p, str) and p.strip()]
-                        if parts:
-                            buf_map.setdefault(tid_k, []).append(" ".join(parts))
-                line_items_text_map = {k: " | ".join(v)[:1200] for k, v in buf_map.items()}
+                        des_v = str(getattr(li_r, "designation", None) or (li_r[1] if isinstance(li_r, (tuple, list)) and len(li_r) > 1 else "") or "")
+                        spec_v = str(getattr(li_r, "technical_specs", None) or (li_r[2] if isinstance(li_r, (tuple, list)) and len(li_r) > 2 else "") or "")
+                        if des_v.strip() or spec_v.strip():
+                            line_items_map.setdefault(tid_k, []).append((des_v, spec_v))
             except (StopIteration, Exception):
-                line_items_text_map = {}
+                line_items_map = {}
 
-        from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
+        from src.engine.art91_mapping import build_art91_text_bundle, load_art91_mappings, match_annexe4_signals
         annexe4_cat = load_art91_mappings().get("annexe4_catalog") or {}
 
-        for a, t_src in rows:
+        for row in rows:
+            a = row[0]
+            t_src = row[1] if len(row) > 1 else None
+            t_macro = row[2] if len(row) > 2 else None
             src_type = _resolve_award_source_type(a, t_src)
             amt = float(a.amount_ttc or 0.0)
             tid_int = a.tender_id if isinstance(getattr(a, "tender_id", None), int) else None
-            detail_txt = line_items_text_map.get(tid_int, "") if tid_int is not None else ""
-            combined_txt = f"{a.title_raw or ''} {detail_txt}".strip()
+            bundle = build_art91_text_bundle(
+                a.title_raw,
+                line_items_map.get(tid_int) if tid_int is not None else None,
+            )
+            detail_txt = bundle["detail_text"]
+            combined_txt = bundle["combined_text"]
             sec_slug = getattr(a, "sector_slug", None)
             if sec_slug and sec_slug != "autre":
                 ligne = sector_label_for_slug(sec_slug)
@@ -989,7 +1014,10 @@ class BuyerRadar:
             suggested_ann4 = match_annexe4_signals(
                 combined_txt,
                 annexe4_cat,
-                title_text=a.title_raw or None,
+                macro_category_hint=t_macro if isinstance(t_macro, str) and t_macro.strip() else None,
+                title_text=bundle["title_text"] or None,
+                designations_text=bundle["designations_text"] or None,
+                specs_text=bundle["specs_text"] or None,
             )
             ao_meta = ao_meta_map.get(tid_int, {}) if (src_type == "ao" and tid_int is not None) else {}
             est_mad = ao_meta.get("estimation_mad")
@@ -997,6 +1025,16 @@ class BuyerRadar:
                 round(((amt - est_mad) / est_mad) * 100.0, 1)
                 if (est_mad and est_mad > 0 and amt > 0)
                 else None
+            )
+            ru_code = suggested_ann4.get("runner_up_code") if suggested_ann4 else None
+            ru_score = float(suggested_ann4.get("runner_up_score") or 0.0) if suggested_ann4 else 0.0
+            is_multi_nature = bool(
+                suggested_ann4
+                and ru_code
+                and ru_code != suggested_ann4.get("code")
+                and not str(ru_code).startswith("hors_champ_")
+                and not str(suggested_ann4.get("code") or "").startswith("hors_champ_")
+                and ru_score >= 4.0
             )
             item = {
                 "award_id": str(a.id),
@@ -1024,9 +1062,16 @@ class BuyerRadar:
                 "award_status": _safe_opt_str(a, "status"),
                 "authority_scope_key": _safe_opt_str(a, "authority_scope_key"),
                 "legal_nature_code": _safe_opt_str(a, "legal_nature_code"),
+                "legal_nature_source": _safe_opt_str(a, "legal_nature_source"),
+                "legal_nature_match_status": _safe_opt_str(a, "legal_nature_match_status"),
                 "detail_snippet": detail_txt[:240] if detail_txt else "",
                 "suggested_legal_nature": suggested_ann4["code"] if suggested_ann4 else None,
                 "suggested_legal_label": suggested_ann4["label"] if suggested_ann4 else None,
+                "suggested_match_status": suggested_ann4.get("match_status") if suggested_ann4 else "unresolved",
+                "suggested_score": suggested_ann4.get("score") if suggested_ann4 else 0.0,
+                "suggested_margin": suggested_ann4.get("margin") if suggested_ann4 else 0.0,
+                "suggested_runner_up": ru_code,
+                "multi_nature_flag": is_multi_nature,
             }
             all_awards.append(item)
             if src_type == "ao":
@@ -1064,8 +1109,9 @@ class BuyerRadar:
 
         # Annexe 4 YAML-based Art. 91 segmentation (uses art91_mappings.yaml catalog & line_item_signals)
         bdc_by_annexe4: Dict[str, Dict[str, Any]] = {}
+        art91_hors_champ_items: List[Dict[str, Any]] = []
         for item in all_bdcs:
-            if str(item.get("record_lifecycle_status") or "").lower() == "cancelled":
+            if str(item.get("record_lifecycle_status") or "").lower() in ("cancelled", "superseded", "duplicate"):
                 continue
             db_code = item.get("legal_nature_code")
             if db_code and db_code != "unresolved" and isinstance(annexe4_cat.get(db_code), dict):
@@ -1085,6 +1131,9 @@ class BuyerRadar:
                 label = "Non classé Annexe 4 (à mapper dans art91_mappings.yaml)"
                 macro = "À mapper"
                 is_unres = True
+            if code.startswith("hors_champ_") or macro.strip().lower() == "hors_champ":
+                art91_hors_champ_items.append(item)
+                continue
             grp = bdc_by_annexe4.setdefault(
                 code,
                 {
@@ -1111,6 +1160,8 @@ class BuyerRadar:
                 "macro_category": grp["macro_category"],
                 "is_unresolved": grp["is_unresolved"],
                 "bdc_count": len(items),
+                "review_count": sum(1 for x in items if (x.get("legal_nature_match_status") or x.get("suggested_match_status")) == "review"),
+                "multi_nature_count": sum(1 for x in items if x.get("multi_nature_flag")),
                 "total_spent_mad": round(spent, 2),
                 "cap_mad": LEGAL_BDC_ANNUAL_CEILING_MAD,
                 "remaining_mad": remaining,
@@ -1575,6 +1626,9 @@ class BuyerRadar:
             "ao_concentration": ao_conc,
             "lignes_budgetaires": lignes_budgetaires if st_clean != "ao" else [],
             "art91_yaml_lines": art91_yaml_lines if st_clean != "ao" else [],
+            "art91_hors_champ_items": art91_hors_champ_items if st_clean != "ao" else [],
+            "art91_review_count": sum(x.get("review_count", 0) for x in art91_yaml_lines) if st_clean != "ao" else 0,
+            "art91_multi_nature_count": sum(x.get("multi_nature_count", 0) for x in art91_yaml_lines) if st_clean != "ao" else 0,
             "art91_monitor": art91_monitor,
             "ao_awards": ao_awards,
             "active_tenders": active_tenders,

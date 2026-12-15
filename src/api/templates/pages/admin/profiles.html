@@ -3,7 +3,7 @@
 {% block title %}Profils YAML &amp; IA &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_profiles.js?v=20261215c"></script>
+<script src="/static/js/pages/admin_profiles.js?v=20261215d"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -438,6 +438,9 @@
                 <button type="button" @click="art91Tab = 'unclassified'; loadArt91Unclassified()"
                         :class="art91Tab === 'unclassified' ? 'border-b-2 border-rose-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
                         class="pb-2 px-2">📊 Rapport Non Classés (<span x-text="art91UnclassifiedStats ? art91UnclassifiedStats.distinct : '…'"></span>)</button>
+                <button type="button" @click="art91Tab = 'review'; loadArt91Review()"
+                        :class="art91Tab === 'review' ? 'border-b-2 border-amber-400 text-white font-bold' : 'text-slate-400 hover:text-white'"
+                        class="pb-2 px-2">⚖️ Cas Ambigus (<span x-text="art91ReviewStats ? art91ReviewItems.length : '…'"></span>)</button>
             </div>
 
             <div class="p-5 overflow-y-auto space-y-4 text-xs flex-1">
@@ -711,6 +714,62 @@
                         <label class="block text-[10px] uppercase text-indigo-300 mb-1">Prompt d'amélioration `art91_mappings.yaml` (Objet + Détail Bordereau)</label>
                         <textarea rows="8" readonly x-model="art91MissingPrompt"
                                   class="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl font-mono text-[10px] text-indigo-200"></textarea>
+                    </div>
+                </div>
+
+                <!-- Ambiguous / Low-Margin / Multi-Nature Review Queue Tab -->
+                <div x-show="art91Tab === 'review'" class="space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                        <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+                            <span class="text-slate-300">Scannés : <strong class="text-white" x-text="art91ReviewStats?.scanned ?? '—'"></strong></span>
+                            <span class="text-amber-300">Faible marge : <strong x-text="art91ReviewStats?.review_count ?? '—'"></strong></span>
+                            <span class="text-cyan-300">Multi-natures : <strong x-text="art91ReviewStats?.multi_nature_count ?? '—'"></strong></span>
+                        </div>
+                        <button type="button" @click="loadArt91Review(true)" :disabled="art91ReviewLoading"
+                                class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold">
+                            <span x-text="art91ReviewLoading ? 'Analyse...' : '🔄 Actualiser'"></span>
+                        </button>
+                    </div>
+
+                    <input type="search" x-model="art91ReviewSearch"
+                           placeholder="Filtrer les cas ambigus par objet, détail, acheteur ou code..."
+                           class="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 outline-none focus:border-amber-400" />
+
+                    <div class="divide-y divide-slate-800/70 border border-slate-800 rounded-xl bg-slate-950/60 max-h-80 overflow-y-auto">
+                        <div x-show="art91ReviewLoading" class="p-4 text-center text-slate-400">Analyse des marges et multi-natures en cours...</div>
+                        <template x-for="rv in filteredArt91Review" :key="'rev-' + rv.award_id">
+                            <div class="px-3 py-2.5 space-y-1.5 text-[11px]">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="min-w-0 flex-1 space-y-0.5">
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <span x-show="rv.match_status === 'review'" class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-mono text-[10px]">
+                                                ⚖️ Marge <span x-text="rv.margin"></span>
+                                            </span>
+                                            <span x-show="rv.multi_nature_flag" class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 font-mono text-[10px]">
+                                                🔀 Multi-natures
+                                            </span>
+                                            <span class="font-semibold text-slate-100" x-text="rv.title"></span>
+                                        </div>
+                                        <div x-show="rv.detail_snippet" class="text-[10px] text-slate-400 line-clamp-2" x-text="rv.detail_snippet"></div>
+                                        <div class="text-[10px] font-mono text-slate-500"
+                                             x-text="(rv.buyer_name || '') + (rv.reference ? ' · ' + rv.reference : '') + ' · ' + Math.round((rv.amount_ttc || 0) / 1000) + 'k DH'"></div>
+                                    </div>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2 pt-1">
+                                    <button type="button" @click="confirmArt91ReviewItem(rv, rv.code)"
+                                            class="px-2 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-200 text-[10px] font-mono">
+                                        ✓ #1 <span x-text="rv.code"></span> (<span x-text="rv.score"></span>)
+                                    </button>
+                                    <button type="button" x-show="rv.runner_up_code" @click="confirmArt91ReviewItem(rv, rv.runner_up_code)"
+                                            class="px-2 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 text-[10px] font-mono">
+                                        ✓ #2 <span x-text="rv.runner_up_code"></span> (<span x-text="rv.runner_up_score"></span>)
+                                    </button>
+                                </div>
+                            </div>
+                        </template>
+                        <div x-show="!art91ReviewLoading && filteredArt91Review.length === 0" class="px-3 py-4 text-center text-slate-500">
+                            Aucun cas ambigu ou multi-natures détecté.
+                        </div>
                     </div>
                 </div>
             </div>

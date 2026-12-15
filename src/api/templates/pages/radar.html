@@ -2184,6 +2184,16 @@
                                                     <span x-show="(!bdc.legal_nature_code || bdc.legal_nature_code === 'unresolved') && bdc.suggested_legal_label"
                                                           class="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300"
                                                           x-text="'Sugg: ' + bdc.suggested_legal_label"></span>
+                                                    <span x-show="(bdc.legal_nature_match_status || bdc.suggested_match_status) === 'review'"
+                                                          :title="'Score ' + (bdc.suggested_score || 0) + ' · Marge ' + (bdc.suggested_margin || 0)"
+                                                          class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">
+                                                        ⚖️ À vérifier
+                                                    </span>
+                                                    <span x-show="bdc.multi_nature_flag"
+                                                          :title="'Seconde nature détectée : ' + (bdc.suggested_runner_up || '')"
+                                                          class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 font-semibold">
+                                                        🔀 Multi-natures
+                                                    </span>
                                                     <button type="button" @click="openCatRequestModal(bdc)"
                                                             class="px-1.5 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 font-semibold">
                                                         ✏️ Catégorie
@@ -2241,6 +2251,16 @@
                                         <span x-show="(!aw.legal_nature_code || aw.legal_nature_code === 'unresolved') && aw.suggested_legal_label"
                                               class="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300"
                                               x-text="'Sugg: ' + aw.suggested_legal_label"></span>
+                                        <span x-show="(aw.legal_nature_match_status || aw.suggested_match_status) === 'review'"
+                                              :title="'Score ' + (aw.suggested_score || 0) + ' · Marge ' + (aw.suggested_margin || 0)"
+                                              class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">
+                                            ⚖️ À vérifier
+                                        </span>
+                                        <span x-show="aw.multi_nature_flag"
+                                              :title="'Seconde nature détectée : ' + (aw.suggested_runner_up || '')"
+                                              class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 font-semibold">
+                                            🔀 Multi-natures
+                                        </span>
                                         <button type="button" @click="openCatRequestModal(aw)"
                                                 class="px-1.5 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 font-semibold">
                                             ✏️ Catégorie

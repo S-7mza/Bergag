@@ -150,6 +150,11 @@ class Award(Base):
     legal_nature_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     art91_mapping_version: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
     art91_mapping_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    legal_nature_source: Mapped[Optional[str]] = mapped_column(String(24), nullable=True, index=True)
+    legal_nature_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    legal_nature_margin: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    legal_nature_runner_up: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    legal_nature_match_status: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     scraped_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 
         server_default=func.now(), 

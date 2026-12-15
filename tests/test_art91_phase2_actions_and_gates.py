@@ -1,0 +1,103 @@
+"""Phase 2 tests: title action axis, scoped exclusions vs soft negatives, macro calibration, and abstention gate."""
+from __future__ import annotations
+
+from src.engine.art91_mapping import (
+    detect_title_action,
+    load_art91_mappings,
+    match_annexe4_signals,
+)
+
+
+def test_detect_title_action_separates_purchase_install_maintenance_and_purpose_clauses():
+    assert detect_title_action("Achat d'ordinateurs portables") == "fourniture"
+    assert detect_title_action("Fourniture de tuyaux PEHD destinés aux travaux d'entretien") == "fourniture"
+    assert detect_title_action("Fourniture et pose d'ascenseurs") == "installation"
+    assert detect_title_action("Maintenance du matériel informatique et infogérance") == "maintenance"
+    assert detect_title_action("Travaux d'entretien et de réparation des bâtiments administratifs") == "travaux"
+    assert detect_title_action("Mission d'AMOA et élaboration des études techniques") == "etude"
+    assert detect_title_action("Prestation de nettoyage des locaux et gardiennage") == "service"
+    assert detect_title_action("Affermage et exploitation du marché de gros") == "concession"
+
+
+def test_scoped_exclusions_and_soft_negative_signals_do_not_blindly_delete_detail_hits():
+    mini_cat = {
+        "annexe4_fourn_bureau_test": {
+            "macro_category": "Fournitures",
+            "default_work_type": "fourniture",
+            "label": "Fournitures de bureau",
+            "line_item_signals": {
+                "priority": ["fourniture de bureau"],
+                "strong": ["notebook", "papier a4"],
+            },
+            "title_exclusions": ["prestation d'impression"],
+            "negative_signals": ["imprimerie"],
+            "line_item_exclusions": ["impression de brochures"],
+        }
+    }
+
+    # If the exclusion only sits in a secondary detail line (not the title), soft penalty applies
+    # instead of killing a clear "Achat de fourniture de bureau" title.
+    res = match_annexe4_signals(
+        "Achat de fourniture de bureau | Notebook A5 et impression de brochures corporate",
+        mini_cat,
+        title_text="Achat de fourniture de bureau",
+        designations_text="Notebook A5 | impression de brochures corporate",
+    )
+    assert res is not None
+    assert res["code"] == "annexe4_fourn_bureau_test"
+
+    # When title itself explicitly triggers title_exclusions or title-level line_item_exclusions, hard veto blocks it.
+    vetoed = match_annexe4_signals(
+        "Prestation d'impression de brochures | papier A4",
+        mini_cat,
+        title_text="Prestation d'impression de brochures",
+        designations_text="papier A4",
+    )
+    assert vetoed is None
+
+
+def test_macro_category_hint_penalizes_cross_macro_but_does_not_hard_block_annexe4():
+    load_art91_mappings.cache_clear()
+    cat = load_art91_mappings()["annexe4_catalog"]
+
+    # Legal Annexe 4 rule: buying trees/plants is legally Travaux (espaces verts) even when
+    # the portal files it under Fournitures. Strong domain evidence overcomes the -2.5 macro penalty.
+    trees = match_annexe4_signals(
+        "Achat d'arbres et de plantes | Ficus Retusa Nitida",
+        cat,
+        macro_category_hint="Fournitures",
+        title_text="Achat d'arbres et de plantes",
+        designations_text="Ficus Retusa Nitida",
+    )
+    assert trees is not None
+    assert trees["code"] == "annexe4_trav_espaces_verts"
+
+
+def test_abstention_margin_gate_flags_review_and_strict_mode_drops_uncertain():
+    mini_cat = {
+        "annexe4_cat_x": {
+            "macro_category": "Fournitures",
+            "label": "Category X",
+            "line_item_signals": {"strong": ["equipement audio"]},
+            "line_item_exclusions": [],
+        },
+        "annexe4_cat_y": {
+            "macro_category": "Fournitures",
+            "label": "Category Y",
+            "line_item_signals": {"strong": ["equipement video"]},
+            "line_item_exclusions": [],
+        },
+    }
+    # Near tie (margin = 0.0 < 1.5) -> "review" status with runner_up telemetry; strict mode returns None
+    near_tie = match_annexe4_signals("Achat equipement audio et equipement video", mini_cat)
+    assert near_tie is not None
+    assert near_tie["match_status"] == "review"
+    assert near_tie["margin"] == 0.0
+    assert near_tie["runner_up_code"] in {"annexe4_cat_x", "annexe4_cat_y"}
+
+    strict = match_annexe4_signals(
+        "Achat equipement audio et equipement video",
+        mini_cat,
+        return_review_as_unresolved=True,
+    )
+    assert strict is None

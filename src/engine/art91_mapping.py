@@ -7,16 +7,18 @@ Strict separation from commercial Before-Sales analytics:
 """
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
+from collections import defaultdict
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 import yaml
 
-ART91_MAPPING_VERSION = "2026.12.annexe4.v6"
+ART91_MAPPING_VERSION = "2026.12.annexe4.v7"
 UNRESOLVED_CODE = "unresolved"
 STATUTORY_MACRO_CATEGORIES = ("Travaux", "Fournitures", "Services")
 DEFAULT_MAPPINGS_PATH = Path(__file__).resolve().parent.parent / "profiles" / "art91_mappings.yaml"
@@ -240,7 +242,62 @@ def _strip_accents_lower(text: str) -> str:
 
 
 _SIGNAL_PATTERN_CACHE: Dict[str, re.Pattern] = {}
-_CATEGORY_REGEX_CACHE: Dict[str, list[Dict[str, Any]]] = {}
+_CATEGORY_REGEX_CACHE: Dict[str, Dict[str, Any]] = {}
+_SHORT_PLURAL_NOUNS = {"kit", "lit", "sac", "bac", "lot", "pot", "rat", "fut"}
+
+
+def build_art91_text_bundle(
+    title_text: Optional[str],
+    line_items: Optional[Iterable[Any]] = None,
+    *,
+    max_designations_chars: int = 2500,
+    max_specs_chars: int = 2000,
+) -> Dict[str, str]:
+    """
+    Unified text extractor shared across `buyer_radar.py`, `profiles.py`, and CI evals.
+    Keeps `title`, `designation`, and `technical_specs` separate with consistent char caps
+    instead of truncating at arbitrary 6x120 vs 1200 limits.
+    """
+    clean_title = re.sub(r"\s+", " ", (title_text or "").strip())
+    desig_parts: list[str] = []
+    spec_parts: list[str] = []
+    preview_parts: list[str] = []
+
+    if line_items:
+        for row in line_items:
+            desig = ""
+            spec = ""
+            if isinstance(row, Mapping):
+                desig = str(row.get("designation") or "").strip()
+                spec = str(row.get("technical_specs") or "").strip()
+            elif isinstance(row, (tuple, list)):
+                desig = str(row[0] or "").strip() if len(row) > 0 and row[0] is not None else ""
+                spec = str(row[1] or "").strip() if len(row) > 1 and row[1] is not None else ""
+            else:
+                desig = str(getattr(row, "designation", None) or "").strip()
+                spec = str(getattr(row, "technical_specs", None) or "").strip()
+
+            if desig:
+                desig_parts.append(re.sub(r"\s+", " ", desig))
+            if spec:
+                spec_parts.append(re.sub(r"\s+", " ", spec))
+            joined = " ".join(p for p in (desig, spec) if p).strip()
+            if joined:
+                preview_parts.append(re.sub(r"\s+", " ", joined))
+
+    designations_text = " | ".join(desig_parts)[:max_designations_chars]
+    specs_text = " | ".join(spec_parts)[:max_specs_chars]
+    detail_text = " | ".join(preview_parts)[: max_designations_chars + max_specs_chars]
+    combined_text = " ".join(p for p in (clean_title, designations_text, specs_text) if p).strip()
+
+    return {
+        "title_text": clean_title,
+        "designations_text": designations_text,
+        "specs_text": specs_text,
+        "detail_text": detail_text,
+        "detail_snippet": detail_text[:320],
+        "combined_text": combined_text,
+    }
 
 
 def _compile_phrase_fragment(term: str) -> str:
@@ -257,11 +314,18 @@ def _compile_phrase_fragment(term: str) -> str:
             else:
                 out.append(r"\s+")
         else:
-            ep = re.escape(ch)
-            if ch.isalpha() and len(ch) >= 5 and not ch.endswith(("s", "x")):
-                out.append(f"{ep}(?:s|x)?")
+            if ch.isalpha() and len(ch) >= 6 and ch.endswith("eaux"):
+                out.append(f"{re.escape(ch[:-1])}x?")
+            elif ch.isalpha() and len(ch) >= 5 and ch.endswith("eau"):
+                out.append(f"{re.escape(ch)}x?")
+            elif ch.isalpha() and len(ch) >= 5 and ch.endswith("au"):
+                out.append(f"{re.escape(ch)}x?")
+            elif ch.isalpha() and len(ch) >= 5 and not ch.endswith(("s", "x")):
+                out.append(f"{re.escape(ch)}(?:s|x)?")
+            elif ch.lower() in _SHORT_PLURAL_NOUNS:
+                out.append(f"{re.escape(ch)}s?")
             else:
-                out.append(ep)
+                out.append(re.escape(ch))
     return "".join(out)
 
 
@@ -284,7 +348,10 @@ def _catalog_fingerprint(cat: Mapping[str, Any]) -> str:
         sigs = meta.get("line_item_signals") if isinstance(meta.get("line_item_signals"), dict) else {}
         tup = (
             code,
+            str(meta.get("default_work_type") or ""),
+            tuple(meta.get("title_exclusions") or ()),
             tuple(meta.get("line_item_exclusions") or ()),
+            tuple(meta.get("negative_signals") or ()),
             tuple(meta.get("annexe4_exact_strings") or ()),
             tuple(sigs.get("priority") or sigs.get("high_weight") or ()),
             tuple(sigs.get("strong") or ()),
@@ -294,13 +361,55 @@ def _catalog_fingerprint(cat: Mapping[str, Any]) -> str:
     return f"{len(cat)}:{h}"
 
 
-def _get_compiled_catalog(cat: Mapping[str, Any]) -> list[Dict[str, Any]]:
+def _norm_token_stem(tok: str) -> str:
+    if len(tok) >= 6 and tok.endswith("eaux"):
+        return tok[:-1]
+    if len(tok) >= 5 and tok.endswith("x"):
+        return tok[:-1]
+    if len(tok) >= 5 and tok.endswith("s") and not tok.endswith("ss"):
+        return tok[:-1]
+    if len(tok) == 4 and tok.endswith("s") and tok[:-1] in _SHORT_PLURAL_NOUNS:
+        return tok[:-1]
+    return tok
+
+
+def _norm_surface_key(text: str) -> str:
+    s = re.sub(r"\s+", " ", _strip_accents_lower(text)).strip()
+    if not s:
+        return ""
+    return " ".join(_norm_token_stem(tok) for tok in s.split())
+
+
+def _get_compiled_catalog(cat: Mapping[str, Any]) -> Dict[str, Any]:
     fp = _catalog_fingerprint(cat)
     cached = _CATEGORY_REGEX_CACHE.get(fp)
     if cached is not None:
         return cached
     if len(_CATEGORY_REGEX_CACHE) >= 8:
         _CATEGORY_REGEX_CACHE.clear()
+
+    term_cat_freq: Dict[str, set[str]] = defaultdict(set)
+    for code, meta in cat.items():
+        if not isinstance(meta, dict):
+            continue
+        sigs = meta.get("line_item_signals") if isinstance(meta.get("line_item_signals"), dict) else {}
+        all_terms = (
+            list(meta.get("annexe4_exact_strings") or [])
+            + list(sigs.get("priority") or [])
+            + list(sigs.get("high_weight") or [])
+            + list(sigs.get("strong") or [])
+            + list(sigs.get("contextual") or [])
+        )
+        for raw_t in all_terms:
+            sk = _norm_surface_key(str(raw_t or ""))
+            if sk:
+                term_cat_freq[sk].add(code)
+
+    idf_map: Dict[str, float] = {
+        sk: 1.0 / math.log2(1.0 + len(codes))
+        for sk, codes in term_cat_freq.items()
+    }
+
     compiled: list[Dict[str, Any]] = []
     for code, meta in cat.items():
         if not isinstance(meta, dict):
@@ -311,14 +420,161 @@ def _get_compiled_catalog(cat: Mapping[str, Any]) -> list[Dict[str, Any]]:
             "code": code,
             "label": meta.get("label") or code,
             "macro_category": meta.get("macro_category"),
+            "default_work_type": str(meta.get("default_work_type") or "").strip().lower(),
+            "title_excl_pat": _build_group_pattern(list(meta.get("title_exclusions") or [])),
             "excl_pat": _build_group_pattern(list(meta.get("line_item_exclusions") or [])),
+            "neg_pat": _build_group_pattern(list(meta.get("negative_signals") or [])),
             "exact_pat": _build_group_pattern(list(meta.get("annexe4_exact_strings") or [])),
             "priority_pat": _build_group_pattern(priority_terms),
             "strong_pat": _build_group_pattern(list(sigs.get("strong") or [])),
             "ctx_pat": _build_group_pattern(list(sigs.get("contextual") or [])),
         })
-    _CATEGORY_REGEX_CACHE[fp] = compiled
-    return compiled
+    bundle = {"entries": compiled, "idf_map": idf_map}
+    _CATEGORY_REGEX_CACHE[fp] = bundle
+    return bundle
+
+
+_ACTION_COMPAT: Dict[str, Dict[str, float]] = {
+    "fourniture": {
+        "fourniture": 3.0,
+        "installation": -1.5,
+        "maintenance": -3.5,
+        "service": -2.5,
+        "etude": -3.5,
+        "travaux": -2.0,
+        "concession": -4.0,
+    },
+    "installation": {
+        "installation": 3.0,
+        "travaux": 2.0,
+        "fourniture": -2.5,
+        "maintenance": -3.0,
+        "service": -2.5,
+        "etude": -3.5,
+        "concession": -4.0,
+    },
+    "maintenance": {
+        "maintenance": 3.0,
+        "fourniture": -3.5,
+        "installation": -3.0,
+        "travaux": -1.5,
+        "etude": -3.0,
+        "service": -1.0,
+        "concession": -4.0,
+    },
+    "travaux": {
+        "travaux": 3.0,
+        "installation": 2.0,
+        "fourniture": -2.5,
+        "etude": -3.5,
+        "service": -2.0,
+        "maintenance": -1.0,
+        "concession": -4.0,
+    },
+    "service": {
+        "service": 3.0,
+        "maintenance": 1.0,
+        "etude": 0.5,
+        "fourniture": -2.5,
+        "travaux": -2.5,
+        "installation": -2.5,
+        "concession": -3.0,
+    },
+    "etude": {
+        "etude": 3.5,
+        "fourniture": -3.5,
+        "travaux": -3.0,
+        "installation": -3.5,
+        "maintenance": -2.5,
+        "concession": -4.0,
+    },
+    "concession": {
+        "concession": 4.0,
+        "fourniture": -4.0,
+        "travaux": -4.0,
+        "installation": -4.0,
+        "maintenance": -4.0,
+        "service": -2.0,
+        "etude": -4.0,
+    },
+}
+
+_CLAUSE_SPLIT_RE = re.compile(
+    r"\b(?:destines?\s+aux?|destinees?\s+aux?|au\s+profit\s+de|pour\s+le\s+compte|"
+    r"pour\s+(?:l['\s]?amenagement|les?\s+travaux|la\s+realisation|l['\s]?entretien|les\s+besoins|la\s+commune))\b"
+)
+
+
+def detect_title_action(title_text: Optional[str]) -> Optional[str]:
+    """
+    Extracts primary procurement intent from the object title (ignoring trailing purpose
+    clauses like 'destines aux travaux...' / 'pour l'amenagement...' that describe downstream usage).
+    """
+    norm = _strip_accents_lower(title_text or "").strip()
+    if not norm:
+        return None
+    head = _CLAUSE_SPLIT_RE.split(norm, maxsplit=1)[0].strip() or norm
+
+    if re.search(r"\b(?:affermage|gestion\s+deleguee|occupation\s+du\s+domaine\s+public|concession)\b", head):
+        return "concession"
+    if re.search(
+        r"\b(?:(?:achat|acquisition|fourniture)\s+et\s+(?:pose|installation|mise\s+en\s+service)|"
+        r"travaux\s+d['\s]?installation|installation\s+et\s+mise\s+en\s+service)\b",
+        head,
+    ):
+        return "installation"
+    if re.search(
+        r"\b(?:etudes?\s+(?:techniques?|de\s+diagnostic|geotechniques?|relatives?)|"
+        r"mission\s+d['\s]?amoa|assistance\s+a\s+maitrise\s+d['\s]?ouvrage|amoa|"
+        r"audit|expertise\s+technique|leves?\s+topographiques?|formation\s+(?:des|du|continue)|"
+        r"renforcement\s+des\s+capacites)\b",
+        head,
+    ):
+        return "etude"
+    if re.search(
+        r"\b(?:billet\s+d['\s]?avion|titre\s+de\s+transport|hebergement|hotellerie|restauration|pause[-\s]?cafe|traiteur)\b",
+        head,
+    ):
+        return "service"
+    if re.search(r"^(?:achat|acquisition|approvisionnement|fournitures?\s+(?:de|du|des|d'))\b", head):
+        return "fourniture"
+    if re.search(r"\b(?:maintenance|infogerance|depannage|vidange|rechargement|remise\s+a\s+niveau|reparation)\b", head):
+        if re.search(r"\b(?:voirie|chaussee|voies|pistes?|batiments?|immeubles?|ouvrage)\b", head) and "travaux" in head:
+            return "travaux"
+        return "maintenance"
+    if re.search(r"\bentretien(?:\s+annuel|\s+courant|\s+et\s+reparation|\s+preventi[fv]e?)?\b", head):
+        if re.search(
+            r"\b(?:espaces?\s+verts?|voirie|voies|pistes?|batiments?|immeubles?|locaux\s+administratifs|logements?|ouvrage)\b",
+            head,
+        ) and not re.search(r"\b(?:nettoyage|gardiennage|climatiseur|climatisation|ascenseur|vehicule|materiel\s+(?:informatique|de\s+bureau)|mobilier)\b", head):
+            return "travaux"
+        if re.search(r"\b(?:nettoyage|gardiennage)\b", head):
+            return "service"
+        return "maintenance"
+    if re.search(
+        r"\b(?:travaux\s+d['\s]?(?:amenagement|construction|rehabilitation|refection|peinture|voirie|vrd|genie\s+civil|assainissement|elagage|entretien)|"
+        r"amenagement\s+(?:des|du|d['\s]|interieur)|genie\s+civil)\b",
+        head,
+    ):
+        return "travaux"
+    if re.search(
+        r"\b(?:location\s+d|prestations?\s+d|nettoyage\s+des?\s+locaux|gardiennage|restauration|hebergement|"
+        r"hotellerie|pause[-\s]?cafe|traiteur|billet\s+d['\s]?avion|analyses?\s+medicales?|impression\s+d)\b",
+        head,
+    ):
+        return "service"
+    if re.search(r"^(?:achat|acquisition|fournitures?\s+d|fourniture\s+d|approvisionnement)\b", head) or re.search(
+        r"\b(?:achat\s+d|acquisition\s+d|fourniture\s+de\s+(?:materiel|fournitures|produits|denrees|carburant|mobilier|tuyaux|pieces|tenues|equipements?))\b",
+        head,
+    ):
+        return "fourniture"
+    if "travaux" in head:
+        return "travaux"
+    return None
+
+
+def _spans_overlap(a: Tuple[int, int], b: Tuple[int, int]) -> bool:
+    return not (a[1] <= b[0] or a[0] >= b[1])
 
 
 def match_annexe4_signals(
@@ -327,79 +583,190 @@ def match_annexe4_signals(
     *,
     macro_category_hint: Optional[str] = None,
     title_text: Optional[str] = None,
+    designations_text: Optional[str] = None,
+    specs_text: Optional[str] = None,
+    min_score: float = 1.0,
+    min_accept_score: float = 4.5,
+    min_margin: float = 1.5,
+    return_review_as_unresolved: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
-    Advisory matcher using `annexe4_exact_strings`, `line_item_signals` (priority/strong/contextual),
-    and `line_item_exclusions` over combined title + line-item detail text.
-    Uses compiled per-category word-boundary regexes and requires >=1 exact/priority/strong match
-    or >=2 contextual matches to prevent single-token false positives.
+    Span-masked, IDF-weighted, action-calibrated matcher over `annexe4_exact_strings`,
+    `line_item_signals` (priority/strong/contextual), scoped exclusions (`title_exclusions`,
+    `line_item_exclusions`), and soft `negative_signals`.
+    Returns top candidate with `match_status` (`accepted` | `review`), `runner_up_code`,
+    `margin`, `detected_action`, and `confidence`, or `None` if unresolved.
     """
     norm_txt = _strip_accents_lower(text or "")
-    if not norm_txt.strip():
-        return None
     norm_title = _strip_accents_lower(title_text or "") if title_text else ""
-    cat = dict(annexe4_catalog) if annexe4_catalog is not None else dict(load_art91_mappings().get("annexe4_catalog") or {})
-    compiled = _get_compiled_catalog(cat)
-    macro_hint_norm = _strip_accents_lower(macro_category_hint or "").strip()
-    best: Optional[Dict[str, Any]] = None
-    best_score = 0
+    norm_desig = _strip_accents_lower(designations_text or "") if designations_text else ""
+    norm_specs = _strip_accents_lower(specs_text or "") if specs_text else ""
 
-    for entry in compiled:
-        excl_pat = entry["excl_pat"]
-        if excl_pat is not None and excl_pat.search(norm_txt):
+    if not any(s.strip() for s in (norm_txt, norm_title, norm_desig, norm_specs)):
+        return None
+
+    has_sections = bool(norm_desig.strip() or norm_specs.strip())
+    if has_sections:
+        sections: list[Tuple[str, str, float]] = []
+        if norm_title.strip():
+            sections.append(("title", norm_title, 1.5))
+        if norm_desig.strip():
+            sections.append(("desig", norm_desig, 1.15))
+        if norm_specs.strip():
+            sections.append(("specs", norm_specs, 0.75))
+        full_norm = " ".join(s for _, s, _ in sections)
+    else:
+        sections = [("combined", norm_txt, 1.0)]
+        full_norm = norm_txt
+
+    title_scope = norm_title.strip() if norm_title.strip() else norm_txt[:180].strip()
+    detected_action = detect_title_action(title_scope)
+
+    cat = dict(annexe4_catalog) if annexe4_catalog is not None else dict(load_art91_mappings().get("annexe4_catalog") or {})
+    compiled_bundle = _get_compiled_catalog(cat)
+    entries = compiled_bundle["entries"]
+    idf_map: Dict[str, float] = compiled_bundle["idf_map"]
+
+    macro_hint_norm = _strip_accents_lower(macro_category_hint or "").strip()
+    candidates: list[Dict[str, Any]] = []
+
+    tier_defs = (
+        ("exact_pat", 6.0, True),
+        ("priority_pat", 5.0, True),
+        ("strong_pat", 3.0, True),
+        ("ctx_pat", 1.0, False),
+    )
+
+    for entry in entries:
+        title_excl_pat = entry["title_excl_pat"]
+        if title_excl_pat is not None and title_scope and title_excl_pat.search(title_scope):
             continue
-        score = 0
+
+        excl_pat = entry["excl_pat"]
+        excl_penalty = 0.0
+        if excl_pat is not None:
+            if title_scope and excl_pat.search(title_scope):
+                continue
+            detail_excl_hits = list(dict.fromkeys(excl_pat.findall(full_norm)))
+            if detail_excl_hits:
+                excl_penalty += min(6.0, 3.0 * len(detail_excl_hits))
+
+        # Track best weighted contribution per unique normalized term surface across sections
+        strong_terms: Dict[str, float] = {}
+        ctx_terms: Dict[str, float] = {}
+        matched_display: list[str] = []
+        seen_display: set[str] = set()
         strong_hits = 0
         contextual_hits = 0
-        matched: list[str] = []
 
-        if entry["exact_pat"] is not None:
-            hits = list(dict.fromkeys(entry["exact_pat"].findall(norm_txt)))
-            if hits:
-                score += 6 * len(hits)
-                strong_hits += len(hits)
-                matched.extend(hits)
-        if entry["priority_pat"] is not None:
-            hits = list(dict.fromkeys(entry["priority_pat"].findall(norm_txt)))
-            if hits:
-                score += 5 * len(hits)
-                strong_hits += len(hits)
-                matched.extend(hits)
-        if entry["strong_pat"] is not None:
-            hits = list(dict.fromkeys(entry["strong_pat"].findall(norm_txt)))
-            if hits:
-                score += 3 * len(hits)
-                strong_hits += len(hits)
-                matched.extend(hits)
-        if entry["ctx_pat"] is not None:
-            hits = list(dict.fromkeys(entry["ctx_pat"].findall(norm_txt)))
-            if hits:
-                score += len(hits)
-                contextual_hits += len(hits)
-                matched.extend(hits)
+        for _sec_name, sec_txt, sec_mult in sections:
+            occupied: list[Tuple[int, int]] = []
+            for pat_key, base_w, is_strong in tier_defs:
+                pat = entry[pat_key]
+                if pat is None:
+                    continue
+                for m in pat.finditer(sec_txt):
+                    sp = m.span()
+                    if any(_spans_overlap(sp, prev) for prev in occupied):
+                        continue
+                    occupied.append(sp)
+                    raw_hit = m.group(0).strip()
+                    sk = _norm_surface_key(raw_hit)
+                    if not sk:
+                        continue
+                    idf = idf_map.get(sk, 1.0)
+                    term_score = base_w * sec_mult * idf
+                    if is_strong:
+                        if sk not in strong_terms:
+                            strong_hits += 1
+                        if term_score > strong_terms.get(sk, 0.0):
+                            strong_terms[sk] = term_score
+                    else:
+                        if sk not in strong_terms and sk not in ctx_terms:
+                            contextual_hits += 1
+                        if term_score > ctx_terms.get(sk, 0.0):
+                            ctx_terms[sk] = term_score
+                    if raw_hit not in seen_display:
+                        seen_display.add(raw_hit)
+                        matched_display.append(raw_hit)
 
         if strong_hits == 0 and contextual_hits < 2:
             continue
 
+        # Sublinear dampening on contextual hits so huge lexicons cannot swamp targeted hits
+        ctx_sorted = sorted(ctx_terms.values(), reverse=True)
+        ctx_score = sum(v / (1.0 + 0.15 * idx) for idx, v in enumerate(ctx_sorted))
+        score = sum(strong_terms.values()) + ctx_score - excl_penalty
+
+        neg_pat = entry["neg_pat"]
+        if neg_pat is not None:
+            neg_hits = list(dict.fromkeys(neg_pat.findall(full_norm)))
+            if neg_hits:
+                score -= min(7.0, 3.5 * len(neg_hits))
+
+        title_strong_hits = 0
         if norm_title:
-            title_anchor = (
-                (entry["exact_pat"] is not None and entry["exact_pat"].search(norm_title))
-                or (entry["priority_pat"] is not None and entry["priority_pat"].search(norm_title))
-                or (entry["strong_pat"] is not None and entry["strong_pat"].search(norm_title))
-            )
-            if title_anchor:
-                score += 2
+            title_occupied: list[Tuple[int, int]] = []
+            for pat_key in ("exact_pat", "priority_pat", "strong_pat"):
+                t_pat = entry[pat_key]
+                if t_pat is None:
+                    continue
+                for tm in t_pat.finditer(norm_title):
+                    sp = tm.span()
+                    if any(_spans_overlap(sp, prev) for prev in title_occupied):
+                        continue
+                    title_occupied.append(sp)
+                    title_strong_hits += 1
+            if not has_sections and title_strong_hits > 0:
+                score += 1.5 * min(title_strong_hits, 2)
 
-        if macro_hint_norm and _strip_accents_lower(str(entry.get("macro_category") or "")).strip() == macro_hint_norm:
-            score += 3
+        entry_work = entry.get("default_work_type") or ""
+        if detected_action and entry_work:
+            score += _ACTION_COMPAT.get(detected_action, {}).get(entry_work, 0.0)
 
-        if score > best_score:
-            best_score = score
-            best = {
-                "code": entry["code"],
-                "label": entry["label"],
-                "macro_category": entry["macro_category"],
-                "score": score,
-                "matched_signals": matched[:5],
-            }
+        entry_macro_norm = _strip_accents_lower(str(entry.get("macro_category") or "")).strip()
+        if macro_hint_norm in ("travaux", "fournitures", "services") and entry_macro_norm in ("travaux", "fournitures", "services"):
+            if entry_macro_norm == macro_hint_norm:
+                score += 3.0
+            else:
+                score -= 2.5
+
+        if score < min_score:
+            continue
+
+        max_span_len = max((len(s) for s in matched_display), default=0)
+        candidates.append({
+            "code": entry["code"],
+            "label": entry["label"],
+            "macro_category": entry["macro_category"],
+            "score": round(score, 2),
+            "matched_signals": matched_display[:5],
+            "_title_hits": title_strong_hits,
+            "_max_span_len": max_span_len,
+        })
+
+    if not candidates:
+        return None
+
+    candidates.sort(key=lambda c: (-c["score"], -c["_title_hits"], -c["_max_span_len"]))
+    best = {k: v for k, v in candidates[0].items() if not k.startswith("_")}
+    if len(candidates) > 1:
+        second = candidates[1]
+        best["runner_up_code"] = second["code"]
+        best["runner_up_label"] = second["label"]
+        best["runner_up_score"] = second["score"]
+        best["margin"] = round(best["score"] - second["score"], 2)
+    else:
+        best["runner_up_code"] = None
+        best["runner_up_label"] = None
+        best["runner_up_score"] = 0.0
+        best["margin"] = best["score"]
+
+    is_clear = best["score"] >= min_accept_score and (len(candidates) == 1 or best["margin"] >= min_margin)
+    best["match_status"] = "accepted" if is_clear else "review"
+    best["detected_action"] = detected_action
+    best["confidence"] = round(min(0.99, max(0.35, 0.45 + 0.04 * best["score"] + 0.04 * min(best["margin"], 5.0))), 2)
+
+    if return_review_as_unresolved and best["match_status"] != "accepted":
+        return None
     return best
