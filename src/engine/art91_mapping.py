@@ -589,12 +589,14 @@ def detect_title_action(title_text: Optional[str]) -> Optional[str]:
         head,
     ):
         return "etude"
-    if re.search(r"^(?:location\s+d)\b", head):
+    if re.search(r"^(?:location\s+d(?:e|u|es|'))\b", head):
+        return "service"
+    if re.search(r"\b(?:travaux\s+d['\s]?(?:impression|edition)|prestations?\s+d['\s]?impression)\b", head):
         return "service"
     if (
         re.search(
             r"\b(?:billet\s+d['\s]?avion|titre\s+de\s+transport|hebergement|hotellerie|restauration|"
-            r"pause[-\s]?cafe|traiteur|stand\s+d['\s]?exposition|"
+            r"pause[-\s]?cafe|traiteur|stand\s+d['\s]?exposition|grand\s+menage|"
             r"(?:amenagement|equipement|fabrication|location)\s+(?:du|de|d['\s]?)\s*stands?|"
             r"(?:demande|realisation)\s+d['\s]?analyses?|"
             r"analyses?\s+(?:physico[-\s]?chimiques?|microbiologiques?|biologiques?|medicales?))\b",
@@ -611,12 +613,18 @@ def detect_title_action(title_text: Optional[str]) -> Optional[str]:
     if re.search(r"^(?:refection|travaux\s+de\s+refection)\b", head):
         return "travaux"
     if re.search(r"\b(?:maintenance|infogerance|depannage|vidange|rechargement|remise\s+a\s+niveau|reparation)\b", head):
-        if re.search(r"\b(?:voirie|chaussee|voies|pistes?|batiments?|immeubles?|ouvrage)\b", head) and "travaux" in head:
+        if re.search(
+            r"\b(?:points?\s+d['\s]?eau|installations?\s+d['\s]?eau|reseau(?:x)?\s+(?:d['\s]?eau|d['\s]?assainissement|d['\s]?eclairage)|eclairage\s+public)\b",
+            head,
+        ) or (
+            re.search(r"\b(?:voirie|chaussee|voies|pistes?|batiments?|immeubles?|ouvrage)\b", head) and "travaux" in head
+        ):
             return "travaux"
         return "maintenance"
     if re.search(r"\bentret?ien(?:\s+annuel|\s+courant|\s+et\s+reparation|\s+preventi[fv]e?)?\b", head):
         if re.search(
-            r"\b(?:espaces?\s+verts?|voirie|voies|pistes?|batiments?|immeubles?|locaux\s+administratifs|logements?|complexe|salles?|magasin|ouvrage)\b",
+            r"\b(?:espaces?\s+verts?|voirie|voies|pistes?|batiments?|immeubles?|locaux\s+administratifs|logements?|complexe|salles?|magasin|ouvrage|"
+            r"points?\s+d['\s]?eau|installations?\s+d['\s]?eau|reseau(?:x)?\s+(?:d['\s]?eau|d['\s]?assainissement|d['\s]?eclairage)|eclairage\s+public|puits)\b",
             head,
         ) and not re.search(r"\b(?:nettoyage|gardiennage|climatiseur|climatisation|ascenseur|vehicule|materiel\s+(?:informatique|de\s+bureau)|mobilier)\b", head):
             return "travaux"
@@ -630,8 +638,8 @@ def detect_title_action(title_text: Optional[str]) -> Optional[str]:
     ):
         return "travaux"
     if re.search(
-        r"\b(?:location\s+d|prestations?\s+d|nettoyage\s+des?\s+locaux|gardiennage|restauration|hebergement|"
-        r"hotellerie|pause[-\s]?cafe|traiteur|billet\s+d['\s]?avion|analyses?\s+medicales?|impression\s+d)\b",
+        r"\b(?:location\s+d(?:e|u|es|')|prestations?\s+d(?:e|u|es|')|nettoyage\s+des?\s+locaux|gardiennage|restauration|hebergement|"
+        r"hotellerie|pause[-\s]?cafe|traiteur|billet\s+d['\s]?avion|analyses?\s+medicales?|impression\s+d(?:e|u|es|'))\b",
         head,
     ):
         return "service"
@@ -1245,3 +1253,26 @@ def rank_annexe4_candidates(
         "detected_action": detected_action,
         "candidates": ranked,
     }
+
+
+def format_line_items_preview(
+    line_items: Optional[Sequence[Tuple[str, str]]],
+    *,
+    max_items: int = 12,
+    max_desig_chars: int = 180,
+    max_specs_chars: int = 220,
+) -> Tuple[list[Dict[str, str]], int]:
+    """Formats raw `(designation, technical_specs)` pairs for compact UI preview cards."""
+    if not line_items:
+        return [], 0
+    cleaned: list[Dict[str, str]] = []
+    for raw_pair in line_items:
+        des = " ".join(str(raw_pair[0] or "").split()) if len(raw_pair) > 0 else ""
+        spec = " ".join(str(raw_pair[1] or "").split()) if len(raw_pair) > 1 else ""
+        if not des and not spec:
+            continue
+        cleaned.append({
+            "designation": (des[: max_desig_chars - 1] + "…") if len(des) > max_desig_chars else des,
+            "specs": (spec[: max_specs_chars - 1] + "…") if len(spec) > max_specs_chars else spec,
+        })
+    return cleaned[:max_items], len(cleaned)

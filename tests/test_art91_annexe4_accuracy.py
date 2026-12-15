@@ -123,3 +123,50 @@ def test_annexe4_word_boundary_and_exclusion_anti_false_positive_guards():
     assert veh_suv is not None
     assert veh_suv["code"] == "annexe4_fourn_vehicules_engins"
     assert veh_suv["match_status"] == "accepted"
+
+
+def test_annexe4_closed_avis_wave_precision_and_recall():
+    load_art91_mappings.cache_clear()
+    cat = load_art91_mappings()["annexe4_catalog"]
+
+    cases = [
+        ("Achat de consommables dans le cadre du projet APRT 2026 OMAR", "Plaque universelle de prototypage électronique simple face substrat FR-4 pastilles cuivrées", "annexe4_fourn_it_materiel"),
+        ("ACHAT DE FOURNITURE TELECOMMUNICATION AU PROFIT DU SECRÉTARIAT GÉNÉRAL", "Poste ALCATEL 4035 | module d'extension | Poste ALCATEL 4020", "annexe4_fourn_it_materiel"),
+        ("ACQUISITION ET INSTALLATION D'UN TERMINAL DE COMMUNICATION SATELLITAIRE MARITIME", "Terminal de communication satellitaire maritime Thuraya MarineStar", "annexe4_fourn_it_materiel"),
+        ("Fourniture et pose de plaques signalétiques et de signalisation", "Fourniture et pose de plaque signalétique trilingue en support métallique", "annexe4_trav_equipements_techniques"),
+        ("Travaux d'installation des fontaines pour L'ESEF-BM", "Travaux d'installation d'une fontaine à eau potable réfrigérée en acier inoxydable", "annexe4_trav_equipements_techniques"),
+        ("Achat de Timbre Postaux du Maroc", "Timbre Postaux du Maroc", "annexe4_fourn_bureau_papeterie"),
+        ("Souscription d'abonnements annuels à un service cloud", "Creative Cloud Pro Abonnement annuel Photoshop Acrobat Pro", "annexe4_fourn_it_logiciels"),
+        ("Envoi de SMS transactionnels et d'OTP depuis la plateforme", "Envoi de SMS transactionnels et d'OTP", "annexe4_fourn_it_logiciels"),
+        ("Achat de films destiné au service de radiologie", "FILMS NUMERIQUES POUR DEVELOPPEMENT LASER SEC FUJIFILM", "annexe4_fourn_medicaments_reactifs"),
+        ("Achat d'instrumentation médico-technique", "CASSETTE DE STERILISATION A PEROXYDE D'HYDROGENE POUR STERILISATEUR PLASMA", "annexe4_fourn_medicaments_reactifs"),
+        ("ACHAT DE CONSOMABLES POUR LE BLOC OPERATOIRE", "Fil résorbable monofilament polydioxanone | Drain de Redon N°16", "annexe4_fourn_medicaments_reactifs"),
+        ("Achat de réactif dans le cadre du Projet 1458.", "Réactif Agarose | TAE Buffer | GeneRuler DNA ladder", "annexe4_fourn_medicaments_reactifs"),
+        ("Achat de Matières premières.", "Acide sulfurique concentré H2SO4 | Chlorure de sodium | Méthanol pur | Acétone pur", "annexe4_fourn_medicaments_reactifs"),
+        ("ACQUISITION D'EXTINCTEURS AU DIOXYDE DE CARBONE (CO2).", "FOURNITURE ET POSE D'EXTINCTEUR DIOXYDE DE CARBONE 10 KG", "annexe4_fourn_equipements_techniques_industriels"),
+        ("Acquisition de matériel électroportatif. Meuleuse d'angle sans fil.", "Meuleuse 18V batterie Li-Ion", "annexe4_fourn_equipements_techniques_industriels"),
+        ("Acquisition des pompes au profit de la commune", "Fourniture pompe DEVERSO 7.5 kW", "annexe4_fourn_equipements_techniques_industriels"),
+        ("ACHAT DE RATICIDES DESTINE AU SERVICE DE SANTE", "RATICIDE ANTICOAGULANT", "annexe4_fourn_hygiene_desinfection"),
+        ("acquisition des poubelles.", "acquisition des poubelles en plastique 240 litre", "annexe4_fourn_hygiene_desinfection"),
+        ("Entretien et réparation de véhicule de service", "DACIA LOGAN 4 injecteurs Pompe à eau", "annexe4_serv_entretien_vehicules"),
+        ("Réparation des motocycles", "Moteur complet de moto DOCKER C90", "annexe4_serv_entretien_vehicules"),
+        ("MAINTENANCE PREVENTIVE ET CORRECTIVE DES SYSTEMES DE CLIMATISATION", "Maintenance préventive et corrective des systèmes de climatisation", "annexe4_serv_entretien_clim_elec"),
+        ("ENTRETIEN ET LA REPARATION DES INSTALLATIONS DU SYSTEME DE PROTECTION CONTRE L'INCENDIE", "RECHARGE EXTINCTEUR 9 KG A POUDRE", "annexe4_serv_entretien_clim_elec"),
+        ("Entretien et réparation des matériels techniques pour l'hôpital provincial d'Azilal.", "Entretien et réparation du AUTOCLAVE 60L SHINVA", "annexe4_serv_entretien_clim_elec"),
+        ("Maintenance préventive et corrective des dispositifs de vidéo projection", "Vidéoprojecteur nettoyage optique", "annexe4_serv_entretien_it"),
+        ("Entretien et réparation du siège de la DPT à Tétouan", "Réparation cadres en bois | poncer et peindre les murs", "annexe4_trav_amenagement_entretien"),
+        ("Fourniture et pose de verre trempé de 10 mm d'épaisseur avec profilés en aluminium", "verre trempé transparent avec profilés en aluminium", "annexe4_trav_amenagement_entretien"),
+        ("L'équipe de préparation des repas des élèves de l'IMT", "Équipe de cuisson pour la préparation des repas des élèves", "annexe4_serv_impression_evenementiel"),
+        ("LA LOCATION, L'AMENAGEMENT ET L'EQUIPEMENT DE CHAPITEAU DU SALON REGIONAL", "LOCATION ET EQUIPEMENT DE CHAPITEAU", "annexe4_serv_impression_evenementiel"),
+        ("Réalisation d'une prise de vues aériennes par drone, établissement des ortho-images", "ortho-images et plans de restitution", "annexe4_serv_etudes_conseil_formation"),
+        ("Prestation de collecte, d'évacuation et de traitement réglementaire des déchets dangereux", "Collecte transport traitement déchets dangereux", "annexe4_serv_sante_analyses"),
+        ("Location d'une niveleuse pour l'aménagement des pistes", "Location d'une niveleuse avec chauffeur et carburant", "annexe4_serv_transport_courrier"),
+        ("Remorquage de la bouée océanographique", "Remorquage à l'aide d'un moyen nautique", "annexe4_serv_transport_courrier"),
+        ("ACHAT DE MATERIEL D’ENTRETIEN POINT D’EAU POUR LES PUITS ET POINTS D'EAU DANS DIFFERENTES ZONES DE LA COMMUNAUTE DE BOUKRAA", "", "annexe4_fourn_materiaux_outillage"),
+        ("Entretien d'installations d'eau publique", "", "annexe4_trav_vrd_eau_genie_civil"),
+        ("REPARATION DES POINTS D'EAU PUBLICS POUR LA COMMUNE BOUKRAA", "", "annexe4_trav_vrd_eau_genie_civil"),
+    ]
+    for title, desig, expected in cases:
+        res = match_annexe4_signals(f"{title} {desig}".strip(), cat, title_text=title, designations_text=desig or None)
+        assert res is not None, f"Still unclassified: {title}"
+        assert res["code"] == expected, f"{title} -> {res['code']} (expected {expected})"

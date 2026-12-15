@@ -102,9 +102,12 @@ radar:
   display_label: "Outillage & Quincaillerie"
   short_label: "Outillage"
   legacy_aliases: []
+  work_types:
+    - "fourniture"
   keywords:
     - "quincaillerie"
     - "outillage"
+    - "petit outillage"
     - "serrurerie"
     - "ferronnerie"
     - "compresseur"
@@ -112,4 +115,39 @@ radar:
     - "perceuse"
     - "meuleuse"
     - "caisse à outils"
+    - "valise à outils"
     - "boulonnerie"
+    - "échelles en aluminium"
+  signals:
+    priority:
+      - "petit outillage"
+      - "poste à souder"
+      - "caisse à outils"
+      - "valise à outils"
+      - "matériel d'atelier"
+      - "échelles en aluminium"
+      - "articles de quincaillerie"
+    strong:
+      - "quincaillerie"
+      - "outillage"
+      - "serrurerie"
+      - "ferronnerie"
+      - "compresseur"
+      - "perceuse"
+      - "meuleuse"
+      - "boulonnerie"
+      - "tronçonneuse"
+      - "cadenas"
+      - "escabeau"
+      - "brouette"
+    contextual:
+      - "atelier"
+      - "échelle"
+      - "serrure"
+  title_exclusions:
+    - "travaux de construction"
+    - "travaux d'aménagement"
+    - "gros œuvre"
+    - "plomberie sanitaire"
+    - "entretien automobile"
+  min_score: 2.0

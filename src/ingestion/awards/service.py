@@ -225,13 +225,30 @@ class AwardsIngestionService:
             self.session.add(award)
             logger.debug(f"Created new award {compound_key} [{winner_name}] -> #{tender_id or 'unlinked'}")
 
-        # 7. If linked to an active tender, transition its status
+        # 7. If linked to an active tender, transition its status and enrich sector with Tender context
+        main_cat_hint = award_data.get("main_category")
         if tender_id:
             stmt_tender = select(Tender).where(Tender.portal_id == tender_id)
             tender_res = await self.session.execute(stmt_tender)
             linked_tender = tender_res.scalar_one_or_none()
             if linked_tender:
                 linked_tender.status = "attribue" if status == "Attribué" else "infructueux"
+                if not main_cat_hint:
+                    main_cat_hint = getattr(linked_tender, "main_category", None)
+
+        raw_line_items = award_data.get("line_items")
+        if (main_cat_hint or raw_line_items) and getattr(award, "sector_source", None) != "manual":
+            from src.engine.art91_mapping import build_art91_text_bundle
+            from src.engine.award_enrichment import enrich_award
+
+            bundle = build_art91_text_bundle(title, raw_line_items if isinstance(raw_line_items, list) else None)
+            enrich_award(
+                award,
+                designations_text=bundle["designations_text"] or None,
+                specs_text=bundle["specs_text"] or None,
+                main_category=main_cat_hint,
+                legal_nature_code=getattr(award, "legal_nature_code", None),
+            )
 
         await self.session.flush()
         return award

@@ -3,7 +3,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Dict, Any, Optional
-from sqlalchemy import select, func, desc, extract, case
+from sqlalchemy import select, func, desc, extract, case, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.tender import AoDetail, Award, Buyer, Tender
 from src.engine.competitor_radar import (
@@ -844,8 +844,14 @@ class BuyerRadar:
         )
 
         stmt = (
-            select(Award, Tender.source_type, Tender.main_category, Tender.prestation_type)
-            .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+            select(Award, Tender.source_type, Tender.main_category, Tender.prestation_type, Tender.portal_id)
+            .outerjoin(
+                Tender,
+                or_(
+                    Award.tender_id == Tender.portal_id,
+                    and_(Award.tender_id.is_(None), Award.compound_ref_key == Tender.compound_natural_key),
+                ),
+            )
             .where(Award.buyer_name_raw.ilike(clean_buyer))
             .where(Award.status == "Attribué")
         )
@@ -959,7 +965,10 @@ class BuyerRadar:
         for row in rows:
             a = row[0]
             t_src = row[1] if len(row) > 1 else None
+            t_pid = row[4] if len(row) > 4 else None
             tid_val = getattr(a, "tender_id", None)
+            if not isinstance(tid_val, int) and isinstance(t_pid, int):
+                tid_val = t_pid
             if isinstance(tid_val, int):
                 linked_tender_ids.append(int(tid_val))
                 if _resolve_award_source_type(a, t_src) == "ao":
@@ -992,6 +1001,7 @@ class BuyerRadar:
             UNRESOLVED_CODE,
             build_art91_text_bundle,
             diagnose_annexe4_near_miss,
+            format_line_items_preview,
             load_art91_mappings,
             match_annexe4_signals,
             resolve_legal_nature,
@@ -1005,23 +1015,32 @@ class BuyerRadar:
             t_src = row[1] if len(row) > 1 else None
             t_macro = row[2] if len(row) > 2 else None
             t_prest = row[3] if len(row) > 3 else None
+            t_pid = row[4] if len(row) > 4 else None
             src_type = _resolve_award_source_type(a, t_src)
             amt = float(a.amount_ttc or 0.0)
-            tid_int = a.tender_id if isinstance(getattr(a, "tender_id", None), int) else None
+            tid_int = a.tender_id if isinstance(getattr(a, "tender_id", None), int) else (t_pid if isinstance(t_pid, int) else None)
+            raw_li_pairs = line_items_map.get(tid_int) if tid_int is not None else None
+            line_items_preview, line_items_total = format_line_items_preview(raw_li_pairs)
             bundle = build_art91_text_bundle(
                 a.title_raw,
-                line_items_map.get(tid_int) if tid_int is not None else None,
+                raw_li_pairs,
             )
             detail_txt = bundle["detail_text"]
             combined_txt = bundle["combined_text"]
+            macro_arg = t_macro if isinstance(t_macro, str) and t_macro.strip() else None
             sec_slug = getattr(a, "sector_slug", None)
             if sec_slug and sec_slug != "autre":
                 ligne = sector_label_for_slug(sec_slug)
             else:
-                sec_info = classify_award_sector(combined_txt)
+                sec_info = classify_award_sector(
+                    bundle["title_text"] or a.title_raw,
+                    designations_text=bundle["designations_text"] or None,
+                    specs_text=bundle["specs_text"] or None,
+                    main_category=macro_arg,
+                    legal_nature_code=_safe_opt_str(a, "legal_nature_code"),
+                )
                 sec_slug = sec_info["slug"]
                 ligne = sec_info["label"]
-            macro_arg = t_macro if isinstance(t_macro, str) and t_macro.strip() else None
             portal_prest_code = None
             portal_prest_label = None
             if isinstance(t_prest, str) and t_prest.strip():
@@ -1108,7 +1127,9 @@ class BuyerRadar:
                 "legal_nature_match_status": _safe_opt_str(a, "legal_nature_match_status"),
                 "portal_prest_code": portal_prest_code,
                 "portal_prest_label": portal_prest_label,
-                "detail_snippet": detail_txt[:240] if detail_txt else "",
+                "detail_snippet": detail_txt[:360] if detail_txt else "",
+                "line_items_preview": line_items_preview,
+                "line_items_total": line_items_total,
                 "suggested_legal_nature": portal_prest_code or (suggested_ann4["code"] if suggested_ann4 else None),
                 "suggested_legal_label": portal_prest_label or (suggested_ann4["label"] if suggested_ann4 else None),
                 "suggested_match_status": "accepted" if portal_prest_code else (suggested_ann4.get("match_status") if suggested_ann4 else "unresolved"),

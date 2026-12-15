@@ -99,13 +99,49 @@ radar:
   display_label: "Incendie & Signalisation HSE"
   short_label: "Incendie & HSE"
   legacy_aliases: []
+  work_types:
+    - "fourniture"
+    - "installation"
+    - "maintenance"
   keywords:
     - "extincteur"
+    - "extincteurs"
     - "incendie"
+    - "lutte contre l'incendie"
     - "désenfumage"
-    - "desenfumage"
-    - "signalisation"
+    - "signalisation routière"
     - "panneau de signalisation"
     - "ralentisseur"
     - "glissière"
     - "poteau d'incendie"
+    - "casques de protection f1"
+    - "casques de protection f2"
+  signals:
+    priority:
+      - "lutte contre l'incendie"
+      - "sécurité incendie"
+      - "poteau d'incendie"
+      - "robinet d'incendie"
+      - "panneau de signalisation"
+      - "signalisation routière"
+      - "casques de protection f1"
+      - "casques de protection f2"
+      - "recharge des extincteurs"
+    strong:
+      - "extincteur"
+      - "extincteurs"
+      - "désenfumage"
+      - "ralentisseur"
+      - "glissière"
+      - "ria"
+    contextual:
+      - "incendie"
+      - "signalisation"
+      - "hse"
+  title_exclusions:
+    - "signalisation lumineuse"
+    - "détection incendie"
+    - "vidéosurveillance"
+    - "plomberie"
+    - "espaces verts"
+  min_score: 2.0

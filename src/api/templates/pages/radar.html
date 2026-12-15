@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261215a"></script>
+<script src="/static/js/pages/radar.js?v=20261215b"></script>
 {% endblock %}
 
 {% block content %}
@@ -2171,14 +2171,45 @@
                                 </button>
                                 <div x-show="buyerExpandedLine === lIdx" class="border-t border-slate-800/80 divide-y divide-slate-800/50">
                                     <template x-for="bdc in (lg.bdcs || [])" :key="'bbdc-' + bdc.award_id">
-                                        <div class="px-3.5 py-2 flex items-center justify-between gap-2 text-[11px]">
-                                            <div class="min-w-0 flex-1 space-y-1">
-                                                <div class="text-slate-200 line-clamp-1" x-text="bdc.title"></div>
+                                        <div class="px-3.5 py-2.5 flex items-start justify-between gap-2 text-[11px]">
+                                            <div class="min-w-0 flex-1 space-y-1.5">
+                                                <div class="text-slate-100 font-medium line-clamp-2" x-text="bdc.title"></div>
                                                 <div class="text-[10px] font-mono text-slate-400">
                                                     <span x-text="bdc.awarded_at"></span> ·
                                                     <button type="button" @click="openCompetitorDossier(bdc.winner_name, null)"
                                                             class="text-cyan-300 hover:underline" x-text="bdc.winner_name"></button>
                                                     <span x-show="bdc.devis_count != null" x-text="' · ' + bdc.devis_count + ' devis'"></span>
+                                                </div>
+                                                <!-- Avis / Bordereau Lines Preview -->
+                                                <div x-show="(bdc.line_items_preview || []).length > 0"
+                                                     class="rounded-lg bg-slate-900/75 border border-slate-800/90 px-2.5 py-1.5 space-y-1 text-[10px]">
+                                                    <div class="flex items-center justify-between gap-2">
+                                                        <span class="font-semibold text-amber-300/90"
+                                                              x-text="'📋 Lignes de l’Avis (' + (bdc.line_items_total || (bdc.line_items_preview || []).length) + ')'"></span>
+                                                        <button type="button"
+                                                                x-show="(bdc.line_items_preview || []).length > 3"
+                                                                @click="toggleBdcLines('art91-' + bdc.award_id)"
+                                                                class="text-indigo-300 hover:underline font-medium"
+                                                                x-text="expandedBdcLines['art91-' + bdc.award_id] ? 'Réduire' : ('+ Voir ' + (bdc.line_items_preview || []).length + ' lignes')"></button>
+                                                    </div>
+                                                    <ul class="space-y-0.5 text-slate-300">
+                                                        <template x-for="(li, liIdx) in (expandedBdcLines['art91-' + bdc.award_id] ? (bdc.line_items_preview || []) : (bdc.line_items_preview || []).slice(0, 3))" :key="'bli-' + bdc.award_id + '-' + liIdx">
+                                                            <li class="leading-snug flex items-start gap-1.5">
+                                                                <span class="text-slate-500 font-mono shrink-0" x-text="(liIdx + 1) + '.'"></span>
+                                                                <span class="min-w-0">
+                                                                    <span class="text-amber-100 font-medium" x-text="li.designation"></span>
+                                                                    <span x-show="li.specs" class="text-slate-400" x-text="' — ' + li.specs"></span>
+                                                                </span>
+                                                            </li>
+                                                        </template>
+                                                    </ul>
+                                                </div>
+                                                <div x-show="(bdc.line_items_preview || []).length === 0 && bdc.detail_snippet"
+                                                     class="rounded-lg bg-amber-500/10 border border-amber-500/20 px-2 py-1 text-[10px] text-amber-200/90 line-clamp-2"
+                                                     x-text="'📋 Lignes de l’Avis : ' + bdc.detail_snippet"></div>
+                                                <div x-show="(bdc.line_items_preview || []).length === 0 && !bdc.detail_snippet"
+                                                     class="text-[10px] italic text-slate-500">
+                                                    📋 Lignes de l’Avis non disponibles (résultat TGR sans bordereau lié)
                                                 </div>
                                                 <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
                                                     <span x-show="!bdc.art91_classification_source && bdc.ligne_label"
@@ -2265,6 +2296,32 @@
                                               x-text="'Est: ' + formatCompactMad(aw.estimation_mad)"></span>
                                     </div>
                                     <div class="font-semibold text-slate-100 leading-snug" x-text="aw.title"></div>
+                                    <div x-show="(aw.line_items_preview || []).length > 0"
+                                         class="rounded-lg bg-slate-950/70 border border-slate-800 px-2.5 py-1.5 space-y-1 text-[10px] mt-1">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="font-semibold text-amber-300/90"
+                                                  x-text="'📋 Lignes de l’Avis (' + (aw.line_items_total || (aw.line_items_preview || []).length) + ')'"></span>
+                                            <button type="button"
+                                                    x-show="(aw.line_items_preview || []).length > 3"
+                                                    @click="toggleBdcLines('hist-' + aw.award_id)"
+                                                    class="text-indigo-300 hover:underline font-medium"
+                                                    x-text="expandedBdcLines['hist-' + aw.award_id] ? 'Réduire' : ('+ Voir ' + (aw.line_items_preview || []).length + ' lignes')"></button>
+                                        </div>
+                                        <ul class="space-y-0.5 text-slate-300">
+                                            <template x-for="(li, liIdx) in (expandedBdcLines['hist-' + aw.award_id] ? (aw.line_items_preview || []) : (aw.line_items_preview || []).slice(0, 3))" :key="'hli-' + aw.award_id + '-' + liIdx">
+                                                <li class="leading-snug flex items-start gap-1.5">
+                                                    <span class="text-slate-500 font-mono shrink-0" x-text="(liIdx + 1) + '.'"></span>
+                                                    <span class="min-w-0">
+                                                        <span class="text-amber-100 font-medium" x-text="li.designation"></span>
+                                                        <span x-show="li.specs" class="text-slate-400" x-text="' — ' + li.specs"></span>
+                                                    </span>
+                                                </li>
+                                            </template>
+                                        </ul>
+                                    </div>
+                                    <div x-show="(aw.line_items_preview || []).length === 0 && aw.detail_snippet"
+                                         class="rounded-lg bg-amber-500/10 border border-amber-500/20 px-2 py-1 text-[10px] text-amber-200/90 line-clamp-2 mt-1"
+                                         x-text="'📋 Lignes de l’Avis : ' + aw.detail_snippet"></div>
                                     <div class="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
                                         <span class="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-300"
                                               x-text="'🏷️ ' + (aw.ligne_label || 'Autre / Divers')"></span>
@@ -2338,6 +2395,21 @@
                           x-text="'Macro: ' + catCandidatesMeta.macro_hint"></span>
                 </div>
                 <div class="text-slate-100 font-semibold line-clamp-2" x-text="catReqForm.title"></div>
+                <div x-show="(catReqForm.line_items || []).length > 0"
+                     class="mt-1.5 pt-1.5 border-t border-slate-800/80 space-y-0.5 max-h-24 overflow-y-auto text-[10px]">
+                    <div class="text-amber-300/90 font-semibold"
+                         x-text="'📋 Lignes de l’Avis (' + (catReqForm.line_items_total || (catReqForm.line_items || []).length) + ')'"></div>
+                    <template x-for="(li, idx) in (catReqForm.line_items || [])" :key="'catli-' + idx">
+                        <div class="text-slate-300 leading-snug">
+                            <span class="text-slate-500 font-mono" x-text="(idx + 1) + '. '"></span>
+                            <span class="text-amber-100 font-medium" x-text="li.designation"></span>
+                            <span x-show="li.specs" class="text-slate-400" x-text="' — ' + li.specs"></span>
+                        </div>
+                    </template>
+                </div>
+                <div x-show="(catReqForm.line_items || []).length === 0 && catReqForm.detail_snippet"
+                     class="mt-1 pt-1 border-t border-slate-800/80 text-[10px] text-amber-200/90 line-clamp-3"
+                     x-text="'📋 Lignes de l’Avis : ' + catReqForm.detail_snippet"></div>
             </div>
 
             <!-- Ranked Annexe 4 Segments with Scores -->

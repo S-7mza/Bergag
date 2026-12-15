@@ -99,7 +99,8 @@ function radarPage() {
         catCandidatesLoading: false,
         catCandidatesMeta: { detected_action: '', macro_hint: '' },
         catRankFilter: '',
-        catReqForm: { award_id: '', reference: '', buyer_name: '', title: '', detail_snippet: '', current_category: '', requested_category: '', note: '' },
+        expandedBdcLines: {},
+        catReqForm: { award_id: '', reference: '', buyer_name: '', title: '', detail_snippet: '', line_items: [], line_items_total: 0, current_category: '', requested_category: '', note: '' },
         activeQuestionPreset: '',
         companySubTab: 'overview',
         companyWinSearch: '',
@@ -547,6 +548,11 @@ function radarPage() {
             });
         },
 
+        toggleBdcLines(key) {
+            if (!key) return;
+            this.expandedBdcLines = { ...this.expandedBdcLines, [key]: !this.expandedBdcLines[key] };
+        },
+
         async openCatRequestModal(aw) {
             const curCode = (aw?.legal_nature_code && aw.legal_nature_code !== 'unresolved') ? String(aw.legal_nature_code) : '';
             this.catReqForm = {
@@ -555,6 +561,8 @@ function radarPage() {
                 buyer_name: String(this.selectedBuyer?.buyer_name || ''),
                 title: String(aw?.title || ''),
                 detail_snippet: String(aw?.detail_snippet || ''),
+                line_items: Array.isArray(aw?.line_items_preview) ? aw.line_items_preview : [],
+                line_items_total: Number(aw?.line_items_total || 0),
                 current_category: String(curCode || aw?.ligne_label || 'Autre / Divers'),
                 requested_category: String(aw?.suggested_legal_nature || ''),
                 note: '',
@@ -584,6 +592,10 @@ function radarPage() {
                     };
                     if (!this.catReqForm.detail_snippet && data.detail_preview) {
                         this.catReqForm.detail_snippet = data.detail_preview;
+                    }
+                    if (Array.isArray(data.line_items_preview) && data.line_items_preview.length > 0) {
+                        this.catReqForm.line_items = data.line_items_preview;
+                        this.catReqForm.line_items_total = Number(data.line_items_total || data.line_items_preview.length);
                     }
                     if (!this.catReqForm.requested_category && data.candidates.length > 0 && data.candidates[0].score > 0) {
                         this.catReqForm.requested_category = data.candidates[0].code;

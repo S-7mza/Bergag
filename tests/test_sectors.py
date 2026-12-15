@@ -298,9 +298,9 @@ def test_inactive_high_volume_bdc_reserve_yaml_profiles_and_admin_crud(client):
         assert len(prof.macro_filters.categories) >= 1
         assert len(prof.radar.keywords) >= 5
 
-    # Inactive reserve profiles must NOT appear in active Radar sectors until activated
+    # Reserve profiles stay hidden from Feed (is_active=False) while active in Radar (radar.enabled=True)
     radar_slugs = {s["slug"] for s in get_radar_sector_catalog()}
-    assert expected_reserve.isdisjoint(radar_slugs)
+    assert expected_reserve.issubset(radar_slugs)
 
     admin_tok = create_session_token("admin@bergag.ma", "admin")
     hdrs = {"Authorization": f"Bearer {admin_tok}"}

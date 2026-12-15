@@ -108,19 +108,45 @@ def evaluate_hard_filters(tender_data: dict, profile: CompanyProfileSchema) -> T
             )
 
     # 5. Prestation Type Filter (eliminate fundamentally disjoint public procurement categories)
-    allowed_prestations = [p.lower() for p in (getattr(profile.macro_filters, "prestation_types", None) or [])]
-    tender_prestation = (tender_data.get("prestation_type") or "").lower()
+    allowed_prestations = [strip_accents(p) for p in (getattr(profile.macro_filters, "prestation_types", None) or []) if str(p).strip()]
+    tender_prestation_raw = tender_data.get("prestation_type") or ""
+    tender_prestation = strip_accents(tender_prestation_raw)
     if allowed_prestations and tender_prestation:
-        # Check for explicitly disjoint Moroccan procurement prestation families
+        allowed_a4 = set(getattr(profile.macro_filters, "allowed_annexe4_codes", None) or [])
+        excluded_a4 = set(getattr(profile.macro_filters, "excluded_annexe4_codes", None) or [])
+        if allowed_a4 or excluded_a4:
+            from src.engine.art91_mapping import UNRESOLVED_CODE, load_art91_mappings, resolve_legal_nature
+
+            ln_map = load_art91_mappings().get("legal_natures") or {}
+            resolved = resolve_legal_nature(nature_raw=tender_prestation_raw, explicit_nature_map=ln_map)
+            a4_code = resolved.get("legal_nature_code")
+            if a4_code and a4_code != UNRESOLVED_CODE:
+                if a4_code in excluded_a4 or (allowed_a4 and a4_code not in allowed_a4):
+                    reasons.append(
+                        f"Prestation '{tender_prestation_raw}' incompatible avec le profil "
+                        f"({', '.join(profile.macro_filters.prestation_types[:2])})."
+                    )
+
+        # Build profile's own vocabulary so indicators belonging to the profile itself are never vetoed
+        own_vocab = " ".join(
+            allowed_prestations
+            + [strip_accents(k) for k in (getattr(getattr(profile, "radar", None), "keywords", None) or [])]
+            + [
+                strip_accents(syn)
+                for item in (getattr(profile, "catalog", None) or [])
+                for syn in (getattr(item, "synonyms_fr", None) or [])
+            ]
+        )
         disjoint_indicators = [
-            "transport", "engin", "engins", "citerne", "citernes", "vehicule", "véhicule",
-            "carburant", "gasoil", "lubrifiant", "alimentation", "denree", "denrée",
+            "transport", "engin", "engins", "citerne", "citernes", "vehicule", "vehicules",
+            "carburant", "gasoil", "lubrifiant", "alimentation", "denree", "denrees",
             "gardiennage", "securite des locaux", "nettoyage", "jardinage", "espaces verts",
-            "construction", "voirie", "assainissement", "plomberie", "peinture", "maconnerie"
+            "construction", "voirie", "assainissement", "plomberie", "peinture", "maconnerie",
         ]
-        if any(ind in tender_prestation for ind in disjoint_indicators):
+        active_disjoint = [ind for ind in disjoint_indicators if ind not in own_vocab]
+        if any(ind in tender_prestation for ind in active_disjoint):
             reasons.append(
-                f"Prestation '{tender_data.get('prestation_type')}' incompatible avec le profil "
+                f"Prestation '{tender_prestation_raw}' incompatible avec le profil "
                 f"({', '.join(profile.macro_filters.prestation_types[:2])})."
             )
 

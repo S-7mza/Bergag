@@ -5,6 +5,8 @@ class MacroFilters(BaseModel):
     categories: list[str] = Field(default_factory=list)
     category_weights: dict[str, float] = Field(default_factory=dict)
     prestation_types: list[str] = Field(default_factory=list)
+    allowed_annexe4_codes: list[str] = Field(default_factory=list)
+    excluded_annexe4_codes: list[str] = Field(default_factory=list)
     geographic_coverage: dict[str, Any] = Field(default_factory=dict)
     financial_bands: dict[str, float] = Field(default_factory=dict)
     minimum_deadline_hours: int = 24
@@ -47,9 +49,19 @@ class RadarConfig(BaseModel):
     order: int = 100
     legacy_aliases: list[str] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
+    # Art. 91-style tiered signals (priority / strong / contextual)
+    signals: dict[str, list[str]] = Field(default_factory=dict)
     # Titles containing any of these phrases are never classified in this sector.
     exclude_keywords: list[str] = Field(default_factory=list)
-    # Minimum keyword score required to accept this sector (0 = any hit).
+    title_exclusions: list[str] = Field(default_factory=list)
+    line_item_exclusions: list[str] = Field(default_factory=list)
+    negative_signals: list[str] = Field(default_factory=list)
+    # Dominant procurement action priors (fourniture, installation, maintenance, travaux, service, etude)
+    work_types: list[str] = Field(default_factory=list)
+    # Unambiguous one-way Annexe 4 codes that boost/fallback to this commercial sector
+    annexe4_codes: list[str] = Field(default_factory=list)
+    use_catalog_phrases: bool = True
+    # Minimum weighted signal score required to accept this sector.
     min_score: float = 0.0
 
 

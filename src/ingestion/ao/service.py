@@ -303,8 +303,21 @@ class AoIngestionService:
         raw_winner = (ao_data.get("winner_name") or "").strip()
         real_winner = "" if is_non_company_winner(raw_winner) else raw_winner
 
+        from src.engine.art91_mapping import build_art91_text_bundle
+        from src.engine.award_enrichment import enrich_award
+
+        ao_items = [
+            {
+                "designation": str(x.get("title") or x.get("designation") or ""),
+                "technical_specs": str(x.get("technical_specs") or ""),
+            }
+            for x in (ao_data.get("lots") or ao_data.get("line_items") or [])
+            if isinstance(x, dict)
+        ]
+        bundle = build_art91_text_bundle(tender.title, ao_items or None)
+
         if existing_aw is None:
-            self.session.add(Award(
+            new_aw = Award(
                 tender_id=portal_id,
                 compound_ref_key=f"AO:{ao_data.get('ref_consultation', portal_id)}",
                 reference=tender.reference,
@@ -321,7 +334,14 @@ class AoIngestionService:
                 verification_status=prov_verification,
                 tax_basis=prov_tax_basis,
                 record_lifecycle_status=prov_lifecycle,
-            ))
+            )
+            enrich_award(
+                new_aw,
+                designations_text=bundle["designations_text"] or None,
+                specs_text=bundle["specs_text"] or None,
+                main_category=getattr(tender, "main_category", None),
+            )
+            self.session.add(new_aw)
             save_ao_extra_cache(portal_id, ao_data)
         else:
             existing_w = (existing_aw.winner_name or "").strip()
@@ -344,6 +364,12 @@ class AoIngestionService:
                 existing_aw.extraction_method = prov_extraction
             if prov_verification and not existing_aw.verification_status:
                 existing_aw.verification_status = prov_verification
+            enrich_award(
+                existing_aw,
+                designations_text=bundle["designations_text"] or None,
+                specs_text=bundle["specs_text"] or None,
+                main_category=getattr(tender, "main_category", None),
+            )
             save_ao_extra_cache(portal_id, ao_data)
         await self.session.flush()
         return tender

@@ -295,9 +295,35 @@ def test_art91_unclassified_closed_avis_scope_and_cta():
         prestation_type="Matériel informatique, logiciels et pièces de rechange",
         main_category="Fournitures",
     )
+    row_noise_test = SimpleNamespace(
+        id=None,
+        award_id=None,
+        tender_id=499003,
+        reference="TEST/TEST2",
+        buyer_name_raw="TESTPDCP",
+        title_raw="TEST NE PAS REPONDRE",
+        amount_ttc=0.0,
+        legal_nature_code="unresolved",
+        legal_nature_source=None,
+        prestation_type=None,
+        main_category="Fournitures",
+    )
+    row_noise_cancel = SimpleNamespace(
+        id=None,
+        award_id=None,
+        tender_id=499004,
+        reference="ANNUL/2026",
+        buyer_name_raw="COMMUNE CLOSED TEST",
+        title_raw="DÉCISION D'ANNULATION DE L’AVIS D’ACHAT SUR BON DE COMMANDE N° 38/2026",
+        amount_ttc=0.0,
+        legal_nature_code="unresolved",
+        legal_nature_source=None,
+        prestation_type=None,
+        main_category="Fournitures",
+    )
 
     res_tenders = MagicMock()
-    res_tenders.all.return_value = [row_unclassified, row_resolved]
+    res_tenders.all.return_value = [row_unclassified, row_resolved, row_noise_test, row_noise_cancel]
     res_lines = MagicMock()
     res_lines.all.return_value = []
 
@@ -315,7 +341,7 @@ def test_art91_unclassified_closed_avis_scope_and_cta():
         assert res.status_code == 200, res.text
         data = res.json()
         assert data["scope"] == "closed_avis"
-        assert data["total_bdc_awards"] == 2
+        assert data["total_bdc_awards"] == 4
         assert data["classified_count"] >= 1
         assert data["unclassified_count"] == 1
         assert len(data["items"]) == 1
@@ -361,9 +387,18 @@ def test_rank_annexe4_candidates_endpoint_and_radar_modal_ui():
         assert "Segments classés par score" in radar_html
         assert "selectCatCandidate(cand)" in radar_html
         assert "filteredCatCandidates" in radar_html
+        assert "Lignes de l’Avis" in radar_html
+        assert "toggleBdcLines" in radar_html
 
         radar_js = client.get("/static/js/pages/radar.js").text
         assert "/api/profiles/art91-mappings/candidates" in radar_js
         assert "selectCatCandidate" in radar_js
+        assert "toggleBdcLines" in radar_js
+
+        # format_line_items_preview formats designation + technical specs cleanly
+        pv, tot = art91_mapping.format_line_items_preview([("PC portable", "16 Go RAM"), ("", "")])
+        assert tot == 1
+        assert pv == [{"designation": "PC portable", "specs": "16 Go RAM"}]
+        assert "line_items_preview" in data
     finally:
         app.dependency_overrides.clear()

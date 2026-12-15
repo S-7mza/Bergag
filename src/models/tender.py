@@ -130,6 +130,11 @@ class Award(Base):
     sector_slug: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     sector_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     sector_version: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    sector_source: Mapped[Optional[str]] = mapped_column(String(24), nullable=True, index=True)
+    sector_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    sector_margin: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    sector_runner_up: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    sector_match_status: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     winner_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True)
     # Source provenance & amount status (nullable for historical rows; never fabricated)
     raw_log_id: Mapped[Optional[uuid.UUID]] = mapped_column(

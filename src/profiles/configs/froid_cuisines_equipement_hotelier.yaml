@@ -101,15 +101,55 @@ radar:
   display_label: "Froid & Cuisines Collectives"
   short_label: "Froid & Cuisines"
   legacy_aliases: []
+  work_types:
+    - "fourniture"
+    - "installation"
+    - "maintenance"
+  annexe4_codes:
+    - "annexe4_fourn_cuisine_electromenager"
   keywords:
     - "chambre froide"
     - "congélateur"
-    - "congelateur"
     - "réfrigérateur"
-    - "refrigerateur"
     - "cuisine collective"
     - "matériel de cuisine"
-    - "electroménager"
+    - "fourniture de cuisine"
     - "électroménager"
     - "lave-linge"
     - "fontaine d'eau"
+    - "bouilloire électrique"
+    - "vaisselle"
+    - "marmite"
+    - "poêle"
+  signals:
+    priority:
+      - "chambre froide"
+      - "cuisine collective"
+      - "matériel de cuisine"
+      - "matériels de cuisine"
+      - "fourniture de cuisine"
+      - "équipements de cuisine"
+      - "bouilloire électrique"
+      - "fontaine d'eau"
+      - "couteaux de cuisine"
+      - "cuillères à café"
+      - "cuillères à soupe"
+    strong:
+      - "congélateur"
+      - "réfrigérateur"
+      - "électroménager"
+      - "lave-linge"
+      - "vaisselle"
+      - "marmite"
+      - "poêle"
+      - "thermos"
+      - "cuisinière"
+      - "fourneau"
+    contextual:
+      - "cuisine"
+      - "froid"
+  title_exclusions:
+    - "climatisation"
+    - "climatiseur"
+    - "machine frigorifique de la fabrique"
+  min_score: 2.0

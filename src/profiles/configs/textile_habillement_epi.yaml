@@ -105,6 +105,10 @@ radar:
   display_label: "Habillement, Textile & EPI"
   short_label: "Textile & EPI"
   legacy_aliases: []
+  work_types:
+    - "fourniture"
+  annexe4_codes:
+    - "annexe4_fourn_habillement"
   keywords:
     - "habillement"
     - "tenue de travail"
@@ -112,10 +116,48 @@ radar:
     - "effets vestimentaires"
     - "uniforme"
     - "chaussures de sécurité"
-    - "chaussures de securite"
     - "blouse"
     - "linge hospitalier"
     - "couverture"
+    - "literie"
     - "gilet"
     - "parka"
     - "textile"
+    - "casque de protection"
+  signals:
+    priority:
+      - "tenue de travail"
+      - "tenues de travail"
+      - "effets vestimentaires"
+      - "chaussures de sécurité"
+      - "chaussure de protection"
+      - "linge hospitalier"
+      - "gilet haute visibilité"
+      - "casque de protection"
+      - "masque de protection"
+      - "lunette de protection"
+      - "sacs de paquetage"
+    strong:
+      - "habillement"
+      - "uniforme"
+      - "uniformes"
+      - "blouse"
+      - "blouses"
+      - "parka"
+      - "textile"
+      - "literie"
+      - "couverture"
+      - "couvertures"
+      - "survêtement"
+      - "charlotte"
+    contextual:
+      - "gilet"
+      - "tissu"
+      - "epi"
+  title_exclusions:
+    - "couverture rigide"
+    - "couverture cartonnée"
+    - "couverture couleur"
+    - "impression d'un ouvrage"
+    - "reliure de livres"
+  min_score: 2.0

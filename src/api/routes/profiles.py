@@ -458,10 +458,11 @@ async def rank_art91_contract_candidates(
 ) -> Dict[str, Any]:
     """Ranks all Annexe 4 segments by relevance & compatibility score for a contract."""
     import uuid as _uuid
-    from sqlalchemy import select
+    from sqlalchemy import and_, or_, select
     from src.database.session import async_session_factory
     from src.engine.art91_mapping import (
         build_art91_text_bundle,
+        format_line_items_preview,
         load_art91_mappings,
         rank_annexe4_candidates,
     )
@@ -480,8 +481,14 @@ async def rank_art91_contract_candidates(
             async with async_session_factory() as db_sess:
                 row = (
                     await db_sess.execute(
-                        select(Award.title_raw, Award.tender_id, Award.legal_nature_code, Tender.main_category)
-                        .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                        select(Award.title_raw, Award.tender_id, Award.legal_nature_code, Tender.main_category, Tender.portal_id)
+                        .outerjoin(
+                            Tender,
+                            or_(
+                                Award.tender_id == Tender.portal_id,
+                                and_(Award.tender_id.is_(None), Award.compound_ref_key == Tender.compound_natural_key),
+                            ),
+                        )
                         .where(Award.id == aw_uuid)
                     )
                 ).first()
@@ -490,11 +497,12 @@ async def rank_art91_contract_candidates(
                     macro_hint = str(row.main_category or "").strip()
                     if row.legal_nature_code and str(row.legal_nature_code) != "unresolved":
                         current_code = str(row.legal_nature_code)
-                    if isinstance(row.tender_id, int):
+                    eff_tid = row.tender_id if isinstance(row.tender_id, int) else (row.portal_id if isinstance(row.portal_id, int) else None)
+                    if eff_tid is not None:
                         li_rows = (
                             await db_sess.execute(
                                 select(LineItem.designation, LineItem.technical_specs)
-                                .where(LineItem.tender_id == row.tender_id)
+                                .where(LineItem.tender_id == eff_tid)
                                 .order_by(LineItem.item_order)
                             )
                         ).all()
@@ -506,6 +514,7 @@ async def rank_art91_contract_candidates(
         except Exception as exc:
             logger.debug(f"Candidate ranking DB enrichment skipped for {award_id}: {exc}")
 
+    line_items_preview, line_items_total = format_line_items_preview(line_pairs)
     if not line_pairs and detail_snippet:
         line_pairs = [("", detail_snippet)]
 
@@ -527,7 +536,9 @@ async def rank_art91_contract_candidates(
         "detected_action": ranked_res.get("detected_action"),
         "macro_hint": macro_hint or None,
         "current_code": current_code or None,
-        "detail_preview": bundle["detail_snippet"][:320],
+        "detail_preview": bundle["detail_snippet"][:360],
+        "line_items_preview": line_items_preview,
+        "line_items_total": line_items_total,
         "candidates": ranked_res["candidates"],
     }
 
@@ -758,6 +769,14 @@ async def _compute_art91_unclassified_report(
                 classified_cnt += 1
                 continue
         title = str(r.title_raw or "").strip()
+        buyer_s = str(getattr(r, "buyer_name_raw", None) or "").strip()
+        title_norm_cmp = re.sub(r"\s+", " ", title).strip().lower()
+        if (
+            buyer_s.upper() == "TESTPDCP"
+            or title_norm_cmp in ("test", "test ne pas repondre", "test ne pas reponds")
+            or title_norm_cmp.startswith(("test ne pas r", "décision d'annulation", "decision d'annulation", "decision d annulation"))
+        ):
+            continue
         tid_int = int(r.tender_id) if isinstance(getattr(r, "tender_id", None), int) else None
         bundle = build_art91_text_bundle(title, line_items_map.get(tid_int) if tid_int is not None else None)
         detail_txt = bundle["detail_snippet"]
@@ -1127,6 +1146,524 @@ async def stream_art91_review_queue(
     )
 
 
+def _is_synthetic_noise_contract(title: str, buyer_name: str) -> bool:
+    buyer_up = buyer_name.strip().upper()
+    title_cmp = re.sub(r"\s+", " ", title).strip().lower()
+    return (
+        buyer_up == "TESTPDCP"
+        or title_cmp in ("test", "test ne pas repondre", "test ne pas reponds")
+        or title_cmp.startswith(("test ne pas r", "décision d'annulation", "decision d'annulation", "decision d annulation"))
+    )
+
+
+async def _fetch_line_items_by_tender(
+    session: AsyncSession, tender_ids: List[int]
+) -> Dict[int, List[tuple[str, str]]]:
+    from sqlalchemy import select
+    from src.models.tender import LineItem
+
+    li_map: Dict[int, List[tuple[str, str]]] = {}
+    if not tender_ids:
+        return li_map
+    for i in range(0, len(tender_ids), 800):
+        chunk = tender_ids[i : i + 800]
+        li_rows = (
+            await session.execute(
+                select(LineItem.tender_id, LineItem.designation, LineItem.technical_specs)
+                .where(LineItem.tender_id.in_(chunk))
+                .order_by(LineItem.tender_id, LineItem.item_order)
+            )
+        ).all()
+        for tid, des, spec in li_rows:
+            ds = str(des or "").strip()
+            ss = str(spec or "").strip()
+            if ds or ss:
+                li_map.setdefault(int(tid), []).append((ds, ss))
+    return li_map
+
+
+def _build_sector_missing_prompt(
+    missing_items: List[Dict[str, Any]],
+    catalog: List[Dict[str, Any]],
+    *,
+    offset: int = 0,
+    total_distinct: Optional[int] = None,
+) -> str:
+    slugs = sorted(str(sec.get("slug") or "") for sec in catalog if sec.get("slug"))
+    total_count = total_distinct if total_distinct is not None else len(missing_items)
+    lines = []
+    for idx, item in enumerate(missing_items, offset + 1):
+        detail_txt = item.get("detail_snippet") or "N/A"
+        if len(detail_txt) > 180:
+            detail_txt = detail_txt[:177] + "..."
+        diag_part = ""
+        if item.get("nearest_slug") or item.get("miss_reason"):
+            near_s = item.get("nearest_slug") or "aucun"
+            raw_sc = item.get("nearest_raw_score") or 0
+            sigs = ", ".join(item.get("nearest_signals") or [])
+            reason_s = item.get("miss_reason") or ""
+            incompat_note = (
+                " [⚠️ PISTE INCOMPATIBLE]"
+                if item.get("nearest_confirmable") is False and item.get("nearest_slug")
+                else ""
+            )
+            diag_part = f"\n   Diagnostic=Plus proche : {near_s} (brut={raw_sc}) | {reason_s}{incompat_note}"
+            if sigs:
+                diag_part += f" | Signaux : {sigs}"
+        lines.append(
+            f"{idx}. Occurrences={item.get('occurrences', 1)} | Volume={round(float(item.get('total_mad') or 0)):,} DH | Acheteur={item.get('sample_buyer') or 'N/A'}\n"
+            f"   Objet={item.get('sample_title') or ''}\n"
+            f"   Détail / Bordereau={detail_txt}{diag_part}".replace(",", " ")
+        )
+    block = "\n".join(lines) if lines else "(Aucun marché non classé dans `autre`.)"
+    range_lbl = f"{offset + 1}-{offset + len(missing_items)} sur {total_count}" if missing_items else f"0 sur {total_count}"
+    return (
+        "Tu es un expert en classification sectorielle des marchés publics marocains.\n"
+        f"SECTEURS CANONIQUES ({len(slugs)}) : {', '.join(slugs)}\n\n"
+        f"MOTIFS ACTUELLEMENT NON CLASSÉS (`autre`) (Lot {range_lbl}) :\n{block}\n\n"
+        "Propose des ajouts ciblés sous `radar.signals.strong` / `radar.signals.contextual` "
+        "(et `radar.title_exclusions` si besoin) dans `src/profiles/configs/<slug>.yaml`."
+    )
+
+
+@router.get("/profiles/sectors/unclassified")
+async def get_sectors_unclassified_report(
+    limit: int = Query(200, ge=10, le=2000),
+    offset: int = Query(0, ge=0),
+    scan_limit: int = Query(5000, ge=200, le=20000),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Scans recent Awards and aggregates those falling into `autre` with near-miss diagnostics."""
+    from sqlalchemy import desc, select
+    from src.engine.art91_mapping import build_art91_text_bundle, load_art91_mappings
+    from src.engine.competitor_radar import (
+        UNCLASSIFIED_SECTOR_SLUG,
+        classify_award_sector,
+        get_radar_sector_catalog,
+    )
+    from src.engine.sector_matcher import diagnose_sector_near_miss
+    from src.models.tender import Award, Tender
+
+    catalog = get_radar_sector_catalog()
+    annexe4_cat = dict(load_art91_mappings().get("annexe4_catalog") or {})
+
+    stmt = (
+        select(
+            Award.id,
+            Award.tender_id,
+            Award.reference,
+            Award.buyer_name_raw,
+            Award.title_raw,
+            Award.amount_ttc,
+            Award.sector_slug,
+            Award.sector_source,
+            Award.legal_nature_code,
+            Tender.main_category,
+        )
+        .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+        .order_by(desc(Award.published_at))
+        .limit(scan_limit)
+    )
+    rows = (await session.execute(stmt)).all()
+    total_awards = len(rows)
+
+    cand_tids = sorted({
+        int(r.tender_id)
+        for r in rows
+        if isinstance(getattr(r, "tender_id", None), int)
+        and not (
+            getattr(r, "sector_source", None) == "manual"
+            and getattr(r, "sector_slug", None)
+            and getattr(r, "sector_slug", None) != UNCLASSIFIED_SECTOR_SLUG
+        )
+    })
+    li_map = await _fetch_line_items_by_tender(session, cand_tids)
+
+    classified_cnt = 0
+    unclassified_cnt = 0
+    grouped: Dict[str, Dict[str, Any]] = {}
+    sig_cache: Dict[tuple[str, str, str, str, str], str] = {}
+
+    for idx, r in enumerate(rows):
+        title = str(getattr(r, "title_raw", None) or "").strip()
+        buyer_s = str(getattr(r, "buyer_name_raw", None) or "").strip()
+        if _is_synthetic_noise_contract(title, buyer_s):
+            continue
+
+        if getattr(r, "sector_source", None) == "manual" and getattr(r, "sector_slug", None):
+            if r.sector_slug != UNCLASSIFIED_SECTOR_SLUG:
+                classified_cnt += 1
+                continue
+
+        tid_int = int(r.tender_id) if isinstance(getattr(r, "tender_id", None), int) else None
+        bundle = build_art91_text_bundle(title, li_map.get(tid_int) if tid_int is not None else None)
+        macro_hint = str(getattr(r, "main_category", None) or "").strip()
+        nat_code = str(getattr(r, "legal_nature_code", None) or "").strip()
+        ck = (bundle["title_text"], bundle["designations_text"], bundle["specs_text"], macro_hint, nat_code)
+
+        if ck not in sig_cache:
+            res_sec = classify_award_sector(
+                bundle["title_text"] or title,
+                designations_text=bundle["designations_text"] or None,
+                specs_text=bundle["specs_text"] or None,
+                main_category=macro_hint or None,
+                legal_nature_code=nat_code or None,
+            )
+            sig_cache[ck] = str(res_sec["slug"])
+
+        if sig_cache[ck] != UNCLASSIFIED_SECTOR_SLUG:
+            classified_cnt += 1
+            continue
+
+        unclassified_cnt += 1
+        norm_key = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9àâçéèêëîïôûùüÿñæœ]+", " ", title.lower())).strip()[:85]
+        if not norm_key:
+            norm_key = f"award_{tid_int or getattr(r, 'id', idx)}"
+        amt = float(getattr(r, "amount_ttc", None) or 0.0)
+        detail_txt = bundle["detail_snippet"]
+
+        entry = grouped.get(norm_key)
+        if entry is None:
+            near = diagnose_sector_near_miss(
+                bundle["title_text"] or title,
+                catalog,
+                designations_text=bundle["designations_text"] or None,
+                specs_text=bundle["specs_text"] or None,
+                main_category=macro_hint or None,
+                legal_nature_code=nat_code or None,
+                annexe4_catalog=annexe4_cat,
+            )
+            grouped[norm_key] = {
+                "key": norm_key,
+                "sample_title": title,
+                "sample_reference": str(getattr(r, "reference", None) or ""),
+                "sample_buyer": buyer_s,
+                "buyers": [buyer_s] if buyer_s else [],
+                "portal_id": tid_int,
+                "award_id": str(r.id) if getattr(r, "id", None) else None,
+                "detail_snippet": detail_txt[:320],
+                "occurrences": 1,
+                "total_mad": round(amt, 2),
+                **near,
+            }
+        else:
+            entry["occurrences"] += 1
+            entry["total_mad"] = round(entry["total_mad"] + amt, 2)
+            if not entry["detail_snippet"] and detail_txt:
+                entry["detail_snippet"] = detail_txt[:320]
+            if buyer_s and buyer_s not in entry["buyers"] and len(entry["buyers"]) < 4:
+                entry["buyers"].append(buyer_s)
+
+    sorted_all = sorted(grouped.values(), key=lambda x: (-x["occurrences"], -x["total_mad"]))
+    distinct_list = sorted_all[offset : offset + limit]
+    checked_total = classified_cnt + unclassified_cnt
+    cov_pct = round((classified_cnt / checked_total) * 100.0, 1) if checked_total > 0 else 100.0
+    return {
+        "total_awards": total_awards,
+        "classified_count": classified_cnt,
+        "unclassified_count": unclassified_cnt,
+        "distinct_patterns_count": len(grouped),
+        "returned_count": len(distinct_list),
+        "offset": offset,
+        "limit": limit,
+        "scan_limit": scan_limit,
+        "coverage_pct": cov_pct,
+        "items": distinct_list,
+        "ai_missing_prompt": _build_sector_missing_prompt(
+            distinct_list, catalog, offset=offset, total_distinct=len(grouped)
+        ),
+    }
+
+
+@router.get("/profiles/sectors/review")
+async def get_sectors_review_queue(
+    limit: int = Query(100, ge=10, le=500),
+    scan_limit: int = Query(3000, ge=200, le=10000),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Surfaces non-manual Awards with `review` status or narrow top-2 sector margin for admin confirmation."""
+    from sqlalchemy import desc, func, or_, select
+    from src.engine.art91_mapping import build_art91_text_bundle, load_art91_mappings
+    from src.engine.competitor_radar import UNCLASSIFIED_SECTOR_SLUG, get_radar_sector_catalog
+    from src.engine.sector_matcher import classify_sector_signals
+    from src.models.tender import Award, Tender
+
+    catalog = get_radar_sector_catalog()
+    label_by_slug = {sec["slug"]: sec["label"] for sec in catalog}
+    annexe4_cat = dict(load_art91_mappings().get("annexe4_catalog") or {})
+
+    stmt = (
+        select(
+            Award.id,
+            Award.tender_id,
+            Award.reference,
+            Award.buyer_name_raw,
+            Award.title_raw,
+            Award.amount_ttc,
+            Award.sector_slug,
+            Award.sector_match_status,
+            Award.sector_margin,
+            Award.legal_nature_code,
+            Tender.main_category,
+        )
+        .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+        .where(func.coalesce(Award.sector_source, "") != "manual")
+        .where(
+            or_(
+                Award.sector_match_status.is_(None),
+                Award.sector_match_status == "review",
+                Award.sector_margin < 1.2,
+            )
+        )
+        .order_by(desc(Award.published_at))
+        .limit(scan_limit)
+    )
+    rows = (await session.execute(stmt)).all()
+    cand_tids = sorted({int(r.tender_id) for r in rows if isinstance(getattr(r, "tender_id", None), int)})
+    li_map = await _fetch_line_items_by_tender(session, cand_tids)
+
+    review_items: List[Dict[str, Any]] = []
+    for r in rows:
+        title = str(getattr(r, "title_raw", None) or "").strip()
+        buyer_s = str(getattr(r, "buyer_name_raw", None) or "").strip()
+        if _is_synthetic_noise_contract(title, buyer_s):
+            continue
+        tid_int = int(r.tender_id) if isinstance(getattr(r, "tender_id", None), int) else None
+        bundle = build_art91_text_bundle(title, li_map.get(tid_int) if tid_int is not None else None)
+        res = classify_sector_signals(
+            bundle["title_text"] or title,
+            catalog,
+            designations_text=bundle["designations_text"] or None,
+            specs_text=bundle["specs_text"] or None,
+            main_category=str(getattr(r, "main_category", None) or "").strip() or None,
+            legal_nature_code=str(getattr(r, "legal_nature_code", None) or "").strip() or None,
+            annexe4_catalog=annexe4_cat,
+        )
+        if res["slug"] == UNCLASSIFIED_SECTOR_SLUG or res["match_status"] != "review":
+            continue
+        ru_slug = res.get("runner_up")
+        review_items.append({
+            "award_id": str(r.id),
+            "portal_id": tid_int,
+            "reference": str(getattr(r, "reference", None) or ""),
+            "buyer_name": buyer_s,
+            "title": title,
+            "detail_snippet": bundle["detail_snippet"][:260],
+            "amount_ttc": float(getattr(r, "amount_ttc", None) or 0.0),
+            "sector_slug": res["slug"],
+            "sector_label": res["label"],
+            "score": res["score"],
+            "confidence": res["confidence"],
+            "margin": res["margin"],
+            "runner_up": ru_slug,
+            "runner_up_label": label_by_slug.get(ru_slug) if ru_slug else None,
+            "match_status": res["match_status"],
+            "matched_signals": res["matched_signals"],
+        })
+
+    review_items.sort(key=lambda x: (-x["amount_ttc"], x["margin"]))
+    return {
+        "scanned": len(rows),
+        "review_count": len(review_items),
+        "returned_count": min(len(review_items), limit),
+        "items": review_items[:limit],
+    }
+
+
+@router.post("/profiles/sectors/candidates")
+async def rank_sector_contract_candidates(
+    payload: Dict[str, Any],
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Ranks all Radar commercial sectors by relevance and compatibility score for a contract."""
+    import uuid as _uuid
+    from sqlalchemy import and_, or_, select
+    from src.engine.art91_mapping import build_art91_text_bundle, format_line_items_preview, load_art91_mappings
+    from src.engine.competitor_radar import UNCLASSIFIED_SECTOR_SLUG, get_radar_sector_catalog
+    from src.engine.sector_matcher import rank_sector_candidates
+    from src.models.tender import Award, LineItem, Tender
+
+    award_id = str(payload.get("award_id") or "").strip()
+    title = str(payload.get("title") or "").strip()
+    detail_snippet = str(payload.get("detail_snippet") or "").strip()
+    current_sector = str(payload.get("current_sector") or "").strip()
+    macro_hint = str(payload.get("main_category") or "").strip()
+    nat_code = str(payload.get("legal_nature_code") or "").strip()
+    line_pairs: List[tuple[str, str]] = []
+
+    if award_id:
+        try:
+            aw_uuid = _uuid.UUID(award_id)
+            row = (
+                await session.execute(
+                    select(
+                        Award.title_raw,
+                        Award.tender_id,
+                        Award.sector_slug,
+                        Award.legal_nature_code,
+                        Tender.main_category,
+                        Tender.portal_id,
+                    )
+                    .outerjoin(
+                        Tender,
+                        or_(
+                            Award.tender_id == Tender.portal_id,
+                            and_(Award.tender_id.is_(None), Award.compound_ref_key == Tender.compound_natural_key),
+                        ),
+                    )
+                    .where(Award.id == aw_uuid)
+                )
+            ).first()
+            if row is not None:
+                title = str(row.title_raw or title or "").strip()
+                macro_hint = str(row.main_category or macro_hint or "").strip()
+                nat_code = str(row.legal_nature_code or nat_code or "").strip()
+                if row.sector_slug and str(row.sector_slug) != UNCLASSIFIED_SECTOR_SLUG:
+                    current_sector = str(row.sector_slug)
+                eff_tid = (
+                    row.tender_id
+                    if isinstance(row.tender_id, int)
+                    else (row.portal_id if isinstance(row.portal_id, int) else None)
+                )
+                if eff_tid is not None:
+                    li_rows = (
+                        await session.execute(
+                            select(LineItem.designation, LineItem.technical_specs)
+                            .where(LineItem.tender_id == eff_tid)
+                            .order_by(LineItem.item_order)
+                        )
+                    ).all()
+                    for des, spec in li_rows:
+                        d_s = str(des or "").strip()
+                        sp_s = str(spec or "").strip()
+                        if d_s or sp_s:
+                            line_pairs.append((d_s, sp_s))
+        except Exception as exc:
+            logger.debug(f"Sector candidate ranking DB enrichment skipped for {award_id}: {exc}")
+
+    line_items_preview, line_items_total = format_line_items_preview(line_pairs)
+    if not line_pairs and detail_snippet:
+        line_pairs = [("", detail_snippet)]
+
+    catalog = get_radar_sector_catalog()
+    annexe4_cat = dict(load_art91_mappings().get("annexe4_catalog") or {})
+    bundle = build_art91_text_bundle(title, line_pairs or None)
+    ranked_res = rank_sector_candidates(
+        bundle["title_text"] or title,
+        catalog,
+        designations_text=bundle["designations_text"] or None,
+        specs_text=bundle["specs_text"] or None,
+        main_category=macro_hint or None,
+        legal_nature_code=nat_code or None,
+        annexe4_catalog=annexe4_cat,
+    )
+    for item in ranked_res["candidates"]:
+        item["is_current"] = bool(current_sector and item["slug"] == current_sector)
+
+    return {
+        "detected_action": ranked_res.get("detected_action"),
+        "macro_hint": macro_hint or None,
+        "legal_nature_code": nat_code or None,
+        "current_sector": current_sector or None,
+        "detail_preview": bundle["detail_snippet"][:360],
+        "line_items_preview": line_items_preview,
+        "line_items_total": line_items_total,
+        "candidates": ranked_res["candidates"],
+    }
+
+
+@router.post("/profiles/sectors/override")
+async def override_award_sector(
+    payload: Dict[str, Any],
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Manually assigns `Award.sector_slug` with `sector_source='manual'` (protected from re-backfill)."""
+    import uuid as _uuid
+    from sqlalchemy import update
+    from src.core.redis_bus import invalidate_radar_caches
+    from src.engine.competitor_radar import (
+        UNCLASSIFIED_SECTOR_LABEL,
+        UNCLASSIFIED_SECTOR_SLUG,
+        get_radar_sector_catalog,
+        sector_catalog_version,
+    )
+    from src.models.tender import Award
+
+    award_id = str(payload.get("award_id") or "").strip()
+    if not award_id:
+        raise HTTPException(status_code=400, detail="Identifiant `award_id` requis.")
+    try:
+        aw_uuid = _uuid.UUID(award_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Format UUID invalide pour `award_id`.")
+
+    requested_slug = str(payload.get("sector_slug") or "").strip().lower()
+    if not requested_slug:
+        raise HTTPException(status_code=400, detail="Champ `sector_slug` requis.")
+
+    catalog = get_radar_sector_catalog()
+    valid_map = {sec["slug"]: sec["label"] for sec in catalog}
+    valid_map[UNCLASSIFIED_SECTOR_SLUG] = UNCLASSIFIED_SECTOR_LABEL
+    if requested_slug not in valid_map:
+        raise HTTPException(status_code=400, detail=f"Secteur inconnu : '{requested_slug}'.")
+
+    target_label = valid_map[requested_slug]
+    version = sector_catalog_version()
+    is_autre = requested_slug == UNCLASSIFIED_SECTOR_SLUG
+
+    res = await session.execute(
+        update(Award)
+        .where(Award.id == aw_uuid)
+        .values(
+            sector_slug=requested_slug,
+            sector_source="manual",
+            sector_match_status="unresolved" if is_autre else "accepted",
+            sector_confidence=0.0 if is_autre else 1.0,
+            sector_score=0.0 if is_autre else None,
+            sector_margin=None,
+            sector_runner_up=None,
+            sector_version=version,
+        )
+    )
+    if getattr(res, "rowcount", 1) == 0:
+        raise HTTPException(status_code=404, detail=f"Attribution '{award_id}' introuvable.")
+    await session.commit()
+    await invalidate_radar_caches()
+
+    return {
+        "success": True,
+        "award_id": str(aw_uuid),
+        "sector_slug": requested_slug,
+        "sector_label": target_label,
+        "sector_source": "manual",
+        "sector_version": version,
+        "overridden_by": user.email,
+    }
+
+
+@router.post("/profiles/sectors/sync")
+async def sync_sectors_db_admin(
+    force: bool = Query(False),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    """Re-applies YAML sector signal scoring across non-manual DB Awards without overwriting manual edits."""
+    from scripts.backfill_award_enrichment import backfill_sector_awards
+    from src.core.redis_bus import invalidate_radar_caches
+
+    stats = await backfill_sector_awards(session, dry_run=False, force=force)
+    await invalidate_radar_caches()
+    return {
+        "success": True,
+        "message": "Synchronisation sectorielle DB terminée.",
+        "stats": stats if isinstance(stats, dict) else {},
+    }
+
+
 @router.get("/profiles/{profile_id}")
 async def get_profile_detail(profile_id: str, user: User = Depends(get_current_user)):
     """Returns full details of an authorized sector profile including catalog items and weights."""
@@ -1180,6 +1717,8 @@ async def update_profile_raw_yaml(
     user: User = Depends(require_role(["admin"])),
 ):
     """Validates and writes raw YAML content into tenant workspace (or template for platform admin)."""
+    from scripts.lint_sectors import lint_sector_profile_dict
+    from src.core.redis_bus import invalidate_radar_caches
     from src.core.tenant_context import parse_tenant_uuid
     from src.models.tenant import DEFAULT_TENANT_ID
 
@@ -1197,12 +1736,21 @@ async def update_profile_raw_yaml(
             parsed["tenant_id"] = f"{clean_slug}-morocco"
         if "profile_name" not in parsed:
             parsed["profile_name"] = clean_slug.replace("_", " ").title()
+        lint_errors, lint_warnings = lint_sector_profile_dict(
+            parsed,
+            clean_slug,
+            other_profiles_dir=PROFILES_DIR,
+        )
+        if lint_errors:
+            raise ValueError(" ; ".join(lint_errors[:5]))
         is_global = bool(user.is_platform_admin and parse_tenant_uuid(user.tenant_id) == DEFAULT_TENANT_ID)
         saved = save_profile(parsed, clean_slug, tenant_id=user.tenant_id, global_template=is_global)
         _invalidate_profile_runtime_caches(clean_slug)
+        await invalidate_radar_caches()
         return {
             "success": True,
             "message": f"Fichier {clean_slug}.yaml validé et sauvegardé",
+            "lint_warnings": lint_warnings[:10],
             "profile": saved.model_dump(),
         }
     except Exception as e:

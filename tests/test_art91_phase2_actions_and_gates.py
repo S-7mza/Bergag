@@ -140,3 +140,15 @@ def test_purpose_clause_split_separates_receptions_stands_and_lab_analyses_from_
         st_res = match_annexe4_signals(study_title, cat, macro_category_hint="Services", title_text=study_title)
         assert st_res is not None and st_res["code"] == "annexe4_serv_etudes_conseil_formation", (study_title, st_res)
         assert st_res["match_status"] == "accepted"
+
+    # Ship/deck mechanical repair (not just contiguous "réparation du navire") hits maintenance of technical equipment
+    ship_title = "Visite, inspection, réparation et changement des garnitures des freins de guindeaux Bd/Td du navire AL HASSAN AL MARRAKCHI de l’INRH"
+    assert detect_title_action(ship_title) == "maintenance"
+    ship_res = match_annexe4_signals(ship_title, cat, macro_category_hint="Services", title_text=ship_title)
+    assert ship_res is not None and ship_res["code"] == "annexe4_serv_entretien_clim_elec", ship_res
+    assert ship_res["match_status"] == "accepted"
+
+    # Anchor supply still goes to industrial/technical supplies, not ship maintenance
+    anchor_title = "fourniture d’ancre pour le navire école Al Mounir de l’ITPM Larache"
+    anchor_res = match_annexe4_signals(anchor_title, cat, macro_category_hint="Fournitures", title_text=anchor_title)
+    assert anchor_res is not None and anchor_res["code"] == "annexe4_fourn_equipements_techniques_industriels", anchor_res

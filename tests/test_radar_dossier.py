@@ -382,12 +382,12 @@ async def test_sector_market_overview_and_mobile_radar_ui():
     assert overview["sectors"][0]["nature"] == "Matériel IT & Réseaux"
     assert overview["sectors"][0]["total_mad"] == 500000.0
     assert overview["sectors"][0]["avg_ticket_mad"] == 250000.0
-    assert len(overview["catalog"]) == 13  # 'all' + 12 canonical procurement sectors
+    assert len(overview["catalog"]) == 20  # 'all' + 19 canonical procurement sectors
 
     client = TestClient(app)
     sectors_res = client.get("/api/analytics/sectors")
     assert sectors_res.status_code == 200
-    assert len(sectors_res.json()) == 13
+    assert len(sectors_res.json()) == 20
 
     page_html = client.get("/radar").text
     assert "showHeaderInfo" in page_html
@@ -401,7 +401,7 @@ async def test_sector_market_overview_and_mobile_radar_ui():
     m = re.search(r'<script id="radar-sectors-data" type="application/json">(.*?)</script>', page_html, re.S)
     assert m is not None
     embedded_sectors = json.loads(m.group(1))
-    assert len(embedded_sectors) == 13
+    assert len(embedded_sectors) == 20
     assert any("Vidéosurveillance" in s["label"] for s in embedded_sectors)
     assert any("Médical" in s["label"] for s in embedded_sectors)
 
@@ -418,7 +418,7 @@ async def test_sector_market_overview_and_mobile_radar_ui():
     all_profiles = load_all_profiles()
     assert len(all_profiles) >= 13
     yaml_catalog = get_radar_sector_catalog()
-    assert len(yaml_catalog) == 12
+    assert len(yaml_catalog) == 19
     assert all(sec["keywords"] and sec["label"] and sec["short_label"] for sec in yaml_catalog)
     assert all(sec["slug"] != "special_ai_hybrid" for sec in yaml_catalog)
 

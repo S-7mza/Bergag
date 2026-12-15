@@ -776,11 +776,23 @@ _GENERIC_RADAR_STOPWORDS = frozenset({
 
 
 def _extract_profile_radar_keywords(prof: Any) -> List[str]:
-    """Extracts Radar keywords from YAML `radar.keywords` or falls back to `catalog[].synonyms_fr`."""
+    """Extracts Radar keywords from YAML `radar.keywords`, `radar.signals`, or `catalog[].synonyms_fr`."""
     r_cfg = getattr(prof, "radar", None)
-    explicit = [str(kw).lower() for kw in (getattr(r_cfg, "keywords", None) or []) if str(kw).strip()]
+    explicit = [str(kw).strip().lower() for kw in (getattr(r_cfg, "keywords", None) or []) if str(kw).strip()]
     if explicit:
         return explicit
+    sigs = getattr(r_cfg, "signals", None) or {}
+    if isinstance(sigs, dict) and any(sigs.get(t) for t in ("priority", "strong", "contextual")):
+        sig_kws: List[str] = []
+        seen_sig: set[str] = set()
+        for tier in ("priority", "strong", "contextual"):
+            for term in (sigs.get(tier) or []):
+                kw = str(term).strip().lower()
+                if kw and kw not in seen_sig:
+                    seen_sig.add(kw)
+                    sig_kws.append(kw)
+        if sig_kws:
+            return sig_kws
     derived: List[str] = []
     seen: set[str] = set()
     for item in (getattr(prof, "catalog", None) or []):
@@ -794,11 +806,11 @@ def _extract_profile_radar_keywords(prof: Any) -> List[str]:
 
 
 def get_radar_sector_catalog() -> List[Dict[str, Any]]:
-    """Loads active Radar sectors & keywords dynamically from `src/profiles/configs/*.yaml`."""
+    """Loads Radar-enabled sectors dynamically from `src/profiles/configs/*.yaml` (including inactive reserve verticals)."""
     from src.profiles.loader import load_all_profiles
 
     sectors: List[Dict[str, Any]] = []
-    for prof in load_all_profiles():
+    for prof in load_all_profiles(include_inactive=True):
         r_cfg = getattr(prof, "radar", None)
         if r_cfg is not None and not r_cfg.enabled:
             continue
@@ -808,6 +820,12 @@ def get_radar_sector_catalog() -> List[Dict[str, Any]]:
         label = (r_cfg.display_label if r_cfg and r_cfg.display_label else prof.profile_name) or (prof.profile_id or "Autre")
         short_label = r_cfg.short_label if r_cfg and r_cfg.short_label else label
         order = int(r_cfg.order) if r_cfg else 100
+        catalog_phrases = [
+            str(syn).strip().lower()
+            for item in (getattr(prof, "catalog", None) or [])
+            for syn in (getattr(item, "synonyms_fr", None) or [])
+            if str(syn).strip() and (" " in str(syn).strip() or "-" in str(syn).strip())
+        ]
         sectors.append({
             "slug": prof.profile_id or "",
             "icon": prof.icon or "🏷️",
@@ -816,7 +834,16 @@ def get_radar_sector_catalog() -> List[Dict[str, Any]]:
             "order": order,
             "legacy_aliases": list(r_cfg.legacy_aliases) if r_cfg else [],
             "keywords": keywords,
+            "signals": dict(getattr(r_cfg, "signals", None) or {}),
             "exclude_keywords": [str(x).strip().lower() for x in (getattr(r_cfg, "exclude_keywords", None) or []) if str(x).strip()],
+            "title_exclusions": [str(x).strip().lower() for x in (getattr(r_cfg, "title_exclusions", None) or []) if str(x).strip()],
+            "line_item_exclusions": [str(x).strip().lower() for x in (getattr(r_cfg, "line_item_exclusions", None) or []) if str(x).strip()],
+            "negative_signals": [str(x).strip().lower() for x in (getattr(r_cfg, "negative_signals", None) or []) if str(x).strip()],
+            "work_types": [str(x).strip().lower() for x in (getattr(r_cfg, "work_types", None) or []) if str(x).strip()],
+            "annexe4_codes": [str(x).strip() for x in (getattr(r_cfg, "annexe4_codes", None) or []) if str(x).strip()],
+            "use_catalog_phrases": bool(getattr(r_cfg, "use_catalog_phrases", True)) if r_cfg else True,
+            "catalog_phrases": catalog_phrases,
+            "macro_categories": list(getattr(getattr(prof, "macro_filters", None), "categories", None) or []),
             "min_score": float(getattr(r_cfg, "min_score", 0.0) or 0.0),
         })
     sectors.sort(key=lambda s: (s["order"], s["slug"]))
@@ -842,87 +869,60 @@ _INSTITUTIONAL_NOISE_RE = re.compile(
     r"\b(?:"
     r"agences?\s+de\s+d[ée]veloppement\s+[a-zà-ÿ-]+"
     r"|d[ée]veloppement\s+(?:social|humain|agricole|rural|durable|territorial|local|[ée]conomique|communal|r[ée]gional|culturel|sportif|touristique)"
-    r"|r[ée]seau(?:x)?\s+(?:routier|hydraulique|d'assainissement|assainissement|d'eau|[ée]lectrique)"
     r")\b",
     re.IGNORECASE,
 )
-
-_GENERIC_CROSS_SECTOR_TOKENS = frozenset({
-    "maintenance", "entretien", "réparation", "reparation",
-    "étude", "etude", "formation", "conseil", "accompagnement",
-    "audit", "installation", "fourniture", "location", "travaux",
-    "aménagement", "amenagement", "protection",
-})
-
-
-def _radar_kw_matches(text_lower: str, raw_kw: str) -> bool:
-    """Matches a Radar sector keyword with word-boundary guards against substring false positives."""
-    clean_kw = raw_kw.strip().lower().replace("’", "'")
-    if not clean_kw:
-        return False
-    norm_text = text_lower.replace("’", "'")
-    escaped = re.escape(clean_kw)
-    if len(clean_kw) <= 5:
-        return bool(re.search(rf"(?<!\w){escaped}(?!\w)", norm_text))
-    return bool(re.search(rf"(?<!\w){escaped}", norm_text))
-
 
 UNCLASSIFIED_SECTOR_SLUG = "autre"
 UNCLASSIFIED_SECTOR_LABEL = "Autre / Divers"
 
 
 def sector_catalog_version() -> str:
-    """Short signature of the YAML sector catalog; changes whenever keywords/rules change."""
+    """Short signature of the YAML sector catalog; changes whenever keywords, signals, or exclusions change."""
     import hashlib
     parts = []
     for sec in get_radar_sector_catalog():
+        sigs = sec.get("signals") or {}
         parts.append("|".join([
-            sec["slug"], sec["label"], ",".join(sorted(sec["keywords"])),
-            ",".join(sorted(sec.get("exclude_keywords") or [])), str(sec.get("min_score") or 0),
+            sec["slug"],
+            sec["label"],
+            ",".join(sorted(sec["keywords"])),
+            ",".join(sorted(sigs.get("priority") or [])),
+            ",".join(sorted(sigs.get("strong") or [])),
+            ",".join(sorted(sigs.get("contextual") or [])),
+            ",".join(sorted(sec.get("exclude_keywords") or [])),
+            ",".join(sorted(sec.get("title_exclusions") or [])),
+            ",".join(sorted(sec.get("line_item_exclusions") or [])),
+            ",".join(sorted(sec.get("negative_signals") or [])),
+            ",".join(sorted(sec.get("annexe4_codes") or [])),
+            str(sec.get("min_score") or 0),
         ]))
     return hashlib.sha1("\n".join(sorted(parts)).encode("utf-8")).hexdigest()[:12]
 
 
-def classify_award_sector(title_raw: Optional[str]) -> Dict[str, Any]:
+def classify_award_sector(
+    title_raw: Optional[str],
+    *,
+    designations_text: Optional[str] = None,
+    specs_text: Optional[str] = None,
+    main_category: Optional[str] = None,
+    legal_nature_code: Optional[str] = None,
+) -> Dict[str, Any]:
     """
-    Classifies an award title into exactly ONE YAML sector.
-    Returns {slug, label, score, confidence} where confidence = best / (best + runner-up).
-    Unclassified titles return slug `autre` (never None) so they can be told apart from un-processed rows.
+    Classifies an award (and optional Tender/LineItem context) into a single YAML sector
+    using the Art. 91-style weighted signal matcher (`src/engine/sector_matcher.py`).
     """
-    empty = {"slug": UNCLASSIFIED_SECTOR_SLUG, "label": UNCLASSIFIED_SECTOR_LABEL, "score": 0.0, "confidence": 0.0}
-    if not title_raw:
-        return empty
-    low = _INSTITUTIONAL_NOISE_RE.sub(" ", title_raw.lower())
-    low = re.sub(r"\s+", " ", low).strip()
+    from src.engine.sector_matcher import classify_sector_signals
 
-    scored: List[tuple] = []
-    for sec in get_radar_sector_catalog():
-        if any(_radar_kw_matches(low, ex) for ex in (sec.get("exclude_keywords") or [])):
-            continue
-        sec_score = 0.0
-        for kw in sec["keywords"]:
-            clean_kw = kw.strip().lower()
-            if not clean_kw or not _radar_kw_matches(low, clean_kw):
-                continue
-            if " " in clean_kw or "-" in clean_kw:
-                sec_score += 3.0
-            elif clean_kw in _GENERIC_CROSS_SECTOR_TOKENS:
-                sec_score += 0.6
-            else:
-                sec_score += 1.5
-        if sec_score > 0 and sec_score >= float(sec.get("min_score") or 0.0):
-            scored.append((sec_score, -sec["order"], sec))
-    if not scored:
-        return empty
-    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    best_score, _, best_sec = scored[0]
-    runner = scored[1][0] if len(scored) > 1 else 0.0
-    return {
-        "slug": best_sec["slug"],
-        "label": best_sec["label"],
-        "score": round(best_score, 2),
-        "confidence": round(best_score / (best_score + runner), 2),
-    }
+    cleaned_title = _INSTITUTIONAL_NOISE_RE.sub(" ", title_raw) if isinstance(title_raw, str) and title_raw else (title_raw if isinstance(title_raw, str) else None)
+    return classify_sector_signals(
+        cleaned_title,
+        get_radar_sector_catalog(),
+        designations_text=designations_text,
+        specs_text=specs_text,
+        main_category=main_category,
+        legal_nature_code=legal_nature_code,
+    )
 
 
 def classify_award_nature(title_raw: Optional[str]) -> str:
