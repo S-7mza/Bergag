@@ -11,6 +11,7 @@ function adminProfilesPage() {
 
         // Art. 91 YAML Mappings Modal state
         art91Open: false,
+        art91Loading: false,
         art91Tab: 'authorities',
         art91Catalog: {},
         art91Authorities: {},
@@ -434,8 +435,12 @@ function adminProfilesPage() {
 
         async openArt91Modal() {
             this.art91Open = true;
+            this.art91Loading = true;
             try {
-                const res = await window.BergagAPI.get('/api/profiles/art91-mappings');
+                const [res, reqRes] = await Promise.all([
+                    window.BergagAPI.get('/api/profiles/art91-mappings'),
+                    window.BergagAPI.get('/api/profiles/art91-mappings/requests'),
+                ]);
                 if (!res.ok) {
                     Alpine.store('app').showToast('Impossible de charger art91_mappings.yaml.', 'error');
                     return;
@@ -445,7 +450,6 @@ function adminProfilesPage() {
                 this.art91Authorities = { ...(data.authority_scopes || {}) };
                 this.art91Natures = { ...(data.legal_natures || {}) };
                 this.art91RawYaml = data.yaml_content || '';
-                const reqRes = await window.BergagAPI.get('/api/profiles/art91-mappings/requests');
                 if (reqRes.ok) {
                     const rData = await reqRes.json();
                     this.art91Requests = rData.requests || [];
@@ -453,6 +457,8 @@ function adminProfilesPage() {
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur chargement Art. 91.', 'error');
+            } finally {
+                this.art91Loading = false;
             }
         },
 
@@ -578,7 +584,7 @@ function adminProfilesPage() {
         art91UnclassifiedSearch: '',
         art91MissingBatchSize: 150,
         art91MissingOffset: 0,
-        art91MissingScanLimit: 20000,
+        art91MissingScanLimit: 5000,
 
         get art91MissingTotalLots() {
             const total = this.art91UnclassifiedStats?.distinct || 0;

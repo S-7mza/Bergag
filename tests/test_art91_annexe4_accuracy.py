@@ -31,6 +31,19 @@ def test_annexe4_signals_cover_all_major_moroccan_bdc_categories_without_false_p
         ("Entretien des espaces verts et élagage", "annexe4_trav_espaces_verts"),
         ("Fourniture et pose d'ascenseurs et système de sécurité incendie", "annexe4_trav_equipements_techniques"),
         ("Affermage et exploitation du marché de gros", "hors_champ_affermage_concession"),
+        ("Achat de fourniture de bureau | Coffret Notebook 16x22 cm", "annexe4_fourn_bureau_papeterie"),
+        ("Achat de Matériel scientifique | imprimante 3D Bambu Lab", "annexe4_fourn_medicaments_reactifs"),
+        ("Achat de produits bruts des carrières | Sable et gravette", "annexe4_fourn_materiaux_outillage"),
+        ("Achat d'arbres et de plantes | Ficus Retusa", "annexe4_trav_espaces_verts"),
+        ("Prestations d'hôtellerie et d'hébergement | chambre simple", "annexe4_serv_impression_evenementiel"),
+        ("Réalisation de levés topographiques | plan situation", "annexe4_serv_etudes_conseil_formation"),
+        ("Achat de Pecticides et Insecticides", "annexe4_fourn_hygiene_desinfection"),
+        ("Achat de fournitures pour matériel technique et informatique | Tonner Canon", "annexe4_fourn_it_logiciels"),
+        ("Achat de Gazoil pour l'aménagement des pistes", "annexe4_fourn_carburants"),
+        ("ACHAT D'ARTICLE DE SPORT | SURVETEMENT", "annexe4_fourn_habillement"),
+        ("Fourniture de la literie et couvertures", "annexe4_fourn_habillement"),
+        ("ACHAT DES DRAPEAUX | Drapeau marocain", "annexe4_fourn_habillement"),
+        ("LOCATION D'ENGINS | LOCATION NIVLEUSE AVEC CHAUFFEUR ET GAZOIL", "annexe4_serv_transport_courrier"),
     ]
 
     for title, expected_code in positive_cases:

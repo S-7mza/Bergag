@@ -3,7 +3,7 @@
 {% block title %}Profils YAML &amp; IA &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_profiles.js?v=20261214c"></script>
+<script src="/static/js/pages/admin_profiles.js?v=20261215b"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -441,8 +441,20 @@
             </div>
 
             <div class="p-5 overflow-y-auto space-y-4 text-xs flex-1">
+                <!-- Loading Progress State -->
+                <div x-show="art91Loading" x-cloak class="py-10 space-y-3 text-center">
+                    <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-amber-300 font-semibold">
+                        <span class="inline-block w-3.5 h-3.5 border-2 border-amber-400 border-t-transparent rounded-full animate-spin"></span>
+                        <span>Chargement des mappings Art. 91 &amp; du catalogue Annexe 4...</span>
+                    </div>
+                    <div class="space-y-2 max-w-xl mx-auto">
+                        <div class="h-9 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                        <div class="h-24 rounded-xl bg-slate-800/40 animate-pulse"></div>
+                    </div>
+                </div>
+
                 <!-- Authorities Tab -->
-                <div x-show="art91Tab === 'authorities'" class="space-y-3">
+                <div x-show="!art91Loading && art91Tab === 'authorities'" class="space-y-3">
                     <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
                         <input type="text" x-model="newAuthBuyer" placeholder="Nom acheteur portail (ex: CHU IBN SINA)"
                                class="sm:col-span-6 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-100" />

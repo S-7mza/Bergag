@@ -16,7 +16,7 @@ from typing import Any, Dict, Mapping, Optional
 
 import yaml
 
-ART91_MAPPING_VERSION = "2026.12.annexe4.v2"
+ART91_MAPPING_VERSION = "2026.12.annexe4.v3"
 UNRESOLVED_CODE = "unresolved"
 STATUTORY_MACRO_CATEGORIES = ("Travaux", "Fournitures", "Services")
 DEFAULT_MAPPINGS_PATH = Path(__file__).resolve().parent.parent / "profiles" / "art91_mappings.yaml"
@@ -216,23 +216,44 @@ def _strip_accents_lower(text: str) -> str:
 
 
 _SIGNAL_PATTERN_CACHE: Dict[str, re.Pattern] = {}
+_CATEGORY_REGEX_CACHE: Dict[str, list[Dict[str, Any]]] = {}
 
 
-def _compile_signal_pattern(norm_kw: str) -> re.Pattern:
-    pat = _SIGNAL_PATTERN_CACHE.get(norm_kw)
-    if pat is None:
-        escaped = re.escape(norm_kw.strip())
-        # Allow flexible whitespace between multi-word phrases and optional French plural s/x at end
-        escaped = re.sub(r"\\ +", r"\\s+", escaped)
-        pat = re.compile(rf"(?<![a-z0-9]){escaped}(?:s|x)?(?![a-z0-9])")
-        _SIGNAL_PATTERN_CACHE[norm_kw] = pat
-    return pat
+def _build_group_pattern(terms: list[str]) -> Optional[re.Pattern]:
+    cleaned = sorted({_strip_accents_lower(str(t)).strip() for t in terms if t and str(t).strip()}, key=len, reverse=True)
+    if not cleaned:
+        return None
+    parts = [re.sub(r"\\ +", r"\\s+", re.escape(t)) for t in cleaned]
+    joined = "|".join(parts)
+    return re.compile(rf"(?<![a-z0-9])(?:{joined})(?:s|x)?(?![a-z0-9])")
 
 
-def _signal_matches(norm_kw: str, norm_txt: str) -> bool:
-    if not norm_kw:
-        return False
-    return bool(_compile_signal_pattern(norm_kw).search(norm_txt))
+def _get_compiled_catalog(cat: Mapping[str, Any]) -> list[Dict[str, Any]]:
+    cache_key = str(hash(tuple(sorted(cat.keys())))) + f":{len(cat)}"
+    cached = _CATEGORY_REGEX_CACHE.get(cache_key)
+    if cached is not None and len(_CATEGORY_REGEX_CACHE) < 16:
+        # Verify same signal counts to avoid stale cache on edited YAML
+        sig_sig = sum(len((v.get("line_item_signals") or {}).get("strong") or []) for v in cat.values() if isinstance(v, dict))
+        if cached and cached[0].get("_sig_sig") == sig_sig:
+            return cached
+    sig_sig = sum(len((v.get("line_item_signals") or {}).get("strong") or []) for v in cat.values() if isinstance(v, dict))
+    compiled: list[Dict[str, Any]] = []
+    for code, meta in cat.items():
+        if not isinstance(meta, dict):
+            continue
+        sigs = meta.get("line_item_signals") if isinstance(meta.get("line_item_signals"), dict) else {}
+        compiled.append({
+            "_sig_sig": sig_sig,
+            "code": code,
+            "label": meta.get("label") or code,
+            "macro_category": meta.get("macro_category"),
+            "excl_pat": _build_group_pattern(list(meta.get("line_item_exclusions") or [])),
+            "exact_pat": _build_group_pattern(list(meta.get("annexe4_exact_strings") or [])),
+            "strong_pat": _build_group_pattern(list(sigs.get("strong") or [])),
+            "ctx_pat": _build_group_pattern(list(sigs.get("contextual") or [])),
+        })
+    _CATEGORY_REGEX_CACHE[cache_key] = compiled
+    return compiled
 
 
 def match_annexe4_signals(
@@ -242,56 +263,54 @@ def match_annexe4_signals(
     """
     Advisory matcher using `annexe4_exact_strings`, `line_item_signals` (strong/contextual),
     and `line_item_exclusions` over combined title + line-item detail text.
-    Uses word-boundary matching and requires >=1 strong/exact match or >=2 contextual matches
-    to prevent single-token false positives.
+    Uses compiled per-category word-boundary regexes and requires >=1 strong/exact match
+    or >=2 contextual matches to prevent single-token false positives.
     """
     norm_txt = _strip_accents_lower(text or "")
     if not norm_txt.strip():
         return None
     cat = dict(annexe4_catalog) if annexe4_catalog is not None else dict(load_art91_mappings().get("annexe4_catalog") or {})
+    compiled = _get_compiled_catalog(cat)
     best: Optional[Dict[str, Any]] = None
     best_score = 0
 
-    for code, meta in cat.items():
-        if not isinstance(meta, dict):
-            continue
-        excls = meta.get("line_item_exclusions") or []
-        if any(_signal_matches(_strip_accents_lower(str(ex)), norm_txt) for ex in excls if ex):
+    for entry in compiled:
+        excl_pat = entry["excl_pat"]
+        if excl_pat is not None and excl_pat.search(norm_txt):
             continue
         score = 0
         strong_hits = 0
         contextual_hits = 0
         matched: list[str] = []
-        for exact in (meta.get("annexe4_exact_strings") or []):
-            nk = _strip_accents_lower(str(exact))
-            if nk and _signal_matches(nk, norm_txt):
-                score += 6
-                strong_hits += 1
-                matched.append(str(exact))
-        sigs = meta.get("line_item_signals") if isinstance(meta.get("line_item_signals"), dict) else {}
-        for kw in (sigs.get("strong") or []):
-            nk = _strip_accents_lower(str(kw))
-            if nk and _signal_matches(nk, norm_txt):
-                score += 3
-                strong_hits += 1
-                matched.append(str(kw))
-        for kw in (sigs.get("contextual") or []):
-            nk = _strip_accents_lower(str(kw))
-            if nk and _signal_matches(nk, norm_txt):
-                score += 1
-                contextual_hits += 1
-                matched.append(str(kw))
 
-        # Guard against single weak contextual word false positives
+        if entry["exact_pat"] is not None:
+            hits = list(dict.fromkeys(entry["exact_pat"].findall(norm_txt)))
+            if hits:
+                score += 6 * len(hits)
+                strong_hits += len(hits)
+                matched.extend(hits)
+        if entry["strong_pat"] is not None:
+            hits = list(dict.fromkeys(entry["strong_pat"].findall(norm_txt)))
+            if hits:
+                score += 3 * len(hits)
+                strong_hits += len(hits)
+                matched.extend(hits)
+        if entry["ctx_pat"] is not None:
+            hits = list(dict.fromkeys(entry["ctx_pat"].findall(norm_txt)))
+            if hits:
+                score += len(hits)
+                contextual_hits += len(hits)
+                matched.extend(hits)
+
         if strong_hits == 0 and contextual_hits < 2:
             continue
 
         if score > best_score:
             best_score = score
             best = {
-                "code": code,
-                "label": meta.get("label") or code,
-                "macro_category": meta.get("macro_category"),
+                "code": entry["code"],
+                "label": entry["label"],
+                "macro_category": entry["macro_category"],
                 "score": score,
                 "matched_signals": matched[:5],
             }

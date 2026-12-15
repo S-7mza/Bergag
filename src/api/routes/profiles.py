@@ -460,11 +460,12 @@ def _build_art91_missing_prompt(
 async def get_art91_unclassified_report(
     limit: int = Query(200, ge=10, le=2000),
     offset: int = Query(0, ge=0),
-    scan_limit: int = Query(20000, ge=1000, le=50000),
+    scan_limit: int = Query(5000, ge=500, le=20000),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin"])),
 ) -> Dict[str, Any]:
     """Scans awarded BDCs (title + LineItem designations/specs) against art91_mappings.yaml to surface distinct unmapped categories."""
+    import asyncio
     from sqlalchemy import desc, func, or_, select
     from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
     from src.models.tender import Award, LineItem, Tender
@@ -520,8 +521,11 @@ async def get_art91_unclassified_report(
     classified_cnt = 0
     unclassified_cnt = 0
     grouped: Dict[str, Dict[str, Any]] = {}
+    sig_cache: Dict[str, Optional[Dict[str, Any]]] = {}
 
-    for r in rows:
+    for idx, r in enumerate(rows):
+        if idx % 1000 == 999:
+            await asyncio.sleep(0)
         nat_code = getattr(r, "legal_nature_code", None)
         if nat_code and nat_code != "unresolved" and nat_code in annexe4_cat:
             classified_cnt += 1
@@ -530,7 +534,9 @@ async def get_art91_unclassified_report(
         tid_int = int(r.tender_id) if isinstance(getattr(r, "tender_id", None), int) else None
         detail_txt = details_map.get(tid_int, "") if tid_int is not None else ""
         combined = f"{title} {detail_txt}".strip()
-        if match_annexe4_signals(combined, annexe4_cat) is not None:
+        if combined not in sig_cache:
+            sig_cache[combined] = match_annexe4_signals(combined, annexe4_cat)
+        if sig_cache[combined] is not None:
             classified_cnt += 1
             continue
 
