@@ -488,6 +488,7 @@ async def get_art91_unclassified_report(
             Award.title_raw,
             Award.amount_ttc,
             Award.legal_nature_code,
+            Tender.main_category,
         )
         .outerjoin(Tender, Award.tender_id == Tender.portal_id)
         .where(Award.status == "Attribué")
@@ -521,7 +522,7 @@ async def get_art91_unclassified_report(
     classified_cnt = 0
     unclassified_cnt = 0
     grouped: Dict[str, Dict[str, Any]] = {}
-    sig_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+    sig_cache: Dict[tuple[str, str], Optional[Dict[str, Any]]] = {}
 
     for idx, r in enumerate(rows):
         if idx % 1000 == 999:
@@ -534,9 +535,15 @@ async def get_art91_unclassified_report(
         tid_int = int(r.tender_id) if isinstance(getattr(r, "tender_id", None), int) else None
         detail_txt = details_map.get(tid_int, "") if tid_int is not None else ""
         combined = f"{title} {detail_txt}".strip()
-        if combined not in sig_cache:
-            sig_cache[combined] = match_annexe4_signals(combined, annexe4_cat)
-        if sig_cache[combined] is not None:
+        macro_hint = str(getattr(r, "main_category", None) or "").strip()
+        cache_k = (combined, macro_hint)
+        if cache_k not in sig_cache:
+            sig_cache[cache_k] = match_annexe4_signals(
+                combined,
+                annexe4_cat,
+                macro_category_hint=macro_hint or None,
+            )
+        if sig_cache[cache_k] is not None:
             classified_cnt += 1
             continue
 

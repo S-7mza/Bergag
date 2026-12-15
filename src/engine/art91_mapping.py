@@ -16,7 +16,7 @@ from typing import Any, Dict, Mapping, Optional
 
 import yaml
 
-ART91_MAPPING_VERSION = "2026.12.annexe4.v3"
+ART91_MAPPING_VERSION = "2026.12.annexe4.v4"
 UNRESOLVED_CODE = "unresolved"
 STATUTORY_MACRO_CATEGORIES = ("Travaux", "Fournitures", "Services")
 DEFAULT_MAPPINGS_PATH = Path(__file__).resolve().parent.parent / "profiles" / "art91_mappings.yaml"
@@ -31,6 +31,14 @@ def load_art91_mappings(path_str: Optional[str] = None) -> Dict[str, Any]:
     """
     if path_str:
         target = Path(path_str)
+    elif RUNTIME_MAPPINGS_PATH.exists() and DEFAULT_MAPPINGS_PATH.exists():
+        # Prefer whichever file was updated more recently (image deploy vs live Admin UI save)
+        try:
+            rt_mtime = RUNTIME_MAPPINGS_PATH.stat().st_mtime
+            def_mtime = DEFAULT_MAPPINGS_PATH.stat().st_mtime
+            target = DEFAULT_MAPPINGS_PATH if def_mtime > rt_mtime + 1.0 else RUNTIME_MAPPINGS_PATH
+        except OSError:
+            target = DEFAULT_MAPPINGS_PATH
     elif RUNTIME_MAPPINGS_PATH.exists():
         target = RUNTIME_MAPPINGS_PATH
     else:
@@ -211,7 +219,19 @@ def resolve_art91_dimensions(
 
 
 def _strip_accents_lower(text: str) -> str:
-    nfkd = unicodedata.normalize("NFKD", text or "")
+    cleaned = (
+        (text or "")
+        .replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .replace("\u02bc", "'")
+        .replace("\u00b4", "'")
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+        .replace("\u2212", "-")
+        .replace("\u00a0", " ")
+        .replace("\u202f", " ")
+    )
+    nfkd = unicodedata.normalize("NFKD", cleaned)
     return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
 
 
@@ -219,31 +239,69 @@ _SIGNAL_PATTERN_CACHE: Dict[str, re.Pattern] = {}
 _CATEGORY_REGEX_CACHE: Dict[str, list[Dict[str, Any]]] = {}
 
 
+def _compile_phrase_fragment(term: str) -> str:
+    chunks = re.split(r"([ '\-]+)", term.strip())
+    out: list[str] = []
+    for ch in chunks:
+        if not ch:
+            continue
+        if re.fullmatch(r"[ '\-]+", ch):
+            if "'" in ch:
+                out.append(r"['\s]+")
+            elif "-" in ch:
+                out.append(r"[-\s]+")
+            else:
+                out.append(r"\s+")
+        else:
+            ep = re.escape(ch)
+            if ch.isalpha() and len(ch) >= 5 and not ch.endswith(("s", "x")):
+                out.append(f"{ep}(?:s|x)?")
+            else:
+                out.append(ep)
+    return "".join(out)
+
+
 def _build_group_pattern(terms: list[str]) -> Optional[re.Pattern]:
     cleaned = sorted({_strip_accents_lower(str(t)).strip() for t in terms if t and str(t).strip()}, key=len, reverse=True)
     if not cleaned:
         return None
-    parts = [re.sub(r"\\ +", r"\\s+", re.escape(t)) for t in cleaned]
-    joined = "|".join(parts)
+    parts = [_compile_phrase_fragment(t) for t in cleaned]
+    joined = "|".join(p for p in parts if p)
+    if not joined:
+        return None
     return re.compile(rf"(?<![a-z0-9])(?:{joined})(?:s|x)?(?![a-z0-9])")
 
 
+def _catalog_fingerprint(cat: Mapping[str, Any]) -> str:
+    h = 0
+    for code, meta in sorted(cat.items()):
+        if not isinstance(meta, dict):
+            continue
+        sigs = meta.get("line_item_signals") if isinstance(meta.get("line_item_signals"), dict) else {}
+        tup = (
+            code,
+            tuple(meta.get("line_item_exclusions") or ()),
+            tuple(meta.get("annexe4_exact_strings") or ()),
+            tuple(sigs.get("strong") or ()),
+            tuple(sigs.get("contextual") or ()),
+        )
+        h ^= hash(tup)
+    return f"{len(cat)}:{h}"
+
+
 def _get_compiled_catalog(cat: Mapping[str, Any]) -> list[Dict[str, Any]]:
-    cache_key = str(hash(tuple(sorted(cat.keys())))) + f":{len(cat)}"
-    cached = _CATEGORY_REGEX_CACHE.get(cache_key)
-    if cached is not None and len(_CATEGORY_REGEX_CACHE) < 16:
-        # Verify same signal counts to avoid stale cache on edited YAML
-        sig_sig = sum(len((v.get("line_item_signals") or {}).get("strong") or []) for v in cat.values() if isinstance(v, dict))
-        if cached and cached[0].get("_sig_sig") == sig_sig:
-            return cached
-    sig_sig = sum(len((v.get("line_item_signals") or {}).get("strong") or []) for v in cat.values() if isinstance(v, dict))
+    fp = _catalog_fingerprint(cat)
+    cached = _CATEGORY_REGEX_CACHE.get(fp)
+    if cached is not None:
+        return cached
+    if len(_CATEGORY_REGEX_CACHE) >= 8:
+        _CATEGORY_REGEX_CACHE.clear()
     compiled: list[Dict[str, Any]] = []
     for code, meta in cat.items():
         if not isinstance(meta, dict):
             continue
         sigs = meta.get("line_item_signals") if isinstance(meta.get("line_item_signals"), dict) else {}
         compiled.append({
-            "_sig_sig": sig_sig,
             "code": code,
             "label": meta.get("label") or code,
             "macro_category": meta.get("macro_category"),
@@ -252,13 +310,15 @@ def _get_compiled_catalog(cat: Mapping[str, Any]) -> list[Dict[str, Any]]:
             "strong_pat": _build_group_pattern(list(sigs.get("strong") or [])),
             "ctx_pat": _build_group_pattern(list(sigs.get("contextual") or [])),
         })
-    _CATEGORY_REGEX_CACHE[cache_key] = compiled
+    _CATEGORY_REGEX_CACHE[fp] = compiled
     return compiled
 
 
 def match_annexe4_signals(
     text: Optional[str],
     annexe4_catalog: Optional[Mapping[str, Any]] = None,
+    *,
+    macro_category_hint: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Advisory matcher using `annexe4_exact_strings`, `line_item_signals` (strong/contextual),
@@ -271,6 +331,7 @@ def match_annexe4_signals(
         return None
     cat = dict(annexe4_catalog) if annexe4_catalog is not None else dict(load_art91_mappings().get("annexe4_catalog") or {})
     compiled = _get_compiled_catalog(cat)
+    macro_hint_norm = _strip_accents_lower(macro_category_hint or "").strip()
     best: Optional[Dict[str, Any]] = None
     best_score = 0
 
@@ -304,6 +365,9 @@ def match_annexe4_signals(
 
         if strong_hits == 0 and contextual_hits < 2:
             continue
+
+        if macro_hint_norm and _strip_accents_lower(str(entry.get("macro_category") or "")).strip() == macro_hint_norm:
+            score += 3
 
         if score > best_score:
             best_score = score

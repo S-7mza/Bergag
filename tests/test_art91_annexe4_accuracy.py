@@ -44,6 +44,13 @@ def test_annexe4_signals_cover_all_major_moroccan_bdc_categories_without_false_p
         ("Fourniture de la literie et couvertures", "annexe4_fourn_habillement"),
         ("ACHAT DES DRAPEAUX | Drapeau marocain", "annexe4_fourn_habillement"),
         ("LOCATION D'ENGINS | LOCATION NIVLEUSE AVEC CHAUFFEUR ET GAZOIL", "annexe4_serv_transport_courrier"),
+        ("Prestation d’impression | Impression du Guide des métiers", "annexe4_serv_impression_evenementiel"),
+        ("Achat de photocopieur | Copieur Konica Minolta Bizhub", "annexe4_fourn_it_logiciels"),
+        ("Achat de matériel de cuisine | Bouilloire électrique et réfrigérateur", "annexe4_fourn_cuisine_electromenager"),
+        ("Analyses médicales au profit des détenus", "annexe4_serv_sante_analyses"),
+        ("Fourniture de Tout-venant destiné à l'aménagement des pistes | GNF1", "annexe4_fourn_materiaux_outillage"),
+        ("Achat de produits d'impression pour copieur UTAX | Kit maintenance d'origine", "annexe4_fourn_it_logiciels"),
+        ("TRAVAUX D'INSTALLATION D'AUVENTS AU PARKING | ABRI POUR VEHICULES", "annexe4_trav_amenagement_entretien"),
     ]
 
     for title, expected_code in positive_cases:
@@ -72,3 +79,11 @@ def test_annexe4_word_boundary_and_exclusion_anti_false_positive_guards():
     # Disambiguation: annual elevator maintenance must NOT hit installation travaux
     elev_maint = match_annexe4_signals("Entretien annuel et maintenance préventive ascenseur", cat)
     assert elev_maint is not None and elev_maint["code"] == "annexe4_serv_entretien_clim_elec"
+
+    # Anti-FP: Pause cafe with "biscuit sablé" must NOT match sand (materiaux)
+    pause = match_annexe4_signals("Pause café pour le 20/12/2026 | biscuit sablé", cat)
+    assert pause is not None and pause["code"] == "annexe4_serv_impression_evenementiel"
+
+    # Anti-FP: Book/register printing with "couverture" must NOT match habillement
+    reg = match_annexe4_signals("IMPRESSION DE REGISTRES ET DE CAHIERS | couverture cartonnée", cat)
+    assert reg is not None and reg["code"] == "annexe4_serv_impression_evenementiel"
