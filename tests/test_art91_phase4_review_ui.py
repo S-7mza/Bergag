@@ -329,3 +329,41 @@ def test_art91_unclassified_closed_avis_scope_and_cta():
         assert "Analyser Avis Clôturés (Non-Actifs)" in html_res.text
     finally:
         app.dependency_overrides.clear()
+
+
+def test_rank_annexe4_candidates_endpoint_and_radar_modal_ui():
+    art91_mapping.load_art91_mappings.cache_clear()
+    app.dependency_overrides[get_current_user] = _admin_user
+    try:
+        client = TestClient(app)
+        res = client.post(
+            "/api/profiles/art91-mappings/candidates",
+            json={
+                "title": "Achat de matériels d’enseignement pour établissements scolaires",
+                "detail_snippet": "Ensemble système décimal en cubes géométriques et tableaux magnétiques",
+                "current_code": "annexe4_trav_amenagement_entretien",
+            },
+        )
+        assert res.status_code == 200, res.text
+        data = res.json()
+        cands = data["candidates"]
+        assert len(cands) >= 20
+        assert cands[0]["rank"] == 1
+        assert cands[0]["code"] == "annexe4_fourn_mobilier"
+        assert cands[0]["score"] > 0
+        assert cands[0]["status"] == "accepted"
+        assert any(c["code"] == "annexe4_trav_amenagement_entretien" and c["is_current"] is True for c in cands)
+        # Scores among non-vetoed positive matches remain descending
+        pos = [c["score"] for c in cands if c["score"] > 0 and c["status"] != "vetoed"]
+        assert pos == sorted(pos, reverse=True)
+
+        radar_html = client.get("/radar").text
+        assert "Segments classés par score" in radar_html
+        assert "selectCatCandidate(cand)" in radar_html
+        assert "filteredCatCandidates" in radar_html
+
+        radar_js = client.get("/static/js/pages/radar.js").text
+        assert "/api/profiles/art91-mappings/candidates" in radar_js
+        assert "selectCatCandidate" in radar_js
+    finally:
+        app.dependency_overrides.clear()

@@ -501,20 +501,76 @@ _ACTION_COMPAT: Dict[str, Dict[str, float]] = {
 }
 
 _CLAUSE_SPLIT_RE = re.compile(
-    r"\b(?:destines?\s+aux?|destinees?\s+aux?|au\s+profit\s+de|pour\s+le\s+compte|"
-    r"pour\s+(?:l['\s]?amenagement|les?\s+travaux|la\s+realisation|l['\s]?entretien|les\s+besoins|la\s+commune))\b"
+    r"\b(?:"
+    r"dans\s+le\s+cadre\s+(?:de\s+l['\s]?|de\s+|du\s+|des\s+|d['\s]?)|"
+    r"a\s+l['\s]?occasion\s+(?:de\s+l['\s]?|de\s+|du\s+|des\s+|d['\s]?)|"
+    r"en\s+marge\s+(?:de\s+l['\s]?|de\s+|du\s+|des\s+|d['\s]?)|"
+    r"destines?\s+aux?|destinees?\s+aux?|au\s+profit\s+de|pour\s+le\s+compte|"
+    r"pour\s+(?:l['\s]?amenagement|les?\s+travaux|la\s+realisation|l['\s]?entretien|les\s+besoins|la\s+commune)"
+    r")\b"
 )
+
+
+def _split_title_head_purpose(norm_title: str) -> Tuple[str, str]:
+    """Splits a normalized title into primary object head and trailing purpose/context clause."""
+    cleaned = (norm_title or "").strip()
+    if not cleaned:
+        return "", ""
+    parts = _CLAUSE_SPLIT_RE.split(cleaned, maxsplit=1)
+    head = parts[0].strip() if parts else cleaned
+    purpose = parts[1].strip() if len(parts) > 1 else ""
+    return (head or cleaned), purpose
+
+
+def _build_scoring_sections(
+    norm_txt: str,
+    norm_title: str,
+    norm_desig: str,
+    norm_specs: str,
+) -> Tuple[list[Tuple[str, str, float]], str, str, str, bool]:
+    """
+    Constructs weighted scoring sections and returns `(sections, full_norm, title_scope, title_head, has_sections)`.
+    When a title contains a trailing context clause (`dans le cadre de...`, `destines aux...`),
+    the primary object head receives full weight (`1.6x`) while the purpose clause is downweighted (`0.35x`).
+    """
+    title_head, title_purpose = _split_title_head_purpose(norm_title)
+    has_detail_sections = bool(norm_desig.strip() or norm_specs.strip())
+    has_sections = has_detail_sections or bool(title_purpose)
+    if has_sections:
+        sections: list[Tuple[str, str, float]] = []
+        if title_head:
+            sections.append(("title_head", title_head, 1.6 if title_purpose else 1.5))
+        if title_purpose:
+            sections.append(("title_purpose", title_purpose, 0.35))
+        if norm_desig.strip():
+            sections.append(("desig", norm_desig, 1.15))
+        if norm_specs.strip():
+            sections.append(("specs", norm_specs, 0.75))
+        if not norm_title.strip() and norm_txt.strip() and not has_detail_sections:
+            sections.append(("combined", norm_txt, 1.0))
+        full_norm = " ".join(s for _, s, _ in sections)
+    else:
+        sections = [("combined", norm_txt, 1.0)] if norm_txt.strip() else []
+        full_norm = norm_txt
+
+    if title_head:
+        title_scope = title_head
+    elif norm_txt.strip():
+        title_scope, _ = _split_title_head_purpose(norm_txt[:220])
+    else:
+        title_scope = ""
+    return sections, full_norm, title_scope, title_head, has_sections
 
 
 def detect_title_action(title_text: Optional[str]) -> Optional[str]:
     """
     Extracts primary procurement intent from the object title (ignoring trailing purpose
-    clauses like 'destines aux travaux...' / 'pour l'amenagement...' that describe downstream usage).
+    clauses like 'dans le cadre de...', 'destines aux travaux...' that describe context).
     """
     norm = _strip_accents_lower(title_text or "").strip()
     if not norm:
         return None
-    head = _CLAUSE_SPLIT_RE.split(norm, maxsplit=1)[0].strip() or norm
+    head, _ = _split_title_head_purpose(norm)
 
     if re.search(r"\b(?:affermage|gestion\s+deleguee|occupation\s+du\s+domaine\s+public|concession)\b", head):
         return "concession"
@@ -527,16 +583,27 @@ def detect_title_action(title_text: Optional[str]) -> Optional[str]:
     if re.search(
         r"\b(?:etudes?\s+(?:techniques?|de\s+diagnostic|geotechniques?|relatives?)|"
         r"mission\s+d['\s]?amoa|assistance\s+a\s+maitrise\s+d['\s]?ouvrage|amoa|"
-        r"audit|expertise\s+technique|leves?\s+topographiques?|formation\s+(?:des|du|continue)|"
+        r"audit|expertise\s+(?:technique|judiciaire)|leves?\s+topographiques?|"
+        r"(?:organisation\s+d['\s]?(?:une?\s+)?)?formations?(?:\s+(?:des|du|continue|sur|en))?|"
         r"renforcement\s+des\s+capacites)\b",
         head,
     ):
         return "etude"
     if re.search(r"^(?:location\s+d)\b", head):
         return "service"
-    if re.search(
-        r"\b(?:billet\s+d['\s]?avion|titre\s+de\s+transport|hebergement|hotellerie|restauration|pause[-\s]?cafe|traiteur)\b",
-        head,
+    if (
+        re.search(
+            r"\b(?:billet\s+d['\s]?avion|titre\s+de\s+transport|hebergement|hotellerie|restauration|"
+            r"pause[-\s]?cafe|traiteur|stand\s+d['\s]?exposition|"
+            r"(?:amenagement|equipement|fabrication|location)\s+(?:du|de|d['\s]?)\s*stands?|"
+            r"(?:demande|realisation)\s+d['\s]?analyses?|"
+            r"analyses?\s+(?:physico[-\s]?chimiques?|microbiologiques?|biologiques?|medicales?))\b",
+            head,
+        )
+        or (
+            re.search(r"(?:^(?:organisation\s+d(?:e|es|')\s+|prestations?\s+d['\s]?)?receptions?\b|\borganisation\s+d(?:e|es|')\s+receptions?\b)", head)
+            and not re.search(r"\breceptions?\s+(?:provisoires?|definitives?|des\s+travaux)\b", head)
+        )
     ):
         return "service"
     if re.search(r"^(?:achat|acquisition|approvisionnement|fournitures?\s+(?:de|du|des|d'))\b", head):
@@ -610,21 +677,9 @@ def match_annexe4_signals(
     if not any(s.strip() for s in (norm_txt, norm_title, norm_desig, norm_specs)):
         return None
 
-    has_sections = bool(norm_desig.strip() or norm_specs.strip())
-    if has_sections:
-        sections: list[Tuple[str, str, float]] = []
-        if norm_title.strip():
-            sections.append(("title", norm_title, 1.5))
-        if norm_desig.strip():
-            sections.append(("desig", norm_desig, 1.15))
-        if norm_specs.strip():
-            sections.append(("specs", norm_specs, 0.75))
-        full_norm = " ".join(s for _, s, _ in sections)
-    else:
-        sections = [("combined", norm_txt, 1.0)]
-        full_norm = norm_txt
-
-    title_scope = norm_title.strip() if norm_title.strip() else norm_txt[:180].strip()
+    sections, full_norm, title_scope, title_head, has_sections = _build_scoring_sections(
+        norm_txt, norm_title, norm_desig, norm_specs
+    )
     detected_action = detect_title_action(title_scope)
 
     cat = dict(annexe4_catalog) if annexe4_catalog is not None else dict(load_art91_mappings().get("annexe4_catalog") or {})
@@ -712,13 +767,13 @@ def match_annexe4_signals(
                 score -= neg_penalty
 
         title_strong_hits = 0
-        if norm_title:
+        if title_head:
             title_occupied: list[Tuple[int, int]] = []
             for pat_key in ("exact_pat", "priority_pat", "strong_pat"):
                 t_pat = entry[pat_key]
                 if t_pat is None:
                     continue
-                for tm in t_pat.finditer(norm_title):
+                for tm in t_pat.finditer(title_head):
                     sp = tm.span()
                     if any(_spans_overlap(sp, prev) for prev in title_occupied):
                         continue
@@ -824,21 +879,9 @@ def diagnose_annexe4_near_miss(
             "fallback_score": 0.0,
         }
 
-    has_sections = bool(norm_desig.strip() or norm_specs.strip())
-    if has_sections:
-        sections: list[Tuple[str, str, float]] = []
-        if norm_title.strip():
-            sections.append(("title", norm_title, 1.5))
-        if norm_desig.strip():
-            sections.append(("desig", norm_desig, 1.15))
-        if norm_specs.strip():
-            sections.append(("specs", norm_specs, 0.75))
-        full_norm = " ".join(s for _, s, _ in sections)
-    else:
-        sections = [("combined", norm_txt, 1.0)]
-        full_norm = norm_txt
-
-    title_scope = norm_title.strip() if norm_title.strip() else norm_txt[:180].strip()
+    sections, full_norm, title_scope, title_head, has_sections = _build_scoring_sections(
+        norm_txt, norm_title, norm_desig, norm_specs
+    )
     detected_action = detect_title_action(title_scope)
 
     cat = dict(annexe4_catalog) if annexe4_catalog is not None else dict(load_art91_mappings().get("annexe4_catalog") or {})
@@ -1015,3 +1058,190 @@ def diagnose_annexe4_near_miss(
         best_miss["fallback_label"] = None
         best_miss["fallback_score"] = 0.0
     return best_miss
+
+
+def rank_annexe4_candidates(
+    text: Optional[str],
+    annexe4_catalog: Optional[Mapping[str, Any]] = None,
+    *,
+    macro_category_hint: Optional[str] = None,
+    title_text: Optional[str] = None,
+    designations_text: Optional[str] = None,
+    specs_text: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Scores and ranks ALL Annexe 4 categories for a contract so analysts can pick the best segment."""
+    norm_txt = _strip_accents_lower(text or "")
+    norm_title = _strip_accents_lower(title_text or "") if title_text else ""
+    norm_desig = _strip_accents_lower(designations_text or "") if designations_text else ""
+    norm_specs = _strip_accents_lower(specs_text or "") if specs_text else ""
+
+    sections, full_norm, title_scope, title_head, has_sections = _build_scoring_sections(
+        norm_txt, norm_title, norm_desig, norm_specs
+    )
+    detected_action = detect_title_action(title_scope)
+
+    cat = dict(annexe4_catalog) if annexe4_catalog is not None else dict(load_art91_mappings().get("annexe4_catalog") or {})
+    compiled_bundle = _get_compiled_catalog(cat)
+    entries = compiled_bundle["entries"]
+    idf_map: Dict[str, float] = compiled_bundle["idf_map"]
+    macro_hint_norm = _strip_accents_lower(macro_category_hint or "").strip()
+
+    tier_defs = (
+        ("exact_pat", 6.0, True),
+        ("priority_pat", 5.0, True),
+        ("strong_pat", 3.0, True),
+        ("ctx_pat", 1.0, False),
+    )
+
+    ranked: list[Dict[str, Any]] = []
+    for entry in entries:
+        strong_terms: Dict[str, float] = {}
+        ctx_terms: Dict[str, float] = {}
+        matched_display: list[str] = []
+        seen_display: set[str] = set()
+        strong_hits = 0
+        contextual_hits = 0
+
+        for _sec_name, sec_txt, sec_mult in sections:
+            occupied: list[Tuple[int, int]] = []
+            for pat_key, base_w, is_strong in tier_defs:
+                pat = entry[pat_key]
+                if pat is None:
+                    continue
+                for m in pat.finditer(sec_txt):
+                    sp = m.span()
+                    if any(_spans_overlap(sp, prev) for prev in occupied):
+                        continue
+                    occupied.append(sp)
+                    raw_hit = m.group(0).strip()
+                    sk = _norm_surface_key(raw_hit)
+                    if not sk:
+                        continue
+                    idf = idf_map.get(sk, 1.0)
+                    term_score = base_w * sec_mult * idf
+                    if is_strong:
+                        if sk not in strong_terms:
+                            strong_hits += 1
+                        if term_score > strong_terms.get(sk, 0.0):
+                            strong_terms[sk] = term_score
+                    else:
+                        if sk not in strong_terms and sk not in ctx_terms:
+                            contextual_hits += 1
+                        if term_score > ctx_terms.get(sk, 0.0):
+                            ctx_terms[sk] = term_score
+                    if raw_hit not in seen_display:
+                        seen_display.add(raw_hit)
+                        matched_display.append(raw_hit)
+
+        veto_terms: list[str] = []
+        if title_scope:
+            if entry["title_excl_pat"] is not None:
+                veto_terms.extend(entry["title_excl_pat"].findall(title_scope))
+            if entry["excl_pat"] is not None:
+                veto_terms.extend(entry["excl_pat"].findall(title_scope))
+        veto_terms = list(dict.fromkeys(v.strip() for v in veto_terms if v and v.strip()))
+
+        ctx_sorted = sorted(ctx_terms.values(), reverse=True)
+        ctx_score = sum(v / (1.0 + 0.15 * idx) for idx, v in enumerate(ctx_sorted))
+        raw_score = sum(strong_terms.values()) + ctx_score
+
+        penalties_notes: list[str] = []
+        if veto_terms:
+            penalties_notes.append(f"Veto titre : {', '.join(veto_terms[:2])}")
+
+        excl_penalty = 0.0
+        if entry["excl_pat"] is not None and not veto_terms and full_norm:
+            d_excl = list(dict.fromkeys(entry["excl_pat"].findall(full_norm)))
+            if d_excl:
+                excl_penalty = min(6.0, 3.0 * len(d_excl))
+                penalties_notes.append(f"Exclusion détail : {', '.join(d_excl[:2])}")
+
+        neg_penalty = 0.0
+        if entry["neg_pat"] is not None and full_norm:
+            n_hits = list(dict.fromkeys(entry["neg_pat"].findall(full_norm)))
+            if n_hits:
+                neg_penalty = min(7.0, 3.5 * len(n_hits))
+                penalties_notes.append(f"Négatif : {', '.join(n_hits[:2])}")
+
+        title_strong_hits = 0
+        if title_head:
+            t_occ: list[Tuple[int, int]] = []
+            for pk in ("exact_pat", "priority_pat", "strong_pat"):
+                t_pat = entry[pk]
+                if t_pat is None:
+                    continue
+                for tm in t_pat.finditer(title_head):
+                    sp = tm.span()
+                    if any(_spans_overlap(sp, prev) for prev in t_occ):
+                        continue
+                    t_occ.append(sp)
+                    title_strong_hits += 1
+
+        entry_work = entry.get("default_work_type") or ""
+        act_adj = _ACTION_COMPAT.get(detected_action, {}).get(entry_work, 0.0) if (detected_action and entry_work) else 0.0
+        if act_adj < 0:
+            penalties_notes.append(f"Action '{detected_action}' vs '{entry_work}' ({act_adj:+.1f})")
+
+        entry_macro_norm = _strip_accents_lower(str(entry.get("macro_category") or "")).strip()
+        mac_adj = 0.0
+        if macro_hint_norm in ("travaux", "fournitures", "services") and entry_macro_norm in ("travaux", "fournitures", "services"):
+            mac_adj = 3.0 if entry_macro_norm == macro_hint_norm else -2.5
+            if mac_adj < 0:
+                penalties_notes.append(f"Macro '{macro_category_hint}' vs '{entry.get('macro_category')}' (-2.5)")
+
+        compat_adj = act_adj + mac_adj
+        if raw_score > 0:
+            score = raw_score - excl_penalty - neg_penalty
+            if not has_sections and title_strong_hits > 0 and not veto_terms:
+                score += 1.5 * min(title_strong_hits, 2)
+            eff_adj = max(-3.0, compat_adj)
+            score += eff_adj
+            if strong_hits >= 1 and not veto_terms and excl_penalty == 0.0 and neg_penalty == 0.0 and score < 1.5:
+                score = 1.5
+            if veto_terms:
+                score = min(score, -1.0)
+        else:
+            score = 0.0
+
+        if veto_terms:
+            status = "vetoed"
+        elif (strong_hits >= 1 or contextual_hits >= 2) and score >= 1.5:
+            status = "accepted"
+        elif raw_score > 0:
+            status = "near_miss"
+        elif compat_adj > 0:
+            status = "compatible"
+        else:
+            status = "unmatched"
+
+        has_hits = raw_score > 0
+        tier_bucket = 2 if (has_hits and not veto_terms) else (1 if (not veto_terms and compat_adj >= 0) else 0)
+        ranked.append({
+            "code": entry["code"],
+            "label": entry["label"],
+            "macro_category": entry["macro_category"],
+            "score": round(score, 2),
+            "raw_score": round(raw_score, 2),
+            "compat_adj": round(compat_adj, 2),
+            "status": status,
+            "matched_signals": matched_display[:4],
+            "penalties": penalties_notes[:3],
+            "_sort": (
+                tier_bucket,
+                round(score, 2),
+                round(compat_adj, 2),
+                title_strong_hits,
+                round(raw_score, 2),
+                entry["code"],
+            ),
+        })
+
+    ranked.sort(key=lambda c: (-c["_sort"][0], -c["_sort"][1], -c["_sort"][2], -c["_sort"][3], -c["_sort"][4], c["_sort"][5]))
+    for idx, item in enumerate(ranked, 1):
+        item.pop("_sort", None)
+        item["rank"] = idx
+
+    return {
+        "detected_action": detected_action,
+        "candidates": ranked,
+    }

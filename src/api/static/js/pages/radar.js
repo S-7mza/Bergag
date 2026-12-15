@@ -95,6 +95,10 @@ function radarPage() {
         methodologyOpen: false,
         catReqOpen: false,
         catReqSaving: false,
+        catCandidates: [],
+        catCandidatesLoading: false,
+        catCandidatesMeta: { detected_action: '', macro_hint: '' },
+        catRankFilter: '',
         catReqForm: { award_id: '', reference: '', buyer_name: '', title: '', detail_snippet: '', current_category: '', requested_category: '', note: '' },
         activeQuestionPreset: '',
         companySubTab: 'overview',
@@ -532,18 +536,69 @@ function radarPage() {
             return 'text-slate-300 border-slate-700/80 bg-slate-900/70';
         },
 
-        openCatRequestModal(aw) {
+        get filteredCatCandidates() {
+            const list = this.catCandidates || [];
+            const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+            const q = norm(this.catRankFilter);
+            if (!q) return list;
+            return list.filter((c) => {
+                const hay = norm(`${c.label || ''} ${c.code || ''} ${c.macro_category || ''} ${(c.matched_signals || []).join(' ')}`);
+                return hay.includes(q);
+            });
+        },
+
+        async openCatRequestModal(aw) {
+            const curCode = (aw?.legal_nature_code && aw.legal_nature_code !== 'unresolved') ? String(aw.legal_nature_code) : '';
             this.catReqForm = {
                 award_id: String(aw?.award_id || ''),
                 reference: String(aw?.reference || ''),
                 buyer_name: String(this.selectedBuyer?.buyer_name || ''),
                 title: String(aw?.title || ''),
                 detail_snippet: String(aw?.detail_snippet || ''),
-                current_category: String(aw?.legal_nature_code && aw.legal_nature_code !== 'unresolved' ? aw.legal_nature_code : (aw?.ligne_label || 'Autre / Divers')),
+                current_category: String(curCode || aw?.ligne_label || 'Autre / Divers'),
                 requested_category: String(aw?.suggested_legal_nature || ''),
                 note: '',
             };
+            this.catRankFilter = '';
+            this.catCandidates = [];
+            this.catCandidatesMeta = { detected_action: '', macro_hint: '' };
+            this.catCandidatesLoading = true;
             this.catReqOpen = true;
+            try {
+                const res = await window.BergagAPI.request('/api/profiles/art91-mappings/candidates', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        award_id: this.catReqForm.award_id,
+                        title: this.catReqForm.title,
+                        detail_snippet: this.catReqForm.detail_snippet,
+                        current_code: curCode,
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && Array.isArray(data.candidates)) {
+                    this.catCandidates = data.candidates;
+                    this.catCandidatesMeta = {
+                        detected_action: data.detected_action || '',
+                        macro_hint: data.macro_hint || '',
+                    };
+                    if (!this.catReqForm.detail_snippet && data.detail_preview) {
+                        this.catReqForm.detail_snippet = data.detail_preview;
+                    }
+                    if (!this.catReqForm.requested_category && data.candidates.length > 0 && data.candidates[0].score > 0) {
+                        this.catReqForm.requested_category = data.candidates[0].code;
+                    }
+                }
+            } catch (e) {
+                // Keep manual fallback input functional even on transient network failure
+            } finally {
+                this.catCandidatesLoading = false;
+            }
+        },
+
+        selectCatCandidate(cand) {
+            if (!cand || !cand.code) return;
+            this.catReqForm.requested_category = cand.code;
         },
 
         async submitCatRequest() {

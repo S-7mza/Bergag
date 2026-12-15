@@ -101,3 +101,42 @@ def test_abstention_margin_gate_flags_review_and_strict_mode_drops_uncertain():
         return_review_as_unresolved=True,
     )
     assert strict is None
+
+
+def test_purpose_clause_split_separates_receptions_stands_and_lab_analyses_from_etudes():
+    load_art91_mappings.cache_clear()
+    cat = load_art91_mappings()["annexe4_catalog"]
+
+    # Receptions held *during* an audit or training workshop must stay Evenementiel, not Etudes
+    for title in (
+        "Organisation des réceptions dans le cadre du deuxième audit de suivi de la certification ISO 9001 :2015 du système de management de la qualité",
+        "Organisation de Réception dans le cadre de l'audit SEMAC du LSSMM-CR Tanger",
+        "Réception dans le cadre de l'atelier de formation sur les techniques d'identification des larves des céphalopodes",
+    ):
+        assert detect_title_action(title) == "service"
+        res = match_annexe4_signals(title, cat, macro_category_hint="Services", title_text=title)
+        assert res is not None and res["code"] == "annexe4_serv_impression_evenementiel", (title, res)
+
+    # Stand design/build/fitting belongs in Evenementiel
+    stand_title = "Conception, fabrication, aménagement et équipement du stand de l'INRH (Clé en main) de 60 m2 avec montage et démontage"
+    stand_res = match_annexe4_signals(stand_title, cat, macro_category_hint="Services", title_text=stand_title)
+    assert stand_res is not None and stand_res["code"] == "annexe4_serv_impression_evenementiel"
+
+    # Sanitary/chemical/microbiological lab analyses belong in sante_analyses, not Etudes
+    for lab_title in (
+        "Demande d'analyse du plomb, du cadmium et de l'arsenic inorganique dans les échantillons de la surveillance sanitaire et de l'étude de zone.",
+        "Réalisation d'analyses physico-chimiques et microbiologiques du jus de cuisson avant et après traitement",
+    ):
+        lab_res = match_annexe4_signals(lab_title, cat, macro_category_hint="Services", title_text=lab_title)
+        assert lab_res is not None and lab_res["code"] == "annexe4_serv_sante_analyses", (lab_title, lab_res)
+
+    # Actual training, technical studies, and judicial/conformity audits stay in Etudes
+    for study_title in (
+        "Organisation d'une formation-Team Building au profit du personnel de l'INRH.",
+        "Etude technique et élaboration des TDR relatifs aux travaux de mise en conformité des réseaux gaz",
+        "Prestations d'expertise judiciaire maritime pour l'audit de conformité technique des livrables",
+    ):
+        assert detect_title_action(study_title) == "etude"
+        st_res = match_annexe4_signals(study_title, cat, macro_category_hint="Services", title_text=study_title)
+        assert st_res is not None and st_res["code"] == "annexe4_serv_etudes_conseil_formation", (study_title, st_res)
+        assert st_res["match_status"] == "accepted"

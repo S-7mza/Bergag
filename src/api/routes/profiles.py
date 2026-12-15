@@ -451,6 +451,87 @@ async def create_art91_category_request(
     return {"success": True, "request": entry, "count": len(items[:500]), "applied_to_db": applied_to_db}
 
 
+@router.post("/profiles/art91-mappings/candidates")
+async def rank_art91_contract_candidates(
+    payload: Dict[str, Any],
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Ranks all Annexe 4 segments by relevance & compatibility score for a contract."""
+    import uuid as _uuid
+    from sqlalchemy import select
+    from src.database.session import async_session_factory
+    from src.engine.art91_mapping import (
+        build_art91_text_bundle,
+        load_art91_mappings,
+        rank_annexe4_candidates,
+    )
+    from src.models.tender import Award, LineItem, Tender
+
+    award_id = str(payload.get("award_id") or "").strip()
+    title = str(payload.get("title") or "").strip()
+    detail_snippet = str(payload.get("detail_snippet") or "").strip()
+    current_code = str(payload.get("current_code") or "").strip()
+    macro_hint = ""
+    line_pairs: List[tuple[str, str]] = []
+
+    if award_id:
+        try:
+            aw_uuid = _uuid.UUID(award_id)
+            async with async_session_factory() as db_sess:
+                row = (
+                    await db_sess.execute(
+                        select(Award.title_raw, Award.tender_id, Award.legal_nature_code, Tender.main_category)
+                        .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+                        .where(Award.id == aw_uuid)
+                    )
+                ).first()
+                if row is not None:
+                    title = str(row.title_raw or title or "").strip()
+                    macro_hint = str(row.main_category or "").strip()
+                    if row.legal_nature_code and str(row.legal_nature_code) != "unresolved":
+                        current_code = str(row.legal_nature_code)
+                    if isinstance(row.tender_id, int):
+                        li_rows = (
+                            await db_sess.execute(
+                                select(LineItem.designation, LineItem.technical_specs)
+                                .where(LineItem.tender_id == row.tender_id)
+                                .order_by(LineItem.item_order)
+                            )
+                        ).all()
+                        for des, spec in li_rows:
+                            d_s = str(des or "").strip()
+                            sp_s = str(spec or "").strip()
+                            if d_s or sp_s:
+                                line_pairs.append((d_s, sp_s))
+        except Exception as exc:
+            logger.debug(f"Candidate ranking DB enrichment skipped for {award_id}: {exc}")
+
+    if not line_pairs and detail_snippet:
+        line_pairs = [("", detail_snippet)]
+
+    mappings = load_art91_mappings()
+    annexe4_cat = mappings.get("annexe4_catalog") or {}
+    bundle = build_art91_text_bundle(title, line_pairs or None)
+    ranked_res = rank_annexe4_candidates(
+        bundle["combined_text"],
+        annexe4_cat,
+        macro_category_hint=macro_hint or None,
+        title_text=bundle["title_text"] or None,
+        designations_text=bundle["designations_text"] or None,
+        specs_text=bundle["specs_text"] or None,
+    )
+    for item in ranked_res["candidates"]:
+        item["is_current"] = bool(current_code and item["code"] == current_code)
+
+    return {
+        "detected_action": ranked_res.get("detected_action"),
+        "macro_hint": macro_hint or None,
+        "current_code": current_code or None,
+        "detail_preview": bundle["detail_snippet"][:320],
+        "candidates": ranked_res["candidates"],
+    }
+
+
 @router.delete("/profiles/art91-mappings/requests/{request_id}")
 async def delete_art91_category_request(
     request_id: str,

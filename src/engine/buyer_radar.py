@@ -844,7 +844,7 @@ class BuyerRadar:
         )
 
         stmt = (
-            select(Award, Tender.source_type, Tender.main_category)
+            select(Award, Tender.source_type, Tender.main_category, Tender.prestation_type)
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.buyer_name_raw.ilike(clean_buyer))
             .where(Award.status == "Attribué")
@@ -989,17 +989,22 @@ class BuyerRadar:
                 line_items_map = {}
 
         from src.engine.art91_mapping import (
+            UNRESOLVED_CODE,
             build_art91_text_bundle,
             diagnose_annexe4_near_miss,
             load_art91_mappings,
             match_annexe4_signals,
+            resolve_legal_nature,
         )
-        annexe4_cat = load_art91_mappings().get("annexe4_catalog") or {}
+        mappings_data = load_art91_mappings()
+        annexe4_cat = mappings_data.get("annexe4_catalog") or {}
+        legal_natures_map = mappings_data.get("legal_natures") or {}
 
         for row in rows:
             a = row[0]
             t_src = row[1] if len(row) > 1 else None
             t_macro = row[2] if len(row) > 2 else None
+            t_prest = row[3] if len(row) > 3 else None
             src_type = _resolve_award_source_type(a, t_src)
             amt = float(a.amount_ttc or 0.0)
             tid_int = a.tender_id if isinstance(getattr(a, "tender_id", None), int) else None
@@ -1017,6 +1022,15 @@ class BuyerRadar:
                 sec_slug = sec_info["slug"]
                 ligne = sec_info["label"]
             macro_arg = t_macro if isinstance(t_macro, str) and t_macro.strip() else None
+            portal_prest_code = None
+            portal_prest_label = None
+            if isinstance(t_prest, str) and t_prest.strip():
+                prest_res = resolve_legal_nature(nature_raw=t_prest, explicit_nature_map=legal_natures_map)
+                p_code = prest_res.get("legal_nature_code")
+                if p_code and p_code != UNRESOLVED_CODE and isinstance(annexe4_cat.get(p_code), dict):
+                    portal_prest_code = str(p_code)
+                    portal_prest_label = str(annexe4_cat[p_code].get("label") or p_code)
+
             suggested_ann4 = match_annexe4_signals(
                 combined_txt,
                 annexe4_cat,
@@ -1043,6 +1057,8 @@ class BuyerRadar:
                         "match_status": "review",
                         "runner_up_code": None,
                         "runner_up_score": 0.0,
+                        "matched_signals": near.get("nearest_signals") or [],
+                        "detected_action": None,
                         "is_near_fallback": True,
                     }
             ao_meta = ao_meta_map.get(tid_int, {}) if (src_type == "ao" and tid_int is not None) else {}
@@ -1090,14 +1106,19 @@ class BuyerRadar:
                 "legal_nature_code": _safe_opt_str(a, "legal_nature_code"),
                 "legal_nature_source": _safe_opt_str(a, "legal_nature_source"),
                 "legal_nature_match_status": _safe_opt_str(a, "legal_nature_match_status"),
+                "portal_prest_code": portal_prest_code,
+                "portal_prest_label": portal_prest_label,
                 "detail_snippet": detail_txt[:240] if detail_txt else "",
-                "suggested_legal_nature": suggested_ann4["code"] if suggested_ann4 else None,
-                "suggested_legal_label": suggested_ann4["label"] if suggested_ann4 else None,
-                "suggested_match_status": suggested_ann4.get("match_status") if suggested_ann4 else "unresolved",
-                "suggested_score": suggested_ann4.get("score") if suggested_ann4 else 0.0,
-                "suggested_margin": suggested_ann4.get("margin") if suggested_ann4 else 0.0,
-                "suggested_runner_up": ru_code,
-                "multi_nature_flag": is_multi_nature,
+                "suggested_legal_nature": portal_prest_code or (suggested_ann4["code"] if suggested_ann4 else None),
+                "suggested_legal_label": portal_prest_label or (suggested_ann4["label"] if suggested_ann4 else None),
+                "suggested_match_status": "accepted" if portal_prest_code else (suggested_ann4.get("match_status") if suggested_ann4 else "unresolved"),
+                "suggested_score": 10.0 if portal_prest_code else (suggested_ann4.get("score") if suggested_ann4 else 0.0),
+                "suggested_margin": 10.0 if portal_prest_code else (suggested_ann4.get("margin") if suggested_ann4 else 0.0),
+                "suggested_matched_signals": [t_prest.strip()] if portal_prest_code else (list(suggested_ann4.get("matched_signals") or [])[:4] if suggested_ann4 else []),
+                "suggested_detected_action": suggested_ann4.get("detected_action") if suggested_ann4 else None,
+                "suggested_is_near_fallback": False if portal_prest_code else (bool(suggested_ann4.get("is_near_fallback")) if suggested_ann4 else False),
+                "suggested_runner_up": None if portal_prest_code else ru_code,
+                "multi_nature_flag": False if portal_prest_code else is_multi_nature,
             }
             all_awards.append(item)
             if src_type == "ao":
@@ -1140,23 +1161,46 @@ class BuyerRadar:
             if str(item.get("record_lifecycle_status") or "").lower() in ("cancelled", "superseded", "duplicate"):
                 continue
             db_code = item.get("legal_nature_code")
-            if db_code and db_code != "unresolved" and isinstance(annexe4_cat.get(db_code), dict):
+            db_src = str(item.get("legal_nature_source") or "").lower()
+            is_firm_db = bool(db_code and db_code != "unresolved" and isinstance(annexe4_cat.get(db_code), dict) and db_src != "near_fallback")
+            if is_firm_db:
                 meta = annexe4_cat[db_code]
                 code = str(db_code)
                 label = str(meta.get("label") or code)
                 macro = str(meta.get("macro_category") or "")
                 is_unres = False
+                item["art91_classification_source"] = "db"
+                item["art91_is_tentative"] = False
+            elif item.get("portal_prest_code"):
+                code = str(item["portal_prest_code"])
+                meta = annexe4_cat.get(code) if isinstance(annexe4_cat, dict) else None
+                label = str(item.get("portal_prest_label") or (meta.get("label") if isinstance(meta, dict) else code))
+                macro = str((meta.get("macro_category") if isinstance(meta, dict) else "") or "")
+                is_unres = False
+                item["art91_classification_source"] = "portal"
+                item["art91_is_tentative"] = False
             elif item.get("suggested_legal_nature"):
                 code = str(item["suggested_legal_nature"])
                 meta = annexe4_cat.get(code) if isinstance(annexe4_cat, dict) else None
                 label = str(item.get("suggested_legal_label") or (meta.get("label") if isinstance(meta, dict) else code))
                 macro = str((meta.get("macro_category") if isinstance(meta, dict) else "") or "")
                 is_unres = False
+                if item.get("suggested_is_near_fallback"):
+                    item["art91_classification_source"] = "near_fallback"
+                    item["art91_is_tentative"] = True
+                elif item.get("suggested_match_status") == "review":
+                    item["art91_classification_source"] = "yaml_review"
+                    item["art91_is_tentative"] = True
+                else:
+                    item["art91_classification_source"] = "yaml_accepted"
+                    item["art91_is_tentative"] = False
             else:
                 code = "unresolved"
                 label = "Non classé Annexe 4 (à mapper dans art91_mappings.yaml)"
                 macro = "À mapper"
                 is_unres = True
+                item["art91_classification_source"] = "unresolved"
+                item["art91_is_tentative"] = True
             if code.startswith("hors_champ_") or macro.strip().lower() == "hors_champ":
                 art91_hors_champ_items.append(item)
                 continue
@@ -1176,6 +1220,8 @@ class BuyerRadar:
         for grp in bdc_by_annexe4.values():
             items = grp["items"]
             spent = sum(x["amount_ttc"] for x in items)
+            confirmed_spent = sum(x["amount_ttc"] for x in items if not x.get("art91_is_tentative"))
+            tentative_spent = sum(x["amount_ttc"] for x in items if x.get("art91_is_tentative"))
             exhaustion_pct = round((spent / LEGAL_BDC_ANNUAL_CEILING_MAD) * 100.0, 1)
             remaining = round(max(0.0, LEGAL_BDC_ANNUAL_CEILING_MAD - spent), 2)
             conc = _compute_concentration_metrics(items)
@@ -1186,8 +1232,11 @@ class BuyerRadar:
                 "macro_category": grp["macro_category"],
                 "is_unresolved": grp["is_unresolved"],
                 "bdc_count": len(items),
-                "review_count": sum(1 for x in items if (x.get("legal_nature_match_status") or x.get("suggested_match_status")) == "review"),
+                "review_count": sum(1 for x in items if x.get("art91_is_tentative") or (x.get("legal_nature_match_status") or x.get("suggested_match_status")) == "review"),
+                "near_fallback_count": sum(1 for x in items if x.get("suggested_is_near_fallback")),
                 "multi_nature_count": sum(1 for x in items if x.get("multi_nature_flag")),
+                "confirmed_spent_mad": round(confirmed_spent, 2),
+                "tentative_spent_mad": round(tentative_spent, 2),
                 "total_spent_mad": round(spent, 2),
                 "cap_mad": LEGAL_BDC_ANNUAL_CEILING_MAD,
                 "remaining_mad": remaining,
