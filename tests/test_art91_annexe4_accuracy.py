@@ -1,0 +1,61 @@
+from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
+
+
+def test_annexe4_signals_cover_all_major_moroccan_bdc_categories_without_false_positives():
+    load_art91_mappings.cache_clear()
+    cat = load_art91_mappings()["annexe4_catalog"]
+
+    positive_cases = [
+        ("Achat de micro-datacenter et baie informatique", "annexe4_fourn_it_materiel"),
+        ("Acquisition d'ordinateurs portables et onduleurs", "annexe4_fourn_it_logiciels"),
+        ("Fournitures de bureau et ramettes de papier A4", "annexe4_fourn_bureau_papeterie"),
+        ("Achat de mobilier de bureau et armoires métalliques", "annexe4_fourn_mobilier"),
+        ("Fourniture de gasoil et lubrifiants pour flotte", "annexe4_fourn_carburants"),
+        ("Fournitures de consommables médicaux et réactifs de laboratoire", "annexe4_fourn_medicaments_reactifs"),
+        ("Achat de produits désinfectants et détergents", "annexe4_fourn_hygiene_desinfection"),
+        ("Achat de ciment, plomberie et petit outillage", "annexe4_fourn_materiaux_outillage"),
+        ("Fourniture de tenues de travail et chaussures de sécurité", "annexe4_fourn_habillement"),
+        ("Achat de pièces de rechange pour véhicules et engins", "annexe4_fourn_pieces_auto"),
+        ("Acquisition de denrées alimentaires pour cantine", "annexe4_fourn_denrees_alimentaires"),
+        ("Acquisition de véhicule utilitaire et ambulance", "annexe4_fourn_vehicules_engins"),
+        ("Maintenance du matériel informatique et infogérance", "annexe4_serv_entretien_it"),
+        ("Maintenance climatisation et ascenseurs", "annexe4_serv_entretien_clim_elec"),
+        ("Entretien et réparation des véhicules et vidange", "annexe4_serv_entretien_vehicules"),
+        ("Réparation de mobilier de bureau et maintenance photocopieurs", "annexe4_serv_entretien_mobilier_bureau"),
+        ("Prestation de nettoyage des locaux et gardiennage", "annexe4_serv_nettoyage_gardiennage"),
+        ("Mission d'AMOA et élaboration des études techniques", "annexe4_serv_etudes_conseil_formation"),
+        ("Prestation de pause-café, traiteur et impression de brochures", "annexe4_serv_impression_evenementiel"),
+        ("Acquisition de billet d'avion pour missions", "annexe4_serv_transport_courrier"),
+        ("Travaux de peinture, étanchéité et faux plafond", "annexe4_trav_amenagement_entretien"),
+        ("Travaux de VRD, voirie et assainissement liquide", "annexe4_trav_vrd_eau_genie_civil"),
+        ("Entretien des espaces verts et élagage", "annexe4_trav_espaces_verts"),
+        ("Fourniture et pose d'ascenseurs et système de sécurité incendie", "annexe4_trav_equipements_techniques"),
+        ("Affermage et exploitation du marché de gros", "hors_champ_affermage_concession"),
+    ]
+
+    for title, expected_code in positive_cases:
+        res = match_annexe4_signals(title, cat)
+        assert res is not None, f"Unclassified: {title}"
+        assert res["code"] == expected_code, f"{title} -> {res['code']} (expected {expected_code})"
+
+
+def test_annexe4_word_boundary_and_exclusion_anti_false_positive_guards():
+    load_art91_mappings.cache_clear()
+    cat = load_art91_mappings()["annexe4_catalog"]
+
+    # Word boundary: "bureau" must NOT trigger "eau", "ledit" must NOT trigger "LED"
+    # Single weak contextual word alone ("fourniture" or "étude") must NOT trigger a match
+    assert match_annexe4_signals("Achat de divers articles non précisés", cat) is None
+    assert match_annexe4_signals("Dossier administratif ledit marché", cat) is None
+
+    # Disambiguation: vehicle repair must NOT hit building maintenance
+    veh = match_annexe4_signals("Entretien et réparation des véhicules de service", cat)
+    assert veh is not None and veh["code"] == "annexe4_serv_entretien_vehicules"
+
+    # Disambiguation: medical repair must NOT hit cleaning/gardiennage
+    med = match_annexe4_signals("Réparation équipement médical et maintenance biomédicale", cat)
+    assert med is not None and med["code"] == "annexe4_serv_entretien_clim_elec"
+
+    # Disambiguation: annual elevator maintenance must NOT hit installation travaux
+    elev_maint = match_annexe4_signals("Entretien annuel et maintenance préventive ascenseur", cat)
+    assert elev_maint is not None and elev_maint["code"] == "annexe4_serv_entretien_clim_elec"

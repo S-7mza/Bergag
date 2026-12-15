@@ -16,7 +16,7 @@ from typing import Any, Dict, Mapping, Optional
 
 import yaml
 
-ART91_MAPPING_VERSION = "2026.12.annexe4.v1"
+ART91_MAPPING_VERSION = "2026.12.annexe4.v2"
 UNRESOLVED_CODE = "unresolved"
 STATUTORY_MACRO_CATEGORIES = ("Travaux", "Fournitures", "Services")
 DEFAULT_MAPPINGS_PATH = Path(__file__).resolve().parent.parent / "profiles" / "art91_mappings.yaml"
@@ -215,6 +215,26 @@ def _strip_accents_lower(text: str) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
 
 
+_SIGNAL_PATTERN_CACHE: Dict[str, re.Pattern] = {}
+
+
+def _compile_signal_pattern(norm_kw: str) -> re.Pattern:
+    pat = _SIGNAL_PATTERN_CACHE.get(norm_kw)
+    if pat is None:
+        escaped = re.escape(norm_kw.strip())
+        # Allow flexible whitespace between multi-word phrases and optional French plural s/x at end
+        escaped = re.sub(r"\\ +", r"\\s+", escaped)
+        pat = re.compile(rf"(?<![a-z0-9]){escaped}(?:s|x)?(?![a-z0-9])")
+        _SIGNAL_PATTERN_CACHE[norm_kw] = pat
+    return pat
+
+
+def _signal_matches(norm_kw: str, norm_txt: str) -> bool:
+    if not norm_kw:
+        return False
+    return bool(_compile_signal_pattern(norm_kw).search(norm_txt))
+
+
 def match_annexe4_signals(
     text: Optional[str],
     annexe4_catalog: Optional[Mapping[str, Any]] = None,
@@ -222,6 +242,8 @@ def match_annexe4_signals(
     """
     Advisory matcher using `annexe4_exact_strings`, `line_item_signals` (strong/contextual),
     and `line_item_exclusions` over combined title + line-item detail text.
+    Uses word-boundary matching and requires >=1 strong/exact match or >=2 contextual matches
+    to prevent single-token false positives.
     """
     norm_txt = _strip_accents_lower(text or "")
     if not norm_txt.strip():
@@ -234,23 +256,36 @@ def match_annexe4_signals(
         if not isinstance(meta, dict):
             continue
         excls = meta.get("line_item_exclusions") or []
-        if any(_strip_accents_lower(str(ex)) in norm_txt for ex in excls if ex):
+        if any(_signal_matches(_strip_accents_lower(str(ex)), norm_txt) for ex in excls if ex):
             continue
         score = 0
+        strong_hits = 0
+        contextual_hits = 0
         matched: list[str] = []
         for exact in (meta.get("annexe4_exact_strings") or []):
-            if exact and _strip_accents_lower(str(exact)) in norm_txt:
-                score += 5
+            nk = _strip_accents_lower(str(exact))
+            if nk and _signal_matches(nk, norm_txt):
+                score += 6
+                strong_hits += 1
                 matched.append(str(exact))
         sigs = meta.get("line_item_signals") if isinstance(meta.get("line_item_signals"), dict) else {}
         for kw in (sigs.get("strong") or []):
-            if kw and _strip_accents_lower(str(kw)) in norm_txt:
+            nk = _strip_accents_lower(str(kw))
+            if nk and _signal_matches(nk, norm_txt):
                 score += 3
+                strong_hits += 1
                 matched.append(str(kw))
         for kw in (sigs.get("contextual") or []):
-            if kw and _strip_accents_lower(str(kw)) in norm_txt:
+            nk = _strip_accents_lower(str(kw))
+            if nk and _signal_matches(nk, norm_txt):
                 score += 1
+                contextual_hits += 1
                 matched.append(str(kw))
+
+        # Guard against single weak contextual word false positives
+        if strong_hits == 0 and contextual_hits < 2:
+            continue
+
         if score > best_score:
             best_score = score
             best = {
