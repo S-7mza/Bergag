@@ -1,0 +1,1622 @@
+"""Radar Tab 1 (« Où jouer ? ») — Deterministic niche hygiene, KPIs (K1–K17), Opportunity Score, and Brief.
+
+Strict architectural invariants:
+- Never mixes BDC and AO in any statistic, percentile, score, or brief.
+- Reuses `LexicalMatcher.evaluate` from the Offres cascade matcher (never duplicates keyword logic).
+- Returns `None` (`null` in JSON) for unknown metrics (never fakes 0), logging explicit entries in `data_gaps`.
+- Excludes `"Autre / Divers"` / unclassified notices from ranked niches while surfacing quality metrics and n-gram clusters.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import re
+import uuid
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from functools import lru_cache
+from statistics import median, pstdev
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.engine.competitor_radar import _is_ao_award_expr, _named_winner_expr, sector_label_for_slug
+from src.engine.lexical_matcher import (
+    LexicalMatcher,
+    _get_lexical_pattern,
+    _get_neg_pattern,
+    strip_accents,
+)
+from src.engine.sector_matcher import UNCLASSIFIED_SECTOR_SLUG
+from src.ingestion.utils import company_group_key, is_non_company_winner
+from src.models.radar import RadarNicheStat
+from src.models.tender import Award, Buyer, Tender
+from src.profiles.schema import CompanyProfileSchema
+
+logger = logging.getLogger(__name__)
+
+MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
+
+# ---------------------------------------------------------------------------
+# Configurable Scoring & Verdict Weights (Section 6 + Section 5 K14)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RadarScoringConfig:
+    """Centralized, configurable weights and decision thresholds for « Où jouer ? »."""
+
+    min_sample_size: int = 30
+    confidence_full_n: int = 100
+    confidence_high_addr_n: int = 50
+    confidence_medium_threshold: float = 0.50
+
+    fit_saturation_ratio: float = 0.50  # S_fit = min(1, F_s / 0.5)
+    captive_min_awards: int = 5
+    captive_top_share: float = 0.60
+    repeat_buyer_min_awards: int = 3
+    outlier_cap_percentile: float = 0.995
+
+    w_size: float = 0.30
+    w_access: float = 0.25
+    w_fit: float = 0.20
+    w_growth: float = 0.15
+    w_recur: float = 0.10
+
+    access_w_quotes: float = 0.40
+    access_w_hhi: float = 0.30
+    access_w_captive: float = 0.30
+
+    attract_w_size: float = 0.50
+    attract_w_growth: float = 0.30
+    attract_w_recur: float = 0.20
+
+    avoid_min_fit: float = 0.15
+    avoid_min_viability: float = 0.50
+    avoid_min_os: float = 35.0
+    prioritize_min_os: float = 65.0
+    prioritize_min_viability: float = 1.0
+    prioritize_min_fit: float = 0.30
+    explore_min_os: float = 50.0
+    explore_min_growth: float = 0.25
+
+    default_margin_pct: float = 15.0
+    default_hours_per_bid: float = 2.0
+    default_hourly_cost_mad: float = 250.0
+    default_fit_uplift: float = 1.0
+
+
+DEFAULT_RADAR_CONFIG = RadarScoringConfig()
+
+# Canonical 12 Moroccan Administrative Regions -> City/Token Mapping (for Buyer.city / Buyer name fallback)
+MOROCCO_CITY_TO_REGION: Dict[str, str] = {
+    "casablanca": "Casablanca-Settat",
+    "mohammedia": "Casablanca-Settat",
+    "el jadida": "Casablanca-Settat",
+    "settat": "Casablanca-Settat",
+    "berrechid": "Casablanca-Settat",
+    "benslimane": "Casablanca-Settat",
+    "nouaceur": "Casablanca-Settat",
+    "mediouna": "Casablanca-Settat",
+    "sidi bennour": "Casablanca-Settat",
+    "rabat": "Rabat-Salé-Kénitra",
+    "sale": "Rabat-Salé-Kénitra",
+    "kenitra": "Rabat-Salé-Kénitra",
+    "temara": "Rabat-Salé-Kénitra",
+    "skhirat": "Rabat-Salé-Kénitra",
+    "khemisset": "Rabat-Salé-Kénitra",
+    "sidi kacem": "Rabat-Salé-Kénitra",
+    "sidi slimane": "Rabat-Salé-Kénitra",
+    "tanger": "Tanger-Tétouan-Al Hoceïma",
+    "tetouan": "Tanger-Tétouan-Al Hoceïma",
+    "al hoceima": "Tanger-Tétouan-Al Hoceïma",
+    "larache": "Tanger-Tétouan-Al Hoceïma",
+    "chefchaouen": "Tanger-Tétouan-Al Hoceïma",
+    "fnideq": "Tanger-Tétouan-Al Hoceïma",
+    "mdiq": "Tanger-Tétouan-Al Hoceïma",
+    "ouazzane": "Tanger-Tétouan-Al Hoceïma",
+    "fahs": "Tanger-Tétouan-Al Hoceïma",
+    "fes": "Fès-Meknès",
+    "meknes": "Fès-Meknès",
+    "taza": "Fès-Meknès",
+    "ifrane": "Fès-Meknès",
+    "sefrou": "Fès-Meknès",
+    "el hajeb": "Fès-Meknès",
+    "boulemane": "Fès-Meknès",
+    "taounate": "Fès-Meknès",
+    "moulay yacoub": "Fès-Meknès",
+    "marrakech": "Marrakech-Safi",
+    "safi": "Marrakech-Safi",
+    "essaouira": "Marrakech-Safi",
+    "el kelaa": "Marrakech-Safi",
+    "chichaoua": "Marrakech-Safi",
+    "al haouz": "Marrakech-Safi",
+    "rehamna": "Marrakech-Safi",
+    "youssoufia": "Marrakech-Safi",
+    "agadir": "Souss-Massa",
+    "inezgane": "Souss-Massa",
+    "ait melloul": "Souss-Massa",
+    "taroudant": "Souss-Massa",
+    "tiznit": "Souss-Massa",
+    "chtouka": "Souss-Massa",
+    "tata": "Souss-Massa",
+    "oujda": "Oriental",
+    "nador": "Oriental",
+    "berkane": "Oriental",
+    "taourirt": "Oriental",
+    "jerada": "Oriental",
+    "driouch": "Oriental",
+    "figuig": "Oriental",
+    "guercif": "Oriental",
+    "beni mellal": "Béni Mellal-Khénifra",
+    "khouribga": "Béni Mellal-Khénifra",
+    "azilal": "Béni Mellal-Khénifra",
+    "khenifra": "Béni Mellal-Khénifra",
+    "fqih ben salah": "Béni Mellal-Khénifra",
+    "errachidia": "Drâa-Tafilalet",
+    "ouarzazate": "Drâa-Tafilalet",
+    "zagora": "Drâa-Tafilalet",
+    "midelt": "Drâa-Tafilalet",
+    "tinghir": "Drâa-Tafilalet",
+    "guelmim": "Guelmim-Oued Noun",
+    "tan-tan": "Guelmim-Oued Noun",
+    "tan tan": "Guelmim-Oued Noun",
+    "sidi ifni": "Guelmim-Oued Noun",
+    "assa-zag": "Guelmim-Oued Noun",
+    "laayoune": "Laâyoune-Sakia El Hamra",
+    "boujdour": "Laâyoune-Sakia El Hamra",
+    "tarfaya": "Laâyoune-Sakia El Hamra",
+    "es-semara": "Laâyoune-Sakia El Hamra",
+    "smara": "Laâyoune-Sakia El Hamra",
+    "dakhla": "Dakhla-Oued Ed-Dahab",
+    "aousserd": "Dakhla-Oued Ed-Dahab",
+}
+
+_NGRAM_STOPWORDS = frozenset({
+    "achat", "achats", "fourniture", "fournitures", "acquisition", "prestation", "prestations",
+    "service", "services", "travaux", "materiel", "equipement", "equipements", "divers",
+    "diverses", "pour", "avec", "sans", "dans", "par", "sur", "des", "les", "aux", "une",
+    "profit", "centre", "direction", "regionale", "provinciale", "commune", "province",
+    "region", "ministere", "etablissement", "relatif", "relative", "relatives", "annee",
+    "marche", "commande", "bons", "lot", "lots", "unique", "mise", "place",
+})
+
+
+_CITY_TOKENS_SORTED = sorted(MOROCCO_CITY_TO_REGION.keys(), key=len, reverse=True)
+_CITY_REGION_RE = re.compile(
+    r"\b(" + "|".join(re.escape(tok) for tok in _CITY_TOKENS_SORTED) + r")\b"
+)
+
+
+@lru_cache(maxsize=16384)
+def _normalize_buyer_region_cached(reg_raw: str, city_raw: str, buyer_raw: str) -> Optional[str]:
+    if reg_raw:
+        return reg_raw
+    for raw in (city_raw, buyer_raw):
+        norm = strip_accents(raw)
+        if not norm:
+            continue
+        m = _CITY_REGION_RE.search(norm)
+        if m:
+            return MOROCCO_CITY_TO_REGION.get(m.group(1))
+    return None
+
+
+def normalize_buyer_region(
+    region: Optional[str],
+    city: Optional[str],
+    buyer_name: Optional[str] = None,
+) -> Optional[str]:
+    """Resolves Moroccan administrative region from buyer.region or city/buyer name tokens."""
+    return _normalize_buyer_region_cached(
+        region.strip() if region else "",
+        city.strip() if city else "",
+        buyer_name.strip() if buyer_name else "",
+    )
+
+
+def _subtract_months(dt: datetime, months: int) -> datetime:
+    """Subtracts `months` calendar months cleanly while keeping timezone."""
+    year = dt.year
+    month = dt.month - months
+    while month <= 0:
+        month += 12
+        year -= 1
+    # Clamp day to end of target month (e.g. Mar 31 -> Feb 28)
+    import calendar
+    max_day = calendar.monthrange(year, month)[1]
+    return dt.replace(year=year, month=month, day=min(dt.day, max_day))
+
+
+def _percentile(sorted_vals: Sequence[float], pct: float) -> Optional[float]:
+    if not sorted_vals:
+        return None
+    if len(sorted_vals) == 1:
+        return round(float(sorted_vals[0]), 2)
+    pos = max(0.0, min(1.0, pct)) * (len(sorted_vals) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = pos - lo
+    return round(float(sorted_vals[lo]) + (float(sorted_vals[hi]) - float(sorted_vals[lo])) * frac, 2)
+
+
+def _pct_ranks(values: Sequence[Optional[float]]) -> List[Optional[float]]:
+    """Computes average-tie percentile ranks in [0.0, 1.0] across non-None entries."""
+    indexed = [(idx, float(v)) for idx, v in enumerate(values) if v is not None]
+    out: List[Optional[float]] = [None] * len(values)
+    m = len(indexed)
+    if m == 0:
+        return out
+    if m == 1:
+        out[indexed[0][0]] = 0.5
+        return out
+    indexed.sort(key=lambda pair: pair[1])
+    i = 0
+    while i < m:
+        j = i
+        while j + 1 < m and indexed[j + 1][1] == indexed[i][1]:
+            j += 1
+        avg_rank = (i + j) / 2.0
+        pct = avg_rank / float(m - 1)
+        for k in range(i, j + 1):
+            out[indexed[k][0]] = round(pct, 6)
+        i = j + 1
+    return out
+
+
+def compute_viability(
+    *,
+    q50: Optional[float],
+    p50_addr: Optional[float],
+    margin: float = 0.15,
+    hours_per_bid: float = 2.0,
+    hourly_cost: float = 250.0,
+    fit_uplift: float = 1.0,
+) -> Dict[str, Any]:
+    """
+    Computes K14 Rentabilité par offre (viability):
+      p_win = clamp((1 / max(Q50, 1)) * fit_uplift, 0, 0.5)
+      profit_per_win = P50_addr * margin
+      cost_per_bid = hours_per_bid * hourly_cost
+      EV_bid = p_win * profit_per_win - cost_per_bid
+      viability_ratio = (p_win * profit_per_win) / cost_per_bid
+      bids_per_win = 1 / p_win
+      break_even_ticket = cost_per_bid / (p_win * margin)
+    """
+    cost_per_bid = round(max(0.0, float(hours_per_bid)) * max(0.0, float(hourly_cost)), 2)
+    if q50 is None or q50 <= 0:
+        return {
+            "p0": None,
+            "p_win": None,
+            "profit_per_win": None,
+            "cost_per_bid": cost_per_bid,
+            "ev_bid": None,
+            "ratio": None,
+            "bids_per_win": None,
+            "break_even_ticket": None,
+            "label": None,
+        }
+
+    p0 = 1.0 / max(float(q50), 1.0)
+    p_win = min(0.5, max(0.0, p0 * float(fit_uplift)))
+    bids_per_win = round(1.0 / p_win, 1) if p_win > 0 else None
+    break_even_ticket = round(cost_per_bid / (p_win * margin), 2) if (p_win > 0 and margin > 0 and cost_per_bid > 0) else None
+
+    if p50_addr is None or p50_addr <= 0:
+        return {
+            "p0": round(p0, 6),
+            "p_win": round(p_win, 6),
+            "profit_per_win": None,
+            "cost_per_bid": cost_per_bid,
+            "ev_bid": None,
+            "ratio": None,
+            "bids_per_win": bids_per_win,
+            "break_even_ticket": break_even_ticket,
+            "label": None,
+        }
+
+    profit_per_win = float(p50_addr) * float(margin)
+    ev_bid = (p_win * profit_per_win) - cost_per_bid
+    ratio = (p_win * profit_per_win) / cost_per_bid if cost_per_bid > 0 else None
+
+    if ratio is None:
+        label = None
+    elif ratio >= 1.5:
+        label = "Rentable"
+    elif ratio >= 1.0:
+        label = "Limite"
+    else:
+        label = "Non rentable à ce rythme"
+
+    return {
+        "p0": round(p0, 6),
+        "p_win": round(p_win, 6),
+        "profit_per_win": round(profit_per_win, 2),
+        "cost_per_bid": cost_per_bid,
+        "ev_bid": round(ev_bid, 2),
+        "ratio": round(ratio, 3) if ratio is not None else None,
+        "bids_per_win": bids_per_win,
+        "break_even_ticket": break_even_ticket,
+        "label": label,
+    }
+
+
+def extract_unclassified_clusters(titles: Iterable[str], limit: int = 8) -> List[Dict[str, Any]]:
+    """Clusters « Autre / Divers » award objects via normalized bigrams/trigrams (Phase 4 discovery)."""
+    phrase_counts: Counter[str] = Counter()
+    for raw in titles:
+        norm = strip_accents(raw or "")
+        tokens = [
+            tok for tok in re.findall(r"\b[a-z0-9]{3,}\b", norm)
+            if tok not in _NGRAM_STOPWORDS and not tok.isdigit()
+        ]
+        if len(tokens) < 2:
+            continue
+        seen_in_doc: set[str] = set()
+        for i in range(len(tokens) - 1):
+            bg = f"{tokens[i]} {tokens[i + 1]}"
+            if bg not in seen_in_doc:
+                seen_in_doc.add(bg)
+                phrase_counts[bg] += 1
+    return [
+        {"phrase": phrase, "count": cnt}
+        for phrase, cnt in phrase_counts.most_common(limit)
+        if cnt >= 2
+    ]
+
+
+_TOKEN_RE = re.compile(r"\b[a-zA-Z0-9_\u0600-\u06FF]{3,}\b")
+_RESTAURATION_RE = re.compile(
+    r"\b(?:sauvegarde\s+et\s+restauration|restauration\s+(?:de\s+la\s+base|des\s+donn[eé]es|de\s+donn[eé]es|du\s+site|du\s+syst[eè]me|syst[eè]me)|plan\s+de\s+restauration)\b",
+    re.IGNORECASE,
+)
+
+
+def _compile_profile_matcher(
+    profile: Optional[CompanyProfileSchema],
+) -> Callable[[Dict[str, Any]], Tuple[bool, bool, bool]]:
+    """
+    Precompiles Stage 2 `LexicalMatcher.evaluate` + financial band + region predicates once
+    so evaluating 50k+ historical awards runs in ~1s instead of recompiling triggers per row.
+    """
+    if profile is None:
+        return lambda award: (True, True, True)
+
+    neg_specs: List[Tuple[str, re.Pattern[str]]] = []
+    has_restauration_neg = False
+    for neg_word in getattr(getattr(profile, "negative_constraints", None), "keywords", None) or []:
+        neg_norm = strip_accents(neg_word).strip()
+        if not neg_norm:
+            continue
+        if neg_norm == "restauration":
+            has_restauration_neg = True
+        neg_specs.append((neg_norm, _get_neg_pattern(neg_norm)))
+
+    single_trigs: List[Tuple[str, re.Pattern[str]]] = []
+    single_exact_set: set[str] = set()
+    multi_trigs: List[Tuple[re.Pattern[str], List[Tuple[str, re.Pattern[str]]], str]] = []
+    seen_trigs: set[str] = set()
+
+    for item in getattr(profile, "catalog", None) or []:
+        if float(getattr(item, "weight", 0.0) or 0.0) <= 0.0:
+            continue
+        raw_trigs = (
+            list(getattr(item, "synonyms_fr", None) or [])
+            + list(getattr(item, "synonyms_ar", None) or [])
+            + list(getattr(item, "technical_keywords", None) or [])
+        )
+        for trig in raw_trigs:
+            tnorm = strip_accents(trig).strip()
+            if not tnorm or tnorm in seen_trigs:
+                continue
+            seen_trigs.add(tnorm)
+            if " " in tnorm:
+                wspecs = [(w, _get_lexical_pattern(w)) for w in tnorm.split() if len(w) > 2]
+                multi_trigs.append((_get_lexical_pattern(tnorm), wspecs, tnorm))
+            else:
+                if len(tnorm) >= 3:
+                    single_exact_set.add(tnorm)
+                single_trigs.append((tnorm, _get_lexical_pattern(tnorm)))
+
+    bands = getattr(getattr(profile, "macro_filters", None), "financial_bands", None) or {}
+    min_amt = float(bands.get("min_amount_mad") or 0.0)
+    max_amt = float(bands.get("max_amount_mad") or 0.0)
+    geo = getattr(getattr(profile, "macro_filters", None), "geographic_coverage", None) or {}
+    pref_regions = {strip_accents(str(r)).strip() for r in (geo.get("preferred_regions") or []) if r}
+
+    single_any_re = (
+        re.compile(
+            r"\b(?:" + "|".join(re.escape(t) for t, _ in sorted(single_trigs, key=lambda x: len(x[0]), reverse=True)) + r")(?:s|x)?\b",
+            re.IGNORECASE,
+        )
+        if single_trigs
+        else None
+    )
+    multi_full_strs = [t for _, _, t in multi_trigs]
+    multi_any_re = (
+        re.compile(
+            r"\b(?:" + "|".join(re.escape(t) for t in sorted(multi_full_strs, key=len, reverse=True)) + r")(?:s|x)?\b",
+            re.IGNORECASE,
+        )
+        if multi_full_strs
+        else None
+    )
+
+    text_cache: Dict[str, bool] = {}
+    region_match_cache: Dict[str, bool] = {}
+
+    def _matches_text(text: str) -> bool:
+        cached = text_cache.get(text)
+        if cached is not None:
+            return cached
+        if not text:
+            text_cache[text] = False
+            return False
+        norm_tender = strip_accents(text)
+        neg_corpus = _RESTAURATION_RE.sub(" ", norm_tender) if (has_restauration_neg and "restauration" in norm_tender) else norm_tender
+        for neg_norm, neg_pat in neg_specs:
+            target = neg_corpus if neg_norm == "restauration" else norm_tender
+            if neg_norm in target and neg_pat.search(target):
+                text_cache[text] = False
+                return False
+
+        if not single_trigs and not multi_trigs:
+            text_cache[text] = False
+            return False
+
+        tokens = set(_TOKEN_RE.findall(norm_tender))
+        matched = False
+        if single_exact_set and (tokens & single_exact_set):
+            matched = True
+        elif single_any_re is not None and single_any_re.search(norm_tender):
+            matched = True
+        elif multi_any_re is not None and multi_any_re.search(norm_tender):
+            matched = True
+        if not matched and multi_trigs:
+            for _, wspecs, _ in multi_trigs:
+                if wspecs and all(w in norm_tender for w, _ in wspecs):
+                    if all((w in tokens or wpat.search(norm_tender)) for w, wpat in wspecs):
+                        matched = True
+                        break
+        text_cache[text] = matched
+        return matched
+
+    def _eval(award: Dict[str, Any]) -> Tuple[bool, bool, bool]:
+        title_s = award.get("title_raw") or ""
+        prest_s = award.get("prestation_type") or ""
+        text = f"{title_s} {prest_s}".strip() if prest_s else str(title_s).strip()
+        kw_match = _matches_text(text)
+
+        amt = award.get("amount_ttc")
+        in_band = True
+        if amt is not None:
+            if min_amt > 0 and amt < min_amt:
+                in_band = False
+            elif max_amt > 0 and amt > max_amt:
+                in_band = False
+
+        buyer_reg = award.get("region")
+        in_reg = True
+        if pref_regions and buyer_reg:
+            in_reg = region_match_cache.get(buyer_reg)
+            if in_reg is None:
+                in_reg = strip_accents(buyer_reg) in pref_regions
+                region_match_cache[buyer_reg] = in_reg
+
+        return kw_match, in_band, in_reg
+
+    return _eval
+
+
+def _profile_matches_award(
+    award: Dict[str, Any],
+    profile: Optional[CompanyProfileSchema],
+) -> Tuple[bool, bool, bool]:
+    """
+    Applies the EXACT Stage 2 Offres matcher (`LexicalMatcher.evaluate`) plus profile ticket band & region check.
+    Returns `(keyword_matched, in_ticket_band, in_region_or_unknown)`.
+    """
+    if profile is None:
+        return True, True, True
+
+    text = f"{award.get('title_raw') or ''} {award.get('prestation_type') or ''}".strip()
+    passed, _, lex_score = LexicalMatcher.evaluate(text, profile)
+    kw_match = bool(passed and lex_score > 0.0)
+
+    amt = award.get("amount_ttc")
+    bands = getattr(getattr(profile, "macro_filters", None), "financial_bands", None) or {}
+    min_amt = float(bands.get("min_amount_mad") or 0.0)
+    max_amt = float(bands.get("max_amount_mad") or 0.0)
+    in_band = True
+    if amt is not None:
+        if min_amt > 0 and amt < min_amt:
+            in_band = False
+        if max_amt > 0 and amt > max_amt:
+            in_band = False
+
+    geo = getattr(getattr(profile, "macro_filters", None), "geographic_coverage", None) or {}
+    pref_regions = [strip_accents(str(r)).strip() for r in (geo.get("preferred_regions") or []) if r]
+    buyer_reg = award.get("region")
+    in_reg = True
+    if pref_regions and buyer_reg:
+        in_reg = strip_accents(buyer_reg) in pref_regions
+
+    return kw_match, in_band, in_reg
+
+
+def _resolve_niche_identity(
+    row: Dict[str, Any],
+    level: str,
+    sector_labels_map: Optional[Dict[str, str]] = None,
+) -> Tuple[str, str, bool]:
+    """Returns `(niche_id, niche_label, is_unclassified)` for `sector` | `category` | `region`."""
+    if level == "region":
+        reg = (row.get("region") or "").strip()
+        if not reg:
+            return "__unclassified_region__", "Région non renseignée", True
+        return reg.lower().replace(" ", "-"), reg, False
+
+    if level == "category":
+        cat = (row.get("category") or row.get("legal_nature_code") or "").strip()
+        if not cat or cat.lower() in ("unresolved", "autre", "autr"):
+            return "__unclassified_category__", "Catégorie non classée", True
+        return cat.lower().replace(" ", "_"), cat, False
+
+    # Default: sector
+    slug = (row.get("sector_slug") or "").strip().lower()
+    if not slug or slug == UNCLASSIFIED_SECTOR_SLUG:
+        return UNCLASSIFIED_SECTOR_SLUG, "Autre / Divers", True
+    if sector_labels_map is not None:
+        lbl = sector_labels_map.get(slug)
+        if lbl is None:
+            lbl = sector_label_for_slug(slug)
+            sector_labels_map[slug] = lbl
+        return slug, lbl, False
+    return slug, sector_label_for_slug(slug), False
+
+
+def _compute_timing_state(
+    all_window_dates: Sequence[datetime],
+    anchor_dt: datetime,
+) -> Optional[str]:
+    """K16 light Timing: requires >= 2 full years (~700d span); compares next 60d vs avg 60d across history."""
+    if not all_window_dates:
+        return None
+    min_dt = min(all_window_dates)
+    max_dt = max(all_window_dates)
+    if (max_dt - min_dt).days < 700:
+        return None
+
+    by_month_year: Dict[Tuple[int, int], int] = Counter()
+    for dt in all_window_dates:
+        by_month_year[(dt.year, dt.month)] += 1
+
+    years = sorted({yr for yr, _ in by_month_year})
+    if len(years) < 2:
+        return None
+
+    m1 = anchor_dt.month
+    m2 = (m1 % 12) + 1
+    m3 = (m2 % 12) + 1
+
+    # Average monthly rate per calendar month across completed years
+    month_avgs: Dict[int, float] = {}
+    for m in range(1, 13):
+        vals = [by_month_year[(yr, m)] for yr in years if (yr, m) in by_month_year]
+        month_avgs[m] = (sum(vals) / len(vals)) if vals else 0.0
+
+    overall_60d = 2.0 * (sum(month_avgs.values()) / 12.0)
+    if overall_60d <= 0:
+        return None
+
+    next_60d = month_avgs[m1] + month_avgs[m2]
+    si_next = next_60d / overall_60d
+
+    mean_m = overall_60d / 2.0
+    curr_idx = month_avgs[m1] / mean_m if mean_m > 0 else 1.0
+    next_idx = month_avgs[m2] / mean_m if mean_m > 0 else 1.0
+
+    if curr_idx >= 1.2 and next_idx < 0.9:
+        return "Fenêtre en fermeture"
+    if si_next >= 1.2:
+        return "Fenêtre ouverte"
+    if si_next < 0.8:
+        return "Creux"
+    return "Normal"
+
+
+def _build_ticket_histogram(amounts: Sequence[float], *, is_ao: bool) -> List[Dict[str, Any]]:
+    edges = (
+        [(0, 200_000, "< 200 k"), (200_000, 500_000, "200–500 k"), (500_000, 1_500_000, "500 k–1,5 M"), (1_500_000, 5_000_000, "1,5–5 M"), (5_000_000, float("inf"), "> 5 M")]
+        if is_ao
+        else [(0, 20_000, "< 20 k"), (20_000, 50_000, "20–50 k"), (50_000, 150_000, "50–150 k"), (150_000, 300_000, "150–300 k"), (300_000, 500_001, "300–500 k"), (500_001, float("inf"), "> 500 k")]
+    )
+    bins = [{"label": lbl, "min": lo, "max": (None if hi == float("inf") else hi), "count": 0} for lo, hi, lbl in edges]
+    for a in amounts:
+        for b, (lo, hi, _) in zip(bins, edges):
+            if lo <= a < hi:
+                b["count"] += 1
+                break
+    return bins
+
+
+def evaluate_opportunities_from_records(
+    records: Sequence[Dict[str, Any]],
+    *,
+    profile: Optional[CompanyProfileSchema] = None,
+    source_type: str = "bdc",
+    window_months: int = 12,
+    level: str = "sector",
+    scope: str = "profile",
+    search_query: Optional[str] = None,
+    margin_pct: Optional[float] = None,
+    hours_per_bid: Optional[float] = None,
+    hourly_cost_mad: Optional[float] = None,
+    fit_uplift: Optional[float] = None,
+    active_offers_by_niche: Optional[Dict[str, int]] = None,
+    now_utc: Optional[datetime] = None,
+    config: RadarScoringConfig = DEFAULT_RADAR_CONFIG,
+) -> Dict[str, Any]:
+    """
+    Pure, deterministic calculation engine from raw award dicts -> complete `/api/radar/opportunities` payload.
+    Separately testable in memory without DB dependencies, and exact mirror of SQL precomputed inputs.
+    """
+    st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
+    win_m = int(window_months) if int(window_months) in (6, 12, 24) else 12
+    lvl = level if level in ("sector", "category", "region") else "sector"
+    scp = "all" if (scope or "profile").strip().lower() == "all" else "profile"
+
+    anchor_utc = now_utc or datetime.now(timezone.utc)
+    anchor_local = anchor_utc.astimezone(MOROCCO_TZ)
+    w_start = _subtract_months(anchor_local, win_m)
+    w_prev_start = _subtract_months(w_start, win_m)
+    w_3m_start = _subtract_months(anchor_local, 3)
+    w_prev_3m_start = _subtract_months(w_3m_start, 12)
+    w_prev_3m_end = _subtract_months(anchor_local, 12)
+
+    p_defaults = getattr(profile, "pricing_defaults", None) if profile else None
+    eff_margin = (
+        float(margin_pct)
+        if margin_pct is not None
+        else float(getattr(p_defaults, "viability_margin_pct", config.default_margin_pct))
+    ) / 100.0
+    eff_hours = float(hours_per_bid) if hours_per_bid is not None else float(getattr(p_defaults, "hours_per_bid", config.default_hours_per_bid))
+    eff_hourly_cost = float(hourly_cost_mad) if hourly_cost_mad is not None else float(getattr(p_defaults, "hourly_cost_mad", config.default_hourly_cost_mad))
+    eff_uplift = float(fit_uplift) if fit_uplift is not None else config.default_fit_uplift
+
+    # 1. Hygiene Pass: strict type filter + deduplication (notice-lot-winner) + Casablanca tz + amount filter
+    dedup_seen: set[str] = set()
+    buyer_key_cache: Dict[str, str] = {}
+    winner_key_cache: Dict[str, str] = {}
+    w_rows: List[Dict[str, Any]] = []
+    w_prev_rows: List[Dict[str, Any]] = []
+    excluded_amount_count = 0
+    total_valid_status = 0
+    all_dates: List[datetime] = []
+
+    for raw in records:
+        row_type = str(raw.get("source_type") or "bdc").strip().lower()
+        if row_type != st_clean:
+            continue
+        status = str(raw.get("status") or "Attribué").strip()
+        if status != "Attribué":
+            continue
+        if str(raw.get("tax_basis") or "").strip().lower() == "ht":
+            excluded_amount_count += 1
+            continue
+
+        # Dedup rule 1: (compound_ref_key, winner_name)
+        ck = str(raw.get("compound_ref_key") or "").strip().lower()
+        wn = str(raw.get("winner_name") or "").strip().lower()
+        dedup_key = f"{ck}|{wn}" if ck else str(raw.get("id") or len(dedup_seen))
+        if dedup_key in dedup_seen:
+            continue
+        dedup_seen.add(dedup_key)
+
+        if st_clean == "bdc" and is_non_company_winner(raw.get("winner_name") or ""):
+            continue
+
+        pub_dt = raw.get("published_at")
+        if not isinstance(pub_dt, datetime):
+            continue
+        if pub_dt.tzinfo is None:
+            pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+        dt_local = pub_dt.astimezone(MOROCCO_TZ)
+        all_dates.append(dt_local)
+
+        raw_amt = raw.get("amount_ttc")
+        amt = float(raw_amt) if isinstance(raw_amt, (int, float, Decimal)) and not isinstance(raw_amt, bool) else 0.0
+        if amt <= 0:
+            excluded_amount_count += 1
+            continue
+
+        total_valid_status += 1
+        b_raw = raw.get("buyer_name_raw") or ""
+        b_key = raw.get("buyer_key")
+        if not b_key:
+            b_key = buyer_key_cache.get(b_raw)
+            if b_key is None:
+                b_key = strip_accents(b_raw).strip()
+                buyer_key_cache[b_raw] = b_key
+        region_norm = normalize_buyer_region(raw.get("buyer_region"), raw.get("buyer_city"), b_raw)
+        w_key = raw.get("winner_key")
+        if not w_key:
+            w_raw = raw.get("winner_name") or ""
+            w_key = winner_key_cache.get(w_raw)
+            if w_key is None:
+                w_key = str(company_group_key(w_raw) or wn).strip()
+                winner_key_cache[w_raw] = w_key
+        enriched = {
+            **raw,
+            "amount_ttc": amt,
+            "dt_local": dt_local,
+            "region": region_norm,
+            "buyer_key": str(b_key),
+            "winner_canon": str(w_key),
+        }
+        if w_start <= dt_local <= anchor_local:
+            w_rows.append(enriched)
+        elif w_prev_start <= dt_local < w_start:
+            w_prev_rows.append(enriched)
+
+    # Coverage comparability check (Rule 6) & P99.5 outlier cap (Rule 3)
+    w_amounts_sorted = sorted(r["amount_ttc"] for r in w_rows)
+    p995_cap = _percentile(w_amounts_sorted, config.outlier_cap_percentile) if w_amounts_sorted else None
+
+    min_db_dt = min(all_dates) if all_dates else None
+    w_prev_coverage_ok = bool(
+        min_db_dt is not None
+        and min_db_dt <= (w_prev_start + timedelta(days=45))
+        and len(w_prev_rows) >= config.min_sample_size
+    )
+    history_2y_ok = bool(all_dates and (max(all_dates) - min(all_dates)).days >= 700)
+
+    data_gaps: List[str] = []
+    if excluded_amount_count > 0:
+        data_gaps.append(f"{excluded_amount_count} attribution(s) sans montant positif ou HT exclue(s) des statistiques financières.")
+    if not w_prev_coverage_ok:
+        data_gaps.append("Historique N-1 incomplet : la croissance annuelle et le momentum sont masqués (n/d) jusqu'au rattrapage complet.")
+    if not history_2y_ok:
+        data_gaps.append("Moins de 2 années complètes en base : l'indicateur de timing saisonnier est masqué.")
+
+    quotes_known_w = sum(1 for r in w_rows if isinstance(r.get("devis_received_count"), int) and r["devis_received_count"] > 0)
+    if w_rows and (quotes_known_w / len(w_rows)) < 0.50:
+        q_pct_str = f"{(quotes_known_w / len(w_rows)) * 100.0:.1f}".replace(".", ",")
+        data_gaps.append(f"Nombre de devis renseigné sur seulement {q_pct_str} % des marchés {st_clean.upper()} (probabilité/rentabilité masquée si absent).")
+
+    regions_known_w = sum(1 for r in w_rows if r.get("region"))
+    if w_rows and (regions_known_w / len(w_rows)) < 0.90:
+        r_pct_str = f"{(regions_known_w / len(w_rows)) * 100.0:.1f}".replace(".", ",")
+        data_gaps.append(f"Région acheteur connue pour {r_pct_str} % des attributions (déduite via ville acheteur).")
+
+    # Bucket records by niche identity
+    niche_w: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    niche_prev: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    niche_all_hist_dates: Dict[str, List[datetime]] = defaultdict(list)
+    niche_labels: Dict[str, str] = {}
+    unclassified_titles: List[str] = []
+    unclassified_count = 0
+    unclassified_v = 0.0
+
+    sector_labels_cache: Dict[str, str] = {}
+    for r in w_rows:
+        nid, nlabel, is_unc = _resolve_niche_identity(r, lvl, sector_labels_cache)
+        niche_all_hist_dates[nid].append(r["dt_local"])
+        if is_unc:
+            unclassified_count += 1
+            unclassified_v += r["amount_ttc"]
+            unclassified_titles.append(str(r.get("title_raw") or ""))
+            continue
+        niche_labels[nid] = nlabel
+        niche_w[nid].append(r)
+
+    for r in w_prev_rows:
+        nid, nlabel, is_unc = _resolve_niche_identity(r, lvl, sector_labels_cache)
+        niche_all_hist_dates[nid].append(r["dt_local"])
+        if is_unc:
+            continue
+        niche_labels.setdefault(nid, nlabel)
+        niche_prev[nid].append(r)
+
+    classified_v_total = sum(sum(r["amount_ttc"] for r in rows) for rows in niche_w.values())
+    classified_count = sum(len(rows) for rows in niche_w.values())
+    total_w_count = classified_count + unclassified_count
+    classified_share = round(classified_count / total_w_count, 4) if total_w_count > 0 else 0.0
+    unclassified_share = round(unclassified_count / total_w_count, 4) if total_w_count > 0 else 0.0
+
+    # Chronological month axis for W
+    month_slots: List[Tuple[int, int]] = []
+    cur = w_start.replace(day=1)
+    end_m = anchor_local.replace(day=1)
+    while cur <= end_m:
+        month_slots.append((cur.year, cur.month))
+        cur = cur.replace(year=cur.year + 1, month=1) if cur.month == 12 else cur.replace(month=cur.month + 1)
+    if len(month_slots) > win_m:
+        month_slots = month_slots[-win_m:]
+
+    # 2. Compute per-niche K1..K17 base + profile stats
+    raw_niches: List[Dict[str, Any]] = []
+    match_award_fn = _compile_profile_matcher(profile)
+    p_geo = getattr(getattr(profile, "macro_filters", None), "geographic_coverage", None) or {}
+    pref_regions_norm = {strip_accents(str(x)).strip() for x in (p_geo.get("preferred_regions") or []) if x}
+
+    for nid, rows_w in niche_w.items():
+        n_s = len(rows_w)
+        v_s = sum(r["amount_ttc"] for r in rows_w)
+        v_capped = sum(min(r["amount_ttc"], p995_cap) if p995_cap else r["amount_ttc"] for r in rows_w)
+        share_s = (v_s / classified_v_total) if classified_v_total > 0 else 0.0
+
+        amts_sorted = sorted(r["amount_ttc"] for r in rows_w)
+        p25 = _percentile(amts_sorted, 0.25)
+        p50 = _percentile(amts_sorted, 0.50)
+        p75 = _percentile(amts_sorted, 0.75)
+
+        # K5 + K6: Addressable volume & profile fit (Offres matcher + ticket band + region)
+        kw_match_count = 0
+        addr_amounts: List[float] = []
+        addr_capped_sum = 0.0
+        for r in rows_w:
+            kw_ok, band_ok, reg_ok = match_award_fn(r)
+            if kw_ok:
+                kw_match_count += 1
+                if band_ok and reg_ok:
+                    addr_amounts.append(r["amount_ttc"])
+                    addr_capped_sum += min(r["amount_ttc"], p995_cap) if p995_cap else r["amount_ttc"]
+        addr_sorted = sorted(addr_amounts)
+        v_addr = round(sum(addr_amounts), 2)
+        n_addr = len(addr_amounts)
+        p50_addr = _percentile(addr_sorted, 0.50)
+        fit_score = round(kw_match_count / n_s, 4) if n_s > 0 else 0.0
+        addr_share = round(v_addr / v_s, 4) if v_s > 0 else 0.0
+
+        # K7: Growth & Momentum
+        rows_prev = niche_prev.get(nid, [])
+        n_prev = len(rows_prev)
+        v_prev = sum(r["amount_ttc"] for r in rows_prev)
+        growth_v: Optional[float] = None
+        growth_n: Optional[float] = None
+        growth_label: Optional[str] = "n/d"
+        momentum: Optional[float] = None
+        if w_prev_coverage_ok:
+            if v_prev == 0 and n_prev == 0:
+                growth_label = "nouveau"
+            elif n_prev < config.min_sample_size:
+                growth_label = "n/d"
+            else:
+                growth_v = round((v_s - v_prev) / v_prev, 4) if v_prev > 0 else None
+                growth_n = round((n_s - n_prev) / n_prev, 4) if n_prev > 0 else None
+                growth_label = None
+                n_3m = sum(1 for r in rows_w if r["dt_local"] >= w_3m_start)
+                n_prev_3m = sum(1 for r in rows_prev if w_prev_3m_start <= r["dt_local"] <= w_prev_3m_end)
+                if n_prev_3m >= 10:
+                    momentum = round((n_3m / n_prev_3m) - 1.0, 4)
+
+        # K8 & K9: Quotes count (Q50, mean) & baseline probability p0
+        devis_vals = sorted(int(r["devis_received_count"]) for r in rows_w if isinstance(r.get("devis_received_count"), int) and r["devis_received_count"] > 0)
+        q50 = round(float(median(devis_vals)), 1) if len(devis_vals) >= 5 else None
+        q_mean = round(sum(devis_vals) / len(devis_vals), 1) if len(devis_vals) >= 5 else None
+        p0 = round(1.0 / max(q50, 1.0), 6) if q50 is not None else None
+
+        # K10: Winner concentration (HHI, CR3, CR10)
+        winner_vols: Dict[str, float] = defaultdict(float)
+        winner_cnts: Counter[str] = Counter()
+        winner_display: Dict[str, str] = {}
+        for r in rows_w:
+            wk = r["winner_canon"]
+            if not wk or is_non_company_winner(r.get("winner_name") or ""):
+                continue
+            winner_vols[wk] += r["amount_ttc"]
+            winner_cnts[wk] += 1
+            winner_display.setdefault(wk, str(r.get("winner_name") or wk).strip())
+
+        n_winners = len(winner_vols)
+        v_named = sum(winner_vols.values())
+        hhi: Optional[float] = None
+        cr3: Optional[float] = None
+        cr10: Optional[float] = None
+        conc_label: Optional[str] = None
+        if v_named > 0 and n_winners > 0:
+            ranked_w = sorted(winner_vols.items(), key=lambda kv: -kv[1])
+            hhi_val = sum(((100.0 * (vol / v_named)) ** 2) for _, vol in ranked_w)
+            hhi = round(hhi_val, 1)
+            cr3 = round(sum(vol for _, vol in ranked_w[:3]) / v_named, 4)
+            cr10 = round(sum(vol for _, vol in ranked_w[:10]) / v_named, 4)
+            conc_label = "Fragmenté" if hhi_val < 1500 else ("Modéré" if hhi_val <= 2500 else "Concentré")
+            top_winners = [
+                {"id": wk, "name": winner_display[wk], "v": round(vol, 2), "n": int(winner_cnts[wk])}
+                for wk, vol in ranked_w[:5]
+            ]
+        else:
+            top_winners = []
+
+        # K11: Captive share (buyer-niche pairs over W union W_prev: >= 5 awards & top winner >= 60% volume)
+        buyer_all_pairs: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"cnt": 0, "vol": 0.0, "winners": defaultdict(float)})
+        buyer_w_vols: Dict[str, float] = defaultdict(float)
+        buyer_w_cnts: Counter[str] = Counter()
+        buyer_display: Dict[str, str] = {}
+        for r in list(rows_w) + list(rows_prev):
+            bk = r["buyer_key"]
+            if not bk:
+                continue
+            ent = buyer_all_pairs[bk]
+            ent["cnt"] += 1
+            ent["vol"] += r["amount_ttc"]
+            wk = r["winner_canon"]
+            if wk:
+                ent["winners"][wk] += r["amount_ttc"]
+        for r in rows_w:
+            bk = r["buyer_key"]
+            if not bk:
+                continue
+            buyer_w_vols[bk] += r["amount_ttc"]
+            buyer_w_cnts[bk] += 1
+            buyer_display.setdefault(bk, str(r.get("buyer_name_raw") or bk).strip())
+
+        captive_vol_w = 0.0
+        for bk, pair in buyer_all_pairs.items():
+            if pair["cnt"] >= config.captive_min_awards and pair["vol"] > 0 and pair["winners"]:
+                top_w_vol = max(pair["winners"].values())
+                if (top_w_vol / pair["vol"]) >= config.captive_top_share:
+                    captive_vol_w += buyer_w_vols.get(bk, 0.0)
+        captive_share = round(min(1.0, captive_vol_w / v_s), 4) if v_s > 0 else None
+        captive_label = (
+            None
+            if captive_share is None
+            else ("faible" if captive_share < 0.15 else ("moyenne" if captive_share <= 0.35 else "élevée"))
+        )
+
+        # K12: Recurring demand
+        active_buyers = len(buyer_w_cnts)
+        repeat_buyers = sum(1 for cnt in buyer_w_cnts.values() if cnt >= config.repeat_buyer_min_awards)
+        repeat_buyer_rate = round(repeat_buyers / active_buyers, 4) if active_buyers > 0 else None
+        ranked_buyers = sorted(buyer_w_vols.items(), key=lambda kv: -kv[1])
+        top10_buyer_share = round(sum(v for _, v in ranked_buyers[:10]) / v_s, 4) if v_s > 0 and ranked_buyers else None
+        top_buyers = [
+            {"id": bk, "name": buyer_display[bk], "v": round(vol, 2), "n": int(buyer_w_cnts[bk])}
+            for bk, vol in ranked_buyers[:5]
+        ]
+
+        # K13: Monthly distribution + Regularity R = clip(1 - CV, 0, 1)
+        m_counts_w: Dict[Tuple[int, int], int] = Counter()
+        m_vols_w: Dict[Tuple[int, int], float] = defaultdict(float)
+        m_counts_prev: Dict[Tuple[int, int], int] = Counter()
+        for r in rows_w:
+            ym = (r["dt_local"].year, r["dt_local"].month)
+            m_counts_w[ym] += 1
+            m_vols_w[ym] += r["amount_ttc"]
+        for r in rows_prev:
+            m_counts_prev[(r["dt_local"].year, r["dt_local"].month)] += 1
+
+        monthly_series: List[Dict[str, Any]] = []
+        month_ns: List[int] = []
+        month_short = ["Jan", "Fév", "Mar", "Avr", "Mai", "Juin", "Juil", "Août", "Sep", "Oct", "Nov", "Déc"]
+        for yr, mo in month_slots:
+            cnt_m = int(m_counts_w.get((yr, mo), 0))
+            vol_m = round(float(m_vols_w.get((yr, mo), 0.0)), 2)
+            cnt_p = int(m_counts_prev.get((yr - 1, mo), 0)) if w_prev_coverage_ok else None
+            monthly_series.append({
+                "month": f"{yr}-{mo:02d}",
+                "label": month_short[mo - 1],
+                "n": cnt_m,
+                "v": vol_m,
+                "n_prev": cnt_p,
+            })
+            month_ns.append(cnt_m)
+
+        regularity: Optional[float] = None
+        if month_ns:
+            mean_n = sum(month_ns) / len(month_ns)
+            if mean_n > 0:
+                cv = pstdev(month_ns) / mean_n
+                regularity = round(max(0.0, min(1.0, 1.0 - cv)), 4)
+
+        # K14: Viability per bid
+        viability = compute_viability(
+            q50=q50,
+            p50_addr=p50_addr,
+            margin=eff_margin,
+            hours_per_bid=eff_hours,
+            hourly_cost=eff_hourly_cost,
+            fit_uplift=eff_uplift,
+        )
+
+        # K15: Confidence
+        conf_val = round(min(1.0, n_s / float(config.confidence_full_n)), 4)
+        if conf_val >= 1.0 and n_addr >= config.confidence_high_addr_n:
+            conf_label = "Haute"
+        elif conf_val >= config.confidence_medium_threshold:
+            conf_label = "Moyenne"
+        else:
+            conf_label = "Faible"
+
+        # K16: Timing (light, hidden if < 2y)
+        timing = _compute_timing_state(niche_all_hist_dates[nid], anchor_local) if history_2y_ok else None
+
+        # K17: Regions breakdown
+        reg_vols: Dict[str, float] = defaultdict(float)
+        my_reg_v = 0.0
+        for r in rows_w:
+            reg = r.get("region")
+            if reg:
+                reg_vols[reg] += r["amount_ttc"]
+                if pref_regions_norm and strip_accents(reg) in pref_regions_norm:
+                    my_reg_v += r["amount_ttc"]
+        regions_out = [
+            {"region": reg, "share": round(vol / v_s, 4) if v_s > 0 else 0.0}
+            for reg, vol in sorted(reg_vols.items(), key=lambda kv: -kv[1])[:3]
+        ]
+        my_regions_share = round(my_reg_v / v_s, 4) if (v_s > 0 and pref_regions_norm and reg_vols) else None
+
+        raw_niches.append({
+            "id": nid,
+            "label": niche_labels.get(nid, nid),
+            "ranked": n_s >= config.min_sample_size,
+            "confidence": conf_label,
+            "confidence_score": conf_val,
+            "timing": timing,
+            "kpis": {
+                "v": round(v_s, 2),
+                "v_capped": round(v_capped, 2),
+                "n": n_s,
+                "share": round(share_s, 4),
+                "p25": p25,
+                "p50": p50,
+                "p75": p75,
+                "v_addr": v_addr,
+                "v_addr_capped": round(addr_capped_sum, 2),
+                "n_addr": n_addr,
+                "p50_addr": p50_addr,
+                "addressable_share": addr_share,
+                "fit": fit_score,
+                "growth_v": growth_v,
+                "growth_n": growth_n,
+                "growth_label": growth_label,
+                "momentum": momentum,
+                "q50": q50,
+                "q_mean": q_mean,
+                "p0": p0,
+                "hhi": hhi,
+                "cr3": cr3,
+                "cr10": cr10,
+                "n_winners": n_winners,
+                "concentration_label": conc_label,
+                "captive_share": captive_share,
+                "captive_label": captive_label,
+                "active_buyers": active_buyers,
+                "repeat_buyer_rate": repeat_buyer_rate,
+                "top10_buyer_share": top10_buyer_share,
+                "dependency_risk": bool(top10_buyer_share is not None and top10_buyer_share > 0.60),
+                "regularity": regularity,
+                "my_regions_share": my_regions_share,
+                "viability": viability,
+            },
+            "monthly": monthly_series,
+            "histogram": _build_ticket_histogram(amts_sorted, is_ao=(st_clean == "ao")),
+            "top_buyers": top_buyers,
+            "top_winners": top_winners,
+            "regions": regions_out,
+            "_g_adj": (growth_v * min(1.0, n_prev / 100.0)) if (growth_v is not None and n_prev > 0) else None,
+            "active_offers_count": int((active_offers_by_niche or {}).get(nid, 0)),
+        })
+
+    # 3. Cross-niche percentile ranking & Opportunity Score across ALL ranked niches (N >= 30)
+    ranked_pool = [n for n in raw_niches if n["ranked"]]
+    pct_v_addr = _pct_ranks([n["kpis"]["v_addr_capped"] for n in ranked_pool])
+    pct_q50 = _pct_ranks([n["kpis"]["q50"] for n in ranked_pool])
+    pct_hhi = _pct_ranks([n["kpis"]["hhi"] for n in ranked_pool])
+    pct_captive = _pct_ranks([n["kpis"]["captive_share"] for n in ranked_pool])
+    pct_g_adj = _pct_ranks([n["_g_adj"] for n in ranked_pool])
+
+    os_raw_list: List[float] = []
+    for idx, niche in enumerate(ranked_pool):
+        k = niche["kpis"]
+        s_size = float(pct_v_addr[idx] if pct_v_addr[idx] is not None else 0.5)
+
+        q_comp = (1.0 - float(pct_q50[idx])) if pct_q50[idx] is not None else 0.5
+        hhi_comp = (1.0 - float(pct_hhi[idx])) if pct_hhi[idx] is not None else 0.5
+        cap_comp = (1.0 - float(pct_captive[idx])) if pct_captive[idx] is not None else 0.5
+        s_access = (
+            config.access_w_quotes * q_comp
+            + config.access_w_hhi * hhi_comp
+            + config.access_w_captive * cap_comp
+        )
+
+        s_fit = min(1.0, float(k["fit"]) / config.fit_saturation_ratio)
+        s_growth = float(pct_g_adj[idx] if pct_g_adj[idx] is not None else 0.5)
+        rep = float(k["repeat_buyer_rate"] if k["repeat_buyer_rate"] is not None else 0.5)
+        reg = float(k["regularity"] if k["regularity"] is not None else 0.5)
+        s_recur = 0.5 * rep + 0.5 * reg
+
+        os_raw = 100.0 * (
+            config.w_size * s_size
+            + config.w_access * s_access
+            + config.w_fit * s_fit
+            + config.w_growth * s_growth
+            + config.w_recur * s_recur
+        )
+        attract = (
+            config.attract_w_size * s_size
+            + config.attract_w_growth * s_growth
+            + config.attract_w_recur * s_recur
+        )
+        niche["subscores"] = {
+            "size": round(s_size, 4),
+            "access": round(s_access, 4),
+            "fit": round(s_fit, 4),
+            "growth": round(s_growth, 4),
+            "recur": round(s_recur, 4),
+        }
+        niche["_os_raw"] = os_raw
+        niche["matrix"] = {
+            "x_accessibility": round(s_access * 100.0, 1),
+            "y_attractiveness": round(attract * 100.0, 1),
+            "bubble_v_addr": k["v_addr"],
+        }
+        os_raw_list.append(os_raw)
+
+    median_os_raw = float(median(os_raw_list)) if os_raw_list else 50.0
+    for niche in raw_niches:
+        if not niche["ranked"]:
+            niche["score"] = None
+            niche["verdict"] = "Données insuffisantes"
+            niche["subscores"] = None
+            niche["matrix"] = None
+        else:
+            conf_w = float(niche["confidence_score"])
+            os_val = round(conf_w * niche["_os_raw"] + (1.0 - conf_w) * median_os_raw, 1)
+            niche["score"] = os_val
+            k = niche["kpis"]
+            s_fit = niche["subscores"]["fit"]
+            v_ratio = k["viability"]["ratio"]
+            conf_lvl = niche["confidence"]
+            g_v = k["growth_v"]
+
+            # Strict Verdict Priority Order (Section 6)
+            if (
+                s_fit < config.avoid_min_fit
+                or (v_ratio is not None and v_ratio < config.avoid_min_viability)
+                or os_val < config.avoid_min_os
+            ):
+                niche["verdict"] = "À éviter"
+            elif (
+                os_val >= config.prioritize_min_os
+                and (v_ratio is None or v_ratio >= config.prioritize_min_viability)
+                and k["fit"] >= config.prioritize_min_fit
+                and conf_lvl in ("Moyenne", "Haute")
+            ):
+                niche["verdict"] = "Prioriser"
+            elif (
+                os_val >= config.explore_min_os
+                or (g_v is not None and g_v >= config.explore_min_growth and conf_lvl in ("Moyenne", "Haute"))
+            ):
+                niche["verdict"] = "Explorer"
+            else:
+                niche["verdict"] = "Surveiller"
+
+        niche.pop("_os_raw", None)
+        niche.pop("_g_adj", None)
+        niche["kpis"].pop("v_capped", None)
+        niche["kpis"].pop("v_addr_capped", None)
+
+    # Sort ranked first (by score desc, then v_addr desc), insufficient data at bottom
+    raw_niches.sort(
+        key=lambda x: (
+            1 if x["ranked"] else 0,
+            float(x["score"] or -1.0),
+            float(x["kpis"]["v_addr"] or 0.0),
+            x["kpis"]["n"],
+        ),
+        reverse=True,
+    )
+
+    # Apply scope / search filter without losing full market score context
+    filtered_niches = raw_niches
+    if scp == "profile" and profile is not None:
+        prof_id = getattr(profile, "profile_id", None)
+        scoped = [
+            n for n in raw_niches
+            if (prof_id and n["id"] == prof_id) or (n["kpis"]["fit"] > 0) or (n["kpis"]["n_addr"] > 0)
+        ]
+        if scoped:
+            filtered_niches = scoped
+
+    if search_query and search_query.strip():
+        q_norm = strip_accents(search_query.strip())
+        filtered_niches = [
+            n for n in filtered_niches
+            if q_norm in strip_accents(n["label"])
+            or any(q_norm in strip_accents(b["name"]) for b in n["top_buyers"])
+            or any(q_norm in strip_accents(w["name"]) for w in n["top_winners"])
+        ]
+
+    # Assign 1-based ranks for ranked niches
+    r_idx = 0
+    for n in filtered_niches:
+        if n["ranked"]:
+            r_idx += 1
+            n["rank"] = r_idx
+        else:
+            n["rank"] = None
+
+    # 4. Decision Brief (Deterministic, up to 3 cards: priority | rising | trap)
+    brief = _build_decision_brief(
+        filtered_niches,
+        source_type=st_clean,
+        window_months=win_m,
+        profile_id=getattr(profile, "profile_id", None) or "all",
+    )
+
+    return {
+        "meta": {
+            "type": st_clean,
+            "window": win_m,
+            "level": lvl,
+            "scope": scp,
+            "generated_at": anchor_utc.isoformat(),
+            "classified_share": classified_share,
+            "unclassified_share": unclassified_share,
+            "unclassified_count": unclassified_count,
+            "excluded_amount_count": excluded_amount_count,
+            "total_awards_window": total_w_count,
+            "reliability": round(classified_share * 100.0, 1) if total_w_count > 0 else 0.0,
+            "profile_id": getattr(profile, "profile_id", None) or "all",
+            "profile_name": getattr(profile, "profile_name", None) or "Tous les secteurs",
+            "margin_pct": round(eff_margin * 100.0, 1),
+            "hours_per_bid": eff_hours,
+            "hourly_cost_mad": eff_hourly_cost,
+            "p995_cap": p995_cap,
+            "has_prev_window": w_prev_coverage_ok,
+            "has_2y_history": history_2y_ok,
+        },
+        "brief": brief,
+        "niches": filtered_niches,
+        "unclassified_clusters": extract_unclassified_clusters(unclassified_titles, limit=8),
+        "data_gaps": data_gaps,
+    }
+
+
+def _fmt_mad_fr(val: Optional[float]) -> str:
+    if val is None or val <= 0:
+        return "—"
+    if val >= 1_000_000:
+        return f"{val / 1_000_000:.1f}".replace(".", ",") + " M DH"
+    if val >= 1_000:
+        return f"{round(val / 1_000):,} k DH".replace(",", " ")
+    return f"{round(val):,} DH".replace(",", " ")
+
+
+def _build_niche_offer_url(niche_id: str, source_type: str, profile_id: str, level: str = "sector") -> Dict[str, Any]:
+    target_profile = niche_id if (level == "sector" and niche_id and niche_id != "autre") else (profile_id or "all")
+    return {
+        "target": f"/?profile={target_profile}&source_type={source_type}",
+        "filters": {"profile": target_profile, "source_type": source_type, "sector": niche_id},
+    }
+
+
+def _build_decision_brief(
+    niches: Sequence[Dict[str, Any]],
+    *,
+    source_type: str,
+    window_months: int,
+    profile_id: str,
+) -> List[Dict[str, Any]]:
+    """Generates up to 3 deterministic brief cards (`priority`, `rising`, `trap`) without duplicates."""
+    ranked = [n for n in niches if n.get("ranked")]
+    if not ranked:
+        return []
+
+    brief: List[Dict[str, Any]] = []
+    used_ids: set[str] = set()
+
+    def _make_text(n: Dict[str, Any], prefix: str = "") -> str:
+        k = n["kpis"]
+        v_str = _fmt_mad_fr(k["v"])
+        p50_str = _fmt_mad_fr(k["p50"])
+        q50_part = f", {int(round(k['q50']))} devis typiques" if k.get("q50") is not None else ""
+        if k.get("growth_v") is not None:
+            g_pct = round(k["growth_v"] * 100.0, 1)
+            sign = "+" if g_pct >= 0 else ""
+            g_part = f", {sign}{str(g_pct).replace('.', ',')} % vs N-1"
+        elif k.get("growth_label"):
+            g_part = f", tendance {k['growth_label']}"
+        else:
+            g_part = ""
+        head = f"{prefix}{n['label']}"
+        return (
+            f"{head} : {k['n']} attributions sur {window_months} mois, "
+            f"{v_str}, ticket typique {p50_str}{q50_part}{g_part}. Verdict : {n['verdict']}."
+        )
+
+    def _cta(n: Dict[str, Any]) -> Dict[str, Any]:
+        nav = _build_niche_offer_url(n["id"], source_type, profile_id)
+        cnt = int(n.get("active_offers_count") or 0)
+        lbl = f"Voir les {cnt} offres actives" if cnt > 0 else "Voir les offres actives"
+        return {"label": lbl, "target": nav["target"], "filters": nav["filters"]}
+
+    # 1. Priorité: highest OS among Prioriser (fallback Explorer)
+    pri = next((n for n in ranked if n["verdict"] == "Prioriser"), None)
+    if pri is None:
+        pri = next((n for n in ranked if n["verdict"] == "Explorer"), ranked[0] if ranked else None)
+    if pri is not None:
+        used_ids.add(pri["id"])
+        k = pri["kpis"]
+        brief.append({
+            "kind": "priority",
+            "title": "Priorité",
+            "niche_id": pri["id"],
+            "niche_label": pri["label"],
+            "verdict": pri["verdict"],
+            "text": _make_text(pri),
+            "metrics": [
+                {"label": "Adressable", "value": _fmt_mad_fr(k["v_addr"])},
+                {"label": "Ticket typique", "value": _fmt_mad_fr(k["p50_addr"] or k["p50"])},
+                {"label": "Score", "value": f"{int(round(pri['score'] or 0))}/100"},
+            ],
+            "cta": _cta(pri),
+        })
+
+    # 2. En hausse: highest growth_v among confidence >= Moyenne and N_addr >= 50, not already shown
+    rising_cands = [
+        n for n in ranked
+        if n["id"] not in used_ids
+        and n["confidence"] in ("Moyenne", "Haute")
+        and n["kpis"]["n_addr"] >= 50
+        and n["kpis"].get("growth_v") is not None
+    ]
+    rising_cands.sort(key=lambda x: -float(x["kpis"]["growth_v"]))
+    if rising_cands:
+        ris = rising_cands[0]
+        used_ids.add(ris["id"])
+        k = ris["kpis"]
+        g_pct = round(float(k["growth_v"]) * 100.0, 1)
+        brief.append({
+            "kind": "rising",
+            "title": "En hausse",
+            "niche_id": ris["id"],
+            "niche_label": ris["label"],
+            "verdict": ris["verdict"],
+            "text": _make_text(ris),
+            "metrics": [
+                {"label": "Croissance", "value": f"{'+' if g_pct >= 0 else ''}{str(g_pct).replace('.', ',')} %"},
+                {"label": "Adressable", "value": _fmt_mad_fr(k["v_addr"])},
+                {"label": "Compatibilité", "value": f"{round(k['fit'] * 100)} %"},
+            ],
+            "cta": _cta(ris),
+        })
+
+    # 3. Piège: niche in top 5 by V that is À éviter / Surveiller OR captive_share >= 35%
+    top5_by_v = sorted(ranked, key=lambda x: -float(x["kpis"]["v"]))[:5]
+    trap_cands = [
+        n for n in top5_by_v
+        if n["id"] not in used_ids
+        and (
+            n["verdict"] in ("À éviter", "Surveiller")
+            or (n["kpis"].get("captive_share") is not None and n["kpis"]["captive_share"] >= 0.35)
+        )
+    ]
+    if trap_cands:
+        trp = trap_cands[0]
+        used_ids.add(trp["id"])
+        k = trp["kpis"]
+        reasons: List[str] = []
+        if k.get("viability", {}).get("ratio") is not None and k["viability"]["ratio"] < 1.0:
+            reasons.append("rentabilité par offre négative")
+        if k.get("captive_share") is not None and k["captive_share"] >= 0.35:
+            reasons.append(f"part captive élevée ({round(k['captive_share'] * 100)} %)")
+        if k["fit"] < 0.25:
+            reasons.append("faible compatibilité profil")
+        why_note = ", ".join(reasons) if reasons else "volume trompeur au vu de la concurrence"
+        brief.append({
+            "kind": "trap",
+            "title": "Piège",
+            "niche_id": trp["id"],
+            "niche_label": trp["label"],
+            "verdict": trp["verdict"],
+            "text": f"{_make_text(trp)} Attention : {why_note}.",
+            "metrics": [
+                {"label": "Volume brut", "value": _fmt_mad_fr(k["v"])},
+                {"label": "Devis", "value": f"{int(round(k['q50']))} devis" if k.get("q50") else "—"},
+                {"label": "Compatibilité", "value": f"{round(k['fit'] * 100)} %"},
+            ],
+            "cta": _cta(trp),
+        })
+
+    return brief
+
+
+# ---------------------------------------------------------------------------
+# PostgreSQL Query + Precomputed Cache Layer (Section 8.1)
+# ---------------------------------------------------------------------------
+
+
+async def _fetch_award_rows_for_opportunities(
+    session: AsyncSession,
+    *,
+    source_type: str,
+    since_dt: datetime,
+) -> List[Dict[str, Any]]:
+    """Fetches minimal projected award + buyer + tender columns needed for fast opportunities calculation."""
+    is_ao_expr = _is_ao_award_expr()
+    st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
+    filters = [
+        Award.status == "Attribué",
+        Award.published_at >= since_dt,
+        Award.amount_ttc > 0,
+    ]
+    if st_clean == "ao":
+        filters.append(is_ao_expr)
+    else:
+        filters.append(~is_ao_expr)
+        filters.append(_named_winner_expr())
+
+    stmt = (
+        select(
+            Award.id,
+            Award.compound_ref_key,
+            Award.buyer_name_raw,
+            Award.title_raw,
+            Award.winner_name,
+            Award.winner_key,
+            Award.amount_ttc,
+            Award.devis_received_count,
+            Award.status,
+            Award.published_at,
+            Award.sector_slug,
+            Award.tax_basis,
+            Award.legal_nature_code,
+            Tender.prestation_type,
+            Tender.main_category,
+            Buyer.region.label("buyer_region"),
+            Buyer.city.label("buyer_city"),
+        )
+        .outerjoin(Tender, Award.tender_id == Tender.portal_id)
+        .outerjoin(Buyer, Tender.buyer_id == Buyer.id)
+        .where(*filters)
+    )
+    rows = (await session.execute(stmt)).all()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        out.append({
+            "id": str(r.id),
+            "source_type": st_clean,
+            "compound_ref_key": r.compound_ref_key,
+            "buyer_name_raw": r.buyer_name_raw,
+            "title_raw": r.title_raw,
+            "winner_name": r.winner_name,
+            "winner_key": r.winner_key,
+            "amount_ttc": r.amount_ttc,
+            "devis_received_count": r.devis_received_count,
+            "status": r.status,
+            "published_at": r.published_at,
+            "sector_slug": r.sector_slug,
+            "tax_basis": r.tax_basis,
+            "legal_nature_code": r.legal_nature_code,
+            "prestation_type": r.prestation_type,
+            "category": r.main_category or r.legal_nature_code,
+            "buyer_region": r.buyer_region,
+            "buyer_city": r.buyer_city,
+        })
+    return out
+
+
+async def refresh_radar_niche_stats(
+    session: AsyncSession,
+    *,
+    source_types: Tuple[str, ...] = ("bdc", "ao"),
+    windows: Tuple[int, ...] = (12,),
+    levels: Tuple[str, ...] = ("sector",),
+) -> int:
+    """Precomputes base profile-independent niche metrics into `radar_niche_stats`."""
+    now_utc = datetime.now(timezone.utc)
+    now_local = now_utc.astimezone(MOROCCO_TZ)
+    total_written = 0
+
+    for st in source_types:
+        max_w = max(windows)
+        since_dt = _subtract_months(now_local, max_w * 2)
+        rows = await _fetch_award_rows_for_opportunities(session, source_type=st, since_dt=since_dt)
+        for win_m in windows:
+            for lvl in levels:
+                res = evaluate_opportunities_from_records(
+                    rows,
+                    profile=None,
+                    source_type=st,
+                    window_months=win_m,
+                    level=lvl,
+                    scope="all",
+                    now_utc=now_utc,
+                )
+                await session.execute(
+                    delete(RadarNicheStat).where(
+                        RadarNicheStat.source_type == st,
+                        RadarNicheStat.window_months == win_m,
+                        RadarNicheStat.level == lvl,
+                    )
+                )
+                for n in res["niches"]:
+                    k = n["kpis"]
+                    session.add(
+                        RadarNicheStat(
+                            id=uuid.uuid4(),
+                            source_type=st,
+                            window_months=win_m,
+                            level=lvl,
+                            niche_id=n["id"],
+                            niche_label=n["label"],
+                            n_awards=int(k["n"]),
+                            v_mad=float(k["v"]),
+                            excluded_amount_count=int(res["meta"]["excluded_amount_count"]),
+                            p25_mad=k["p25"],
+                            p50_mad=k["p50"],
+                            p75_mad=k["p75"],
+                            p995_cap_mad=res["meta"]["p995_cap"],
+                            q50=k["q50"],
+                            q_mean=k["q_mean"],
+                            quotes_known_count=int(k["n"]) if k["q50"] is not None else 0,
+                            growth_v=k["growth_v"],
+                            growth_n=k["growth_n"],
+                            momentum=k["momentum"],
+                            hhi=k["hhi"],
+                            cr3=k["cr3"],
+                            cr10=k["cr10"],
+                            n_winners=int(k["n_winners"]),
+                            captive_share=k["captive_share"],
+                            active_buyers=int(k["active_buyers"]),
+                            repeat_buyer_rate=k["repeat_buyer_rate"],
+                            top10_buyer_share=k["top10_buyer_share"],
+                            regularity=k["regularity"],
+                            timing_state=n["timing"],
+                            payload_json={
+                                "monthly": n["monthly"],
+                                "histogram": n["histogram"],
+                                "top_buyers": n["top_buyers"],
+                                "top_winners": n["top_winners"],
+                                "regions": n["regions"],
+                            },
+                            computed_at=now_utc,
+                        )
+                    )
+                    total_written += 1
+        await session.commit()
+    return total_written
+
+
+async def get_radar_opportunities(
+    session: AsyncSession,
+    *,
+    profile: Optional[CompanyProfileSchema],
+    source_type: str = "bdc",
+    window_months: int = 12,
+    level: str = "sector",
+    scope: str = "profile",
+    search_query: Optional[str] = None,
+    margin_pct: Optional[float] = None,
+    hours_per_bid: Optional[float] = None,
+    hourly_cost_mad: Optional[float] = None,
+    active_offers_by_niche: Optional[Dict[str, int]] = None,
+) -> Dict[str, Any]:
+    """Computes live or cached Tab 1 « Où jouer ? » opportunities payload for the given user profile & filters."""
+    st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
+    win_m = int(window_months) if int(window_months) in (6, 12, 24) else 12
+    now_utc = datetime.now(timezone.utc)
+    since_dt = _subtract_months(now_utc.astimezone(MOROCCO_TZ), win_m * 2)
+
+    rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=since_dt)
+    return evaluate_opportunities_from_records(
+        rows,
+        profile=profile,
+        source_type=st_clean,
+        window_months=win_m,
+        level=level,
+        scope=scope,
+        search_query=search_query,
+        margin_pct=margin_pct,
+        hours_per_bid=hours_per_bid,
+        hourly_cost_mad=hourly_cost_mad,
+        active_offers_by_niche=active_offers_by_niche,
+        now_utc=now_utc,
+    )

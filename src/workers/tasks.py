@@ -329,6 +329,7 @@ async def _post_ingestion_sync_and_cache(profile_name: Optional[str] = None) -> 
         force_refresh=False,
         queue_name=QUEUE_FAST,
     )
+    await enqueue_job("task_refresh_radar_niche_stats", queue_name=QUEUE_FAST)
 
 
 async def _acquire_or_defer(
@@ -1631,3 +1632,24 @@ async def task_sync_sector_catalog(ctx: Dict[str, Any], force: bool = False) -> 
         return stats
     finally:
         await release_ingestion_lock("sector_sync", owner=lock_owner)
+
+
+async def task_refresh_radar_niche_stats(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Recomputes SQL precomputation table `radar_niche_stats` for fast Tab 1 « Où jouer ? » reads."""
+    from src.core.redis_bus import invalidate_radar_caches
+    from src.database.session import async_session_factory
+    from src.engine.radar_opportunities import refresh_radar_niche_stats
+
+    try:
+        async with async_session_factory() as session:
+            written = await refresh_radar_niche_stats(
+                session,
+                source_types=("bdc", "ao"),
+                windows=(6, 12, 24),
+                levels=("sector", "category", "region"),
+            )
+        await invalidate_radar_caches()
+        return {"status": "ok", "written": int(written)}
+    except Exception as exc:
+        logger.warning(f"[RadarNicheStats] Precompute skipped/failed cleanly: {exc}")
+        return {"status": "error", "error": str(exc)}

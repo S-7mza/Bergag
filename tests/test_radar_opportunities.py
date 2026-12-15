@@ -1,0 +1,452 @@
+"""Unit & API tests for Radar Tab 1 (« Où jouer ? ») Phases 1 & 2."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api.auth import create_session_token
+from src.api.main import app
+from src.engine.radar_opportunities import (
+    compute_viability,
+    evaluate_opportunities_from_records,
+    extract_unclassified_clusters,
+    normalize_buyer_region,
+)
+from src.profiles.schema import (
+    CatalogItem,
+    CompanyProfileSchema,
+    MacroFilters,
+    NegativeConstraints,
+    PricingDefaults,
+    ScoringWeights,
+)
+
+
+def _sample_profile(
+    *,
+    profile_id: str = "software_data",
+    keywords: list[str] | None = None,
+    min_ticket: float = 10000.0,
+    max_ticket: float = 500000.0,
+    regions: list[str] | None = None,
+) -> CompanyProfileSchema:
+    return CompanyProfileSchema(
+        tenant_id="test",
+        profile_id=profile_id,
+        profile_name="Software & Data",
+        macro_filters=MacroFilters(
+            categories=["Services", "Fournitures"],
+            financial_bands={"min_amount_mad": min_ticket, "max_amount_mad": max_ticket},
+            geographic_coverage={"preferred_regions": regions or ["Casablanca-Settat", "Rabat-Salé-Kénitra"]},
+        ),
+        catalog=[
+            CatalogItem(
+                id="dev",
+                label="Dev Web & Data",
+                weight=1.0,
+                synonyms_fr=keywords or ["développement web", "plateforme", "logiciel", "données", "portail"],
+                technical_keywords=["api", "bi", "data"],
+            )
+        ],
+        negative_constraints=NegativeConstraints(keywords=["gardiennage", "nettoyage"]),
+        scoring_weights=ScoringWeights(),
+        pricing_defaults=PricingDefaults(),
+    )
+
+
+def _make_award(
+    idx: int,
+    *,
+    sector: str = "software_data",
+    source_type: str = "bdc",
+    amount: float = 40000.0,
+    devis: int | None = 12,
+    buyer: str = "Commune de Casablanca",
+    buyer_city: str | None = "Casablanca",
+    winner: str = "TECH MAROC",
+    title: str = "Développement plateforme web et portail données",
+    days_ago: int = 30,
+    anchor: datetime | None = None,
+    ref: str | None = None,
+) -> dict:
+    base_now = anchor or datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    return {
+        "id": f"aw-{idx}",
+        "source_type": source_type,
+        "compound_ref_key": ref or f"{buyer.lower()}:ref-{idx}:2026",
+        "buyer_name_raw": buyer,
+        "title_raw": title,
+        "winner_name": f"{winner} {idx % 12}",
+        "winner_key": f"w-{idx % 12}",
+        "amount_ttc": Decimal(str(amount)) if amount is not None else None,
+        "devis_received_count": devis,
+        "status": "Attribué",
+        "published_at": base_now - timedelta(days=days_ago),
+        "sector_slug": sector,
+        "tax_basis": "ttc",
+        "buyer_region": None,
+        "buyer_city": buyer_city,
+    }
+
+
+def test_k14_viability_worked_example():
+    """Exact worked example from Section 5 K14: Q50=12, P50_addr=40k, 15%, 2h*250 -> ratio=1.0, EV=0."""
+    res = compute_viability(
+        q50=12,
+        p50_addr=40_000,
+        margin=0.15,
+        hours_per_bid=2.0,
+        hourly_cost=250.0,
+        fit_uplift=1.0,
+    )
+    assert abs(res["p0"] - (1.0 / 12.0)) < 1e-4
+    assert res["profit_per_win"] == 6000.0
+    assert res["cost_per_bid"] == 500.0
+    assert res["ev_bid"] == 0.0
+    assert res["ratio"] == 1.0
+    assert res["bids_per_win"] == 12.0
+    assert res["break_even_ticket"] == 40000.0
+    assert res["label"] == "Limite"
+
+
+def test_k14_viability_missing_quotes_or_addr_returns_null_never_zero():
+    missing_q = compute_viability(q50=None, p50_addr=40_000)
+    assert missing_q["p0"] is None
+    assert missing_q["ratio"] is None
+    assert missing_q["ev_bid"] is None
+    assert missing_q["label"] is None
+
+    missing_p50 = compute_viability(q50=10, p50_addr=None)
+    assert missing_p50["p0"] == 0.1
+    assert missing_p50["ratio"] is None
+    assert missing_p50["break_even_ticket"] is not None
+
+
+def test_hygiene_rules_dedup_strict_separation_sample_size_and_unclassified():
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    prof = _sample_profile()
+    records = []
+
+    # Niche 1: software_data (40 BDC awards, + 1 duplicate notice, + 2 invalid <=0 amounts, + 5 AO that must NOT mix)
+    for i in range(40):
+        records.append(_make_award(i, sector="software_data", amount=80000.0, devis=6, days_ago=(i % 300) + 1, anchor=now))
+    # Duplicate of idx=0 (same compound_ref_key + winner_name)
+    dup = _make_award(0, sector="software_data", amount=80000.0, devis=6, days_ago=1, anchor=now)
+    dup["id"] = "aw-dup"
+    records.append(dup)
+    # Invalid amount <= 0
+    records.append(_make_award(901, sector="software_data", amount=0.0, devis=6, anchor=now))
+    records.append(_make_award(902, sector="software_data", amount=-500.0, devis=6, anchor=now))
+    # AO rows must NOT leak into BDC view
+    for i in range(5):
+        records.append(_make_award(910 + i, sector="software_data", source_type="ao", amount=900000.0, anchor=now))
+
+    # Niche 2: small sample < 30 (only 12 awards) -> must be verdict "Données insuffisantes", unranked
+    for i in range(12):
+        records.append(_make_award(1000 + i, sector="medical_pharma", title="Achat réactifs labo", amount=30000.0, devis=8, anchor=now))
+
+    # Niche 3: autre (Autre / Divers, 35 awards) -> never ranked as a niche
+    for i in range(35):
+        records.append(_make_award(2000 + i, sector="autre", title="Prestation specifique divers", amount=25000.0, devis=10, anchor=now))
+
+    res = evaluate_opportunities_from_records(
+        records,
+        profile=prof,
+        source_type="bdc",
+        window_months=12,
+        scope="all",
+        now_utc=now,
+    )
+
+    assert res["meta"]["type"] == "bdc"
+    assert res["meta"]["excluded_amount_count"] == 2
+    assert res["meta"]["unclassified_count"] == 35
+    # "autre" must NOT appear in niches list
+    niche_ids = {n["id"] for n in res["niches"]}
+    assert "autre" not in niche_ids
+    assert "software_data" in niche_ids
+    assert "medical_pharma" in niche_ids
+
+    sw = next(n for n in res["niches"] if n["id"] == "software_data")
+    assert sw["kpis"]["n"] == 40  # deduplicated and invalid excluded and AO excluded
+    assert sw["kpis"]["v"] == 40 * 80000.0
+    assert sw["ranked"] is True
+    assert sw["verdict"] in ("Prioriser", "Explorer", "Surveiller")
+
+    med = next(n for n in res["niches"] if n["id"] == "medical_pharma")
+    assert med["ranked"] is False
+    assert med["score"] is None
+    assert med["verdict"] == "Données insuffisantes"
+
+
+def test_growth_prev_window_zero_and_missing_region_and_quotes_gaps():
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    prof = _sample_profile()
+    records = []
+    # Current 12m window: 35 awards in "it_hardware"
+    for i in range(35):
+        records.append(
+            _make_award(
+                i,
+                sector="it_hardware",
+                title="Logiciel et matériel serveur réseau",
+                amount=120000.0,
+                devis=None,  # quotes missing -> Q50 must be null!
+                buyer="Etablissement X",
+                buyer_city=None,  # region missing!
+                days_ago=(i * 8) + 2,
+                anchor=now,
+            )
+        )
+    # 40 awards in another niche covering W_prev cleanly (starting ~710 days ago) -> full W_prev coverage, while it_hardware has V_prev=0
+    for i in range(40):
+        records.append(
+            _make_award(
+                500 + i,
+                sector="cctv_security",
+                title="Installation caméra surveillance",
+                amount=50000.0,
+                devis=None,
+                buyer="Commune Rabat",
+                buyer_city="Rabat",
+                days_ago=370 + (i * 9),
+                anchor=now,
+            )
+        )
+
+    res = evaluate_opportunities_from_records(
+        records,
+        profile=prof,
+        source_type="bdc",
+        window_months=12,
+        scope="all",
+        now_utc=now,
+    )
+    it = next(n for n in res["niches"] if n["id"] == "it_hardware")
+    assert it["kpis"]["q50"] is None
+    assert it["kpis"]["p0"] is None
+    assert it["kpis"]["viability"]["ratio"] is None
+    assert it["kpis"]["growth_label"] == "nouveau"
+    assert any("devis" in g.lower() for g in res["data_gaps"])
+
+
+def test_decision_brief_generates_priority_and_trap_cards():
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    prof = _sample_profile()
+    records = []
+    # Winning high-fit profitable niche: software_data
+    for i in range(60):
+        records.append(
+            _make_award(
+                i,
+                sector="software_data",
+                title="Développement plateforme web data",
+                amount=180000.0,
+                devis=4,
+                buyer=f"Ministère {i % 10}",
+                buyer_city="Rabat",
+                winner="DEV CORP",
+                days_ago=(i % 320) + 1,
+                anchor=now,
+            )
+        )
+    # Huge-volume trap niche: btp_construction (0% fit, high quotes, captive)
+    for i in range(80):
+        records.append(
+            _make_award(
+                1000 + i,
+                sector="btp_construction",
+                title="Travaux voirie route bitume assainissement",
+                amount=350000.0,
+                devis=25,
+                buyer="Commune Captive",
+                buyer_city="Casablanca",
+                winner="MONOPOLE BTP",
+                days_ago=(i % 320) + 1,
+                anchor=now,
+            )
+        )
+
+    res = evaluate_opportunities_from_records(
+        records,
+        profile=prof,
+        source_type="bdc",
+        window_months=12,
+        scope="all",
+        active_offers_by_niche={"software_data": 7, "btp_construction": 12},
+        now_utc=now,
+    )
+    kinds = {b["kind"]: b for b in res["brief"]}
+    assert "priority" in kinds
+    assert kinds["priority"]["niche_id"] == "software_data"
+    assert "/?profile=software_data&source_type=bdc" in kinds["priority"]["cta"]["target"]
+    assert "trap" in kinds
+    assert kinds["trap"]["niche_id"] == "btp_construction"
+
+
+def test_region_normalization_and_unclassified_clusters():
+    assert normalize_buyer_region(None, "Casablanca") == "Casablanca-Settat"
+    assert normalize_buyer_region(None, None, "Commune Urbaine de Tanger") == "Tanger-Tétouan-Al Hoceïma"
+    assert normalize_buyer_region(None, None, "Office X") is None
+
+    clusters = extract_unclassified_clusters(
+        [
+            "Location chapiteaux sonorisation événement",
+            "Prestation sonorisation chapiteaux conférence",
+            "Sonorisation chapiteaux cérémonie",
+            "Autre truc",
+        ]
+    )
+    assert clusters and clusters[0]["count"] >= 2
+
+
+def test_api_radar_opportunities_endpoint_and_ignore_flow():
+    from src.api.routes.auth import get_current_user
+    from src.database.session import get_db_session
+    from src.models.user import User
+
+    mock_user = MagicMock(
+        spec=User,
+        id=1,
+        email="sales@bergag.ma",
+        role="analyst",
+        full_name="Pre-Sales",
+        is_active=True,
+        tenant_id="00000000-0000-0000-0000-000000000001",
+        default_profile="software_data",
+        allowed_profiles=["*"],
+    )
+    app.dependency_overrides[get_current_user] = lambda: mock_user
+
+    mock_sess = AsyncMock()
+    cnt_res = MagicMock()
+    cnt_res.all.return_value = [
+        ("Développement logiciel web", "Services", "services", None, "Rabat", "Ministère Numérique")
+        for _ in range(9)
+    ]
+    mock_sess.execute = AsyncMock(return_value=cnt_res)
+    app.dependency_overrides[get_db_session] = lambda: mock_sess
+
+    sample_payload = {
+        "meta": {"type": "bdc", "window": 12, "level": "sector", "scope": "profile"},
+        "brief": [],
+        "niches": [{"id": "software_data", "label": "Software & Data", "ranked": True}],
+        "unclassified_clusters": [],
+        "data_gaps": [],
+    }
+    try:
+        with patch("src.api.routes.radar_opportunities._load_ignored_niches", new=AsyncMock(return_value=[])), \
+             patch("src.api.routes.radar_opportunities.get_radar_opportunities", new=AsyncMock(return_value=sample_payload)) as mock_get_opp:
+            client = TestClient(app)
+            res = client.get("/api/radar/opportunities?type=bdc&window=12&level=sector&scope=profile")
+            assert res.status_code == 200
+            data = res.json()
+            assert data["meta"]["active_offers_total"] == 9
+            assert mock_get_opp.await_args.kwargs["active_offers_by_niche"]["software_data"] == 9
+            assert data["niches"][0]["id"] == "software_data"
+
+        with patch("src.api.routes.radar_opportunities._load_ignored_niches", new=AsyncMock(return_value=[])), \
+             patch("src.api.routes.radar_opportunities._save_ignored_niches", new=AsyncMock()) as mock_save, \
+             patch("src.core.redis_bus.invalidate_radar_caches", new=AsyncMock()):
+            res_ign = client.post(
+                "/api/radar/opportunities/ignore-niche",
+                json={"niche_id": "btp_construction", "niche_label": "BTP", "ignored": True},
+            )
+            assert res_ign.status_code == 200
+            mock_save.assert_awaited_once()
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_refresh_radar_niche_stats_writes_precomputed_rows():
+    from src.engine.radar_opportunities import refresh_radar_niche_stats
+    from src.models.radar import RadarNicheStat
+
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    fake_rows = [
+        _make_award(i, sector="software_data", title="Logiciel web", amount=100000.0, devis=4, days_ago=(i % 200) + 1, anchor=now)
+        for i in range(35)
+    ]
+    added = []
+    mock_sess = AsyncMock()
+    mock_sess.execute = AsyncMock()
+    mock_sess.add = lambda obj: added.append(obj)
+    mock_sess.commit = AsyncMock()
+
+    with patch("src.engine.radar_opportunities._fetch_award_rows_for_opportunities", new=AsyncMock(return_value=fake_rows)):
+        written = await refresh_radar_niche_stats(
+            mock_sess,
+            source_types=("bdc",),
+            windows=(12,),
+            levels=("sector",),
+        )
+    assert written == 1
+    assert len(added) == 1
+    assert isinstance(added[0], RadarNicheStat)
+    assert added[0].niche_id == "software_data"
+    assert added[0].n_awards == 35
+    mock_sess.commit.assert_awaited_once()
+
+
+def test_radar_tab1_and_mobile_shell_m1_to_m13_contract():
+    """Verifies M1-M13 structural rules, French-only copy, unambiguous months, and no inline 1-letter labels."""
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+
+    client = TestClient(app)
+    html = client.get("/radar").text
+    js = client.get("/static/js/pages/radar.js").text
+    css = client.get("/static/css/app.css").text
+
+    # M1: single-row sticky <=56px bar, no redundant inline sector bar, brief visible early
+    assert "radar-sticky-bar" in html
+    assert "max-h-[56px]" in html
+    assert 'id="radar-mobile-sector-btn"' not in html
+    assert "Décision de la semaine" in html
+    assert "Classement des niches" in html
+    assert "Carte des niches" in html
+    assert "nicheSheetOpen" in html
+
+    # M5: 3-tab equal segmented control, zero overflow tabs on mobile
+    assert 'aria-label="Navigation Radar"' in html
+    assert "grid-cols-3" in html
+
+    # M6: Prefs bottom-nav uses sliders icon (not '+') & scroll-to-top button exists
+    assert 'aria-label="Remonter en haut de la page"' in html
+    assert "M4 7h16M4 12h16M4 17h16" in html
+
+    # M7 & M8: zero 1-letter month truncation and pure French seasonality glossary
+    assert ".slice(0, 1)" not in html
+    assert "formatCompactMad" in js
+    assert "formatPctFr" in js
+    assert "formatCountFr" in js
+    assert "liveViability(" in js
+    assert "bergag_radar_opp_last_v1" in js
+    assert "Mois record" in js
+    assert "Pic moyen" not in js
+    assert "Sweet Spot" not in js
+
+    # M10: light theme sticky bar & tabular numbers styling present in app.css
+    assert ".radar-num" in css
+    assert "radar-sticky-bar" in css
+
+
+def test_compiled_profile_matcher_matches_lexical_matcher_exact_parity():
+    from src.engine.radar_opportunities import _compile_profile_matcher, _profile_matches_award
+
+    prof = _sample_profile()
+    fast_fn = _compile_profile_matcher(prof)
+    cases = [
+        {"title_raw": "Développement application web et base de données", "prestation_type": "services", "amount_ttc": 120000.0, "region": "Rabat-Salé-Kénitra"},
+        {"title_raw": "Fourniture de logiciels avec sauvegarde et restauration des données", "prestation_type": None, "amount_ttc": 90000.0, "region": "Rabat-Salé-Kénitra"},
+        {"title_raw": "Prestations de gardiennage et sécurité", "prestation_type": None, "amount_ttc": 90000.0, "region": "Rabat-Salé-Kénitra"},
+        {"title_raw": "Prestation de restauration collective traiteur", "prestation_type": None, "amount_ttc": 90000.0, "region": "Rabat-Salé-Kénitra"},
+        {"title_raw": "", "prestation_type": None, "amount_ttc": 50000.0, "region": None},
+    ]
+    for aw in cases:
+        assert fast_fn(aw) == _profile_matches_award(aw, prof), f"Mismatch for {aw}"

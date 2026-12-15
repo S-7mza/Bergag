@@ -40,6 +40,10 @@ class PricingDefaults(BaseModel):
     default_logistics_mad: float = 1500.0
     default_tva_rate: float = 20.0
     default_base_cost_ht: float = 25000.0
+    # Configurable pre-sales Radar viability defaults (section 5 K14)
+    viability_margin_pct: float = 15.0
+    hours_per_bid: float = 2.0
+    hourly_cost_mad: float = 250.0
 
 
 class RadarConfig(BaseModel):

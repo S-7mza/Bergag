@@ -316,7 +316,7 @@ async def test_ao_awards_radar_includes_placeholder_and_named_winners():
         assert "setContractScope('bdc')" in page.text
         assert "setContractScope('ao')" in page.text
         assert "setContractScope('all')" in page.text
-        assert "formatCompactCount(" in page.text
+        assert "formatCountFr(" in page.text
         assert 'id="radar-source-type"' not in page.text
         assert "marketRadar.aoAwards" in page.text
         assert "selectedBuyer.ao_awards" in page.text
@@ -390,7 +390,8 @@ async def test_sector_market_overview_and_mobile_radar_ui():
     assert len(sectors_res.json()) == 20
 
     page_html = client.get("/radar").text
-    assert "showHeaderInfo" in page_html
+    assert "oppActiveTooltip" in page_html
+    assert "kpiTooltipText" in page_html
     assert "mobileTab" in page_html
     assert "formatCompactMad" in page_html
     assert "radarFilters.buyerAlert" in page_html
@@ -753,16 +754,16 @@ def test_radar_before_sales_endpoints_and_ui_markers():
 
         radar_html = client.get("/radar").text
         for marker in [
-            "Performance &amp; Attractivité par Secteur",
-            "applyQuestionPreset(",
+            "Décision de la semaine",
+            "Classement des niches",
+            "Saisonnalité budgétaire (12 mois)",
             "compareWithRival(",
             "Élasticité Prix selon Nombre de Devis",
             "Trajectoire Pluriannuelle",
             "Comparatif Direct",
-            "Attribution (award)",
-            "Publication (tender)",
-            "Moy/marché",
-            "Rythme/j",
+            "Attribution",
+            "Publication",
+            "Moyenne par marché",
         ]:
             assert marker in radar_html
 
@@ -797,27 +798,12 @@ def test_radar_browser_history_navigation_support():
         client = TestClient(app)
         radar_html = client.get("/radar").text
         for marker in [
-            "/static/js/pages/radar.js?v=20261215i",
-            "id=\"radar-mobile-sector-btn\"",
-            "id=\"radar-sector-dropdown-btn\"",
-            "Tous les Secteurs",
-            "selectRadarNature(",
-            "mobileSectorSheetOpen",
-            "sectorDropdownOpen",
-            "scheduleKeywordSearch()",
-            "clearKeywordSearch()",
-            "searchKeywordFromQuery(",
-            "activeMarketKpis()",
-            "marketCr3ConcentrationPct()",
-            "topMarketBuyers()",
-            "topMarketCompetitors()",
-            "homeOpenOffersUrl()",
-            "Ticket médian (P50)",
-            "Attributaires uniques",
-            "Top 5 Acheteurs à cibler",
-            "Acheteurs avec BDC / AO actifs en cours",
-            "Top 5 Attributaires leaders",
-            "Voir les offres ouvertes (Accueil)",
+            "/static/js/pages/radar.js?v=20261215k",
+            "radar-sticky-bar",
+            "oppFilterSheetOpen",
+            "Décision de la semaine",
+            "Classement des niches",
+            "Carte des niches",
             "setMobileTab('buyers')",
             "setMobileTab('competitors')",
             "setMobileTab('market')",
@@ -828,6 +814,9 @@ def test_radar_browser_history_navigation_support():
             "setSegSubTab('companies')",
         ]:
             assert marker in radar_html
+
+        pipeline_html = client.get("/pipeline").text
+        assert "radar-sticky-bar" not in pipeline_html
 
         radar_js = client.get("/static/js/pages/radar.js").text
         for js_marker in [

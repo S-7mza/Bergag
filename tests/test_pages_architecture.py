@@ -1076,11 +1076,11 @@ def test_radar_company_dashboard_view_and_search_wired():
     assert "filteredCompanyWins" in html
     assert "x-show=\"mobileTab === 'buyers'\"" in html
     assert "x-show=\"mobileTab === 'competitors'\"" in html
-    assert "hidden lg:block" not in html
-    assert 'id="radar-mobile-sector-btn"' in html
-    assert 'id="radar-sector-dropdown-btn"' in html
-    assert "mobileSectorSheetOpen" in html
-    assert "sectorDropdownOpen" in html
+    assert "nicheSheetOpen" in html
+    assert "oppFilterSheetOpen" in html
+    assert "setMobileTab('market')" in html
+    assert "setMobileTab('buyers')" in html
+    assert "setMobileTab('competitors')" in html
     assert 'id="radar-sector-filters" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar' not in html
 
     radar_js = client.get("/static/js/pages/radar.js").text

@@ -1330,3 +1330,12 @@ html.light tr.feed-table-row.row-selected:hover {
         display: none !important;
     }
 }
+
+/* Radar « Où jouer ? » Typography & Mobile-First Rules (M3, M11) */
+.radar-num {
+    font-variant-numeric: tabular-nums;
+}
+html.light .radar-sticky-bar {
+    background: rgba(255, 255, 255, 0.94) !important;
+    border-color: #cbd5e1 !important;
+}

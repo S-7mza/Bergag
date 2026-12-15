@@ -20,6 +20,23 @@ function radarPage() {
         sectorDropdownOpen: false,
         mobileSectorSheetOpen: false,
         mobileSearchMode: 'dossier',
+        showScrollTop: false,
+        showAllBuyersList: false,
+        showAllCompetitorsList: false,
+        oppLoading: false,
+        oppError: '',
+        oppData: { meta: null, brief: [], niches: [], unclassified_clusters: [], data_gaps: [] },
+        oppFilters: { type: 'bdc', window: 12, level: 'sector', scope: 'profile', q: '' },
+        oppShowAll: false,
+        oppClustersOpen: false,
+        selectedNiche: null,
+        nicheSheetOpen: false,
+        oppFilterSheetOpen: false,
+        oppActiveTooltip: '',
+        tappedSeasonMonth: null,
+        tappedNicheMonth: null,
+        viabilityInputs: { marginPct: 15, hoursPerBid: 2, hourlyCostMad: 250, _userEdited: false },
+        followingNiches: {},
         marketRadar: {
             competitors: [],
             buyers: [],
@@ -164,9 +181,32 @@ function radarPage() {
         radarShareLinks: [],
 
         async init() {
-            window.__bergagPullRefreshHandler = () => this.fetchMarketRadar();
+            window.__bergagPullRefreshHandler = () => {
+                if (this.mobileTab === 'market') this.fetchOpportunities();
+                return this.fetchMarketRadar();
+            };
             const ok = await Alpine.store('app').initAuth({ requireAuth: true, allowedRoles: ['admin', 'analyst'] });
             if (!ok) return;
+
+            if (typeof window !== 'undefined' && !this._scrollBound) {
+                this._scrollBound = true;
+                window.addEventListener('scroll', () => {
+                    const threshold = (window.innerHeight || 800) * 1.8;
+                    this.showScrollTop = (window.scrollY || document.documentElement.scrollTop || 0) > threshold;
+                }, { passive: true });
+            }
+
+            try {
+                const cachedRaw = localStorage.getItem('bergag_radar_opp_last_v1');
+                if (cachedRaw) {
+                    const cachedOpp = JSON.parse(cachedRaw);
+                    if (cachedOpp && Array.isArray(cachedOpp.niches)) {
+                        this.oppData = cachedOpp;
+                        const firstRanked = cachedOpp.niches.find((n) => n.ranked);
+                        if (firstRanked) this.selectedNiche = firstRanked;
+                    }
+                }
+            } catch (e) {}
 
             if (this.natureTags.length <= 1) {
                 try {
@@ -183,8 +223,9 @@ function radarPage() {
             try {
                 const params = new URLSearchParams(window.location.search);
                 parsed = this._applyUrlParams(params);
+                this.oppFilters.type = this.radarFilters.sourceType === 'ao' ? 'ao' : 'bdc';
 
-                const tasks = [this.fetchMarketRadar({ skipUrlSync: true })];
+                const tasks = [this.fetchMarketRadar({ skipUrlSync: true }), this.fetchOpportunities()];
                 if (this.mobileTab === 'segments') {
                     tasks.push(this.fetchSegmentation(true));
                 }
@@ -444,16 +485,264 @@ function radarPage() {
         },
 
         formatCompactMad(val) {
-            const num = Number(val || 0);
-            if (!isFinite(num) || num <= 0) return '0 DH';
+            if (val === null || val === undefined || val === '') return '—';
+            const num = Number(val);
+            if (!isFinite(num) || num <= 0) return '—';
             if (num >= 1000000) {
                 const decimals = num >= 10000000 ? 1 : 2;
-                return (num / 1000000).toFixed(decimals).replace('.', ',') + ' M DH';
+                return (num / 1000000).toFixed(decimals).replace(/\.0+$/, '').replace('.', ',') + ' M DH';
             }
             if (num >= 1000) {
                 return Math.round(num / 1000).toLocaleString('fr-FR') + ' k DH';
             }
             return Math.round(num).toLocaleString('fr-FR') + ' DH';
+        },
+
+        formatPctFr(val, isFraction = true, withSign = false) {
+            if (val === null || val === undefined || !isFinite(Number(val))) return '—';
+            const pct = isFraction ? Number(val) * 100 : Number(val);
+            const sign = withSign && pct > 0 ? '+' : '';
+            return sign + pct.toFixed(1).replace(/\.0$/, '').replace('.', ',') + ' %';
+        },
+
+        formatCountFr(val) {
+            if (val === null || val === undefined || !isFinite(Number(val))) return '—';
+            return Math.round(Number(val)).toLocaleString('fr-FR');
+        },
+
+        scrollToTopSmooth() {
+            if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+        },
+
+        verdictBadgeCls(verdict) {
+            if (verdict === 'Prioriser') return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+            if (verdict === 'Explorer') return 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40';
+            if (verdict === 'Surveiller') return 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+            if (verdict === 'À éviter') return 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+            return 'bg-slate-800 text-slate-400 border-slate-700';
+        },
+
+        verdictDotColor(verdict) {
+            if (verdict === 'Prioriser') return '#10b981';
+            if (verdict === 'Explorer') return '#22d3ee';
+            if (verdict === 'Surveiller') return '#f59e0b';
+            if (verdict === 'À éviter') return '#f43f5e';
+            return '#64748b';
+        },
+
+        confidenceBadgeCls(conf) {
+            if (conf === 'Haute') return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35';
+            if (conf === 'Moyenne') return 'bg-amber-500/15 text-amber-300 border-amber-500/35';
+            return 'bg-slate-800 text-slate-400 border-slate-700';
+        },
+
+        timingBadgeCls(timing) {
+            if (timing === 'Fenêtre ouverte') return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35';
+            if (timing === 'Fenêtre en fermeture') return 'bg-amber-500/15 text-amber-300 border-amber-500/35';
+            if (timing === 'Creux') return 'bg-slate-800 text-slate-300 border-slate-700';
+            return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35';
+        },
+
+        async fetchOpportunities() {
+            this.oppLoading = true;
+            this.oppError = '';
+            try {
+                const params = new URLSearchParams({
+                    type: this.oppFilters.type || 'bdc',
+                    window: String(this.oppFilters.window || 12),
+                    level: this.oppFilters.level || 'sector',
+                    scope: this.oppFilters.scope || 'profile',
+                });
+                if ((this.oppFilters.q || '').trim()) {
+                    params.set('q', this.oppFilters.q.trim());
+                }
+                const res = await window.BergagAPI.get('/api/radar/opportunities?' + params.toString());
+                if (res && res.ok) {
+                    const data = await res.json();
+                    this.oppData = data;
+                    if (!this.viabilityInputs._userEdited && data?.meta) {
+                        this.viabilityInputs.marginPct = Number(data.meta.margin_pct || 15);
+                        this.viabilityInputs.hoursPerBid = Number(data.meta.hours_per_bid || 2);
+                        this.viabilityInputs.hourlyCostMad = Number(data.meta.hourly_cost_mad || 250);
+                    }
+                    const niches = Array.isArray(data?.niches) ? data.niches : [];
+                    if (this.selectedNiche) {
+                        const refreshed = niches.find((n) => n.id === this.selectedNiche.id);
+                        this.selectedNiche = refreshed || niches.find((n) => n.ranked) || niches[0] || null;
+                    } else {
+                        this.selectedNiche = niches.find((n) => n.ranked) || niches[0] || null;
+                    }
+                    try {
+                        localStorage.setItem('bergag_radar_opp_last_v1', JSON.stringify(data));
+                    } catch (e) {}
+                } else {
+                    this.oppError = `Impossible de charger l'analyse « Où jouer ? » (HTTP ${res?.status || '—'}).`;
+                }
+            } catch (e) {
+                this.oppError = 'Connexion faible ou indisponible lors du chargement des niches.';
+            } finally {
+                this.oppLoading = false;
+            }
+        },
+
+        async applyOppFiltersAndClose() {
+            this.oppFilterSheetOpen = false;
+            if (['bdc', 'ao'].includes(this.oppFilters.type)) {
+                this.radarFilters.sourceType = this.oppFilters.type;
+            }
+            await Promise.all([this.fetchOpportunities(), this.fetchMarketRadar()]);
+        },
+
+        oppAllNiches() {
+            return Array.isArray(this.oppData?.niches) ? this.oppData.niches : [];
+        },
+
+        oppDisplayedNiches() {
+            const all = this.oppAllNiches();
+            return this.oppShowAll ? all : all.slice(0, 5);
+        },
+
+        oppBubbleChartItems() {
+            const ranked = this.oppAllNiches().filter((n) => n.ranked && n.matrix);
+            const top12 = ranked.slice(0, 12);
+            const maxAddr = Math.max(1, ...top12.map((n) => Number(n.matrix?.bubble_v_addr || n.kpis?.v || 1)));
+            return top12.map((n) => {
+                const val = Number(n.matrix?.bubble_v_addr || n.kpis?.v || 0);
+                const r = 7 + Math.round(Math.sqrt(Math.max(0, val) / maxAddr) * 14);
+                return {
+                    id: n.id,
+                    label: n.label,
+                    short: n.label.length > 18 ? n.label.slice(0, 16) + '…' : n.label,
+                    verdict: n.verdict,
+                    x: Math.max(6, Math.min(94, Number(n.matrix?.x_accessibility ?? 50))),
+                    y: Math.max(8, Math.min(92, 100 - Number(n.matrix?.y_attractiveness ?? 50))),
+                    r,
+                    color: this.verdictDotColor(n.verdict),
+                    raw: n,
+                };
+            });
+        },
+
+        selectNiche(niche, openMobileSheet = true) {
+            if (!niche) return;
+            this.selectedNiche = niche;
+            this.tappedNicheMonth = null;
+            this.oppActiveTooltip = '';
+            if (openMobileSheet && typeof window !== 'undefined' && window.innerWidth < 1024) {
+                this.nicheSheetOpen = true;
+            }
+        },
+
+        liveViability(niche) {
+            if (!niche || !niche.kpis) return null;
+            const q50 = niche.kpis.q50;
+            const p50Addr = niche.kpis.p50_addr || niche.kpis.p50;
+            const margin = Math.max(0.01, Number(this.viabilityInputs.marginPct || 15) / 100.0);
+            const hours = Math.max(0.1, Number(this.viabilityInputs.hoursPerBid || 2));
+            const hourly = Math.max(1, Number(this.viabilityInputs.hourlyCostMad || 250));
+            const cost = hours * hourly;
+            if (!q50 || q50 <= 0) {
+                return { cost, ev: null, ratio: null, bidsPerWin: null, breakEven: null, label: null };
+            }
+            const p0 = 1.0 / Math.max(q50, 1.0);
+            const pWin = Math.min(0.5, Math.max(0.0, p0));
+            const bidsPerWin = 1.0 / pWin;
+            const breakEven = cost / (pWin * margin);
+            if (!p50Addr || p50Addr <= 0) {
+                return { cost, ev: null, ratio: null, bidsPerWin, breakEven, label: null };
+            }
+            const profitPerWin = p50Addr * margin;
+            const expectedGain = pWin * profitPerWin;
+            const ev = expectedGain - cost;
+            const ratio = cost > 0 ? expectedGain / cost : null;
+            let label = 'Non rentable à ce rythme';
+            if (ratio >= 1.5) label = 'Rentable';
+            else if (ratio >= 1.0) label = 'Limite';
+            return { cost, ev, ratio, bidsPerWin, breakEven, label };
+        },
+
+        nicheTrendText(niche) {
+            const k = niche?.kpis;
+            if (!k) return '—';
+            if (k.growth_v !== null && k.growth_v !== undefined) {
+                return this.formatPctFr(k.growth_v, true, true) + ' vs N-1';
+            }
+            return k.growth_label || 'n/d';
+        },
+
+        nicheSummaryLine(niche) {
+            const k = niche?.kpis;
+            if (!k) return '';
+            const parts = [
+                this.formatCompactMad(k.v),
+                'typique ' + this.formatCompactMad(k.p50),
+                k.q50 ? (Math.round(k.q50) + ' devis') : 'devis —',
+            ];
+            return parts.join(' · ');
+        },
+
+        nicheOfferUrl(niche) {
+            const pid = (this.oppFilters.level === 'sector' && niche?.id) ? niche.id : (this.oppData?.meta?.profile_id || 'all');
+            const st = this.oppFilters.type || 'bdc';
+            return `/?profile=${encodeURIComponent(pid)}&source_type=${encodeURIComponent(st)}`;
+        },
+
+        async followNiche(niche) {
+            if (!niche?.id) return;
+            try {
+                const res = await window.BergagAPI.post('/api/radar/opportunities/follow-niche', {
+                    niche_id: niche.id,
+                    niche_label: niche.label,
+                    min_score: 65,
+                });
+                const d = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    this.followingNiches = { ...this.followingNiches, [niche.id]: true };
+                    Alpine.store('app').showToast(d.message || 'Suivi activé.', 'success');
+                } else {
+                    Alpine.store('app').showToast(d.detail || 'Erreur activation suivi.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            }
+        },
+
+        async ignoreNiche(niche) {
+            if (!niche?.id) return;
+            try {
+                const res = await window.BergagAPI.post('/api/radar/opportunities/ignore-niche', {
+                    niche_id: niche.id,
+                    niche_label: niche.label,
+                    ignored: true,
+                    profile_id: this.oppData?.meta?.profile_id || null,
+                });
+                const d = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    this.nicheSheetOpen = false;
+                    Alpine.store('app').showToast(d.message || 'Secteur ignoré.', 'info');
+                    await this.fetchOpportunities();
+                } else {
+                    Alpine.store('app').showToast(d.detail || 'Erreur mise à jour.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau.', 'error');
+            }
+        },
+
+        kpiTooltipText(key) {
+            const defs = {
+                v: 'Somme des attributions chiffrées (> 0 DH) sur la fenêtre sélectionnée.',
+                v_addr: 'Volume des marchés correspondant à vos mots-clés (règles Offres), dans votre fourchette de ticket et vos régions.',
+                p50: 'Ticket typique (médiane) : moitié des marchés au-dessous, moitié au-dessus.',
+                fit: 'Part des marchés du secteur correspondant à votre catalogue de compétences.',
+                q50: 'Nombre médian de devis concurrents reçus par marché (— si non publié).',
+                conc: 'Dispersion des gagnants : Fragmenté (ouvert), Modéré, ou Concentré sur quelques acteurs.',
+                captive: 'Part du volume attribuée à des acheteurs dont ≥ 60 % des marchés vont au même fournisseur.',
+                recur: 'Part des acheteurs ayant attribué au moins 3 marchés sur la période + stabilité mensuelle.',
+            };
+            return defs[key] || '';
         },
 
         formatCompactCount(val) {
@@ -532,6 +821,13 @@ function radarPage() {
             return String(Math.round(num));
         },
 
+        seasonalityShowBarLabel(m) {
+            if (!this.seasonalityMonthHasData(m)) return false;
+            const mo = Number(m?.month || 0);
+            if (this.tappedSeasonMonth !== null && Number(this.tappedSeasonMonth) === mo) return true;
+            return Number(this.marketRadar.seasonality?.peak_month || 0) === mo;
+        },
+
         seasonalitySubLabel(m) {
             if (!this.seasonalityMonthHasData(m)) return '';
             if (this.seasonalityMetric === 'count') {
@@ -551,12 +847,13 @@ function radarPage() {
         seasonalityBarTooltip(m) {
             const lbl = this.monthShortLabel(m.month);
             const mad = this.formatCompactMad(m.total_mad || m.monthly_mad);
-            const cnt = m.awards_count || 0;
+            const cnt = this.formatCountFr(m.awards_count || 0);
             const avgT = this.formatCompactMad(m.avg_ticket_mad || 0);
-            const rate = m.awards_per_day ? (m.awards_per_day + '/j') : '—';
-            const cov = m.day_coverage_pct != null ? ('Couverture ' + m.day_coverage_pct + '% (' + (m.active_days || 0) + '/' + (m.days_in_month || 30) + 'j)') : '';
-            const dev = (m.avg_devis || '—') + ' devis moy.';
-            return `${lbl}: ${mad} · ${cnt} marchés · Moy: ${avgT} · Rythme: ${rate} · ${dev}${cov ? ' · ' + cov : ''}`;
+            const rate = m.awards_per_day ? (String(m.awards_per_day).replace('.', ',') + ' attributions/jour ouvré') : '—';
+            const dev = (m.avg_devis ? String(m.avg_devis).replace('.', ',') : '—') + ' devis reçus par marché';
+            const isPeak = Number(this.marketRadar.seasonality?.peak_month) === Number(m.month);
+            const prefix = isPeak ? `${lbl} (Mois record)` : lbl;
+            return `${prefix} : ${mad} · ${cnt} attributions · Moyenne : ${avgT} · ${rate} · ${dev}`;
         },
 
         seasonalityActiveMonthsCount() {
@@ -1322,7 +1619,10 @@ function radarPage() {
                 sourceType: 'bdc',
                 sortBy: 'amount',
             };
+            this.oppFilters = { type: 'bdc', window: 12, level: 'sector', scope: 'profile', q: '' };
+            this.oppFilterSheetOpen = false;
             this.fetchMarketRadar();
+            this.fetchOpportunities();
         },
 
         companyInitials(name) {
@@ -1453,6 +1753,9 @@ function radarPage() {
         async setContractScope(scope) {
             const eff = ['bdc', 'ao', 'all'].includes(scope) ? scope : 'bdc';
             this.radarFilters.sourceType = eff;
+            if (['bdc', 'ao'].includes(eff) && this.oppFilters.type !== eff) {
+                this.oppFilters.type = eff;
+            }
             if (eff === 'ao' && ['ao_imminent', 'available'].includes(this.radarFilters.buyerAlert)) {
                 this.radarFilters.buyerAlert = 'all';
             } else if (eff !== 'ao' && ['priced', 'open_ao'].includes(this.radarFilters.buyerAlert)) {
@@ -1471,6 +1774,9 @@ function radarPage() {
             const isInDossier = (this.mobileTab === 'company' && this.selectedCompetitor?.winner_name)
                 || (this.mobileTab === 'buyer' && this.selectedBuyer?.buyer_name);
             const tasks = [this.fetchMarketRadar({ skipUrlSync: Boolean(isInDossier) })];
+            if (this.mobileTab === 'market') {
+                tasks.push(this.fetchOpportunities());
+            }
             if (this.mobileTab === 'company' && this.selectedCompetitor?.winner_name) {
                 tasks.push(this.openCompetitorDossier(this.selectedCompetitor.winner_name));
             } else if (this.mobileTab === 'buyer' && this.selectedBuyer?.buyer_name) {
@@ -1793,11 +2099,17 @@ function radarPage() {
 
         activeFiltersCount() {
             let n = 0;
-            if ((this.radarFilters.keyword || '').trim()) n += 1;
-            if ((this.radarFilters.buyer || '').trim()) n += 1;
-            if ((this.radarFilters.winner || '').trim()) n += 1;
-            if (this.radarFilters.nature && this.radarFilters.nature !== 'all') n += 1;
-            if (this.radarFilters.period && this.radarFilters.period !== 'all') n += 1;
+            const oppQ = (this.oppFilters?.q || '').trim();
+            const radKw = (this.radarFilters?.keyword || '').trim();
+            if (oppQ || radKw) n += 1;
+            if ((this.radarFilters?.buyer || '').trim()) n += 1;
+            if ((this.radarFilters?.winner || '').trim()) n += 1;
+            if (this.radarFilters?.nature && this.radarFilters.nature !== 'all') n += 1;
+            if (this.radarFilters?.period && this.radarFilters.period !== 'all') n += 1;
+            if (this.oppFilters?.type && this.oppFilters.type !== 'bdc') n += 1;
+            if (this.oppFilters?.window && Number(this.oppFilters.window) !== 12) n += 1;
+            if (this.oppFilters?.level && this.oppFilters.level !== 'sector') n += 1;
+            if (this.oppFilters?.scope && this.oppFilters.scope !== 'profile') n += 1;
             return n;
         },
 
