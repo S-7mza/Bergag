@@ -779,9 +779,9 @@
             </div>
         </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
             <!-- Sector Breakdown + Cross-Sector Attractiveness Matrix -->
-            <div class="lg:col-span-6 bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg flex flex-col">
+            <div class="min-w-0 bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg flex flex-col">
                 <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
                     <div class="min-w-0">
                         <div class="flex items-center gap-2">
@@ -801,7 +801,7 @@
                                 class="px-2 py-0.5 rounded-md transition-colors">💰 DH</button>
                     </div>
                 </div>
-                <div class="divide-y divide-slate-800/60 max-h-[380px] lg:h-[360px] overflow-y-auto">
+                <div class="divide-y divide-slate-800/60 overflow-y-auto flex-1" style="max-height: 390px;">
                     <div x-show="loadingMarket && (marketRadar.sectorOverview?.sectors || []).length === 0" class="p-4 space-y-2.5">
                         <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
                         <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
@@ -813,7 +813,7 @@
                         <button type="button"
                                 @click="radarFilters.nature = (radarFilters.nature === sec.nature ? 'all' : sec.nature); fetchMarketRadar()"
                                 :class="radarFilters.nature === sec.nature ? 'bg-indigo-500/15 border-l-2 border-l-indigo-400' : 'hover:bg-slate-800/35'"
-                                class="w-full text-left px-3.5 py-2.5 space-y-1.5 transition-colors">
+                                class="w-full text-left px-4 py-2.5 space-y-1.5 transition-colors">
                             <div class="flex items-center justify-between gap-2">
                                 <span class="text-xs font-bold text-white truncate" x-text="sec.nature"></span>
                                 <span class="font-mono text-[11px] font-bold tabular-nums shrink-0"
@@ -843,10 +843,13 @@
                         </button>
                     </template>
                 </div>
+                <div x-show="(marketRadar.sectorOverview?.sectors || []).length > 5"
+                     class="px-4 py-1.5 border-t border-slate-800/80 bg-slate-950/60 text-[10px] font-mono text-slate-400 text-center shrink-0"
+                     x-text="'↕ Faites défiler pour comparer les ' + (marketRadar.sectorOverview?.sectors || []).length + ' secteurs'"></div>
             </div>
 
             <!-- Seasonality Chart (Business-Scoped + Dual Date Basis + Normalized Coverage) -->
-            <div class="lg:col-span-6 bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg flex flex-col">
+            <div class="min-w-0 bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg flex flex-col">
                 <div class="px-4 py-3 border-b border-slate-800 space-y-2.5">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div class="flex items-center gap-2 min-w-0">
@@ -920,9 +923,9 @@
                     </div>
                 </div>
                 <div class="p-4 space-y-3 flex-1 flex flex-col justify-between">
-                    <div class="grid grid-cols-12 gap-1 sm:gap-1.5 items-end h-48 sm:h-52 pt-3">
+                    <div class="grid grid-cols-12 gap-1 sm:gap-1.5 items-end pt-3" style="height: 205px;">
                         <template x-for="m in (marketRadar.seasonality?.monthly_distribution || [])" :key="m.month">
-                            <div class="flex flex-col items-center justify-end h-full gap-0.5">
+                            <div class="flex flex-col items-center justify-end h-full gap-0.5 min-w-0">
                                 <div class="w-full rounded-t-md transition-all"
                                      :title="seasonalityBarTooltip(m)"
                                      :class="!seasonalityMonthHasData(m)
@@ -932,8 +935,8 @@
                                              : ([10, 11, 12].includes(Number(m.month)) ? 'bg-amber-400' : 'bg-emerald-500/80'))"
                                      :style="'height:' + seasonalityBarHeight(m) + '%'"></div>
                                 <span class="sm:hidden text-[9px] font-mono text-slate-300 leading-none" x-text="monthShortLabel(m.month).slice(0, 1)"></span>
-                                <span class="hidden sm:inline text-[9px] font-mono text-slate-300 leading-none" x-text="monthShortLabel(m.month)"></span>
-                                <span class="text-[8px] font-mono text-slate-500 leading-none"
+                                <span class="hidden sm:inline text-[9px] font-mono text-slate-300 leading-none whitespace-nowrap" x-text="monthShortLabel(m.month)"></span>
+                                <span class="text-[8px] font-mono text-slate-500 leading-none whitespace-nowrap"
                                       x-text="seasonalitySubLabel(m)"></span>
                             </div>
                         </template>
