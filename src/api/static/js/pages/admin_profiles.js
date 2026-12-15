@@ -969,7 +969,7 @@ function adminProfilesPage() {
         },
 
         async confirmArt91UnclassifiedNearest(u) {
-            if (!u || !u.nearest_code || !u.award_id) return;
+            if (!u || !u.nearest_code || !u.award_id || u.nearest_confirmable === false) return;
             try {
                 const res = await window.BergagAPI.request('/api/profiles/art91-mappings/requests', {
                     method: 'POST',

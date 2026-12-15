@@ -483,7 +483,12 @@ def _build_art91_missing_prompt(
             raw_s = item.get("nearest_raw_score") or 0
             sigs = ", ".join(item.get("nearest_signals") or [])
             reason_s = item.get("miss_reason") or ""
-            diag_part = f"\n   Diagnostic=Plus proche : {near_c} (brut={raw_s}) | {reason_s}"
+            incompat_note = (
+                " [⚠️ PISTE INCOMPATIBLE : ne pas mapper aveuglément vers ce code]"
+                if item.get("nearest_confirmable") is False and item.get("nearest_code")
+                else ""
+            )
+            diag_part = f"\n   Diagnostic=Plus proche : {near_c} (brut={raw_s}) | {reason_s}{incompat_note}"
             if sigs:
                 diag_part += f" | Signaux : {sigs}"
         lines.append(
@@ -555,6 +560,7 @@ async def _compute_art91_unclassified_report(
             Award.title_raw,
             Award.amount_ttc,
             Award.legal_nature_code,
+            Award.legal_nature_source,
             Tender.main_category,
         )
         .outerjoin(Tender, Award.tender_id == Tender.portal_id)
@@ -566,11 +572,12 @@ async def _compute_art91_unclassified_report(
     rows = (await session.execute(stmt)).all()
     total_bdc = len(rows)
 
-    # Skip LineItem queries for awards already resolved by Award.legal_nature_code
+    # Skip LineItem queries only for awards firmly resolved (keep near_fallback/unresolved in Non Classés)
     candidate_tids: set[int] = set()
     for r in rows:
         nat_code = getattr(r, "legal_nature_code", None)
-        if nat_code and nat_code != "unresolved" and nat_code in annexe4_cat:
+        nat_src = getattr(r, "legal_nature_source", None)
+        if nat_code and nat_code != "unresolved" and nat_code in annexe4_cat and nat_src not in ("near_fallback", "unresolved"):
             continue
         tid_val = getattr(r, "tender_id", None)
         if isinstance(tid_val, int):
@@ -628,7 +635,8 @@ async def _compute_art91_unclassified_report(
             )
             await asyncio.sleep(0)
         nat_code = getattr(r, "legal_nature_code", None)
-        if nat_code and nat_code != "unresolved" and nat_code in annexe4_cat:
+        nat_src = getattr(r, "legal_nature_source", None)
+        if nat_code and nat_code != "unresolved" and nat_code in annexe4_cat and nat_src not in ("near_fallback", "unresolved"):
             classified_cnt += 1
             continue
         title = str(r.title_raw or "").strip()

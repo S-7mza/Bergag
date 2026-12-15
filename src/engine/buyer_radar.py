@@ -988,7 +988,12 @@ class BuyerRadar:
             except (StopIteration, Exception):
                 line_items_map = {}
 
-        from src.engine.art91_mapping import build_art91_text_bundle, load_art91_mappings, match_annexe4_signals
+        from src.engine.art91_mapping import (
+            build_art91_text_bundle,
+            diagnose_annexe4_near_miss,
+            load_art91_mappings,
+            match_annexe4_signals,
+        )
         annexe4_cat = load_art91_mappings().get("annexe4_catalog") or {}
 
         for row in rows:
@@ -1011,14 +1016,35 @@ class BuyerRadar:
                 sec_info = classify_award_sector(combined_txt)
                 sec_slug = sec_info["slug"]
                 ligne = sec_info["label"]
+            macro_arg = t_macro if isinstance(t_macro, str) and t_macro.strip() else None
             suggested_ann4 = match_annexe4_signals(
                 combined_txt,
                 annexe4_cat,
-                macro_category_hint=t_macro if isinstance(t_macro, str) and t_macro.strip() else None,
+                macro_category_hint=macro_arg,
                 title_text=bundle["title_text"] or None,
                 designations_text=bundle["designations_text"] or None,
                 specs_text=bundle["specs_text"] or None,
             )
+            if suggested_ann4 is None and src_type != "ao":
+                near = diagnose_annexe4_near_miss(
+                    combined_txt,
+                    annexe4_cat,
+                    macro_category_hint=macro_arg,
+                    title_text=bundle["title_text"] or None,
+                    designations_text=bundle["designations_text"] or None,
+                    specs_text=bundle["specs_text"] or None,
+                )
+                if near.get("fallback_code"):
+                    suggested_ann4 = {
+                        "code": near["fallback_code"],
+                        "label": near["fallback_label"],
+                        "score": near["fallback_score"],
+                        "margin": 0.0,
+                        "match_status": "review",
+                        "runner_up_code": None,
+                        "runner_up_score": 0.0,
+                        "is_near_fallback": True,
+                    }
             ao_meta = ao_meta_map.get(tid_int, {}) if (src_type == "ao" and tid_int is not None) else {}
             est_mad = ao_meta.get("estimation_mad")
             disc_pct = (

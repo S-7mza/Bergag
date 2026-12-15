@@ -813,10 +813,15 @@ def diagnose_annexe4_near_miss(
             "nearest_label": None,
             "nearest_raw_score": 0.0,
             "nearest_effective_score": 0.0,
+            "nearest_confirmable": False,
+            "nearest_incompatible": False,
             "nearest_signals": [],
             "veto_terms": [],
             "miss_reason_code": "no_signal",
             "miss_reason": "Texte vide — aucun mot-clé Annexe 4 détectable",
+            "fallback_code": None,
+            "fallback_label": None,
+            "fallback_score": 0.0,
         }
 
     has_sections = bool(norm_desig.strip() or norm_specs.strip())
@@ -850,6 +855,7 @@ def diagnose_annexe4_near_miss(
     )
 
     best_miss: Optional[Dict[str, Any]] = None
+    best_fallback: Optional[Dict[str, Any]] = None
     for entry in entries:
         strong_terms: Dict[str, float] = {}
         ctx_terms: Dict[str, float] = {}
@@ -944,14 +950,27 @@ def diagnose_annexe4_near_miss(
             reason_code = "below_score_floor"
             reason_txt = f"Score insuffisant ({round(eff_score, 2)} < 1.0)"
 
-        # Rank near-misses prioritizing real signal strength (raw_score), then contextual count, then vetoed titles
-        rank_tuple = (round(raw_score, 2), strong_hits, contextual_hits, 1 if veto_terms else 0, round(eff_score, 2))
+        has_domain_mismatch = (act_adj < 0) or (mac_adj < 0)
+        is_confirmable = bool((not veto_terms) and (not has_domain_mismatch) and (eff_score > 0.0))
+
+        # Rank near-misses prioritizing domain-compatible (action/macro aligned & positive effective score) candidates first
+        rank_tuple = (
+            1 if (not has_domain_mismatch and eff_score > 0) else 0,
+            1 if (not veto_terms and eff_score > 0) else 0,
+            round(raw_score, 2),
+            strong_hits,
+            contextual_hits,
+            1 if veto_terms else 0,
+            round(eff_score, 2),
+        )
         if best_miss is None or rank_tuple > best_miss["_rank"]:
             best_miss = {
                 "nearest_code": entry["code"],
                 "nearest_label": entry["label"],
                 "nearest_raw_score": round(raw_score, 2),
                 "nearest_effective_score": round(eff_score, 2),
+                "nearest_confirmable": is_confirmable,
+                "nearest_incompatible": bool(has_domain_mismatch or eff_score <= 0.0),
                 "nearest_signals": matched_display[:4],
                 "veto_terms": veto_terms[:4],
                 "miss_reason_code": reason_code,
@@ -959,17 +978,40 @@ def diagnose_annexe4_near_miss(
                 "_rank": rank_tuple,
             }
 
+        if not veto_terms and not has_domain_mismatch and eff_score > 0:
+            fb_rank = (round(eff_score, 2), round(raw_score, 2), strong_hits, contextual_hits)
+            if best_fallback is None or fb_rank > best_fallback["_fb_rank"]:
+                best_fallback = {
+                    "fallback_code": entry["code"],
+                    "fallback_label": entry["label"],
+                    "fallback_score": round(max(0.5, eff_score), 2),
+                    "_fb_rank": fb_rank,
+                }
+
     if best_miss is None:
         return {
             "nearest_code": None,
             "nearest_label": None,
             "nearest_raw_score": 0.0,
             "nearest_effective_score": 0.0,
+            "nearest_confirmable": False,
+            "nearest_incompatible": False,
             "nearest_signals": [],
             "veto_terms": [],
             "miss_reason_code": "no_signal",
             "miss_reason": "Aucun signal YAML correspondant dans l'objet ni le bordereau",
+            "fallback_code": None,
+            "fallback_label": None,
+            "fallback_score": 0.0,
         }
 
     best_miss.pop("_rank", None)
+    if best_fallback is not None:
+        best_miss["fallback_code"] = best_fallback["fallback_code"]
+        best_miss["fallback_label"] = best_fallback["fallback_label"]
+        best_miss["fallback_score"] = best_fallback["fallback_score"]
+    else:
+        best_miss["fallback_code"] = None
+        best_miss["fallback_label"] = None
+        best_miss["fallback_score"] = 0.0
     return best_miss

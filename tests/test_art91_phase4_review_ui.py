@@ -193,3 +193,74 @@ def test_diagnose_annexe4_near_miss_and_prompt_inclusion():
     )
     assert "Diagnostic=Plus proche : annexe4_fourn_it_test" in prompt
     assert "1 seul signal contextuel" in prompt
+    assert veto_diag["fallback_code"] is None
+    assert veto_diag["nearest_confirmable"] is False
+    assert ctx_diag["fallback_code"] == "annexe4_fourn_it_test"
+    assert ctx_diag["nearest_confirmable"] is True
+
+    # 4) Domain-compatible candidate (Services/maintenance) beats cross-macro false positive (Fournitures/fourniture)
+    # and when only incompatible candidate matches, nearest_confirmable=False & fallback_code=None
+    compat_cat = {
+        "annexe4_fourn_meds": {
+            "macro_category": "Fournitures",
+            "default_work_type": "fourniture",
+            "label": "Médicaments & Réactifs",
+            "line_item_signals": {"contextual": ["medical", "polyclinique"]},
+        },
+        "annexe4_serv_maint": {
+            "macro_category": "Services",
+            "default_work_type": "maintenance",
+            "label": "Entretien équipements techniques",
+            "line_item_signals": {"contextual": ["maintenance preventive"]},
+        },
+    }
+    incompat_only = art91_mapping.diagnose_annexe4_near_miss(
+        "Maintenance de la centrale pour polyclinique medical",
+        {"annexe4_fourn_meds": compat_cat["annexe4_fourn_meds"]},
+        macro_category_hint="Services",
+        title_text="Maintenance de la centrale pour polyclinique medical",
+    )
+    assert incompat_only["nearest_code"] == "annexe4_fourn_meds"
+    assert incompat_only["nearest_confirmable"] is False
+    assert incompat_only["nearest_incompatible"] is True
+    assert incompat_only["fallback_code"] is None
+
+    compat_wins = art91_mapping.diagnose_annexe4_near_miss(
+        "Maintenance preventive centrale polyclinique medical",
+        compat_cat,
+        macro_category_hint="Services",
+        title_text="Maintenance preventive centrale polyclinique medical",
+    )
+    assert compat_wins["nearest_code"] == "annexe4_serv_maint"
+    assert compat_wins["nearest_confirmable"] is True
+    assert compat_wins["fallback_code"] == "annexe4_serv_maint"
+
+
+def test_unclassified_near_fallback_stays_in_unclassified_report_while_showing_in_radar():
+    from src.api.routes.profiles import _compute_art91_unclassified_report
+    import asyncio
+
+    art91_mapping.load_art91_mappings.cache_clear()
+    aw_id = uuid.uuid4()
+    # "Transport des colis administratifs" hits 1 contextual signal ("transport") in
+    # annexe4_serv_transport_courrier -> match_annexe4_signals is None, fallback_code exists!
+    row_fb = SimpleNamespace(
+        id=aw_id,
+        tender_id=None,
+        reference="88/2026",
+        buyer_name_raw="COMMUNE TEST",
+        title_raw="Transport de colis administratifs divers",
+        amount_ttc=22_000.0,
+        legal_nature_code="annexe4_serv_transport_courrier",
+        legal_nature_source="near_fallback",
+        main_category="Services",
+    )
+    res_rows = MagicMock()
+    res_rows.all.return_value = [row_fb]
+    fake_session = AsyncMock()
+    fake_session.execute = AsyncMock(return_value=res_rows)
+
+    report = asyncio.run(_compute_art91_unclassified_report(fake_session, limit=50, offset=0, scan_limit=500))
+    assert report["unclassified_count"] == 1
+    assert report["items"][0]["nearest_code"] == "annexe4_serv_transport_courrier"
+    assert report["items"][0]["fallback_code"] == "annexe4_serv_transport_courrier"

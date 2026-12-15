@@ -35,6 +35,7 @@ from src.engine.art91_mapping import (  # noqa: E402
     ART91_MAPPING_VERSION,
     UNRESOLVED_CODE,
     build_art91_text_bundle,
+    diagnose_annexe4_near_miss,
     load_art91_mappings,
     match_annexe4_signals,
     resolve_art91_dimensions,
@@ -207,7 +208,25 @@ async def sync_art91_awards(
                     if nat_match_status == "review":
                         stats["review_flagged"] += 1
                 else:
-                    stats["unresolved"] += 1
+                    near = diagnose_annexe4_near_miss(
+                        bundle["combined_text"],
+                        annexe4_cat,
+                        macro_category_hint=getattr(row, "main_category", None),
+                        title_text=bundle["title_text"] or None,
+                        designations_text=bundle["designations_text"] or None,
+                        specs_text=bundle["specs_text"] or None,
+                    )
+                    if near.get("fallback_code"):
+                        nat_code = str(near["fallback_code"])
+                        nat_source = "near_fallback"
+                        nat_score = float(near.get("fallback_score") or 0.0)
+                        nat_margin = 0.0
+                        nat_runner_up = None
+                        nat_match_status = "review"
+                        conf = max(conf, 0.4)
+                        stats["review_flagged"] += 1
+                    else:
+                        stats["unresolved"] += 1
             else:
                 stats["unresolved"] += 1
 
