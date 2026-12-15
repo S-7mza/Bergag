@@ -1669,6 +1669,35 @@ async def sync_sectors_db_admin(
     }
 
 
+@router.get("/profiles/sectors/sync/stream")
+async def stream_sync_sectors_db_admin(
+    force: bool = Query(False),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+):
+    """NDJSON stream running `backfill_sector_awards` with real-time progress and Redis cache invalidation."""
+    from scripts.backfill_award_enrichment import backfill_sector_awards
+    from src.core.redis_bus import invalidate_radar_caches
+
+    async def _run(emit):
+        stats = await backfill_sector_awards(session, dry_run=False, force=force, progress_cb=emit)
+        await emit({
+            "type": "progress",
+            "pct": 98,
+            "stage": "Invalidation des caches Radar...",
+            "scanned": int(stats.get("processed") or 0),
+            "total": int(stats.get("total_candidates") or 0),
+        })
+        await invalidate_radar_caches()
+        return {
+            "success": True,
+            "message": "Synchronisation sectorielle DB terminée.",
+            "stats": stats if isinstance(stats, dict) else {},
+        }
+
+    return _stream_ndjson_job(_run, "sync_sectors_db_admin")
+
+
 @router.get("/profiles/{profile_id}")
 async def get_profile_detail(profile_id: str, user: User = Depends(get_current_user)):
     """Returns full details of an authorized sector profile including catalog items and weights."""

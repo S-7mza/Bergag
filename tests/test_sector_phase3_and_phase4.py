@@ -408,3 +408,61 @@ def test_sector_admin_endpoints_end_to_end(monkeypatch):
         assert r_sync.json()["stats"]["processed"] == 12
     finally:
         app.dependency_overrides.clear()
+
+
+def test_sector_sync_stream_auto_catchup_and_ui_buttons(monkeypatch):
+    import json as _json
+    from src.engine.competitor_radar import classify_award_sector
+    from src.workers.tasks import task_sync_sector_catalog
+    import scripts.backfill_award_enrichment as backfill_mod
+
+    # 1) BTP priority phrase resolves "ACHAT DE BUSES" cleanly as accepted
+    buses = classify_award_sector("ACHAT DE BUSES")
+    assert buses["slug"] == "btp_construction"
+    assert buses["match_status"] == "accepted"
+
+    # 2) Post-deploy worker registration includes task_sync_sector_catalog
+    assert callable(task_sync_sector_catalog)
+    arq_src = Path("src/workers/arq_worker.py").read_text(encoding="utf-8")
+    assert "task_sync_sector_catalog" in arq_src
+
+    # 3) Streaming NDJSON /api/profiles/sectors/sync/stream + UI controls
+    async def _fake_stream_backfill(session, *, dry_run=False, force=False, batch_size=1500, progress_cb=None):
+        if progress_cb is not None:
+            await progress_cb({"type": "progress", "pct": 35, "stage": "Secteurs DB : 5 / 12", "scanned": 5, "total": 12})
+        return {"sector_version": "test-v2", "total_candidates": 12, "processed": 12, "accepted": 11, "review_flagged": 1, "unresolved": 0}
+
+    fake_sess = AsyncMock()
+
+    async def _fake_db():
+        yield fake_sess
+
+    monkeypatch.setattr(backfill_mod, "backfill_sector_awards", _fake_stream_backfill)
+    app.dependency_overrides[get_current_user] = _admin_user
+    app.dependency_overrides[get_db_session] = _fake_db
+    try:
+        client = TestClient(app)
+        stream_res = client.get("/api/profiles/sectors/sync/stream?force=false")
+        assert stream_res.status_code == 200, stream_res.text
+        evts = [_json.loads(ln) for ln in stream_res.text.splitlines() if ln.strip()]
+        assert any(e.get("type") == "progress" and e.get("pct") == 35 for e in evts)
+        done = [e for e in evts if e.get("type") == "complete"]
+        assert len(done) == 1
+        assert done[0]["pct"] == 100
+        assert done[0]["data"]["stats"]["processed"] == 12
+
+        radar_html = client.get("/radar").text
+        assert "syncSectorsDb(false)" in radar_html
+        assert "sectorSyncProgress" in radar_html
+
+        prof_html = client.get("/admin/profils").text
+        assert "syncSectorsDb(false)" in prof_html
+        assert "sectorSyncProgress" in prof_html
+
+        radar_js = client.get("/static/js/pages/radar.js").text
+        assert "/api/profiles/sectors/sync/stream" in radar_js
+
+        prof_js = client.get("/static/js/pages/admin_profiles.js").text
+        assert "/api/profiles/sectors/sync/stream" in prof_js
+    finally:
+        app.dependency_overrides.clear()

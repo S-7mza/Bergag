@@ -103,6 +103,9 @@ function radarPage() {
         dataQualityOpen: false,
         activeDataTrust: null,
         methodologyOpen: false,
+        sectorSyncLoading: false,
+        sectorSyncProgress: { status: 'idle', pct: 0, message: '', detail: '', elapsed: '0.0s', scanned: 0, total: 0 },
+        _sectorSyncTimer: null,
         catReqOpen: false,
         catReqSaving: false,
         catCandidates: [],
@@ -911,9 +914,9 @@ function radarPage() {
             }
         },
 
-        async fetchDataQuality(sourceType = 'bdc') {
+        async fetchDataQuality(sourceType = 'bdc', force = false) {
             const st = sourceType || 'bdc';
-            if (this._dqCache[st]) {
+            if (!force && this._dqCache[st]) {
                 this.dataQuality = this._dqCache[st];
                 return;
             }
@@ -927,6 +930,131 @@ function radarPage() {
                 }
             } catch (e) {
                 // Trust strip is informative only; never block the Radar.
+            }
+        },
+
+        async syncSectorsDb(force = false) {
+            if (this.sectorSyncLoading) return;
+            this.sectorSyncLoading = true;
+            const startedAt = Date.now();
+            if (this._sectorSyncTimer) clearInterval(this._sectorSyncTimer);
+            this.sectorSyncProgress = {
+                status: 'loading',
+                pct: 5,
+                message: 'Initialisation de la synchronisation sectorielle DB...',
+                detail: '',
+                elapsed: '0.0s',
+                scanned: 0,
+                total: Number(this.dataQuality?.stale_count || 0),
+            };
+            this._sectorSyncTimer = setInterval(() => {
+                this.sectorSyncProgress = {
+                    ...this.sectorSyncProgress,
+                    elapsed: ((Date.now() - startedAt) / 1000).toFixed(1) + 's',
+                };
+            }, 250);
+
+            const finishSuccess = async (data, dur) => {
+                const st = data?.stats || {};
+                const processed = Number(st.processed || 0);
+                const accepted = Number(st.accepted || 0);
+                const durTxt = dur != null ? ` en ${dur}s` : '';
+                this.sectorSyncProgress = {
+                    status: 'success',
+                    pct: 100,
+                    message: `Synchronisation terminée${durTxt} — ${processed.toLocaleString('fr-FR')} attribution(s) mise(s) à jour`,
+                    detail: `${accepted.toLocaleString('fr-FR')} classées · Version ${st.sector_version || ''}`,
+                    elapsed: dur != null ? `${dur}s` : this.sectorSyncProgress.elapsed,
+                    scanned: processed,
+                    total: Number(st.total_candidates || processed),
+                };
+                this._dqCache = {};
+                await Promise.all([
+                    this.fetchDataQuality(this.radarFilters.sourceType || 'bdc', true),
+                    this.fetchMarketRadar({ skipUrlSync: true }),
+                ]);
+                if (window.Alpine?.store('app')?.showToast) {
+                    window.Alpine.store('app').showToast(`Secteurs synchronisés (${processed.toLocaleString('fr-FR')} lignes).`, 'success');
+                }
+            };
+
+            try {
+                const res = await fetch(`/api/profiles/sectors/sync/stream?force=${force ? 'true' : 'false'}`, {
+                    method: 'GET',
+                    headers: window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {},
+                    credentials: 'same-origin',
+                });
+                if (!res.ok) {
+                    const errBody = await res.json().catch(() => ({}));
+                    const errMsg = errBody.detail || `Erreur HTTP ${res.status}.`;
+                    this.sectorSyncProgress = { ...this.sectorSyncProgress, status: 'error', message: 'Échec synchronisation sectorielle', detail: errMsg };
+                    return;
+                }
+                if (res.body && typeof res.body.getReader === 'function') {
+                    const reader = res.body.getReader();
+                    const decoder = new TextDecoder();
+                    let buf = '';
+                    let completed = false;
+                    const handleEvt = async (evt) => {
+                        if (!evt || typeof evt !== 'object') return;
+                        if (evt.type === 'progress') {
+                            this.sectorSyncProgress = {
+                                ...this.sectorSyncProgress,
+                                status: 'loading',
+                                pct: Math.max(this.sectorSyncProgress.pct, Number(evt.pct || 0)),
+                                message: evt.stage || this.sectorSyncProgress.message,
+                                scanned: Number(evt.scanned || 0),
+                                total: Number(evt.total || 0),
+                            };
+                        } else if (evt.type === 'complete' && evt.data) {
+                            completed = true;
+                            const dur = evt.duration_s ?? ((Date.now() - startedAt) / 1000).toFixed(1);
+                            await finishSuccess(evt.data, dur);
+                        } else if (evt.type === 'error') {
+                            completed = true;
+                            this.sectorSyncProgress = {
+                                ...this.sectorSyncProgress,
+                                status: 'error',
+                                message: 'Échec synchronisation sectorielle',
+                                detail: evt.detail || 'Erreur serveur.',
+                            };
+                        }
+                    };
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        buf += decoder.decode(value, { stream: true });
+                        const lines = buf.split('\n');
+                        buf = lines.pop() || '';
+                        for (const rawLine of lines) {
+                            const ln = rawLine.trim();
+                            if (!ln) continue;
+                            try { await handleEvt(JSON.parse(ln)); } catch (_) {}
+                        }
+                    }
+                    if (!completed && buf.trim()) {
+                        try { await handleEvt(JSON.parse(buf.trim())); } catch (_) {}
+                    }
+                    if (!completed && this.sectorSyncProgress.status === 'loading') {
+                        this.sectorSyncProgress = { ...this.sectorSyncProgress, status: 'error', message: 'Flux interrompu', detail: 'Réessayez la synchronisation.' };
+                    }
+                } else {
+                    const fallback = await window.BergagAPI.request(`/api/profiles/sectors/sync?force=${force ? 'true' : 'false'}`, { method: 'POST' });
+                    const d = await fallback.json().catch(() => ({}));
+                    if (fallback.ok) {
+                        await finishSuccess(d, ((Date.now() - startedAt) / 1000).toFixed(1));
+                    } else {
+                        this.sectorSyncProgress = { ...this.sectorSyncProgress, status: 'error', message: 'Échec synchronisation sectorielle', detail: d.detail || `HTTP ${fallback.status}` };
+                    }
+                }
+            } catch (e) {
+                this.sectorSyncProgress = { ...this.sectorSyncProgress, status: 'error', message: 'Erreur réseau', detail: String(e?.message || e || 'Réessayez.') };
+            } finally {
+                if (this._sectorSyncTimer) {
+                    clearInterval(this._sectorSyncTimer);
+                    this._sectorSyncTimer = null;
+                }
+                this.sectorSyncLoading = false;
             }
         },
 

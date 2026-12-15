@@ -371,11 +371,12 @@ async def _background_prewarm_feed_caches():
 
 
 async def _background_db_matching_sync():
-    from src.workers.tasks import task_sync_all_profiles
+    from src.workers.tasks import task_sync_all_profiles, task_sync_sector_catalog
     try:
         logger.info("Auto-sync: Starting background multi-profile DB matching update...")
         res = await task_sync_all_profiles({}, profile_name=None, limit=2500, force_refresh=False)
         logger.info(f"Auto-sync completed across {res.get('profiles_synced', 0)} active profile(s).")
+        await task_sync_sector_catalog({}, force=False)
     except Exception as e:
         logger.debug(f"Startup DB matching sync deferred (database offline/busy): {e}")
 

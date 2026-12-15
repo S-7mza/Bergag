@@ -3,7 +3,7 @@
 {% block title %}Profils YAML &amp; IA &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_profiles.js?v=20261215h"></script>
+<script src="/static/js/pages/admin_profiles.js?v=20261215i"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -20,6 +20,10 @@
                 </p>
             </div>
             <div class="flex items-center gap-2 flex-wrap shrink-0">
+                <button type="button" @click="syncSectorsDb(false)" :disabled="sectorSyncLoading"
+                        class="px-3.5 py-2 rounded-xl bg-sky-600/90 hover:bg-sky-500 disabled:opacity-60 text-white text-xs font-bold shadow transition-colors">
+                    <span x-text="sectorSyncLoading ? ('⏳ Secteurs ' + sectorSyncProgress.pct + '%...') : '🔄 Synchroniser Secteurs DB'"></span>
+                </button>
                 <button type="button" @click="openArt91Modal()"
                         class="px-3.5 py-2 rounded-xl bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-bold shadow transition-colors">
                     ⚖️ Mappings Art. 91 (Annexe 4)
@@ -33,6 +37,37 @@
                     ↻ Actualiser YAML
                 </button>
             </div>
+        </div>
+
+        <!-- Sector Sync Progress Banner -->
+        <div x-show="sectorSyncProgress.status !== 'idle'" x-cloak
+             class="p-3 rounded-xl border space-y-1.5"
+             :class="sectorSyncProgress.status === 'error' ? 'bg-rose-950/30 border-rose-500/40' : (sectorSyncProgress.status === 'success' ? 'bg-emerald-950/30 border-emerald-500/40' : 'bg-slate-950 border-indigo-500/35')">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span x-show="sectorSyncProgress.status === 'loading'" class="inline-block w-3 h-3 rounded-full border-2 border-indigo-400 border-t-transparent animate-spin shrink-0"></span>
+                    <span x-show="sectorSyncProgress.status === 'success'" class="text-emerald-400 font-bold shrink-0">✓</span>
+                    <span x-show="sectorSyncProgress.status === 'error'" class="text-rose-400 font-bold shrink-0">✕</span>
+                    <span class="font-semibold truncate"
+                          :class="sectorSyncProgress.status === 'error' ? 'text-rose-200' : (sectorSyncProgress.status === 'success' ? 'text-emerald-200' : 'text-slate-100')"
+                          x-text="sectorSyncProgress.message"></span>
+                </div>
+                <div class="flex items-center gap-2 font-mono text-[11px] shrink-0">
+                    <span class="text-slate-300" x-text="(sectorSyncProgress.pct || 0) + '% · ' + (sectorSyncProgress.elapsed || '0.0s')"></span>
+                    <button x-show="sectorSyncProgress.status === 'error'" type="button" @click="syncSectorsDb(false)"
+                            class="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 text-[10px]">🔄 Réessayer</button>
+                    <button x-show="sectorSyncProgress.status !== 'loading'" type="button" @click="sectorSyncProgress.status = 'idle'"
+                            class="text-slate-400 hover:text-white px-1">&times;</button>
+                </div>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
+                <div class="h-full transition-all duration-300"
+                     :class="sectorSyncProgress.status === 'error' ? 'bg-rose-500' : (sectorSyncProgress.status === 'success' ? 'bg-emerald-500' : 'bg-gradient-to-r from-indigo-500 to-sky-400')"
+                     :style="'width:' + Math.min(100, Math.max(4, sectorSyncProgress.pct || 0)) + '%'"></div>
+            </div>
+            <div x-show="sectorSyncProgress.detail" class="text-[11px]"
+                 :class="sectorSyncProgress.status === 'error' ? 'text-rose-300' : 'text-emerald-300'"
+                 x-text="sectorSyncProgress.detail"></div>
         </div>
 
         <!-- Status Filter Tabs -->

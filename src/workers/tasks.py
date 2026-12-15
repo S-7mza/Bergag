@@ -1282,6 +1282,36 @@ async def crawl_worker_on_startup(ctx: Dict[str, Any]) -> None:
                     queue_name=QUEUE_CRAWL,
                     _defer_by=timedelta(seconds=4),
                 )
+            # Check if Award.sector_version is stale after YAML/code deploy; enqueue background catch-up once.
+            from sqlalchemy import and_, func, or_, select
+            from src.engine.competitor_radar import sector_catalog_version
+            from src.models.tender import Award
+
+            cur_ver = sector_catalog_version()
+            stale_probe = (
+                await sess.execute(
+                    select(Award.id)
+                    .where(
+                        and_(
+                            func.coalesce(Award.sector_source, "") != "manual",
+                            or_(
+                                Award.sector_slug.is_(None),
+                                Award.sector_version.is_(None),
+                                Award.sector_version != cur_ver,
+                            ),
+                        )
+                    )
+                    .limit(1)
+                )
+            ).first()
+            if stale_probe is not None:
+                logger.info(f"[CrawlWorker Boot] Stale Award sector catalog detected (!= {cur_ver}); scheduling background sector catch-up.")
+                await enqueue_job(
+                    "task_sync_sector_catalog",
+                    force=False,
+                    queue_name=QUEUE_CRAWL,
+                    _defer_by=timedelta(seconds=6),
+                )
     except Exception as e_boot:
         logger.debug(f"[CrawlWorker Boot] Startup recovery deferred: {e_boot}")
 
@@ -1577,3 +1607,27 @@ async def task_check_deadline_countdowns(ctx: Dict[str, Any], tenant_id: Optiona
     sess_cm = tenant_db_session(tenant_id) if tenant_id else system_db_session()
     async with sess_cm as session:
         return await check_deadline_countdowns(session, tenant_id=tenant_id)
+
+
+async def task_sync_sector_catalog(ctx: Dict[str, Any], force: bool = False) -> Dict[str, Any]:
+    """Re-enriches stale/unclassified non-manual Awards after a sector YAML deploy (distributed-locked)."""
+    import uuid as _uuid
+    from scripts.backfill_award_enrichment import backfill_sector_awards
+    from src.core.redis_bus import invalidate_radar_caches
+    from src.database.session import async_session_factory
+
+    lock_owner = f"sector-sync:{_uuid.uuid4()}"
+    if not await acquire_ingestion_lock("sector_sync", lock_owner, ttl_seconds=900):
+        return {"skipped": True, "reason": "sector_sync lock held"}
+    try:
+        async with async_session_factory() as session:
+            stats = await backfill_sector_awards(session, dry_run=False, force=force)
+        if stats.get("processed", 0) > 0:
+            await invalidate_radar_caches()
+        logger.info(
+            f"[SectorSync] Completed: version={stats.get('sector_version')} "
+            f"processed={stats.get('processed')} accepted={stats.get('accepted')} unresolved={stats.get('unresolved')}"
+        )
+        return stats
+    finally:
+        await release_ingestion_lock("sector_sync", owner=lock_owner)

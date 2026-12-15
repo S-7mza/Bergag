@@ -797,7 +797,7 @@ def test_radar_browser_history_navigation_support():
         client = TestClient(app)
         radar_html = client.get("/radar").text
         for marker in [
-            "/static/js/pages/radar.js?v=20261215h",
+            "/static/js/pages/radar.js?v=20261215i",
             "id=\"radar-mobile-sector-btn\"",
             "id=\"radar-sector-dropdown-btn\"",
             "Tous les Secteurs",

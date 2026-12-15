@@ -257,6 +257,8 @@ radar:
       - "plaquettes de bardage"
       - "bornes fontaines"
       - "alimentation en eau potable"
+      - "achat de buses"
+      - "achat des buses"
     strong:
       - "voirie"
       - "assainissement"

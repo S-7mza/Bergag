@@ -37,6 +37,16 @@ function adminProfilesPage() {
             scanned: 0,
             total: 0,
         },
+        sectorSyncLoading: false,
+        sectorSyncProgress: {
+            status: 'idle',
+            pct: 0,
+            message: '',
+            detail: '',
+            elapsed: '0.0s',
+            scanned: 0,
+            total: 0,
+        },
         _art91StreamTimers: {},
 
         // Create / Clone Modal state
@@ -1002,6 +1012,35 @@ function adminProfilesPage() {
             } catch (e) {
                 Alpine.store('app').showToast('Échec de la confirmation.', 'error');
             }
+        },
+
+        async syncSectorsDb(force = false) {
+            if (this.sectorSyncLoading) return;
+            await this._runArt91NdjsonStream({
+                loadingKey: 'sectorSyncLoading',
+                progressKey: 'sectorSyncProgress',
+                streamUrl: `/api/profiles/sectors/sync/stream?force=${force ? 'true' : 'false'}`,
+                fallbackUrl: `/api/profiles/sectors/sync?force=${force ? 'true' : 'false'}`,
+                initialMessage: 'Comptage des attributions à synchroniser (secteurs YAML)...',
+                errorTitle: 'Échec synchronisation sectorielle DB',
+                errorToast: 'Erreur lors de la synchronisation sectorielle.',
+                onComplete: (d, dur) => {
+                    const st = d?.stats || {};
+                    const processed = Number(st.processed || 0);
+                    const accepted = Number(st.accepted || 0);
+                    const durTxt = dur != null ? ` en ${dur}s` : '';
+                    this.sectorSyncProgress = {
+                        status: 'success',
+                        pct: 100,
+                        message: `Secteurs DB synchronisés${durTxt} — ${processed.toLocaleString('fr-FR')} attribution(s) traitée(s)`,
+                        detail: `${accepted.toLocaleString('fr-FR')} classées · Catalogue ${st.sector_version || ''}`,
+                        elapsed: dur != null ? `${dur}s` : this.sectorSyncProgress.elapsed,
+                        scanned: processed,
+                        total: Number(st.total_candidates || processed),
+                    };
+                    Alpine.store('app').showToast(`Synchronisation sectorielle terminée (${processed.toLocaleString('fr-FR')} lignes).`, 'success');
+                },
+            });
         },
     };
 }

@@ -36,11 +36,22 @@ async def backfill_sector_awards(
     dry_run: bool = False,
     force: bool = False,
     batch_size: int = BATCH,
+    progress_cb: Any = None,
 ) -> Dict[str, Any]:
     """
     Re-enriches eligible non-manual `Award` rows using `title_raw`, linked `Tender.main_category`,
     linked `LineItem` bordereaux, and `legal_nature_code`.
     """
+    async def _emit(pct: int, stage: str, processed: int = 0, total_rows: int = 0) -> None:
+        if progress_cb is not None:
+            await progress_cb({
+                "type": "progress",
+                "pct": pct,
+                "stage": stage,
+                "scanned": processed,
+                "total": total_rows,
+            })
+
     version = sector_catalog_version()
     not_manual = func.coalesce(Award.sector_source, "") != "manual"
     stale = and_(
@@ -56,6 +67,7 @@ async def backfill_sector_awards(
     )
     where = not_manual if force else stale
 
+    await _emit(4, f"Comptage des attributions à synchroniser (catalogue {version})...")
     total = int((await session.execute(select(func.count(Award.id)).where(where))).scalar() or 0)
     stats: Dict[str, Any] = {
         "sector_version": version,
@@ -68,6 +80,13 @@ async def backfill_sector_awards(
     }
     if dry_run or total == 0:
         return stats
+
+    await _emit(
+        8,
+        f"{total:,} attribution(s) à mettre à jour vers {version}...".replace(",", " "),
+        processed=0,
+        total_rows=total,
+    )
 
     last_id = None
     while True:
@@ -137,6 +156,14 @@ async def backfill_sector_awards(
 
         await session.commit()
         last_id = rows[-1].id
+        pct = min(96, 8 + round((stats["processed"] / max(1, total)) * 88))
+        await _emit(
+            pct,
+            f"Secteurs DB : {stats['processed']:,} / {total:,} ({stats['accepted']:,} classées)...".replace(",", " "),
+            processed=stats["processed"],
+            total_rows=total,
+        )
+        await asyncio.sleep(0)
 
     return stats
 
