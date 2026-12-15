@@ -986,7 +986,11 @@ class BuyerRadar:
                 sec_info = classify_award_sector(combined_txt)
                 sec_slug = sec_info["slug"]
                 ligne = sec_info["label"]
-            suggested_ann4 = match_annexe4_signals(combined_txt, annexe4_cat)
+            suggested_ann4 = match_annexe4_signals(
+                combined_txt,
+                annexe4_cat,
+                title_text=a.title_raw or None,
+            )
             ao_meta = ao_meta_map.get(tid_int, {}) if (src_type == "ao" and tid_int is not None) else {}
             est_mad = ao_meta.get("estimation_mad")
             disc_pct = (

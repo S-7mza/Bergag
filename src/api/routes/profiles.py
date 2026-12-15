@@ -542,6 +542,7 @@ async def get_art91_unclassified_report(
                 combined,
                 annexe4_cat,
                 macro_category_hint=macro_hint or None,
+                title_text=title or None,
             )
         if sig_cache[cache_k] is not None:
             classified_cnt += 1

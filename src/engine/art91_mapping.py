@@ -16,7 +16,7 @@ from typing import Any, Dict, Mapping, Optional
 
 import yaml
 
-ART91_MAPPING_VERSION = "2026.12.annexe4.v4"
+ART91_MAPPING_VERSION = "2026.12.annexe4.v5"
 UNRESOLVED_CODE = "unresolved"
 STATUTORY_MACRO_CATEGORIES = ("Travaux", "Fournitures", "Services")
 DEFAULT_MAPPINGS_PATH = Path(__file__).resolve().parent.parent / "profiles" / "art91_mappings.yaml"
@@ -282,6 +282,7 @@ def _catalog_fingerprint(cat: Mapping[str, Any]) -> str:
             code,
             tuple(meta.get("line_item_exclusions") or ()),
             tuple(meta.get("annexe4_exact_strings") or ()),
+            tuple(sigs.get("priority") or sigs.get("high_weight") or ()),
             tuple(sigs.get("strong") or ()),
             tuple(sigs.get("contextual") or ()),
         )
@@ -301,12 +302,14 @@ def _get_compiled_catalog(cat: Mapping[str, Any]) -> list[Dict[str, Any]]:
         if not isinstance(meta, dict):
             continue
         sigs = meta.get("line_item_signals") if isinstance(meta.get("line_item_signals"), dict) else {}
+        priority_terms = list(sigs.get("priority") or []) + list(sigs.get("high_weight") or [])
         compiled.append({
             "code": code,
             "label": meta.get("label") or code,
             "macro_category": meta.get("macro_category"),
             "excl_pat": _build_group_pattern(list(meta.get("line_item_exclusions") or [])),
             "exact_pat": _build_group_pattern(list(meta.get("annexe4_exact_strings") or [])),
+            "priority_pat": _build_group_pattern(priority_terms),
             "strong_pat": _build_group_pattern(list(sigs.get("strong") or [])),
             "ctx_pat": _build_group_pattern(list(sigs.get("contextual") or [])),
         })
@@ -319,16 +322,18 @@ def match_annexe4_signals(
     annexe4_catalog: Optional[Mapping[str, Any]] = None,
     *,
     macro_category_hint: Optional[str] = None,
+    title_text: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """
-    Advisory matcher using `annexe4_exact_strings`, `line_item_signals` (strong/contextual),
+    Advisory matcher using `annexe4_exact_strings`, `line_item_signals` (priority/strong/contextual),
     and `line_item_exclusions` over combined title + line-item detail text.
-    Uses compiled per-category word-boundary regexes and requires >=1 strong/exact match
+    Uses compiled per-category word-boundary regexes and requires >=1 exact/priority/strong match
     or >=2 contextual matches to prevent single-token false positives.
     """
     norm_txt = _strip_accents_lower(text or "")
     if not norm_txt.strip():
         return None
+    norm_title = _strip_accents_lower(title_text or "") if title_text else ""
     cat = dict(annexe4_catalog) if annexe4_catalog is not None else dict(load_art91_mappings().get("annexe4_catalog") or {})
     compiled = _get_compiled_catalog(cat)
     macro_hint_norm = _strip_accents_lower(macro_category_hint or "").strip()
@@ -350,6 +355,12 @@ def match_annexe4_signals(
                 score += 6 * len(hits)
                 strong_hits += len(hits)
                 matched.extend(hits)
+        if entry["priority_pat"] is not None:
+            hits = list(dict.fromkeys(entry["priority_pat"].findall(norm_txt)))
+            if hits:
+                score += 5 * len(hits)
+                strong_hits += len(hits)
+                matched.extend(hits)
         if entry["strong_pat"] is not None:
             hits = list(dict.fromkeys(entry["strong_pat"].findall(norm_txt)))
             if hits:
@@ -365,6 +376,15 @@ def match_annexe4_signals(
 
         if strong_hits == 0 and contextual_hits < 2:
             continue
+
+        if norm_title:
+            title_anchor = (
+                (entry["exact_pat"] is not None and entry["exact_pat"].search(norm_title))
+                or (entry["priority_pat"] is not None and entry["priority_pat"].search(norm_title))
+                or (entry["strong_pat"] is not None and entry["strong_pat"].search(norm_title))
+            )
+            if title_anchor:
+                score += 2
 
         if macro_hint_norm and _strip_accents_lower(str(entry.get("macro_category") or "")).strip() == macro_hint_norm:
             score += 3

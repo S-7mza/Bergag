@@ -51,6 +51,12 @@ def test_annexe4_signals_cover_all_major_moroccan_bdc_categories_without_false_p
         ("Fourniture de Tout-venant destiné à l'aménagement des pistes | GNF1", "annexe4_fourn_materiaux_outillage"),
         ("Achat de produits d'impression pour copieur UTAX | Kit maintenance d'origine", "annexe4_fourn_it_logiciels"),
         ("TRAVAUX D'INSTALLATION D'AUVENTS AU PARKING | ABRI POUR VEHICULES", "annexe4_trav_amenagement_entretien"),
+        ("Travaux d’installation et de mise en service d’un système de vidéo surveillance | DISQUE DURE 2TB", "annexe4_trav_equipements_techniques"),
+        ("Travaux de remise à niveau de l’installation de la machine frigorifique de la fabrique de glace", "annexe4_serv_entretien_clim_elec"),
+        ("Restauration au profit des personnes mobilisées | Sandwiches Fourniture de LUNCH BOX", "annexe4_serv_impression_evenementiel"),
+        ("Travaux d’entretien et de réparation courants des bâtiments administratifs", "annexe4_trav_amenagement_entretien"),
+        ("Travaux d'entretien, de peinture, de menuiserie et d'aménagement intérieur", "annexe4_trav_amenagement_entretien"),
+        ("Fourniture de tuyaux en polyéthylène haute densité (PEHD) destinés aux travaux d'entretien", "annexe4_fourn_materiaux_outillage"),
     ]
 
     for title, expected_code in positive_cases:

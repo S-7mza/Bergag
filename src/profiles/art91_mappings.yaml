@@ -6,7 +6,7 @@
 # - Legal "prestations de même nature" (Art. 91): Annexe n° 4 official categories below.
 # - Word-boundary matching + explicit `line_item_exclusions` prevent cross-category false positives.
 
-version: "2026.12.annexe4.v4"
+version: "2026.12.annexe4.v5"
 
 annexe4_catalog:
   # =========================================================================
@@ -20,8 +20,32 @@ annexe4_catalog:
       - "travaux d'aménagement, d'entretien et de réparation des bâtiments administratifs"
       - "entretien et réparation des bâtiments administratifs"
     line_item_signals:
+      priority:
+        - "bâtiments administratifs"
+        - "bâtiment administratif"
+        - "aménagement intérieur"
+        - "travaux d'entretien et de réparation"
+        - "travaux d'entretien et réparation"
+        - "travaux d'entretien au niveau"
+        - "travaux d'aménagement et d'entretien"
+        - "travaux d'entretien du siège"
+        - "réfection du siège"
+        - "travaux de grosses réparations"
+        - "grosses réparations"
+        - "habillage des vitrages"
+        - "séparations intérieures"
+        - "abri de parking"
+        - "abris pour parking"
+        - "murs d'enceinte"
       strong:
         - "aménagement des locaux"
+        - "travaux d'entretien et de réparation courants"
+        - "peinture intérieure"
+        - "peinture extérieure"
+        - "verre armé"
+        - "porte principale"
+        - "éléments vitrés"
+        - "fenêtres en aluminium"
         - "aménagement des bâtiments"
         - "aménagement du siège"
         - "aménagement d'un bâtiment"
@@ -134,8 +158,14 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "travaux d'entretien et de réparation des voies, réseaux et ouvrages"
     line_item_signals:
+      priority:
+        - "entretien courant des voies"
+        - "aménagement et entretien des voies"
+        - "routes goudronnées"
       strong:
         - "réfection de chaussée"
+        - "accotements"
+        - "décapage nivellement"
         - "aménagement de la chaussée"
         - "aménagement d'une route"
         - "travaux de voirie"
@@ -205,6 +235,12 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "travaux d'aménagement, d'entretien et de réparation des ouvrages, voies et réseaux"
     line_item_signals:
+      priority:
+        - "réseau des égouts"
+        - "puits perdu"
+        - "alésage d'un puits"
+        - "création et d'aménagement d'un forage"
+        - "niches de protection"
       strong:
         - "voirie"
         - "VRD"
@@ -317,8 +353,30 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "travaux d'installation de matériels"
     line_item_signals:
+      priority:
+        - "vidéosurveillance"
+        - "vidéo surveillance"
+        - "vidéos surveillance"
+        - "video survillance"
+        - "caméras de surveillance"
+        - "caméra de surveillance"
+        - "parc de caméras"
+        - "installation des climatiseurs"
+        - "pose des climatiseurs"
+        - "climatiseurs mural"
+        - "split mural"
+        - "borne numérique"
+        - "totem lumineux"
+        - "panneau publicitaire lumineux"
+        - "porte d'accès"
+        - "montage de quatre portails"
+        - "poteaux d'incendie"
       strong:
         - "remplacement d'ascenseurs"
+        - "fourniture et installation des extincteurs"
+        - "fourniture et pose des extincteurs"
+        - "système de surveillance"
+        - "caméra IP"
         - "fourniture et pose d'ascenseurs"
         - "fourniture et installation d'un ascenseur"
         - "monte-charge"
@@ -367,6 +425,9 @@ annexe4_catalog:
     line_item_exclusions:
       - "entretien annuel"
       - "maintenance préventive"
+      - "maintenance de caméra"
+      - "maintenance du système de vidéosurveillance"
+      - "réparation de caméras"
       - "visite technique"
       - "location de"
 
@@ -473,8 +534,25 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "matériel informatique, logiciels et pièces de rechange"
     line_item_signals:
+      priority:
+        - "système de copie"
+        - "copie/d'impression"
+        - "copie/impression"
+        - "photocopiere"
+        - "photocopieuse"
+        - "imprimante grand format"
+        - "hp designjet"
+        - "konica minolta"
+        - "bizhub"
+        - "canon image"
+        - "abonnement aux plateformes d'intelligence"
+        - "abonnement espace de travail"
+        - "chatgpt business"
+        - "distributeur de tickets numérotés"
       strong:
         - "matériel informatique"
+        - "informatiaue"
+        - "ordinateur IA"
         - "matériels informatiques"
         - "fourniture informatique"
         - "fournitures informatiques"
@@ -589,7 +667,11 @@ annexe4_catalog:
       - "changement de pièces"
       - "hébergement"
       - "développement d'application"
+      - "renouvellement et extension du parc"
+      - "réparation photocopieur"
       - "vidéosurveillance"
+      - "vidéo surveillance"
+      - "vidéos surveillance"
       - "caméras de surveillance"
       - "caméras de serveillance"
       - "travaux d'installation d'un système de vidéosurveillance"
@@ -599,6 +681,18 @@ annexe4_catalog:
     default_work_type: "fourniture"
     label: "Matériel informatique, datacenter, terminaux, audiovisuel et consommables"
     line_item_signals:
+      priority:
+        - "équipement de visioconférence"
+        - "équipements de visioconférence"
+        - "système de visioconférence"
+        - "hub d'écran"
+        - "totem dynamique"
+        - "totems dynamiques"
+        - "télévision"
+        - "télévisions"
+        - "enregistreur vidéo"
+        - "machine de découpe"
+        - "bracelet connecté"
       strong:
         - "micro-datacenter"
         - "datacenter"
@@ -672,6 +766,19 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "mobilier de bureau et matériel d'équipement"
     line_item_signals:
+      priority:
+        - "mobilier de haute direction"
+        - "fauteuil président"
+        - "bureau de haute direction"
+        - "lit complet semainier"
+        - "lits simmons"
+        - "maison d'hôtes"
+        - "tapis brosse en coco"
+        - "tapis pour usage administratif"
+        - "fauteuil barbier"
+        - "salon de coiffure"
+        - "tableaux magnétiques"
+        - "tableau magnétique"
       strong:
         - "mobilier de bureau"
         - "mobilier administratif"
@@ -736,6 +843,12 @@ annexe4_catalog:
     default_work_type: "fourniture"
     label: "Équipements de cuisine, électroménager, réfrigération et vaisselle"
     line_item_signals:
+      priority:
+        - "articles de cuisine"
+        - "assiettes"
+        - "purificateur d'air"
+        - "radiateur électrique à bain"
+        - "citerne"
       strong:
         - "matériel de cuisine"
         - "matériels de cuisine"
@@ -790,6 +903,8 @@ annexe4_catalog:
       - "travaux d'aménagement"
       - "travaux d'installation"
       - "fourniture et installation d'un chauffe-eau"
+      - "citerne tractée"
+      - "travaux de création et d'aménagement"
       - "entretien et nettoyage"
       - "réparation"
       - "pause-café"
@@ -817,6 +932,9 @@ annexe4_catalog:
         - "bois de chauffage"
         - "bouteille de gaz"
         - "bouteilles de gaz"
+        - "bouteille de fréon"
+        - "bouteilles de fréon"
+        - "acétylène"
         - "gaz propane"
         - "gaz butane"
         - "gaz industriel"
@@ -839,6 +957,26 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "produits pharmaceutiques, consommables médicaux et réactifs"
     line_item_signals:
+      priority:
+        - "prélèvements"
+        - "matière première pour laboratoire"
+        - "gélose"
+        - "milieu de culture"
+        - "aspirateur de réanimation"
+        - "circuit respiratoire"
+        - "brancard"
+        - "pièce à main"
+        - "lampe infrarouge"
+        - "électrothérapie"
+        - "rééducation fonctionnelle"
+        - "testeur manuel"
+        - "lunettes de correction"
+        - "alèse de protection"
+        - "attelle"
+        - "chromatographe"
+        - "hopital azzamouri"
+        - "3-carène"
+        - "capillaire pour LC-MS"
       strong:
         - "médicament"
         - "produit pharmaceutique"
@@ -1061,8 +1199,45 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "matériaux de construction, plomberie, électricité et petit outillage"
     line_item_signals:
+      priority:
+        - "tuyaux polyéthylène"
+        - "tuyau polyéthylène"
+        - "conduite polyéthylène"
+        - "tuyau PEHD"
+        - "conduites PEHD"
+        - "tubes PEHD"
+        - "polyéthylène PEHD"
+        - "polythélien"
+        - "conduite d'eau"
+        - "achat de conduite"
+        - "fourniture de polyéthylène"
+        - "tôle plane"
+        - "tôles, profilés"
+        - "barres en acier"
+        - "construction métallique"
+        - "lame bardage bois"
+        - "menuiserie bois"
+        - "bacs d'ordure"
+        - "bacs à ordure"
+        - "conteneurs à déchets"
+        - "caissons à ordures"
+        - "poubelle à ordure"
+        - "marteau piqueur"
+        - "scie à table"
       strong:
         - "matériaux de construction"
+        - "douille porcelaine"
+        - "rallonge électrique"
+        - "ciseaux de bureau"
+        - "gomme vinyle"
+        - "taille-crayon"
+        - "fourniture scolaire"
+        - "colle vinylique"
+        - "fil barbelé"
+        - "tronçonneuse à métaux"
+        - "disque à meuler"
+        - "équerre d'angle"
+        - "pile alcaline"
         - "fournitures de bâtiments"
         - "produits bruts des carrières"
         - "produits brutes des carrières"
@@ -1146,7 +1321,8 @@ annexe4_catalog:
         - "matière d'oeuvre"
     line_item_exclusions:
       - "travaux d'aménagement"
-      - "travaux d'entretien"
+      - "travaux d'entretien et de réparation"
+      - "travaux d'entretien des bâtiments"
       - "travaux de peinture"
       - "travaux de construction"
       - "travaux de réfection"
@@ -1180,8 +1356,25 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "achat de matériel technique, de logiciels et de matériel informatique"
     line_item_signals:
+      priority:
+        - "pompe solaire"
+        - "pompe immerge"
+        - "structure de forme chapelle"
+        - "refroidisseur de condenseur"
+        - "lame chasse"
+        - "motopompe"
+        - "plaques solaires"
+        - "paneau solaire"
+        - "chargeur de batterie et démarreur"
       strong:
         - "éclairage public"
+        - "caisses de pomme"
+        - "corde de jeu"
+        - "abreuvement des volailles"
+        - "lasso de capture"
+        - "manches à air"
+        - "manche à vent"
+        - "barrières métalliques"
         - "éclairage publique"
         - "candélabre"
         - "luminaire LED"
@@ -1288,6 +1481,16 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "habillement, tenues de travail et articles textiles"
     line_item_signals:
+      priority:
+        - "tissu blackout"
+        - "ruflette pour rideaux"
+        - "popeline"
+        - "fil à broder"
+        - "matière d'œuvre de textile"
+        - "tissus tergal"
+        - "achat d'habile"
+        - "pantalon en jean"
+        - "bonnet de coloration"
       strong:
         - "tenue de travail"
         - "tenues de travail"
@@ -1371,6 +1574,10 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "denrées alimentaires"
     line_item_signals:
+      priority:
+        - "semences fourragères"
+        - "blé tendre"
+        - "pois fourrager"
       strong:
         - "denrée alimentaire"
         - "denrées alimentaires"
@@ -1460,6 +1667,15 @@ annexe4_catalog:
       - "entretien et maintenance du matériel informatique et des logiciels"
       - "entretien et maintenance de logiciels et de progiciels"
     line_item_signals:
+      priority:
+        - "entretien et maintenance de la plateforme"
+        - "maintenance préventive, curative et corrective du progiciel"
+        - "entretien du logiciel"
+        - "entretien du logitiel"
+        - "entretien et réparation avec remplacement de pièces de scanners"
+        - "entretien et réparation avec remplacement de pièces d'imprimantes"
+        - "entretien et réparation avec remplacement de pièces d'ordinateurs"
+        - "entretien et réparation des imprimantes, des ordinateurs"
       strong:
         - "maintenance du matériel informatique"
         - "entretien et réparation du matériel informatique"
@@ -1503,8 +1719,27 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "entretien et réparation des équipements techniques, climatisation et ascenseurs"
     line_item_signals:
+      priority:
+        - "machine frigorifique"
+        - "fabrique de glace"
+        - "entretien et réparation des chaudières"
+        - "réparation chaudière"
+        - "ramonage"
+        - "maintenance préventive du système de vidéosurveillance"
+        - "maintenance du système de vidéosurveillance"
+        - "entretien d'un ascenseur"
+        - "réparation de l'ascenseur"
+        - "entretien des installations solaires"
+        - "entretien courant de réseau téléphonique"
+        - "entretien et réparation du matériel technique"
       strong:
         - "maintenance climatisation"
+        - "foyer de combustion"
+        - "entretien de réfrigérateur"
+        - "entretien de congélateur"
+        - "entretien autocommutateur"
+        - "rideau en aluminium motorisé"
+        - "entretien et réparation de climatiseurs"
         - "entretien climatiseur"
         - "entretien ascenseur"
         - "maintenance ascenseur"
@@ -1581,6 +1816,13 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "entretien et réparation du matériel et du mobilier de bureau"
     line_item_signals:
+      priority:
+        - "réparation de photocopieur"
+        - "réparation des photocopieurs"
+        - "réparation photocopieurs"
+        - "entretien et réparation des photocopieurs"
+        - "entretien et réparation du mobilier de bureau"
+        - "remplacement du tissu d'habillage des fauteuils"
       strong:
         - "réparation de mobilier de bureau"
         - "entretien et réparation des chaises"
@@ -1670,8 +1912,25 @@ annexe4_catalog:
       - "études, conseil, audit et formation"
       - "études, conseil et formation"
     line_item_signals:
+      priority:
+        - "étude hydrogéologique"
+        - "étude de dédoublement"
+        - "actualisation du plan d'action"
+        - "actualisation plan d'action"
+        - "audits du système de management"
+        - "audit des dépenses"
+        - "traduction de rapports"
+        - "programme de formation"
+        - "e-learning"
+        - "appui technique pour le suivi"
+        - "assistance technique et suivi"
+        - "réception provisoire"
+        - "essais et analyse"
       strong:
         - "assistance à maîtrise d'ouvrage"
+        - "séances de formation"
+        - "session de formation"
+        - "atelier de formation"
         - "assistance technique pour"
         - "assistance technique par la mise à disposition"
         - "mise à disposition d'une assistance technique"
@@ -1773,6 +2032,33 @@ annexe4_catalog:
     annexe4_exact_strings:
       - "impression, reliure, restauration, hébergement et organisation d'événements"
     line_item_signals:
+      priority:
+        - "restauration"
+        - "frais de restauration"
+        - "restauration et réception"
+        - "sandwiches"
+        - "sandwich"
+        - "lunch box"
+        - "repas complet"
+        - "repas des malades"
+        - "repas du personnel"
+        - "pause de café"
+        - "pause déjeuner"
+        - "tajine"
+        - "chapiteau professionnel"
+        - "frais événementiels"
+        - "frais evenmentiels"
+        - "manifestation culturelle"
+        - "manifistation culturelle"
+        - "capsule vidéo"
+        - "campagne de communication"
+        - "impression de la revue"
+        - "impression de revue"
+        - "mpression et réalisation"
+        - "panneau d'information de chantier"
+        - "spots audiovisuels"
+        - "bâche PVC"
+        - "catalogue publicitaire"
       strong:
         - "pause-café"
         - "pause café"
@@ -1858,6 +2144,8 @@ annexe4_catalog:
       - "copieur"
       - "reprographe"
       - "matériel de restauration"
+      - "équipement de restauration"
+      - "équipements de restauration"
       - "équipement de cuisine"
       - "matériel de cuisine"
       - "ustensiles de cuisine"
@@ -1901,7 +2189,9 @@ annexe4_catalog:
         - "auto-car"
         - "location de bus"
         - "location de mini bus"
+        - "location de 3 minibus"
         - "location d'un minibus"
+        - "frais de transport"
         - "location de véhicule"
         - "location des véhicules"
         - "places avec chauffeurs"
