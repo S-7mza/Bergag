@@ -286,6 +286,110 @@ class BuyerRadar:
             if getattr(r, "buyer_name", None)
         ]
 
+    async def get_active_target_buyers(
+        self,
+        *,
+        source_type: str = "all",
+        nature: Optional[str] = None,
+        title_keyword: Optional[str] = None,
+        buyer_keyword: Optional[str] = None,
+        limit: int = 5,
+    ) -> List[Dict[str, Any]]:
+        """
+        Returns public buyers with currently ACTIVE open BDC/AO consultations
+        (`Tender.status == 'active'` and `Tender.deadline_at > now`), prioritized by
+        urgent deadline count, active consultation count, and soonest deadline.
+        """
+        st_clean = (source_type or "all").strip().lower()
+        now_utc = datetime.now(timezone.utc)
+        urgent_cutoff = now_utc + timedelta(hours=72)
+        nature_expr = build_tender_nature_filter_expr(nature)
+
+        stmt = (
+            select(
+                Buyer.official_name.label("buyer_name"),
+                func.count(func.distinct(Tender.portal_id)).label("active_count"),
+                func.count(func.distinct(case((Tender.source_type == "bdc", Tender.portal_id), else_=None))).label("active_bdc_count"),
+                func.count(func.distinct(case((Tender.source_type == "ao", Tender.portal_id), else_=None))).label("active_ao_count"),
+                func.count(func.distinct(case((Tender.deadline_at <= urgent_cutoff, Tender.portal_id), else_=None))).label("urgent_count"),
+                func.min(Tender.deadline_at).label("next_deadline_at"),
+                func.max(Tender.title).label("sample_title"),
+            )
+            .join(Buyer, Tender.buyer_id == Buyer.id)
+            .outerjoin(Award, Award.tender_id == Tender.portal_id)
+            .where(Tender.status == "active")
+            .where(Tender.deadline_at > now_utc)
+        )
+        if st_clean in ("bdc", "ao"):
+            stmt = stmt.where(Tender.source_type == st_clean)
+        if nature_expr is not None:
+            stmt = stmt.where(nature_expr)
+        if title_keyword and title_keyword.strip():
+            stmt = stmt.where(Tender.title.ilike(f"%{title_keyword.strip()}%"))
+        if buyer_keyword and buyer_keyword.strip():
+            stmt = stmt.where(Buyer.official_name.ilike(f"%{buyer_keyword.strip()}%"))
+
+        stmt = (
+            stmt.group_by(Buyer.official_name)
+            .order_by(desc("urgent_count"), desc("active_count"), func.min(Tender.deadline_at).asc())
+            .limit(max(1, min(int(limit), 20)))
+        )
+        rows = (await self.session.execute(stmt)).all()
+        if not rows:
+            return []
+
+        buyer_names = [r.buyer_name for r in rows if getattr(r, "buyer_name", None)]
+        hist_map: Dict[str, Dict[str, Any]] = {}
+        if buyer_names:
+            try:
+                hist_stmt = (
+                    select(
+                        Award.buyer_name_raw,
+                        func.count(Award.id).label("hist_cnt"),
+                        func.coalesce(func.sum(case((Award.amount_ttc > 0, Award.amount_ttc), else_=0)), 0).label("hist_mad"),
+                    )
+                    .where(Award.buyer_name_raw.in_(buyer_names))
+                    .where(Award.status == "Attribué")
+                    .group_by(Award.buyer_name_raw)
+                )
+                for hr in (await self.session.execute(hist_stmt)).all():
+                    if getattr(hr, "buyer_name_raw", None):
+                        hist_map[hr.buyer_name_raw] = {
+                            "hist_count": int(hr.hist_cnt or 0),
+                            "hist_mad": round(float(hr.hist_mad or 0.0), 2),
+                        }
+            except Exception:
+                hist_map = {}
+
+        results: List[Dict[str, Any]] = []
+        for r in rows:
+            bn = getattr(r, "buyer_name", None)
+            if not bn:
+                continue
+            nd = getattr(r, "next_deadline_at", None)
+            hours_left = None
+            next_deadline_str = ""
+            if isinstance(nd, datetime):
+                nd_aware = nd if nd.tzinfo is not None else nd.replace(tzinfo=timezone.utc)
+                hours_left = max(0, int((nd_aware - now_utc).total_seconds() // 3600))
+                next_deadline_str = nd_aware.strftime("%d/%m %H:%M")
+            h = hist_map.get(bn, {})
+            sample_t = str(getattr(r, "sample_title", "") or "").strip()
+            results.append({
+                "buyer_name": bn,
+                "active_count": int(getattr(r, "active_count", 0) or 0),
+                "active_bdc_count": int(getattr(r, "active_bdc_count", 0) or 0),
+                "active_ao_count": int(getattr(r, "active_ao_count", 0) or 0),
+                "urgent_count": int(getattr(r, "urgent_count", 0) or 0),
+                "next_deadline_at": next_deadline_str,
+                "hours_left": hours_left,
+                "sample_title": sample_t[:120],
+                "sample_sector": classify_award_nature(sample_t) if sample_t else "",
+                "historical_awards_count": h.get("hist_count", 0),
+                "historical_mad": h.get("hist_mad", 0.0),
+            })
+        return results
+
     async def _get_ao_buyers_ranking(
         self,
         *,

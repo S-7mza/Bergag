@@ -753,7 +753,7 @@ def test_radar_before_sales_endpoints_and_ui_markers():
 
         radar_html = client.get("/radar").text
         for marker in [
-            "Matrice Saisonnière par Secteur",
+            "Performance &amp; Attractivité par Secteur",
             "applyQuestionPreset(",
             "compareWithRival(",
             "Élasticité Prix selon Nombre de Devis",
@@ -797,7 +797,7 @@ def test_radar_browser_history_navigation_support():
         client = TestClient(app)
         radar_html = client.get("/radar").text
         for marker in [
-            "/static/js/pages/radar.js?v=20261215f",
+            "/static/js/pages/radar.js?v=20261215h",
             "id=\"radar-mobile-sector-btn\"",
             "id=\"radar-sector-dropdown-btn\"",
             "Tous les Secteurs",
@@ -815,6 +815,7 @@ def test_radar_browser_history_navigation_support():
             "Ticket médian (P50)",
             "Attributaires uniques",
             "Top 5 Acheteurs à cibler",
+            "Acheteurs avec BDC / AO actifs en cours",
             "Top 5 Attributaires leaders",
             "Voir les offres ouvertes (Accueil)",
             "setMobileTab('buyers')",
@@ -848,8 +849,16 @@ def test_radar_browser_history_navigation_support():
             "buyerParams.set('months'",
             "activeMarketKpis()",
             "marketCr3ConcentrationPct()",
+            "/api/analytics/active-buyers",
         ]:
             assert js_marker in radar_js
+
+        # Verify 12-month seasonality bar chart places absolute value above bar (before monthShortLabel)
+        lbl_idx = radar_html.index('x-text="seasonalitySubLabel(m)"')
+        bar_idx = radar_html.index('height:\' + seasonalityBarHeight(m)')
+        mon_idx = radar_html.index('x-text="monthShortLabel(m.month)"', bar_idx)
+        assert lbl_idx < bar_idx < mon_idx
+        assert "formatBarAbsoluteValue(" in radar_js
     finally:
         app.dependency_overrides.clear()
 
@@ -892,5 +901,98 @@ async def test_market_overview_median_iqr_devis_coverage_and_months_sync():
     assert await br.get_buyer_spending_velocity(months=3, source_type="bdc") == []
     s = await br.get_seasonality_radar(months=6, source_type="bdc")
     assert s["is_filtered_empty"] is True
+
+
+@pytest.mark.asyncio
+async def test_active_target_buyers_engine_and_route():
+    """Verify Top 5 Acheteurs à cibler ranks buyers by active open tenders & routes cleanly."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.api.auth import User, get_current_user
+    from src.database.session import get_db_session
+
+    soon = datetime.now(timezone.utc) + timedelta(hours=18)
+    active_rows = [
+        SimpleNamespace(
+            buyer_name="CHU IBN SINA RABAT",
+            active_count=3,
+            active_bdc_count=2,
+            active_ao_count=1,
+            urgent_count=1,
+            next_deadline_at=soon,
+            sample_title="Acquisition de licences logiciel cybersécurité",
+        )
+    ]
+    hist_rows = [
+        SimpleNamespace(
+            buyer_name_raw="CHU IBN SINA RABAT",
+            hist_cnt=14,
+            hist_mad=1250000.0,
+        )
+    ]
+
+    res1 = MagicMock()
+    res1.all.return_value = active_rows
+    res2 = MagicMock()
+    res2.all.return_value = hist_rows
+
+    mock_session = AsyncMock()
+    mock_session.execute.side_effect = [res1, res2]
+
+    br = BuyerRadar(mock_session)
+    out = await br.get_active_target_buyers(
+        source_type="all",
+        nature="Software & IA",
+        title_keyword="cybersécurité",
+        limit=5,
+    )
+    assert len(out) == 1
+    assert out[0]["buyer_name"] == "CHU IBN SINA RABAT"
+    assert out[0]["active_count"] == 3
+    assert out[0]["active_bdc_count"] == 2
+    assert out[0]["active_ao_count"] == 1
+    assert out[0]["urgent_count"] == 1
+    assert out[0]["hours_left"] is not None and out[0]["hours_left"] <= 18
+    assert out[0]["historical_awards_count"] == 14
+    assert out[0]["historical_mad"] == 1250000.0
+
+    # Verify the first query strictly targets Tender active status & future deadline
+    first_stmt_sql = str(mock_session.execute.call_args_list[0].args[0])
+    assert "tenders.status" in first_stmt_sql
+    assert "tenders.deadline_at" in first_stmt_sql
+
+    # Verify HTTP /api/analytics/active-buyers is not shadowed by /buyers/{buyer_name:path}
+    r1 = MagicMock()
+    r1.all.return_value = active_rows
+    r2 = MagicMock()
+    r2.all.return_value = hist_rows
+    route_sess = AsyncMock()
+    route_sess.execute.side_effect = [r1, r2]
+
+    fake_user = User(
+        id="1",
+        email="analyst@bergag.ma",
+        full_name="Analyst",
+        title="Before-Sales",
+        role="analyst",
+        avatar_color="#6366f1",
+        permissions=["view:radar"],
+        is_active=True,
+    )
+    app.dependency_overrides[get_current_user] = lambda: fake_user
+    app.dependency_overrides[get_db_session] = lambda: route_sess
+    try:
+        client = TestClient(app)
+        resp = client.get("/api/analytics/active-buyers?source_type=all&limit=5")
+        assert resp.status_code == 200
+        payload = resp.json()
+        assert isinstance(payload, list)
+        assert len(payload) == 1
+        assert payload[0]["buyer_name"] == "CHU IBN SINA RABAT"
+        assert payload[0]["active_count"] == 3
+    finally:
+        app.dependency_overrides.clear()
 
 

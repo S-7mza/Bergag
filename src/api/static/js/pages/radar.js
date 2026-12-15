@@ -6,6 +6,7 @@ function radarPage() {
         loadingRadar: false,
         loadingMarket: false,
         loadingBuyers: false,
+        loadingActiveBuyers: false,
         loadingCompetitors: false,
         radarError: '',
         _radarAbortController: null,
@@ -22,6 +23,7 @@ function radarPage() {
         marketRadar: {
             competitors: [],
             buyers: [],
+            activeTargetBuyers: [],
             aoAwards: [],
             aoAwardsTotalCount: 0,
             aoAwardsPricedCount: 0,
@@ -514,21 +516,33 @@ function radarPage() {
             const val = this.seasonalityRawValue(m);
             const maxVal = this.maxSeasonalityMad();
             if (val <= 0 || maxVal <= 0) return 4;
-            return Math.max(10, Math.round((val / maxVal) * 100));
+            return Math.max(8, Math.round((val / maxVal) * 85));
+        },
+
+        formatBarAbsoluteValue(val) {
+            const num = Number(val || 0);
+            if (!isFinite(num) || num <= 0) return '';
+            if (num >= 100000000) return Math.round(num / 1000000) + 'M';
+            if (num >= 1000000) return (num / 1000000).toFixed(1).replace(/\.0$/, '').replace('.', ',') + 'M';
+            if (num >= 10000) return Math.round(num / 1000) + 'k';
+            if (num >= 1000) return (num / 1000).toFixed(1).replace(/\.0$/, '').replace('.', ',') + 'k';
+            return String(Math.round(num));
         },
 
         seasonalitySubLabel(m) {
             if (!this.seasonalityMonthHasData(m)) return '';
-            if (this.seasonalityMetric === 'count') return m.awards_count ? String(m.awards_count) : '';
+            if (this.seasonalityMetric === 'count') {
+                return m.awards_count ? this.formatBarAbsoluteValue(m.awards_count) : '';
+            }
             if (this.seasonalityMetric === 'daily_rate') {
-                return m.awards_per_day ? (m.awards_per_day + '/j') : '';
+                const r = Number(m.awards_per_day || 0);
+                if (r <= 0) return '';
+                return (r >= 10 ? r.toFixed(0) : r.toFixed(1).replace(/\.0$/, '').replace('.', ',')) + '/j';
             }
             if (this.seasonalityMetric === 'avg_ticket') {
-                const avg = Number(m.avg_ticket_mad || 0);
-                if (avg <= 0) return '';
-                return avg >= 1000 ? Math.round(avg / 1000) + 'k' : String(Math.round(avg));
+                return this.formatBarAbsoluteValue(m.avg_ticket_mad || 0);
             }
-            return m.avg_devis ? (m.avg_devis + 'd') : '';
+            return this.formatBarAbsoluteValue(m.total_mad || m.monthly_mad || 0);
         },
 
         seasonalityBarTooltip(m) {
@@ -623,7 +637,7 @@ function radarPage() {
         },
 
         topMarketBuyers() {
-            return (this.marketRadar.buyers || []).slice(0, 5);
+            return (this.marketRadar.activeTargetBuyers || []).slice(0, 5);
         },
 
         topMarketCompetitors() {
@@ -691,6 +705,7 @@ function radarPage() {
             this.loadingRadar = true;
             this.loadingMarket = true;
             this.loadingBuyers = true;
+            this.loadingActiveBuyers = true;
             this.loadingCompetitors = true;
             this.radarError = '';
             if (!opts?.skipUrlSync) {
@@ -712,6 +727,10 @@ function radarPage() {
                     source_type: sourceType,
                     limit: '30',
                 });
+                const activeBuyerParams = new URLSearchParams({
+                    source_type: sourceType,
+                    limit: '5',
+                });
 
                 if (this.radarFilters.keyword.trim()) {
                     const kw = this.radarFilters.keyword.trim();
@@ -719,6 +738,7 @@ function radarPage() {
                     sectorParams.set('keyword', kw);
                     aoParams.set('keyword', kw);
                     buyerParams.set('keyword', kw);
+                    activeBuyerParams.set('keyword', kw);
                 }
                 if (this.radarFilters.buyer.trim()) {
                     const bu = this.radarFilters.buyer.trim();
@@ -726,6 +746,7 @@ function radarPage() {
                     sectorParams.set('buyer', bu);
                     aoParams.set('buyer', bu);
                     buyerParams.set('buyer', bu);
+                    activeBuyerParams.set('buyer', bu);
                 }
                 if (this.radarFilters.winner.trim()) {
                     const wi = this.radarFilters.winner.trim();
@@ -738,6 +759,7 @@ function radarPage() {
                     compParams.set('nature', this.radarFilters.nature);
                     aoParams.set('nature', this.radarFilters.nature);
                     buyerParams.set('nature', this.radarFilters.nature);
+                    activeBuyerParams.set('nature', this.radarFilters.nature);
                 }
 
                 const period = this.radarFilters.period;
@@ -809,6 +831,20 @@ function radarPage() {
                         return seasonRes;
                     });
 
+                const activeBuyerPromise = window.BergagAPI.get('/api/analytics/active-buyers?' + activeBuyerParams.toString(), { signal })
+                    .then(async (abRes) => {
+                        if (isStale()) return abRes;
+                        if (abRes && abRes.ok) {
+                            const rows = await abRes.json();
+                            this.marketRadar.activeTargetBuyers = Array.isArray(rows) ? rows : [];
+                        } else {
+                            this.marketRadar.activeTargetBuyers = [];
+                        }
+                        return abRes;
+                    })
+                    .catch(() => [])
+                    .finally(() => { if (!isStale()) this.loadingActiveBuyers = false; });
+
                 const marketCorePromise = Promise.all([sectorPromise, seasonPromise])
                     .finally(() => { if (!isStale()) this.loadingMarket = false; });
 
@@ -859,7 +895,7 @@ function radarPage() {
                 if (!isStale()) {
                     this.loadingRadar = false;
                 }
-                await Promise.all([marketCorePromise, compPromise, buyerPromise, statsPromise, aoPromise]);
+                await Promise.all([marketCorePromise, compPromise, buyerPromise, activeBuyerPromise, statsPromise, aoPromise]);
             } catch (e) {
                 if (e && e.name === 'AbortError') return;
                 this.radarError = 'Erreur réseau lors du chargement du Radar.';
@@ -869,6 +905,7 @@ function radarPage() {
                     this.loadingRadar = false;
                     this.loadingMarket = false;
                     this.loadingBuyers = false;
+                    this.loadingActiveBuyers = false;
                     this.loadingCompetitors = false;
                 }
             }

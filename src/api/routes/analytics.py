@@ -647,6 +647,37 @@ async def search_public_buyers(
     """Fast autocomplete search across public buyers (BDC + AO, all years)."""
     return await BuyerRadar(session).search_buyers(query=q, limit=limit)
 
+
+@router.get("/active-buyers")
+async def get_active_target_buyers(
+    source_type: str = Query("all", description="Active consultation scope: all, bdc, ao"),
+    nature: Optional[str] = Query(None, description="Filter by procurement sector / nature"),
+    keyword: Optional[str] = Query(None, description="Filter active consultation title keyword"),
+    buyer: Optional[str] = Query(None, description="Filter by public buyer name"),
+    limit: int = Query(5, ge=1, le=20),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> List[Dict[str, Any]]:
+    """Returns Top public buyers with active open BDC/AO consultations right now."""
+    from src.core.redis_bus import get_cached_json, set_cached_json
+    cache_key = f"bergag:radar:active-buyers:v1:{source_type}:{nature or ''}:{keyword or ''}:{buyer or ''}:{limit}"
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    if use_cache:
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, list):
+            return cached
+
+    res = await BuyerRadar(session).get_active_target_buyers(
+        source_type=source_type,
+        nature=nature,
+        title_keyword=keyword,
+        buyer_keyword=buyer,
+        limit=limit,
+    )
+    if use_cache:
+        await set_cached_json(cache_key, res, ttl_seconds=120)
+    return res
+
 @router.get("/buyers/{buyer_name:path}")
 async def get_buyer_dossier(
     buyer_name: str,
