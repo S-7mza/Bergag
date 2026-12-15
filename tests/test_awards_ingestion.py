@@ -352,3 +352,165 @@ def test_awards_monthly_coverage_endpoint(client):
             mock_cov.assert_awaited_once_with(year=2026)
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_awards_audit_resets_stuck_cursor_on_page1_missing_and_returns_full_pages(client):
+    import time as _time
+    from src.api.routes.auth import get_current_user
+    from src.database.session import get_db_session
+    from src.models.user import User
+
+    mock_admin = MagicMock(spec=User, id=1, role="admin", full_name="Test Admin", is_active=True)
+    app.dependency_overrides[get_current_user] = lambda: mock_admin
+
+    total_res = MagicMock()
+    total_res.scalar.return_value = 73879
+    ao_res = MagicMock()
+    ao_res.scalar.return_value = 16188
+    mock_sess = AsyncMock()
+    mock_sess.execute = AsyncMock(side_effect=[total_res, ao_res, total_res, ao_res])
+    app.dependency_overrides[get_db_session] = lambda: mock_sess
+
+    cached_audit = {
+        "ts": _time.time(),
+        "tgr_total_bdc_awards": 357483,
+        "page1_total": 50,
+        "page1_matched": 0,
+        "page1_missing_count": 50,
+        "page1_missing_samples": [{"reference": "27/2026", "winner_name": "ELITE DE SAISS"}],
+        "fetch_error": None,
+    }
+
+    async def fake_cache_stuck(key: str):
+        if key == "bergag:awards_tgr_audit_cache":
+            return cached_audit
+        if key == "bergag:awards_backfill_cursor":
+            return {"next_page": 2}
+        return None
+
+    async def fake_cache_deep(key: str):
+        if key == "bergag:awards_tgr_audit_cache":
+            return cached_audit
+        if key == "bergag:awards_backfill_cursor":
+            return {"next_page": 2500}
+        return None
+
+    try:
+        with patch("src.core.redis_bus.get_cached_json", side_effect=fake_cache_stuck):
+            res1 = client.get("/api/admin/ingestion/awards/audit")
+            assert res1.status_code == 200
+            d1 = res1.json()
+            assert d1["next_backfill_page"] == 1
+            assert d1["pages_needed"] == 7150
+            assert d1["include_page1_delta_needed"] is False
+
+        with patch("src.core.redis_bus.get_cached_json", side_effect=fake_cache_deep):
+            res2 = client.get("/api/admin/ingestion/awards/audit")
+            assert res2.status_code == 200
+            d2 = res2.json()
+            assert d2["next_backfill_page"] == 2500
+            assert d2["pages_needed"] == 7150 - 2500 + 1
+            assert d2["include_page1_delta_needed"] is True
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_awards_pipeline_cursor_not_overwritten_on_all_errors_and_scans_page1_delta():
+    from src.ingestion.awards.pipeline import AwardsIngestionPipeline
+
+    mock_session = AsyncMock()
+    mock_session.add = MagicMock()
+    # Known check query returns empty except when checked on delta p.2/p.3
+    empty_known = MagicMock()
+    empty_known.all.return_value = []
+    mock_session.execute = AsyncMock(return_value=empty_known)
+
+    session_ctx = AsyncMock()
+    session_ctx.__aenter__ = AsyncMock(return_value=mock_session)
+    session_ctx.__aexit__ = AsyncMock(return_value=False)
+
+    # Case 1: all requested pages fail -> cursor must NOT be overwritten to next_page=2
+    err_spider = MagicMock()
+    err_spider.fetch_results = AsyncMock(side_effect=RuntimeError("Transient TGR error"))
+    mock_set_cache = AsyncMock()
+
+    with patch("src.ingestion.awards.pipeline.async_session_factory", return_value=session_ctx), \
+         patch("src.ingestion.awards.pipeline.ResultsSpider", return_value=err_spider), \
+         patch("src.core.redis_bus.get_batch_control", new=AsyncMock(return_value=None)), \
+         patch("src.core.redis_bus.clear_batch_control", new=AsyncMock()), \
+         patch("src.core.redis_bus.set_cached_json", new=mock_set_cache), \
+         patch.object(AwardsIngestionPipeline, "_persist_to_ledger"):
+        p_err = AwardsIngestionPipeline(client=MagicMock())
+        s_err = await p_err.run(max_pages=2, start_page=2, full_backfill=True)
+
+    assert s_err["errors_count"] == 2
+    assert s_err["pages_completed"] == 0
+    assert not any(c.args and c.args[0] == "bergag:awards_backfill_cursor" for c in mock_set_cache.await_args_list)
+
+    # Case 2: include_page1_delta scans p.1 (new) -> p.2..3 (known -> stops delta) -> p.100..101 -> cursor=102
+    fetched_pages = []
+    new_card = {"reference": "01/2026", "buyer_name": "Commune Alpha", "winner_name": "SARL ONE", "amount_ttc": 1000.0}
+    known_card = {"reference": "99/2026", "buyer_name": "Commune Known", "winner_name": "SARL KNOWN", "amount_ttc": 2000.0}
+
+    async def fake_fetch(page=1, **kwargs):
+        fetched_pages.append(page)
+        if page == 1:
+            return MagicMock(), [new_card], 5000
+        if page in (2, 3):
+            return MagicMock(), [known_card], 5000
+        return MagicMock(), [new_card], 5000
+
+    # Compute key for known_card so delta p.2 and p.3 treat it as already present in DB
+    from src.ingestion.awards.matcher import compute_compound_ref_key
+    known_key = compute_compound_ref_key("Commune Known", "99/2026")[:255]
+
+    async def fake_exec(stmt, *args, **kwargs):
+        res = MagicMock()
+        if fetched_pages and fetched_pages[-1] in (2, 3):
+            res.all.return_value = [(known_key, "SARL KNOWN")]
+        else:
+            res.all.return_value = []
+        res.scalar_one_or_none.return_value = None
+        return res
+
+    mock_session2 = AsyncMock()
+    mock_session2.add = MagicMock()
+    mock_session2.execute = AsyncMock(side_effect=fake_exec)
+    session_ctx2 = AsyncMock()
+    session_ctx2.__aenter__ = AsyncMock(return_value=mock_session2)
+    session_ctx2.__aexit__ = AsyncMock(return_value=False)
+
+    spider2 = MagicMock()
+    spider2.fetch_results = AsyncMock(side_effect=fake_fetch)
+
+    fake_award_obj = MagicMock(
+        reference="01/2026",
+        winner_name="SARL ONE",
+        amount_ttc=Decimal("1000.00"),
+        status="Attribué",
+        buyer_name_raw="Commune Alpha",
+        tender_id=None,
+    )
+    mock_svc2 = MagicMock()
+    mock_svc2._buyer_cache = {}
+    mock_svc2.matcher = MagicMock()
+    mock_svc2.ingest_award = AsyncMock(return_value=fake_award_obj)
+    mock_set_cache2 = AsyncMock()
+
+    with patch("src.ingestion.awards.pipeline.async_session_factory", return_value=session_ctx2), \
+         patch("src.ingestion.awards.pipeline.ResultsSpider", return_value=spider2), \
+         patch("src.ingestion.awards.pipeline.AwardsIngestionService", return_value=mock_svc2), \
+         patch("src.core.redis_bus.get_batch_control", new=AsyncMock(return_value=None)), \
+         patch("src.core.redis_bus.clear_batch_control", new=AsyncMock()), \
+         patch("src.core.redis_bus.set_cached_json", new=mock_set_cache2), \
+         patch("src.ingestion.awards.pipeline.reconcile_orphan_awards", new=AsyncMock(return_value=0)), \
+         patch.object(AwardsIngestionPipeline, "_persist_to_ledger"):
+        p_ok = AwardsIngestionPipeline(client=MagicMock())
+        s_ok = await p_ok.run(max_pages=2, start_page=100, full_backfill=True, include_page1_delta=True)
+
+    assert fetched_pages == [1, 2, 3, 100, 101]
+    assert s_ok["next_start_page"] == 102
+    cursor_calls = [c for c in mock_set_cache2.await_args_list if c.args and c.args[0] == "bergag:awards_backfill_cursor"]
+    assert cursor_calls and cursor_calls[-1].args[1]["next_page"] == 102

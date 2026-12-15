@@ -739,7 +739,7 @@ def test_admin_ao_awards_catchup_and_jal_backfill_ui_and_routes(monkeypatch):
     assert page.status_code == 200
     assert "Rattraper Awards 2026 (300p)" in page.text
     assert "Enrichir Attributaires JAL" in page.text
-    assert "admin_ingestion.js?v=20261208f" in page.text
+    assert "admin_ingestion.js?v=20261215a" in page.text
 
     admin_js = client.get("/static/js/pages/admin_ingestion.js").text
     assert "triggerAoAwardsCatchup" in admin_js
@@ -1077,7 +1077,10 @@ def test_radar_company_dashboard_view_and_search_wired():
     assert "x-show=\"mobileTab === 'buyers'\"" in html
     assert "x-show=\"mobileTab === 'competitors'\"" in html
     assert "hidden lg:block" not in html
-    assert 'id="radar-sector-filters" class="flex flex-wrap items-center gap-1.5"' in html
+    assert 'id="radar-mobile-sector-btn"' in html
+    assert 'id="radar-sector-dropdown-btn"' in html
+    assert "mobileSectorSheetOpen" in html
+    assert "sectorDropdownOpen" in html
     assert 'id="radar-sector-filters" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar' not in html
 
     radar_js = client.get("/static/js/pages/radar.js").text

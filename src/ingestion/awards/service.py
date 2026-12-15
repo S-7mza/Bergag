@@ -145,7 +145,9 @@ class AwardsIngestionService:
         prov_extraction_method = award_data.get("extraction_method") or ("structured_html" if raw_log else None)
         prov_amount_status = "published" if amount > Decimal("0") else "unpublished"
         prov_verification = "verified_source" if (raw_log or prov_source_url) else None
-        prov_tax_basis = award_data.get("tax_basis") or ("ttc" if raw_log else None)
+        prov_tax_basis = award_data.get("tax_basis") or (
+            "ttc" if (raw_log or (amount > Decimal("0") and not str(compound_key).startswith("AO:"))) else None
+        )
         prov_lifecycle = award_data.get("record_lifecycle_status") or (
             "cancelled" if "annul" in status.lower() else "active"
         )

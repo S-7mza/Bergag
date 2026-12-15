@@ -290,6 +290,7 @@ class BuyerRadar:
         self,
         *,
         year: Optional[int],
+        months: Optional[int] = None,
         buyer_keyword: Optional[str],
         title_keyword: Optional[str],
         winner_keyword: Optional[str],
@@ -303,6 +304,13 @@ class BuyerRadar:
         nature_expr = build_nature_filter_expr(nature, include_legacy_fallback=has_null_sec)
         is_ao_expr = _is_ao_award_expr()
         named_expr = _named_winner_expr()
+        date_preds: List[Any] = []
+        if year and int(year) > 0:
+            yr_start, yr_end = _year_bounds(int(year))
+            date_preds = [Award.published_at >= yr_start, Award.published_at < yr_end]
+        elif months and int(months) > 0:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=int(months) * 30)
+            date_preds = [Award.published_at >= cutoff]
 
         stmt = (
             select(
@@ -317,10 +325,8 @@ class BuyerRadar:
             .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
             .where(is_ao_expr)
+            .where(*date_preds)
         )
-        if year and int(year) > 0:
-            yr_start, yr_end = _year_bounds(int(year))
-            stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
         if buyer_keyword and buyer_keyword.strip():
             stmt = stmt.where(Award.buyer_name_raw.ilike(f"%{buyer_keyword.strip()}%"))
         if title_keyword and title_keyword.strip():
@@ -356,10 +362,8 @@ class BuyerRadar:
                 .where(Award.buyer_name_raw.in_(buyer_names))
                 .where(Award.status == "Attribué")
                 .where(is_ao_expr)
+                .where(*date_preds)
             )
-            if year and int(year) > 0:
-                yr_start, yr_end = _year_bounds(int(year))
-                detail_stmt = detail_stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
             if title_keyword and title_keyword.strip():
                 detail_stmt = detail_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
             if winner_keyword and winner_keyword.strip():
@@ -495,6 +499,7 @@ class BuyerRadar:
     async def get_buyer_spending_velocity(
         self,
         year: Optional[int] = None,
+        months: Optional[int] = None,
         buyer_keyword: Optional[str] = None,
         title_keyword: Optional[str] = None,
         winner_keyword: Optional[str] = None,
@@ -511,6 +516,7 @@ class BuyerRadar:
         if st_clean == "ao":
             return await self._get_ao_buyers_ranking(
                 year=year,
+                months=months,
                 buyer_keyword=buyer_keyword,
                 title_keyword=title_keyword,
                 winner_keyword=winner_keyword,
@@ -529,10 +535,16 @@ class BuyerRadar:
             winner_keyword,
             nature_expr is not None,
             alert_filter != "all",
+            bool(months and int(months) > 0),
         ])
 
         is_ao_expr = _is_ao_award_expr()
-        yr_start, yr_end = _year_bounds(target_year)
+        if months and int(months) > 0 and not year:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=int(months) * 30)
+            date_preds: List[Any] = [Award.published_at >= cutoff]
+        else:
+            yr_start, yr_end = _year_bounds(target_year)
+            date_preds = [Award.published_at >= yr_start, Award.published_at < yr_end]
         stmt = (
             select(
                 Award.buyer_name_raw,
@@ -543,8 +555,7 @@ class BuyerRadar:
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
             .where(~is_ao_expr)
-            .where(Award.published_at >= yr_start)
-            .where(Award.published_at < yr_end)
+            .where(*date_preds)
         )
 
         if buyer_keyword and buyer_keyword.strip():
@@ -641,8 +652,7 @@ class BuyerRadar:
                 .where(Award.buyer_name_raw.in_(buyer_names))
                 .where(Award.status == "Attribué")
                 .where(~is_ao_expr)
-                .where(Award.published_at >= yr_start)
-                .where(Award.published_at < yr_end)
+                .where(*date_preds)
             )
             if title_keyword and title_keyword.strip():
                 detail_stmt = detail_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
@@ -684,8 +694,7 @@ class BuyerRadar:
                 .where(Award.buyer_name_raw.in_(buyer_names))
                 .where(Award.status == "Attribué")
                 .where(is_ao_expr)
-                .where(Award.published_at >= yr_start)
-                .where(Award.published_at < yr_end)
+                .where(*date_preds)
             )
             if title_keyword and title_keyword.strip():
                 ao_agg_stmt = ao_agg_stmt.where(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
@@ -1703,6 +1712,61 @@ class BuyerRadar:
         except (StopIteration, Exception):
             coverage_rows = []
         art91_monitor = compute_art91_monitor(all_bdcs, fiscal_year=target_year, coverage_rows=coverage_rows)
+        classified_lines = [ln for ln in art91_yaml_lines if not ln.get("is_unresolved")]
+        unresolved_line = next((ln for ln in art91_yaml_lines if ln.get("is_unresolved")), None)
+        cancelled_bdcs_count = sum(
+            1 for x in all_bdcs
+            if str(x.get("record_lifecycle_status") or "").lower() in ("cancelled", "superseded", "duplicate")
+            or "annul" in str(x.get("award_status") or "").lower()
+        )
+        ht_bdcs_count = sum(
+            1 for x in all_bdcs
+            if str(x.get("tax_basis") or "").strip().lower() == "ht"
+        )
+        unknown_tax_bdcs_count = sum(
+            1 for x in all_bdcs
+            if str(x.get("tax_basis") or "").strip().lower() not in ("ttc", "ht")
+            and float(x.get("amount_ttc") or 0.0) > 0
+            and str(x.get("record_lifecycle_status") or "").lower() not in ("cancelled", "superseded", "duplicate")
+        )
+        missing_auth_count = sum(
+            1 for x in all_bdcs
+            if (x.get("authority_scope_key") or "unresolved") == "unresolved"
+            and float(x.get("amount_ttc") or 0.0) > 0
+            and str(x.get("record_lifecycle_status") or "").lower() not in ("cancelled", "superseded", "duplicate")
+        )
+        missing_db_nature_count = sum(
+            1 for x in all_bdcs
+            if (x.get("legal_nature_code") or "unresolved") == "unresolved"
+            and float(x.get("amount_ttc") or 0.0) > 0
+            and str(x.get("record_lifecycle_status") or "").lower() not in ("cancelled", "superseded", "duplicate")
+        )
+        art91_summary = {
+            "total_bdc_count": len(all_bdcs),
+            "classified_confirmed_mad": round(sum(float(ln.get("confirmed_spent_mad") or 0.0) for ln in classified_lines), 2),
+            "classified_confirmed_count": sum(
+                sum(1 for b in (ln.get("bdcs") or []) if not b.get("art91_is_tentative"))
+                for ln in classified_lines
+            ),
+            "tentative_review_mad": round(sum(float(ln.get("tentative_spent_mad") or 0.0) for ln in classified_lines), 2),
+            "tentative_review_count": sum(
+                sum(1 for b in (ln.get("bdcs") or []) if b.get("art91_is_tentative"))
+                for ln in classified_lines
+            ),
+            "unresolved_count": int(unresolved_line.get("bdc_count") or 0) if unresolved_line else 0,
+            "unresolved_mad": round(float(unresolved_line.get("total_spent_mad") or 0.0), 2) if unresolved_line else 0.0,
+            "hors_champ_count": len(art91_hors_champ_items),
+            "hors_champ_mad": round(sum(float(x.get("amount_ttc") or 0.0) for x in art91_hors_champ_items), 2),
+            "cancelled_count": cancelled_bdcs_count,
+            "ht_count": ht_bdcs_count,
+            "unknown_tax_count": unknown_tax_bdcs_count,
+            "missing_authority_count": missing_auth_count,
+            "missing_db_nature_count": missing_db_nature_count,
+            "strict_verified_mad": art91_monitor["confirmed_ttc_mad"],
+            "strict_eligible_count": art91_monitor["eligible_count"],
+            "coverage_sufficient": art91_monitor["coverage_sufficient"],
+            "coverage_status": art91_monitor["coverage_status"],
+        }
         recent_awards = [
             {k: v for k, v in x.items() if k not in ("_month", "_pub_dt")}
             for x in scoped_awards[:250]
@@ -1742,6 +1806,7 @@ class BuyerRadar:
             "art91_review_count": sum(x.get("review_count", 0) for x in art91_yaml_lines) if st_clean != "ao" else 0,
             "art91_multi_nature_count": sum(x.get("multi_nature_count", 0) for x in art91_yaml_lines) if st_clean != "ao" else 0,
             "art91_monitor": art91_monitor,
+            "art91_summary": art91_summary if st_clean != "ao" else None,
             "ao_awards": ao_awards,
             "active_tenders": active_tenders,
             "top_winners": top_winners[:20],
@@ -1788,6 +1853,7 @@ class BuyerRadar:
         buyer_keyword: Optional[str] = None,
         winner_keyword: Optional[str] = None,
         year: Optional[int] = None,
+        months: Optional[int] = None,
         source_type: str = "all",
         date_basis: str = "award",
     ) -> Dict[str, Any]:
@@ -1815,6 +1881,7 @@ class BuyerRadar:
             bool(buyer_keyword and buyer_keyword.strip()),
             bool(winner_keyword and winner_keyword.strip()),
             bool(year),
+            bool(months and int(months) > 0),
             st_clean in ("bdc", "ao"),
         ])
 
@@ -1848,6 +1915,9 @@ class BuyerRadar:
             if year:
                 yr_start, yr_end = _year_bounds(int(year))
                 stmt = stmt.where(Tender.published_at >= yr_start, Tender.published_at < yr_end)
+            elif months and int(months) > 0:
+                cutoff = datetime.now(timezone.utc) - timedelta(days=int(months) * 30)
+                stmt = stmt.where(Tender.published_at >= cutoff)
         else:
             is_ao_expr = _is_ao_award_expr()
             stmt = (
@@ -1879,6 +1949,9 @@ class BuyerRadar:
             if year:
                 yr_start, yr_end = _year_bounds(int(year))
                 stmt = stmt.where(Award.published_at >= yr_start, Award.published_at < yr_end)
+            elif months and int(months) > 0:
+                cutoff = datetime.now(timezone.utc) - timedelta(days=int(months) * 30)
+                stmt = stmt.where(Award.published_at >= cutoff)
 
         stmt = stmt.group_by("month").order_by("month")
         res = await self.session.execute(stmt)

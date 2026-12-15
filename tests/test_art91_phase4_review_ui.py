@@ -392,6 +392,9 @@ def test_rank_annexe4_candidates_endpoint_and_radar_modal_ui():
         assert "copyBdcWithLines" in radar_html
         assert "awardModalLinesOpen" in radar_html
         assert "catReqIncludeLines" in radar_html
+        assert "setBuyerAwardSort('amount')" in radar_html
+        assert "setBuyerAwardSort('devis')" in radar_html
+        assert "setBuyerAwardSort('audit')" in radar_html
 
         radar_js = client.get("/static/js/pages/radar.js").text
         assert "/api/profiles/art91-mappings/candidates" in radar_js
@@ -399,6 +402,7 @@ def test_rank_annexe4_candidates_endpoint_and_radar_modal_ui():
         assert "toggleBdcLines" in radar_js
         assert "_dedupeLineItems" in radar_js
         assert "formatBdcCopyText" in radar_js
+        assert "setBuyerAwardSort" in radar_js
 
         # format_line_items_preview deduplicates identical/prefix specs and preserves up to 60 items
         pv, tot = art91_mapping.format_line_items_preview([

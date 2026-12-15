@@ -261,7 +261,7 @@ async def _mirror_awards_progress(stop_event: asyncio.Event, awards_manager: Any
     while not stop_event.is_set():
         try:
             ctrl = await get_batch_control("awards")
-            if isinstance(ctrl, dict) and ctrl.get("mode") in ("abort", "pause"):
+            if isinstance(ctrl, dict) and ctrl.get("mode") == "abort":
                 awards_manager.abort_sync(user_name=str(ctrl.get("requested_by") or "Opérateur"))
         except Exception:
             pass
@@ -834,6 +834,86 @@ async def task_drain_retry_queue(
         elif recovered_pids and source_type == "ao":
             from src.ingestion.ao.pipeline import ao_ingestion_manager
             await ao_ingestion_manager.run(max_pages=10, include_awards=False, triggered_by=user_name, full_backfill=True)
+        elif due_units and source_type == "awards":
+            from sqlalchemy import select as _aw_select
+            from src.ingestion.awards.matcher import compute_compound_ref_key
+            from src.ingestion.awards.service import AwardsIngestionService
+            from src.models.tender import Award
+            from src.scraper.client import PortalHttpClient
+            from src.scraper.results_spider import ResultsSpider
+
+            if job_id:
+                await update_job_state(job_id, status="in_progress", progress=35, message=f"Rattrapage de {len(due_units)} page(s) d'attributions...")
+            client = PortalHttpClient()
+            spider = ResultsSpider(client)
+            try:
+                async with async_session_factory() as u_sess:
+                    service = AwardsIngestionService(u_sess, client)
+                    if hasattr(service, "matcher") and hasattr(service.matcher, "enable_buyer_cache"):
+                        service.matcher.enable_buyer_cache()
+                    for unit in due_units:
+                        params = unit.params or {}
+                        pg = int(params.get("page") or 1)
+                        ps = int(params.get("page_size") or 50)
+                        ds = params.get("date_start")
+                        de = params.get("date_end")
+                        try:
+                            raw_log, awards_cards, _ = await spider.fetch_results(
+                                page=pg,
+                                page_size=ps,
+                                date_start=ds,
+                                date_end=de,
+                            )
+                            if awards_cards:
+                                keys = list({
+                                    compute_compound_ref_key((c.get("buyer_name") or "Acheteur Inconnu").strip(), (c.get("reference") or "").strip()[:64])[:255]
+                                    for c in awards_cards
+                                })
+                                existing_pairs: set[tuple[str, str]] = set()
+                                if keys:
+                                    res_k = await u_sess.execute(
+                                        _aw_select(Award.compound_ref_key, Award.winner_name).where(Award.compound_ref_key.in_(keys))
+                                    )
+                                    existing_pairs = {(str(r[0]), str(r[1])) for r in res_k.all() if len(r) >= 2}
+                                missing_cards = [
+                                    c for c in awards_cards
+                                    if (
+                                        compute_compound_ref_key((c.get("buyer_name") or "Acheteur Inconnu").strip(), (c.get("reference") or "").strip()[:64])[:255],
+                                        (c.get("winner_name") or "—").strip(),
+                                    ) not in existing_pairs
+                                ]
+                                if missing_cards:
+                                    u_sess.add(raw_log)
+                                    await u_sess.commit()
+                                    for card in missing_cards:
+                                        try:
+                                            await service.ingest_award(card)
+                                            await u_sess.commit()
+                                            resolved_cnt += 1
+                                        except Exception as e_card:
+                                            failed_cnt += 1
+                                            await u_sess.rollback()
+                                            service._buyer_cache.clear()
+                                            if hasattr(service, "matcher") and hasattr(service.matcher, "clear_cache"):
+                                                service.matcher.clear_cache()
+                                            logger.debug(f"[RetryDrain Awards] card error p.{pg}: {e_card}")
+                            await IngestionCoordinator.mark_retry_result(
+                                u_sess, source_type=source_type, unit_type=unit.unit_type, unit_key=unit.unit_key, success=True
+                            )
+                            units_recovered += 1
+                            await u_sess.commit()
+                        except Exception as e_u:
+                            await u_sess.rollback()
+                            service._buyer_cache.clear()
+                            if hasattr(service, "matcher") and hasattr(service.matcher, "clear_cache"):
+                                service.matcher.clear_cache()
+                            await IngestionCoordinator.mark_retry_result(
+                                u_sess, source_type=source_type, unit_type=unit.unit_type, unit_key=unit.unit_key, success=False, error=str(e_u)
+                            )
+                            await u_sess.commit()
+                            failed_cnt += 1
+            finally:
+                await client.close()
 
         # 2. Mark resolved/failed for due_ids
         if due_ids:
@@ -861,14 +941,20 @@ async def task_drain_retry_queue(
 
         await _post_ingestion_sync_and_cache(None)
         res = {
-            "drained": len(due_ids),
+            "drained": len(due_ids) + len(due_units),
             "resolved": resolved_cnt,
             "failed": failed_cnt,
             "units_recovered": units_recovered,
             "batch_status": getattr(batch, "status", "completed") if batch else "completed",
         }
         if job_id:
-            await update_job_state(job_id, status="complete", progress=100, message=f"Rattrapage terminé ({resolved_cnt}/{len(due_ids)} items · {units_recovered} pages)", result=res)
+            await update_job_state(
+                job_id,
+                status="complete",
+                progress=100,
+                message=f"Rattrapage {source_type.upper()} terminé ({resolved_cnt} résolus · {units_recovered} pages)",
+                result=res,
+            )
         return res
     finally:
         stop_evt.set()
@@ -889,6 +975,7 @@ async def task_run_awards_sync(
     resume_batch_id: Optional[str] = None,
     defer_attempt: int = 0,
     start_page: int = 1,
+    include_page1_delta: bool = False,
 ) -> Dict[str, Any]:
     """ARQ crawl-queue task for scheduled BDC Awards synchronization (using lock:awards:bdc + deferral)."""
     from src.ingestion.batches.manager import awards_batch_manager
@@ -914,10 +1001,26 @@ async def task_run_awards_sync(
             "triggered_by": triggered_by,
             "resume_batch_id": resume_batch_id,
             "start_page": start_page,
+            "include_page1_delta": include_page1_delta,
         },
     )
     if deferred is not None:
+        if job_id:
+            await update_job_state(
+                job_id,
+                status="complete",
+                progress=100,
+                message=deferred.get("message") or "Synchronisation attributions reportée (verrou actif)",
+                result=deferred,
+            )
         return deferred
+    if job_id:
+        await update_job_state(
+            job_id,
+            status="in_progress",
+            progress=10,
+            message=f"Synchronisation des attributions ({pages}p dès p.{start_page})...",
+        )
     stop_evt = asyncio.Event()
     mirror_task = None if resume_batch_id else asyncio.create_task(_mirror_awards_progress(stop_evt, awards_batch_manager))
     hb_task = asyncio.create_task(_lock_heartbeat(stop_evt, "awards:bdc", lock_owner, ttl_seconds=3600))
@@ -937,22 +1040,41 @@ async def task_run_awards_sync(
                 resume_batch_id=resume_batch_id,
                 progress_callback=aw_cb,
                 start_page=start_page,
+                include_page1_delta=include_page1_delta,
             )
-            await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
-            return res
-        res = await awards_batch_manager.execute_sync(
-            pages=pages,
-            page_size=page_size,
-            date_start=date_start,
-            date_end=date_end,
-            keyword=keyword,
-            category=category,
-            user_name=triggered_by,
-            full_backfill=full_backfill,
-            start_page=start_page,
-        )
+        else:
+            res = await awards_batch_manager.execute_sync(
+                pages=pages,
+                page_size=page_size,
+                date_start=date_start,
+                date_end=date_end,
+                keyword=keyword,
+                category=category,
+                user_name=triggered_by,
+                full_backfill=full_backfill,
+                start_page=start_page,
+                include_page1_delta=include_page1_delta,
+            )
+        if job_id:
+            await update_job_state(
+                job_id,
+                status="complete",
+                progress=100,
+                message=f"Attributions ({res.get('awards_ingested', 0)} enregistrées, {res.get('pages_completed', 0)}p)",
+                result=res,
+            )
         await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
         return res
+    except Exception as e_aw:
+        if job_id:
+            await update_job_state(
+                job_id,
+                status="failed",
+                progress=100,
+                message=f"Erreur sync attributions : {str(e_aw)[:180]}",
+                error=str(e_aw)[:300],
+            )
+        raise
     finally:
         stop_evt.set()
         if mirror_task is not None:
@@ -985,6 +1107,11 @@ async def task_resume_batch(
         ).scalar_one_or_none()
         if row is None:
             return {"status": "not_found", "batch_id": batch_id}
+        row_status = str(getattr(row, "status", "") or "").lower()
+        if row_status in ("completed", "completed_with_errors", "aborted"):
+            if job_id:
+                await update_job_state(job_id, status="complete", progress=100, message=f"Batch {batch_id} déjà terminé ({row_status})")
+            return {"status": "already_finished", "batch_id": batch_id, "batch_status": row_status}
         domain = getattr(row, "domain", "bdc") or "bdc"
         cp = dict(getattr(row, "checkpoint_data", None) or {})
 
@@ -1000,6 +1127,8 @@ async def task_resume_batch(
         task_kwargs={"batch_id": batch_id, "triggered_by": triggered_by},
     )
     if deferred is not None:
+        if job_id:
+            await update_job_state(job_id, status="complete", progress=100, message=deferred.get("message") or f"Reprise {batch_id} reportée", result=deferred)
         return deferred
 
     # Mark resuming & clear control flags ONLY AFTER acquiring this domain's lock
@@ -1036,22 +1165,38 @@ async def task_resume_batch(
             await release_ingestion_lock(lock_domain, owner=lock_owner)
 
     if domain == "awards":
+        if job_id:
+            await update_job_state(job_id, status="in_progress", progress=15, message=f"Reprise Attributions {batch_id}...")
         stop_aw = asyncio.Event()
         hb_task = asyncio.create_task(_lock_heartbeat(stop_aw, "awards:bdc", lock_owner, ttl_seconds=3600))
         try:
+            aw_params = dict(cp.get("params") or {})
             aw_snap, _aw_resume_cb = _make_awards_resume_callback(
                 batch_id,
-                max_pages=int(cp.get("max_pages") or 50),
-                start_page=int(cp.get("last_page") or 0),
-                ingested=int(cp.get("ingested") or 0),
-                progress_pct=int(cp.get("progress_pct") or 10),
+                max_pages=int(aw_params.get("max_pages") or row.pages_requested or cp.get("total_items") or 50),
+                start_page=int(row.pages_completed or cp.get("last_completed_page") or 0),
+                ingested=int(row.tenders_ingested or 0),
+                progress_pct=int(row.progress_pct or 10),
             )
             await publish_live_ingestion_state("awards", aw_snap, ttl_seconds=120)
-            return await AwardsIngestionPipeline().run(
+            res_aw = await AwardsIngestionPipeline().run(
                 triggered_by=triggered_by,
                 resume_batch_id=batch_id,
                 progress_callback=_aw_resume_cb,
             )
+            if job_id:
+                await update_job_state(
+                    job_id,
+                    status="complete",
+                    progress=100,
+                    message=f"Reprise {batch_id} terminée ({res_aw.get('awards_ingested', 0)} attr.)",
+                    result=res_aw,
+                )
+            return res_aw
+        except Exception as e_aw_res:
+            if job_id:
+                await update_job_state(job_id, status="failed", progress=100, error=str(e_aw_res)[:300], message=f"Erreur reprise {batch_id}")
+            raise
         finally:
             stop_aw.set()
             hb_task.cancel()
@@ -1155,8 +1300,10 @@ async def crawl_worker_on_shutdown(ctx: Dict[str, Any]) -> None:
         from src.models.batch import IngestionBatch
 
         try:
+            from src.core.redis_bus import request_batch_control
             batch_manager._pause_requested = True
             ao_ingestion_manager.request_pause()
+            await request_batch_control("awards", batch_id="", mode="pause", requested_by="worker_shutdown")
         except Exception:
             pass
 
@@ -1168,14 +1315,22 @@ async def crawl_worker_on_shutdown(ctx: Dict[str, Any]) -> None:
                 .all()
             )
             for b in rows:
-                b.status = "paused" if getattr(b, "checkpoint_data", None) else "interrupted"
-                b.crawl_stop_reason = "server_restart"
-                b.completed_at = now_utc
-                if getattr(b, "checkpoint_data", None):
+                cp_data = getattr(b, "checkpoint_data", None)
+                b_dom = str(getattr(b, "domain", "") or "")
+                is_full_aw = bool((cp_data or {}).get("params", {}).get("full_backfill")) if isinstance(cp_data, dict) else False
+                if cp_data and (b_dom != "awards" or is_full_aw):
+                    b.status = "paused"
                     b.resume_eligible = True
                     b.auto_resume = True
+                    b.current_step = "Pause automatique avant redémarrage (reprise auto au boot)..."
+                else:
+                    b.status = "interrupted"
+                    b.resume_eligible = False
+                    b.auto_resume = False
+                    b.current_step = "Interrompu par redémarrage du worker."
+                b.crawl_stop_reason = "server_restart"
+                b.completed_at = now_utc
                 b.current_phase = b.status
-                b.current_step = "Pause automatique avant redémarrage (reprise auto au boot)..."
             if rows:
                 await sess.commit()
         for dom in ("bdc", "bdc:active", "ao", "ao:active", "awards", "awards:bdc", "awards:ao", "dce:playwright"):

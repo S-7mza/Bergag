@@ -75,5 +75,11 @@ async def test_segmentation_separates_infructueux_annule_and_unknown_devis():
 def test_radar_html_displays_art91_monitor_coverage_caveat():
     html = TestClient(app).get("/radar").text
     assert "selectedBuyer.art91_monitor" in html
+    assert "selectedBuyer.art91_summary" in html
+    assert "Annexe 4 classé :" in html
+    assert "Audit légal strict" in html
     assert "Couverture insuffisante" in html
     assert "Catégories légales Annexe 4" in html
+    assert "Reste observé ~" in html
+    assert "(non mappés / HT / annulés)" not in html
+

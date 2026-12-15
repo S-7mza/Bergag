@@ -63,4 +63,4 @@ class CrawlWorkerSettings:
     queue_name = QUEUE_CRAWL
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     max_jobs = 4
-    job_timeout = 10800
+    job_timeout = 21600

@@ -576,7 +576,7 @@ async def unregister_deferred_job(domain: str, job_key: str) -> None:
         await set_cached_json(redis_key, current, ttl_seconds=600)
 
 
-async def list_deferred_jobs(domains: tuple[str, ...] = ("bdc", "ao", "ao:awards", "awards")) -> List[Dict[str, Any]]:
+async def list_deferred_jobs(domains: tuple[str, ...] = ("bdc", "ao", "ao:awards", "awards", "awards:bdc")) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     for dom in domains:
         current = await get_cached_json(f"bergag:pending:ingestion:{dom}")
@@ -588,7 +588,7 @@ async def list_deferred_jobs(domains: tuple[str, ...] = ("bdc", "ao", "ao:awards
     return items
 
 
-async def clear_all_deferred_jobs(domains: tuple[str, ...] = ("bdc", "ao", "ao:awards", "awards")) -> int:
+async def clear_all_deferred_jobs(domains: tuple[str, ...] = ("bdc", "ao", "ao:awards", "awards", "awards:bdc")) -> int:
     """Clears all deferred job entries across Redis and local fallback."""
     cleared = 0
     r = await get_redis_client()

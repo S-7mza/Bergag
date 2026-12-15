@@ -50,7 +50,7 @@ async def _run_offline_upload_job(job_id: str, bundle: Dict[str, Any], filename:
         })
 
 class AwardsSyncRequest(BaseModel):
-    pages: int = Field(default=5, ge=1, le=1000, description="Nombre de pages de résultats à scanner (50 attributions / page)")
+    pages: int = Field(default=5, ge=1, le=25000, description="Nombre de pages de résultats à scanner (50 attributions / page)")
     start_page: int = Field(default=1, ge=1, le=25000, description="Page de départ dans l'archive TGR")
     page_size: int = Field(default=50, ge=10, le=50, description="Taille de page TGR (recommandé 50)")
     date_start: Optional[str] = Field(default=None, description="Date début publication résultat (JJ/MM/AAAA)")
@@ -58,6 +58,7 @@ class AwardsSyncRequest(BaseModel):
     keyword: Optional[str] = Field(default=None, description="Mot-clé de filtrage")
     category: Optional[str] = Field(default=None, description="Catégorie (1: Travaux, 2: Fournitures, 3: Services)")
     full_backfill: bool = Field(default=False, description="Désactive l'arrêt anticipé après 2 pages déjà connues")
+    include_page1_delta: bool = Field(default=False, description="Scanner d'abord les nouvelles attributions dès p.1 avant start_page")
     queue_if_running: bool = Field(default=False, description="Attendre la fin de la sync Awards active avant de démarrer")
     force: bool = Field(default=False, description="Forcer l'arrêt de la sync Awards active et démarrer immédiatement")
 
@@ -230,11 +231,18 @@ async def audit_awards_against_tgr(
     if total_tgr_pages > 0 and next_backfill_page > total_tgr_pages:
         next_backfill_page = 1
 
-    pages_needed = (
-        min(400, max(5, total_tgr_pages if missing_bdc > 250 else ((missing_bdc + 49) // 50) + 2))
-        if (missing_bdc > 0 or int(portal_data.get("page1_missing_count") or 0) > 0)
-        else 0
-    )
+    page1_missing_cnt = int(portal_data.get("page1_missing_count") or 0)
+    if page1_missing_cnt > 0 and next_backfill_page <= 2:
+        next_backfill_page = 1
+
+    if missing_bdc > 0 or page1_missing_cnt > 0:
+        if total_tgr_pages > 0 and missing_bdc > 250:
+            remaining_pages = max(5, total_tgr_pages - next_backfill_page + 1)
+        else:
+            remaining_pages = max(5, total_tgr_pages if missing_bdc > 250 else ((missing_bdc + 49) // 50) + 2)
+        pages_needed = min(25000, remaining_pages)
+    else:
+        pages_needed = 0
 
     return {
         "success": True,
@@ -246,10 +254,11 @@ async def audit_awards_against_tgr(
         "coverage_pct": coverage_pct,
         "total_tgr_pages": total_tgr_pages,
         "next_backfill_page": next_backfill_page,
+        "include_page1_delta_needed": bool(page1_missing_cnt > 0 and next_backfill_page > 1),
         "pages_needed": pages_needed,
         "page1_total": int(portal_data.get("page1_total") or 0),
         "page1_matched": int(portal_data.get("page1_matched") or 0),
-        "page1_missing_count": int(portal_data.get("page1_missing_count") or 0),
+        "page1_missing_count": page1_missing_cnt,
         "page1_missing_samples": portal_data.get("page1_missing_samples") or [],
         "is_cached": is_cached,
         "is_fully_covered": (
@@ -330,6 +339,7 @@ async def trigger_awards_sync(
             full_backfill=req.full_backfill,
             triggered_by=user.full_name,
             start_page=req.start_page,
+            include_page1_delta=req.include_page1_delta,
         )
 
     meta = await enqueue_job(
@@ -343,6 +353,7 @@ async def trigger_awards_sync(
         full_backfill=req.full_backfill,
         triggered_by=user.full_name,
         start_page=req.start_page,
+        include_page1_delta=req.include_page1_delta,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )

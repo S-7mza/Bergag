@@ -1867,6 +1867,10 @@ class CompetitorRadar:
             "awards_count": 0,
             "priced_count": 0,
             "total_mad": 0.0,
+            "amounts": [],
+            "p25_mad": None,
+            "median_mad": None,
+            "p75_mad": None,
             "winners": set(),
             "buyers": set(),
             "distinct_winners_count": None,
@@ -1878,6 +1882,25 @@ class CompetitorRadar:
             "months_devis_sum": [0.0] * 12,
             "months_devis_cnt": [0] * 12,
         }
+
+    @staticmethod
+    def _safe_num(val: Any) -> Optional[float]:
+        if isinstance(val, (int, float, Decimal)) and not isinstance(val, bool):
+            f = float(val)
+            return round(f, 2) if f > 0 else None
+        return None
+
+    @staticmethod
+    def _percentile(sorted_vals: List[float], pct: float) -> Optional[float]:
+        if not sorted_vals:
+            return None
+        if len(sorted_vals) == 1:
+            return round(sorted_vals[0], 2)
+        pos = pct * (len(sorted_vals) - 1)
+        lo = int(pos)
+        hi = min(lo + 1, len(sorted_vals) - 1)
+        frac = pos - lo
+        return round(sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * frac, 2)
 
     def _fold_overview_rows(
         self,
@@ -1920,6 +1943,7 @@ class CompetitorRadar:
             total_mad += amt
             if amt > 0:
                 bucket["priced_count"] += 1
+                bucket["amounts"].append(amt)
                 priced_awards += 1
 
             if isinstance(dev_raw, int) and dev_raw > 0:
@@ -1965,9 +1989,13 @@ class CompetitorRadar:
         all_devis_cnt: int,
         distinct_winners: int,
         distinct_buyers: int,
+        global_p25: Optional[float] = None,
+        global_median: Optional[float] = None,
+        global_p75: Optional[float] = None,
     ) -> Dict[str, Any]:
         default_metric = "count" if (total_mad <= 0 or (priced_awards * 2 < total_awards)) else "mad"
         sectors = []
+        collected_global_amounts: List[float] = []
         for s in sector_map.values():
             cnt = s["awards_count"]
             s_mad = s["total_mad"]
@@ -2014,19 +2042,31 @@ class CompetitorRadar:
             d_cnt = s["devis_cnt"]
             dw_cnt = s["distinct_winners_count"] if s["distinct_winners_count"] is not None else len(s["winners"])
             db_cnt = s["distinct_buyers_count"] if s["distinct_buyers_count"] is not None else len(s["buyers"])
+            s_amts = sorted(s.get("amounts") or [])
+            if s_amts:
+                collected_global_amounts.extend(s_amts)
+            sec_p25 = s.get("p25_mad") if s.get("p25_mad") is not None else self._percentile(s_amts, 0.25)
+            sec_med = s.get("median_mad") if s.get("median_mad") is not None else self._percentile(s_amts, 0.50)
+            sec_p75 = s.get("p75_mad") if s.get("p75_mad") is not None else self._percentile(s_amts, 0.75)
             sectors.append({
                 "nature": s["nature"],
                 "awards_count": cnt,
                 "priced_count": s["priced_count"],
                 "unpriced_count": max(0, cnt - s["priced_count"]),
+                "priced_ratio_pct": round((s["priced_count"] / cnt) * 100.0, 1) if cnt > 0 else 0.0,
                 "total_mad": round(s_mad, 2),
                 "avg_ticket_mad": round(s_mad / s["priced_count"], 2) if s["priced_count"] > 0 else 0.0,
+                "median_ticket_mad": sec_med,
+                "p25_ticket_mad": sec_p25,
+                "p75_ticket_mad": sec_p75,
                 "share_pct": share_pct,
                 "share_count_pct": share_count_pct,
                 "share_mad_pct": share_mad_pct,
                 "distinct_winners": dw_cnt,
                 "distinct_buyers": db_cnt,
                 "avg_devis": round(s["devis_sum"] / d_cnt, 1) if d_cnt > 0 else None,
+                "devis_sample_count": int(d_cnt),
+                "devis_coverage_pct": round((d_cnt / cnt) * 100.0, 1) if cnt > 0 else 0.0,
                 "peak_month": peak_month,
                 "peak_month_by_count": peak_month_cnt,
                 "sweet_spot_month": sweet_month,
@@ -2039,6 +2079,10 @@ class CompetitorRadar:
         sectors.sort(
             key=(lambda x: (-x["awards_count"], -x["total_mad"])) if default_metric == "count" else (lambda x: (-x["total_mad"], -x["awards_count"]))
         )
+        sorted_global_amts = sorted(collected_global_amounts) if collected_global_amounts else []
+        eff_g_p25 = global_p25 if global_p25 is not None else self._percentile(sorted_global_amts, 0.25)
+        eff_g_med = global_median if global_median is not None else self._percentile(sorted_global_amts, 0.50)
+        eff_g_p75 = global_p75 if global_p75 is not None else self._percentile(sorted_global_amts, 0.75)
 
         return {
             "total_awards": total_awards,
@@ -2048,7 +2092,12 @@ class CompetitorRadar:
             "default_metric": default_metric,
             "total_mad": round(total_mad, 2),
             "avg_ticket_mad": round(total_mad / priced_awards, 2) if priced_awards > 0 else 0.0,
+            "median_ticket_mad": eff_g_med,
+            "p25_ticket_mad": eff_g_p25,
+            "p75_ticket_mad": eff_g_p75,
             "avg_devis": round(all_devis_sum / all_devis_cnt, 1) if all_devis_cnt > 0 else None,
+            "devis_sample_count": int(all_devis_cnt),
+            "devis_coverage_pct": round((all_devis_cnt / total_awards) * 100.0, 1) if total_awards > 0 else 0.0,
             "distinct_winners": distinct_winners,
             "distinct_buyers": distinct_buyers,
             "sectors": sectors,
@@ -2081,6 +2130,9 @@ class CompetitorRadar:
                 Award.sector_slug.label("sector_slug"),
                 func.count(func.distinct(named_w_expr)).label("dw"),
                 func.count(func.distinct(func.lower(Award.buyer_name_raw))).label("db"),
+                func.percentile_cont(0.25).within_group(Award.amount_ttc).filter(Award.amount_ttc > 0).label("p25"),
+                func.percentile_cont(0.50).within_group(Award.amount_ttc).filter(Award.amount_ttc > 0).label("median"),
+                func.percentile_cont(0.75).within_group(Award.amount_ttc).filter(Award.amount_ttc > 0).label("p75"),
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(*base_filters)
@@ -2092,6 +2144,9 @@ class CompetitorRadar:
                 func.count(func.distinct(named_w_expr)).label("dw"),
                 func.count(func.distinct(func.lower(Award.buyer_name_raw))).label("db"),
                 func.sum(case((Award.sector_slug.is_(None), 1), else_=0)).label("null_slugs"),
+                func.percentile_cont(0.25).within_group(Award.amount_ttc).filter(Award.amount_ttc > 0).label("p25"),
+                func.percentile_cont(0.50).within_group(Award.amount_ttc).filter(Award.amount_ttc > 0).label("median"),
+                func.percentile_cont(0.75).within_group(Award.amount_ttc).filter(Award.amount_ttc > 0).label("p75"),
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(*base_filters)
@@ -2142,10 +2197,22 @@ class CompetitorRadar:
             bucket = sector_map.setdefault(sec, self._new_sector_bucket(sec))
             bucket["distinct_winners_count"] = (bucket["distinct_winners_count"] or 0) + int(r.dw or 0)
             bucket["distinct_buyers_count"] = (bucket["distinct_buyers_count"] or 0) + int(r.db or 0)
+            p25_s = self._safe_num(getattr(r, "p25", None))
+            med_s = self._safe_num(getattr(r, "median", None))
+            p75_s = self._safe_num(getattr(r, "p75", None))
+            if p25_s is not None and bucket["p25_mad"] is None:
+                bucket["p25_mad"] = p25_s
+            if med_s is not None and bucket["median_mad"] is None:
+                bucket["median_mad"] = med_s
+            if p75_s is not None and bucket["p75_mad"] is None:
+                bucket["p75_mad"] = p75_s
 
         dw_global = int(getattr(g_row, "dw", 0) or 0) if g_row is not None else 0
         db_global = int(getattr(g_row, "db", 0) or 0) if g_row is not None else 0
         null_slugs = int(getattr(g_row, "null_slugs", 0) or 0) if g_row is not None else 0
+        g_p25 = self._safe_num(getattr(g_row, "p25", None)) if g_row is not None else None
+        g_med = self._safe_num(getattr(g_row, "median", None)) if g_row is not None else None
+        g_p75 = self._safe_num(getattr(g_row, "p75", None)) if g_row is not None else None
 
         if null_slugs > 0:
             null_stmt = (
@@ -2188,6 +2255,9 @@ class CompetitorRadar:
             all_devis_cnt=all_devis_cnt,
             distinct_winners=dw_global,
             distinct_buyers=db_global,
+            global_p25=g_p25,
+            global_median=g_med,
+            global_p75=g_p75,
         )
 
 

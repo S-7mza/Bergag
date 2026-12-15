@@ -18,6 +18,7 @@ _TASK_META: Dict[str, Dict[str, str]] = {
     "task_run_bdc_historical": {"title": "Ingestion Historique BDC", "icon": "📜", "action_url": "/admin/ingestion"},
     "task_run_ingestion_batch": {"title": "Batch d'Ingestion BDC", "icon": "⚙️", "action_url": "/admin/ingestion"},
     "task_run_ao_sync": {"title": "Synchronisation Appels d'Offres", "icon": "🏛️", "action_url": "/admin/ingestion"},
+    "task_run_awards_sync": {"title": "Synchronisation Attributions BDC", "icon": "🏆", "action_url": "/admin/ingestion"},
     "task_backfill_ao_awards": {"title": "Rattrapage Attributions AO", "icon": "🏆", "action_url": "/admin/ingestion"},
     "task_drain_retry_queue": {"title": "Rattrapage File d'Attente", "icon": "🔁", "action_url": "/admin/ingestion"},
     "task_attachment_fetch_and_extract": {"title": "Extraction Pièces Jointes", "icon": "📦", "action_url": "/"},
@@ -38,6 +39,8 @@ def _infer_task_meta(job: Dict[str, Any]) -> Dict[str, str]:
         return {"title": "Synchronisation Profils", "icon": "🎯", "action_url": "/admin/ingestion"}
     if "ao" in msg and "attribution" in msg:
         return _TASK_META["task_backfill_ao_awards"]
+    if "attribution" in msg or "awards" in msg:
+        return _TASK_META["task_run_awards_sync"]
     if "appel" in msg or "ao" in msg:
         return _TASK_META["task_run_ao_sync"]
     if "historique" in msg or "batch" in msg or "ingestion" in msg:

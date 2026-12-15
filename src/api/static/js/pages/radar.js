@@ -4,15 +4,21 @@
 function radarPage() {
     return {
         loadingRadar: false,
+        loadingMarket: false,
+        loadingBuyers: false,
+        loadingCompetitors: false,
         radarError: '',
         _radarAbortController: null,
         _radarRequestSeq: 0,
         _restoringHistory: false,
         _popstateBound: false,
         awardsStats: null,
-        mobileTab: 'buyers',
+        mobileTab: 'market',
         showHeaderInfo: false,
         filtersOpen: false,
+        sectorDropdownOpen: false,
+        mobileSectorSheetOpen: false,
+        mobileSearchMode: 'dossier',
         marketRadar: {
             competitors: [],
             buyers: [],
@@ -120,6 +126,7 @@ function radarPage() {
         companySuggestOpen: false,
         companySuggestLoading: false,
         _companySuggestTimer: null,
+        _keywordSearchTimer: null,
         selectedBuyer: null,
         buyerDossierOpen: false,
         buyerDossierLoading: false,
@@ -132,6 +139,8 @@ function radarPage() {
         buyerDevisBandFilter: null,
         buyerDiscountBandFilter: null,
         buyerAwardSearch: '',
+        buyerAwardSort: 'date',
+        buyerAwardSortDir: 'desc',
         buyerExpandedLine: 0,
         awardModalOpen: false,
         awardModalLoading: false,
@@ -248,7 +257,7 @@ function radarPage() {
                 if (this.buyerDevisBandFilter) params.set('b_dev', this.buyerDevisBandFilter);
                 if (this.buyerDiscountBandFilter) params.set('b_disc', this.buyerDiscountBandFilter);
             } else {
-                if (this.mobileTab && this.mobileTab !== 'buyers') params.set('tab', this.mobileTab);
+                if (this.mobileTab && this.mobileTab !== 'market') params.set('tab', this.mobileTab);
                 if (this.mobileTab === 'segments' && this.segSubTab && this.segSubTab !== 'companies') {
                     params.set('s_sub', this.segSubTab);
                 }
@@ -294,7 +303,7 @@ function radarPage() {
             } else if (deepCompetitor) {
                 this.mobileTab = 'company';
             } else {
-                this.mobileTab = 'buyers';
+                this.mobileTab = 'market';
             }
 
             // Restore Competitor 360 sub-filters
@@ -540,6 +549,98 @@ function radarPage() {
             return dist.filter((m) => this.seasonalityMonthHasData(m)).length;
         },
 
+        activeMarketKpis() {
+            const ov = this.marketRadar.sectorOverview || {};
+            const nat = this.radarFilters.nature || 'all';
+            if (nat && nat !== 'all' && Array.isArray(ov.sectors)) {
+                const matchedTag = (this.natureTags || []).find((t) => t.id === nat || t.slug === nat);
+                const cleanNat = nat.toLowerCase();
+                const matched = ov.sectors.find((s) => {
+                    const sNat = String(s.nature || '').trim();
+                    const sLow = sNat.toLowerCase();
+                    if (sLow === cleanNat) return true;
+                    if (matchedTag && (sLow === String(matchedTag.label || '').toLowerCase() || sLow.includes(cleanNat))) return true;
+                    return false;
+                });
+                if (matched) {
+                    return {
+                        total_mad: matched.total_mad || 0,
+                        total_awards: matched.awards_count || 0,
+                        priced_awards: matched.priced_count || 0,
+                        priced_ratio_pct: matched.priced_ratio_pct ?? (matched.awards_count > 0 ? Math.round(((matched.priced_count || 0) / matched.awards_count) * 1000) / 10 : 0),
+                        avg_ticket_mad: matched.avg_ticket_mad || 0,
+                        median_ticket_mad: matched.median_ticket_mad ?? null,
+                        p25_ticket_mad: matched.p25_ticket_mad ?? null,
+                        p75_ticket_mad: matched.p75_ticket_mad ?? null,
+                        distinct_winners: matched.distinct_winners || 0,
+                        distinct_buyers: matched.distinct_buyers || 0,
+                        avg_devis: matched.avg_devis ?? null,
+                        devis_sample_count: matched.devis_sample_count || 0,
+                        devis_coverage_pct: matched.devis_coverage_pct ?? 0,
+                        scope_label: matched.nature || nat,
+                        is_sector_scoped: true,
+                    };
+                }
+            }
+            return {
+                total_mad: ov.total_mad || 0,
+                total_awards: ov.total_awards || 0,
+                priced_awards: ov.priced_awards || 0,
+                priced_ratio_pct: ov.priced_ratio_pct ?? 0,
+                avg_ticket_mad: ov.avg_ticket_mad || 0,
+                median_ticket_mad: ov.median_ticket_mad ?? null,
+                p25_ticket_mad: ov.p25_ticket_mad ?? null,
+                p75_ticket_mad: ov.p75_ticket_mad ?? null,
+                distinct_winners: ov.distinct_winners || 0,
+                distinct_buyers: ov.distinct_buyers || 0,
+                avg_devis: ov.avg_devis ?? null,
+                devis_sample_count: ov.devis_sample_count || 0,
+                devis_coverage_pct: ov.devis_coverage_pct ?? 0,
+                scope_label: 'Tous secteurs',
+                is_sector_scoped: false,
+            };
+        },
+
+        marketCr3ConcentrationPct() {
+            const kpis = this.activeMarketKpis();
+            const totalMad = Number(kpis.total_mad || 0);
+            const comps = Array.isArray(this.marketRadar.competitors) ? this.marketRadar.competitors : [];
+            if (totalMad <= 0 || comps.length < 3) return null;
+            const top3Sum = [...comps]
+                .sort((a, b) => Number(b.total_awarded_mad || 0) - Number(a.total_awarded_mad || 0))
+                .slice(0, 3)
+                .reduce((acc, c) => acc + Number(c.total_awarded_mad || 0), 0);
+            if (top3Sum <= 0) return null;
+            return Math.min(100, Math.round((top3Sum / totalMad) * 1000) / 10);
+        },
+
+        marketAttractivenessMeta(sec) {
+            const d = Number(sec?.avg_devis || 0);
+            if (d > 0 && d <= 2.5) return { label: '🟢 Ouvert (' + d + 'd)', cls: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' };
+            if (d > 2.5 && d <= 4.5) return { label: '🟡 Modéré (' + d + 'd)', cls: 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300' };
+            if (d > 4.5) return { label: '🔴 Dense (' + d + 'd)', cls: 'bg-amber-500/15 border-amber-500/30 text-amber-300' };
+            return null;
+        },
+
+        topMarketBuyers() {
+            return (this.marketRadar.buyers || []).slice(0, 5);
+        },
+
+        topMarketCompetitors() {
+            return (this.marketRadar.competitors || []).slice(0, 5);
+        },
+
+        homeOpenOffersUrl() {
+            const nat = this.radarFilters.nature || 'all';
+            if (nat && nat !== 'all') {
+                const foundTag = (this.natureTags || []).find((t) => t.id === nat || t.slug === nat);
+                if (foundTag && foundTag.slug && foundTag.slug !== 'all') {
+                    return '/?profile=' + encodeURIComponent(foundTag.slug);
+                }
+            }
+            return '/?profile=all';
+        },
+
         buildSeasonalityParams(sourceType) {
             const params = new URLSearchParams({
                 source_type: sourceType || this.radarFilters.sourceType || 'bdc',
@@ -553,6 +654,12 @@ function radarPage() {
                 params.set('year', this.seasonalityYear);
             } else if (this.radarFilters.period === 'year_2026') {
                 params.set('year', '2026');
+            } else if (this.radarFilters.period === '3m') {
+                params.set('months', '3');
+            } else if (this.radarFilters.period === '6m') {
+                params.set('months', '6');
+            } else if (this.radarFilters.period === '12m') {
+                params.set('months', '12');
             }
             return params;
         },
@@ -582,6 +689,9 @@ function radarPage() {
             const signal = controller.signal;
 
             this.loadingRadar = true;
+            this.loadingMarket = true;
+            this.loadingBuyers = true;
+            this.loadingCompetitors = true;
             this.radarError = '';
             if (!opts?.skipUrlSync) {
                 this.syncUrl('push');
@@ -631,79 +741,125 @@ function radarPage() {
                 }
 
                 const period = this.radarFilters.period;
-                if (period === '3m') { compParams.set('months', '3'); sectorParams.set('months', '3'); aoParams.set('months', '3'); }
-                else if (period === '6m') { compParams.set('months', '6'); sectorParams.set('months', '6'); aoParams.set('months', '6'); }
-                else if (period === '12m') { compParams.set('months', '12'); sectorParams.set('months', '12'); aoParams.set('months', '12'); }
-                else if (period === 'year_2026') {
+                if (period === '3m') {
+                    compParams.set('months', '3'); sectorParams.set('months', '3'); aoParams.set('months', '3'); buyerParams.set('months', '3');
+                } else if (period === '6m') {
+                    compParams.set('months', '6'); sectorParams.set('months', '6'); aoParams.set('months', '6'); buyerParams.set('months', '6');
+                } else if (period === '12m') {
+                    compParams.set('months', '12'); sectorParams.set('months', '12'); aoParams.set('months', '12'); buyerParams.set('months', '12');
+                } else if (period === 'year_2026') {
                     compParams.set('year', '2026');
                     sectorParams.set('year', '2026');
                     aoParams.set('year', '2026');
                     buyerParams.set('year', '2026');
                 }
 
+                const isStale = () => signal.aborted || reqSeq !== this._radarRequestSeq;
                 const needStats = this.awardsStats === null;
-                const requests = [
-                    window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString(), { signal }),
-                    window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal }),
-                    window.BergagAPI.get('/api/analytics/sector-overview?' + sectorParams.toString(), { signal }),
-                    window.BergagAPI.get('/api/analytics/seasonality?' + seasonParams.toString(), { signal }),
-                    needStats ? window.BergagAPI.get('/api/admin/ingestion/awards/stats', { signal }) : Promise.resolve(null),
-                ];
-                if (sourceType !== 'bdc') {
-                    requests.push(window.BergagAPI.get('/api/analytics/ao-awards?' + aoParams.toString(), { signal }));
-                }
 
-                const responses = await Promise.all(requests);
-                const [compRes, buyerRes, sectorRes, seasonRes, statsRes, aoRes] = responses;
+                const compPromise = window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString(), { signal })
+                    .then(async (compRes) => {
+                        if (isStale()) return compRes;
+                        if (compRes && compRes.ok) {
+                            this.marketRadar.competitors = await compRes.json();
+                        } else if (compRes && !this.radarError) {
+                            this.radarError = `Certaines données Radar n'ont pas pu être chargées (HTTP ${compRes.status}).`;
+                        }
+                        return compRes;
+                    })
+                    .finally(() => { if (!isStale()) this.loadingCompetitors = false; });
 
-                if (signal.aborted || reqSeq !== this._radarRequestSeq) return;
+                const buyerPromise = window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal })
+                    .then(async (buyerRes) => {
+                        if (isStale()) return buyerRes;
+                        if (buyerRes && buyerRes.ok) {
+                            this.marketRadar.buyers = await buyerRes.json();
+                        } else {
+                            this.marketRadar.buyers = [];
+                            if (buyerRes && !this.radarError) {
+                                this.radarError = `Certaines données Radar n'ont pas pu être chargées (HTTP ${buyerRes.status}).`;
+                            }
+                        }
+                        return buyerRes;
+                    })
+                    .finally(() => { if (!isStale()) this.loadingBuyers = false; });
 
-                const failed = [compRes, buyerRes].filter((r) => r && !r.ok);
-                if (compRes && compRes.ok) this.marketRadar.competitors = await compRes.json();
-                if (buyerRes && buyerRes.ok) {
-                    this.marketRadar.buyers = await buyerRes.json();
-                } else {
-                    this.marketRadar.buyers = [];
-                }
-                if (sectorRes && sectorRes.ok) {
-                    const secData = await sectorRes.json();
-                    this.marketRadar.sectorOverview = secData;
-                    if (secData?.default_metric) {
-                        this.marketSectorMetric = secData.default_metric;
-                    }
-                    if (Array.isArray(secData?.catalog) && secData.catalog.length > 0) {
-                        this.natureTags = secData.catalog;
-                    }
-                }
-                if (seasonRes && seasonRes.ok) {
-                    const seasonData = await seasonRes.json();
-                    this.marketRadar.seasonality = seasonData;
-                    if (!this._userPickedSeasonalityMetric && seasonData?.default_metric) {
-                        this.seasonalityMetric = seasonData.default_metric;
-                    }
-                }
-                if (statsRes && statsRes.ok) this.awardsStats = await statsRes.json();
+                const sectorPromise = window.BergagAPI.get('/api/analytics/sector-overview?' + sectorParams.toString(), { signal })
+                    .then(async (sectorRes) => {
+                        if (isStale()) return sectorRes;
+                        if (sectorRes && sectorRes.ok) {
+                            const secData = await sectorRes.json();
+                            this.marketRadar.sectorOverview = secData;
+                            if (secData?.default_metric) this.marketSectorMetric = secData.default_metric;
+                            if (Array.isArray(secData?.catalog) && secData.catalog.length > 0) this.natureTags = secData.catalog;
+                        }
+                        return sectorRes;
+                    });
+
+                const seasonPromise = window.BergagAPI.get('/api/analytics/seasonality?' + seasonParams.toString(), { signal })
+                    .then(async (seasonRes) => {
+                        if (isStale()) return seasonRes;
+                        if (seasonRes && seasonRes.ok) {
+                            const seasonData = await seasonRes.json();
+                            this.marketRadar.seasonality = seasonData;
+                            if (!this._userPickedSeasonalityMetric && seasonData?.default_metric) {
+                                this.seasonalityMetric = seasonData.default_metric;
+                            }
+                        }
+                        return seasonRes;
+                    });
+
+                const marketCorePromise = Promise.all([sectorPromise, seasonPromise])
+                    .finally(() => { if (!isStale()) this.loadingMarket = false; });
+
+                const statsPromise = needStats
+                    ? window.BergagAPI.get('/api/admin/ingestion/awards/stats', { signal }).then(async (statsRes) => {
+                        if (!isStale() && statsRes && statsRes.ok) this.awardsStats = await statsRes.json();
+                        return statsRes;
+                    })
+                    : Promise.resolve(null);
+
+                const aoPromise = sourceType !== 'bdc'
+                    ? window.BergagAPI.get('/api/analytics/ao-awards?' + aoParams.toString(), { signal }).then(async (aoRes) => {
+                        if (isStale()) return aoRes;
+                        if (aoRes && aoRes.ok) {
+                            const aoData = await aoRes.json();
+                            this.marketRadar.aoAwards = Array.isArray(aoData.items) ? aoData.items : [];
+                            this.marketRadar.aoAwardsTotalCount = Number(aoData.total_count || this.marketRadar.aoAwards.length || 0);
+                            this.marketRadar.aoAwardsPricedCount = Number(aoData.priced_count || 0);
+                            this.marketRadar.aoAwardsTotalMad = Number(aoData.total_amount_mad || 0);
+                            this.marketRadar.aoAwardsTotalEstMad = Number(aoData.total_estimation_mad || 0);
+                        }
+                        return aoRes;
+                    })
+                    : (() => {
+                        this.marketRadar.aoAwards = [];
+                        this.marketRadar.aoAwardsTotalCount = 0;
+                        this.marketRadar.aoAwardsPricedCount = 0;
+                        this.marketRadar.aoAwardsTotalMad = 0;
+                        this.marketRadar.aoAwardsTotalEstMad = 0;
+                        return Promise.resolve(null);
+                    })();
+
                 this.fetchDataQuality(sourceType);
                 if (this.mobileTab === 'segments') {
                     this.fetchSegmentation(true);
                 }
-                if (sourceType !== 'bdc' && aoRes && aoRes.ok) {
-                    const aoData = await aoRes.json();
-                    this.marketRadar.aoAwards = Array.isArray(aoData.items) ? aoData.items : [];
-                    this.marketRadar.aoAwardsTotalCount = Number(aoData.total_count || this.marketRadar.aoAwards.length || 0);
-                    this.marketRadar.aoAwardsPricedCount = Number(aoData.priced_count || 0);
-                    this.marketRadar.aoAwardsTotalMad = Number(aoData.total_amount_mad || 0);
-                    this.marketRadar.aoAwardsTotalEstMad = Number(aoData.total_estimation_mad || 0);
-                } else {
-                    this.marketRadar.aoAwards = [];
-                    this.marketRadar.aoAwardsTotalCount = 0;
-                    this.marketRadar.aoAwardsPricedCount = 0;
-                    this.marketRadar.aoAwardsTotalMad = 0;
-                    this.marketRadar.aoAwardsTotalEstMad = 0;
+
+                // Progressive unlock: unblock UI as soon as the active workspace finishes loading
+                const activeWait = this.mobileTab === 'market'
+                    ? [marketCorePromise]
+                    : this.mobileTab === 'buyers'
+                        ? [buyerPromise]
+                        : this.mobileTab === 'competitors'
+                            ? [compPromise]
+                            : [marketCorePromise, buyerPromise, compPromise];
+
+                await Promise.all(activeWait);
+                if (!isStale()) {
+                    this.loadingRadar = false;
                 }
-                if (failed.length > 0) {
-                    this.radarError = `Certaines données Radar n'ont pas pu être chargées (HTTP ${failed[0].status}).`;
-                }
+                await Promise.all([marketCorePromise, compPromise, buyerPromise, statsPromise, aoPromise]);
             } catch (e) {
                 if (e && e.name === 'AbortError') return;
                 this.radarError = 'Erreur réseau lors du chargement du Radar.';
@@ -711,6 +867,9 @@ function radarPage() {
             } finally {
                 if (reqSeq === this._radarRequestSeq) {
                     this.loadingRadar = false;
+                    this.loadingMarket = false;
+                    this.loadingBuyers = false;
+                    this.loadingCompetitors = false;
                 }
             }
         },
@@ -1209,6 +1368,51 @@ function radarPage() {
             });
         },
 
+        getSelectedNatureLabel(short = false) {
+            const id = this.radarFilters.nature || 'all';
+            if (!id || id === 'all') return 'Tous secteurs';
+            const found = (this.natureTags || []).find((t) => t.id === id || t.slug === id);
+            if (!found) return id;
+            return short ? (found.short_label || found.label || id) : (found.label || found.short_label || id);
+        },
+
+        selectRadarNature(natureId) {
+            this.radarFilters.nature = natureId || 'all';
+            this.sectorDropdownOpen = false;
+            this.mobileSectorSheetOpen = false;
+            this.fetchMarketRadar();
+        },
+
+        scheduleKeywordSearch() {
+            clearTimeout(this._keywordSearchTimer);
+            this._keywordSearchTimer = setTimeout(() => {
+                this.searchByKeyword();
+            }, 350);
+        },
+
+        clearKeywordSearch() {
+            clearTimeout(this._keywordSearchTimer);
+            this.radarFilters.keyword = '';
+            this.searchByKeyword();
+        },
+
+        clearCompanySearch() {
+            clearTimeout(this._companySuggestTimer);
+            this.companyQuery = '';
+            this.companySuggestions = [];
+            this.buyerSuggestions = [];
+            this.companySuggestOpen = false;
+        },
+
+        async searchKeywordFromQuery(rawText) {
+            const q = String(rawText || '').trim();
+            this.companySuggestOpen = false;
+            if (!q) return;
+            this.radarFilters.keyword = q;
+            this.mobileSearchMode = 'keyword';
+            await this.searchByKeyword();
+        },
+
         async searchByKeyword() {
             if (this.mobileTab === 'company') {
                 this.mobileTab = (this.previousRadarTab && this.previousRadarTab !== 'company') ? this.previousRadarTab : 'buyers';
@@ -1260,7 +1464,7 @@ function radarPage() {
                 this.companySuggestions = Array.isArray(compRows) ? compRows : [];
                 this.buyerSuggestions = Array.isArray(buyerRows) ? buyerRows : [];
                 const totalHits = this.companySuggestions.length + this.buyerSuggestions.length;
-                this.companySuggestOpen = totalHits > 0;
+                this.companySuggestOpen = totalHits > 0 || q.length >= 2;
 
                 if (openTopOnExact && totalHits > 0) {
                     const qLow = q.toLowerCase();
@@ -1498,6 +1702,8 @@ function radarPage() {
                 this.buyerDevisBandFilter = null;
                 this.buyerDiscountBandFilter = null;
                 this.buyerAwardSearch = '';
+                this.buyerAwardSort = 'date';
+                this.buyerAwardSortDir = 'desc';
                 this.buyerExpandedLine = 0;
             }
             if (yearOverride !== undefined) this.buyerDashboardYear = yearOverride;
@@ -1520,6 +1726,20 @@ function radarPage() {
             }
         },
 
+        setBuyerAwardSort(key) {
+            if (this.buyerAwardSort === key) {
+                this.buyerAwardSortDir = this.buyerAwardSortDir === 'desc' ? 'asc' : 'desc';
+                return;
+            }
+            this.buyerAwardSort = key;
+            this.buyerAwardSortDir = key === 'devis' ? 'asc' : 'desc';
+        },
+
+        _parseFrDateNum(ddmmyyyy) {
+            const m = String(ddmmyyyy || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+            return m ? Number(`${m[3]}${m[2]}${m[1]}`) : 0;
+        },
+
         get filteredBuyerAwards() {
             const list = this.selectedBuyer?.recent_awards || [];
             const sec = this.buyerSectorFilter;
@@ -1528,7 +1748,7 @@ function radarPage() {
             const dBand = this.buyerDevisBandFilter;
             const discBand = this.buyerDiscountBandFilter;
             const q = String(this.buyerAwardSearch || '').trim().toLowerCase();
-            return list.filter((w) => {
+            const filtered = list.filter((w) => {
                 if (sec && sec !== 'all' && w.ligne_label !== sec) return false;
                 if (mo && this._awardMonth(w.awarded_at) !== mo) return false;
                 if (band && !this._matchesAmountBand(w.amount_ttc, band)) return false;
@@ -1539,6 +1759,42 @@ function radarPage() {
                     if (!hay.includes(q)) return false;
                 }
                 return true;
+            });
+            const sortKey = this.buyerAwardSort || 'date';
+            const dir = this.buyerAwardSortDir === 'asc' ? 1 : -1;
+            const valAmt = (x) => (Number(x?.amount_ttc || 0) > 0 ? Number(x.amount_ttc) : Number(x?.estimation_mad || 0));
+            const auditScore = (x) => {
+                let s = 0;
+                const src = String(x?.art91_classification_source || '').toLowerCase();
+                const ms = String(x?.legal_nature_match_status || x?.suggested_match_status || '').toLowerCase();
+                if (!x?.legal_nature_code || x.legal_nature_code === 'unresolved' || src === 'unresolved') s += 3;
+                if (x?.art91_is_tentative || ms === 'review' || src === 'yaml_review' || src === 'near_fallback') s += 2;
+                if (x?.multi_nature_flag) s += 1;
+                return s;
+            };
+            return [...filtered].sort((a, b) => {
+                if (sortKey === 'amount') {
+                    const diff = valAmt(a) - valAmt(b);
+                    if (diff !== 0) return diff * dir;
+                    return (this._parseFrDateNum(b.awarded_at) - this._parseFrDateNum(a.awarded_at));
+                }
+                if (sortKey === 'devis') {
+                    const da = a.devis_count !== null && a.devis_count !== undefined ? Number(a.devis_count) : null;
+                    const db = b.devis_count !== null && b.devis_count !== undefined ? Number(b.devis_count) : null;
+                    if (da === null && db !== null) return 1;
+                    if (da !== null && db === null) return -1;
+                    if (da !== null && db !== null && da !== db) return (da - db) * dir;
+                    return valAmt(b) - valAmt(a);
+                }
+                if (sortKey === 'audit') {
+                    const sa = auditScore(a);
+                    const sb = auditScore(b);
+                    if (sa !== sb) return (sa - sb) * dir;
+                    return valAmt(b) - valAmt(a);
+                }
+                const dDiff = this._parseFrDateNum(a.awarded_at) - this._parseFrDateNum(b.awarded_at);
+                if (dDiff !== 0) return dDiff * dir;
+                return valAmt(b) - valAmt(a);
             });
         },
 

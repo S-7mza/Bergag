@@ -1212,11 +1212,10 @@ async def restart_ingestion_service(
     except Exception:
         pass
     try:
-        from src.engine.awards_batch_manager import awards_batch_manager
+        from src.ingestion.batches.manager import awards_batch_manager
 
         if awards_batch_manager:
-            awards_batch_manager._abort_requested = True
-            awards_batch_manager._running = False
+            awards_batch_manager.abort_sync(user_name=actor)
     except Exception:
         pass
 

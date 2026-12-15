@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261215c"></script>
+<script src="/static/js/pages/radar.js?v=20261215f"></script>
 {% endblock %}
 
 {% block content %}
@@ -44,6 +44,62 @@
             </div>
 
             <div class="w-full lg:w-auto flex items-center justify-end gap-2">
+                <!-- Desktop Sector Picker Dropdown (Home Design Pattern, default = Tous) -->
+                <div class="hidden sm:block relative" @click.outside="sectorDropdownOpen = false">
+                    <button type="button"
+                            id="radar-sector-dropdown-btn"
+                            @click="sectorDropdownOpen = !sectorDropdownOpen"
+                            :aria-expanded="sectorDropdownOpen ? 'true' : 'false'"
+                            class="min-h-[40px] flex items-center bg-slate-950 hover:bg-slate-900 px-3 py-1.5 rounded-xl border text-xs shadow-sm transition-all text-white gap-2 max-w-[230px] lg:max-w-[270px]"
+                            :class="(radarFilters.nature && radarFilters.nature !== 'all') ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-slate-800 hover:border-slate-700'">
+                        <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <use href="#i-globe"/>
+                        </svg>
+                        <span class="text-slate-500 text-[11px] font-medium shrink-0">Secteur :</span>
+                        <span class="font-semibold truncate text-slate-100" x-text="getSelectedNatureLabel(true)">Tous secteurs</span>
+                        <svg class="w-3.5 h-3.5 text-slate-400 shrink-0 ml-auto transition-transform" :class="sectorDropdownOpen ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                        </svg>
+                    </button>
+
+                    <div x-show="sectorDropdownOpen" x-cloak
+                         x-transition:enter="transition ease-out duration-100"
+                         x-transition:enter-start="opacity-0 scale-95"
+                         x-transition:enter-end="opacity-100 scale-100"
+                         x-transition:leave="transition ease-in duration-75"
+                         x-transition:leave-start="opacity-100 scale-100"
+                         x-transition:leave-end="opacity-0 scale-95"
+                         class="absolute right-0 lg:left-0 mt-1.5 w-80 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl z-50 p-1.5 max-h-96 overflow-y-auto">
+                        <div class="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800/80 mb-1 flex items-center justify-between gap-2">
+                            <span>Choisir un Secteur</span>
+                            <span class="text-emerald-400 font-mono" x-text="natureTags.filter(t => t.id !== 'all').length + ' secteurs'"></span>
+                        </div>
+                        <div class="space-y-0.5">
+                            <button type="button" @click="selectRadarNature('all')"
+                                    :class="(!radarFilters.nature || radarFilters.nature === 'all') ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30' : 'text-slate-200 hover:bg-slate-800/80 border border-transparent'"
+                                    class="w-full text-left px-2.5 py-2 rounded-xl text-xs flex items-center gap-2.5 transition-colors">
+                                <span class="w-7 h-7 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-center shrink-0">
+                                    <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-globe"/></svg>
+                                </span>
+                                <div class="flex-1 min-w-0">
+                                    <div class="truncate text-xs font-semibold">Tous les Secteurs</div>
+                                    <div class="text-[10px] text-emerald-400/90 font-medium mt-0.5 truncate">Vue transversale &bull; Aucun filtre secteur</div>
+                                </div>
+                                <span x-show="!radarFilters.nature || radarFilters.nature === 'all'" class="text-emerald-400 font-bold text-xs shrink-0">✓</span>
+                            </button>
+                            <div class="my-1 border-t border-slate-800/70"></div>
+                            <template x-for="tag in natureTags.filter(t => t.id !== 'all')" :key="'desk-sec-' + tag.id">
+                                <button type="button" @click="selectRadarNature(tag.id)"
+                                        :class="radarFilters.nature === tag.id ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30' : 'text-slate-200 hover:bg-slate-800/80 border border-transparent'"
+                                        class="w-full text-left px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors">
+                                    <span class="truncate font-medium" x-text="tag.label"></span>
+                                    <span x-show="radarFilters.nature === tag.id" class="text-emerald-400 font-bold text-xs shrink-0">✓</span>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Global Contract Scope Switcher: BDC | AO | Tout (40px tactile targets) -->
                 <div class="w-full lg:w-auto grid grid-cols-3 lg:inline-flex items-center rounded-xl bg-slate-950/90 border border-slate-800 p-1 gap-1 shadow-inner"
                      role="group" aria-label="Périmètre contrats">
@@ -133,41 +189,71 @@
         </div>
     </div>
 
-    <!-- Unified Search (Object + Direct Company Dashboard Search) + Global Sector Rail -->
-    <div class="bg-slate-900/95 rounded-2xl border border-slate-800/90 p-3 sm:p-4 shadow-lg space-y-2.5">
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-2.5 items-center">
-            <!-- Object / Product Search -->
-            <div class="w-full min-w-0 flex items-center gap-2">
-                <div class="relative flex-1 min-w-0">
-                    <label for="radar-keyword" class="sr-only">Objet, produit ou mot-clé</label>
-                    <input id="radar-keyword"
-                           type="search"
-                           x-model="radarFilters.keyword"
-                           @keydown.enter="searchByKeyword()"
-                           placeholder="🔍 Objet, produit (ex: pc, caméra, serveur...)"
-                           class="block w-full min-w-0 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 outline-none focus:border-indigo-500/60" />
-                </div>
-                <button type="button"
-                        @click="searchByKeyword()"
-                        class="min-h-[38px] px-3.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl shrink-0">
-                    Chercher
-                </button>
+    <!-- Attached Mobile Sector Bar (Exact Home AO/Avis Pattern · Default: Tous) -->
+    <div class="sm:hidden -mt-3 px-1">
+        <button type="button"
+                id="radar-mobile-sector-btn"
+                @click="mobileSectorSheetOpen = true"
+                aria-label="Changer le secteur métier"
+                class="w-full min-h-[42px] px-3 py-2 rounded-t-none rounded-b-2xl bg-[#11141b] border border-t-0 border-emerald-500/35 hover:border-emerald-400/60 flex items-center justify-between gap-2 shadow-md tap-scale text-left">
+            <div class="flex items-center gap-2 min-w-0">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <use href="#i-globe"/>
+                </svg>
+                <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 shrink-0">Secteur :</span>
+                <span class="text-xs font-bold text-white truncate" x-text="getSelectedNatureLabel()">Tous secteurs</span>
             </div>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold shrink-0">
+                <span>Changer</span>
+                <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+            </span>
+        </button>
+    </div>
 
-            <!-- Direct Company + Buyer Dashboard Search + Filters -->
-            <div class="w-full min-w-0 flex items-center gap-2" @click.outside="companySuggestOpen = false">
-                <div class="relative flex-1 min-w-0">
+    <!-- Streamlined Search & Progressive-Disclosure Filter Bar (Home Pattern) -->
+    <div class="bg-slate-900/95 rounded-2xl border border-slate-800/90 p-2.5 sm:p-3.5 shadow-lg space-y-2">
+        <!-- Mobile Mode Switcher (avoids 2 stacked search bars & big buttons on phone) -->
+        <div class="md:hidden flex items-center gap-1 bg-slate-950/90 p-1 rounded-xl border border-slate-800/90 text-[11px] font-semibold">
+            <button type="button"
+                    @click="mobileSearchMode = 'dossier'"
+                    :class="mobileSearchMode === 'dossier' ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 font-bold' : 'text-slate-400 border border-transparent'"
+                    class="flex-1 py-1.5 px-2 rounded-lg transition-colors truncate">
+                🏢 Société / Acheteur (360°)
+            </button>
+            <button type="button"
+                    @click="mobileSearchMode = 'keyword'"
+                    :class="mobileSearchMode === 'keyword' ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-500/40 font-bold' : 'text-slate-400 border border-transparent'"
+                    class="flex-1 py-1.5 px-2 rounded-lg transition-colors truncate">
+                🔎 Objet / Mot-clé
+            </button>
+        </div>
+
+        <div class="flex items-center gap-2 min-w-0">
+            <div class="flex-1 min-w-0 flex flex-col md:flex-row items-stretch md:items-center gap-2">
+                <!-- Direct Company + Buyer 360° Search (Primary on mobile when mobileSearchMode === 'dossier') -->
+                <div class="relative flex-1 min-w-0"
+                     :class="mobileSearchMode === 'dossier' ? 'block' : 'hidden md:block'"
+                     @click.outside="companySuggestOpen = false">
                     <label for="radar-company-search" class="sr-only">Rechercher une société ou un acheteur public pour ouvrir son dashboard</label>
+                    <svg class="w-4 h-4 text-emerald-400/80 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
                     <input id="radar-company-search"
                            type="search"
                            x-model="companyQuery"
                            @input="scheduleCompanySearch()"
-                           @focus="if (companySuggestions.length || buyerSuggestions.length) companySuggestOpen = true"
+                           @focus="if (companySuggestions.length || buyerSuggestions.length || (companyQuery || '').trim().length >= 2) companySuggestOpen = true"
                            @keydown.enter.prevent="searchCompanies(true)"
-                           placeholder="🔍 Dashboard Société ou Acheteur (ex: DISWAY, CHU, CNSS...)"
-                           class="block w-full min-w-0 px-3 py-2 bg-slate-950 border border-emerald-500/30 rounded-xl text-xs text-slate-100 outline-none focus:border-emerald-400" />
+                           placeholder="Société ou Acheteur 360° (DISWAY, CHU...)"
+                           class="block w-full min-w-0 min-h-[42px] md:min-h-[38px] pl-9 pr-10 py-2 bg-slate-950 border border-emerald-500/30 rounded-xl text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-400 transition-colors" />
+                    <button type="button"
+                            x-show="(companyQuery || '').trim().length > 0 && !companySuggestLoading" x-cloak
+                            @click="clearCompanySearch()"
+                            aria-label="Effacer la recherche société ou acheteur"
+                            class="absolute right-1 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-slate-400 hover:text-white text-base leading-none">&times;</button>
+                    <span x-show="companySuggestLoading" x-cloak
+                          class="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-emerald-300 animate-pulse">⏳</span>
+
                     <!-- Live Company + Public Buyer Suggestions Popover -->
-                    <div x-show="companySuggestOpen && (companySuggestions.length > 0 || buyerSuggestions.length > 0)" x-cloak
+                    <div x-show="companySuggestOpen && (companySuggestions.length > 0 || buyerSuggestions.length > 0 || (companyQuery || '').trim().length >= 2)" x-cloak
                          class="absolute left-0 right-0 mt-1.5 z-40 rounded-2xl bg-slate-900 border border-slate-700/90 shadow-2xl overflow-hidden max-h-80 overflow-y-auto divide-y divide-slate-800/70">
                         <div x-show="buyerSuggestions.length > 0">
                             <div class="px-3 py-1.5 bg-slate-950/90 text-[10px] font-mono uppercase tracking-wider text-emerald-300 font-bold border-b border-slate-800/80">
@@ -205,53 +291,48 @@
                                 </button>
                             </template>
                         </div>
+                        <button type="button"
+                                x-show="(companyQuery || '').trim().length >= 2"
+                                @click="searchKeywordFromQuery(companyQuery)"
+                                class="w-full text-left px-3 py-2.5 bg-indigo-950/35 hover:bg-indigo-900/45 text-xs text-indigo-200 flex items-center justify-between gap-2 transition-colors">
+                            <span class="truncate font-semibold" x-text="'🔎 Filtrer les marchés contenant « ' + (companyQuery || '').trim() + ' »'"></span>
+                            <span class="text-[10px] font-mono text-indigo-300 shrink-0">Entrer →</span>
+                        </button>
                     </div>
                 </div>
-                <button type="button"
-                        @click="searchCompanies(true)"
-                        :disabled="companySuggestLoading"
-                        class="min-h-[38px] px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shrink-0">
-                    <span x-text="companySuggestLoading ? '⏳' : 'Analyser'"></span>
-                </button>
-                <button type="button"
-                        @click="filtersOpen = !filtersOpen"
-                        :aria-expanded="filtersOpen ? 'true' : 'false'"
-                        class="min-h-[38px] px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1 shrink-0 transition-colors"
-                        :class="filtersOpen || activeFilterCount() > 0 ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300' : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'">
-                    <span>⚙</span>
-                    <span class="hidden sm:inline">Filtres</span>
-                    <span x-show="activeFilterCount() > 0"
-                          class="px-1.5 py-0.2 rounded-full bg-indigo-500 text-white text-[10px] font-mono font-bold"
-                          x-text="activeFilterCount()"></span>
-                </button>
-            </div>
-        </div>
 
-        <!-- Global Sector Filter Grid (All sectors visible cleanly via flex-wrap; zero hidden horizontal scroll) -->
-        <div class="space-y-1.5 pt-0.5">
-            <div class="flex items-center justify-between gap-2 text-[10px]">
-                <span class="font-mono font-bold uppercase tracking-wider text-slate-400">
-                    Secteurs (<span x-text="natureTags.length"></span>)
-                </span>
-                <button type="button"
-                        x-show="radarFilters.nature !== 'all'" x-cloak
-                        @click="radarFilters.nature = 'all'; fetchMarketRadar()"
-                        class="font-semibold text-indigo-300 hover:text-indigo-200">
-                    ✕ Tous secteurs
-                </button>
-            </div>
-            <div id="radar-sector-filters" class="flex flex-wrap items-center gap-1.5">
-                <template x-for="tag in natureTags" :key="tag.id">
+                <!-- Object / Product Keyword Filter (Live Debounce + Clear) -->
+                <div class="relative flex-1 min-w-0"
+                     :class="mobileSearchMode === 'keyword' ? 'block' : 'hidden md:block'">
+                    <label for="radar-keyword" class="sr-only">Objet, produit ou mot-clé</label>
+                    <svg class="w-4 h-4 text-indigo-400/80 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                    <input id="radar-keyword"
+                           type="search"
+                           x-model="radarFilters.keyword"
+                           @input="scheduleKeywordSearch()"
+                           @keydown.enter.prevent="searchByKeyword()"
+                           placeholder="Objet, produit (pc, caméra, serveur...)"
+                           class="block w-full min-w-0 min-h-[42px] md:min-h-[38px] pl-9 pr-9 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-indigo-500/60 transition-colors" />
                     <button type="button"
-                            @click="radarFilters.nature = tag.id; fetchMarketRadar()"
-                            :class="radarFilters.nature === tag.id
-                                ? 'bg-indigo-600 text-white border-indigo-500 font-semibold shadow-sm'
-                                : 'bg-slate-950 text-slate-300 hover:text-white hover:border-slate-700 border-slate-800'"
-                            class="px-2.5 py-1.5 rounded-xl border text-[11px] leading-tight transition-colors"
-                            :title="tag.label"
-                            x-text="tag.short_label || tag.label"></button>
-                </template>
+                            x-show="(radarFilters.keyword || '').trim().length > 0" x-cloak
+                            @click="clearKeywordSearch()"
+                            aria-label="Effacer le mot-clé"
+                            class="absolute right-1 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-slate-400 hover:text-white text-base leading-none">&times;</button>
+                </div>
             </div>
+
+            <!-- Filters Trigger (Always aligned right on 1 row on both mobile & desktop) -->
+            <button type="button"
+                    @click="filtersOpen = !filtersOpen"
+                    :aria-expanded="filtersOpen ? 'true' : 'false'"
+                    class="min-h-[42px] md:min-h-[38px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+                    :class="(filtersOpen || activeFiltersCount() > 0) ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300' : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
+                <span>Filtres</span>
+                <span x-show="activeFiltersCount() > 0" x-cloak
+                      class="px-1.5 py-0.5 rounded-full bg-indigo-500 text-white text-[10px] font-mono font-bold leading-none"
+                      x-text="activeFiltersCount()"></span>
+            </button>
         </div>
 
         <!-- Collapsible Advanced Filters -->
@@ -391,8 +472,17 @@
         </div>
     </div>
 
-    <!-- Primary Single-Row Workspace Switch (scrollable on mobile, 4 equal columns on desktop) -->
+    <!-- Primary Single-Row Workspace Switch (Marché default landing tab; scrollable on mobile, 4 equal columns on desktop) -->
     <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:grid sm:grid-cols-4 bg-slate-900/95 p-1 rounded-2xl border border-slate-800/90 shadow-md">
+        <button type="button"
+                @click="setMobileTab('market')"
+                :class="mobileTab === 'market'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-bold shadow-sm'
+                    : 'text-slate-400 hover:text-white border-transparent'"
+                class="min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors">
+            <span>📊</span>
+            <span class="whitespace-nowrap">Marché</span>
+        </button>
         <button type="button"
                 @click="setMobileTab('buyers')"
                 :class="mobileTab === 'buyers'
@@ -401,7 +491,8 @@
                 class="min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors">
             <span>🏛️</span>
             <span class="whitespace-nowrap">Acheteurs</span>
-            <span class="font-mono text-[10px] opacity-75" x-text="'(' + marketRadar.buyers.length + ')'"></span>
+            <span class="font-mono text-[10px] opacity-75"
+                  x-text="marketRadar.buyers.length >= 30 ? '(Top 30)' : ('(' + marketRadar.buyers.length + ')')"></span>
         </button>
         <button type="button"
                 @click="setMobileTab('competitors')"
@@ -411,16 +502,8 @@
                 class="min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors">
             <span>🏆</span>
             <span class="whitespace-nowrap">Concurrents</span>
-            <span class="font-mono text-[10px] opacity-75" x-text="'(' + marketRadar.competitors.length + ')'"></span>
-        </button>
-        <button type="button"
-                @click="setMobileTab('market')"
-                :class="mobileTab === 'market'
-                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-bold shadow-sm'
-                    : 'text-slate-400 hover:text-white border-transparent'"
-                class="min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] sm:text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors">
-            <span>📊</span>
-            <span class="whitespace-nowrap">Marché</span>
+            <span class="font-mono text-[10px] opacity-75"
+                  x-text="marketRadar.competitors.length >= 30 ? '(Top 30)' : ('(' + marketRadar.competitors.length + ')')"></span>
         </button>
         <button type="button"
                 @click="openSegmentationTab()"
@@ -641,45 +724,68 @@
             </div>
     </div>
 
-    <!-- Workspace 3: Pre-Sales Market & Sector Situation + Seasonality -->
+    <!-- Workspace 1: Decision-Ready Market & Sector Intelligence Cockpit (Default Landing Tab) -->
     <div x-show="mobileTab === 'market'" x-cloak class="space-y-4">
-        <!-- 4 KPI Summary Tiles -->
+        <!-- Active Market Scope Bar + 1-Click Bridge to Open Opportunities (Home Feed) -->
+        <div class="bg-slate-900/90 rounded-2xl border border-slate-800/90 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div class="flex flex-wrap items-center gap-1.5 text-slate-300 font-mono text-[10px]">
+                <span class="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-emerald-300 font-bold"
+                      x-text="activeMarketKpis().scope_label"></span>
+                <span class="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-slate-300"
+                      x-text="formatTrustScopeLabel()"></span>
+                <span x-show="loadingMarket" x-cloak class="text-amber-300 animate-pulse">Actualisation...</span>
+            </div>
+            <a :href="homeOpenOffersUrl()"
+               class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 font-bold text-[11px] transition-colors shrink-0">
+                <span>📢</span>
+                <span>Voir les offres ouvertes (Accueil)</span>
+                <span>→</span>
+            </a>
+        </div>
+
+        <!-- 4 Decision KPI Summary Tiles (Dynamically Scoped to Active Sector & Period) -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
-                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Volume analysé</span>
+                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Volume observé</span>
                 <span class="block text-base sm:text-lg font-mono font-bold text-emerald-400 tabular-nums"
-                      x-text="formatCompactMad(marketRadar.sectorOverview?.total_mad || 0)"></span>
-                <span class="block text-[10px] font-mono text-slate-500"
-                      x-text="(marketRadar.sectorOverview?.total_awards || 0).toLocaleString('fr-FR') + ' attributions'"></span>
+                      x-text="formatCompactMad(activeMarketKpis().total_mad || 0)"></span>
+                <span class="block text-[10px] font-mono text-slate-400"
+                      x-text="(activeMarketKpis().total_awards || 0).toLocaleString('fr-FR') + ' attributions · ' + (activeMarketKpis().priced_ratio_pct || 0) + '% chiffrées'"></span>
             </div>
             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
-                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Ticket moyen</span>
+                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
+                      x-text="activeMarketKpis().median_ticket_mad ? 'Ticket médian (P50)' : 'Ticket moyen'"></span>
                 <span class="block text-base sm:text-lg font-mono font-bold text-cyan-300 tabular-nums"
-                      x-text="formatCompactMad(marketRadar.sectorOverview?.avg_ticket_mad || 0)"></span>
-                <span class="block text-[10px] text-slate-500"
-                      x-text="marketRadar.sectorOverview?.priced_awards !== undefined ? ('sur ' + (marketRadar.sectorOverview.priced_awards || 0).toLocaleString('fr-FR') + ' marchés chiffrés / ' + (marketRadar.sectorOverview.total_awards || 0).toLocaleString('fr-FR')) : 'Repère de chiffrage'"></span>
+                      x-text="formatCompactMad(activeMarketKpis().median_ticket_mad || activeMarketKpis().avg_ticket_mad || 0)"></span>
+                <span class="block text-[10px] font-mono text-slate-400 truncate"
+                      :title="(activeMarketKpis().p25_ticket_mad && activeMarketKpis().p75_ticket_mad) ? ('IQR P25–P75 : ' + formatCompactMad(activeMarketKpis().p25_ticket_mad) + ' – ' + formatCompactMad(activeMarketKpis().p75_ticket_mad)) : ''"
+                      x-text="'Moy: ' + formatCompactMad(activeMarketKpis().avg_ticket_mad || 0) + ((activeMarketKpis().p25_ticket_mad && activeMarketKpis().p75_ticket_mad) ? (' · IQR ' + formatCompactMad(activeMarketKpis().p25_ticket_mad) + '–' + formatCompactMad(activeMarketKpis().p75_ticket_mad)) : '')"></span>
             </div>
             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
-                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Attributaires actifs</span>
+                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Attributaires uniques</span>
                 <span class="block text-base sm:text-lg font-mono font-bold text-white tabular-nums"
-                      x-text="(marketRadar.sectorOverview?.distinct_winners || 0).toLocaleString('fr-FR')"></span>
-                <span class="block text-[10px] text-slate-500">Sociétés concurrentes</span>
+                      x-text="(activeMarketKpis().distinct_winners || 0).toLocaleString('fr-FR')"></span>
+                <span class="block text-[10px] font-mono text-slate-400"
+                      x-text="marketCr3ConcentrationPct() !== null ? ('Top 3 = ' + marketCr3ConcentrationPct() + '% (CR3)') : 'Gagnants observés'"></span>
             </div>
             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
-                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Acheteurs actifs</span>
+                <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    <span x-text="activeMarketKpis().avg_devis ? 'Concurrence &amp; Acheteurs' : 'Acheteurs actifs'"></span>
+                </span>
                 <span class="block text-base sm:text-lg font-mono font-bold text-amber-300 tabular-nums"
-                      x-text="(marketRadar.sectorOverview?.distinct_buyers || 0).toLocaleString('fr-FR')"></span>
-                <span class="block text-[10px] text-slate-500">Donneurs d'ordre</span>
+                      x-text="activeMarketKpis().avg_devis ? (activeMarketKpis().avg_devis + ' devis moy.') : (activeMarketKpis().distinct_buyers || 0).toLocaleString('fr-FR')"></span>
+                <span class="block text-[10px] font-mono text-slate-400"
+                      x-text="(activeMarketKpis().distinct_buyers || 0).toLocaleString('fr-FR') + ' acheteurs' + (activeMarketKpis().devis_sample_count > 0 ? (' · ' + activeMarketKpis().devis_coverage_pct + '% couv.') : ' · donneurs d\'ordre')"></span>
             </div>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <!-- Sector Breakdown + Cross-Sector Seasonality Matrix -->
+            <!-- Sector Breakdown + Cross-Sector Attractiveness & Seasonality Matrix -->
             <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
                 <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
                     <div>
                         <h2 class="text-xs sm:text-sm font-bold text-white">🧭 Matrice Saisonnière par Secteur</h2>
-                        <span class="text-[10px] text-slate-400">Touchez pour cibler la courbe</span>
+                        <span class="text-[10px] text-slate-400">Volume, médiane &amp; intensité concurrentielle · Touchez pour filtrer</span>
                     </div>
                     <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[10px] font-semibold" role="group" aria-label="Métrique matrice secteurs">
                         <button type="button" @click="marketSectorMetric = 'count'"
@@ -691,13 +797,17 @@
                     </div>
                 </div>
                 <div class="divide-y divide-slate-800/60">
-                    <div x-show="(marketRadar.sectorOverview?.sectors || []).length === 0" class="p-6 text-center text-xs text-slate-400">
+                    <div x-show="loadingMarket && (marketRadar.sectorOverview?.sectors || []).length === 0" class="p-4 space-y-2.5">
+                        <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                        <div class="h-14 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                    </div>
+                    <div x-show="!loadingMarket && (marketRadar.sectorOverview?.sectors || []).length === 0" class="p-6 text-center text-xs text-slate-400">
                         Aucune donnée sectorielle disponible pour ces filtres.
                     </div>
                     <template x-for="sec in (marketRadar.sectorOverview?.sectors || [])" :key="sec.nature">
                         <button type="button"
                                 @click="radarFilters.nature = (radarFilters.nature === sec.nature ? 'all' : sec.nature); fetchMarketRadar()"
-                                :class="radarFilters.nature === sec.nature ? 'bg-indigo-500/10' : 'hover:bg-slate-800/35'"
+                                :class="radarFilters.nature === sec.nature ? 'bg-indigo-500/15 border-l-2 border-l-indigo-400' : 'hover:bg-slate-800/35'"
                                 class="w-full text-left px-4 py-3 space-y-2 transition-colors">
                             <div class="flex items-center justify-between gap-2">
                                 <span class="text-xs font-bold text-white truncate" x-text="sec.nature"></span>
@@ -712,10 +822,12 @@
                             </div>
                             <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px] font-mono text-slate-400">
                                 <span class="tabular-nums"
-                                      x-text="((marketSectorMetric === 'count' ? (sec.share_count_pct ?? sec.share_pct) : (sec.share_mad_pct ?? sec.share_pct)) || 0) + '% · ' + (sec.priced_count < sec.awards_count ? ((sec.priced_count || 0) + '/' + sec.awards_count + ' ch.') : (sec.awards_count + ' ctr')) + ' · Moy: ' + (sec.avg_ticket_mad > 0 ? formatCompactMad(sec.avg_ticket_mad) : 'N/P')"></span>
-                                <div class="flex items-center gap-1.5">
-                                    <span x-show="sec.avg_devis" class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300"
-                                          x-text="sec.avg_devis + ' devis'"></span>
+                                      x-text="((marketSectorMetric === 'count' ? (sec.share_count_pct ?? sec.share_pct) : (sec.share_mad_pct ?? sec.share_pct)) || 0) + '% · ' + (sec.priced_count < sec.awards_count ? ((sec.priced_count || 0) + '/' + sec.awards_count + ' ch.') : (sec.awards_count + ' ctr')) + ' · ' + (sec.median_ticket_mad ? ('Méd: ' + formatCompactMad(sec.median_ticket_mad)) : ('Moy: ' + (sec.avg_ticket_mad > 0 ? formatCompactMad(sec.avg_ticket_mad) : 'N/P')))"></span>
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span x-show="marketAttractivenessMeta(sec)"
+                                          class="px-1.5 py-0.5 rounded border"
+                                          :class="marketAttractivenessMeta(sec)?.cls"
+                                          x-text="marketAttractivenessMeta(sec)?.label"></span>
                                     <span x-show="marketSectorMetric === 'count' ? (sec.peak_month_by_count || sec.peak_month) : sec.peak_month"
                                           class="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold"
                                           x-text="'Pic ' + monthShortLabel(marketSectorMetric === 'count' ? (sec.peak_month_by_count || sec.peak_month) : sec.peak_month) + ((marketSectorMetric === 'count' ? sec.q4_count_pct : sec.q4_share_pct) ? (' · T4 ' + (marketSectorMetric === 'count' ? sec.q4_count_pct : sec.q4_share_pct) + '%') : '')"></span>
@@ -750,15 +862,16 @@
                         </div>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
                             <span x-show="marketRadar.seasonality?.sweet_spot_month"
+                                  title="Mois avec le meilleur ratio opportunités / nombre de devis concurrents"
                                   class="px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono text-[10px] font-bold"
                                   x-text="'Fenêtre: ' + monthShortLabel(marketRadar.seasonality?.sweet_spot_month)"></span>
                             <span class="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-[10px] font-bold"
-                                  :title="'T4 Volume: ' + (marketRadar.seasonality?.q4_concentration_pct || 0) + '% · T4 Marchés: ' + (marketRadar.seasonality?.q4_awards_pct ?? '—') + '% · T4 Rythme/j: ' + (marketRadar.seasonality?.q4_normalized_count_pct ?? '—') + '%'"
+                                  :title="'Part du T4 (Oct–Déc) — Volume: ' + (marketRadar.seasonality?.q4_concentration_pct || 0) + '% · Marchés: ' + (marketRadar.seasonality?.q4_awards_pct ?? '—') + '% · Rythme/j: ' + (marketRadar.seasonality?.q4_normalized_count_pct ?? '—') + '%'"
                                   x-text="seasonalityMetric === 'daily_rate' && marketRadar.seasonality?.q4_normalized_count_pct != null
-                                      ? ('T4 norm: ' + marketRadar.seasonality.q4_normalized_count_pct + '%')
+                                      ? ('T4 (Oct–Déc) norm: ' + marketRadar.seasonality.q4_normalized_count_pct + '%')
                                       : (seasonalityMetric === 'count' && marketRadar.seasonality?.q4_awards_pct != null
-                                          ? ('T4: ' + marketRadar.seasonality.q4_awards_pct + '%')
-                                          : ('T4: ' + (marketRadar.seasonality?.q4_concentration_pct || 0) + '%'))"></span>
+                                          ? ('T4 (Oct–Déc): ' + marketRadar.seasonality.q4_awards_pct + '%')
+                                          : ('T4 (Oct–Déc): ' + (marketRadar.seasonality?.q4_concentration_pct || 0) + '%'))"></span>
                         </div>
                     </div>
 
@@ -813,7 +926,7 @@
                     </div>
                 </div>
                 <div class="p-4 space-y-3 flex-1 flex flex-col justify-between">
-                    <div class="grid grid-cols-12 gap-1 sm:gap-1.5 items-end h-36 pt-4">
+                    <div class="grid grid-cols-12 gap-1 sm:gap-1.5 items-end h-44 pt-4">
                         <template x-for="m in (marketRadar.seasonality?.monthly_distribution || [])" :key="m.month">
                             <div class="flex flex-col items-center justify-end h-full gap-0.5">
                                 <div class="w-full rounded-t-md transition-all"
@@ -824,14 +937,15 @@
                                              ? 'bg-cyan-400'
                                              : ([10, 11, 12].includes(Number(m.month)) ? 'bg-amber-400' : 'bg-emerald-500/80'))"
                                      :style="'height:' + seasonalityBarHeight(m) + '%'"></div>
-                                <span class="text-[9px] font-mono text-slate-300 leading-none" x-text="monthShortLabel(m.month).slice(0, 1)"></span>
+                                <span class="sm:hidden text-[9px] font-mono text-slate-300 leading-none" x-text="monthShortLabel(m.month).slice(0, 1)"></span>
+                                <span class="hidden sm:inline text-[9px] font-mono text-slate-300 leading-none" x-text="monthShortLabel(m.month)"></span>
                                 <span class="text-[8px] font-mono text-slate-500 leading-none"
                                       x-text="seasonalitySubLabel(m)"></span>
                             </div>
                         </template>
                     </div>
                     <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400 border-t border-slate-800/70 pt-2">
-                        <span x-text="seasonalityMetric === 'count' ? 'Vert/Ambre = Nb marchés · Cyan = Fenêtre faible concurrence' : (seasonalityMetric === 'avg_ticket' ? 'Ticket moyen par contrat (neutre au backfill partiel)' : (seasonalityMetric === 'daily_rate' ? 'Rythme normalisé (marchés / jour actif dans le mois)' : 'Vert/Ambre = Volume · Cyan = Fenêtre faible concurrence · Xd = Devis moy.'))"></span>
+                        <span x-text="seasonalityMetric === 'count' ? 'Vert/Ambre = Nb marchés · Cyan = Fenêtre favorable' : (seasonalityMetric === 'avg_ticket' ? 'Ticket moyen par contrat (neutre au backfill partiel)' : (seasonalityMetric === 'daily_rate' ? 'Rythme normalisé (marchés / jour actif dans le mois)' : 'Vert/Ambre = Volume · Cyan = Fenêtre favorable · Xd = Devis moy.'))"></span>
                         <div class="flex items-center gap-2">
                             <span x-show="marketRadar.seasonality?.avg_day_coverage_pct != null && marketRadar.seasonality.avg_day_coverage_pct > 0"
                                   class="px-1.5 py-0.5 rounded bg-slate-800/90 border"
@@ -844,6 +958,85 @@
                     <p x-show="marketRadar.seasonality?.seasonality_insight"
                        class="text-[11px] leading-relaxed text-slate-400 bg-slate-950/70 border border-slate-800 rounded-xl p-3"
                        x-text="marketRadar.seasonality?.seasonality_insight"></p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Contextual Top 5 Targets & Market Leaders (Synchronized with active Sector & Period) -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- Top 5 Priority Public Buyers -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
+                <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <h3 class="text-xs sm:text-sm font-bold text-white truncate">🎯 Top 5 Acheteurs à cibler</h3>
+                        <span class="text-[10px] text-slate-400">Volume, récurrence &amp; accès 360° sur le périmètre filtré</span>
+                    </div>
+                    <button type="button" @click="setMobileTab('buyers')"
+                            class="text-[11px] font-semibold text-emerald-300 hover:underline shrink-0">
+                        Tout voir →
+                    </button>
+                </div>
+                <div class="divide-y divide-slate-800/60">
+                    <div x-show="loadingBuyers && topMarketBuyers().length === 0" class="p-4 space-y-2">
+                        <div class="h-12 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                        <div class="h-12 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                    </div>
+                    <div x-show="!loadingBuyers && topMarketBuyers().length === 0" class="p-5 text-center text-xs text-slate-400">
+                        Aucun acheteur prioritaire pour ces critères.
+                    </div>
+                    <template x-for="(b, bIdx) in topMarketBuyers()" :key="'mkt-b-' + b.buyer_name">
+                        <button type="button" @click="openBuyerDashboard(b.buyer_name, 0)"
+                                class="w-full text-left px-4 py-3 hover:bg-slate-800/40 flex items-center justify-between gap-3 transition-colors">
+                            <div class="min-w-0 flex-1 space-y-0.5">
+                                <div class="flex items-center gap-1.5 min-w-0">
+                                    <span class="font-mono text-[10px] text-slate-500 shrink-0" x-text="'#' + (bIdx + 1)"></span>
+                                    <span class="text-xs font-bold text-emerald-300 truncate" x-text="b.buyer_name"></span>
+                                </div>
+                                <div class="text-[10px] font-mono text-slate-400 truncate"
+                                     x-text="(b.bdc_count ?? b.ao_count ?? 0) + ' marché(s)' + (b.hottest_ligne ? (' · ' + b.hottest_ligne) : '')"></div>
+                            </div>
+                            <span class="font-mono text-xs font-bold text-white shrink-0"
+                                  x-text="formatCompactMad(b.total_spent_mad ?? b.ao_total_mad ?? 0)"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Top 5 Market Leaders (Attributaires) -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
+                <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <h3 class="text-xs sm:text-sm font-bold text-white truncate">🏆 Top 5 Attributaires leaders</h3>
+                        <span class="text-[10px] text-slate-400">Principales sociétés gagnantes · Touchez pour ouvrir le 360°</span>
+                    </div>
+                    <button type="button" @click="setMobileTab('competitors')"
+                            class="text-[11px] font-semibold text-indigo-300 hover:underline shrink-0">
+                        Tout voir →
+                    </button>
+                </div>
+                <div class="divide-y divide-slate-800/60">
+                    <div x-show="loadingCompetitors && topMarketCompetitors().length === 0" class="p-4 space-y-2">
+                        <div class="h-12 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                        <div class="h-12 rounded-xl bg-slate-800/60 animate-pulse"></div>
+                    </div>
+                    <div x-show="!loadingCompetitors && topMarketCompetitors().length === 0" class="p-5 text-center text-xs text-slate-400">
+                        Aucun attributaire identifié pour ces critères.
+                    </div>
+                    <template x-for="(c, cIdx) in topMarketCompetitors()" :key="'mkt-c-' + c.winner_name">
+                        <button type="button" @click="openCompetitorDossier(c.winner_name, null)"
+                                class="w-full text-left px-4 py-3 hover:bg-slate-800/40 flex items-center justify-between gap-3 transition-colors">
+                            <div class="min-w-0 flex-1 space-y-0.5">
+                                <div class="flex items-center gap-1.5 min-w-0">
+                                    <span class="font-mono text-[10px] text-slate-500 shrink-0" x-text="'#' + (cIdx + 1)"></span>
+                                    <span class="text-xs font-bold text-cyan-300 truncate" x-text="c.winner_name"></span>
+                                </div>
+                                <div class="text-[10px] font-mono text-slate-400 truncate"
+                                     x-text="(c.total_wins ?? ((c.bdc_wins || 0) + (c.ao_wins || 0))) + ' victoires · Ticket moy. ' + formatCompactMad(c.avg_contract_mad || 0)"></div>
+                            </div>
+                            <span class="font-mono text-xs font-bold text-emerald-400 shrink-0"
+                                  x-text="formatCompactMad(c.total_awarded_mad || 0)"></span>
+                        </button>
+                    </template>
                 </div>
             </div>
         </div>
@@ -2043,9 +2236,32 @@
                             </button>
                         </div>
 
-                        <div x-show="buyerSubTab === 'contracts'" class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto font-mono text-[10px]">
+                        <div x-show="buyerSubTab === 'contracts'" class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto text-[10px]">
                             <input type="search" x-model="buyerAwardSearch" placeholder="Filtrer titre, titulaire, réf..."
-                                   class="flex-1 sm:w-44 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200 outline-none focus:border-emerald-500" />
+                                   class="flex-1 sm:w-44 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200 font-mono outline-none focus:border-emerald-500" />
+                            <!-- Ranking CTAs for Historique Contrats -->
+                            <div class="inline-flex items-center gap-0.5 rounded-lg bg-slate-950/90 border border-slate-800 p-0.5 select-none" role="group" aria-label="Classer les contrats">
+                                <button type="button" @click="setBuyerAwardSort('date')"
+                                        :class="buyerAwardSort === 'date' ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                                        class="px-2 py-1 rounded-md whitespace-nowrap transition-colors">
+                                    🕒 Date <span x-show="buyerAwardSort === 'date'" x-text="buyerAwardSortDir === 'desc' ? '↓' : '↑'"></span>
+                                </button>
+                                <button type="button" @click="setBuyerAwardSort('amount')"
+                                        :class="buyerAwardSort === 'amount' ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                                        class="px-2 py-1 rounded-md whitespace-nowrap transition-colors">
+                                    💰 Montant <span x-show="buyerAwardSort === 'amount'" x-text="buyerAwardSortDir === 'desc' ? '↓' : '↑'"></span>
+                                </button>
+                                <button type="button" @click="setBuyerAwardSort('devis')"
+                                        :class="buyerAwardSort === 'devis' ? 'bg-indigo-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                                        class="px-2 py-1 rounded-md whitespace-nowrap transition-colors">
+                                    🎯 Devis <span x-show="buyerAwardSort === 'devis'" x-text="buyerAwardSortDir === 'asc' ? '↑' : '↓'"></span>
+                                </button>
+                                <button type="button" @click="setBuyerAwardSort('audit')"
+                                        :class="buyerAwardSort === 'audit' ? 'bg-amber-600 text-white font-semibold shadow-sm' : 'text-slate-400 hover:text-slate-200'"
+                                        class="px-2 py-1 rounded-md whitespace-nowrap transition-colors">
+                                    ⚖️ À auditer <span x-show="buyerAwardSort === 'audit'" x-text="buyerAwardSortDir === 'desc' ? '↓' : '↑'"></span>
+                                </button>
+                            </div>
                             <button type="button" x-show="buyerSectorFilter !== 'all'" @click="buyerSectorFilter = 'all'; syncUrl()"
                                     class="px-2 py-1 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-semibold whitespace-nowrap">
                                 <span x-text="buyerSectorFilter + ' ✕'"></span>
@@ -2103,20 +2319,59 @@
 
                     <!-- Sub-Tab 2: Art. 91 Budget Lines -->
                     <div x-show="buyerSubTab === 'art91'" class="p-3 sm:p-4 space-y-2.5">
-                        <div x-show="selectedBuyer.art91_monitor" x-cloak
-                             class="px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
-                            <div class="flex flex-wrap items-center gap-2 text-slate-300">
-                                <span class="text-slate-400">Art. 91 vérifié :</span>
-                                <span class="text-emerald-300 font-bold"
-                                      x-text="formatCompactMad(selectedBuyer.art91_monitor?.confirmed_ttc_mad || 0) + ' TTC'"></span>
-                                <span x-show="(selectedBuyer.art91_monitor?.excluded_count || 0) > 0"
-                                      class="text-amber-300"
-                                      x-text="'· ' + (selectedBuyer.art91_monitor?.excluded_count || 0) + ' exclu(s) (non mappés / HT / annulés)'"></span>
+                        <div x-show="selectedBuyer.art91_monitor || selectedBuyer.art91_summary" x-cloak
+                             class="px-3 py-2.5 rounded-xl bg-slate-950/90 border border-slate-800 space-y-1.5 text-[10px] font-mono">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex flex-wrap items-center gap-2 text-slate-300">
+                                    <span class="text-slate-400">Annexe 4 classé :</span>
+                                    <span class="text-emerald-300 font-bold"
+                                          x-text="formatCompactMad(selectedBuyer.art91_summary ? selectedBuyer.art91_summary.classified_confirmed_mad : (selectedBuyer.art91_monitor?.confirmed_ttc_mad || 0)) + ' TTC'"></span>
+                                    <span x-show="(selectedBuyer.art91_summary?.classified_confirmed_count || 0) > 0"
+                                          class="text-slate-400"
+                                          x-text="'(' + (selectedBuyer.art91_summary?.classified_confirmed_count || 0) + ' BDC)'"></span>
+                                    <span x-show="(selectedBuyer.art91_summary?.tentative_review_count || 0) > 0"
+                                          class="text-amber-300"
+                                          x-text="'· À vérifier : ' + formatCompactMad(selectedBuyer.art91_summary?.tentative_review_mad || 0) + ' (' + (selectedBuyer.art91_summary?.tentative_review_count || 0) + ')'"></span>
+                                    <span x-show="(selectedBuyer.art91_summary?.unresolved_count || 0) > 0"
+                                          class="text-amber-300"
+                                          x-text="'· Non classés : ' + (selectedBuyer.art91_summary?.unresolved_count || 0)"></span>
+                                    <span x-show="(selectedBuyer.art91_summary?.hors_champ_count || 0) > 0"
+                                          class="text-slate-400"
+                                          x-text="'· Hors champ : ' + (selectedBuyer.art91_summary?.hors_champ_count || 0)"></span>
+                                </div>
+                                <span x-show="selectedBuyer.art91_monitor && !selectedBuyer.art91_monitor.coverage_sufficient"
+                                      title="La collecte annuelle BDC de cet exercice est incomplète : les montants restants sont basés sur les BDC collectés."
+                                      class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-400">
+                                    Couverture insuffisante — reliquat observé uniquement
+                                </span>
                             </div>
-                            <span x-show="selectedBuyer.art91_monitor && !selectedBuyer.art91_monitor.coverage_sufficient"
-                                  class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-400">
-                                Couverture insuffisante — reliquat non calculable
-                            </span>
+                            <div x-show="selectedBuyer.art91_monitor" class="flex flex-wrap items-center gap-2 text-[10px] text-slate-400 pt-1 border-t border-slate-800/70">
+                                <span x-show="(selectedBuyer.art91_monitor?.eligible_count || 0) > 0"
+                                      class="text-emerald-300/90"
+                                      x-text="'✓ Audit légal strict : ' + formatCompactMad(selectedBuyer.art91_monitor?.confirmed_ttc_mad || 0) + ' TTC (' + (selectedBuyer.art91_monitor?.eligible_count || 0) + ' BDC vérifié(s))'"></span>
+                                <span x-show="(selectedBuyer.art91_monitor?.eligible_count || 0) === 0"
+                                      title="Le moniteur légal strict exige un ordonnateur vérifié (section authorities: dans art91_mappings.yaml), une nature Annexe 4 en base et tax_basis='ttc'."
+                                      class="inline-flex flex-wrap items-center gap-1.5 text-slate-300">
+                                    <span>ℹ️ Audit légal strict :</span>
+                                    <span x-show="(selectedBuyer.art91_summary?.missing_authority_count || 0) > 0"
+                                          class="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/25 text-amber-300/90"
+                                          x-text="'ordonnateur non vérifié (' + (selectedBuyer.art91_summary?.missing_authority_count || 0) + ' BDC)'"></span>
+                                    <span x-show="(selectedBuyer.art91_summary?.missing_db_nature_count || 0) > 0"
+                                          class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300"
+                                          x-text="'nature non persistée en DB (' + (selectedBuyer.art91_summary?.missing_db_nature_count || 0) + ')'"></span>
+                                    <span x-show="(selectedBuyer.art91_summary?.unknown_tax_count || 0) > 0"
+                                          class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300"
+                                          x-text="'sans base TTC explicite (' + (selectedBuyer.art91_summary?.unknown_tax_count || 0) + ')'"></span>
+                                    <span x-show="(selectedBuyer.art91_summary?.ht_count || 0) > 0"
+                                          class="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/25 text-amber-300"
+                                          x-text="'HT (' + (selectedBuyer.art91_summary?.ht_count || 0) + ')'"></span>
+                                    <span x-show="(selectedBuyer.art91_summary?.cancelled_count || 0) > 0"
+                                          class="px-1.5 py-0.5 rounded bg-rose-500/10 border border-rose-500/25 text-rose-300"
+                                          x-text="'annulé(s) (' + (selectedBuyer.art91_summary?.cancelled_count || 0) + ')'"></span>
+                                    <span x-show="!selectedBuyer.art91_summary && (selectedBuyer.art91_monitor?.excluded_count || 0) > 0"
+                                          x-text="(selectedBuyer.art91_monitor?.excluded_count || 0) + ' exclu(s)'"></span>
+                                </span>
+                            </div>
                         </div>
                         <div x-show="(selectedBuyer.art91_monitor?.groups || []).length > 0" x-cloak class="space-y-2">
                             <div class="text-[10px] font-mono uppercase tracking-wider text-emerald-400">
@@ -2160,7 +2415,9 @@
                                     </div>
                                     <div class="grid grid-cols-3 gap-2 text-[10px] font-mono text-slate-400 pt-0.5">
                                         <span x-text="formatCompactMad(lg.total_spent_mad) + ' / 500k'"></span>
-                                        <span class="text-center text-emerald-400" x-text="'Reste ' + formatCompactMad(lg.remaining_mad)"></span>
+                                        <span class="text-center text-emerald-400"
+                                              :title="selectedBuyer.art91_monitor && !selectedBuyer.art91_monitor.coverage_sufficient ? 'Basé sur les BDC collectés (couverture annuelle partielle)' : 'Reliquat légal calculé sur couverture complète'"
+                                              x-text="(selectedBuyer.art91_monitor && !selectedBuyer.art91_monitor.coverage_sufficient ? 'Reste observé ~' : 'Reste ') + formatCompactMad(lg.remaining_mad)"></span>
                                         <span class="text-right" x-text="lg.bdc_count + ' BDC · ' + (lg.distinct_winners_count || 0) + ' sté(s)'"></span>
                                     </div>
                                     <div x-show="(lg.tentative_spent_mad || 0) > 0"
@@ -2307,6 +2564,9 @@
                             <div class="px-4 py-3 flex items-start justify-between gap-3 text-xs">
                                 <div class="min-w-0 flex-1 space-y-0.5">
                                     <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400">
+                                        <span class="px-1.5 py-0.2 rounded font-bold border"
+                                              :class="aIdx < 3 ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-200' : 'bg-slate-800/80 border-slate-700 text-slate-400'"
+                                              x-text="'#' + (aIdx + 1)"></span>
                                         <span class="px-1.5 py-0.2 rounded bg-slate-800 text-indigo-300 uppercase" x-text="aw.source_type"></span>
                                         <span x-text="aw.reference"></span>
                                         <span x-text="'· ' + aw.awarded_at"></span>
@@ -3227,6 +3487,49 @@
                         </div>
                     </template>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Mobile Bottom Sheet: Radar Sector Switcher (Home Pattern · Default = Tous) -->
+    <div x-show="mobileSectorSheetOpen" x-cloak role="dialog" aria-modal="true"
+         @keydown.escape.window="mobileSectorSheetOpen = false"
+         @click="mobileSectorSheetOpen = false"
+         class="sm:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end">
+        <div @click.stop class="w-full bg-[#11141b] border-t border-white/10 rounded-t-3xl p-4 pb-safe space-y-3 max-h-[82dvh] overflow-y-auto shadow-2xl">
+            <div class="mobile-sheet-handle"></div>
+            <div class="flex items-center justify-between px-1">
+                <div>
+                    <h3 class="text-sm font-bold text-white">Choisir un Secteur</h3>
+                    <p class="text-[11px] text-slate-400" x-text="natureTags.filter(t => t.id !== 'all').length + ' secteurs disponibles'"></p>
+                </div>
+                <button type="button" @click="mobileSectorSheetOpen = false"
+                        aria-label="Fermer la sélection de secteur"
+                        class="min-w-[44px] min-h-[44px] rounded-xl bg-[#0a0c10] border border-white/10 text-slate-400 hover:text-white flex items-center justify-center text-lg tap-scale">
+                    &times;
+                </button>
+            </div>
+            <div class="space-y-1.5">
+                <button type="button" @click="selectRadarNature('all')"
+                        :class="(!radarFilters.nature || radarFilters.nature === 'all') ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-[#0a0c10] border-white/[0.07] text-slate-200'"
+                        class="w-full text-left p-3.5 rounded-2xl border flex items-center gap-3 tap-scale">
+                    <span class="w-8 h-8 rounded-xl bg-slate-800/80 border border-slate-700/70 flex items-center justify-center shrink-0">
+                        <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-globe"/></svg>
+                    </span>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-sm font-bold truncate">Tous les Secteurs</div>
+                        <div class="text-[11px] text-slate-400">Recherche transversale sans filtre</div>
+                    </div>
+                    <span x-show="!radarFilters.nature || radarFilters.nature === 'all'" class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold shrink-0">Actif ✓</span>
+                </button>
+                <template x-for="tag in natureTags.filter(t => t.id !== 'all')" :key="'mob-sec-' + tag.id">
+                    <button type="button" @click="selectRadarNature(tag.id)"
+                            :class="radarFilters.nature === tag.id ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-[#0a0c10] border-white/[0.07] text-slate-200'"
+                            class="w-full text-left p-3.5 rounded-2xl border flex items-center justify-between gap-3 tap-scale">
+                        <span class="text-sm font-semibold truncate" x-text="tag.label"></span>
+                        <span x-show="radarFilters.nature === tag.id" class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold shrink-0">Actif ✓</span>
+                    </button>
+                </template>
             </div>
         </div>
     </div>

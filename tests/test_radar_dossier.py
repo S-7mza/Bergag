@@ -797,7 +797,26 @@ def test_radar_browser_history_navigation_support():
         client = TestClient(app)
         radar_html = client.get("/radar").text
         for marker in [
-            "/static/js/pages/radar.js?v=20261215c",
+            "/static/js/pages/radar.js?v=20261215f",
+            "id=\"radar-mobile-sector-btn\"",
+            "id=\"radar-sector-dropdown-btn\"",
+            "Tous les Secteurs",
+            "selectRadarNature(",
+            "mobileSectorSheetOpen",
+            "sectorDropdownOpen",
+            "scheduleKeywordSearch()",
+            "clearKeywordSearch()",
+            "searchKeywordFromQuery(",
+            "activeMarketKpis()",
+            "marketCr3ConcentrationPct()",
+            "topMarketBuyers()",
+            "topMarketCompetitors()",
+            "homeOpenOffersUrl()",
+            "Ticket médian (P50)",
+            "Attributaires uniques",
+            "Top 5 Acheteurs à cibler",
+            "Top 5 Attributaires leaders",
+            "Voir les offres ouvertes (Accueil)",
             "setMobileTab('buyers')",
             "setMobileTab('competitors')",
             "setMobileTab('market')",
@@ -825,8 +844,53 @@ def test_radar_browser_history_navigation_support():
             "'sort_by'",
             "'alert'",
             "'period'",
+            "mobileTab: 'market'",
+            "buyerParams.set('months'",
+            "activeMarketKpis()",
+            "marketCr3ConcentrationPct()",
         ]:
             assert js_marker in radar_js
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_market_overview_median_iqr_devis_coverage_and_months_sync():
+    """Verify _finalize_sector_overview computes median/P25/P75/devis coverage and BuyerRadar accepts months."""
+    mock_session = AsyncMock()
+    rows = [
+        ("Acquisition serveurs rack Dell", 100000.0, "ALPHA SARL", "CHU Rabat", datetime(2026, 2, 10, tzinfo=timezone.utc), 2, "it_hardware"),
+        ("Acquisition switches réseau Cisco", 200000.0, "BETA SARL", "CHU Casa", datetime(2026, 3, 12, tzinfo=timezone.utc), 4, "it_hardware"),
+        ("Acquisition PC portables", 300000.0, "GAMMA SARL", "CHU Fes", datetime(2026, 4, 15, tzinfo=timezone.utc), None, "it_hardware"),
+        ("Acquisition stations travail", 400000.0, "ALPHA SARL", "CHU Tanger", datetime(2026, 5, 20, tzinfo=timezone.utc), 6, "it_hardware"),
+    ]
+    res_rows = MagicMock()
+    res_rows.all.return_value = rows
+    mock_session.execute.return_value = res_rows
+
+    radar = CompetitorRadar(mock_session)
+    ov = await radar.get_sector_market_overview(source_type="bdc")
+    assert ov["total_awards"] == 4
+    assert ov["priced_awards"] == 4
+    assert ov["priced_ratio_pct"] == 100.0
+    assert ov["avg_ticket_mad"] == 250000.0
+    assert ov["median_ticket_mad"] == 250000.0
+    assert ov["p25_ticket_mad"] == 175000.0
+    assert ov["p75_ticket_mad"] == 325000.0
+    assert ov["avg_devis"] == 4.0
+    assert ov["devis_sample_count"] == 3
+    assert ov["devis_coverage_pct"] == 75.0
+    assert ov["sectors"][0]["median_ticket_mad"] == 250000.0
+    assert ov["sectors"][0]["devis_coverage_pct"] == 75.0
+
+    # Verify BuyerRadar.get_buyer_spending_velocity & get_seasonality_radar accept months cleanly
+    buyer_res = MagicMock()
+    buyer_res.all.return_value = []
+    mock_buyer_sess = AsyncMock()
+    mock_buyer_sess.execute.return_value = buyer_res
+    br = BuyerRadar(mock_buyer_sess)
+    assert await br.get_buyer_spending_velocity(months=3, source_type="bdc") == []
+    s = await br.get_seasonality_radar(months=6, source_type="bdc")
+    assert s["is_filtered_empty"] is True
+
 

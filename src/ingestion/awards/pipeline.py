@@ -60,13 +60,14 @@ class AwardsIngestionPipeline:
         full_backfill: bool = False,
         resume_batch_id: Optional[str] = None,
         start_page: int = 1,
+        include_page1_delta: bool = False,
     ) -> Dict[str, Any]:
         """
         Executes an autonomous awards synchronization cycle with page-level checkpoints:
         1. Emits execution plan event and seeds DB row.
-        2. Crawls results archive pages at pageSize=50 (from start_page or last_completed_page + 1).
-        3. Parses awards, winners, amounts TTC, and devis counts; flushes checkpoints every 2 pages.
-        4. Supports clean pause / SIGTERM resume, backfill page cursor, and cross-links matching Tenders.
+        2. Optionally scans Page 1+ delta prefix before continuing archive backfill.
+        3. Parses awards, winners, amounts TTC, and devis counts with page checkpoints.
+        4. Supports clean pause / SIGTERM resume, cursor safety, and tender matching.
         """
         from src.core.redis_bus import clear_batch_control, get_batch_control
         from src.ingestion.coordinator import IngestionCoordinator
@@ -81,6 +82,7 @@ class AwardsIngestionPipeline:
         total_ingested = 0
         total_errors = 0
         pages_completed = 0
+        delta_done = False
 
         await clear_batch_control("awards")
         if resume_batch_id:
@@ -101,8 +103,11 @@ class AwardsIngestionPipeline:
                         keyword = params.get("keyword", keyword)
                         category = params.get("category", category)
                         full_backfill = bool(params.get("full_backfill", full_backfill))
+                        include_page1_delta = bool(params.get("include_page1_delta", include_page1_delta))
+                        delta_done = bool(cp.get("delta_done", False))
                         last_done_pg = int(cp.get("last_completed_page") or 0)
-                        pages_completed = int(b_row.pages_completed or 0)
+                        prior_done = max(0, (last_done_pg - initial_start_page + 1) if last_done_pg >= initial_start_page else 0)
+                        pages_completed = min(total_pages_to_scan, max(int(b_row.pages_completed or 0), prior_done))
                         current_start_page = max(initial_start_page, last_done_pg + 1)
                         total_ingested = int(b_row.tenders_ingested or 0)
                         total_errors = int(b_row.errors_count or 0)
@@ -163,6 +168,7 @@ class AwardsIngestionPipeline:
             "mode": "awards",
             "phase": "discovery",
             "last_completed_page": current_start_page - 1,
+            "delta_done": delta_done,
             "total_items": total_pages_to_scan,
             "params": {
                 "start_page": initial_start_page,
@@ -174,6 +180,7 @@ class AwardsIngestionPipeline:
                 "keyword": keyword,
                 "category": category,
                 "full_backfill": full_backfill,
+                "include_page1_delta": include_page1_delta,
             },
         }
 
@@ -207,26 +214,46 @@ class AwardsIngestionPipeline:
 
         reached_archive_end = False
         last_scanned_page = current_start_page - 1
+        main_pages_succeeded = 0
 
         try:
             async with async_session_factory() as session:
                 service = AwardsIngestionService(session, client)
+                if hasattr(service, "matcher") and hasattr(service.matcher, "enable_buyer_cache"):
+                    service.matcher.enable_buyer_cache()
 
-                for page in range(current_start_page, end_page + 1):
+                def _card_identity(card: Dict[str, Any]) -> tuple[str, str]:
+                    b_name = (card.get("buyer_name") or "Acheteur Inconnu").strip()
+                    ref = (card.get("reference") or "").strip()[:64]
+                    w_name = (card.get("winner_name") or "—").strip()
+                    return compute_compound_ref_key(b_name, ref)[:255], w_name
+
+                async def _process_page(page: int, *, is_delta: bool = False) -> bool:
+                    """Processes one TGR results page; returns True if the caller should stop looping."""
+                    nonlocal portal_total_archive, reached_archive_end, pages_completed
+                    nonlocal main_pages_succeeded, last_scanned_page, total_skipped
+                    nonlocal total_ingested, total_errors, consecutive_known_pages
+                    nonlocal was_paused, pause_reason
+
                     if is_aborted_callback and is_aborted_callback():
                         logger.info(f"[{batch_id}] Awards crawl cycle aborted by operator at page loop.")
-                        break
+                        return True
                     ctrl = await get_batch_control("awards")
                     if isinstance(ctrl, dict) and (not ctrl.get("batch_id") or ctrl.get("batch_id") == batch_id):
                         if ctrl.get("mode") == "pause":
                             was_paused = True
                             pause_reason = "paused_by_user"
-                            break
+                            return True
                         if ctrl.get("mode") == "abort":
-                            break
+                            return True
 
                     if progress_callback:
                         try:
+                            step_msg = (
+                                f"Phase 2 (delta p.{page}) : Vérification des dernières attributions..."
+                                if is_delta
+                                else f"Phase 2 : Scan de la page TGR {page}/{end_page} ({pages_completed + 1}/{total_pages_to_scan})..."
+                            )
                             await progress_callback("page_discovery", {
                                 "domain": "awards",
                                 "batch_id": batch_id,
@@ -234,7 +261,7 @@ class AwardsIngestionPipeline:
                                 "page": page,
                                 "pages_done": pages_completed,
                                 "max_pages": total_pages_to_scan,
-                                "step_description": f"Phase 2 : Scan de la page TGR {page}/{end_page} ({pages_completed + 1}/{total_pages_to_scan})..."
+                                "step_description": step_msg,
                             })
                         except Exception:
                             pass
@@ -246,19 +273,21 @@ class AwardsIngestionPipeline:
                             date_start=date_start,
                             date_end=date_end,
                             keyword=keyword,
-                            category=category
+                            category=category,
                         )
                         portal_total_archive = portal_total
-                        session.add(raw_log)
-                        await session.commit()
 
                         if not awards:
-                            reached_archive_end = True
-                            logger.info(f"[{batch_id}] Results page {page} returned 0 awards. Reached archive end.")
-                            break
+                            if not is_delta:
+                                reached_archive_end = True
+                            logger.info(f"[{batch_id}] Results page {page} returned 0 awards. Stopping phase.")
+                            return True
 
-                        pages_completed += 1
-                        last_scanned_page = page
+                        if not is_delta:
+                            pages_completed += 1
+                            main_pages_succeeded += 1
+                            last_scanned_page = page
+                            checkpoint_state["last_completed_page"] = page
 
                         if progress_callback:
                             try:
@@ -271,18 +300,12 @@ class AwardsIngestionPipeline:
                                     "max_pages": total_pages_to_scan,
                                     "awards_count": len(awards),
                                     "portal_total": portal_total,
-                                    "step_description": f"Phase 2 : {len(awards)} attributions extraites sur la page {page}."
+                                    "step_description": f"Phase 2 : {len(awards)} attributions extraites sur la page {page}.",
                                 })
                             except Exception:
                                 pass
 
                         # Bulk pre-check per page: skip awards already present in DB without running AwardMatcher
-                        def _card_identity(card: Dict[str, Any]) -> tuple[str, str]:
-                            b_name = (card.get("buyer_name") or "Acheteur Inconnu").strip()
-                            ref = (card.get("reference") or "").strip()[:64]
-                            w_name = (card.get("winner_name") or "—").strip()
-                            return compute_compound_ref_key(b_name, ref)[:255], w_name
-
                         page_keys = list({_card_identity(a)[0] for a in awards})
                         known_pairs: set[tuple[str, str]] = set()
                         if page_keys:
@@ -293,7 +316,6 @@ class AwardsIngestionPipeline:
                                     )
                                 )
                                 for row in res_known.all():
-                                    # SQLAlchemy 2.0 returns Row (not tuple/list), so index directly without isinstance(tuple/list).
                                     if len(row) >= 2:
                                         known_pairs.add((str(row[0]), str(row[1])))
                             except Exception as e_pre:
@@ -303,7 +325,8 @@ class AwardsIngestionPipeline:
                         page_skipped = len(awards) - len(new_awards)
                         total_skipped += page_skipped
 
-                        pg_ev = f"Page {page}/{end_page} : {len(awards)} cartes → {len(new_awards)} nouvelles, {page_skipped} déjà en base"
+                        pg_label = f"Delta p.{page}" if is_delta else f"Page {page}/{end_page}"
+                        pg_ev = f"{pg_label} : {len(awards)} cartes → {len(new_awards)} nouvelles, {page_skipped} déjà en base"
                         _push_aw_event("discovery", pg_ev, level="info")
                         if progress_callback:
                             try:
@@ -323,87 +346,94 @@ class AwardsIngestionPipeline:
 
                         if not new_awards:
                             consecutive_known_pages += 1
-                            if (
-                                not full_backfill
-                                and not any([date_start, date_end, keyword, category])
-                                and consecutive_known_pages >= 2
-                            ):
+                            should_early_stop = (
+                                consecutive_known_pages >= 2
+                                and (
+                                    is_delta
+                                    or (not full_backfill and not any([date_start, date_end, keyword, category]))
+                                )
+                            )
+                            if should_early_stop:
                                 _push_aw_event("discovery", f"⏹ Arrêt anticipé p.{page} : 2 pages déjà à jour ({total_skipped} ignorées)", level="info")
                                 logger.info(
-                                    f"[{batch_id}] Awards early-stop at page {page}/{max_pages}: "
+                                    f"[{batch_id}] Awards early-stop at page {page}/{max_pages} (delta={is_delta}): "
                                     f"2 consecutive pages already in DB ({total_skipped} skipped)."
                                 )
-                                break
-                            continue
-                        consecutive_known_pages = 0
+                                return True
+                        else:
+                            consecutive_known_pages = 0
+                            session.add(raw_log)
+                            await session.commit()
 
-                        for a in new_awards:
-                            if is_aborted_callback and is_aborted_callback():
-                                break
+                            for a in new_awards:
+                                if is_aborted_callback and is_aborted_callback():
+                                    return True
 
-                            try:
-                                # Isolated subtransaction per award
-                                award_obj = await service.ingest_award(a)
-                                await session.commit()
-                                total_ingested += 1
+                                try:
+                                    # Isolated commit per award
+                                    award_obj = await service.ingest_award(a)
+                                    await session.commit()
+                                    total_ingested += 1
 
-                                award_summary = {
-                                    "reference": award_obj.reference,
-                                    "winner_name": award_obj.winner_name,
-                                    "amount_ttc": float(award_obj.amount_ttc),
-                                    "status": award_obj.status,
-                                    "buyer": award_obj.buyer_name_raw[:45],
-                                    "tender_linked": bool(award_obj.tender_id)
-                                }
-                                recent_awards.append(award_summary)
+                                    award_summary = {
+                                        "reference": award_obj.reference,
+                                        "winner_name": award_obj.winner_name,
+                                        "amount_ttc": float(award_obj.amount_ttc),
+                                        "status": award_obj.status,
+                                        "buyer": award_obj.buyer_name_raw[:45],
+                                        "tender_linked": bool(award_obj.tender_id),
+                                    }
+                                    recent_awards.append(award_summary)
 
-                                if progress_callback:
-                                    try:
-                                        ev_msg = (
-                                            f"✓ {award_obj.reference} → {award_obj.winner_name} ({float(award_obj.amount_ttc):,.0f} MAD)"
-                                            if (total_ingested <= 3 or total_ingested % 5 == 0)
-                                            else None
-                                        )
-                                        if ev_msg:
-                                            _push_aw_event("ingested", ev_msg, level="success")
-                                        await progress_callback("award_ingested", {
-                                            "domain": "awards",
-                                            "batch_id": batch_id,
-                                            "phase": "award_item",
-                                            "processed_count": total_ingested,
-                                            "estimated_total": total_pages_to_scan * page_size,
-                                            "award": award_summary,
-                                            "event_message": ev_msg,
-                                            "event_level": "success",
-                                            "step_description": f"Phase 3 : Ingestion attribution « {award_obj.reference} » → {award_obj.winner_name} ({float(award_obj.amount_ttc):,.0f} MAD)"
-                                        })
-                                    except Exception:
-                                        pass
+                                    if progress_callback:
+                                        try:
+                                            ev_msg = (
+                                                f"✓ {award_obj.reference} → {award_obj.winner_name} ({float(award_obj.amount_ttc):,.0f} MAD)"
+                                                if (total_ingested <= 3 or total_ingested % 5 == 0)
+                                                else None
+                                            )
+                                            if ev_msg:
+                                                _push_aw_event("ingested", ev_msg, level="success")
+                                            await progress_callback("award_ingested", {
+                                                "domain": "awards",
+                                                "batch_id": batch_id,
+                                                "phase": "award_item",
+                                                "processed_count": total_ingested,
+                                                "estimated_total": total_pages_to_scan * page_size,
+                                                "award": award_summary,
+                                                "event_message": ev_msg,
+                                                "event_level": "success",
+                                                "step_description": f"Phase 3 : Ingestion attribution « {award_obj.reference} » → {award_obj.winner_name} ({float(award_obj.amount_ttc):,.0f} MAD)",
+                                            })
+                                        except Exception:
+                                            pass
 
-                            except Exception as item_err:
-                                total_errors += 1
-                                ref_label = a.get("reference") or a.get("title") or "?"
-                                err_txt = f"{str(ref_label)[:30]}: {type(item_err).__name__}: {str(item_err)[:120]}"
-                                if len(error_samples) < 5:
-                                    error_samples.append(err_txt)
-                                _push_aw_event("error", f"✕ {err_txt}", level="error")
-                                if progress_callback:
-                                    try:
-                                        await progress_callback("award_error", {
-                                            "domain": "awards",
-                                            "batch_id": batch_id,
-                                            "phase": "error",
-                                            "event_message": f"✕ {err_txt}",
-                                            "event_level": "error",
-                                        })
-                                    except Exception:
-                                        pass
-                                logger.error(f"Failed to ingest award card {a.get('reference')}: {item_err}")
-                                await session.rollback()
-                                service._buyer_cache.clear()
+                                except Exception as item_err:
+                                    total_errors += 1
+                                    ref_label = a.get("reference") or a.get("title") or "?"
+                                    err_txt = f"{str(ref_label)[:30]}: {type(item_err).__name__}: {str(item_err)[:120]}"
+                                    if len(error_samples) < 5:
+                                        error_samples.append(err_txt)
+                                    _push_aw_event("error", f"✕ {err_txt}", level="error")
+                                    if progress_callback:
+                                        try:
+                                            await progress_callback("award_error", {
+                                                "domain": "awards",
+                                                "batch_id": batch_id,
+                                                "phase": "error",
+                                                "event_message": f"✕ {err_txt}",
+                                                "event_level": "error",
+                                            })
+                                        except Exception:
+                                            pass
+                                    logger.error(f"Failed to ingest award card {a.get('reference')}: {item_err}")
+                                    await session.rollback()
+                                    service._buyer_cache.clear()
+                                    if hasattr(service, "matcher") and hasattr(service.matcher, "clear_cache"):
+                                        service.matcher.clear_cache()
 
-                        checkpoint_state["last_completed_page"] = page
-                        if page % 2 == 0 or page == end_page:
+                        ckpt_every = 5 if total_pages_to_scan > 50 else 2
+                        if not is_delta and (page % ckpt_every == 0 or page == end_page):
                             try:
                                 _done_win = max(0, page - initial_start_page + 1)
                                 await IngestionCoordinator.save_batch_checkpoint(
@@ -420,6 +450,7 @@ class AwardsIngestionPipeline:
                                 await session.commit()
                             except Exception:
                                 await session.rollback()
+                        return False
 
                     except Exception as page_err:
                         logger.error(f"Failed to crawl results page {page}: {page_err}")
@@ -440,7 +471,24 @@ class AwardsIngestionPipeline:
                             await session.commit()
                         except Exception:
                             await session.rollback()
-                        continue
+                        return False
+
+                if include_page1_delta and current_start_page > 1 and not delta_done:
+                    delta_end = min(25, current_start_page - 1)
+                    _push_aw_event("discovery", f"🔎 Scan delta p.1..{delta_end} avant reprise p.{current_start_page}", level="info")
+                    for dpage in range(1, delta_end + 1):
+                        if await _process_page(dpage, is_delta=True):
+                            break
+                    if not was_paused and not (is_aborted_callback and is_aborted_callback()):
+                        delta_done = True
+                        checkpoint_state["delta_done"] = True
+                    consecutive_known_pages = 0
+
+                if not was_paused and not (is_aborted_callback and is_aborted_callback()):
+                    consecutive_known_pages = 0
+                    for page in range(current_start_page, end_page + 1):
+                        if await _process_page(page, is_delta=False):
+                            break
 
         except asyncio.CancelledError:
             was_cancelled = True
@@ -448,6 +496,7 @@ class AwardsIngestionPipeline:
             pause_reason = "server_restart"
             logger.warning(f"[{batch_id}] Awards pipeline cancelled mid-flight; checkpoint preserved at page {pages_completed}.")
         finally:
+            checkpoint_state["last_completed_page"] = last_scanned_page
             await clear_batch_control("awards")
             if should_close_client:
                 await client.close()
@@ -483,7 +532,12 @@ class AwardsIngestionPipeline:
             "events_log": events_log[:50],
         }
 
-        if full_backfill and status in ("completed", "completed_with_errors"):
+        should_update_cursor = (
+            full_backfill
+            and (reached_archive_end or main_pages_succeeded > 0)
+            and status in ("completed", "completed_with_errors", "paused", "aborted")
+        )
+        if should_update_cursor:
             try:
                 from src.core.redis_bus import set_cached_json
                 await set_cached_json(
@@ -521,7 +575,20 @@ class AwardsIngestionPipeline:
         self._persist_to_ledger(summary)
         try:
             async with async_session_factory() as db_sess:
-                if status == "paused":
+                if status == "paused" and (full_backfill or pause_reason == "paused_by_user"):
+                    existing_aw = (
+                        await db_sess.execute(select(IngestionBatch).where(IngestionBatch.batch_id == batch_id))
+                    ).scalar_one_or_none()
+                    if existing_aw is not None:
+                        _done_pause = max(0, last_scanned_page - initial_start_page + 1)
+                        existing_aw.duration_seconds = round(duration, 1)
+                        existing_aw.pages_requested = total_pages_to_scan
+                        existing_aw.pages_completed = pages_completed
+                        existing_aw.cards_scraped = total_ingested + total_skipped
+                        existing_aw.tenders_ingested = total_ingested
+                        existing_aw.errors_count = total_errors
+                        existing_aw.error_details = summary["error_details"]
+                        existing_aw.progress_pct = min(95, int((_done_pause / max(1, total_pages_to_scan)) * 95))
                     await IngestionCoordinator.mark_batch_paused(
                         db_sess,
                         batch_id,
@@ -531,6 +598,7 @@ class AwardsIngestionPipeline:
                         step_message=f"Attributions en pause p.{last_scanned_page}/{end_page} — prêt à continuer",
                     )
                 else:
+                    final_db_status = "interrupted" if status == "paused" else status
                     existing_aw = (
                         await db_sess.execute(select(IngestionBatch).where(IngestionBatch.batch_id == batch_id))
                     ).scalar_one_or_none()
@@ -539,12 +607,12 @@ class AwardsIngestionPipeline:
                             batch_id=batch_id,
                             domain="awards",
                             trigger_type="awards",
-                            status=status,
+                            status=final_db_status,
                             started_at=start_time,
                             created_by=triggered_by[:128],
                         )
                         db_sess.add(existing_aw)
-                    existing_aw.status = status
+                    existing_aw.status = final_db_status
                     existing_aw.completed_at = datetime.now(timezone.utc)
                     existing_aw.duration_seconds = round(duration, 1)
                     existing_aw.pages_requested = total_pages_to_scan
@@ -554,8 +622,9 @@ class AwardsIngestionPipeline:
                     existing_aw.errors_count = total_errors
                     existing_aw.error_details = summary["error_details"]
                     existing_aw.current_phase = "completed"
-                    existing_aw.progress_pct = 100
+                    existing_aw.progress_pct = 100 if final_db_status != "interrupted" else existing_aw.progress_pct
                     existing_aw.resume_eligible = False
+                    existing_aw.auto_resume = False
                     existing_aw.crawl_stop_reason = status
                 await db_sess.commit()
         except Exception as e_db:

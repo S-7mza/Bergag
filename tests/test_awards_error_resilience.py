@@ -145,3 +145,26 @@ async def test_awards_pipeline_records_error_details_and_manager_propagates():
     assert rec["errors_count"] == 1
     assert rec["pages_completed"] == 1
     assert rec["error_details"] == summary["error_details"]
+
+
+@pytest.mark.asyncio
+async def test_award_matcher_buyer_cache_skips_redundant_queries():
+    mock_session = AsyncMock()
+
+    cached_rows = MagicMock()
+    cached_rows.all.return_value = [(409807, "commune-test:01-2026:2026", "01/2026")]
+    empty_buyer_rows = MagicMock()
+    empty_buyer_rows.all.return_value = []
+
+    mock_session.execute.side_effect = [cached_rows, empty_buyer_rows]
+
+    matcher = AwardMatcher(mock_session, cache_buyers=True)
+    hit1 = await matcher.find_matching_tender("Commune Test", "01/2026", "Fourniture")
+    hit2 = await matcher.find_matching_tender("Commune Test", "N° 01/2026", "Fourniture")
+    miss = await matcher.find_matching_tender("Commune Inconnue", "99/2026", "Autre titre")
+
+    assert hit1 == 409807
+    assert hit2 == 409807
+    assert miss is None
+    # Only 2 DB queries total across 3 calls (1 for Commune Test, 1 for Commune Inconnue; Pass 3 skipped when buyer has 0 tenders)
+    assert mock_session.execute.await_count == 2

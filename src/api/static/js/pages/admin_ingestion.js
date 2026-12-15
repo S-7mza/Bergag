@@ -1138,25 +1138,27 @@ function adminIngestionPage() {
         },
 
         async catchupMissingAwards() {
-            const pages = Math.min(400, Math.max(10, this.awardsAudit?.pages_needed || this.awardsAudit?.total_tgr_pages || 50));
+            const pages = Math.min(25000, Math.max(10, Number(this.awardsAudit?.pages_needed || this.awardsAudit?.total_tgr_pages || 50)));
             const startPage = Math.max(1, Number(this.awardsAudit?.next_backfill_page || 1));
-            return await this.triggerAwardsSync(pages, false, true, startPage);
+            const includePage1Delta = !!(this.awardsAudit?.include_page1_delta_needed || ((this.awardsAudit?.page1_missing_count || 0) > 0 && startPage > 1));
+            return await this.triggerAwardsSync(pages, false, true, startPage, includePage1Delta);
         },
 
-        async triggerAwardsSync(pages = 5, forceStart = false, fullBackfill = false, startPage = 1) {
+        async triggerAwardsSync(pages = 5, forceStart = false, fullBackfill = false, startPage = 1, includePage1Delta = false) {
             try {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/awards/sync', {
                     pages,
                     start_page: Math.max(1, Number(startPage || 1)),
                     full_backfill: !!(fullBackfill || pages >= 20),
+                    include_page1_delta: !!includePage1Delta,
                     queue_if_running: !forceStart,
                     force: !!forceStart,
                 });
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill, startPage))) {
+                if (this._handleBatchConflict(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill, startPage, includePage1Delta))) {
                     return;
                 }
-                if (this._handleQueuedAfterActive(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill, startPage))) {
+                if (this._handleQueuedAfterActive(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill, startPage, includePage1Delta))) {
                     await this.fetchAwardsData();
                     return;
                 }

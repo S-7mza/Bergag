@@ -263,3 +263,102 @@ async def test_awards_mirror_and_resume_callback_publish_live_state_without_name
                 pass
         assert any(p[1] and p[1].get("batch_id") == "AW-TEST-2" for p in published)
 
+
+@pytest.mark.asyncio
+async def test_list_deferred_and_clear_include_awards_bdc():
+    from src.core.redis_bus import clear_all_deferred_jobs, list_deferred_jobs, register_deferred_job
+
+    await clear_all_deferred_jobs()
+    await register_deferred_job(
+        "awards:bdc",
+        "task_run_awards_sync:awards:bdc",
+        task_name="task_run_awards_sync",
+        label="Attributions (7150p)",
+        defer_seconds=20,
+    )
+    items = await list_deferred_jobs()
+    assert any(i.get("task_name") == "task_run_awards_sync" and i.get("domain") == "awards:bdc" for i in items)
+    cleared = await clear_all_deferred_jobs()
+    assert cleared >= 1
+
+
+@pytest.mark.asyncio
+async def test_task_run_awards_sync_updates_job_state_and_forwards_delta():
+    from src.workers.tasks import task_run_awards_sync
+
+    await release_ingestion_lock("awards:bdc")
+    job_updates = []
+
+    async def fake_update_job(job_id, **kwargs):
+        job_updates.append((job_id, kwargs))
+
+    mock_exec = AsyncMock(return_value={"status": "completed", "awards_ingested": 150, "pages_completed": 3})
+    with patch("src.workers.tasks.update_job_state", side_effect=fake_update_job), \
+         patch("src.ingestion.batches.manager.awards_batch_manager.execute_sync", new=mock_exec), \
+         patch("src.workers.tasks.enqueue_job", new=AsyncMock()), \
+         patch("src.workers.tasks.publish_live_ingestion_state", new=AsyncMock()), \
+         patch("src.core.redis_bus.get_batch_control", new=AsyncMock(return_value=None)):
+        res = await task_run_awards_sync(
+            {"job_id": "job-aw-1"},
+            pages=100,
+            start_page=20,
+            full_backfill=True,
+            include_page1_delta=True,
+        )
+
+    assert res["awards_ingested"] == 150
+    mock_exec.assert_awaited_once()
+    assert mock_exec.await_args.kwargs["include_page1_delta"] is True
+    statuses = [kw.get("status") for _, kw in job_updates]
+    assert "in_progress" in statuses
+    assert statuses[-1] == "complete"
+
+
+@pytest.mark.asyncio
+async def test_task_drain_retry_queue_processes_awards_units():
+    from src.workers.tasks import task_drain_retry_queue
+
+    await release_ingestion_lock("awards:bdc")
+    due_unit = SimpleNamespace(
+        unit_type="page",
+        unit_key="awards_p42",
+        params={"page": 42, "page_size": 50, "date_start": None, "date_end": None},
+    )
+
+    mock_sess = AsyncMock()
+    mock_sess.add = MagicMock()
+    empty_res = MagicMock()
+    empty_res.all.return_value = []
+    mock_sess.execute = AsyncMock(return_value=empty_res)
+    sess_ctx = AsyncMock()
+    sess_ctx.__aenter__ = AsyncMock(return_value=mock_sess)
+    sess_ctx.__aexit__ = AsyncMock(return_value=False)
+
+    mock_spider = MagicMock()
+    mock_spider.fetch_results = AsyncMock(
+        return_value=(MagicMock(), [{"reference": "42/2026", "buyer_name": "Commune X", "winner_name": "SARL X", "amount_ttc": 5000.0}], 1000)
+    )
+    mock_client = MagicMock()
+    mock_client.close = AsyncMock()
+    mock_svc = MagicMock()
+    mock_svc._buyer_cache = {}
+    mock_svc.ingest_award = AsyncMock(return_value=MagicMock())
+    mock_mark = AsyncMock()
+
+    with patch("src.database.session.async_session_factory", return_value=sess_ctx), \
+         patch.object(IngestionCoordinator, "get_due_retry_ids", new=AsyncMock(return_value=[])), \
+         patch.object(IngestionCoordinator, "get_due_retry_units", new=AsyncMock(return_value=[due_unit])), \
+         patch.object(IngestionCoordinator, "mark_retry_result", new=mock_mark), \
+         patch("src.scraper.client.PortalHttpClient", return_value=mock_client), \
+         patch("src.scraper.results_spider.ResultsSpider", return_value=mock_spider), \
+         patch("src.ingestion.awards.service.AwardsIngestionService", return_value=mock_svc), \
+         patch("src.workers.tasks._post_ingestion_sync_and_cache", new=AsyncMock()), \
+         patch("src.workers.tasks.update_job_state", new=AsyncMock()):
+        res = await task_drain_retry_queue({"job_id": "job-retry-aw"}, source_type="awards")
+
+    assert res["units_recovered"] == 1
+    assert res["resolved"] == 1
+    mock_svc.ingest_award.assert_awaited_once()
+    mock_mark.assert_awaited_once()
+    assert mock_mark.await_args.kwargs["success"] is True
+
