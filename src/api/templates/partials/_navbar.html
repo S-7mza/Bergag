@@ -819,6 +819,7 @@
                     <span class="text-slate-500 transition-transform duration-150" :class="adminOpen ? 'rotate-180' : ''">▾</span>
                 </button>
                 <div x-show="adminOpen" x-cloak class="grid grid-cols-2 gap-2 p-2.5 pt-0">
+                    <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/platform" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-amber-500/25 text-[11px] font-semibold text-amber-300 flex items-center gap-1.5 tap-scale">🛡️ Super-Admin SaaS</a>
                     <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/ingestion" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">⚡ Couverture &amp; Lots</a>
                     <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/crawler" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🕷️ Crawler WAF</a>
                     <a href="/admin/profils" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🏷️ Profils YAML</a>

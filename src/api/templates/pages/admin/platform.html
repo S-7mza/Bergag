@@ -1,0 +1,452 @@
+{% extends "layouts/admin.html" %}
+
+{% block title %}Super-Admin SaaS &bull; Administration Bergag{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/pages/admin_platform.js?v=20261216a"></script>
+{% endblock %}
+
+{% block admin_content %}
+<div x-data="adminPlatformPage()" class="space-y-5">
+    <!-- Top Super-Admin Header & KPIs -->
+    <div class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-5 sm:p-6 shadow-xl space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="space-y-1">
+                <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-amber-300 uppercase tracking-wider">
+                    🛡️ Contrôle Super-Admin Plateforme
+                </div>
+                <h1 class="text-lg font-extrabold text-white tracking-tight">Entreprises, Comptes &amp; Abonnements</h1>
+                <p class="text-xs text-slate-400">Suspendez les comptes frauduleux, ajustez les secteurs d'activité, gérez les essais et traitez les demandes B2B.</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <button type="button" @click="refreshAll()" :disabled="loading"
+                        class="px-3.5 py-2.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.10] border border-white/10 text-xs font-semibold text-slate-200">
+                    Actualiser
+                </button>
+                <button type="button" @click="createModalOpen = true"
+                        class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black">
+                    + Nouvelle Entreprise
+                </button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div class="p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                <div class="text-[11px] text-slate-400">Entreprises</div>
+                <div class="text-xl font-extrabold text-white mt-0.5" x-text="stats.totalTenants"></div>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                <div class="text-[11px] text-slate-400">Plans Actifs Pro/Ent.</div>
+                <div class="text-xl font-extrabold text-emerald-400 mt-0.5" x-text="stats.paidTenants"></div>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                <div class="text-[11px] text-slate-400">Comptes Suspendus</div>
+                <div class="text-xl font-extrabold text-rose-400 mt-0.5" x-text="stats.suspendedTenants"></div>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                <div class="text-[11px] text-slate-400">Leads B2B (Nouveaux)</div>
+                <div class="text-xl font-extrabold text-cyan-400 mt-0.5" x-text="stats.openContacts"></div>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
+                <div class="text-[11px] text-slate-400">Dévis / Factures</div>
+                <div class="text-xl font-extrabold text-amber-400 mt-0.5" x-text="stats.pendingBilling"></div>
+            </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-4">
+            <button type="button" @click="activeTab = 'tenants'"
+                    :class="activeTab === 'tenants' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#0a0c10] text-slate-300 border border-white/[0.08]'"
+                    class="px-4 py-2 rounded-xl text-xs transition-colors">
+                Entreprises (<span x-text="tenants.length"></span>)
+            </button>
+            <button type="button" @click="activeTab = 'users'"
+                    :class="activeTab === 'users' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#0a0c10] text-slate-300 border border-white/[0.08]'"
+                    class="px-4 py-2 rounded-xl text-xs transition-colors">
+                Tous les Utilisateurs (<span x-text="allUsers.length"></span>)
+            </button>
+            <button type="button" @click="activeTab = 'requests'"
+                    :class="activeTab === 'requests' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-[#0a0c10] text-slate-300 border border-white/[0.08]'"
+                    class="px-4 py-2 rounded-xl text-xs transition-colors">
+                Demandes B2B &amp; Facturation (<span x-text="contactRequests.length + billingRequests.length"></span>)
+            </button>
+        </div>
+    </div>
+
+    <!-- TAB 1: TENANTS -->
+    <div x-show="activeTab === 'tenants'" class="space-y-4">
+        <div class="bg-[#11141b] rounded-2xl border border-white/[0.07] p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+            <input type="search" x-model="tenantSearch" placeholder="Rechercher entreprise, email, ICE, secteur..."
+                   class="flex-1 bg-[#0a0c10] border border-white/[0.08] px-3.5 py-2 rounded-xl text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500" />
+            <div class="flex flex-wrap gap-1.5">
+                <template x-for="f in [{id:'all',lbl:'Tous'},{id:'active',lbl:'Actifs'},{id:'suspended',lbl:'Suspendus'},{id:'trial',lbl:'Essai / Starter'},{id:'paid',lbl:'Pro / Enterprise'}]" :key="f.id">
+                    <button type="button" @click="tenantFilter = f.id"
+                            :class="tenantFilter === f.id ? 'bg-white text-slate-950 font-bold' : 'bg-[#0a0c10] text-slate-300 border border-white/[0.08]'"
+                            class="px-3 py-1.5 rounded-full text-[11px]" x-text="f.lbl"></button>
+                </template>
+            </div>
+        </div>
+
+        <div x-show="loading" class="p-8 text-center text-xs text-slate-400">Chargement des entreprises...</div>
+
+        <div x-show="!loading" class="space-y-3">
+            <template x-for="t in filteredTenants" :key="t.id">
+                <div class="bg-[#11141b] rounded-2xl border p-4 sm:p-5 space-y-3 transition-colors"
+                     :class="t.is_active ? 'border-white/[0.07]' : 'border-rose-500/35 bg-rose-950/10'">
+                    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div class="space-y-1 min-w-0">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="text-sm font-extrabold text-white" x-text="t.company_name"></span>
+                                <span class="text-[11px] font-mono text-slate-500" x-text="'/' + t.slug"></span>
+                                <span class="px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase"
+                                      :class="planBadgeClass(t)"
+                                      x-text="t.is_active ? (t.plan + ' · ' + (t.plan_status || 'active')) : 'SUSPENDU'"></span>
+                                <span x-show="t.is_default" class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-amber-300">Plateforme</span>
+                            </div>
+                            <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
+                                <span>Admin : <strong class="text-slate-200" x-text="t.primary_admin_email || '—'"></strong></span>
+                                <span>Secteur : <strong class="text-emerald-300" x-text="sectorLabel(t.primary_sector)"></strong></span>
+                                <span>Utilisateurs : <strong class="text-slate-200" x-text="t.active_users_count + '/' + t.users_count"></strong></span>
+                                <span x-show="t.trial_ends_at">Fin essai : <strong class="text-slate-200" x-text="formatDate(t.trial_ends_at)"></strong></span>
+                                <span x-show="t.company_details?.ice">ICE : <strong class="text-slate-200" x-text="t.company_details.ice"></strong></span>
+                                <span>Créé : <span x-text="formatDate(t.created_at)"></span></span>
+                            </div>
+                            <div x-show="t.suspension_reason" class="text-[11px] text-rose-300 font-medium" x-text="'Motif suspension : ' + t.suspension_reason"></div>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            <button type="button" @click="openProfileModal(t)"
+                                    class="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white">
+                                Profil &amp; Secteur
+                            </button>
+                            <button type="button" @click="openPlanModal(t)"
+                                    class="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-semibold text-emerald-300">
+                                Plan &amp; Essai
+                            </button>
+                            <template x-if="!t.is_default && t.is_active">
+                                <button type="button" @click="openStatusModal(t, false)"
+                                        class="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-semibold text-amber-300">
+                                    Suspendre
+                                </button>
+                            </template>
+                            <template x-if="!t.is_default && !t.is_active">
+                                <button type="button" @click="openStatusModal(t, true)"
+                                        class="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs font-semibold text-cyan-300">
+                                    Réactiver
+                                </button>
+                            </template>
+                            <template x-if="!t.is_default">
+                                <button type="button" @click="openDeleteModal(t)"
+                                        class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-semibold text-rose-300">
+                                    Supprimer
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <!-- TAB 2: ALL USERS ACROSS TENANTS -->
+    <div x-show="activeTab === 'users'" x-cloak class="space-y-4">
+        <div class="bg-[#11141b] rounded-2xl border border-white/[0.07] p-4">
+            <input type="search" x-model="userSearch" placeholder="Rechercher utilisateur par email, nom, rôle ou secteur..."
+                   class="w-full bg-[#0a0c10] border border-white/[0.08] px-3.5 py-2 rounded-xl text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-500" />
+        </div>
+
+        <div class="bg-[#11141b] rounded-2xl border border-white/[0.07] overflow-x-auto">
+            <table class="w-full text-left text-xs">
+                <thead class="bg-white/[0.03] text-slate-400 border-b border-white/[0.06]">
+                    <tr>
+                        <th class="px-4 py-3 font-semibold">Utilisateur</th>
+                        <th class="px-4 py-3 font-semibold">Entreprise</th>
+                        <th class="px-4 py-3 font-semibold">Rôle</th>
+                        <th class="px-4 py-3 font-semibold">Secteur défaut</th>
+                        <th class="px-4 py-3 font-semibold">Statut</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-white/[0.05]">
+                    <template x-for="u in filteredUsers" :key="u.email">
+                        <tr class="hover:bg-white/[0.02]">
+                            <td class="px-4 py-3">
+                                <div class="font-bold text-white" x-text="u.full_name"></div>
+                                <div class="text-[11px] text-slate-400" x-text="u.email"></div>
+                            </td>
+                            <td class="px-4 py-3 text-slate-300" x-text="tenantNameById(u.tenant_id)"></td>
+                            <td class="px-4 py-3">
+                                <select :disabled="u.is_platform_admin"
+                                        @change="updateUserField(u, { role: $event.target.value })"
+                                        class="bg-[#0a0c10] border border-white/10 rounded-lg px-2 py-1 text-xs text-white">
+                                    <option value="admin" :selected="u.role === 'admin'">admin</option>
+                                    <option value="analyst" :selected="u.role === 'analyst'">analyst</option>
+                                    <option value="viewer" :selected="u.role === 'viewer'">viewer</option>
+                                </select>
+                            </td>
+                            <td class="px-4 py-3">
+                                <select @change="updateUserField(u, { default_profile: $event.target.value })"
+                                        class="bg-[#0a0c10] border border-white/10 rounded-lg px-2 py-1 text-xs text-white max-w-[200px]">
+                                    <template x-for="p in availableProfiles" :key="'up-' + u.email + '-' + p.id">
+                                        <option :value="p.id" :selected="u.default_profile === p.id" x-text="p.name"></option>
+                                    </template>
+                                </select>
+                            </td>
+                            <td class="px-4 py-3">
+                                <button type="button" :disabled="u.is_platform_admin"
+                                        @click="updateUserField(u, { is_active: !u.is_active })"
+                                        :class="u.is_active ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-rose-500/15 text-rose-300 border-rose-500/30'"
+                                        class="px-2.5 py-1 rounded-full border text-[11px] font-bold disabled:opacity-50"
+                                        x-text="u.is_platform_admin ? 'Super-Admin' : (u.is_active ? 'Actif (Désactiver)' : 'Bloqué (Réactiver)')"></button>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- TAB 3: B2B CONTACT & BILLING REQUESTS -->
+    <div x-show="activeTab === 'requests'" x-cloak class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-[#11141b] rounded-2xl border border-white/[0.07] p-5 space-y-3">
+            <h2 class="text-sm font-bold text-white">Demandes B2B &amp; Démos (/contact)</h2>
+            <div x-show="contactRequests.length === 0" class="text-xs text-slate-400">Aucune demande enregistrée.</div>
+            <template x-for="c in contactRequests" :key="c.id">
+                <div class="p-3.5 rounded-xl bg-[#0a0c10] border border-white/[0.06] space-y-2">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <div class="text-xs font-bold text-white" x-text="c.company_name"></div>
+                            <div class="text-[11px] text-slate-400" x-text="c.contact_name + ' · ' + c.email + (c.phone ? ' · ' + c.phone : '')"></div>
+                        </div>
+                        <select @change="updateContactStatus(c, $event.target.value)"
+                                class="bg-[#11141b] border border-white/10 rounded-lg px-2 py-1 text-[11px] text-white">
+                            <option value="new" :selected="c.status === 'new'">Nouveau</option>
+                            <option value="contacted" :selected="c.status === 'contacted'">Contacté</option>
+                            <option value="qualified" :selected="c.status === 'qualified'">Qualifié</option>
+                            <option value="closed" :selected="c.status === 'closed'">Clôturé</option>
+                        </select>
+                    </div>
+                    <p x-show="c.activity_summary" class="text-[11px] text-slate-300" x-text="c.activity_summary"></p>
+                    <div class="text-[10px] text-slate-500" x-text="'Canal souhaité : ' + c.preferred_channel + ' · ' + formatDate(c.created_at)"></div>
+                </div>
+            </template>
+        </div>
+
+        <div class="bg-[#11141b] rounded-2xl border border-white/[0.07] p-5 space-y-3">
+            <h2 class="text-sm font-bold text-white">Demandes de Dévis &amp; Facturation</h2>
+            <div x-show="billingRequests.length === 0" class="text-xs text-slate-400">Aucune demande de facturation.</div>
+            <template x-for="b in billingRequests" :key="b.id">
+                <div class="p-3.5 rounded-xl bg-[#0a0c10] border border-white/[0.06] space-y-2">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <div class="text-xs font-bold text-white" x-text="b.company_name + ' · ' + b.requested_plan"></div>
+                            <div class="text-[11px] text-slate-400" x-text="b.requested_by_email + (b.ice ? ' · ICE ' + b.ice : '')"></div>
+                        </div>
+                        <button type="button" @click="activateFromBilling(b)"
+                                class="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 text-[11px] font-bold">
+                            Activer Plan
+                        </button>
+                    </div>
+                    <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <span x-text="b.billing_cycle + ' · ' + b.payment_method + (b.invoice_ref ? ' · ' + b.invoice_ref : '')"></span>
+                        <select @change="updateBillingStatus(b, $event.target.value)"
+                                class="bg-[#11141b] border border-white/10 rounded-lg px-2 py-1 text-[11px] text-white">
+                            <option value="pending" :selected="b.status === 'pending'">En attente</option>
+                            <option value="invoiced" :selected="b.status === 'invoiced'">Facturé</option>
+                            <option value="paid" :selected="b.status === 'paid'">Payé</option>
+                            <option value="rejected" :selected="b.status === 'rejected'">Refusé</option>
+                        </select>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <!-- MODAL: EDIT PROFILE & SECTOR -->
+    <div x-show="profileModalOpen" x-cloak class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div @click.away="profileModalOpen = false" class="bg-[#11141b] border border-white/10 rounded-3xl max-w-lg w-full p-6 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-sm font-bold text-white">Modifier Profil Entreprise &amp; Secteur</h3>
+                <button type="button" @click="profileModalOpen = false" class="text-slate-400 hover:text-white text-lg">&times;</button>
+            </div>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="block text-[11px] text-slate-400 mb-1">Raison sociale</label>
+                    <input type="text" x-model="profileForm.company_name" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">Secteur principal</label>
+                        <select x-model="profileForm.primary_sector" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white">
+                            <template x-for="p in availableProfiles" :key="'mp-' + p.id">
+                                <option :value="p.id" x-text="p.name"></option>
+                            </template>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">E-mail facturation</label>
+                        <input type="email" x-model="profileForm.billing_email" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">ICE</label>
+                        <input type="text" x-model="profileForm.ice" class="w-full px-2.5 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">RC</label>
+                        <input type="text" x-model="profileForm.rc" class="w-full px-2.5 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">Ville</label>
+                        <input type="text" x-model="profileForm.ville" class="w-full px-2.5 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">Téléphone</label>
+                        <input type="text" x-model="profileForm.telephone" class="w-full px-2.5 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                    </div>
+                </div>
+                <label class="flex items-center gap-2 text-slate-300">
+                    <input type="checkbox" x-model="profileForm.all_sectors" class="rounded border-slate-700" />
+                    <span>Autoriser tous les secteurs (*) pour ce compte</span>
+                </label>
+                <div x-show="!profileForm.all_sectors" class="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto p-2 rounded-xl bg-[#0a0c10] border border-white/10">
+                    <template x-for="p in availableProfiles" :key="'ap-' + p.id">
+                        <label class="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                            <input type="checkbox" :checked="profileForm.allowed_profiles.includes(p.id)" @change="toggleAllowedProfile(p.id)" />
+                            <span class="truncate" x-text="p.name"></span>
+                        </label>
+                    </template>
+                </div>
+                <label class="flex items-center gap-2 text-slate-300">
+                    <input type="checkbox" x-model="profileForm.apply_sector_to_users" class="rounded border-slate-700" />
+                    <span>Appliquer immédiatement ce secteur par défaut aux utilisateurs du compte</span>
+                </label>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" @click="profileModalOpen = false" class="px-4 py-2 rounded-xl bg-white/[0.06] text-xs text-slate-300">Annuler</button>
+                <button type="button" @click="saveTenantProfile()" :disabled="saving" class="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">Enregistrer</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: PLAN & TRIAL -->
+    <div x-show="planModalOpen" x-cloak class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div @click.away="planModalOpen = false" class="bg-[#11141b] border border-white/10 rounded-3xl max-w-md w-full p-6 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-sm font-bold text-white" x-text="'Plan & Essai — ' + planForm.company_name"></h3>
+                <button type="button" @click="planModalOpen = false" class="text-slate-400 hover:text-white text-lg">&times;</button>
+            </div>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="block text-[11px] text-slate-400 mb-1">Formule</label>
+                    <select x-model="planForm.plan" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white">
+                        <option value="launch_free">Offre Lancement (Pro offert)</option>
+                        <option value="starter_free">Découverte gratuite (Starter)</option>
+                        <option value="pro_pme">Pro PME</option>
+                        <option value="enterprise">Enterprise Multi-équipes</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-[11px] text-slate-400 mb-1">Statut facturation</label>
+                    <select x-model="planForm.plan_status" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white">
+                        <option value="active">Actif</option>
+                        <option value="launch_free">Lancement gratuit</option>
+                        <option value="trialing">Essai</option>
+                        <option value="free_tier">Découverte</option>
+                    </select>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">Prolonger essai (+ jours)</label>
+                        <input type="number" min="1" max="365" x-model="planForm.extend_trial_days" placeholder="ex: 30" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">Référence facture</label>
+                        <input type="text" x-model="planForm.invoice_ref" placeholder="FAC-2026-001" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                    </div>
+                </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" @click="planModalOpen = false" class="px-4 py-2 rounded-xl bg-white/[0.06] text-xs text-slate-300">Annuler</button>
+                <button type="button" @click="saveTenantPlan()" :disabled="saving" class="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">Appliquer</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: SUSPEND / REACTIVATE -->
+    <div x-show="statusModalOpen" x-cloak class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div @click.away="statusModalOpen = false" class="bg-[#11141b] border border-white/10 rounded-3xl max-w-md w-full p-6 space-y-4">
+            <h3 class="text-sm font-bold text-white" x-text="(statusForm.is_active ? 'Réactiver ' : 'Suspendre ') + statusForm.company_name"></h3>
+            <p class="text-xs text-slate-400" x-text="statusForm.is_active ? 'Les utilisateurs de ce compte pourront de nouveau se connecter.' : 'Bloque immédiatement tous les utilisateurs de ce compte et révoque leurs jetons actifs.'"></p>
+            <div x-show="!statusForm.is_active">
+                <label class="block text-[11px] text-slate-400 mb-1">Motif (interne / fraude / abus)</label>
+                <input type="text" x-model="statusForm.reason" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-xs text-white" />
+            </div>
+            <div class="flex justify-end gap-2">
+                <button type="button" @click="statusModalOpen = false" class="px-4 py-2 rounded-xl bg-white/[0.06] text-xs text-slate-300">Annuler</button>
+                <button type="button" @click="saveTenantStatus()" :disabled="saving"
+                        :class="statusForm.is_active ? 'bg-emerald-500 text-slate-950' : 'bg-rose-500 text-white'"
+                        class="px-4 py-2 rounded-xl text-xs font-bold"
+                        x-text="statusForm.is_active ? 'Réactiver le compte' : 'Confirmer la suspension'"></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: DELETE FRAUDULENT TENANT -->
+    <div x-show="deleteModalOpen" x-cloak class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div @click.away="deleteModalOpen = false" class="bg-[#11141b] border border-rose-500/30 rounded-3xl max-w-md w-full p-6 space-y-4">
+            <h3 class="text-sm font-bold text-rose-300">Supprimer définitivement le compte ?</h3>
+            <p class="text-xs text-slate-300">
+                Action irréversible pour <strong class="text-white" x-text="deleteTarget?.company_name"></strong> (<span class="font-mono" x-text="deleteTarget?.slug"></span>). Tous ses utilisateurs, profils et historiques seront supprimés.
+            </p>
+            <div class="flex justify-end gap-2">
+                <button type="button" @click="deleteModalOpen = false" class="px-4 py-2 rounded-xl bg-white/[0.06] text-xs text-slate-300">Annuler</button>
+                <button type="button" @click="confirmDeleteTenant()" :disabled="saving" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">Supprimer définitivement</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: CREATE TENANT -->
+    <div x-show="createModalOpen" x-cloak class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div @click.away="createModalOpen = false" class="bg-[#11141b] border border-white/10 rounded-3xl max-w-md w-full p-6 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-sm font-bold text-white">Créer une Entreprise B2B</h3>
+                <button type="button" @click="createModalOpen = false" class="text-slate-400 hover:text-white text-lg">&times;</button>
+            </div>
+            <div class="space-y-3 text-xs">
+                <div>
+                    <label class="block text-[11px] text-slate-400 mb-1">Nom de l'entreprise</label>
+                    <input type="text" x-model="createForm.company_name" placeholder="Atlas Réseaux SARL" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">Slug URL</label>
+                        <input type="text" x-model="createForm.slug" placeholder="atlas-reseaux" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">Formule</label>
+                        <select x-model="createForm.plan" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white">
+                            <option value="pro_pme">Pro PME</option>
+                            <option value="enterprise">Enterprise</option>
+                            <option value="launch_free">Lancement gratuit</option>
+                            <option value="starter_free">Starter</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-[11px] text-slate-400 mb-1">E-mail Admin Entreprise</label>
+                    <input type="email" x-model="createForm.admin_email" placeholder="direction@entreprise.ma" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                </div>
+                <div>
+                    <label class="block text-[11px] text-slate-400 mb-1">Mot de passe initial</label>
+                    <input type="text" x-model="createForm.admin_password" placeholder="Min 8 caractères" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" @click="createModalOpen = false" class="px-4 py-2 rounded-xl bg-white/[0.06] text-xs text-slate-300">Annuler</button>
+                <button type="button" @click="submitCreateTenant()" :disabled="saving" class="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">Créer Entreprise</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

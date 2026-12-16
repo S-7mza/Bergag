@@ -288,3 +288,17 @@ async def admin_company_profile_page(
         "pages/admin/company_profile.html",
         _page_ctx(ssr_user, active_nav="admin", admin_section="company_profile"),
     )
+
+
+@router.get("/admin/platform", response_class=HTMLResponse)
+async def admin_platform_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
+    """Platform Super-Admin console: manage all tenants, suspend fraudulent accounts, edit company sectors/plans."""
+    return templates.TemplateResponse(
+        request,
+        "pages/admin/platform.html",
+        _page_ctx(ssr_user, active_nav="admin", admin_section="platform"),
+        headers={"X-Robots-Tag": "noindex, nofollow"},
+    )

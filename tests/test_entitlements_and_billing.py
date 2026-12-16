@@ -331,3 +331,115 @@ def test_migration_027_enables_rls_on_postgres():
     executed_sql = " ".join(str(c.args[0]) for c in fake_op.execute.call_args_list if c.args)
     assert "tenant_usage_monthly ENABLE ROW LEVEL SECURITY" in executed_sql
     assert "tenant_billing_requests ENABLE ROW LEVEL SECURITY" in executed_sql
+
+
+def test_platform_super_admin_can_suspend_delete_and_edit_tenant_profile(sqlite_db):
+    client = TestClient(app)
+
+    # /admin/platform page renders cleanly with noindex
+    page = client.get("/admin/platform")
+    assert page.status_code == 200
+    assert "adminPlatformPage" in page.text
+    assert page.headers.get("x-robots-tag") == "noindex, nofollow"
+
+    # Register a target tenant via self-serve
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "email": "fraud@target-sarl.ma",
+            "password": "Password2026!",
+            "company_name": "Target Fraud SARL",
+            "sector_slug": "btp_construction",
+        },
+    )
+    assert reg.status_code == 201
+    user_tok = reg.json()["token"]
+    tid = reg.json()["tenant"]["id"]
+    user_headers = {"Authorization": f"Bearer {user_tok}"}
+
+    # Regular tenant admin cannot access platform super-admin endpoints
+    assert client.get("/api/admin/platform/tenants", headers=user_headers).status_code == 403
+    assert client.patch(
+        f"/api/admin/platform/tenants/{tid}/status",
+        headers=user_headers,
+        json={"is_active": False, "reason": "hack"},
+    ).status_code == 403
+    assert client.delete(f"/api/admin/platform/tenants/{tid}", headers=user_headers).status_code == 403
+
+    # Platform super-admin token
+    pa_tok = create_session_token(
+        "admin@bergag.ma",
+        "admin",
+        tenant_id="00000000-0000-0000-0000-000000000001",
+        is_platform_admin=True,
+    )
+    pa_headers = {"Authorization": f"Bearer {pa_tok}"}
+
+    # 1. List enriched tenants
+    tenants_list = client.get("/api/admin/platform/tenants", headers=pa_headers)
+    assert tenants_list.status_code == 200
+    found = [t for t in tenants_list.json() if t["id"] == tid]
+    assert len(found) == 1
+    assert found[0]["primary_admin_email"] == "fraud@target-sarl.ma"
+    assert found[0]["users_count"] == 1
+
+    # 2. Change target company's profile & sector
+    prof_res = client.patch(
+        f"/api/admin/platform/tenants/{tid}/profile",
+        headers=pa_headers,
+        json={
+            "company_name": "Target Verified SARL",
+            "primary_sector": "software_data",
+            "allowed_profiles": ["software_data", "it_hardware"],
+            "apply_sector_to_users": True,
+            "ice": "009988776600011",
+            "ville": "Rabat",
+        },
+    )
+    assert prof_res.status_code == 200
+    assert prof_res.json()["company_name"] == "Target Verified SARL"
+    assert prof_res.json()["primary_sector"] == "software_data"
+    assert prof_res.json()["company_details"]["ice"] == "009988776600011"
+
+    me_res = client.get("/api/auth/me", headers=user_headers)
+    assert me_res.status_code == 200
+    assert me_res.json()["default_profile"] == "software_data"
+
+    # 3. Suspend fraudulent account -> revokes existing session token immediately
+    susp_res = client.patch(
+        f"/api/admin/platform/tenants/{tid}/status",
+        headers=pa_headers,
+        json={"is_active": False, "reason": "Compte frauduleux"},
+    )
+    assert susp_res.status_code == 200
+    assert susp_res.json()["is_active"] is False
+    assert susp_res.json()["plan_status"] == "suspended"
+    assert client.get("/api/auth/me", headers=user_headers).status_code in (401, 403)
+
+    # Reactivate cleanly
+    react_res = client.patch(
+        f"/api/admin/platform/tenants/{tid}/status",
+        headers=pa_headers,
+        json={"is_active": True},
+    )
+    assert react_res.status_code == 200
+    assert react_res.json()["is_active"] is True
+
+    # Cannot suspend or delete the default platform tenant
+    assert client.patch(
+        "/api/admin/platform/tenants/00000000-0000-0000-0000-000000000001/status",
+        headers=pa_headers,
+        json={"is_active": False},
+    ).status_code == 400
+    assert client.delete(
+        "/api/admin/platform/tenants/00000000-0000-0000-0000-000000000001",
+        headers=pa_headers,
+    ).status_code == 400
+
+    # 4. Permanently delete fraudulent tenant
+    del_res = client.delete(f"/api/admin/platform/tenants/{tid}", headers=pa_headers)
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] is True
+    assert del_res.json()["removed_users"] == 1
+    assert client.get("/api/auth/me", headers=user_headers).status_code == 401
+
