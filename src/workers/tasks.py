@@ -1635,7 +1635,8 @@ async def task_sync_sector_catalog(ctx: Dict[str, Any], force: bool = False) -> 
 
 
 async def task_refresh_radar_niche_stats(ctx: Dict[str, Any]) -> Dict[str, Any]:
-    """Recomputes SQL precomputation table `radar_niche_stats` and prewarms Tab 1 « Où jouer ? » caches."""
+    """Recomputes SQL precomputation table `radar_niche_stats` and prewarms Radar caches."""
+    from src.api.routes.analytics import prewarm_radar_analytics_caches
     from src.api.routes.radar_opportunities import prewarm_radar_opportunities_cache
     from src.core.redis_bus import invalidate_radar_caches
     from src.database.session import async_session_factory
@@ -1652,6 +1653,7 @@ async def task_refresh_radar_niche_stats(ctx: Dict[str, Any]) -> Dict[str, Any]:
         await invalidate_radar_caches()
         async with async_session_factory() as session:
             warmed = await prewarm_radar_opportunities_cache(session)
+            warmed += await prewarm_radar_analytics_caches(session, source_types=("bdc", "ao"))
         return {"status": "ok", "written": int(written), "warmed": int(warmed)}
     except Exception as exc:
         logger.warning(f"[RadarNicheStats] Precompute skipped/failed cleanly: {exc}")

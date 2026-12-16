@@ -773,4 +773,73 @@ def test_radar_opportunities_shared_dataset_and_active_cache_plus_progress_ui():
     assert "new AbortController()" in js
     assert "e.name === 'AbortError'" in js
     assert "Étape 1/3" in js and "Étape 2/3" in js and "Étape 3/3" in js
-    assert "/static/js/pages/radar.js?v=20261216a" in html
+    assert "/static/js/pages/radar.js?v=20261216b" in html
+    assert "selectedNiche.verdict_reason" in html
+
+
+def test_calibrated_verdicts_across_profiles_and_levels():
+    """Verify À éviter is reserved for toxic/weak markets while domain-aligned & healthy niches map to Explorer/Prioriser."""
+    from src.profiles.loader import load_profile
+
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    records = []
+    specs = [
+        ("annexe4_fourn_it_logiciels", "Fourniture de licences logiciels bureautiques et sécurité", "Fournitures", 85000, 7, "Rabat", 45),
+        ("annexe4_fourn_bureau_papeterie", "Achat de fournitures de bureau et ramettes papier", "Fournitures", 24000, 24, "Fès", 120),
+        ("annexe4_serv_etudes_conseil_formation", "Prestation d'étude technique conseil et formation", "Services", 120000, 6, "Rabat", 55),
+        ("annexe4_fourn_equipements_techniques_industriels", "Fourniture de matériel hydraulique et pompes", "Fournitures", 190000, 5, "Casablanca", 45),
+        ("annexe4_trav_vrd_eau_genie_civil", "Travaux de voirie réseaux assainissement et génie civil", "Travaux", 280000, 14, "Tanger", 80),
+    ]
+    idx = 0
+    for seg, title, cat, amt, dev, city, count in specs:
+        for i in range(count):
+            idx += 1
+            records.append({
+                "id": f"cal-{idx}",
+                "source_type": "bdc",
+                "compound_ref_key": f"cal-{idx}:ref:2026",
+                "buyer_name_raw": f"Organisme {city} {i % 12}",
+                "title_raw": title,
+                "prestation_type": cat,
+                "category": cat,
+                "winner_name": f"STE {idx % 16}",
+                "amount_ttc": Decimal(str(amt * (0.85 + (i % 4) * 0.1))),
+                "devis_received_count": dev + (i % 3) - 1,
+                "status": "Attribué",
+                "published_at": now - timedelta(days=(i * 7) % 340 + 1),
+                "buyer_city": city,
+                "legal_nature_code": seg,
+            })
+
+    sw_prof = load_profile("software_data")
+    res_sw = evaluate_opportunities_from_records(
+        records,
+        profile=sw_prof,
+        source_type="bdc",
+        window_months=12,
+        level="segment",
+        scope="all",
+        now_utc=now,
+    )
+    by_id = {n["id"]: n for n in res_sw["niches"]}
+    # Core software segment aligned via prestation_types must NOT be stamped "À éviter"
+    assert by_id["annexe4_fourn_it_logiciels"]["verdict"] in ("Explorer", "Prioriser")
+    assert by_id["annexe4_fourn_it_logiciels"]["verdict_alignment"] == "core"
+    assert by_id["annexe4_fourn_it_logiciels"]["verdict_reason"]
+    # Overcrowded low-ticket paper segment (24k / 24 devis) MUST remain "À éviter"
+    assert by_id["annexe4_fourn_bureau_papeterie"]["verdict"] == "À éviter"
+    # Healthy open out-of-profile high-margin market (hydraulique/pompes) -> diversification ("Explorer"/"Surveiller"), not "À éviter"
+    assert by_id["annexe4_fourn_equipements_techniques_industriels"]["verdict"] in ("Explorer", "Surveiller")
+
+    # Region level for specialized profile must not condemn non-dominant healthy regions solely on total market share
+    res_reg = evaluate_opportunities_from_records(
+        records,
+        profile=load_profile("etudes_conseil"),
+        source_type="bdc",
+        window_months=12,
+        level="region",
+        scope="all",
+        now_utc=now,
+    )
+    non_avoid_regions = [n for n in res_reg["niches"] if n["verdict"] in ("Prioriser", "Explorer", "Surveiller")]
+    assert len(non_avoid_regions) >= 2

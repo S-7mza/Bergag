@@ -25,6 +25,8 @@
     let lastNotifiedBatchSig = '';
     let lastCheckedTs = 0;
     let alertsReqSeq = 0;
+    let radarPrewarmTimer = null;
+    let radarPrewarmInFlight = false;
 
     function detectIos() {
         const ua = navigator.userAgent || '';
@@ -276,9 +278,187 @@
             if (normalized !== prev || forceRefresh) {
                 this.recentAlerts = [];
                 this.lastMatchCount = null;
+                this.scheduleRadarPrewarm({ profile: normalized, delayMs: 650, force: false });
             }
             if (forceRefresh) {
                 return this.refreshSectorAlerts({ profile: normalized });
+            }
+        },
+
+        _resolveRadarEligibility() {
+            const p = (window.location.pathname || '').toLowerCase();
+            if (p.startsWith('/radar') || p.startsWith('/login')) {
+                return { eligible: false, resolved: true, role: '' };
+            }
+            let u = null;
+            if (window.__BERGAG_SSR_USER__ && window.__BERGAG_SSR_USER__.email) {
+                u = window.__BERGAG_SSR_USER__;
+            } else if (window.Alpine?.store?.('app')?.isAuthenticated && window.Alpine.store('app').currentUser?.email) {
+                u = window.Alpine.store('app').currentUser;
+            } else if (window.BergagAPI?.getCurrentUser) {
+                u = window.BergagAPI.getCurrentUser();
+            } else {
+                try {
+                    const raw = localStorage.getItem('bergag_user');
+                    if (raw) u = JSON.parse(raw);
+                } catch (e) {}
+            }
+            if (!u || !u.email) {
+                const hasTok = Boolean(window.BergagAPI?.getToken?.());
+                return { eligible: false, resolved: !hasTok, role: '' };
+            }
+            const role = String(u.role || 'viewer').toLowerCase();
+            return { eligible: ['admin', 'analyst'].includes(role), resolved: true, role };
+        },
+
+        scheduleRadarPrewarm({ profile = null, delayMs = 1200, force = false, attempt = 0 } = {}) {
+            if (radarPrewarmTimer) {
+                clearTimeout(radarPrewarmTimer);
+                radarPrewarmTimer = null;
+            }
+            const run = () => {
+                const elig = this._resolveRadarEligibility();
+                if (!elig.resolved && attempt < 3) {
+                    radarPrewarmTimer = setTimeout(() => {
+                        this.scheduleRadarPrewarm({ profile, delayMs: 1400, force, attempt: attempt + 1 });
+                    }, 1400);
+                    return;
+                }
+                if (!elig.eligible) return;
+                if (typeof window.requestIdleCallback === 'function' && !force) {
+                    window.requestIdleCallback(() => {
+                        this.prewarmRadarData({ profile, force });
+                    }, { timeout: 2500 });
+                } else {
+                    this.prewarmRadarData({ profile, force });
+                }
+            };
+            radarPrewarmTimer = setTimeout(run, Math.max(100, Number(delayMs) || 1200));
+        },
+
+        async prewarmRadarData({ profile = null, force = false } = {}) {
+            if (radarPrewarmInFlight) return false;
+            const elig = this._resolveRadarEligibility();
+            if (!elig.eligible) return false;
+
+            const pid = String(profile || resolveActiveProfile() || 'all').trim() || 'all';
+            const scope = pid === 'all' ? 'all' : 'profile';
+            const oppKey = ['bdc', '12', 'segment', scope, pid, ''].join('|');
+            const mktKey = ['', '', '', 'all', 'all', 'all', 'bdc', 'amount', 'award', ''].join('|');
+            const mktStoreKey = _tenantStorageKey('bergag_radar_market_cache_v1');
+            const profStoreKey = _tenantStorageKey('bergag_radar_profiles_v1');
+            const nowMs = Date.now();
+            const TTL_MS = 180000;
+
+            let needOpp = Boolean(force);
+            let needMkt = Boolean(force);
+            let needProf = Boolean(force);
+            try {
+                if (!needOpp) {
+                    const rawOpp = localStorage.getItem('bergag_radar_opp_cache_v1');
+                    const oppMap = rawOpp ? JSON.parse(rawOpp) : null;
+                    const e = oppMap && typeof oppMap === 'object' ? oppMap[oppKey] : null;
+                    needOpp = !(e && e.data && Array.isArray(e.data.niches) && (nowMs - Number(e.ts || 0)) < TTL_MS);
+                }
+                if (!needMkt) {
+                    const rawMkt = localStorage.getItem(mktStoreKey);
+                    const mktMap = rawMkt ? JSON.parse(rawMkt) : null;
+                    const e = mktMap && typeof mktMap === 'object' ? mktMap[mktKey] : null;
+                    needMkt = !(e && e.data && Array.isArray(e.data.competitors) && (nowMs - Number(e.ts || 0)) < TTL_MS);
+                }
+                if (!needProf) {
+                    const rawProf = localStorage.getItem(profStoreKey);
+                    const profObj = rawProf ? JSON.parse(rawProf) : null;
+                    needProf = !(profObj && Array.isArray(profObj.profiles) && profObj.profiles.length > 0 && (nowMs - Number(profObj.ts || 0)) < 300000);
+                }
+            } catch (e) {
+                needOpp = true;
+                needMkt = true;
+                needProf = true;
+            }
+
+            if (!needOpp && !needMkt && !needProf) return true;
+
+            radarPrewarmInFlight = true;
+            const fetchJson = async (url) => {
+                const headers = window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {};
+                const r = await fetch(url, { credentials: 'same-origin', headers });
+                if (!r.ok) return null;
+                return r.json().catch(() => null);
+            };
+
+            try {
+                const tasks = [];
+                if (needOpp) {
+                    const oppUrl = `/api/radar/opportunities?type=bdc&window=12&level=segment&scope=${encodeURIComponent(scope)}&profile_id=${encodeURIComponent(pid)}`;
+                    tasks.push(fetchJson(oppUrl).then((data) => {
+                        if (!data || !Array.isArray(data.niches)) return;
+                        try {
+                            localStorage.setItem('bergag_radar_opp_last_v2', JSON.stringify(data));
+                            let map = {};
+                            const raw = localStorage.getItem('bergag_radar_opp_cache_v1');
+                            if (raw) {
+                                const parsed = JSON.parse(raw);
+                                if (parsed && typeof parsed === 'object') map = parsed;
+                            }
+                            map[oppKey] = { ts: Date.now(), data };
+                            const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 8);
+                            localStorage.setItem('bergag_radar_opp_cache_v1', JSON.stringify(Object.fromEntries(entries)));
+                        } catch (e) {}
+                    }));
+                }
+
+                if (needProf) {
+                    tasks.push(fetchJson('/api/profiles').then((list) => {
+                        if (!Array.isArray(list)) return;
+                        try {
+                            localStorage.setItem(profStoreKey, JSON.stringify({ ts: Date.now(), profiles: list }));
+                        } catch (e) {}
+                    }));
+                }
+
+                if (needMkt) {
+                    const mktTask = Promise.all([
+                        fetchJson('/api/analytics/competitors?limit=30&page=1&source_type=bdc&sort_by=amount'),
+                        fetchJson('/api/analytics/buyers?alert=all&source_type=bdc&limit=30'),
+                        fetchJson('/api/analytics/sector-overview?source_type=bdc'),
+                        fetchJson('/api/analytics/seasonality?source_type=bdc&date_basis=award'),
+                        fetchJson('/api/analytics/active-buyers?source_type=bdc&limit=5'),
+                        fetchJson('/api/analytics/data-quality?source_type=bdc'),
+                    ]).then(([competitors, buyers, sectorOverview, seasonality, activeTargetBuyers, dataQuality]) => {
+                        if (!Array.isArray(competitors) && !Array.isArray(buyers) && !seasonality) return;
+                        try {
+                            let map = {};
+                            const raw = localStorage.getItem(mktStoreKey);
+                            if (raw) {
+                                const parsed = JSON.parse(raw);
+                                if (parsed && typeof parsed === 'object') map = parsed;
+                            }
+                            map[mktKey] = {
+                                ts: Date.now(),
+                                data: {
+                                    sourceType: 'bdc',
+                                    competitors: Array.isArray(competitors) ? competitors : [],
+                                    buyers: Array.isArray(buyers) ? buyers : [],
+                                    sectorOverview: sectorOverview || null,
+                                    seasonality: seasonality || null,
+                                    activeTargetBuyers: Array.isArray(activeTargetBuyers) ? activeTargetBuyers : [],
+                                    dataQuality: dataQuality || null,
+                                },
+                            };
+                            const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 6);
+                            localStorage.setItem(mktStoreKey, JSON.stringify(Object.fromEntries(entries)));
+                        } catch (e) {}
+                    });
+                    tasks.push(mktTask);
+                }
+
+                await Promise.allSettled(tasks);
+                return true;
+            } catch (e) {
+                return false;
+            } finally {
+                radarPrewarmInFlight = false;
             }
         },
 
@@ -360,7 +540,7 @@
                 setStep(3, 80, 'Purge des données locales obsolètes...');
                 try {
                     Object.keys(localStorage).forEach((k) => {
-                        if (k.startsWith('bergag_feed_swr_')) localStorage.removeItem(k);
+                        if (k.startsWith('bergag_feed_swr_') || k.startsWith('bergag_radar_')) localStorage.removeItem(k);
                     });
                     sessionStorage.setItem(_tenantStorageKey('bergag_post_update_sync'), String(Date.now()));
                 } catch (e) {}
@@ -1225,6 +1405,7 @@
                 store.checkActiveBatchProgress();
             }, 1500);
         }
+        store.scheduleRadarPrewarm({ delayMs: 1200 });
     }
 
     document.addEventListener('alpine:init', () => {

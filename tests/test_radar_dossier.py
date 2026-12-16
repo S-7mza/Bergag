@@ -798,7 +798,7 @@ def test_radar_browser_history_navigation_support():
         client = TestClient(app)
         radar_html = client.get("/radar").text
         for marker in [
-            "/static/js/pages/radar.js?v=20261216a",
+            "/static/js/pages/radar.js?v=20261216b",
             "radar-sticky-bar",
             "oppFilterSheetOpen",
             "profileSheetOpen",
@@ -1082,6 +1082,87 @@ def test_radar_default_profile_endpoint_and_deduped_filters_popup():
         assert "setDefaultProfile(" in store_js
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_radar_background_prewarm_client_and_server_cache(monkeypatch):
+    """Verifies site-entry background prewarming in pwa.js/radar.js and server-side prewarm_radar_analytics_caches."""
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.api.routes import analytics as analytics_mod
+    import src.core.redis_bus as redis_bus
+
+    # 1) Server-side prewarm populates Redis keys cleanly without failing on single slots
+    written_cache = {}
+
+    async def fake_get_cached_json(key):
+        return written_cache.get(key)
+
+    async def fake_set_cached_json(key, payload, ttl_seconds=300):
+        written_cache[key] = (payload, ttl_seconds)
+
+    monkeypatch.setattr(redis_bus, "get_cached_json", fake_get_cached_json)
+    monkeypatch.setattr(redis_bus, "set_cached_json", fake_set_cached_json)
+
+    comp_inst = MagicMock()
+    comp_inst.get_top_competitors = AsyncMock(return_value=[{"winner_name": "DISWAY", "total_wins": 5}])
+    comp_inst.get_sector_market_overview = AsyncMock(return_value={"sectors": [{"nature": "IT"}], "total_awards": 10})
+    comp_inst.get_data_quality = AsyncMock(return_value={"trust_score": 92.0, "total_awards": 10})
+
+    buyer_inst = MagicMock()
+    buyer_inst.get_buyer_spending_velocity = AsyncMock(return_value=[{"buyer_name": "CHU Rabat", "bdc_count": 3}])
+    buyer_inst.get_seasonality_radar = AsyncMock(return_value={"monthly_distribution": [], "date_basis": "award"})
+    buyer_inst.get_active_target_buyers = AsyncMock(return_value=[{"buyer_name": "CHU Rabat", "active_count": 2}])
+
+    monkeypatch.setattr(analytics_mod, "CompetitorRadar", lambda sess: comp_inst)
+    monkeypatch.setattr(analytics_mod, "BuyerRadar", lambda sess: buyer_inst)
+
+    warmed_count = await analytics_mod.prewarm_radar_analytics_caches(AsyncMock(), source_types=("bdc",))
+    assert warmed_count == 6
+    assert "bergag:radar:comp:v3:30:0:::::amount::bdc" in written_cache
+    assert "bergag:radar:buyers:v4::::::all:30:bdc" in written_cache
+    assert "bergag:radar:sectors:v3::::::bdc" in written_cache
+    assert "bergag:radar:seasonality:v4::::::bdc:award" in written_cache
+    assert "bergag:radar:active-buyers:v1:bdc::::5" in written_cache
+    assert "bergag:radar:data-quality:v3:bdc" in written_cache
+    assert "data_trust" in written_cache["bergag:radar:sectors:v3::::::bdc"][0]
+
+    # 2) Client-side pwa.js + radar.js share identical SWR localStorage keys & schedule on site entry
+    client = TestClient(app)
+    pwa_js = client.get("/static/js/core/pwa.js").text
+    for marker in [
+        "scheduleRadarPrewarm(",
+        "prewarmRadarData(",
+        "_resolveRadarEligibility(",
+        "bergag_radar_opp_cache_v1",
+        "bergag_radar_opp_last_v2",
+        "bergag_radar_market_cache_v1",
+        "bergag_radar_profiles_v1",
+        "/api/radar/opportunities?type=bdc&window=12&level=segment",
+        "/api/analytics/competitors?limit=30&page=1&source_type=bdc&sort_by=amount",
+        "/api/analytics/buyers?alert=all&source_type=bdc&limit=30",
+        "/api/analytics/sector-overview?source_type=bdc",
+        "/api/analytics/seasonality?source_type=bdc&date_basis=award",
+        "/api/analytics/active-buyers?source_type=bdc&limit=5",
+        "/api/analytics/data-quality?source_type=bdc",
+        "['admin', 'analyst'].includes(role)",
+    ]:
+        assert marker in pwa_js
+
+    radar_js = client.get("/static/js/pages/radar.js").text
+    for marker in [
+        "_buildMarketLocalCacheKey()",
+        "_getLocalMarketCache(",
+        "_saveLocalMarketCache(",
+        "_applyMarketSnapshot(",
+        "bergag_radar_market_cache_v1",
+        "bergag_radar_profiles_v1",
+    ]:
+        assert marker in radar_js
+
+    api_js = client.get("/static/js/core/api.js").text
+    assert "'bergag_radar_'" in api_js
+
 
 
 

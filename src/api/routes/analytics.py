@@ -860,3 +860,89 @@ async def get_radar_segmentation(
     return res
 
 
+async def prewarm_radar_analytics_caches(
+    session: AsyncSession,
+    *,
+    source_types: Tuple[str, ...] = ("bdc", "ao"),
+) -> int:
+    """Pre-warms default Radar analytics Redis keys on startup/post-ingestion for instant entry."""
+    from src.core.redis_bus import get_cached_json, set_cached_json
+
+    warmed = 0
+    comp_radar = CompetitorRadar(session)
+    buyer_radar = BuyerRadar(session)
+
+    async def _warm_slot(cache_key: str, expected_type: type, ttl: int, loader) -> None:
+        nonlocal warmed
+        try:
+            if not isinstance(await get_cached_json(cache_key), expected_type):
+                payload = await loader()
+                await set_cached_json(cache_key, payload, ttl_seconds=ttl)
+                warmed += 1
+        except Exception:
+            pass
+
+    for raw_st in source_types:
+        st = "ao" if str(raw_st).lower() == "ao" else "bdc"
+        slots = [
+            (
+                f"bergag:radar:comp:v3:30:0:::::amount::{st}",
+                list,
+                300,
+                lambda s=st: comp_radar.get_top_competitors(limit=30, offset=0, sort_by="amount", source_type=s),
+                None,
+            ),
+            (
+                f"bergag:radar:buyers:v4::::::all:30:{st}",
+                list,
+                300,
+                lambda s=st: buyer_radar.get_buyer_spending_velocity(alert_filter="all", limit=30, source_type=s),
+                None,
+            ),
+            (
+                f"bergag:radar:sectors:v3::::::{st}",
+                dict,
+                300,
+                lambda s=st: comp_radar.get_sector_market_overview(source_type=s),
+                "/api/analytics/sector-overview",
+            ),
+            (
+                f"bergag:radar:seasonality:v4::::::{st}:award",
+                dict,
+                300,
+                lambda s=st: buyer_radar.get_seasonality_radar(source_type=s, date_basis="award"),
+                "/api/analytics/seasonality",
+            ),
+            (
+                f"bergag:radar:active-buyers:v1:{st}::::5",
+                list,
+                120,
+                lambda s=st: buyer_radar.get_active_target_buyers(source_type=s, limit=5),
+                None,
+            ),
+            (
+                f"bergag:radar:data-quality:v3:{st}",
+                dict,
+                900,
+                lambda s=st: comp_radar.get_data_quality(source_type=s),
+                "/api/analytics/data-quality",
+            ),
+        ]
+        for ck, exp_type, ttl, loader, trust_ep in slots:
+            async def _wrapped(ld=loader, ep=trust_ep, s=st):
+                res = await ld()
+                if ep and isinstance(res, dict):
+                    filters_arg = {"keyword": None, "buyer": None, "winner": None, "year": None, "months": None}
+                    if ep == "/api/analytics/seasonality":
+                        filters_arg = {"nature": None, **filters_arg}
+                        return _attach_data_trust(res, endpoint=ep, source_type=s, date_basis="award", filters=filters_arg)
+                    if ep == "/api/analytics/data-quality":
+                        return _attach_data_trust(res, endpoint=ep, source_type=s, date_basis="award")
+                    return _attach_data_trust(res, endpoint=ep, source_type=s, date_basis="award", filters=filters_arg)
+                return res
+
+            await _warm_slot(ck, exp_type, ttl, _wrapped)
+
+    return warmed
+
+

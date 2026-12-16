@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261216a"></script>
+<script src="/static/js/pages/radar.js?v=20261216b"></script>
 {% endblock %}
 
 {% block shell %}
@@ -652,6 +652,7 @@
                                     <span class="px-2.5 py-0.5 rounded-full border text-xs font-medium" :class="confidenceBadgeCls(selectedNiche.confidence)" x-text="'Confiance : ' + selectedNiche.confidence"></span>
                                     <span x-show="selectedNiche.timing" class="px-2.5 py-0.5 rounded-full border text-xs font-medium" :class="timingBadgeCls(selectedNiche.timing)" x-text="selectedNiche.timing"></span>
                                 </div>
+                                <p x-show="selectedNiche.verdict_reason" x-text="selectedNiche.verdict_reason" class="text-[11px] text-slate-400 leading-snug"></p>
                             </div>
                             <span class="text-lg font-bold text-white tabular-nums shrink-0" x-text="selectedNiche.score !== null ? (Math.round(selectedNiche.score) + '/100') : '—'"></span>
                         </div>
@@ -1037,6 +1038,7 @@
                                 <span class="min-h-[28px] px-2.5 py-0.5 rounded-full border text-xs font-medium inline-flex items-center"
                                       :class="confidenceBadgeCls(selectedNiche.confidence)" x-text="'Confiance : ' + selectedNiche.confidence"></span>
                             </div>
+                            <p x-show="selectedNiche.verdict_reason" x-text="selectedNiche.verdict_reason" class="text-[11px] text-slate-400 leading-snug"></p>
                         </div>
                         <button type="button" @click="nicheSheetOpen = false" aria-label="Fermer la fiche niche"
                                 class="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900 border border-slate-800 text-slate-300 flex items-center justify-center text-lg shrink-0">

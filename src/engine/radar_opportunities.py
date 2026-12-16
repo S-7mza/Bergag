@@ -82,13 +82,17 @@ class RadarScoringConfig:
     attract_w_recur: float = 0.20
 
     avoid_min_fit: float = 0.15
-    avoid_min_viability: float = 0.50
-    avoid_min_os: float = 35.0
+    avoid_min_viability: float = 0.45
+    avoid_min_os: float = 32.0
+    avoid_max_captive: float = 0.45
+    avoid_max_cr3: float = 0.70
+    avoid_high_hhi: float = 2500.0
     prioritize_min_os: float = 65.0
     prioritize_min_viability: float = 1.0
     prioritize_min_fit: float = 0.30
-    explore_min_os: float = 50.0
-    explore_min_growth: float = 0.25
+    explore_min_os: float = 45.0
+    explore_min_market_os: float = 52.0
+    explore_min_growth: float = 0.15
 
     default_margin_pct: float = 15.0
     default_hours_per_bid: float = 2.0
@@ -552,6 +556,75 @@ def _profile_matches_award(
         in_reg = strip_accents(buyer_reg) in pref_regions
 
     return kw_match, in_band, in_reg
+
+
+def _build_profile_domain_matcher(
+    profile: Optional[CompanyProfileSchema],
+) -> Tuple[set[str], List[str], List[str]]:
+    """Extracts profile-level domain signals (categories, prestation_types, catalog labels) for segment/sector affinity."""
+    if profile is None:
+        return set(), [], []
+    mf = getattr(profile, "macro_filters", None)
+    cats = {strip_accents(str(c)).strip() for c in (getattr(mf, "categories", None) or []) if c}
+    prests = [strip_accents(str(p)).strip() for p in (getattr(mf, "prestation_types", None) or []) if p and len(str(p).strip()) >= 4]
+    terms: List[str] = list(prests)
+    for item in getattr(profile, "catalog", None) or []:
+        if float(getattr(item, "weight", 0.0) or 0.0) <= 0.0:
+            continue
+        lbl = strip_accents(str(getattr(item, "label", "") or "")).strip()
+        if lbl:
+            terms.append(lbl)
+        for trig in list(getattr(item, "synonyms_fr", None) or []):
+            t = strip_accents(str(trig or "")).strip()
+            if t and len(t) >= 4:
+                terms.append(t)
+    return cats, prests, terms
+
+
+def _is_niche_domain_aligned(
+    niche_id: str,
+    niche_label: str,
+    level: str,
+    profile: Optional[CompanyProfileSchema],
+    profile_cats: set[str],
+    profile_prests: List[str],
+    profile_terms: List[str],
+    segment_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> bool:
+    """Checks structural alignment between a niche (sector/segment) and profile taxonomy/prestation_types."""
+    if profile is None:
+        return True
+    pid = (getattr(profile, "profile_id", None) or "").strip().lower()
+    if level == "sector":
+        return bool(pid and niche_id.strip().lower() == pid)
+    if level != "segment":
+        return False
+    entry = (segment_catalog or {}).get(niche_id) or {}
+    macro_cat = strip_accents(str(entry.get("macro_category") or "")).strip()
+    if profile_cats and macro_cat and macro_cat not in profile_cats:
+        return False
+
+    corpus_parts = [niche_label, str(entry.get("label") or "")]
+    corpus_parts.extend(str(x) for x in (entry.get("annexe4_exact_strings") or []))
+    corpus = " | ".join(strip_accents(x) for x in corpus_parts if x)
+    if not corpus:
+        return False
+
+    for p in profile_prests:
+        if p in corpus:
+            return True
+    # Match distinctive words (>= 5 chars) shared between profile prestation_types/labels & segment catalog text
+    seg_tokens = {w for w in re.findall(r"[a-z0-9]{5,}", corpus) if w not in {"achat", "materiel", "fourniture", "fournitures", "travaux", "service", "services", "entretien", "reparation", "divers", "equipement", "equipements"}}
+    if not seg_tokens:
+        return False
+    hits = 0
+    for term in profile_terms:
+        t_tokens = {w for w in re.findall(r"[a-z0-9]{5,}", term) if w not in {"achat", "materiel", "fourniture", "fournitures", "travaux", "service", "services", "entretien", "reparation", "divers", "equipement", "equipements"}}
+        if seg_tokens & t_tokens:
+            hits += 1
+            if hits >= 2:
+                return True
+    return False
 
 
 def get_annexe4_segment_catalog() -> Dict[str, Dict[str, Any]]:
@@ -1113,7 +1186,7 @@ def evaluate_opportunities_from_records(
                 cv = pstdev(month_ns) / mean_n
                 regularity = round(max(0.0, min(1.0, 1.0 - cv)), 4)
 
-        # K14: Viability per bid
+        # K14: Viability per bid (profile addressable median + market fallback median for intrinsic health checks)
         viability = compute_viability(
             q50=q50,
             p50_addr=p50_addr,
@@ -1121,6 +1194,18 @@ def evaluate_opportunities_from_records(
             hours_per_bid=eff_hours,
             hourly_cost=eff_hourly_cost,
             fit_uplift=eff_uplift,
+        )
+        market_viability = (
+            viability
+            if p50_addr is not None
+            else compute_viability(
+                q50=q50,
+                p50_addr=p50,
+                margin=eff_margin,
+                hours_per_bid=eff_hours,
+                hourly_cost=eff_hourly_cost,
+                fit_uplift=eff_uplift,
+            )
         )
 
         # K15: Confidence
@@ -1199,21 +1284,26 @@ def evaluate_opportunities_from_records(
             "top_winners": top_winners,
             "regions": regions_out,
             "_g_adj": (growth_v * min(1.0, n_prev / 100.0)) if (growth_v is not None and n_prev > 0) else None,
+            "_market_v_ratio": market_viability.get("ratio"),
             "active_offers_count": int((active_offers_by_niche or {}).get(nid, 0)),
         })
 
     # 3. Cross-niche percentile ranking & Opportunity Score across ALL ranked niches (N >= 30)
     ranked_pool = [n for n in raw_niches if n["ranked"]]
     pct_v_addr = _pct_ranks([n["kpis"]["v_addr_capped"] for n in ranked_pool])
+    pct_v_total = _pct_ranks([n["kpis"]["v_capped"] for n in ranked_pool])
     pct_q50 = _pct_ranks([n["kpis"]["q50"] for n in ranked_pool])
     pct_hhi = _pct_ranks([n["kpis"]["hhi"] for n in ranked_pool])
     pct_captive = _pct_ranks([n["kpis"]["captive_share"] for n in ranked_pool])
     pct_g_adj = _pct_ranks([n["_g_adj"] for n in ranked_pool])
 
+    profile_cats, profile_prests, profile_terms = _build_profile_domain_matcher(profile)
     os_raw_list: List[float] = []
+    os_mkt_raw_list: List[float] = []
     for idx, niche in enumerate(ranked_pool):
         k = niche["kpis"]
         s_size = float(pct_v_addr[idx] if pct_v_addr[idx] is not None else 0.5)
+        s_size_mkt = float(pct_v_total[idx] if pct_v_total[idx] is not None else 0.5)
 
         q_comp = (1.0 - float(pct_q50[idx])) if pct_q50[idx] is not None else 0.5
         hhi_comp = (1.0 - float(pct_hhi[idx])) if pct_hhi[idx] is not None else 0.5
@@ -1224,18 +1314,36 @@ def evaluate_opportunities_from_records(
             + config.access_w_captive * cap_comp
         )
 
-        s_fit = min(1.0, float(k["fit"]) / config.fit_saturation_ratio)
+        aligned = _is_niche_domain_aligned(
+            niche["id"],
+            niche["label"],
+            lvl,
+            profile,
+            profile_cats,
+            profile_prests,
+            profile_terms,
+            segment_catalog=segment_catalog,
+        )
+        eff_fit = max(float(k["fit"]), 0.30) if (profile is not None and aligned) else float(k["fit"])
+        s_fit = min(1.0, eff_fit / config.fit_saturation_ratio)
         s_growth = float(pct_g_adj[idx] if pct_g_adj[idx] is not None else 0.5)
         rep = float(k["repeat_buyer_rate"] if k["repeat_buyer_rate"] is not None else 0.5)
         reg = float(k["regularity"] if k["regularity"] is not None else 0.5)
         s_recur = 0.5 * rep + 0.5 * reg
 
+        # Personalized score (with fit & addressable size) vs intrinsic market health (fit-agnostic)
         os_raw = 100.0 * (
             config.w_size * s_size
             + config.w_access * s_access
             + config.w_fit * s_fit
             + config.w_growth * s_growth
             + config.w_recur * s_recur
+        )
+        os_mkt_raw = 100.0 * (
+            0.375 * s_size_mkt
+            + 0.3125 * s_access
+            + 0.1875 * s_growth
+            + 0.125 * s_recur
         )
         attract = (
             config.attract_w_size * s_size
@@ -1250,53 +1358,127 @@ def evaluate_opportunities_from_records(
             "recur": round(s_recur, 4),
         }
         niche["_os_raw"] = os_raw
+        niche["_os_mkt_raw"] = os_mkt_raw
+        niche["_eff_fit"] = eff_fit
+        niche["_domain_aligned"] = aligned
         niche["matrix"] = {
             "x_accessibility": round(s_access * 100.0, 1),
             "y_attractiveness": round(attract * 100.0, 1),
             "bubble_v_addr": k["v_addr"],
         }
         os_raw_list.append(os_raw)
+        os_mkt_raw_list.append(os_mkt_raw)
 
     median_os_raw = float(median(os_raw_list)) if os_raw_list else 50.0
+    median_os_mkt_raw = float(median(os_mkt_raw_list)) if os_mkt_raw_list else 50.0
     for niche in raw_niches:
         if not niche["ranked"]:
             niche["score"] = None
             niche["verdict"] = "Données insuffisantes"
+            niche["verdict_reason"] = "Échantillon < 30 attributions sur la période"
+            niche["verdict_alignment"] = "unknown"
             niche["subscores"] = None
             niche["matrix"] = None
         else:
             conf_w = float(niche["confidence_score"])
             os_val = round(conf_w * niche["_os_raw"] + (1.0 - conf_w) * median_os_raw, 1)
+            os_market = round(conf_w * niche["_os_mkt_raw"] + (1.0 - conf_w) * median_os_mkt_raw, 1)
             niche["score"] = os_val
             k = niche["kpis"]
             s_fit = niche["subscores"]["fit"]
+            eff_fit = float(niche.get("_eff_fit") or k["fit"])
+            aligned = bool(niche.get("_domain_aligned"))
             v_ratio = k["viability"]["ratio"]
+            mkt_v_ratio = niche.get("_market_v_ratio")
+            eff_v_ratio = v_ratio if (v_ratio is not None and k["n_addr"] >= 5) else mkt_v_ratio
             conf_lvl = niche["confidence"]
             g_v = k["growth_v"]
+            cap_val = k.get("captive_share")
+            cr3_val = k.get("cr3")
+            hhi_val = k.get("hhi")
+            q50_val = k.get("q50")
 
-            # Strict Verdict Priority Order (Section 6)
-            if (
-                s_fit < config.avoid_min_fit
-                or (v_ratio is not None and v_ratio < config.avoid_min_viability)
-                or os_val < config.avoid_min_os
-            ):
+            is_toxic_roi = bool(eff_v_ratio is not None and eff_v_ratio < config.avoid_min_viability)
+            is_toxic_captive = bool(cap_val is not None and cap_val >= config.avoid_max_captive)
+            is_toxic_oligo = bool(cr3_val is not None and cr3_val >= config.avoid_max_cr3 and hhi_val is not None and hhi_val >= config.avoid_high_hhi)
+            is_toxic_qwar = bool(q50_val is not None and q50_val >= 20 and (eff_v_ratio is None or eff_v_ratio < 0.85))
+            is_toxic = is_toxic_roi or is_toxic_captive or is_toxic_oligo or is_toxic_qwar
+
+            is_pref_region = bool(
+                lvl == "region"
+                and pref_regions_norm
+                and strip_accents(niche.get("label") or "") in pref_regions_norm
+            )
+            has_profile_traction = bool(
+                profile is None
+                or aligned
+                or eff_fit >= 0.15
+                or (lvl == "region" and (k["n_addr"] >= 5 or is_pref_region))
+            )
+            fit_too_low_for_sector = bool(
+                profile is not None
+                and lvl != "region"
+                and s_fit < config.avoid_min_fit
+                and not aligned
+            )
+
+            # Balanced Verdict Decision Matrix:
+            # 1) "À éviter" = genuine economic/competitive toxicity OR weak market (never merely healthy out-of-profile!)
+            if is_toxic or os_market < config.avoid_min_os or (fit_too_low_for_sector and os_market < config.explore_min_market_os):
                 niche["verdict"] = "À éviter"
+                if is_toxic_roi:
+                    niche["verdict_reason"] = "Rentabilité attendue négative vs coût d’offre"
+                elif is_toxic_captive:
+                    niche["verdict_reason"] = "Marché fortement captif (acheteurs verrouillés)"
+                elif is_toxic_oligo:
+                    niche["verdict_reason"] = "Concurrence concentrée (oligopole)"
+                elif is_toxic_qwar:
+                    niche["verdict_reason"] = "Guerre de devis (≥ 20 offres/avis)"
+                elif fit_too_low_for_sector:
+                    niche["verdict_reason"] = "Hors profil & attractivité marché limitée"
+                else:
+                    niche["verdict_reason"] = "Faible volume et accès difficile"
+            # 2) "Prioriser" = strong overall score + profitable + core alignment + sufficient confidence
             elif (
-                os_val >= config.prioritize_min_os
-                and (v_ratio is None or v_ratio >= config.prioritize_min_viability)
-                and k["fit"] >= config.prioritize_min_fit
+                (os_val >= config.prioritize_min_os or (aligned and os_market >= 62.0))
+                and (eff_v_ratio is None or eff_v_ratio >= config.prioritize_min_viability)
+                and (eff_fit >= config.prioritize_min_fit or (lvl == "region" and (k["n_addr"] >= 10 or is_pref_region)))
                 and conf_lvl in ("Moyenne", "Haute")
             ):
                 niche["verdict"] = "Prioriser"
+                niche["verdict_reason"] = "Cœur de métier · Rentable & accessible"
+            # 3) "Explorer" = emerging growth, accessible core segment, OR healthy open diversification market
             elif (
                 os_val >= config.explore_min_os
                 or (g_v is not None and g_v >= config.explore_min_growth and conf_lvl in ("Moyenne", "Haute"))
+                or (aligned and (eff_v_ratio is None or eff_v_ratio >= 0.70))
+                or (lvl == "region" and (k["n_addr"] >= 5 or is_pref_region) and os_market >= 45.0)
+                or (not is_toxic and os_market >= 60.0)
             ):
                 niche["verdict"] = "Explorer"
+                if fit_too_low_for_sector:
+                    niche["verdict_reason"] = "Diversification · Marché sain hors profil actuel"
+                elif g_v is not None and g_v >= config.explore_min_growth:
+                    niche["verdict_reason"] = "Forte dynamique de croissance (+15 %+)"
+                elif aligned:
+                    niche["verdict_reason"] = "Segment cœur de métier à tester"
+                else:
+                    niche["verdict_reason"] = "Opportunité ouverte à qualifier"
             else:
                 niche["verdict"] = "Surveiller"
+                niche["verdict_reason"] = (
+                    "Marché hors profil tiède à suivre"
+                    if fit_too_low_for_sector
+                    else "Concurrence ou marge modérée · À suivre"
+                )
+
+            niche["verdict_alignment"] = "core" if has_profile_traction else "diversification"
 
         niche.pop("_os_raw", None)
+        niche.pop("_os_mkt_raw", None)
+        niche.pop("_eff_fit", None)
+        niche.pop("_domain_aligned", None)
+        niche.pop("_market_v_ratio", None)
         niche.pop("_g_adj", None)
         niche["kpis"].pop("v_capped", None)
         niche["kpis"].pop("v_addr_capped", None)
@@ -1318,7 +1500,10 @@ def evaluate_opportunities_from_records(
         prof_id = getattr(profile, "profile_id", None)
         scoped = [
             n for n in raw_niches
-            if (prof_id and n["id"] == prof_id) or (n["kpis"]["fit"] > 0) or (n["kpis"]["n_addr"] > 0)
+            if (prof_id and n["id"] == prof_id)
+            or n.get("verdict_alignment") == "core"
+            or (n["kpis"]["fit"] >= 0.05)
+            or (n["kpis"]["n_addr"] >= 3)
         ]
         if scoped:
             filtered_niches = scoped

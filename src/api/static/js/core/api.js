@@ -109,6 +109,7 @@ window.BergagAPI = {
             'bergag_ag_prompt',
             'bergag_last_source_type',
             'bergag_post_update_sync',
+            'bergag_radar_',
         ];
         try {
             [localStorage, sessionStorage].forEach((store) => {

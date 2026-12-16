@@ -201,8 +201,8 @@ function radarPage() {
 
         async init() {
             window.__bergagPullRefreshHandler = () => {
-                if (this.mobileTab === 'market') this.fetchOpportunities();
-                return this.fetchMarketRadar();
+                if (this.mobileTab === 'market') this.fetchOpportunities({ force: true });
+                return this.fetchMarketRadar({ force: true });
             };
             const ok = await Alpine.store('app').initAuth({ requireAuth: true, allowedRoles: ['admin', 'analyst'] });
             if (!ok) return;
@@ -752,6 +752,17 @@ function radarPage() {
 
         async loadAvailableProfiles() {
             if (this.profilesLoading) return;
+            const profCacheKey = window.BergagAPI?.tenantKey ? window.BergagAPI.tenantKey('bergag_radar_profiles_v1') : 'bergag_radar_profiles_v1';
+            try {
+                const cachedRaw = localStorage.getItem(profCacheKey);
+                if (cachedRaw) {
+                    const cached = JSON.parse(cachedRaw);
+                    if (cached && Array.isArray(cached.profiles) && cached.profiles.length > 0) {
+                        this.availableProfiles = cached.profiles;
+                        if (Date.now() - Number(cached.ts || 0) < 300000) return;
+                    }
+                }
+            } catch (e) {}
             this.profilesLoading = true;
             try {
                 const res = await window.BergagAPI.get('/api/profiles');
@@ -759,6 +770,9 @@ function radarPage() {
                     const list = await res.json();
                     if (Array.isArray(list)) {
                         this.availableProfiles = list;
+                        try {
+                            localStorage.setItem(profCacheKey, JSON.stringify({ ts: Date.now(), profiles: list }));
+                        } catch (e) {}
                     }
                 }
             } catch (e) {
@@ -908,17 +922,78 @@ function radarPage() {
             ].join('|');
         },
 
-        _getLocalOppCache(key) {
+        _getLocalOppCache(key, withMeta = false) {
             try {
                 const raw = localStorage.getItem('bergag_radar_opp_cache_v1');
                 if (!raw) return null;
                 const map = JSON.parse(raw);
                 const entry = map && typeof map === 'object' ? map[key] : null;
                 if (entry && entry.data && Array.isArray(entry.data.niches)) {
-                    return entry.data;
+                    return withMeta ? { data: entry.data, ts: Number(entry.ts || 0) } : entry.data;
                 }
             } catch (e) {}
             return null;
+        },
+
+        _buildMarketLocalCacheKey() {
+            return `${this._marketFilterKey()}|${this.seasonalityDateBasis || 'award'}|${this.seasonalityYear || ''}`;
+        },
+
+        _getLocalMarketCache(key) {
+            try {
+                const storeKey = window.BergagAPI?.tenantKey ? window.BergagAPI.tenantKey('bergag_radar_market_cache_v1') : 'bergag_radar_market_cache_v1';
+                const raw = localStorage.getItem(storeKey);
+                if (!raw) return null;
+                const map = JSON.parse(raw);
+                const entry = map && typeof map === 'object' ? map[key] : null;
+                if (entry && entry.data && typeof entry.data === 'object') {
+                    return { data: entry.data, ts: Number(entry.ts || 0) };
+                }
+            } catch (e) {}
+            return null;
+        },
+
+        _saveLocalMarketCache(key, data) {
+            try {
+                const storeKey = window.BergagAPI?.tenantKey ? window.BergagAPI.tenantKey('bergag_radar_market_cache_v1') : 'bergag_radar_market_cache_v1';
+                let map = {};
+                const raw = localStorage.getItem(storeKey);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && typeof parsed === 'object') map = parsed;
+                }
+                map[key] = { ts: Date.now(), data };
+                const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 6);
+                localStorage.setItem(storeKey, JSON.stringify(Object.fromEntries(entries)));
+            } catch (e) {}
+        },
+
+        _applyMarketSnapshot(snap) {
+            if (!snap || typeof snap !== 'object') return;
+            if (Array.isArray(snap.competitors)) this.marketRadar.competitors = snap.competitors;
+            if (Array.isArray(snap.buyers)) this.marketRadar.buyers = snap.buyers;
+            if (snap.sectorOverview && typeof snap.sectorOverview === 'object') {
+                this.marketRadar.sectorOverview = snap.sectorOverview;
+                if (snap.sectorOverview.default_metric) this.marketSectorMetric = snap.sectorOverview.default_metric;
+                if (Array.isArray(snap.sectorOverview.catalog) && snap.sectorOverview.catalog.length > 0) {
+                    this.natureTags = snap.sectorOverview.catalog;
+                }
+            }
+            if (snap.seasonality && typeof snap.seasonality === 'object') {
+                this.marketRadar.seasonality = snap.seasonality;
+                if (!this._userPickedSeasonalityMetric && snap.seasonality.default_metric) {
+                    this.seasonalityMetric = snap.seasonality.default_metric;
+                }
+            }
+            if (Array.isArray(snap.activeTargetBuyers)) {
+                this.marketRadar.activeTargetBuyers = snap.activeTargetBuyers;
+            }
+            if (snap.dataQuality && typeof snap.dataQuality === 'object') {
+                const st = snap.sourceType || this.radarFilters.sourceType || 'bdc';
+                this._dqCache[st] = snap.dataQuality;
+                this.dataQuality = snap.dataQuality;
+                this.syncDataTrust(snap.dataQuality);
+            }
         },
 
         _saveLocalOppCache(key, data) {
@@ -1085,10 +1160,23 @@ function radarPage() {
             }
 
             // Show cached localStorage data immediately if available while refreshing silently, OR mark loading clearly
-            const localEntry = !opts.force ? this._getLocalOppCache(cacheKey) : null;
+            const localMeta = !opts.force ? this._getLocalOppCache(cacheKey, true) : null;
+            const localEntry = localMeta?.data || null;
             let silentRefresh = false;
             if (localEntry && Array.isArray(localEntry.niches)) {
                 this._applyOppPayload(localEntry, { persistLocal: false });
+                if (localMeta.ts > 0 && (nowMs - localMeta.ts) < 90000) {
+                    this._oppCache[cacheKey] = { ts: localMeta.ts, data: localEntry };
+                    this.oppLoading = false;
+                    this.oppLoadingTarget = '';
+                    this.oppError = '';
+                    this._finishOppProgress({
+                        ok: true,
+                        count: localEntry.niches.length,
+                        fromCache: true,
+                    });
+                    return;
+                }
                 silentRefresh = !opts.force;
             }
 
@@ -1598,15 +1686,37 @@ function radarPage() {
             const reqSeq = ++this._radarRequestSeq;
             const signal = controller.signal;
 
-            this.loadingRadar = true;
-            this.loadingMarket = true;
-            this.loadingBuyers = true;
-            this.loadingActiveBuyers = true;
-            this.loadingCompetitors = true;
-            this.radarError = '';
             if (!opts?.skipUrlSync) {
                 this.syncUrl('push');
             }
+            const mktKey = this._buildMarketLocalCacheKey();
+            const cachedMkt = !opts.force ? this._getLocalMarketCache(mktKey) : null;
+            let silentRefresh = false;
+            if (cachedMkt && cachedMkt.data) {
+                this._applyMarketSnapshot(cachedMkt.data);
+                this.radarError = '';
+                this.loadingRadar = false;
+                this.loadingMarket = false;
+                this.loadingBuyers = false;
+                this.loadingActiveBuyers = false;
+                this.loadingCompetitors = false;
+                if (cachedMkt.ts > 0 && (Date.now() - cachedMkt.ts) < 90000) {
+                    if (this.mobileTab === 'segments') {
+                        this.fetchSegmentation(false);
+                    }
+                    return;
+                }
+                silentRefresh = true;
+            }
+
+            if (!silentRefresh) {
+                this.loadingRadar = true;
+                this.loadingMarket = true;
+                this.loadingBuyers = true;
+                this.loadingActiveBuyers = true;
+                this.loadingCompetitors = true;
+            }
+            this.radarError = '';
             try {
                 const sourceType = this.radarFilters.sourceType || 'bdc';
                 const compParams = new URLSearchParams({
@@ -1794,6 +1904,17 @@ function radarPage() {
                     this.loadingRadar = false;
                 }
                 await Promise.all([marketCorePromise, compPromise, buyerPromise, activeBuyerPromise, statsPromise, aoPromise]);
+                if (!isStale()) {
+                    this._saveLocalMarketCache(mktKey, {
+                        sourceType,
+                        competitors: this.marketRadar.competitors,
+                        buyers: this.marketRadar.buyers,
+                        sectorOverview: this.marketRadar.sectorOverview,
+                        seasonality: this.marketRadar.seasonality,
+                        activeTargetBuyers: this.marketRadar.activeTargetBuyers,
+                        dataQuality: this.dataQuality || this._dqCache[sourceType] || null,
+                    });
+                }
             } catch (e) {
                 if (e && e.name === 'AbortError') return;
                 this.radarError = 'Erreur réseau lors du chargement du Radar.';
