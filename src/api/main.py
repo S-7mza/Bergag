@@ -584,7 +584,6 @@ async def serve_quick_access_home(
         initial_showcase = {
             "sector": default_sector,
             "offer": _fallback_showcase_offer(default_sector),
-            "pool_size": 0,
         }
     else:
         try:
@@ -593,7 +592,6 @@ async def serve_quick_access_home(
             initial_showcase = {
                 "sector": default_sector,
                 "offer": _fallback_showcase_offer(default_sector),
-                "pool_size": 0,
             }
 
     return page_templates.TemplateResponse(

@@ -2777,7 +2777,8 @@ async def get_tender_similar_awards(
     portal_id: int,
     min_similarity: float = Query(28.0, ge=5.0, le=90.0),
     limit: int = Query(12, ge=1, le=30),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
     Measures similarity against historical closed & awarded notices (`awards`)

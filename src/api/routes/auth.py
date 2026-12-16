@@ -1082,6 +1082,46 @@ async def self_serve_register(
 
 _PUBLIC_SHOWCASE_CACHE: Dict[str, tuple[float, List[Dict[str, Any]]]] = {}
 _PUBLIC_SHOWCASE_TTL_SEC = 120.0
+_SHOWCASE_RATE_LOG: Dict[str, List[float]] = {}
+MAX_SHOWCASE_REQUESTS_PER_MIN = 25
+
+
+def _check_showcase_rate_limit(client_ip: str) -> None:
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    now = time.time()
+    recent = [ts for ts in _SHOWCASE_RATE_LOG.get(client_ip, []) if now - ts < 60.0]
+    _SHOWCASE_RATE_LOG[client_ip] = recent
+    if len(recent) >= MAX_SHOWCASE_REQUESTS_PER_MIN:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Limite d'aperçus atteinte. Connectez-vous ou créez un compte gratuit pour analyser toutes les opportunités.",
+        )
+    _SHOWCASE_RATE_LOG[client_ip].append(now)
+
+
+def _mask_company_name(name: Optional[str]) -> str:
+    raw = re.sub(r"\s+", " ", (name or "").strip())
+    if not raw:
+        return "Entreprise ciblée"
+    parts = raw.split(" ")
+    masked_parts = []
+    for part in parts[:2]:
+        if len(part) <= 2:
+            masked_parts.append(part[0] + "*")
+        else:
+            masked_parts.append(part[:2] + ("*" * min(4, len(part) - 2)))
+    if len(parts) > 2:
+        masked_parts.append("···")
+    return " ".join(masked_parts)
+
+
+def _opaque_preview_token(portal_id: Optional[int], sector_slug: str) -> Optional[str]:
+    if not portal_id:
+        return None
+    import hashlib
+    secret = settings.jwt_secret_key or "bergag-showcase"
+    return hashlib.sha256(f"{secret}:{sector_slug}:{portal_id}".encode("utf-8")).hexdigest()[:12]
 
 
 def _ensure_utc_dt(dt: Optional[datetime]) -> Optional[datetime]:
@@ -1133,30 +1173,33 @@ def _format_showcase_candidate(
     )
 
     return {
-        "portal_id": portal_id,
+        "_portal_id": portal_id,
+        "preview_token": None,
         "source_type": src_clean,
         "source_label": "Appel d'offres" if src_clean == "ao" else "Bon de commande",
-        "title": clean_title,
-        "buyer_name": clean_buyer,
-        "location": clean_loc,
-        "main_category": clean_cat,
-        "line_item_count": int(line_item_count or 0),
+        "title": clean_title[:150] + ("…" if len(clean_title) > 150 else ""),
+        "buyer_name": clean_buyer[:72] + ("…" if len(clean_buyer) > 72 else ""),
+        "location": clean_loc[:48],
         "match_score": score_int,
         "verdict_label": verdict_label,
-        "days_left": days_left,
         "deadline_hint": deadline_hint,
         "matched_label": matched_label,
-        "analysis_points": [
-            {"kind": "ok", "text": f"Votre activité : {matched_label}"},
-            {"kind": "ok", "text": f"Zone : {clean_loc}"},
-            {"kind": "warn" if days_left <= 3 else "ok", "text": deadline_hint},
-        ],
-        "prep_points": [
-            count_txt,
-            "Fiche technique & critères clés",
-            "Pièces administratives requises",
-        ],
-        "is_live": is_live,
+        "client_report": {
+            "buyer_name": clean_buyer[:72] + ("…" if len(clean_buyer) > 72 else ""),
+            "points": [
+                {"kind": "ok", "text": f"Activité : {matched_label}"},
+                {"kind": "ok", "text": f"Zone : {clean_loc[:42]}"},
+                {"kind": "warn" if days_left <= 3 else "ok", "text": deadline_hint},
+            ],
+            "locked_hint": "Historique complet, montants & fréquence client sur votre compte",
+        },
+        "competitors_report": {
+            "points": [
+                {"kind": "ok", "text": count_txt},
+                {"kind": "info", "text": "Concurrence & attributaires récurrents analysés"},
+            ],
+            "locked_hint": "Concurrents, prix attribués & marges réservés aux membres",
+        },
     }
 
 
@@ -1177,7 +1220,7 @@ def _fallback_showcase_offer(selected_sector: Dict[str, str]) -> Dict[str, Any]:
         ("bdc", f"Consultation ciblée — {name}", "Acheteur public", "Tout le Maroc", "Matériel", 5, 90, name),
     )
     src_type, title, buyer, loc, cat, items_cnt, score, sig = sample
-    return _format_showcase_candidate(
+    res = _format_showcase_candidate(
         portal_id=None,
         source_type=src_type,
         title=title,
@@ -1190,6 +1233,8 @@ def _fallback_showcase_offer(selected_sector: Dict[str, str]) -> Dict[str, Any]:
         matched_label=sig,
         is_live=False,
     )
+    res.pop("_portal_id", None)
+    return res
 
 
 def _extract_matched_catalog_label(line_item_matches: Any, fallback_name: str) -> str:
@@ -1364,8 +1409,9 @@ async def _fetch_showcase_candidates(session: AsyncSession, selected_sector: Dic
                 )
             scored_fallback.sort(key=lambda pair: pair[0], reverse=True)
             for _, item_payload in scored_fallback[:15]:
-                if item_payload["portal_id"] not in seen_ids:
-                    seen_ids.add(item_payload["portal_id"])
+                pid = item_payload.get("_portal_id")
+                if pid not in seen_ids:
+                    seen_ids.add(pid)
                     pool.append(item_payload)
         except Exception as exc:
             logger.debug(f"Public showcase fallback scoring skipped ({sector_slug}): {exc}")
@@ -1381,12 +1427,113 @@ async def _fetch_showcase_candidates(session: AsyncSession, selected_sector: Dic
     return top_pool
 
 
+async def _enrich_client_and_competitors_teaser(
+    session: AsyncSession,
+    offer: Dict[str, Any],
+    sector_slug: str,
+) -> Dict[str, Any]:
+    """Builds sanitized aggregate partial Client and Competitors report snippets without exposing raw DB rows."""
+    from sqlalchemy import func
+    from src.models.tender import Award
+
+    buyer_name = offer.get("buyer_name") or ""
+    clean_buyer_core = re.sub(r"^(commune|province|préfecture|ministère|direction)\s+(de|du|d'|des|la)?\s*", "", buyer_name.lower()).strip()
+    buyer_awards_count = 0
+    sector_avg_devis = None
+    sector_winners_count = 0
+    masked_leader = None
+
+    try:
+        if clean_buyer_core and len(clean_buyer_core) >= 4:
+            buyer_awards_count = int(
+                (
+                    await session.execute(
+                        select(func.count(Award.id)).where(
+                            Award.buyer_name_raw.ilike(f"%{clean_buyer_core[:36]}%"),
+                        )
+                    )
+                ).scalar() or 0
+            )
+        comp_stats = (
+            await session.execute(
+                select(
+                    func.count(Award.id),
+                    func.avg(Award.devis_received_count),
+                    func.count(func.distinct(Award.winner_key)),
+                ).where(Award.sector_slug == sector_slug)
+            )
+        ).first()
+        if comp_stats:
+            total_sec_awards = int(comp_stats[0] or 0)
+            if total_sec_awards > 0:
+                sector_avg_devis = float(comp_stats[1]) if comp_stats[1] is not None else None
+                sector_winners_count = int(comp_stats[2] or 0)
+                leader_row = (
+                    await session.execute(
+                        select(Award.winner_name, func.count(Award.id).label("cnt"))
+                        .where(Award.sector_slug == sector_slug, Award.winner_name.isnot(None))
+                        .group_by(Award.winner_name)
+                        .order_by(func.count(Award.id).desc())
+                        .limit(1)
+                    )
+                ).first()
+                if leader_row and leader_row[0]:
+                    masked_leader = _mask_company_name(leader_row[0])
+    except Exception as exc:
+        logger.debug(f"Public showcase teaser stats fallback ({sector_slug}): {exc}")
+
+    client_pts = list((offer.get("client_report") or {}).get("points") or [])
+    if buyer_awards_count > 0:
+        client_pts.insert(
+            0,
+            {
+                "kind": "ok",
+                "text": f"{buyer_awards_count} attribution{'s' if buyer_awards_count > 1 else ''} observée{'s' if buyer_awards_count > 1 else ''} chez ce client",
+            },
+        )
+        client_pts = client_pts[:3]
+
+    comp_pts = []
+    if sector_avg_devis is not None and sector_avg_devis >= 1:
+        comp_pts.append({"kind": "ok", "text": f"Concurrence moyenne : ~{round(sector_avg_devis)} devis / avis"})
+    else:
+        comp_pts.append({"kind": "ok", "text": f"Segment : {offer.get('matched_label', 'Secteur ciblé')}"})
+
+    if sector_winners_count > 0 and masked_leader:
+        comp_pts.append({"kind": "info", "text": f"Acteur actif ({masked_leader}) · {sector_winners_count} attributaires"})
+    else:
+        comp_pts.append({"kind": "info", "text": "Concurrence & attributaires du secteur analysés"})
+
+    sanitized = {
+        "preview_token": _opaque_preview_token(offer.get("_portal_id"), sector_slug),
+        "source_type": offer.get("source_type", "bdc"),
+        "source_label": offer.get("source_label", "Bon de commande"),
+        "title": offer.get("title", ""),
+        "buyer_name": offer.get("buyer_name", "Acheteur public"),
+        "location": offer.get("location", "Maroc"),
+        "match_score": offer.get("match_score", 90),
+        "verdict_label": offer.get("verdict_label", "Opportunité ciblée"),
+        "deadline_hint": offer.get("deadline_hint", ""),
+        "client_report": {
+            "buyer_name": offer.get("buyer_name", "Acheteur public"),
+            "points": client_pts,
+            "locked_hint": "Historique client, plafonds & fréquence complets sur compte",
+        },
+        "competitors_report": {
+            "points": comp_pts,
+            "locked_hint": "Concurrents, prix attribués & marges réservés aux membres",
+        },
+        "requires_auth_for_full_report": True,
+    }
+    return sanitized
+
+
 async def get_public_showcase_payload(
     session: AsyncSession,
     sector: Optional[str] = None,
-    exclude_id: Optional[int] = None,
+    last_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Selects 1 random high-scoring open BDC/AO preview tailored to the requested sector."""
+    """Selects 1 random high-scoring open BDC/AO preview with partial Client & Competitors reports (no bulk dump)."""
     sectors = _list_public_signup_sectors()
     if not sectors:
         sectors = [
@@ -1402,23 +1549,32 @@ async def get_public_showcase_payload(
 
     pool = await _fetch_showcase_candidates(session, selected)
     if pool:
-        filtered = [it for it in pool if exclude_id is None or it.get("portal_id") != exclude_id]
-        chosen = random.choice(filtered or pool)
+        clean_tok = (last_token or "").strip()
+        filtered = [
+            it for it in pool
+            if not clean_tok or _opaque_preview_token(it.get("_portal_id"), selected["id"]) != clean_tok
+        ]
+        chosen_raw = dict(random.choice(filtered or pool))
     else:
-        chosen = _fallback_showcase_offer(selected)
+        chosen_raw = _fallback_showcase_offer(selected)
 
+    sanitized_offer = await _enrich_client_and_competitors_teaser(session, chosen_raw, selected["id"])
     return {
         "sector": selected,
-        "offer": chosen,
-        "pool_size": len(pool),
+        "offer": sanitized_offer,
     }
 
 
 @router.get("/public-showcase")
 async def public_sector_showcase(
+    request: Request,
     sector: Optional[str] = Query(default=None, description="Selected sector profile slug"),
-    exclude_id: Optional[int] = Query(default=None, description="Optional portal_id to exclude when cycling"),
+    last_token: Optional[str] = Query(default=None, max_length=24, description="Opaque preview token to avoid immediate repeat"),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """Public sector preview: returns 1 randomly selected high-scoring BDC or AO for the chosen sector."""
-    return await get_public_showcase_payload(session, sector=sector, exclude_id=exclude_id)
+    """
+    Public single-item preview endpoint (rate-limited, no IDs or bulk list):
+    returns 1 randomly drawn high-scoring BDC or AO for the selected sector with partial Client & Competitors teaser.
+    """
+    _check_showcase_rate_limit(_client_ip_from_request(request))
+    return await get_public_showcase_payload(session, sector=sector, last_token=last_token)

@@ -253,11 +253,11 @@
             });
             setTimeout(() => { this.loginCardHighlight = false; }, 1400);
         },
-        async loadShowcaseForSector(sectorId, excludePortalId = null) {
+        async loadShowcaseForSector(sectorId, lastToken = null) {
             this.showcaseLoading = true;
             try {
                 const params = new URLSearchParams({ sector: sectorId });
-                if (excludePortalId) params.set('exclude_id', String(excludePortalId));
+                if (lastToken) params.set('last_token', String(lastToken));
                 const res = await fetch('/api/auth/public-showcase?' + params.toString(), { credentials: 'same-origin' });
                 if (res.ok) {
                     const data = await res.json();
@@ -279,8 +279,8 @@
         },
         shuffleShowcase() {
             if (this.showcaseLoading) return;
-            const curId = this.currentOffer?.portal_id || null;
-            this.loadShowcaseForSector(this.selectedSectorId, curId);
+            const curTok = this.currentOffer?.preview_token || null;
+            this.loadShowcaseForSector(this.selectedSectorId, curTok);
         },
         async init() {
             const ok = await $store.app.initAuth();
@@ -490,17 +490,18 @@
                     </div>
                 </div>
 
-                <!-- Pane 2: Staggered Analysis + Dossier Conversion Cards -->
+                <!-- Pane 2: Staggered Partial Client & Competitors Report Cards -->
                 <div class="flex flex-col gap-3">
-                    <!-- Stage 2 Card: Live Sector Analysis -->
-                    <div class="qa-panel qa-stage-s2 flex flex-col gap-1.5 text-[12.5px]">
+                    <!-- Stage 2 Card: Partial Client Report -->
+                    <div class="qa-panel qa-stage-s2 flex flex-col gap-1.5 text-[12px]">
                         <div class="flex items-center justify-between gap-2">
                             <strong class="text-slate-900 dark:text-white text-[13px]"
-                                    x-text="lang === 'ar' ? 'التحليل الذكي' : 'Analyse'"></strong>
-                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30"
-                                  x-text="currentOffer.is_live ? 'Offre active' : 'Aperçu secteur'"></span>
+                                    x-text="lang === 'ar' ? 'تقرير العميل (مقتطف)' : 'Rapport Client'"></strong>
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30">
+                                <span x-text="lang === 'ar' ? 'مقتطف' : 'Aperçu'"></span>
+                            </span>
                         </div>
-                        <template x-for="(pt, pIdx) in (currentOffer.analysis_points || [])" :key="'ap-' + pIdx">
+                        <template x-for="(pt, pIdx) in (currentOffer.client_report?.points || [])" :key="'cl-' + pIdx">
                             <div class="flex items-start gap-1.5 leading-snug"
                                  :class="pt.kind === 'warn' ? 'text-amber-700 dark:text-amber-300 font-medium' : 'text-slate-700 dark:text-slate-200'">
                                 <span class="font-bold shrink-0"
@@ -509,32 +510,36 @@
                                 <span class="truncate" :title="pt.text" x-text="pt.text"></span>
                             </div>
                         </template>
+                        <div class="text-[10.5px] text-slate-500 dark:text-slate-400 truncate pt-0.5"
+                             x-text="'🔒 ' + (currentOffer.client_report?.locked_hint || 'Historique complet sur compte')"></div>
                     </div>
 
-                    <!-- Stage 3 Card: Response Dossier + Unlock Prompt -->
-                    <div class="qa-panel qa-stage-s3 flex flex-col gap-2 text-[12.5px] flex-1 justify-between">
+                    <!-- Stage 3 Card: Partial Competitors Report + Subscribe/Auth CTA -->
+                    <div class="qa-panel qa-stage-s3 flex flex-col gap-2 text-[12px] flex-1 justify-between">
                         <div class="space-y-1.5">
                             <div class="flex items-center justify-between gap-2">
                                 <strong class="text-slate-900 dark:text-white text-[13px]"
-                                        x-text="lang === 'ar' ? 'ملف العرض' : 'Dossier de réponse'"></strong>
+                                        x-text="lang === 'ar' ? 'تقرير المنافسين (مقتطف)' : 'Rapport Concurrents'"></strong>
                                 <span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">🔒 Aperçu</span>
                             </div>
-                            <template x-for="(pp, qIdx) in (currentOffer.prep_points || [])" :key="'pp-' + qIdx">
+                            <template x-for="(cp, qIdx) in (currentOffer.competitors_report?.points || [])" :key="'cp-' + qIdx">
                                 <div class="flex items-start gap-1.5 text-slate-700 dark:text-slate-200 leading-snug">
-                                    <span class="text-emerald-600 font-bold shrink-0">✓</span>
-                                    <span class="truncate" x-text="pp"></span>
+                                    <span class="text-emerald-600 font-bold shrink-0" x-text="cp.kind === 'info' ? '•' : '✓'"></span>
+                                    <span class="truncate" :title="cp.text" x-text="cp.text"></span>
                                 </div>
                             </template>
+                            <div class="text-[10.5px] text-slate-500 dark:text-slate-400 truncate"
+                                 x-text="'🔒 ' + (currentOffer.competitors_report?.locked_hint || 'Prix & marges réservés aux membres')"></div>
                         </div>
 
                         <div class="pt-2 border-t border-slate-100 dark:border-white/[0.07] flex items-center justify-between gap-2 text-[11px]">
                             <button type="button" @click="focusLoginCard()"
                                     class="font-bold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 hover:underline">
-                                <span x-text="lang === 'ar' ? 'تسجيل الدخول للتفاصيل' : 'Se connecter'"></span>
+                                <span x-text="lang === 'ar' ? 'تسجيل الدخول للتحليل' : 'Se connecter'"></span>
                             </button>
                             <a :href="'/inscription?sector=' + encodeURIComponent(selectedSectorId)"
                                class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 font-bold transition-colors whitespace-nowrap">
-                                <span x-text="lang === 'ar' ? 'اكتشف الكل ←' : 'Tout débloquer →'"></span>
+                                <span x-text="lang === 'ar' ? 'اشترك لتحليل المزيد ←' : 'Analyser plus →'"></span>
                             </a>
                         </div>
                     </div>

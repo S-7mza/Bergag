@@ -376,22 +376,25 @@ def test_forgot_password_rate_limit_message(sqlite_db):
 
 
 def test_public_showcase_selects_high_score_offer_by_sector(sqlite_db):
-    """Verifies /api/auth/public-showcase picks 1 high-scoring BDC/AO adapted to the selected sector."""
+    """Verifies /api/auth/public-showcase returns 1 random high-scoring offer with partial Client/Competitors teaser & zero raw IDs."""
     from datetime import datetime, timedelta, timezone
-    from src.models.tender import Buyer, Tender
+    from src.models.tender import Award, Buyer, Tender
 
     client = TestClient(app)
     now = datetime.now(timezone.utc)
 
-    # Empty DB returns a clean static sector fallback without failing
+    # Empty DB returns a clean static sector fallback without failing or leaking internal IDs
     empty_res = client.get("/api/auth/public-showcase?sector=cctv_security")
     assert empty_res.status_code == 200
     empty_data = empty_res.json()
     assert empty_data["sector"]["id"] == "cctv_security"
-    assert empty_data["offer"]["is_live"] is False
-    assert len(empty_data["offer"]["analysis_points"]) == 3
+    assert "portal_id" not in empty_data["offer"]
+    assert "pool_size" not in empty_data
+    assert empty_data["offer"]["requires_auth_for_full_report"] is True
+    assert len(empty_data["offer"]["client_report"]["points"]) >= 2
+    assert len(empty_data["offer"]["competitors_report"]["points"]) >= 2
 
-    # Seed open active tenders in different sectors
+    # Seed open active tenders and awards in different sectors
     buyer = Buyer(
         id=uuid.uuid4(),
         slug="ville-rabat-test",
@@ -433,29 +436,50 @@ def test_public_showcase_selects_high_score_offer_by_sector(sqlite_db):
         status="active",
         line_item_count=2,
     )
-    sqlite_db.add_all([t_cctv, t_soft])
+    aw_cctv = Award(
+        compound_ref_key="ville-rabat-test:05/2026/CR:2026",
+        reference="05/2026/CR",
+        buyer_name_raw="Commune de Rabat",
+        title_raw="Installation de caméras de surveillance",
+        winner_name="VISION SECURE MAROC",
+        winner_key="vision secure maroc",
+        amount_ttc=120000,
+        devis_received_count=9,
+        status="Attribué",
+        published_at=now - timedelta(days=20),
+        sector_slug="cctv_security",
+    )
+    sqlite_db.add_all([t_cctv, t_soft, aw_cctv])
     sqlite_db.commit()
+
+    # Protected similar-awards endpoint rejects unauthenticated requests
+    unauth_sim = client.get("/api/tenders/990001/similar-awards")
+    assert unauth_sim.status_code == 401
 
     res_cctv = client.get("/api/auth/public-showcase?sector=cctv_security")
     assert res_cctv.status_code == 200
     data_cctv = res_cctv.json()
     assert data_cctv["sector"]["id"] == "cctv_security"
-    assert data_cctv["offer"]["portal_id"] == 990001
+    assert "caméras de surveillance" in data_cctv["offer"]["title"].lower()
     assert data_cctv["offer"]["source_type"] == "bdc"
     assert data_cctv["offer"]["match_score"] >= 40
-    assert data_cctv["offer"]["is_live"] is True
+    assert "portal_id" not in data_cctv["offer"]
+    assert "reference" not in data_cctv["offer"]
+    assert "VISION SECURE MAROC" not in str(data_cctv)
+    assert "VI**** SE****" in str(data_cctv["offer"]["competitors_report"])
 
     res_soft = client.get("/api/auth/public-showcase?sector=software_data")
     assert res_soft.status_code == 200
     data_soft = res_soft.json()
     assert data_soft["sector"]["id"] == "software_data"
-    assert data_soft["offer"]["portal_id"] == 990002
+    assert "application web" in data_soft["offer"]["title"].lower()
     assert data_soft["offer"]["source_type"] == "ao"
     assert data_soft["offer"]["match_score"] >= 40
-    assert data_soft["offer"]["is_live"] is True
 
     # Homepage renders sector listbox + animated showcase cleanly
     home_res = client.get("/")
     assert home_res.status_code == 200
     assert "Secteur d’activité" in home_res.text
+    assert "Rapport Client" in home_res.text
+    assert "Rapport Concurrents" in home_res.text
     assert "Trouver" in home_res.text and "Analyser" in home_res.text and "Préparer" in home_res.text
