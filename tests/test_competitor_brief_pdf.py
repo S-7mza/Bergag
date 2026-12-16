@@ -66,6 +66,11 @@ async def test_bestmark_p0_analytics_fix_no_price_fighter_chronological_and_fami
 
     radar = CompetitorRadar(mock_sess)
     prof = await radar.get_competitor_profile("BESTMARK", source_type="bdc")
+    # Simulate live prod case having 8 co-awarded rivals to ensure Page 2 never overflows to Page 3
+    prof["rivals_summary"] = [
+        {"winner_name": f"CONCURRENT IT {k} SARL", "wins_count": 3 + k, "same_sector_wins": 2, "total_mad": 150000.0 * k}
+        for k in range(1, 9)
+    ]
 
     assert prof["found"] is True
     assert prof["total_recorded_wins"] == 9
@@ -125,6 +130,11 @@ async def test_bestmark_two_page_brief_pdf_layout_and_sections():
 
     radar = CompetitorRadar(mock_sess)
     prof = await radar.get_competitor_profile("BESTMARK", source_type="bdc")
+    # Simulate live prod case having 8 co-awarded rivals to ensure Page 2 never overflows to Page 3
+    prof["rivals_summary"] = [
+        {"winner_name": f"CONCURRENT IT {k} SARL", "wins_count": 3 + k, "same_sector_wins": 2, "total_mad": 150000.0 * k}
+        for k in range(1, 9)
+    ]
 
     model = build_competitor_brief_model(entity_type="company", entity_name="BESTMARK", profile_data=prof)
     assert model["tot_cnt"] == 9

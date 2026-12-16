@@ -715,37 +715,37 @@ def build_radar_entity_pdf_bytes(
         for c in m["contracts"][:35]:
             other_party = (c.get("winner_name") if is_buyer else c.get("buyer")) or "—"
             fam_tag = c.get("product_family") or c.get("nature") or ""
-            obj_txt = (c.get("title") or "—")[:115]
+            obj_txt = (c.get("title") or "—")[:88]
             if fam_tag:
                 obj_txt = f"{obj_txt} [{fam_tag}]"
             dev_v = c.get("devis_count")
             c_rows.append([
-                _p(f"{c.get('awarded_at') or '—'}\n{c.get('reference') or ''}", s_cell_muted),
-                _p(other_party[:42], s_cell),
+                _p(f"{c.get('awarded_at') or '—'} · {c.get('reference') or ''}", s_cell_muted),
+                _p(other_party[:38], s_cell),
                 _p(obj_txt, s_cell),
                 _p(str(dev_v) if dev_v else "—", s_cell_right),
                 _p(_fmt_contract_amt(c.get("amount_ttc"), c.get("estimation_mad")), s_cell_right),
             ])
-        c_tbl = Table(c_rows, colWidths=[usable_w * 0.14, usable_w * 0.22, usable_w * 0.42, usable_w * 0.07, usable_w * 0.15], repeatRows=1)
+        c_tbl = Table(c_rows, colWidths=[usable_w * 0.16, usable_w * 0.21, usable_w * 0.42, usable_w * 0.06, usable_w * 0.15], repeatRows=1)
         c_tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), _pd.FILL_HEADER),
             ("GRID", (0, 0), (-1, -1), 0.35, _pd.BORDER_SOFT),
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("TOPPADDING", (0, 0), (-1, -1), 3),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("TOPPADDING", (0, 0), (-1, -1), 2.0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2.0),
             ("LEFTPADDING", (0, 0), (-1, -1), 4),
             ("RIGHTPADDING", (0, 0), (-1, -1), 4),
         ]))
         story.append(c_tbl)
     else:
         story.append(_p("Aucune attribution enregistrée sur ce périmètre.", s_sub))
-    story.append(Spacer(1, 3 * mm))
+    story.append(Spacer(1, 2.0 * mm))
 
     # 2. Product-Family Breakdown (evidence extracted from titles)
     if m["families"]:
         story.append(_section_heading("Spécialisation par famille d'objets", s_h2, "extraction déterministe depuis les libellés"))
         f_rows = [[_p("Famille observée", s_th), _p("Marchés", s_th_r), _p("Volume TTC", s_th_r), _p("Ticket moy.", s_th_r), _p("Preuve", s_th)]]
-        for fam in m["families"][:8]:
+        for fam in m["families"][:6]:
             f_rows.append([
                 _p(fam.get("family") or "—", s_cell_bold),
                 _p(str(fam.get("count") or 0), s_cell_right),
@@ -757,13 +757,13 @@ def build_radar_entity_pdf_bytes(
         f_tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), _pd.FILL_HEADER),
             ("GRID", (0, 0), (-1, -1), 0.35, _pd.BORDER_SOFT),
-            ("TOPPADDING", (0, 0), (-1, -1), 3),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("TOPPADDING", (0, 0), (-1, -1), 2.0),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2.0),
             ("LEFTPADDING", (0, 0), (-1, -1), 5),
             ("RIGHTPADDING", (0, 0), (-1, -1), 5),
         ]))
         story.append(f_tbl)
-        story.append(Spacer(1, 3 * mm))
+        story.append(Spacer(1, 2.0 * mm))
 
     # 3. Competitors Observed on Shared Buyers (Company) or Top Winners / Art. 91 (Buyer)
     if not is_buyer:
@@ -774,7 +774,7 @@ def build_radar_entity_pdf_bytes(
         ))
         if m["rivals"]:
             r_rows = [[_p("Entreprise", s_th), _p("Gains chez ces acheteurs", s_th_r), _p("Même secteur", s_th_r), _p("Volume TTC", s_th_r), _p("Prix face-à-face", s_th)]]
-            for rv in m["rivals"][:8]:
+            for rv in m["rivals"][:6]:
                 r_rows.append([
                     _p((rv.get("winner_name") or "—")[:45], s_cell_bold),
                     _p(str(rv.get("wins_count") or 0), s_cell_right),
@@ -786,15 +786,15 @@ def build_radar_entity_pdf_bytes(
             r_tbl.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, 0), _pd.FILL_HEADER),
                 ("GRID", (0, 0), (-1, -1), 0.35, _pd.BORDER_SOFT),
-                ("TOPPADDING", (0, 0), (-1, -1), 3),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ("TOPPADDING", (0, 0), (-1, -1), 2.0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 2.0),
                 ("LEFTPADDING", (0, 0), (-1, -1), 5),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 5),
             ]))
             story.append(r_tbl)
         else:
             story.append(_p("Aucun autre attributaire observé chez ces acheteurs sur le périmètre filtré.", s_sub))
-        story.append(Spacer(1, 3 * mm))
+        story.append(Spacer(1, 2.0 * mm))
 
     # 4. Methodology, Limitations & Traceability
     story.append(_section_heading("Méthodologie, limites et traçabilité", s_h2))
@@ -810,8 +810,8 @@ def build_radar_entity_pdf_bytes(
         ("BACKGROUND", (0, 0), (-1, 0), _pd.FILL_HEADER),
         ("GRID", (0, 0), (-1, -1), 0.35, _pd.BORDER_SOFT),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("TOPPADDING", (0, 0), (-1, -1), 2.8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 2.8),
+        ("TOPPADDING", (0, 0), (-1, -1), 2.0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2.0),
         ("LEFTPADDING", (0, 0), (-1, -1), 5),
         ("RIGHTPADDING", (0, 0), (-1, -1), 5),
     ]))
