@@ -10,6 +10,7 @@ from src.workers.tasks import (
     task_check_deadline_countdowns,
     task_drain_retry_queue,
     task_evaluate_notifications,
+    task_prewarm_platform_caches,
     task_recalculate_scores,
     task_refresh_radar_niche_stats,
     task_resume_batch,
@@ -38,6 +39,7 @@ class FastWorkerSettings:
         task_evaluate_notifications,
         task_check_deadline_countdowns,
         task_refresh_radar_niche_stats,
+        task_prewarm_platform_caches,
     ]
     queue_name = QUEUE_FAST
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

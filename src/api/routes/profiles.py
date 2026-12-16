@@ -81,16 +81,40 @@ def _sanitize_slug(raw: str) -> str:
     return slug
 
 
-def _invalidate_profile_runtime_caches(profile_id: str) -> None:
+def _invalidate_profile_runtime_caches(profile_id: str, tenant_id: Optional[object] = None) -> None:
     try:
         from src.api.routes.feed import invalidate_feed_cache
 
         _STAGE23_CACHE = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", {})
         if isinstance(_STAGE23_CACHE, dict):
             _STAGE23_CACHE.clear()
-        invalidate_feed_cache(profile_id)
+        invalidate_feed_cache(profile_id, prewarm=False, tenant_id=tenant_id)
     except Exception:
         pass
+
+
+async def _invalidate_profile_and_trigger_prewarm(
+    profile_id: Optional[str],
+    tenant_id: Optional[object] = None,
+    *,
+    reason: str = "profile_update",
+    sync_profiles_db: bool = True,
+    recompute_niche_stats: bool = False,
+) -> None:
+    from src.core.redis_bus import invalidate_all_scoring_caches
+    from src.workers.tasks import trigger_background_cache_refresh
+
+    _invalidate_profile_runtime_caches(profile_id or "all", tenant_id=tenant_id)
+    await invalidate_all_scoring_caches(profile_id, tenant_id=tenant_id)
+    await trigger_background_cache_refresh(
+        reason=reason,
+        profile_id=profile_id,
+        tenant_id=str(tenant_id) if tenant_id is not None else None,
+        refresh_radar=True,
+        refresh_feed=bool(profile_id),
+        recompute_niche_stats=recompute_niche_stats,
+        sync_profiles_db=sync_profiles_db,
+    )
 
 
 def _split_kws(val: Any) -> List[str]:
@@ -281,6 +305,17 @@ async def update_art91_mappings_admin(
 
         load_art91_mappings.cache_clear()
         await invalidate_radar_caches()
+        try:
+            from src.workers.tasks import trigger_background_cache_refresh
+
+            await trigger_background_cache_refresh(
+                reason="art91_yaml_save",
+                refresh_radar=True,
+                refresh_feed=False,
+                recompute_niche_stats=True,
+            )
+        except Exception:
+            pass
 
         return {
             "success": True,
@@ -308,6 +343,19 @@ async def sync_art91_mappings_db_admin(
 
     load_art91_mappings.cache_clear()
     stats = await sync_art91_main(dry_run=False, force=force)
+    try:
+        from src.core.redis_bus import invalidate_radar_caches
+        from src.workers.tasks import trigger_background_cache_refresh
+
+        await invalidate_radar_caches()
+        await trigger_background_cache_refresh(
+            reason="art91_sync_db",
+            refresh_radar=True,
+            refresh_feed=False,
+            recompute_niche_stats=True,
+        )
+    except Exception:
+        pass
     return {
         "success": True,
         "message": "Synchronisation Art. 91 DB + YAML terminée.",
@@ -620,8 +668,10 @@ async def _compute_art91_unclassified_report(
 ) -> Dict[str, Any]:
     """Scans awarded BDCs (`attributed`) or closed/expired Avis (`closed_avis`) against art91_mappings.yaml."""
     import asyncio
+    import os
     from datetime import datetime, timezone
     from sqlalchemy import desc, func, or_, select
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
     from src.engine.art91_mapping import (
         UNRESOLVED_CODE,
         build_art91_text_bundle,
@@ -632,6 +682,17 @@ async def _compute_art91_unclassified_report(
         resolve_legal_nature,
     )
     from src.models.tender import Award, Buyer, LineItem, Tender
+
+    use_cache = (not os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))
+    admin_cache_key = ""
+    if use_cache:
+        radar_ep = await get_radar_cache_epoch()
+        admin_cache_key = f"bergag:radar:e:{radar_ep}:admin:art91_unclassified:{scope}:{scan_limit}:{limit}:{offset}"
+        cached = await get_cached_json(admin_cache_key)
+        if isinstance(cached, dict) and "items" in cached:
+            if progress_cb is not None:
+                await progress_cb({"type": "progress", "pct": 98, "stage": "Rapport chargé depuis cache Redis...", "scanned": int(cached.get("total_bdc_awards") or 0), "total": int(cached.get("total_bdc_awards") or 0)})
+            return cached
 
     async def _emit(pct: int, stage: str, scanned: int = 0, total: int = 0) -> None:
         if progress_cb is not None:
@@ -844,7 +905,7 @@ async def _compute_art91_unclassified_report(
     sorted_all = sorted(grouped.values(), key=lambda x: (-x["occurrences"], -x["total_mad"]))
     distinct_list = sorted_all[offset : offset + limit]
     cov_pct = round((classified_cnt / total_bdc) * 100.0, 1) if total_bdc > 0 else 100.0
-    return {
+    out_report = {
         "scope": eff_scope,
         "total_bdc_awards": total_bdc,
         "classified_count": classified_cnt,
@@ -863,6 +924,9 @@ async def _compute_art91_unclassified_report(
             total_distinct=len(grouped),
         ),
     }
+    if use_cache and admin_cache_key:
+        await set_cached_json(admin_cache_key, out_report, ttl_seconds=600)
+    return out_report
 
 
 @router.get("/profiles/art91-mappings/unclassified")
@@ -953,13 +1017,26 @@ async def _compute_art91_review_queue(
 ) -> Dict[str, Any]:
     """Surfaces ambiguous (`review`) or multi-nature BDC awards with optional progress callbacks."""
     import asyncio
+    import os
     from sqlalchemy import desc, func, or_, select
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
     from src.engine.art91_mapping import (
         build_art91_text_bundle,
         load_art91_mappings,
         match_annexe4_signals,
     )
     from src.models.tender import Award, LineItem, Tender
+
+    use_cache = (not os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))
+    admin_cache_key = ""
+    if use_cache:
+        radar_ep = await get_radar_cache_epoch()
+        admin_cache_key = f"bergag:radar:e:{radar_ep}:admin:art91_review:{scan_limit}:{limit}"
+        cached = await get_cached_json(admin_cache_key)
+        if isinstance(cached, dict) and "items" in cached:
+            if progress_cb is not None:
+                await progress_cb({"type": "progress", "pct": 98, "stage": "File de révision chargée depuis cache Redis...", "scanned": int(cached.get("scanned") or 0), "total": int(cached.get("scanned") or 0)})
+            return cached
 
     async def _emit(pct: int, stage: str, scanned: int = 0, total: int = 0) -> None:
         if progress_cb is not None:
@@ -1112,13 +1189,16 @@ async def _compute_art91_review_queue(
 
     await _emit(96, "Tri et consolidation de la file de révision...", scanned=total_rows, total=total_rows)
     review_items.sort(key=lambda x: (-x["amount_ttc"], x["margin"]))
-    return {
+    out_review = {
         "scanned": total_rows,
         "review_count": review_cnt,
         "multi_nature_count": multi_cnt,
         "returned_count": min(len(review_items), limit),
         "items": review_items[:limit],
     }
+    if use_cache and admin_cache_key:
+        await set_cached_json(admin_cache_key, out_review, ttl_seconds=600)
+    return out_review
 
 
 @router.get("/profiles/art91-mappings/review")
@@ -1240,7 +1320,9 @@ async def get_sectors_unclassified_report(
     user: User = Depends(require_role(["admin"])),
 ) -> Dict[str, Any]:
     """Scans recent Awards and aggregates those falling into `autre` with near-miss diagnostics."""
+    import os
     from sqlalchemy import desc, select
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
     from src.engine.art91_mapping import build_art91_text_bundle, load_art91_mappings
     from src.engine.competitor_radar import (
         UNCLASSIFIED_SECTOR_SLUG,
@@ -1249,6 +1331,15 @@ async def get_sectors_unclassified_report(
     )
     from src.engine.sector_matcher import diagnose_sector_near_miss
     from src.models.tender import Award, Tender
+
+    use_cache = (not os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))
+    admin_cache_key = ""
+    if use_cache:
+        radar_ep = await get_radar_cache_epoch()
+        admin_cache_key = f"bergag:radar:e:{radar_ep}:admin:sectors_unclassified:{scan_limit}:{limit}:{offset}"
+        cached = await get_cached_json(admin_cache_key)
+        if isinstance(cached, dict) and "items" in cached:
+            return cached
 
     catalog = get_radar_sector_catalog()
     annexe4_cat = dict(load_art91_mappings().get("annexe4_catalog") or {})
@@ -1364,7 +1455,7 @@ async def get_sectors_unclassified_report(
     distinct_list = sorted_all[offset : offset + limit]
     checked_total = classified_cnt + unclassified_cnt
     cov_pct = round((classified_cnt / checked_total) * 100.0, 1) if checked_total > 0 else 100.0
-    return {
+    out_sec_report = {
         "total_awards": total_awards,
         "classified_count": classified_cnt,
         "unclassified_count": unclassified_cnt,
@@ -1379,6 +1470,9 @@ async def get_sectors_unclassified_report(
             distinct_list, catalog, offset=offset, total_distinct=len(grouped)
         ),
     }
+    if use_cache and admin_cache_key:
+        await set_cached_json(admin_cache_key, out_sec_report, ttl_seconds=600)
+    return out_sec_report
 
 
 @router.get("/profiles/sectors/review")
@@ -1389,11 +1483,22 @@ async def get_sectors_review_queue(
     user: User = Depends(require_role(["admin"])),
 ) -> Dict[str, Any]:
     """Surfaces non-manual Awards with `review` status or narrow top-2 sector margin for admin confirmation."""
+    import os
     from sqlalchemy import desc, func, or_, select
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
     from src.engine.art91_mapping import build_art91_text_bundle, load_art91_mappings
     from src.engine.competitor_radar import UNCLASSIFIED_SECTOR_SLUG, get_radar_sector_catalog
     from src.engine.sector_matcher import classify_sector_signals
     from src.models.tender import Award, Tender
+
+    use_cache = (not os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))
+    admin_cache_key = ""
+    if use_cache:
+        radar_ep = await get_radar_cache_epoch()
+        admin_cache_key = f"bergag:radar:e:{radar_ep}:admin:sectors_review:{scan_limit}:{limit}"
+        cached = await get_cached_json(admin_cache_key)
+        if isinstance(cached, dict) and "items" in cached:
+            return cached
 
     catalog = get_radar_sector_catalog()
     label_by_slug = {sec["slug"]: sec["label"] for sec in catalog}
@@ -1469,12 +1574,15 @@ async def get_sectors_review_queue(
         })
 
     review_items.sort(key=lambda x: (-x["amount_ttc"], x["margin"]))
-    return {
+    out_sec_review = {
         "scanned": len(rows),
         "review_count": len(review_items),
         "returned_count": min(len(review_items), limit),
         "items": review_items[:limit],
     }
+    if use_cache and admin_cache_key:
+        await set_cached_json(admin_cache_key, out_sec_review, ttl_seconds=600)
+    return out_sec_review
 
 
 @router.post("/profiles/sectors/candidates")
@@ -1638,6 +1746,17 @@ async def override_award_sector(
         raise HTTPException(status_code=404, detail=f"Attribution '{award_id}' introuvable.")
     await session.commit()
     await invalidate_radar_caches()
+    try:
+        from src.workers.tasks import trigger_background_cache_refresh
+
+        await trigger_background_cache_refresh(
+            reason="sector_override",
+            refresh_radar=True,
+            refresh_feed=False,
+            recompute_niche_stats=True,
+        )
+    except Exception:
+        pass
 
     return {
         "success": True,
@@ -1662,6 +1781,17 @@ async def sync_sectors_db_admin(
 
     stats = await backfill_sector_awards(session, dry_run=False, force=force)
     await invalidate_radar_caches()
+    try:
+        from src.workers.tasks import trigger_background_cache_refresh
+
+        await trigger_background_cache_refresh(
+            reason="sector_sync_db",
+            refresh_radar=True,
+            refresh_feed=False,
+            recompute_niche_stats=True,
+        )
+    except Exception:
+        pass
     return {
         "success": True,
         "message": "Synchronisation sectorielle DB terminée.",
@@ -1684,11 +1814,22 @@ async def stream_sync_sectors_db_admin(
         await emit({
             "type": "progress",
             "pct": 98,
-            "stage": "Invalidation des caches Radar...",
+            "stage": "Invalidation & préchauffe des caches Radar...",
             "scanned": int(stats.get("processed") or 0),
             "total": int(stats.get("total_candidates") or 0),
         })
         await invalidate_radar_caches()
+        try:
+            from src.workers.tasks import trigger_background_cache_refresh
+
+            await trigger_background_cache_refresh(
+                reason="sector_sync_stream",
+                refresh_radar=True,
+                refresh_feed=False,
+                recompute_niche_stats=True,
+            )
+        except Exception:
+            pass
         return {
             "success": True,
             "message": "Synchronisation sectorielle DB terminée.",
@@ -1779,8 +1920,13 @@ async def update_profile_raw_yaml(
             raise ValueError(" ; ".join(lint_errors[:5]))
         is_global = bool(user.is_platform_admin and parse_tenant_uuid(user.tenant_id) == DEFAULT_TENANT_ID)
         saved = save_profile(parsed, clean_slug, tenant_id=user.tenant_id, global_template=is_global)
-        _invalidate_profile_runtime_caches(clean_slug)
-        await invalidate_radar_caches()
+        await _invalidate_profile_and_trigger_prewarm(
+            clean_slug,
+            tenant_id=user.tenant_id,
+            reason="profile_yaml_edit",
+            sync_profiles_db=True,
+            recompute_niche_stats=False,
+        )
         return {
             "success": True,
             "message": f"Fichier {clean_slug}.yaml validé et sauvegardé",
@@ -1810,7 +1956,13 @@ async def toggle_profile_status(
     try:
         is_global = bool(user.is_platform_admin and parse_tenant_uuid(user.tenant_id) == DEFAULT_TENANT_ID)
         saved = set_profile_active(clean_slug, bool(payload["is_active"]), tenant_id=user.tenant_id, global_template=is_global)
-        _invalidate_profile_runtime_caches(clean_slug)
+        await _invalidate_profile_and_trigger_prewarm(
+            clean_slug,
+            tenant_id=user.tenant_id,
+            reason="profile_status_toggle",
+            sync_profiles_db=bool(saved.is_active),
+            recompute_niche_stats=False,
+        )
         state_lbl = "activé" if saved.is_active else "désactivé"
         return {
             "success": True,
@@ -1880,7 +2032,13 @@ async def update_profile_configuration(
 
         is_global = bool(user.is_platform_admin and parse_tenant_uuid(user.tenant_id) == DEFAULT_TENANT_ID)
         saved = save_profile(merged, clean_slug, tenant_id=user.tenant_id, global_template=is_global)
-        _invalidate_profile_runtime_caches(clean_slug)
+        await _invalidate_profile_and_trigger_prewarm(
+            clean_slug,
+            tenant_id=user.tenant_id,
+            reason="profile_config_edit",
+            sync_profiles_db=True,
+            recompute_niche_stats=False,
+        )
 
         return {
             "success": True,
@@ -1996,7 +2154,13 @@ async def create_new_sector_profile(
 
     try:
         saved = save_profile(profile_payload, slug, tenant_id=user.tenant_id, global_template=is_global)
-        _invalidate_profile_runtime_caches(slug)
+        await _invalidate_profile_and_trigger_prewarm(
+            slug,
+            tenant_id=user.tenant_id,
+            reason="profile_create",
+            sync_profiles_db=True,
+            recompute_niche_stats=False,
+        )
         return {
             "success": True,
             "message": f"Nouveau secteur '{saved.profile_name}' créé ({slug}.yaml)",
@@ -2027,6 +2191,12 @@ async def remove_sector_profile(
     success = delete_profile(profile_id, tenant_id=user.tenant_id, global_template=is_global)
     if not success:
         raise HTTPException(status_code=404, detail=f"Secteur '{profile_id}' introuvable")
-    _invalidate_profile_runtime_caches(profile_id)
+    await _invalidate_profile_and_trigger_prewarm(
+        profile_id,
+        tenant_id=user.tenant_id,
+        reason="profile_delete",
+        sync_profiles_db=False,
+        recompute_niche_stats=False,
+    )
 
     return {"success": True, "message": f"Secteur '{profile_id}' supprimé avec succès"}

@@ -364,21 +364,12 @@ async def _autonomous_ingestion_scheduler():
 
 async def _background_prewarm_feed_caches():
     import asyncio
-    from src.api.routes.feed import prewarm_feed_caches
-    from src.api.routes.analytics import prewarm_radar_analytics_caches
-    from src.api.routes.radar_opportunities import prewarm_radar_opportunities_cache
-    from src.database.session import async_session_factory
+    from src.workers.tasks import task_prewarm_platform_caches
     await asyncio.sleep(3)
     try:
-        await prewarm_feed_caches()
+        await task_prewarm_platform_caches({}, scope="all", recompute_niche_stats=False)
     except Exception as e:
-        logger.debug(f"Startup feed cache prewarm skipped: {e}")
-    try:
-        async with async_session_factory() as session:
-            await prewarm_radar_opportunities_cache(session, source_types=("bdc", "ao"), levels=("segment",))
-            await prewarm_radar_analytics_caches(session, source_types=("bdc",))
-    except Exception as e:
-        logger.debug(f"Startup radar cache prewarm skipped: {e}")
+        logger.debug(f"Startup platform cache prewarm skipped: {e}")
 
 
 async def _background_db_matching_sync():

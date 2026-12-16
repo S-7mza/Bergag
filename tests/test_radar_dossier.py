@@ -1117,15 +1117,21 @@ async def test_radar_background_prewarm_client_and_server_cache(monkeypatch):
     monkeypatch.setattr(analytics_mod, "CompetitorRadar", lambda sess: comp_inst)
     monkeypatch.setattr(analytics_mod, "BuyerRadar", lambda sess: buyer_inst)
 
-    warmed_count = await analytics_mod.prewarm_radar_analytics_caches(AsyncMock(), source_types=("bdc",))
+    radar_ep = await redis_bus.get_radar_cache_epoch()
+    warmed_count = await analytics_mod.prewarm_radar_analytics_caches(
+        AsyncMock(),
+        source_types=("bdc",),
+        prewarm_dossiers=False,
+        prewarm_segmentation=False,
+    )
     assert warmed_count == 6
-    assert "bergag:radar:comp:v3:30:0:::::amount::bdc" in written_cache
-    assert "bergag:radar:buyers:v4::::::all:30:bdc" in written_cache
-    assert "bergag:radar:sectors:v3::::::bdc" in written_cache
-    assert "bergag:radar:seasonality:v4::::::bdc:award" in written_cache
-    assert "bergag:radar:active-buyers:v1:bdc::::5" in written_cache
-    assert "bergag:radar:data-quality:v3:bdc" in written_cache
-    assert "data_trust" in written_cache["bergag:radar:sectors:v3::::::bdc"][0]
+    assert f"bergag:radar:e:{radar_ep}:comp:v3:30:0:::::amount::bdc" in written_cache
+    assert f"bergag:radar:e:{radar_ep}:buyers:v4::::::all:30:bdc" in written_cache
+    assert f"bergag:radar:e:{radar_ep}:sectors:v3::::::bdc" in written_cache
+    assert f"bergag:radar:e:{radar_ep}:seasonality:v4::::::bdc:award" in written_cache
+    assert f"bergag:radar:e:{radar_ep}:active-buyers:v1:bdc::::5" in written_cache
+    assert f"bergag:radar:e:{radar_ep}:data-quality:v3:bdc" in written_cache
+    assert "data_trust" in written_cache[f"bergag:radar:e:{radar_ep}:sectors:v3::::::bdc"][0]
 
     # 2) Client-side pwa.js + radar.js share identical SWR localStorage keys & schedule on site entry
     client = TestClient(app)

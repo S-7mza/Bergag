@@ -2403,14 +2403,22 @@ class AoIngestionPipeline:
         except Exception:
             pass
         try:
-            from src.core.redis_bus import get_redis_client, invalidate_radar_caches
+            from src.core.redis_bus import get_redis_client, invalidate_all_scoring_caches
+            from src.workers.tasks import trigger_background_cache_refresh
+
             r = await get_redis_client()
             if r is not None:
                 try:
                     await r.delete("bergag:ao_audit_cache")
                 finally:
                     await r.aclose()
-            await invalidate_radar_caches()
+            await invalidate_all_scoring_caches(None, clear_local_feed=False)
+            await trigger_background_cache_refresh(
+                reason="ao_ingestion",
+                refresh_radar=True,
+                refresh_feed=True,
+                recompute_niche_stats=True,
+            )
         except Exception:
             pass
 

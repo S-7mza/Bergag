@@ -2125,12 +2125,19 @@ class IngestionBatchManager:
 
         if not os.environ.get("PYTEST_CURRENT_TEST"):
             try:
-                from src.core.redis_bus import QUEUE_FAST, bump_feed_cache_epoch, enqueue_job, set_cached_json
-                await set_cached_json("bergag:market_pulse", None, ttl_seconds=1)
+                from src.core.redis_bus import QUEUE_FAST, enqueue_job, invalidate_all_scoring_caches, set_cached_json
+                from src.workers.tasks import trigger_background_cache_refresh
+
                 await set_cached_json("bergag:audit_active:bdc:false", None, ttl_seconds=1)
                 await set_cached_json("bergag:audit_active:bdc:true", None, ttl_seconds=1)
-                await bump_feed_cache_epoch(None)
+                await invalidate_all_scoring_caches(None, clear_local_feed=False)
                 await enqueue_job("task_evaluate_notifications", queue_name=QUEUE_FAST, hours_lookback=24)
+                await trigger_background_cache_refresh(
+                    reason="bdc_ingestion",
+                    refresh_radar=True,
+                    refresh_feed=True,
+                    recompute_niche_stats=False,
+                )
             except Exception as e_red:
                 logger.debug(f"[BatchManager] Redis post-ingestion invalidation skipped: {e_red}")
             try:
@@ -3526,7 +3533,18 @@ class IngestionBatchManager:
 
             try:
                 from src.api.routes.feed import invalidate_feed_cache
-                invalidate_feed_cache()
+                invalidate_feed_cache(prewarm=False)
+                if not os.environ.get("PYTEST_CURRENT_TEST"):
+                    from src.core.redis_bus import invalidate_all_scoring_caches
+                    from src.workers.tasks import trigger_background_cache_refresh
+
+                    await invalidate_all_scoring_caches(None, clear_local_feed=False)
+                    await trigger_background_cache_refresh(
+                        reason="bdc_active_sync",
+                        refresh_radar=True,
+                        refresh_feed=True,
+                        recompute_niche_stats=False,
+                    )
             except Exception:
                 pass
 

@@ -186,7 +186,15 @@ document.addEventListener('alpine:init', () => {
             try {
                 const res = await window.BergagAPI.get('/api/analytics/market-pulse');
                 if (res.ok) {
-                    this.marketPulse = await res.json();
+                    const data = await res.json();
+                    this.marketPulse = data;
+                    const diff = window.BergagAPI?.syncServerEpochs?.({
+                        radarEpoch: data?.radar_epoch || res.headers?.get('X-Bergag-Radar-Epoch') || null,
+                        feedEpoch: data?.feed_epoch || res.headers?.get('X-Bergag-Feed-Epoch') || null,
+                    });
+                    if (diff?.radarEpochChanged) {
+                        window.BergagPWA?.scheduleRadarPrewarm?.({ delayMs: 400, force: true });
+                    }
                 }
             } catch (e) {}
         },

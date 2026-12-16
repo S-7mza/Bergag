@@ -110,6 +110,8 @@ window.BergagAPI = {
             'bergag_last_source_type',
             'bergag_post_update_sync',
             'bergag_radar_',
+            'bergag_server_epochs_v1',
+            'bergag_pipeline_swr_v1',
         ];
         try {
             [localStorage, sessionStorage].forEach((store) => {
@@ -124,6 +126,71 @@ window.BergagAPI = {
                 }
             });
         } catch (e) {}
+    },
+
+    getKnownServerEpochs() {
+        try {
+            const raw = localStorage.getItem(this.tenantKey('bergag_server_epochs_v1'));
+            const parsed = raw ? JSON.parse(raw) : {};
+            return (parsed && typeof parsed === 'object') ? parsed : {};
+        } catch (e) {
+            return {};
+        }
+    },
+
+    getKnownRadarEpoch() {
+        return String(this.getKnownServerEpochs().radarEpoch || '');
+    },
+
+    purgeRadarClientCaches() {
+        try {
+            Object.keys(localStorage).forEach((k) => {
+                if (k.startsWith('bergag_radar_') || k.includes(':bergag_radar_')) {
+                    localStorage.removeItem(k);
+                }
+            });
+        } catch (e) {}
+    },
+
+    purgeFeedClientCaches() {
+        try {
+            Object.keys(localStorage).forEach((k) => {
+                if (k.startsWith('bergag_feed_swr_') || k.includes(':bergag_feed_swr_')) {
+                    localStorage.removeItem(k);
+                }
+            });
+            Object.keys(sessionStorage).forEach((k) => {
+                if (k.startsWith('bergag_feed_nav_v1_') || k.includes(':bergag_feed_nav_v1_')) {
+                    sessionStorage.removeItem(k);
+                }
+            });
+        } catch (e) {}
+    },
+
+    syncServerEpochs({ radarEpoch = null, feedEpoch = null } = {}) {
+        const res = { radarEpochChanged: false, feedEpochChanged: false };
+        const cleanRadar = radarEpoch && radarEpoch !== 'test' ? String(radarEpoch).trim() : '';
+        const cleanFeed = feedEpoch && feedEpoch !== 'test' ? String(feedEpoch).trim() : '';
+        if (!cleanRadar && !cleanFeed) return res;
+        try {
+            const key = this.tenantKey('bergag_server_epochs_v1');
+            const cur = this.getKnownServerEpochs();
+            if (cleanRadar && cur.radarEpoch && cur.radarEpoch !== cleanRadar) {
+                this.purgeRadarClientCaches();
+                res.radarEpochChanged = true;
+            }
+            if (cleanFeed && cur.feedEpoch && cur.feedEpoch !== cleanFeed) {
+                this.purgeFeedClientCaches();
+                res.feedEpochChanged = true;
+            }
+            const next = {
+                radarEpoch: cleanRadar || cur.radarEpoch || '',
+                feedEpoch: cleanFeed || cur.feedEpoch || '',
+                ts: Date.now(),
+            };
+            localStorage.setItem(key, JSON.stringify(next));
+        } catch (e) {}
+        return res;
     },
 
     syncUserSession(userObj, token = null) {
@@ -169,6 +236,12 @@ window.BergagAPI = {
             ...options,
             headers,
         });
+        if (res.ok && res.headers) {
+            this.syncServerEpochs({
+                radarEpoch: res.headers.get('X-Bergag-Radar-Epoch'),
+                feedEpoch: res.headers.get('X-Bergag-Feed-Epoch'),
+            });
+        }
         if (res.status === 401 && !url.includes('/api/auth/')) {
             const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
             window.location.href = `/login?next=${nextUrl}`;

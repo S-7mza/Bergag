@@ -14,12 +14,15 @@ logger = logging.getLogger(__name__)
 # In-memory fallback registry used ONLY when Redis/ARQ is unavailable (e.g., offline pytest or dev without Redis)
 _LOCAL_JOBS: Dict[str, Dict[str, Any]] = {}
 _LOCAL_FEED_EPOCHS: Dict[str, str] = {}
+_LOCAL_FEED_EPOCH_MEMO: Dict[str, tuple[float, str]] = {}
 _LOCAL_LOCKS: Dict[str, Dict[str, Any]] = {}
 _LOCAL_LIVE_STATES: Dict[str, Dict[str, Any]] = {}
 _LOCAL_CONTROLS: Dict[str, Dict[str, Any]] = {}
 _LOCAL_PENDING_JOBS: Dict[str, Dict[str, Dict[str, Any]]] = {}
 _LOCAL_RADAR_EPOCH: str = "init"
 _LOCAL_RADAR_EPOCH_CHECKED_AT: float = 0.0
+_LOCAL_TUNER_EPOCH: str = "init"
+_LOCAL_TUNER_EPOCH_CHECKED_AT: float = 0.0
 
 QUEUE_FAST = "arq:queue:fast"
 QUEUE_CRAWL = "arq:queue:crawl"
@@ -72,18 +75,103 @@ async def bump_feed_cache_epoch(
     epoch = f"{time.time_ns()}"
     tid_str = _resolve_redis_tid(tenant_id)
     key = f"bergag:t:{tid_str}:feed_epoch:{profile_name or 'all'}"
+    global_key = f"bergag:t:{tid_str}:feed_epoch:global"
     _LOCAL_FEED_EPOCHS[key] = epoch
+    if profile_name is None:
+        _LOCAL_FEED_EPOCHS[global_key] = epoch
+    for mk in [k for k in _LOCAL_FEED_EPOCH_MEMO if k.startswith(f"{tid_str}:")]:
+        _LOCAL_FEED_EPOCH_MEMO.pop(mk, None)
     r = await get_redis_client()
     if r is not None:
         try:
             await r.set(key, epoch, ex=86400)
             if profile_name is None:
-                await r.set(f"bergag:t:{tid_str}:feed_epoch:global", epoch, ex=86400)
+                await r.set(global_key, epoch, ex=86400)
         except Exception as e:
             logger.debug(f"Redis epoch bump skipped: {e}")
         finally:
             await r.aclose()
     return epoch
+
+
+async def get_feed_cache_epoch(
+    profile_name: Optional[str] = None,
+    tenant_id: Optional[object] = None,
+) -> str:
+    """
+    Returns combined `(global_epoch, profile_epoch)` token for cross-worker feed cache coherence
+    (memoized 2s locally to keep feed reads <1ms).
+    """
+    tid_str = _resolve_redis_tid(tenant_id)
+    prof_slug = (profile_name or "all").strip() or "all"
+    memo_key = f"{tid_str}:{prof_slug}"
+    now_mono = time.monotonic()
+    memo = _LOCAL_FEED_EPOCH_MEMO.get(memo_key)
+    if memo and (now_mono - memo[0]) < 2.0:
+        return memo[1]
+
+    global_key = f"bergag:t:{tid_str}:feed_epoch:global"
+    prof_key = f"bergag:t:{tid_str}:feed_epoch:{prof_slug}"
+    g_val = _LOCAL_FEED_EPOCHS.get(global_key, "0")
+    p_val = _LOCAL_FEED_EPOCHS.get(prof_key, "0")
+
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            vals = await r.mget([global_key, prof_key])
+            if isinstance(vals, (list, tuple)) and len(vals) >= 2:
+                if vals[0]:
+                    g_val = str(vals[0])
+                    _LOCAL_FEED_EPOCHS[global_key] = g_val
+                if vals[1]:
+                    p_val = str(vals[1])
+                    _LOCAL_FEED_EPOCHS[prof_key] = p_val
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+
+    combined = f"{g_val}:{p_val}"
+    _LOCAL_FEED_EPOCH_MEMO[memo_key] = (now_mono, combined)
+    return combined
+
+
+async def bump_tuner_cache_epoch() -> str:
+    """Invalidates Active Tuner deck keys coherently across workers."""
+    global _LOCAL_TUNER_EPOCH, _LOCAL_TUNER_EPOCH_CHECKED_AT
+    _LOCAL_TUNER_EPOCH = uuid.uuid4().hex[:12]
+    _LOCAL_TUNER_EPOCH_CHECKED_AT = time.monotonic()
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            await r.set("bergag:tuner_epoch", _LOCAL_TUNER_EPOCH, ex=7 * 86400)
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+    return _LOCAL_TUNER_EPOCH
+
+
+async def get_tuner_cache_epoch() -> str:
+    """Returns shared Active Tuner epoch across workers (memoized 2s locally)."""
+    global _LOCAL_TUNER_EPOCH, _LOCAL_TUNER_EPOCH_CHECKED_AT
+    now_mono = time.monotonic()
+    if (now_mono - _LOCAL_TUNER_EPOCH_CHECKED_AT) < 2.0:
+        return _LOCAL_TUNER_EPOCH
+    r = await get_redis_client()
+    if r is None:
+        _LOCAL_TUNER_EPOCH_CHECKED_AT = now_mono
+        return _LOCAL_TUNER_EPOCH
+    try:
+        val = await r.get("bergag:tuner_epoch")
+        if val:
+            _LOCAL_TUNER_EPOCH = str(val)
+        _LOCAL_TUNER_EPOCH_CHECKED_AT = now_mono
+        return _LOCAL_TUNER_EPOCH
+    except Exception:
+        return _LOCAL_TUNER_EPOCH
+    finally:
+        await r.aclose()
 
 
 async def set_cached_json(key: str, payload: Any, ttl_seconds: int = 3600) -> bool:
@@ -177,6 +265,71 @@ async def invalidate_radar_caches(prefix: str = "bergag:radar:") -> int:
         return deleted
     finally:
         await r.aclose()
+
+
+async def invalidate_all_scoring_caches(
+    profile_id: Optional[str] = None,
+    tenant_id: Optional[object] = None,
+    *,
+    clear_local_feed: bool = True,
+) -> Dict[str, Any]:
+    """
+    Coherent cross-worker invalidation hub after scoring/YAML/Art.91/ingestion mutations.
+    Bumps shared feed, tuner, and radar epochs, removes pulse/awards stats keys, and clears local RAM caches.
+    """
+    feed_ep = await bump_feed_cache_epoch(profile_id, tenant_id=tenant_id)
+    tuner_ep = await bump_tuner_cache_epoch()
+    radar_deleted = await invalidate_radar_caches()
+
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            await r.delete("bergag:market_pulse", "bergag:awards_global_stats", "bergag:awards_tgr_audit_cache")
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+
+    try:
+        from src.api.routes import analytics as analytics_mod
+        analytics_mod._MARKET_PULSE_CACHE = None
+    except Exception:
+        pass
+    try:
+        from src.engine.scoring_cascade import ScoringCascadeEngine
+        s23 = getattr(ScoringCascadeEngine, "_STAGE23_CACHE", None)
+        if isinstance(s23, dict):
+            s23.clear()
+    except Exception:
+        pass
+    if clear_local_feed:
+        try:
+            from src.api.routes.feed import invalidate_feed_cache
+            invalidate_feed_cache(profile_id, prewarm=False, tenant_id=tenant_id)
+        except Exception:
+            pass
+
+    return {
+        "feed_epoch": feed_ep,
+        "tuner_epoch": tuner_ep,
+        "radar_epoch": _LOCAL_RADAR_EPOCH,
+        "radar_keys_deleted": radar_deleted,
+    }
+
+
+async def get_cache_epochs_snapshot(
+    profile_name: Optional[str] = None,
+    tenant_id: Optional[object] = None,
+) -> Dict[str, str]:
+    """Returns shared feed, radar, and tuner epoch strings for telemetry & client SWR validation."""
+    feed_ep = await get_feed_cache_epoch(profile_name, tenant_id=tenant_id)
+    radar_ep = await get_radar_cache_epoch()
+    tuner_ep = await get_tuner_cache_epoch()
+    return {
+        "feed_epoch": feed_ep,
+        "radar_epoch": radar_ep,
+        "tuner_epoch": tuner_ep,
+    }
 
 
 async def update_job_state(

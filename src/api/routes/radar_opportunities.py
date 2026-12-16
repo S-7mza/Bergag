@@ -9,7 +9,7 @@ import uuid
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,8 +47,11 @@ class IgnoreNicheRequest(BaseModel):
 async def _load_ignored_niches(tenant_id: str, profile_id: str) -> List[str]:
     from src.core.redis_bus import get_cached_json
 
-    key = f"bergag:radar:ignored:{tenant_id}:{profile_id}"
+    key = f"bergag:user_pref:radar_ignored:{tenant_id}:{profile_id}"
     data = await get_cached_json(key)
+    if not isinstance(data, list):
+        legacy = await get_cached_json(f"bergag:radar:ignored:{tenant_id}:{profile_id}")
+        data = legacy if isinstance(legacy, list) else []
     if isinstance(data, list):
         return [str(x) for x in data if x]
     return []
@@ -57,7 +60,7 @@ async def _load_ignored_niches(tenant_id: str, profile_id: str) -> List[str]:
 async def _save_ignored_niches(tenant_id: str, profile_id: str, ignored_list: List[str]) -> None:
     from src.core.redis_bus import set_cached_json
 
-    key = f"bergag:radar:ignored:{tenant_id}:{profile_id}"
+    key = f"bergag:user_pref:radar_ignored:{tenant_id}:{profile_id}"
     await set_cached_json(key, sorted(set(ignored_list)), ttl_seconds=90 * 86400)
 
 
@@ -89,7 +92,7 @@ async def _count_active_offers_snapshot(
         cat_ver = sector_catalog_version()
         epoch = await get_radar_cache_epoch() if cache_enabled else "test"
         mem_key = f"{source_type}:{level}:{cat_ver}:{epoch}"
-        redis_key = f"bergag:radar:active_offers:v1:{source_type}:{level}:{cat_ver}"
+        redis_key = f"bergag:radar:e:{epoch}:active_offers:v1:{source_type}:{level}:{cat_ver}"
 
         if cache_enabled:
             mem = _ACTIVE_OFFERS_CACHE.get(mem_key)
@@ -172,6 +175,7 @@ async def _count_active_offers_snapshot(
 
 @router.get("/opportunities")
 async def read_radar_opportunities(
+    response: Response,
     type: Literal["bdc", "ao"] = Query("bdc", description="Type de marché strictement séparé: bdc ou ao"),
     window: int = Query(12, description="Fenêtre d'analyse en mois (6, 12, 24)"),
     level: Literal["sector", "segment", "category", "region"] = Query("segment", description="Niveau d'analyse: segment, sector, category, region"),
@@ -188,7 +192,7 @@ async def read_radar_opportunities(
     Tab 1 (« Où jouer ? »): returns pre-sales niche ranking, KPIs K1–K17, viability metrics,
     Opportunity Score, 3-card deterministic Brief, and data gaps for the active profile.
     """
-    from src.core.redis_bus import get_cached_json, set_cached_json
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
 
     if window not in (6, 12, 24):
         raise HTTPException(status_code=422, detail="La fenêtre doit être 6, 12 ou 24 mois.")
@@ -207,9 +211,14 @@ async def read_radar_opportunities(
 
     ignored_ids = await _load_ignored_niches(str(user.tenant_id), resolved_pid)
     cat_ver = sector_catalog_version()
-    use_cache = not os.environ.get("PYTEST_CURRENT_TEST") and not (q and q.strip())
+    use_cache = (
+        (not os.environ.get("PYTEST_CURRENT_TEST") or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST")))
+        and not (q and q.strip())
+    )
+    radar_epoch = await get_radar_cache_epoch() if use_cache else "test"
+    response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
     cache_key = (
-        f"bergag:radar:opp:v2:{user.tenant_id}:{resolved_pid}:{type}:{window}:{level}:{scope}:"
+        f"bergag:radar:e:{radar_epoch}:opp:v2:{user.tenant_id}:{resolved_pid}:{type}:{window}:{level}:{scope}:"
         f"{margin_pct or 'd'}:{hours_per_bid or 'd'}:{hourly_cost_mad or 'd'}:{cat_ver}:{len(ignored_ids)}"
     )
     if use_cache:
@@ -245,10 +254,51 @@ async def read_radar_opportunities(
             res["niches"] = [n for n in res["niches"] if n["id"] not in ignored_set]
         res["meta"]["ignored_niches"] = ignored_ids
         res["meta"]["active_offers_total"] = active_total
+        res["meta"]["radar_epoch"] = radar_epoch
 
         if use_cache:
             await set_cached_json(cache_key, res, ttl_seconds=3600)
         return res
+
+
+async def _collect_prewarm_profile_ids(
+    session: AsyncSession,
+    tenant_id: str,
+    explicit_profiles: Optional[List[str]] = None,
+) -> List[Optional[str]]:
+    """Collects `all` (None) plus active user default_profiles (e.g. `special_ai_hybrid`) for targeted Radar prewarm."""
+    from src.models.user import User as UserModel
+
+    ordered: List[Optional[str]] = [None]
+    seen = {"all"}
+
+    if explicit_profiles:
+        for pid in explicit_profiles:
+            p_clean = str(pid or "").strip()
+            if p_clean and p_clean not in seen:
+                seen.add(p_clean)
+                ordered.append(p_clean)
+        return ordered
+
+    try:
+        rows = (
+            await session.execute(
+                select(UserModel.default_profile)
+                .where(UserModel.default_profile.is_not(None))
+                .distinct()
+            )
+        ).scalars().all()
+        for raw_pid in rows:
+            p_clean = str(raw_pid or "").strip()
+            if p_clean and p_clean not in seen:
+                seen.add(p_clean)
+                ordered.append(p_clean)
+    except Exception:
+        pass
+
+    if "special_ai_hybrid" not in seen:
+        ordered.append("special_ai_hybrid")
+    return ordered[:8]
 
 
 async def prewarm_radar_opportunities_cache(
@@ -257,32 +307,60 @@ async def prewarm_radar_opportunities_cache(
     source_types: Tuple[str, ...] = ("bdc", "ao"),
     levels: Tuple[str, ...] = ("segment", "sector", "region"),
     window: int = 12,
+    profile_ids: Optional[List[str]] = None,
 ) -> int:
-    """Pre-warms Redis & prepared dataset caches after ingestion/sync so first user toggles hit warm Redis."""
-    from src.core.redis_bus import set_cached_json
+    """Pre-warms Redis & prepared dataset caches for `all` and active user profiles after ingestion/sync."""
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
     from src.models.tenant import DEFAULT_TENANT_ID
 
     warmed = 0
     cat_ver = sector_catalog_version()
     tid_str = str(DEFAULT_TENANT_ID)
+    radar_epoch = await get_radar_cache_epoch()
+    target_profiles = await _collect_prewarm_profile_ids(session, tid_str, explicit_profiles=profile_ids)
+
     for st in source_types:
         for lvl in levels:
             active_total, active_by_niche = await _count_active_offers_snapshot(session, st, lvl, use_cache=True)
-            res = await get_radar_opportunities(
-                session,
-                profile=None,
-                source_type=st,
-                window_months=window,
-                level=lvl,
-                scope="all",
-                active_offers_by_niche=active_by_niche or None,
-                use_process_cache=True,
-            )
-            res["meta"]["ignored_niches"] = []
-            res["meta"]["active_offers_total"] = active_total
-            cache_key = f"bergag:radar:opp:v2:{tid_str}:all:{st}:{window}:{lvl}:all:d:d:d:{cat_ver}:0"
-            await set_cached_json(cache_key, res, ttl_seconds=3600)
-            warmed += 1
+            for target_pid in target_profiles:
+                resolved_pid = target_pid or "all"
+                scope_val = "all" if resolved_pid == "all" else "profile"
+                active_profile = None
+                if resolved_pid != "all":
+                    try:
+                        active_profile = load_profile(resolved_pid, tenant_id=tid_str)
+                    except FileNotFoundError:
+                        continue
+
+                ignored_ids = await _load_ignored_niches(tid_str, resolved_pid)
+                cache_key = (
+                    f"bergag:radar:e:{radar_epoch}:opp:v2:{tid_str}:{resolved_pid}:{st}:{window}:{lvl}:"
+                    f"{scope_val}:d:d:d:{cat_ver}:{len(ignored_ids)}"
+                )
+                try:
+                    existing = await get_cached_json(cache_key)
+                    if isinstance(existing, dict) and "niches" in existing:
+                        continue
+                    res = await get_radar_opportunities(
+                        session,
+                        profile=active_profile,
+                        source_type=st,
+                        window_months=window,
+                        level=lvl,
+                        scope=scope_val,
+                        active_offers_by_niche=active_by_niche or None,
+                        use_process_cache=True,
+                    )
+                    if ignored_ids:
+                        ignored_set = set(ignored_ids)
+                        res["niches"] = [n for n in res["niches"] if n["id"] not in ignored_set]
+                    res["meta"]["ignored_niches"] = ignored_ids
+                    res["meta"]["active_offers_total"] = active_total
+                    res["meta"]["radar_epoch"] = radar_epoch
+                    await set_cached_json(cache_key, res, ttl_seconds=3600)
+                    warmed += 1
+                except Exception as exc:
+                    logger.debug(f"[RadarOppPrewarm] Skipped {resolved_pid}/{st}/{lvl}: {exc}")
     return warmed
 
 

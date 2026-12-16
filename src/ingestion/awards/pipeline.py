@@ -549,10 +549,17 @@ class AwardsIngestionPipeline:
                 pass
         if total_ingested > 0:
             try:
-                from src.core.redis_bus import invalidate_radar_caches, set_cached_json
+                from src.core.redis_bus import invalidate_all_scoring_caches, set_cached_json
+                from src.workers.tasks import trigger_background_cache_refresh
+
                 await set_cached_json("bergag:awards_tgr_audit_cache", {}, ttl_seconds=1)
-                await set_cached_json("bergag:awards_global_stats", {}, ttl_seconds=1)
-                await invalidate_radar_caches()
+                await invalidate_all_scoring_caches(None, clear_local_feed=False)
+                await trigger_background_cache_refresh(
+                    reason="awards_ingestion",
+                    refresh_radar=True,
+                    refresh_feed=False,
+                    recompute_niche_stats=True,
+                )
             except Exception:
                 pass
         try:

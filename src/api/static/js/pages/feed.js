@@ -5268,7 +5268,18 @@
                             headers: tok ? { 'Authorization': `Bearer ${tok}` } : {}
                         });
                         if (res.ok) {
-                            this.marketPulse = await res.json();
+                            const data = await res.json();
+                            this.marketPulse = data;
+                            const diff = window.BergagAPI?.syncServerEpochs?.({
+                                radarEpoch: data?.radar_epoch || res.headers?.get('X-Bergag-Radar-Epoch') || null,
+                                feedEpoch: data?.feed_epoch || res.headers?.get('X-Bergag-Feed-Epoch') || null,
+                            });
+                            if (diff?.feedEpochChanged) {
+                                this._invalidateClientFeedCaches?.();
+                            }
+                            if (diff?.radarEpochChanged) {
+                                window.BergagPWA?.scheduleRadarPrewarm?.({ delayMs: 400, force: true });
+                            }
                         }
                     } catch (e) {}
                 },

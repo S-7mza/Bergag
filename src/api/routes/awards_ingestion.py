@@ -72,8 +72,23 @@ async def get_awards_stats(
     Total awards, total awarded volume (MAD TTC), average density,
     tender cross-linking rate, and fallback status.
     """
+    import os
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
+
+    use_cache = (not os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))
+    cache_key = ""
+    if use_cache:
+        radar_ep = await get_radar_cache_epoch()
+        cache_key = f"bergag:radar:e:{radar_ep}:awards_global_stats"
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, dict) and "total_awards" in cached:
+            return cached
+
     auditor = AwardsAuditor(session)
-    return await auditor.get_stats()
+    res = await auditor.get_stats()
+    if use_cache and cache_key and isinstance(res, dict):
+        await set_cached_json(cache_key, res, ttl_seconds=120)
+    return res
 
 
 _AWARDS_TGR_AUDIT_REDIS_KEY = "bergag:awards_tgr_audit_cache"
@@ -279,8 +294,23 @@ async def get_awards_monthly_coverage(
     Returns a 12-month coverage breakdown for the selected year (DB counts,
     date range covered per month, and local offline export counts if present).
     """
+    import os
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
+
+    use_cache = (not os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))
+    cache_key = ""
+    if use_cache:
+        radar_ep = await get_radar_cache_epoch()
+        cache_key = f"bergag:radar:e:{radar_ep}:awards_monthly_cov:{year or 'cur'}"
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, dict) and "months" in cached:
+            return cached
+
     auditor = AwardsAuditor(session)
-    return await auditor.get_monthly_coverage(year=year)
+    res = await auditor.get_monthly_coverage(year=year)
+    if use_cache and cache_key and isinstance(res, dict):
+        await set_cached_json(cache_key, res, ttl_seconds=120)
+    return res
 
 @router.get("/state")
 async def get_awards_sync_state(

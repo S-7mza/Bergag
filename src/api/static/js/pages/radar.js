@@ -932,6 +932,10 @@ function radarPage() {
                 if (!raw) return null;
                 const map = JSON.parse(raw);
                 const entry = map && typeof map === 'object' ? map[key] : null;
+                const knownEpoch = window.BergagAPI?.getKnownRadarEpoch?.() || '';
+                if (knownEpoch && entry?.radarEpoch && entry.radarEpoch !== knownEpoch) {
+                    return null;
+                }
                 if (entry && entry.data && Array.isArray(entry.data.niches)) {
                     return withMeta ? { data: entry.data, ts: Number(entry.ts || 0) } : entry.data;
                 }
@@ -950,6 +954,10 @@ function radarPage() {
                 if (!raw) return null;
                 const map = JSON.parse(raw);
                 const entry = map && typeof map === 'object' ? map[key] : null;
+                const knownEpoch = window.BergagAPI?.getKnownRadarEpoch?.() || '';
+                if (knownEpoch && entry?.radarEpoch && entry.radarEpoch !== knownEpoch) {
+                    return null;
+                }
                 if (entry && entry.data && typeof entry.data === 'object') {
                     return { data: entry.data, ts: Number(entry.ts || 0) };
                 }
@@ -966,7 +974,8 @@ function radarPage() {
                     const parsed = JSON.parse(raw);
                     if (parsed && typeof parsed === 'object') map = parsed;
                 }
-                map[key] = { ts: Date.now(), data };
+                const ep = window.BergagAPI?.getKnownRadarEpoch?.() || '';
+                map[key] = { ts: Date.now(), radarEpoch: ep, data };
                 const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 6);
                 localStorage.setItem(storeKey, JSON.stringify(Object.fromEntries(entries)));
             } catch (e) {}
@@ -1002,6 +1011,7 @@ function radarPage() {
 
         _saveLocalOppCache(key, data) {
             try {
+                const ep = String(data?.meta?.radar_epoch || window.BergagAPI?.getKnownRadarEpoch?.() || '');
                 localStorage.setItem('bergag_radar_opp_last_v2', JSON.stringify(data));
                 let map = {};
                 const raw = localStorage.getItem('bergag_radar_opp_cache_v1');
@@ -1009,7 +1019,7 @@ function radarPage() {
                     const parsed = JSON.parse(raw);
                     if (parsed && typeof parsed === 'object') map = parsed;
                 }
-                map[key] = { ts: Date.now(), data };
+                map[key] = { ts: Date.now(), radarEpoch: ep, data };
                 const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 8);
                 localStorage.setItem('bergag_radar_opp_cache_v1', JSON.stringify(Object.fromEntries(entries)));
             } catch (e) {}
@@ -3238,12 +3248,32 @@ function radarPage() {
 
             const key = params.toString();
             if (!force && this.segmentationData && this._segCacheKey === key) return;
+            if (!force) {
+                try {
+                    const segStoreKey = window.BergagAPI?.tenantKey ? window.BergagAPI.tenantKey('bergag_radar_seg_cache_v1') : 'bergag_radar_seg_cache_v1';
+                    const rawSeg = localStorage.getItem(segStoreKey);
+                    const segObj = rawSeg ? JSON.parse(rawSeg) : null;
+                    const knownEp = window.BergagAPI?.getKnownRadarEpoch?.() || '';
+                    const epochOk = !knownEp || !segObj?.radarEpoch || segObj.radarEpoch === knownEp;
+                    if (epochOk && segObj && segObj.data && segObj.key === key && (Date.now() - Number(segObj.ts || 0)) < 240000) {
+                        this.segmentationData = segObj.data;
+                        this._segCacheKey = key;
+                        return;
+                    }
+                } catch (e) {}
+            }
             this.segmentationLoading = true;
             try {
                 const res = await window.BergagAPI.get('/api/analytics/segmentation?' + key);
                 if (res && res.ok) {
-                    this.segmentationData = await res.json();
+                    const segPayload = await res.json();
+                    this.segmentationData = segPayload;
                     this._segCacheKey = key;
+                    try {
+                        const segStoreKey = window.BergagAPI?.tenantKey ? window.BergagAPI.tenantKey('bergag_radar_seg_cache_v1') : 'bergag_radar_seg_cache_v1';
+                        const ep = window.BergagAPI?.getKnownRadarEpoch?.() || '';
+                        localStorage.setItem(segStoreKey, JSON.stringify({ ts: Date.now(), radarEpoch: ep, key, data: segPayload }));
+                    } catch (e) {}
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur chargement segmentation.', 'error');

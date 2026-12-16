@@ -184,6 +184,7 @@ urgency_range_map = URGENCY_RANGE_MAP
 # Invalidated automatically on: daily expiry (24h), ingestion completion, or profile/tuner/alignment updates.
 _FEED_SCORED_CACHE: Dict[tuple, Tuple[float, List[Any]]] = {}
 _FEED_DISK_MTIMES: Dict[tuple, float] = {}
+_FEED_EPOCH_MEM: Dict[tuple, str] = {}
 _FEED_COMPUTE_LOCKS: Dict[tuple, Any] = {}
 FEED_CACHE_TTL_SECONDS = 86400.0
 FEED_DISK_CACHE_DIR = Path("data/feed_score_cache")
@@ -1175,7 +1176,7 @@ async def get_tender_feed(
     # unless an explicit search query is provided (user direct keyword search is mandatory)
     effective_min_score = min_score if (search and search.strip()) else (max(min_score, 75.0) if effective_role == "viewer" else min_score)
 
-    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    use_cache = (not os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))
     search_clean = (search or "").strip().lower()
     has_search = bool(search_clean)
     seg_clean = (segment or "").strip()
@@ -1186,6 +1187,17 @@ async def get_tender_feed(
     tid_str = _active_feed_tid_str(getattr(user, "tenant_id", None))
 
     base_key = (tid_str, profile_name, source_type)
+    if use_cache:
+        from src.core.redis_bus import get_feed_cache_epoch
+        cur_feed_epoch = await get_feed_cache_epoch(profile_name, tenant_id=tid_str)
+        response.headers["X-Bergag-Feed-Epoch"] = cur_feed_epoch
+        epoch_key = (tid_str, profile_name)
+        prev_epoch = _FEED_EPOCH_MEM.get(epoch_key)
+        if prev_epoch is not None and prev_epoch != cur_feed_epoch:
+            invalidate_feed_cache(profile_name, prewarm=False, tenant_id=tid_str)
+        _FEED_EPOCH_MEM[epoch_key] = cur_feed_epoch
+    else:
+        response.headers["X-Bergag-Feed-Epoch"] = "test"
     cache_key = (
         (tid_str, "search", profile_name, source_type, search_clean, region or "all", category or "all", seg_clean or "all", urgency or "all", published_within or "all", status_filter or "all", ao_type or "all", bool(exclude_closed))
         if (has_search or has_segment or not use_active_pool_cache)
@@ -2584,6 +2596,29 @@ async def _build_tender_pricing_intelligence(
         return payload
 
 
+_PRICING_EPOCH_MEM: Dict[int, str] = {}
+
+
+async def _get_pricing_epoch(portal_id: int, use_cache: bool) -> str:
+    if not use_cache:
+        return "test"
+    from src.core.redis_bus import get_cached_json
+    val = await get_cached_json(f"bergag:pricing_epoch:{portal_id}")
+    if isinstance(val, dict) and val.get("ep"):
+        ep = str(val["ep"])
+        _PRICING_EPOCH_MEM[portal_id] = ep
+        return ep
+    return _PRICING_EPOCH_MEM.get(portal_id, "0")
+
+
+async def _bump_pricing_epoch(portal_id: int) -> str:
+    from src.core.redis_bus import set_cached_json
+    ep = f"{_time.time_ns()}"
+    _PRICING_EPOCH_MEM[portal_id] = ep
+    await set_cached_json(f"bergag:pricing_epoch:{portal_id}", {"ep": ep}, ttl_seconds=86400)
+    return ep
+
+
 @router.get("/tenders/{portal_id}/pricing")
 async def get_tender_pricing_intelligence(
     portal_id: int,
@@ -2599,13 +2634,32 @@ async def get_tender_pricing_intelligence(
     - Saved operator overrides from TenderPreparation,
     - Historical comparables from TGR awards.
     """
-    return await _build_tender_pricing_intelligence(
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
+
+    use_cache = (not os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))
+    cache_key = ""
+    if use_cache:
+        radar_ep = await get_radar_cache_epoch()
+        price_ep = await _get_pricing_epoch(portal_id, True)
+        margin_tok = round(float(target_margin_pct), 2) if target_margin_pct is not None else "d"
+        cache_key = (
+            f"bergag:pricing:v1:e:{radar_ep}:p:{price_ep}:{user.tenant_id}:{portal_id}:"
+            f"{(profile_name or 'default').strip()}:{margin_tok}"
+        )
+        cached = await get_cached_json(cache_key)
+        if isinstance(cached, dict) and "portal_id" in cached:
+            return cached
+
+    payload = await _build_tender_pricing_intelligence(
         portal_id=portal_id,
         target_margin_pct=target_margin_pct,
         profile_name=profile_name,
         session=session,
         user=user,
     )
+    if use_cache and cache_key:
+        await set_cached_json(cache_key, payload, ttl_seconds=300)
+    return payload
 
 
 @router.put("/tenders/{portal_id}/pricing")
@@ -2712,6 +2766,7 @@ async def save_tender_pricing_override(
     )
     payload["saved"] = True
     payload["historical_comparables"] = []
+    await _bump_pricing_epoch(portal_id)
     return payload
 
 _SIMILAR_AWARDS_CACHE: Dict[tuple, Tuple[float, Dict[str, Any]]] = {}
@@ -2729,12 +2784,23 @@ async def get_tender_similar_awards(
     to provide empirical price estimation corridors (P25, Median, Weighted Avg, P75)
     and recurring winning competitors for this type of consultation.
     """
-    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
-    cache_key = (portal_id, round(min_similarity, 1), limit)
-    if use_cache and cache_key in _SIMILAR_AWARDS_CACHE:
-        ts, cached_val = _SIMILAR_AWARDS_CACHE[cache_key]
-        if (_time.monotonic() - ts) < 300.0:
-            return cached_val
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
+
+    use_cache = (not os.environ.get("PYTEST_CURRENT_TEST")) or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))
+    sim_round = round(min_similarity, 1)
+    radar_ep = await get_radar_cache_epoch() if use_cache else "test"
+    cache_key = (radar_ep, portal_id, sim_round, limit)
+    redis_key = f"bergag:radar:e:{radar_ep}:similar:{portal_id}:{sim_round}:{limit}"
+
+    if use_cache:
+        if cache_key in _SIMILAR_AWARDS_CACHE:
+            ts, cached_val = _SIMILAR_AWARDS_CACHE[cache_key]
+            if (_time.monotonic() - ts) < 120.0:
+                return cached_val
+        redis_val = await get_cached_json(redis_key)
+        if isinstance(redis_val, dict) and "matches" in redis_val:
+            _SIMILAR_AWARDS_CACHE[cache_key] = (_time.monotonic(), redis_val)
+            return redis_val
 
     stmt = (
         select(Tender)
@@ -2756,6 +2822,10 @@ async def get_tender_similar_awards(
     sim_res["source_type"] = t_source
     if use_cache:
         _SIMILAR_AWARDS_CACHE[cache_key] = (_time.monotonic(), sim_res)
+        if len(_SIMILAR_AWARDS_CACHE) > 250:
+            oldest = next(iter(_SIMILAR_AWARDS_CACHE))
+            _SIMILAR_AWARDS_CACHE.pop(oldest, None)
+        await set_cached_json(redis_key, sim_res, ttl_seconds=600)
     return sim_res
 
 @router.get("/tenders/{portal_id}/export-bordereau")
@@ -3188,6 +3258,11 @@ async def submit_alignment_feedback(
         ai_matching_agent._persist_ledger()
         invalidate_tender_cache(req.portal_id, req.profile_name)
         invalidate_feed_cache(req.profile_name, tenant_id=user.tenant_id)
+        try:
+            from src.core.redis_bus import bump_feed_cache_epoch
+            await bump_feed_cache_epoch(req.profile_name, tenant_id=user.tenant_id)
+        except Exception:
+            pass
 
         is_all_sectors = bool(req.profile_name and req.profile_name.lower().strip() in ("all", "tous", "all_sectors", "*"))
         if is_all_sectors:
@@ -3258,6 +3333,11 @@ async def delete_alignment_feedback(
         ai_matching_agent._persist_ledger()
         invalidate_tender_cache(portal_id, profile_name)
         invalidate_feed_cache(profile_name, tenant_id=user.tenant_id)
+        try:
+            from src.core.redis_bus import bump_feed_cache_epoch
+            await bump_feed_cache_epoch(profile_name, tenant_id=user.tenant_id)
+        except Exception:
+            pass
     return {"success": success, "portal_id": portal_id, "profile_name": profile_name}
 
 @router.get("/feed/feedback/stats")
