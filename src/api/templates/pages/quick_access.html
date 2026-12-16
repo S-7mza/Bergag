@@ -1,18 +1,241 @@
 {% extends "layouts/base.html" %}
 
-{% block title %}Bergag &bull; Accès Marchés Publics Maroc{% endblock %}
+{% block title %}Bergag &bull; Connexion &amp; Veille Marchés Publics Maroc{% endblock %}
 
 {% block head_extra %}
 <meta name="description" content="La plateforme intelligente pour identifier, analyser et préparer vos réponses aux marchés publics au Maroc (Bons de commande et Appels d'offres)." />
+<style>
+    /* Scoped Executive Daylight Surface & Synchronized Pipeline Animations */
+    .qa-shell {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        background: radial-gradient(circle at 14% 18%, rgba(16, 185, 129, 0.08), transparent 42%), #eef2f7;
+        color: #0f172a;
+    }
+    html.dark .qa-shell {
+        background: radial-gradient(circle at 14% 18%, rgba(16, 185, 129, 0.10), transparent 42%), #0a0c10;
+        color: #f1f5f9;
+    }
+
+    .qa-header {
+        background: rgba(255, 255, 255, 0.96);
+        border-bottom: 1px solid #dde4ee;
+        backdrop-filter: blur(12px);
+    }
+    html.dark .qa-header {
+        background: rgba(14, 17, 23, 0.94);
+        border-bottom-color: rgba(255, 255, 255, 0.08);
+    }
+
+    .qa-panel {
+        background: #ffffff;
+        border: 1px solid #dde4ee;
+        border-radius: 16px;
+        padding: 14px;
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.05);
+    }
+    html.dark .qa-panel {
+        background: #11141b;
+        border-color: rgba(255, 255, 255, 0.09);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    .qa-row {
+        border: 2px solid transparent;
+        border-radius: 11px;
+        padding: 10px 12px;
+        background: #f4f6fa;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        position: relative;
+    }
+    html.dark .qa-row {
+        background: #171c26;
+    }
+
+    .qa-skel-bar {
+        height: 7px;
+        border-radius: 4px;
+        background: #d5ddea;
+    }
+    html.dark .qa-skel-bar {
+        background: #273042;
+    }
+
+    .qa-row-hit {
+        border-color: #10b981;
+        background: #ecfdf5;
+        animation: qaHit 9s ease-in-out infinite both;
+    }
+    html.dark .qa-row-hit {
+        background: rgba(16, 185, 129, 0.14);
+        border-color: rgba(16, 185, 129, 0.65);
+    }
+
+    .qa-scan {
+        position: absolute;
+        left: 10px;
+        right: 10px;
+        top: 10px;
+        height: 44px;
+        border-radius: 10px;
+        background: linear-gradient(180deg, rgba(16, 185, 129, 0.06), rgba(16, 185, 129, 0.28), rgba(16, 185, 129, 0.06));
+        pointer-events: none;
+        opacity: 0;
+        animation: qaScan 9s ease-in-out infinite both;
+    }
+
+    .qa-stage-s2 {
+        animation: qaStage2 9s ease-out infinite both;
+    }
+    .qa-stage-s3 {
+        animation: qaStage3 9s ease-out infinite both;
+    }
+
+    .qa-bar-track {
+        height: 4px;
+        border-radius: 999px;
+        background: #dbe3ee;
+        overflow: hidden;
+    }
+    html.dark .qa-bar-track {
+        background: #1e293b;
+    }
+
+    .qa-bar {
+        height: 100%;
+        width: 100%;
+        border-radius: 999px;
+        background: #10b981;
+        transform-origin: left;
+        animation: qaFill1 9s linear infinite both;
+    }
+    [dir="rtl"] .qa-bar {
+        transform-origin: right;
+    }
+    .qa-bar-2 { animation-name: qaFill2; }
+    .qa-bar-3 { animation-name: qaFill3; }
+
+    .qa-auth-card {
+        background: #ffffff;
+        border: 1px solid #dde4ee;
+        border-radius: 24px;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.10);
+        transition: box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+    .qa-auth-card.is-highlighted {
+        border-color: #10b981;
+        box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.20), 0 24px 60px rgba(15, 23, 42, 0.14);
+    }
+    html.dark .qa-auth-card {
+        background: #11141b;
+        border-color: rgba(255, 255, 255, 0.10);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+
+    .qa-input {
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        color: #0f172a;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .qa-input:focus {
+        outline: none;
+        border-color: #10b981;
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+    }
+    html.dark .qa-input {
+        background: #020617;
+        border-color: #1e293b;
+        color: #f8fafc;
+    }
+
+    @keyframes qaScan {
+        0% { opacity: 0; transform: translateY(0); }
+        5% { opacity: 0.9; }
+        25% { opacity: 0.9; transform: translateY(150px); }
+        30%, 100% { opacity: 0; transform: translateY(150px); }
+    }
+    @keyframes qaHit {
+        0%, 18% { border-color: transparent; background: #f4f6fa; transform: none; }
+        26%, 94% { border-color: #10b981; background: #ecfdf5; transform: translateX(6px); }
+        100% { border-color: transparent; background: #f4f6fa; transform: none; }
+    }
+    [dir="rtl"] @keyframes qaHit {
+        0%, 18% { transform: none; }
+        26%, 94% { transform: translateX(-6px); }
+        100% { transform: none; }
+    }
+    @keyframes qaStage2 {
+        0%, 28% { opacity: 0.35; transform: translateY(8px); }
+        38%, 94% { opacity: 1; transform: translateY(0); }
+        100% { opacity: 0.35; transform: translateY(8px); }
+    }
+    @keyframes qaStage3 {
+        0%, 56% { opacity: 0.35; transform: translateY(8px); }
+        66%, 94% { opacity: 1; transform: translateY(0); }
+        100% { opacity: 0.35; transform: translateY(8px); }
+    }
+    @keyframes qaFill1 {
+        0% { transform: scaleX(0); }
+        32%, 100% { transform: scaleX(1); }
+    }
+    @keyframes qaFill2 {
+        0%, 32% { transform: scaleX(0); }
+        64%, 100% { transform: scaleX(1); }
+    }
+    @keyframes qaFill3 {
+        0%, 64% { transform: scaleX(0); }
+        95%, 100% { transform: scaleX(1); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .qa-scan, .qa-row-hit, .qa-stage-s2, .qa-stage-s3, .qa-bar {
+            animation: none !important;
+            opacity: 1 !important;
+            transform: none !important;
+        }
+    }
+</style>
 {% endblock %}
 
 {% block shell %}
+<script>
+    window.__BERGAG_QA_SECTORS__ = {{ (public_sectors or []) | tojson }};
+    window.__BERGAG_QA_SHOWCASE__ = {{ (initial_showcase or {}) | tojson }};
+</script>
 <div x-data="{
         lang: localStorage.getItem('bergag_lang') === 'ar' ? 'ar' : 'fr',
+        sectors: Array.isArray(window.__BERGAG_QA_SECTORS__) ? window.__BERGAG_QA_SECTORS__ : [],
+        selectedSectorId: (window.__BERGAG_QA_SHOWCASE__?.sector?.id) || 'special_ai_hybrid',
+        showcase: window.__BERGAG_QA_SHOWCASE__ || { sector: {}, offer: {} },
+        sectorDropdownOpen: false,
+        sectorQuery: '',
+        showcaseLoading: false,
+        animCycle: 1,
+        loginCardHighlight: false,
         loginForm: { username_or_email: '', password: '' },
         showPassword: false,
         loading: false,
         error: '',
+
+        get selectedSector() {
+            return this.sectors.find(s => s.id === this.selectedSectorId)
+                || this.showcase?.sector
+                || { id: this.selectedSectorId, name: 'Solutions Numériques & IA', icon: '⚡', description: 'Digital, IT & services' };
+        },
+        get currentOffer() {
+            return this.showcase?.offer || {};
+        },
+        get filteredSectors() {
+            const q = (this.sectorQuery || '').trim().toLowerCase();
+            if (!q) return this.sectors;
+            return this.sectors.filter(s =>
+                (s.name || '').toLowerCase().includes(q) ||
+                (s.description || '').toLowerCase().includes(q)
+            );
+        },
         setLang(next) {
             this.lang = next === 'ar' ? 'ar' : 'fr';
             try { localStorage.setItem('bergag_lang', this.lang); } catch (e) {}
@@ -21,6 +244,43 @@
             const params = new URLSearchParams(window.location.search);
             const raw = params.get('next') || '/app';
             return (raw.startsWith('/') && !raw.startsWith('//')) ? raw : '/app';
+        },
+        focusLoginCard() {
+            this.loginCardHighlight = true;
+            this.$nextTick(() => {
+                this.$refs.emailInput?.focus();
+                this.$refs.emailInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            });
+            setTimeout(() => { this.loginCardHighlight = false; }, 1400);
+        },
+        async loadShowcaseForSector(sectorId, excludePortalId = null) {
+            this.showcaseLoading = true;
+            try {
+                const params = new URLSearchParams({ sector: sectorId });
+                if (excludePortalId) params.set('exclude_id', String(excludePortalId));
+                const res = await fetch('/api/auth/public-showcase?' + params.toString(), { credentials: 'same-origin' });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.offer) {
+                        this.showcase = data;
+                        this.animCycle += 1;
+                    }
+                }
+            } catch (e) {
+            } finally {
+                this.showcaseLoading = false;
+            }
+        },
+        selectSector(sectorId) {
+            this.selectedSectorId = sectorId;
+            this.sectorDropdownOpen = false;
+            this.sectorQuery = '';
+            this.loadShowcaseForSector(sectorId, null);
+        },
+        shuffleShowcase() {
+            if (this.showcaseLoading) return;
+            const curId = this.currentOffer?.portal_id || null;
+            this.loadShowcaseForSector(this.selectedSectorId, curId);
         },
         async init() {
             const ok = await $store.app.initAuth();
@@ -66,85 +326,274 @@
         }
      }"
      :dir="lang === 'ar' ? 'rtl' : 'ltr'"
-     class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col justify-between">
+     class="qa-shell">
 
-    <!-- Minimal Header -->
-    <header class="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-2 flex items-center justify-between gap-4">
-        <a href="/" class="flex items-center gap-2.5">
-            <div class="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center font-extrabold text-base text-zinc-950 shadow-sm">
-                B
-            </div>
-            <span class="text-lg font-extrabold tracking-tight text-white">bergag.</span>
-        </a>
+    <!-- Top Header -->
+    <header class="qa-header w-full">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
+            <a href="/" class="flex items-center gap-2.5 group">
+                <div class="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center font-extrabold text-base text-slate-950 shadow-sm">
+                    B
+                </div>
+                <strong class="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">bergag.</strong>
+            </a>
 
-        <div class="flex items-center gap-3">
-            <a href="/decouvrir" class="hidden sm:inline-block text-xs font-semibold text-slate-300 hover:text-emerald-400 transition-colors"
-               x-text="lang === 'ar' ? 'اكتشف المنصة' : 'Découvrir Bergag'"></a>
-            <div class="inline-flex items-center rounded-xl bg-[#11141b] border border-white/[0.08] p-0.5 text-[11px] font-bold">
-                <button type="button" @click="setLang('fr')"
-                        :class="lang === 'fr' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'"
-                        class="px-2.5 py-1 rounded-lg transition-colors">FR</button>
-                <button type="button" @click="setLang('ar')"
-                        :class="lang === 'ar' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'"
-                        class="px-2.5 py-1 rounded-lg transition-colors">AR</button>
-            </div>
+            <nav class="flex flex-wrap items-center gap-4 sm:gap-6 text-xs sm:text-sm font-semibold">
+                <a href="/decouvrir" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
+                   x-text="lang === 'ar' ? 'اكتشف المنصة' : 'Découvrir Bergag'"></a>
+                <a href="/contact" class="hidden sm:inline-block text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
+                   x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact commercial'"></a>
+                <div class="inline-flex items-center rounded-xl bg-slate-100 dark:bg-[#11141b] border border-slate-200 dark:border-white/10 p-0.5 text-[11px] font-bold">
+                    <button type="button" @click="setLang('fr')"
+                            :class="lang === 'fr' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'"
+                            class="px-2.5 py-1 rounded-lg transition-colors">FR</button>
+                    <button type="button" @click="setLang('ar')"
+                            :class="lang === 'ar' ? 'bg-emerald-500 text-slate-950 shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'"
+                            class="px-2.5 py-1 rounded-lg transition-colors">AR</button>
+                </div>
+            </nav>
         </div>
     </header>
 
-    <!-- Main Centered Two-Column Quick Access (1-Column on Mobile) -->
-    <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-12 items-center">
-        <!-- Left: Identification Only -->
-        <div class="space-y-5 text-center lg:text-start">
-            <h1 class="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-white leading-[1.15]"
-                x-text="lang === 'ar' ? 'الصفقات العمومية. باستهداف أدق.' : 'Les marchés publics. Mieux ciblés.'"></h1>
-            <p class="text-sm sm:text-base text-slate-300 max-w-lg mx-auto lg:mx-0 leading-relaxed"
-               x-text="lang === 'ar'
-                    ? 'المنصة الذكية لمساعدة المقاولات المغربية على رصد الصفقات العمومية (سندات الطلب وطلبات العروض)، تقييم ملاءمتها وتحضير ملفات المشاركة.'
-                    : 'La plateforme intelligente pour identifier et analyser les marchés publics au Maroc. Surveillez les opportunités, évaluez leur pertinence et préparez vos réponses.'"></p>
+    <!-- Main Two-Column Centered Showcase & Login (2 Equal Columns on Desktop, 1 Column on Mobile) -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-8 sm:py-12 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 items-center">
 
-            <!-- Prominent-but-Secondary Discovery Link -->
-            <div class="pt-2">
-                <p class="text-xs text-slate-400 mb-2"
-                   x-text="lang === 'ar' ? 'هل تود التعرف على المنصة قبل التسجيل؟' : 'Vous souhaitez découvrir Bergag avant de vous inscrire ?'"></p>
-                <a href="/decouvrir"
-                   class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#11141b] hover:bg-slate-800 border border-white/[0.10] text-xs font-semibold text-emerald-400 transition-colors">
-                    <span x-text="lang === 'ar' ? 'اكتشف منصة Bergag ←' : 'Découvrir la plateforme →'"></span>
-                </a>
+        <!-- Left: Headline + Interactive Sector Listbox + Live Animated Showcase -->
+        <section class="w-full max-w-[600px] mx-auto lg:mx-0 flex flex-col gap-5">
+            <div class="text-center lg:text-start">
+                <h1 class="text-3xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.12]"
+                    x-text="lang === 'ar' ? 'الصفقات العمومية. باستهداف أدق.' : 'Les marchés publics. Mieux ciblés.'"></h1>
+                <p class="mt-2.5 text-sm sm:text-[16px] text-slate-600 dark:text-slate-300 leading-relaxed"
+                   x-text="lang === 'ar'
+                        ? 'سندات الطلب وطلبات العروض في المغرب — اختر قطاعك لمعاينة فرصة مناسبة وتحليلها فوراً.'
+                        : 'Bons de commande et appels d’offres au Maroc. Choisissez votre secteur pour prévisualiser une opportunité ciblée.'"></p>
             </div>
-        </div>
 
-        <!-- Right: Immediate Login & Free Account Creation Card -->
-        <div class="w-full max-w-md mx-auto">
-            <div class="bg-[#11141b] border border-white/[0.08] rounded-3xl shadow-2xl p-6 sm:p-7 space-y-5">
+            <!-- Interactive Sector List Box + Randomize Button -->
+            <div class="relative z-30 space-y-1.5" @click.outside="sectorDropdownOpen = false">
+                <div class="flex items-center justify-between gap-2 px-0.5">
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+                          x-text="lang === 'ar' ? 'قطاع النشاط' : 'Secteur d’activité'"></span>
+                    <button type="button" @click="shuffleShowcase()" :disabled="showcaseLoading"
+                            class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors disabled:opacity-50">
+                        <svg class="w-3.5 h-3.5 transition-transform" :class="showcaseLoading ? 'animate-spin' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+                        <span x-text="lang === 'ar' ? 'عرض فرصة أخرى' : 'Autre opportunité'"></span>
+                    </button>
+                </div>
+
+                <!-- Elevated Custom Listbox Trigger -->
+                <button type="button"
+                        @click="sectorDropdownOpen = !sectorDropdownOpen"
+                        :aria-expanded="sectorDropdownOpen"
+                        aria-haspopup="listbox"
+                        class="w-full bg-white dark:bg-[#11141b] border-2 rounded-2xl px-3.5 py-2.5 shadow-sm flex items-center justify-between gap-3 text-left transition-all"
+                        :class="sectorDropdownOpen ? 'border-emerald-500 ring-4 ring-emerald-500/15' : 'border-[#cbd5e1] dark:border-white/10 hover:border-emerald-500/70'">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <span class="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 flex items-center justify-center text-lg shrink-0"
+                              x-text="selectedSector.icon || '🏷️'"></span>
+                        <div class="min-w-0">
+                            <div class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate" x-text="selectedSector.name"></div>
+                            <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate" x-text="selectedSector.description || 'Veille ciblée BDC & AO'"></div>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-semibold"
+                              x-text="(sectors.length || 0) + (lang === 'ar' ? ' قطاع' : ' secteurs')"></span>
+                        <svg class="w-4 h-4 text-slate-500 transition-transform duration-200" :class="sectorDropdownOpen ? 'rotate-180 text-emerald-600' : ''" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                    </div>
+                </button>
+
+                <!-- Animated Dropdown Listbox Panel -->
+                <div x-show="sectorDropdownOpen" x-cloak
+                     x-transition:enter="transition ease-out duration-150"
+                     x-transition:enter-start="opacity-0 -translate-y-1 scale-[0.98]"
+                     x-transition:enter-end="opacity-100 translate-y-0 scale-100"
+                     x-transition:leave="transition ease-in duration-100"
+                     x-transition:leave-start="opacity-100 scale-100"
+                     x-transition:leave-end="opacity-0 -translate-y-1 scale-[0.98]"
+                     role="listbox"
+                     class="absolute left-0 right-0 mt-1.5 bg-white dark:bg-[#11141b] border border-[#cbd5e1] dark:border-white/15 rounded-2xl shadow-2xl overflow-hidden">
+                    <div class="p-2 border-b border-slate-100 dark:border-white/[0.07]">
+                        <input type="search"
+                               x-model="sectorQuery"
+                               @click.stop
+                               :placeholder="lang === 'ar' ? 'ابحث عن قطاع...' : 'Filtrer un secteur...'"
+                               class="qa-input w-full px-3 py-1.5 rounded-xl text-xs" />
+                    </div>
+                    <div class="max-h-64 overflow-y-auto p-1.5 space-y-1">
+                        <template x-for="sec in filteredSectors" :key="'qa-sec-' + sec.id">
+                            <button type="button"
+                                    role="option"
+                                    :aria-selected="sec.id === selectedSectorId"
+                                    @click="selectSector(sec.id)"
+                                    class="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors"
+                                    :class="sec.id === selectedSectorId
+                                        ? 'bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-400/70 text-slate-900 dark:text-white'
+                                        : 'hover:bg-slate-50 dark:hover:bg-white/[0.04] border border-transparent text-slate-700 dark:text-slate-200'">
+                                <div class="flex items-center gap-2.5 min-w-0">
+                                    <span class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center text-base shrink-0"
+                                          x-text="sec.icon || '🏷️'"></span>
+                                    <div class="min-w-0">
+                                        <div class="text-xs font-bold truncate" x-text="sec.name"></div>
+                                        <div class="text-[10px] text-slate-500 dark:text-slate-400 truncate" x-text="sec.description"></div>
+                                    </div>
+                                </div>
+                                <span x-show="sec.id === selectedSectorId" class="text-emerald-600 dark:text-emerald-400 font-extrabold text-xs shrink-0">✓</span>
+                            </button>
+                        </template>
+                        <div x-show="filteredSectors.length === 0" class="py-4 text-center text-xs text-slate-500">
+                            Aucun secteur trouvé
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Animated 2-Pane Illustration Stage: Scan Feed (Left) -> Analysis & Dossier Cards (Right) -->
+            <div :key="'stage-' + animCycle"
+                 class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-stretch"
+                 aria-label="Aperçu interactif : une offre adaptée à votre secteur est détectée, analysée puis préparée">
+
+                <!-- Pane 1: Scanning List Highlighting 1 High-Score Matched BDC or AO -->
+                <div class="qa-panel flex flex-col gap-2 relative overflow-hidden">
+                    <div class="qa-scan"></div>
+
+                    <div class="qa-row">
+                        <div class="qa-skel-bar w-[78%]"></div>
+                        <div class="qa-skel-bar w-[48%]"></div>
+                    </div>
+                    <div class="qa-row">
+                        <div class="qa-skel-bar w-[64%]"></div>
+                        <div class="qa-skel-bar w-[38%]"></div>
+                    </div>
+
+                    <!-- Highlighted Matched Offer Card (Randomly Chosen High-Scoring BDC/AO) -->
+                    <div class="qa-row qa-row-hit cursor-pointer" @click="focusLoginCard()"
+                         :class="showcaseLoading ? 'opacity-60' : 'opacity-100'">
+                        <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide"
+                                  :class="currentOffer.source_type === 'ao'
+                                    ? 'bg-cyan-100 text-cyan-800 border border-cyan-300 dark:bg-cyan-500/20 dark:text-cyan-200 dark:border-cyan-400/40'
+                                    : 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-400/40'"
+                                  x-text="currentOffer.source_label || 'Bon de commande'"></span>
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold tabular-nums"
+                                  x-text="(currentOffer.match_score || 90) + '% · ' + (currentOffer.verdict_label || 'Ciblé')"></span>
+                        </div>
+                        <div class="text-[12.5px] font-bold text-slate-900 dark:text-white leading-snug line-clamp-2"
+                             x-text="currentOffer.title || 'Consultation adaptée à votre secteur'"></div>
+                        <div class="text-[11px] font-medium text-emerald-800 dark:text-emerald-300 truncate"
+                             x-text="(currentOffer.buyer_name || 'Acheteur public') + (currentOffer.location ? ' · ' + currentOffer.location : '')"></div>
+                    </div>
+
+                    <div class="qa-row">
+                        <div class="qa-skel-bar w-[70%]"></div>
+                        <div class="qa-skel-bar w-[44%]"></div>
+                    </div>
+                </div>
+
+                <!-- Pane 2: Staggered Analysis + Dossier Conversion Cards -->
+                <div class="flex flex-col gap-3">
+                    <!-- Stage 2 Card: Live Sector Analysis -->
+                    <div class="qa-panel qa-stage-s2 flex flex-col gap-1.5 text-[12.5px]">
+                        <div class="flex items-center justify-between gap-2">
+                            <strong class="text-slate-900 dark:text-white text-[13px]"
+                                    x-text="lang === 'ar' ? 'التحليل الذكي' : 'Analyse'"></strong>
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30"
+                                  x-text="currentOffer.is_live ? 'Offre active' : 'Aperçu secteur'"></span>
+                        </div>
+                        <template x-for="(pt, pIdx) in (currentOffer.analysis_points || [])" :key="'ap-' + pIdx">
+                            <div class="flex items-start gap-1.5 leading-snug"
+                                 :class="pt.kind === 'warn' ? 'text-amber-700 dark:text-amber-300 font-medium' : 'text-slate-700 dark:text-slate-200'">
+                                <span class="font-bold shrink-0"
+                                      :class="pt.kind === 'warn' ? 'text-amber-600' : 'text-emerald-600'"
+                                      x-text="pt.kind === 'warn' ? '!' : '✓'"></span>
+                                <span class="truncate" :title="pt.text" x-text="pt.text"></span>
+                            </div>
+                        </template>
+                    </div>
+
+                    <!-- Stage 3 Card: Response Dossier + Unlock Prompt -->
+                    <div class="qa-panel qa-stage-s3 flex flex-col gap-2 text-[12.5px] flex-1 justify-between">
+                        <div class="space-y-1.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <strong class="text-slate-900 dark:text-white text-[13px]"
+                                        x-text="lang === 'ar' ? 'ملف العرض' : 'Dossier de réponse'"></strong>
+                                <span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">🔒 Aperçu</span>
+                            </div>
+                            <template x-for="(pp, qIdx) in (currentOffer.prep_points || [])" :key="'pp-' + qIdx">
+                                <div class="flex items-start gap-1.5 text-slate-700 dark:text-slate-200 leading-snug">
+                                    <span class="text-emerald-600 font-bold shrink-0">✓</span>
+                                    <span class="truncate" x-text="pp"></span>
+                                </div>
+                            </template>
+                        </div>
+
+                        <div class="pt-2 border-t border-slate-100 dark:border-white/[0.07] flex items-center justify-between gap-2 text-[11px]">
+                            <button type="button" @click="focusLoginCard()"
+                                    class="font-bold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300 hover:underline">
+                                <span x-text="lang === 'ar' ? 'تسجيل الدخول للتفاصيل' : 'Se connecter'"></span>
+                            </button>
+                            <a :href="'/inscription?sector=' + encodeURIComponent(selectedSectorId)"
+                               class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 font-bold transition-colors whitespace-nowrap">
+                                <span x-text="lang === 'ar' ? 'اكتشف الكل ←' : 'Tout débloquer →'"></span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 3-Step Animated Pipeline Progress Track -->
+            <div :key="'bars-' + animCycle" class="grid grid-cols-3 gap-3 text-xs sm:text-[13px] font-semibold text-slate-800 dark:text-slate-200 pt-1">
+                <div class="flex flex-col gap-2">
+                    <div class="qa-bar-track"><div class="qa-bar"></div></div>
+                    <span x-text="lang === 'ar' ? 'رصد' : 'Trouver'"></span>
+                </div>
+                <div class="flex flex-col gap-2">
+                    <div class="qa-bar-track"><div class="qa-bar qa-bar-2"></div></div>
+                    <span x-text="lang === 'ar' ? 'تحليل' : 'Analyser'"></span>
+                </div>
+                <div class="flex flex-col gap-2">
+                    <div class="qa-bar-track"><div class="qa-bar qa-bar-3"></div></div>
+                    <span x-text="lang === 'ar' ? 'تحضير' : 'Préparer'"></span>
+                </div>
+            </div>
+        </section>
+
+        <!-- Right: Elevated Login & Free Subscription Card -->
+        <section class="w-full max-w-[440px] mx-auto">
+            <div class="qa-auth-card p-7 sm:p-8 space-y-5"
+                 :class="loginCardHighlight ? 'is-highlighted' : ''">
                 <div class="space-y-1">
-                    <h2 class="text-base font-bold text-white"
+                    <h2 class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white"
                         x-text="lang === 'ar' ? 'مرحباً بك في Bergag' : 'Bienvenue sur Bergag'"></h2>
-                    <p class="text-xs text-slate-400"
-                       x-text="lang === 'ar' ? 'سجّل الدخول إلى فضاء مقاولتك أو أنشئ حساباً مجانياً.' : 'Accédez à votre espace entreprise ou créez un compte en 30 secondes.'"></p>
+                    <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400"
+                       x-text="lang === 'ar'
+                            ? 'سجّل الدخول إلى فضاء مقاولتك للوصول إلى جميع الصفقات والتحليلات.'
+                            : 'Accédez à votre espace entreprise pour consulter toutes les offres et analyses.'"></p>
                 </div>
 
                 <div x-show="error" x-cloak role="alert" aria-live="polite"
-                     class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 font-medium"
+                     class="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 font-medium"
                      x-text="error"></div>
 
                 <form @submit.prevent="submitLogin()" class="space-y-3.5">
-                    <div>
-                        <label for="qa-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1"
+                    <div class="space-y-1.5">
+                        <label for="qa-email" class="block text-xs font-semibold text-slate-800 dark:text-slate-300"
                                x-text="lang === 'ar' ? 'البريد الإلكتروني المهني' : 'Adresse e-mail'"></label>
                         <input id="qa-email"
+                               x-ref="emailInput"
                                type="text"
                                x-model="loginForm.username_or_email"
                                required
                                autocomplete="username"
-                               :placeholder="lang === 'ar' ? 'contact@entreprise.ma' : 'nom@entreprise.ma'"
-                               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                               :placeholder="lang === 'ar' ? 'contact@entreprise.ma' : 'vous@entreprise.ma'"
+                               class="qa-input w-full h-[46px] px-3.5 rounded-xl text-sm placeholder-slate-400" />
                     </div>
 
-                    <div>
-                        <div class="flex items-center justify-between mb-1">
-                            <label for="qa-password" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                    <div class="space-y-1.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <label for="qa-password" class="block text-xs font-semibold text-slate-800 dark:text-slate-300"
                                    x-text="lang === 'ar' ? 'كلمة المرور' : 'Mot de passe'"></label>
-                            <a href="/mot-de-passe-oublie" class="text-[11px] text-emerald-400 hover:underline"
+                            <a href="/mot-de-passe-oublie" class="text-xs font-semibold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 hover:underline"
                                x-text="lang === 'ar' ? 'نسيت كلمة المرور؟' : 'Mot de passe oublié ?'"></a>
                         </div>
                         <div class="relative">
@@ -154,42 +603,49 @@
                                    required
                                    autocomplete="current-password"
                                    placeholder="••••••••"
-                                   class="w-full px-3.5 py-2.5 pe-16 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                                   class="qa-input w-full h-[46px] px-3.5 pe-16 rounded-xl text-sm placeholder-slate-400" />
                             <button type="button" @click="showPassword = !showPassword"
-                                    class="absolute end-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-white"
+                                    class="absolute end-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                                     x-text="showPassword ? (lang === 'ar' ? 'إخفاء' : 'Masquer') : (lang === 'ar' ? 'إظهار' : 'Voir')"></button>
                         </div>
                     </div>
 
                     <button type="submit" :disabled="loading"
-                            class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition-colors flex items-center justify-center gap-2">
-                        <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
+                            class="w-full h-[46px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-emerald-950 font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-sm hover:-translate-y-0.5 hover:shadow-md">
+                        <span x-show="loading" class="w-4 h-4 border-2 border-emerald-950/30 border-t-emerald-950 rounded-full animate-spin"></span>
                         <span x-text="loading ? (lang === 'ar' ? 'جاري الدخول...' : 'Connexion...') : (lang === 'ar' ? 'تسجيل الدخول' : 'Se connecter')"></span>
                     </button>
                 </form>
 
-                <div class="flex items-center gap-3 text-[11px] text-slate-500">
-                    <div class="h-px flex-1 bg-white/[0.08]"></div>
+                <div class="flex items-center gap-3 text-[11px] text-slate-400">
+                    <div class="h-px flex-1 bg-slate-200 dark:bg-white/10"></div>
                     <span x-text="lang === 'ar' ? 'أو' : 'OU'"></span>
-                    <div class="h-px flex-1 bg-white/[0.08]"></div>
+                    <div class="h-px flex-1 bg-slate-200 dark:bg-white/10"></div>
                 </div>
 
-                <a href="/inscription"
-                   class="w-full py-2.5 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-center text-sm font-bold text-white transition-colors block"
+                <a :href="'/inscription?sector=' + encodeURIComponent(selectedSectorId)"
+                   class="w-full h-[46px] px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-white/[0.05] dark:hover:bg-white/[0.10] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white text-sm font-semibold transition-all flex items-center justify-center hover:-translate-y-0.5"
                    x-text="lang === 'ar' ? 'إنشاء حساب مجاني' : 'Créer un compte gratuitement'"></a>
+
+                <p class="text-center text-[11px] text-slate-500 dark:text-slate-400"
+                   x-text="lang === 'ar'
+                        ? 'تجربة مجانية كاملة بدون بطاقة بنكية — مخصصة لقطاعك.'
+                        : 'Essai complet sans carte bancaire — adapté à votre secteur.'"></p>
             </div>
-        </div>
+        </section>
     </main>
 
     <!-- Minimal Utility Footer -->
-    <footer class="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
-        <span>Bergag, une solution NexenFlow</span>
-        <nav class="flex flex-wrap items-center gap-4">
-            <a href="/decouvrir" class="hover:text-white transition-colors" x-text="lang === 'ar' ? 'اكتشف Bergag' : 'Découvrir Bergag'"></a>
-            <a href="/contact" class="hover:text-white transition-colors" x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact commercial'"></a>
-            <a href="/conditions" class="hover:text-white transition-colors" x-text="lang === 'ar' ? 'الشروط' : 'Conditions d’utilisation'"></a>
-            <a href="/confidentialite" class="hover:text-white transition-colors" x-text="lang === 'ar' ? 'الخصوصية' : 'Confidentialité'"></a>
-        </nav>
+    <footer class="w-full border-t border-[#dde4ee] dark:border-white/[0.07]">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 py-5 flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+            <span>Bergag, une solution NexenFlow</span>
+            <nav class="flex flex-wrap items-center gap-4 sm:gap-5 font-medium">
+                <a href="/decouvrir" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'اكتشف Bergag' : 'Découvrir Bergag'"></a>
+                <a href="/contact" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact commercial'"></a>
+                <a href="/conditions" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الشروط' : 'Conditions d’utilisation'"></a>
+                <a href="/confidentialite" class="text-emerald-700 hover:text-emerald-900 dark:text-emerald-400 transition-colors" x-text="lang === 'ar' ? 'الخصوصية' : 'Confidentialité'"></a>
+            </nav>
+        </div>
     </footer>
 </div>
 {% endblock %}

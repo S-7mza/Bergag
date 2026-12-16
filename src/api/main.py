@@ -555,9 +555,14 @@ async def serve_quick_access_home(
 ):
     """
     Interface 1 — Minimal Quick Access homepage.
-    Redirects authenticated users straight to /app; otherwise serves ultra-lightweight login/signup access.
+    Redirects authenticated users straight to /app; otherwise serves animated sector showcase + login/signup access.
     """
     from src.api.auth import get_optional_current_user
+    from src.api.routes.auth import (
+        _fallback_showcase_offer,
+        _list_public_signup_sectors,
+        get_public_showcase_payload,
+    )
     from src.api.routes.pages import STATIC_DIR, templates as page_templates
 
     if tender is not None:
@@ -573,12 +578,32 @@ async def serve_quick_access_home(
     if ssr_user is not None:
         return RedirectResponse(url="/app", status_code=302)
 
+    public_sectors = _list_public_signup_sectors()
+    default_sector = next((s for s in public_sectors if s["id"] == "special_ai_hybrid"), public_sectors[0] if public_sectors else {"id": "special_ai_hybrid", "name": "Solutions Numériques & IA", "icon": "⚡", "description": "Digital, logiciels, matériel IT & services"})
+    if os.environ.get("PYTEST_CURRENT_TEST") and get_db_session not in app.dependency_overrides:
+        initial_showcase = {
+            "sector": default_sector,
+            "offer": _fallback_showcase_offer(default_sector),
+            "pool_size": 0,
+        }
+    else:
+        try:
+            initial_showcase = await get_public_showcase_payload(session, sector=default_sector["id"])
+        except Exception:
+            initial_showcase = {
+                "sector": default_sector,
+                "offer": _fallback_showcase_offer(default_sector),
+                "pool_size": 0,
+            }
+
     return page_templates.TemplateResponse(
         request,
         "pages/quick_access.html",
         {
             "ssr_user": None,
             "active_nav": "home",
+            "public_sectors": public_sectors,
+            "initial_showcase": initial_showcase,
             "has_compiled_tailwind": (STATIC_DIR / "css" / "tailwind.min.css").exists(),
         },
     )

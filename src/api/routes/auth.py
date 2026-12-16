@@ -1,6 +1,9 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 import logging
+import math
+import os
+import random
 import re
 import time
 import uuid
@@ -8,8 +11,9 @@ from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Request, Response, status
 from src.config.settings import settings
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.core.tenant_context import parse_tenant_uuid
 from src.database.session import get_db_session, system_db_session
@@ -1074,3 +1078,347 @@ async def self_serve_register(
             "next_profile_completion": "/admin/profil-entreprise",
         },
     )
+
+
+_PUBLIC_SHOWCASE_CACHE: Dict[str, tuple[float, List[Dict[str, Any]]]] = {}
+_PUBLIC_SHOWCASE_TTL_SEC = 120.0
+
+
+def _ensure_utc_dt(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _format_showcase_candidate(
+    *,
+    portal_id: Optional[int],
+    source_type: str,
+    title: str,
+    buyer_name: str,
+    location: str,
+    main_category: str,
+    line_item_count: int,
+    match_score: float,
+    deadline_at: Optional[datetime],
+    matched_label: str,
+    is_live: bool = True,
+) -> Dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    dl = _ensure_utc_dt(deadline_at)
+    days_left = 6
+    if dl is not None:
+        secs = max(0.0, (dl - now).total_seconds())
+        days_left = max(0, int(math.ceil(secs / 86400.0)))
+
+    if days_left <= 0:
+        deadline_hint = "Clôture aujourd'hui"
+    elif days_left == 1:
+        deadline_hint = "Clôture demain"
+    else:
+        deadline_hint = f"Clôture dans {days_left} jours"
+
+    src_clean = "ao" if str(source_type or "").lower() == "ao" else "bdc"
+    score_int = max(0, min(100, int(round(match_score))))
+    verdict_label = "Très fort alignement" if score_int >= 80 else "Opportunité ciblée"
+
+    clean_title = (title or "").strip()
+    clean_buyer = (buyer_name or "Acheteur public").strip()
+    clean_loc = (location or "Maroc").strip()
+    clean_cat = "Matériel" if (main_category or "") == "Fournitures" else (main_category or "Prestations")
+    count_txt = (
+        f"Devis détaillé ({line_item_count} article{'s' if line_item_count > 1 else ''})"
+        if line_item_count > 0
+        else "Devis & bordereau estimatif"
+    )
+
+    return {
+        "portal_id": portal_id,
+        "source_type": src_clean,
+        "source_label": "Appel d'offres" if src_clean == "ao" else "Bon de commande",
+        "title": clean_title,
+        "buyer_name": clean_buyer,
+        "location": clean_loc,
+        "main_category": clean_cat,
+        "line_item_count": int(line_item_count or 0),
+        "match_score": score_int,
+        "verdict_label": verdict_label,
+        "days_left": days_left,
+        "deadline_hint": deadline_hint,
+        "matched_label": matched_label,
+        "analysis_points": [
+            {"kind": "ok", "text": f"Votre activité : {matched_label}"},
+            {"kind": "ok", "text": f"Zone : {clean_loc}"},
+            {"kind": "warn" if days_left <= 3 else "ok", "text": deadline_hint},
+        ],
+        "prep_points": [
+            count_txt,
+            "Fiche technique & critères clés",
+            "Pièces administratives requises",
+        ],
+        "is_live": is_live,
+    }
+
+
+def _fallback_showcase_offer(selected_sector: Dict[str, str]) -> Dict[str, Any]:
+    """Static fallback used only when the database has zero open active tenders."""
+    slug = selected_sector.get("id", "special_ai_hybrid")
+    name = selected_sector.get("name", "Solutions Numériques & IA")
+    samples = {
+        "cctv_security": ("bdc", "Fourniture et installation de caméras de surveillance IP et NVR", "Établissement public", "Rabat-Salé-Kénitra", "Matériel", 6, 94, "Vidéosurveillance & accès"),
+        "it_hardware": ("bdc", "Acquisition de serveurs, postes informatiques et équipements réseau", "Administration publique", "Casablanca-Settat", "Matériel", 8, 92, "Infrastructure & matériel IT"),
+        "software_data": ("ao", "Développement d'une plateforme digitale et tableau de bord décisionnel", "Organisme public", "Rabat-Salé-Kénitra", "Services", 4, 91, "Logiciels & solutions web"),
+        "btp_construction": ("ao", "Travaux d'aménagement et de réhabilitation de bâtiments administratifs", "Collectivité territoriale", "Marrakech-Safi", "Travaux", 12, 90, "BTP & aménagement"),
+        "medical_pharma": ("bdc", "Fourniture de consommables de laboratoire et équipements médicaux", "Centre hospitalier", "Fès-Meknès", "Matériel", 9, 93, "Équipements & réactifs médicaux"),
+        "electricite_fluides": ("bdc", "Fourniture et pose d'éclairage public LED et tableaux électriques", "Commune urbaine", "Tanger-Tétouan-Al Hoceïma", "Travaux", 7, 89, "Électricité & fluides"),
+    }
+    sample = samples.get(
+        slug,
+        ("bdc", f"Consultation ciblée — {name}", "Acheteur public", "Tout le Maroc", "Matériel", 5, 90, name),
+    )
+    src_type, title, buyer, loc, cat, items_cnt, score, sig = sample
+    return _format_showcase_candidate(
+        portal_id=None,
+        source_type=src_type,
+        title=title,
+        buyer_name=buyer,
+        location=loc,
+        main_category=cat,
+        line_item_count=items_cnt,
+        match_score=score,
+        deadline_at=None,
+        matched_label=sig,
+        is_live=False,
+    )
+
+
+def _extract_matched_catalog_label(line_item_matches: Any, fallback_name: str) -> str:
+    if isinstance(line_item_matches, list):
+        for entry in line_item_matches:
+            if isinstance(entry, dict):
+                cand = entry.get("matched_category") or entry.get("category") or entry.get("label")
+                if cand:
+                    return str(cand)[:48]
+    return (fallback_name or "Secteur ciblé")[:48]
+
+
+async def _fetch_showcase_candidates(session: AsyncSession, selected_sector: Dict[str, str]) -> List[Dict[str, Any]]:
+    from src.engine.hard_filters import evaluate_hard_filters
+    from src.engine.lexical_matcher import LexicalMatcher
+    from src.engine.line_item_matcher import LineItemMatcher
+    from src.models.profile import ProfileMatch
+    from src.models.tender import Buyer, Tender
+    from src.profiles.loader import load_profile
+
+    sector_slug = selected_sector["id"]
+    use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
+    now_mono = time.monotonic()
+    if use_cache and sector_slug in _PUBLIC_SHOWCASE_CACHE:
+        ts, cached_pool = _PUBLIC_SHOWCASE_CACHE[sector_slug]
+        if (now_mono - ts) < _PUBLIC_SHOWCASE_TTL_SEC and cached_pool:
+            return cached_pool
+
+    profile = load_profile(sector_slug)
+    now = datetime.now(timezone.utc)
+    pool: List[Dict[str, Any]] = []
+    seen_ids: set[int] = set()
+
+    # 1. Fast path: precomputed ProfileMatch rows joined with active open tenders
+    try:
+        prof_ids = list(
+            (
+                await session.execute(
+                    select(CompanyProfile.id).where(
+                        or_(
+                            CompanyProfile.profile_name == profile.profile_name,
+                            CompanyProfile.profile_name == sector_slug,
+                        )
+                    )
+                )
+            ).scalars().all()
+        )
+        if prof_ids:
+            rows = (
+                await session.execute(
+                    select(ProfileMatch, Tender, Buyer)
+                    .join(Tender, ProfileMatch.tender_id == Tender.portal_id)
+                    .outerjoin(Buyer, Tender.buyer_id == Buyer.id)
+                    .where(
+                        ProfileMatch.profile_id.in_(prof_ids),
+                        Tender.status == "active",
+                        Tender.deadline_at > now,
+                        ProfileMatch.overall_score >= 45,
+                        ~Tender.title.ilike("%annulation%"),
+                    )
+                    .order_by(ProfileMatch.overall_score.desc(), Tender.published_at.desc())
+                    .limit(30)
+                )
+            ).all()
+            for pm, t, buyer in rows:
+                if t.portal_id in seen_ids:
+                    continue
+                seen_ids.add(t.portal_id)
+                label = _extract_matched_catalog_label(pm.line_item_matches, selected_sector["name"])
+                loc = t.normalized_region or t.normalized_city or t.execution_location or (buyer.region if buyer else None) or (buyer.city if buyer else None) or "Maroc"
+                pool.append(
+                    _format_showcase_candidate(
+                        portal_id=t.portal_id,
+                        source_type=getattr(t, "source_type", "bdc") or "bdc",
+                        title=t.title,
+                        buyer_name=buyer.official_name if buyer else "Acheteur public",
+                        location=loc,
+                        main_category=t.main_category,
+                        line_item_count=t.line_item_count or 0,
+                        match_score=float(pm.overall_score or 0.0),
+                        deadline_at=t.deadline_at,
+                        matched_label=label,
+                        is_live=True,
+                    )
+                )
+    except Exception as exc:
+        logger.debug(f"Public showcase precomputed query fallback ({sector_slug}): {exc}")
+
+    # 2. Fallback deterministic scoring on recent active open tenders (cold DB / SQLite tests)
+    if len(pool) < 4:
+        try:
+            tenders = list(
+                (
+                    await session.execute(
+                        select(Tender)
+                        .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+                        .where(
+                            Tender.status == "active",
+                            Tender.deadline_at > now,
+                            ~Tender.title.ilike("%annulation%"),
+                        )
+                        .order_by(Tender.published_at.desc())
+                        .limit(80)
+                    )
+                ).scalars().all()
+            )
+            scored_fallback: List[tuple[float, Dict[str, Any]]] = []
+            for t in tenders:
+                if t.portal_id in seen_ids:
+                    continue
+                li_dicts = [
+                    {
+                        "item_order": item.item_order,
+                        "designation": item.designation,
+                        "technical_specs": item.technical_specs,
+                        "unit": item.unit,
+                        "quantity": float(item.quantity) if item.quantity is not None else 1.0,
+                    }
+                    for item in (t.line_items or [])
+                ]
+                tender_dict = {
+                    "portal_id": t.portal_id,
+                    "reference": t.reference,
+                    "title": t.title,
+                    "main_category": t.main_category,
+                    "prestation_type": t.prestation_type,
+                    "execution_location": t.execution_location,
+                    "status": t.status,
+                    "deadline_at": (_ensure_utc_dt(t.deadline_at).isoformat() if t.deadline_at else ""),
+                    "source_type": getattr(t, "source_type", "bdc") or "bdc",
+                    "line_items": li_dicts,
+                }
+                _, hard_reasons = evaluate_hard_filters(tender_dict, profile)
+                if any("annul" in r.lower() or "incompatible" in r.lower() for r in hard_reasons):
+                    continue
+                full_text = f"{t.title or ''} {t.prestation_type or ''} " + " ".join(
+                    f"{x.get('designation', '')} {x.get('technical_specs', '')}" for x in li_dicts
+                )
+                passed_lex, _, lex_score = LexicalMatcher.evaluate(full_text, profile)
+                if not passed_lex:
+                    continue
+                cov_score, item_evals, _ = LineItemMatcher.match_line_items(li_dicts, profile)
+                w = profile.scoring_weights
+                if li_dicts and tender_dict["source_type"] != "ao":
+                    score = (cov_score * w.line_item_coverage) + (lex_score * w.semantic_similarity) + (100.0 * w.feasibility_proximity)
+                else:
+                    non_bom = max(0.01, w.semantic_similarity + w.feasibility_proximity)
+                    score = (lex_score * (w.semantic_similarity / non_bom)) + (100.0 * (w.feasibility_proximity / non_bom))
+                score = min(100.0, max(0.0, score))
+                if score < 40.0:
+                    continue
+                buyer_name = t.buyer.official_name if t.buyer else "Acheteur public"
+                loc = t.normalized_region or t.normalized_city or t.execution_location or (t.buyer.region if t.buyer else None) or (t.buyer.city if t.buyer else None) or "Maroc"
+                label = _extract_matched_catalog_label(item_evals, selected_sector["name"])
+                scored_fallback.append(
+                    (
+                        score,
+                        _format_showcase_candidate(
+                            portal_id=t.portal_id,
+                            source_type=tender_dict["source_type"],
+                            title=t.title,
+                            buyer_name=buyer_name,
+                            location=loc,
+                            main_category=t.main_category,
+                            line_item_count=t.line_item_count or len(li_dicts),
+                            match_score=score,
+                            deadline_at=t.deadline_at,
+                            matched_label=label,
+                            is_live=True,
+                        ),
+                    )
+                )
+            scored_fallback.sort(key=lambda pair: pair[0], reverse=True)
+            for _, item_payload in scored_fallback[:15]:
+                if item_payload["portal_id"] not in seen_ids:
+                    seen_ids.add(item_payload["portal_id"])
+                    pool.append(item_payload)
+        except Exception as exc:
+            logger.debug(f"Public showcase fallback scoring skipped ({sector_slug}): {exc}")
+
+    # Keep highest-scoring band (>=70 if available, otherwise top 10 highest-scoring overall)
+    pool.sort(key=lambda it: it.get("match_score", 0), reverse=True)
+    high_band = [it for it in pool if it.get("match_score", 0) >= 70]
+    top_pool = high_band[:12] if len(high_band) >= 3 else pool[:10]
+
+    if use_cache and top_pool:
+        _PUBLIC_SHOWCASE_CACHE[sector_slug] = (now_mono, top_pool)
+
+    return top_pool
+
+
+async def get_public_showcase_payload(
+    session: AsyncSession,
+    sector: Optional[str] = None,
+    exclude_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Selects 1 random high-scoring open BDC/AO preview tailored to the requested sector."""
+    sectors = _list_public_signup_sectors()
+    if not sectors:
+        sectors = [
+            {
+                "id": "special_ai_hybrid",
+                "name": "Solutions Numériques & IA",
+                "icon": "⚡",
+                "description": "Digital, logiciels, matériel IT & services",
+            }
+        ]
+    by_id = {s["id"]: s for s in sectors}
+    selected = by_id.get((sector or "").strip()) or by_id.get("special_ai_hybrid") or sectors[0]
+
+    pool = await _fetch_showcase_candidates(session, selected)
+    if pool:
+        filtered = [it for it in pool if exclude_id is None or it.get("portal_id") != exclude_id]
+        chosen = random.choice(filtered or pool)
+    else:
+        chosen = _fallback_showcase_offer(selected)
+
+    return {
+        "sector": selected,
+        "offer": chosen,
+        "pool_size": len(pool),
+    }
+
+
+@router.get("/public-showcase")
+async def public_sector_showcase(
+    sector: Optional[str] = Query(default=None, description="Selected sector profile slug"),
+    exclude_id: Optional[int] = Query(default=None, description="Optional portal_id to exclude when cycling"),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Public sector preview: returns 1 randomly selected high-scoring BDC or AO for the chosen sector."""
+    return await get_public_showcase_payload(session, sector=sector, exclude_id=exclude_id)

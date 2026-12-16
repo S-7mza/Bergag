@@ -373,3 +373,89 @@ def test_forgot_password_rate_limit_message(sqlite_db):
         assert blocked.status_code == 429
         assert "réinitialisation" in blocked.json()["detail"].lower()
     auth_routes._REGISTER_ATTEMPTS.clear()
+
+
+def test_public_showcase_selects_high_score_offer_by_sector(sqlite_db):
+    """Verifies /api/auth/public-showcase picks 1 high-scoring BDC/AO adapted to the selected sector."""
+    from datetime import datetime, timedelta, timezone
+    from src.models.tender import Buyer, Tender
+
+    client = TestClient(app)
+    now = datetime.now(timezone.utc)
+
+    # Empty DB returns a clean static sector fallback without failing
+    empty_res = client.get("/api/auth/public-showcase?sector=cctv_security")
+    assert empty_res.status_code == 200
+    empty_data = empty_res.json()
+    assert empty_data["sector"]["id"] == "cctv_security"
+    assert empty_data["offer"]["is_live"] is False
+    assert len(empty_data["offer"]["analysis_points"]) == 3
+
+    # Seed open active tenders in different sectors
+    buyer = Buyer(
+        id=uuid.uuid4(),
+        slug="ville-rabat-test",
+        official_name="Commune de Rabat",
+        buyer_type="commune",
+        region="Rabat-Salé-Kénitra",
+        city="Rabat",
+    )
+    sqlite_db.add(buyer)
+    sqlite_db.flush()
+
+    t_cctv = Tender(
+        portal_id=990001,
+        source_type="bdc",
+        reference="10/2026/CR",
+        compound_natural_key="ville-rabat-test:10/2026/CR:2026",
+        buyer_id=buyer.id,
+        title="Fourniture et installation de caméras de surveillance IP et enregistreur NVR",
+        main_category="Fournitures",
+        execution_location="Rabat",
+        normalized_region="Rabat-Salé-Kénitra",
+        published_at=now - timedelta(days=1),
+        deadline_at=now + timedelta(days=6),
+        status="active",
+        line_item_count=3,
+    )
+    t_soft = Tender(
+        portal_id=990002,
+        source_type="ao",
+        reference="22/2026/CR",
+        compound_natural_key="ville-rabat-test:22/2026/CR:2026",
+        buyer_id=buyer.id,
+        title="Développement d'une application web et tableau de bord analytique Cloud",
+        main_category="Services",
+        execution_location="Rabat",
+        normalized_region="Rabat-Salé-Kénitra",
+        published_at=now - timedelta(days=1),
+        deadline_at=now + timedelta(days=10),
+        status="active",
+        line_item_count=2,
+    )
+    sqlite_db.add_all([t_cctv, t_soft])
+    sqlite_db.commit()
+
+    res_cctv = client.get("/api/auth/public-showcase?sector=cctv_security")
+    assert res_cctv.status_code == 200
+    data_cctv = res_cctv.json()
+    assert data_cctv["sector"]["id"] == "cctv_security"
+    assert data_cctv["offer"]["portal_id"] == 990001
+    assert data_cctv["offer"]["source_type"] == "bdc"
+    assert data_cctv["offer"]["match_score"] >= 40
+    assert data_cctv["offer"]["is_live"] is True
+
+    res_soft = client.get("/api/auth/public-showcase?sector=software_data")
+    assert res_soft.status_code == 200
+    data_soft = res_soft.json()
+    assert data_soft["sector"]["id"] == "software_data"
+    assert data_soft["offer"]["portal_id"] == 990002
+    assert data_soft["offer"]["source_type"] == "ao"
+    assert data_soft["offer"]["match_score"] >= 40
+    assert data_soft["offer"]["is_live"] is True
+
+    # Homepage renders sector listbox + animated showcase cleanly
+    home_res = client.get("/")
+    assert home_res.status_code == 200
+    assert "Secteur d’activité" in home_res.text
+    assert "Trouver" in home_res.text and "Analyser" in home_res.text and "Préparer" in home_res.text
