@@ -1,6 +1,6 @@
 ﻿{% extends "layouts/base.html" %}
 
-{% block title %}Radar &amp; Concurrence &bull; Bergag{% endblock %}
+{% block title %}Prix attribués &amp; Concurrence &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
@@ -83,6 +83,15 @@
 
     <main class="flex-1 max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-2 pb-24 md:pt-4 md:pb-6 w-full">
         <div class="space-y-2.5">
+
+    <!-- Regulatory Scope Precision Strip (Article 91, Decree 2-22-431) -->
+    <div x-show="radarFilters.sourceType === 'bdc'" x-cloak
+         class="px-3.5 py-2.5 rounded-2xl bg-[#11141b] border border-amber-500/25 text-[11px] text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <span>
+            <strong class="text-amber-300">Indicateur de suivi du seuil réglementaire (Art. 91, Décret n° 2-22-431) :</strong>
+            suivi indicatif par année budgétaire, nature de prestation et ordonnateur (distinction montants confirmés / estimés). Ne constitue pas une certification du solde légal.
+        </span>
+    </div>
 
     <!-- Mobile 3-Tab Segmented Control (<= 3 equal tabs, zero horizontal scroll, M5) -->
     <div class="md:hidden grid grid-cols-3 gap-1 bg-slate-900/95 p-1 rounded-xl border border-slate-800/90" role="tablist" aria-label="Navigation Radar">

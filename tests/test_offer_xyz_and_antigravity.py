@@ -176,7 +176,7 @@ def test_antigravity_api_endpoints(client):
         assert got_legacy.status_code == 200
 
         # UI contains Studio Expert & no visible Antigravity branding
-        page = client.get("/")
+        page = client.get("/app")
         assert page.status_code == 200
         assert "Studio Expert" in page.text
         assert "Copier Dossier Expert" in page.text

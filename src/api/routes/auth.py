@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from decimal import Decimal
 import logging
 import re
@@ -20,7 +21,9 @@ from src.api.auth import (
     User,
     UserCreate,
     authenticate_user_async,
+    create_password_reset_token,
     create_session_token,
+    find_user_in_db,
     get_current_user,
     require_role,
     hash_password,
@@ -32,6 +35,7 @@ from src.api.auth import (
     invalidate_auth_user_cache,
     set_user_profile_scope,
     user_can_access_profile,
+    verify_password_reset_token,
 )
 
 logger = logging.getLogger(__name__)
@@ -542,6 +546,128 @@ async def update_my_default_profile(
         "profile_name": profile_name,
         "user": updated_user,
     }
+
+
+class OnboardingPreferenceRequest(BaseModel):
+    dismissed: bool = True
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=10, max_length=1024)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+@router.patch("/me/onboarding")
+async def update_my_onboarding_state(
+    req: OnboardingPreferenceRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Persists onboarding dismissal on the user account so guidance does not reappear across devices."""
+    clean_email = (user.email or "").strip().lower()
+    now_utc = datetime.now(timezone.utc)
+    if clean_email in SYSTEM_USERS:
+        SYSTEM_USERS[clean_email]["onboarding_dismissed"] = bool(req.dismissed)
+
+    try:
+        db_user = (
+            await session.execute(select(DBUser).where(DBUser.email.ilike(clean_email)))
+        ).scalar_one_or_none()
+        if db_user is not None:
+            db_user.onboarding_dismissed = bool(req.dismissed)
+            db_user.onboarding_completed_at = now_utc if req.dismissed else None
+            await session.commit()
+            invalidate_auth_user_cache(clean_email)
+    except Exception as exc:
+        logger.debug(f"DB onboarding update fallback: {exc}")
+
+    return {"success": True, "onboarding_dismissed": bool(req.dismissed)}
+
+
+@router.post("/forgot-password")
+async def request_password_reset(
+    req: ForgotPasswordRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Generates a short-lived password reset link without disclosing account existence."""
+    clean_email = (req.email or "").strip().lower()
+    client_ip = _client_ip_from_request(request)
+    _check_register_rate_limit(f"pwd_reset:{client_ip}")
+    _record_register_attempt(f"pwd_reset:{client_ip}")
+
+    generic_msg = (
+        "Si un compte est associé à cette adresse e-mail, un lien de réinitialisation vient d’être préparé."
+    )
+    if "@" not in clean_email:
+        return {"status": "ok", "message": generic_msg}
+
+    db_user = await find_user_in_db(clean_email, session)
+    if db_user is not None and db_user.is_active:
+        tv = int(getattr(db_user, "token_version", 1) or 1)
+        reset_token = create_password_reset_token(db_user.email, token_version=tv)
+        reset_url = f"{settings.app_url.rstrip('/')}/mot-de-passe-oublie?token={reset_token}"
+        try:
+            from src.alerts.email_dispatcher import send_plain_email
+
+            send_plain_email(
+                to_email=db_user.email,
+                subject="Réinitialisation de votre mot de passe Bergag",
+                body=(
+                    f"Bonjour {db_user.full_name},\n\n"
+                    f"Cliquez sur le lien ci-dessous (valable 30 minutes) pour définir un nouveau mot de passe :\n"
+                    f"{reset_url}\n\n"
+                    f"Si vous n'êtes pas à l'origine de cette demande, ignorez ce message."
+                ),
+            )
+        except Exception as exc:
+            logger.info(f"Password reset generated for {db_user.email} (SMTP skipped/unavailable: {exc})")
+
+    return {"status": "ok", "message": generic_msg}
+
+
+@router.post("/reset-password")
+async def confirm_password_reset(
+    req: ResetPasswordRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Resets user password from a valid signed reset token and revokes prior sessions."""
+    payload = verify_password_reset_token(req.token)
+    if not payload or not payload.get("email"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ce lien de réinitialisation est invalide ou expiré.",
+        )
+
+    target_email = str(payload["email"]).strip().lower()
+    expected_tv = int(payload.get("tv", 1) or 1)
+
+    async def _apply_reset(db: AsyncSession) -> None:
+        db_user = (
+            await db.execute(select(DBUser).where(DBUser.email.ilike(target_email)))
+        ).scalar_one_or_none()
+        if db_user is None or not db_user.is_active:
+            raise HTTPException(status_code=400, detail="Compte introuvable ou désactivé.")
+        cur_tv = int(getattr(db_user, "token_version", 1) or 1)
+        if cur_tv != expected_tv:
+            raise HTTPException(status_code=400, detail="Ce lien de réinitialisation a déjà été utilisé.")
+        db_user.password_hash = hash_password(req.new_password)
+        db_user.token_version = cur_tv + 1
+        await db.commit()
+
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+    if dialect == "postgresql":
+        async with system_db_session() as sys_sess:
+            await _apply_reset(sys_sess)
+    else:
+        await _apply_reset(session)
+
+    invalidate_auth_user_cache(target_email)
+    return {"status": "ok", "message": "Mot de passe mis à jour. Vous pouvez maintenant vous connecter."}
 
 
 # ---------------------------------------------------------------------------

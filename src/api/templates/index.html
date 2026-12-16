@@ -8,6 +8,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Bergag">
+    <meta name="robots" content="noindex, nofollow">
     <link rel="manifest" href="/static/manifest.json">
     <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
     <link rel="stylesheet" href="/static/css/app.css?v=20261214a">
@@ -42,7 +43,6 @@
     <script src="/static/js/core/notifications_center.js?v=20261212a"></script>
     <script src="/static/js/core/ux_feedback.js?v=20261207a" defer></script>
     <script src="/static/js/core/jobs_center.js?v=20261208g"></script>
-    <script src="/static/js/core/landing_signup.js?v=20261216a"></script>
 
     <!-- Alpine.js CDN -->
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
@@ -378,9 +378,52 @@
 
 
 
-        <!-- Public Landing Page + 3-Step Express Subscription (Visible ONLY when not connected) -->
-        <div x-show="!isAuthenticated" x-cloak class="min-h-screen">
-            <!-- LANDING_SUBSCRIPTION_PLACEHOLDER -->
+        <!-- App Authentication Gate (Visible ONLY when accessing /app unauthenticated) -->
+        <div x-show="!isAuthenticated" x-cloak class="min-h-screen flex items-center justify-center bg-[#0a0c10] px-4 py-10">
+            <div class="w-full max-w-md bg-slate-900/95 border border-slate-800 rounded-3xl shadow-2xl p-7 space-y-5">
+                <div class="flex items-center justify-between border-b border-slate-800/90 pb-4">
+                    <div class="flex items-center gap-3">
+                        <div class="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-base text-zinc-950 shrink-0">B</div>
+                        <div>
+                            <h1 class="text-sm font-bold text-white tracking-tight">Accès à votre espace Bergag</h1>
+                            <p class="text-[11px] text-slate-400">Connexion requise pour ouvrir l’application</p>
+                        </div>
+                    </div>
+                    <a href="/" class="text-[11px] font-semibold text-emerald-400 hover:underline">Accueil</a>
+                </div>
+
+                <form @submit.prevent="submitLogin()" class="space-y-4">
+                    <div x-show="loginError" x-cloak class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium" x-text="loginError"></div>
+                    <div class="space-y-1.5">
+                        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">E-mail professionnel</label>
+                        <input type="text" x-model="loginForm.username_or_email" required autocomplete="username" placeholder="nom@entreprise.ma"
+                               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-600">
+                    </div>
+                    <div class="space-y-1.5">
+                        <div class="flex items-center justify-between">
+                            <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Mot de passe</label>
+                            <a href="/mot-de-passe-oublie" class="text-[11px] text-emerald-400 hover:underline">Mot de passe oublié ?</a>
+                        </div>
+                        <div class="relative">
+                            <input :type="showLoginPassword ? 'text' : 'password'" x-model="loginForm.password" required autocomplete="current-password" placeholder="••••••••••••"
+                                   class="w-full px-3.5 py-2.5 pr-11 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-600">
+                            <button type="button" @click="showLoginPassword = !showLoginPassword" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs">
+                                <span x-text="showLoginPassword ? 'Masquer' : 'Voir'"></span>
+                            </button>
+                        </div>
+                    </div>
+                    <button type="submit" :disabled="loginLoading"
+                            class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition-colors flex items-center justify-center gap-2">
+                        <span x-show="loginLoading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
+                        <span x-text="loginLoading ? 'Connexion...' : 'Se connecter'"></span>
+                    </button>
+                </form>
+
+                <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
+                    <a href="/decouvrir" class="hover:text-white">Découvrir Bergag</a>
+                    <a href="/inscription" class="font-semibold text-emerald-400 hover:underline">Créer un compte gratuitement &rarr;</a>
+                </div>
+            </div>
         </div>
 
         <!-- Authenticated Application Shell (Hidden when not connected) -->
@@ -772,8 +815,8 @@
                             :class="activeModule === 'feed' ? 'bg-white/[0.08] text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'"
                             class="px-2 py-1 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0">
                         <svg class="w-3.5 h-3.5 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
-                        <span>Offres</span>
-                        <span class="px-1.5 py-0.5 bg-white/[0.06] text-slate-300 text-[10px] rounded font-mono tabular-nums" x-text="feedStats.total || items.length"></span>
+                        <span>Opportunités</span>
+                        <span x-show="(feedStats.total || items.length) > 0" class="px-1.5 py-0.5 bg-white/[0.06] text-slate-300 text-[10px] rounded font-mono tabular-nums" x-text="feedStats.total || items.length"></span>
                     </button>
 
                     <a href="/pipeline"
@@ -787,14 +830,19 @@
                        href="/radar"
                        class="px-2 py-1 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
                         <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V8M17 16v-8"/></svg>
-                        <span>Radar &amp; Concurrence</span>
+                        <span>Prix attribués &amp; Concurrence</span>
                     </a>
 
                     <a x-show="currentUser.role !== 'viewer'"
                        href="/tuner"
                        class="px-2 py-1 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
                         <svg class="w-3.5 h-3.5 text-indigo-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
-                        <span>Calibrage</span>
+                        <span>Paramètres de mon entreprise</span>
+                    </a>
+
+                    <a href="/app/aide"
+                       class="px-2 py-1 rounded-lg transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]">
+                        <span>Aide</span>
                     </a>
                 </nav>
 
@@ -1928,7 +1976,7 @@
                         <button type="button" @click="minScore = 0; alignmentFilter = 'all'; fetchFeed()"
                                 :class="minScore === 0 && alignmentFilter === 'all' ? 'bg-white text-slate-950 font-extrabold shadow-sm' : 'bg-slate-800/70 border border-slate-700/60 text-slate-200 hover:bg-slate-800'"
                                 class="py-2 px-2 rounded-lg text-center truncate tap-scale transition-all">
-                            Toutes (<span x-text="feedStats.total || items.length"></span>)
+                            Toutes <span x-show="(feedStats.total || items.length) > 0" x-text="'(' + (feedStats.total || items.length) + ')'"></span>
                         </button>
                         <button type="button" @click="minScore = 80; alignmentFilter = 'all'; fetchFeed()"
                                 :class="minScore === 80 && alignmentFilter === 'all' ? 'bg-emerald-500 text-slate-950 font-extrabold shadow-sm' : 'bg-slate-800/70 border border-slate-700/60 text-emerald-300 hover:bg-slate-800'"
@@ -2025,7 +2073,7 @@
                     <div class="flex flex-nowrap items-center gap-1.5 pt-2 border-t border-white/[0.06] text-[11px] tabular-nums overflow-x-auto no-scrollbar">
                         <div class="flex items-center shrink-0 bg-[#0a0c10] p-0.5 rounded-lg border border-white/[0.07]">
                             <button @click="minScore = 0; alignmentFilter = 'all'; fetchFeed()" :class="minScore === 0 && alignmentFilter === 'all' ? 'bg-white/[0.09] text-white font-medium' : 'text-slate-400 hover:text-slate-200'" class="px-2 py-1 rounded-md transition-colors whitespace-nowrap shrink-0">
-                                Toutes (<span x-text="feedStats.total || items.length"></span>)
+                                Toutes <span x-show="(feedStats.total || items.length) > 0" x-text="'(' + (feedStats.total || items.length) + ')'"></span>
                             </button>
                             <button @click="minScore = 50; alignmentFilter = 'all'; fetchFeed()" :class="minScore === 50 && alignmentFilter === 'all' ? 'bg-amber-500/15 text-amber-300 font-medium' : 'text-slate-400 hover:text-slate-200'" class="px-2 py-1 rounded-md transition-colors whitespace-nowrap shrink-0">
                                 &ge; 50% <span x-show="feedStats.ge50 > 0" class="opacity-75" x-text="'(' + feedStats.ge50 + ')'"></span>
@@ -2585,8 +2633,9 @@
                                 <tr x-show="items.length === 0 && !loading">
                                     <td colspan="6" class="py-16 text-center text-slate-400">
                                         <svg class="w-8 h-8 text-slate-600 mx-auto mb-3" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                                        <div class="text-sm font-medium text-slate-200">Aucune consultation ne correspond à ces critères</div>
-                                        <div class="text-xs text-slate-500 mt-1">Essayez d'élargir votre recherche ou de réinitialiser les filtres actifs.</div>
+                                        <div class="text-sm font-medium text-slate-200">Aucune opportunité ne correspond actuellement à vos critères.</div>
+                                        <div x-show="marketPulse?.last_sync_display" x-cloak class="text-xs text-slate-400 mt-1" x-text="'Dernière vérification des données : ' + marketPulse.last_sync_display"></div>
+                                        <div class="text-xs text-slate-500 mt-1">Essayez d'élargir votre recherche ou de modifier vos critères.</div>
                                         <button type="button" x-show="activeFilterChips.length > 0" @click="resetFilters()"
                                                 class="mt-4 px-3.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 border border-white/[0.08] text-xs font-medium transition-colors">
                                             Réinitialiser les filtres

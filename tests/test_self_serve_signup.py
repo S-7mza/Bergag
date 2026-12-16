@@ -89,11 +89,14 @@ def test_landing_pages_render_3step_subscription_without_breaking_dashboard():
     client = TestClient(app)
     home = client.get("/")
     assert home.status_code == 200
-    assert "landingSignupWidget" in home.text
-    assert "Étape " in home.text
-    assert "/static/js/core/landing_signup.js" in home.text
-    # Authenticated dashboard shell markers still intact
-    assert "dashboardApp()" in home.text
+    assert "Se connecter" in home.text
+    assert "/decouvrir" in home.text
+    assert "/inscription" in home.text
+    assert "dashboardApp()" not in home.text
+
+    app_page = client.get("/app")
+    assert app_page.status_code == 200
+    assert "dashboardApp()" in app_page.text
 
     signup_page = client.get("/inscription")
     assert signup_page.status_code == 200

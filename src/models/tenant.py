@@ -240,3 +240,23 @@ class TenantBillingRequest(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
     invoice_ref: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class B2BContactRequest(Base, TimestampMixin):
+    """Public commercial demonstration & B2B inquiry submissions (/contact)."""
+
+    __tablename__ = "b2b_contact_requests"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    company_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    contact_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    phone: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    preferred_channel: Mapped[str] = mapped_column(String(32), default="demo_visio", nullable=False)
+    activity_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="new", nullable=False)
+    source_page: Mapped[str] = mapped_column(String(64), default="/contact", nullable=False)

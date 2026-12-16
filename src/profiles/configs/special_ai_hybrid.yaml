@@ -109,7 +109,6 @@ catalog:
       - "رقمنة"
       - "تطبيق جوال"
     technical_keywords:
-      - "Python"
       - "Java"
       - "Spring Boot"
       - "C#"
@@ -120,7 +119,6 @@ catalog:
       - "Android"
       - "iOS"
       - "Microservices"
-      - "Docker"
       - "API"
 
   - id: "data-engineering-bi"

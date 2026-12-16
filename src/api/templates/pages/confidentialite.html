@@ -1,0 +1,49 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Confidentialité &amp; Protection des Données &bull; Bergag{% endblock %}
+
+{% block shell %}
+<div class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col">
+    <header class="bg-[#0e1117]/95 border-b border-white/[0.07]">
+        <div class="max-w-4xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between">
+            <a href="/" class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-xl bg-emerald-500 flex items-center justify-center font-extrabold text-sm text-zinc-950">B</div>
+                <span class="text-base font-extrabold text-white">bergag.</span>
+            </a>
+            <div class="flex items-center gap-3 text-xs">
+                <a href="/decouvrir" class="text-slate-300 hover:text-white">Découvrir Bergag</a>
+                <a href="/contact" class="text-emerald-400 hover:underline font-semibold">Contact commercial</a>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-6 text-xs sm:text-sm text-slate-300 leading-relaxed">
+        <div class="space-y-1">
+            <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Confiance &amp; Sécurité</div>
+            <h1 class="text-2xl font-extrabold text-white">Politique de confidentialité</h1>
+            <p class="text-xs text-slate-400">Bergag, une solution NexenFlow</p>
+        </div>
+
+        <section class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-2">
+            <h2 class="text-sm font-bold text-white">1. Isolation stricte des données par entreprise</h2>
+            <p class="text-xs text-slate-400">
+                Chaque organisation inscrite sur Bergag dispose d’un espace cloisonné. Vos chiffrages, marges cibles, sélections de dossiers, devis fournisseurs et informations légales (ICE, RC, RIB) ne sont accessibles qu’aux membres autorisés de votre entreprise.
+            </p>
+        </section>
+
+        <section class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-2">
+            <h2 class="text-sm font-bold text-white">2. Collecte minimale à l’inscription</h2>
+            <p class="text-xs text-slate-400">
+                Nous collectons uniquement les données nécessaires à l’ouverture de votre espace et à l’envoi des alertes demandées. Les pièces d’identité légale de l’entreprise ne sont requises que lorsque vous choisissez de générer des documents préremplis.
+            </p>
+        </section>
+
+        <section class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-2">
+            <h2 class="text-sm font-bold text-white">3. Vos droits &amp; support</h2>
+            <p class="text-xs text-slate-400">
+                Vous pouvez demander la modification, l’export ou la suppression de votre espace entreprise à tout moment en écrivant à <a href="mailto:bergag@nexenflow.com" class="text-emerald-400 underline">bergag@nexenflow.com</a>.
+            </p>
+        </section>
+    </main>
+</div>
+{% endblock %}

@@ -393,9 +393,7 @@ def load_dashboard_html() -> str:
     if not template_path.exists():
         return "<html><body><h1>Dashboard template not found</h1></body></html>"
     has_tw = (STATIC_DIR / "css" / "tailwind.min.css").exists()
-    landing_path = TEMPLATES_DIR / "partials" / "_landing_subscription.html"
-    landing_mtime = landing_path.stat().st_mtime if landing_path.exists() else 0.0
-    sig = (template_path.stat().st_mtime, landing_mtime, has_tw)
+    sig = (template_path.stat().st_mtime, has_tw)
     if _DASHBOARD_HTML_CACHE and _DASHBOARD_HTML_CACHE[0] == sig:
         return _DASHBOARD_HTML_CACHE[1]
 
@@ -403,8 +401,6 @@ def load_dashboard_html() -> str:
     sprite_path = TEMPLATES_DIR / "partials" / "_icon_sprite.html"
     if sprite_path.exists() and "<!-- ICON_SPRITE_PLACEHOLDER -->" in html:
         html = html.replace("<!-- ICON_SPRITE_PLACEHOLDER -->", sprite_path.read_text(encoding="utf-8"), 1)
-    if landing_path.exists() and "<!-- LANDING_SUBSCRIPTION_PLACEHOLDER -->" in html:
-        html = html.replace("<!-- LANDING_SUBSCRIPTION_PLACEHOLDER -->", landing_path.read_text(encoding="utf-8"), 1)
     if has_tw:
         import re
         html = re.sub(
@@ -515,7 +511,80 @@ async def get_avis_og_image(portal_id: int, session: AsyncSession = Depends(get_
     )
 
 
+@app.get("/robots.txt", include_in_schema=False)
+async def robots_txt(request: Request) -> Response:
+    """Allows indexing of public marketing/access pages while blocking application & admin routes."""
+    base_url = _get_public_base_url(request)
+    body = "\n".join([
+        "User-agent: *",
+        "Allow: /",
+        "Allow: /decouvrir",
+        "Allow: /contact",
+        "Allow: /inscription",
+        "Allow: /conditions",
+        "Allow: /confidentialite",
+        "Disallow: /app",
+        "Disallow: /admin",
+        "Disallow: /api",
+        "Disallow: /pipeline",
+        "Disallow: /radar",
+        "Disallow: /chiffrage",
+        "Disallow: /dossier",
+        "Disallow: /profil",
+        "Disallow: /abonnement",
+        f"Sitemap: {base_url}/sitemap.xml",
+    ])
+    return Response(content=body, media_type="text/plain; charset=utf-8")
+
+
+@app.get("/sitemap.xml", include_in_schema=False)
+async def sitemap_xml(request: Request) -> Response:
+    """Public sitemap covering only discovery, access, registration, and trust pages."""
+    base_url = _get_public_base_url(request)
+    urls = ["/", "/decouvrir", "/contact", "/inscription", "/conditions", "/confidentialite"]
+    items = "".join(f"<url><loc>{base_url}{u}</loc></url>" for u in urls)
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{items}</urlset>'
+    return Response(content=xml, media_type="application/xml; charset=utf-8")
+
+
 @app.get("/", response_class=HTMLResponse)
+async def serve_quick_access_home(
+    request: Request,
+    tender: Optional[int] = Query(default=None, description="Optional portal_id deep-link"),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """
+    Interface 1 — Minimal Quick Access homepage.
+    Redirects authenticated users straight to /app; otherwise serves ultra-lightweight login/signup access.
+    """
+    from src.api.auth import get_optional_current_user
+    from src.api.routes.pages import STATIC_DIR, templates as page_templates
+
+    if tender is not None:
+        return RedirectResponse(url=f"/avis/{tender}", status_code=302)
+
+    ssr_user = None
+    if request.cookies.get("bergag_session") or request.headers.get("authorization"):
+        ssr_user = await get_optional_current_user(
+            authorization=request.headers.get("authorization"),
+            bergag_session=request.cookies.get("bergag_session"),
+            session=session,
+        )
+    if ssr_user is not None:
+        return RedirectResponse(url="/app", status_code=302)
+
+    return page_templates.TemplateResponse(
+        request,
+        "pages/quick_access.html",
+        {
+            "ssr_user": None,
+            "active_nav": "home",
+            "has_compiled_tailwind": (STATIC_DIR / "css" / "tailwind.min.css").exists(),
+        },
+    )
+
+
+@app.get("/app", response_class=HTMLResponse)
 @app.get("/offres", response_class=HTMLResponse)
 @app.get("/offres/{subpath:path}", response_class=HTMLResponse)
 async def serve_dashboard(
@@ -524,12 +593,15 @@ async def serve_dashboard(
     tender: Optional[int] = Query(default=None, description="Optional portal_id for OG preview & deep-link"),
     session: AsyncSession = Depends(get_db_session),
 ):
-    """Serves the single-page responsive procurement dashboard with dynamic Open Graph tags."""
+    """Interface 3 — Authenticated Bergag Workspace (noindex, dedicated application shell)."""
     base_url = _get_public_base_url(request)
     tender_info = await _resolve_tender_og_info(tender, session) if tender else None
-    page_url = f"{base_url}/?tender={tender}" if tender else f"{base_url}/"
+    page_url = f"{base_url}/app?tender={tender}" if tender else f"{base_url}/app"
     og_tags = render_og_meta_tags(base_url, tender_info=tender_info, page_url=page_url)
-    return HTMLResponse(content=_inject_og_meta(load_dashboard_html(), og_tags))
+    return HTMLResponse(
+        content=_inject_og_meta(load_dashboard_html(), og_tags),
+        headers={"X-Robots-Tag": "noindex, nofollow"},
+    )
 
 
 @app.get("/avis/{portal_id}", response_class=HTMLResponse)

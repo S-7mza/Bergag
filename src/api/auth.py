@@ -155,6 +155,7 @@ class User(BaseModel):
     token_version: int = 1
     default_profile: str = "special_ai_hybrid"
     allowed_profiles: List[str] = Field(default_factory=lambda: ["*"])
+    onboarding_dismissed: bool = False
 
 
 class UserCreate(BaseModel):
@@ -385,10 +386,53 @@ def verify_session_token(token: str) -> Optional[Dict[str, Any]]:
         payload = json.loads(base64.urlsafe_b64decode(payload_b64.encode()).decode())
         if payload.get("exp", 0) < time.time():
             return None
+        if payload.get("purpose") is not None:
+            return None
 
         return payload
     except Exception as e:
         logger.warning(f"Token verification failed: {e}")
+        return None
+
+
+def create_password_reset_token(email: str, token_version: int = 1, ttl_seconds: int = 1800) -> str:
+    """Creates a short-lived HMAC-signed password reset token bound to current token_version."""
+    payload = {
+        "purpose": "password_reset",
+        "email": email.strip().lower(),
+        "tv": int(token_version or 1),
+        "exp": int(time.time()) + ttl_seconds,
+    }
+    payload_b64 = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
+    signature = hmac.new(
+        settings.jwt_secret_key.encode(),
+        payload_b64.encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload_b64}.{signature}"
+
+
+def verify_password_reset_token(token: str) -> Optional[Dict[str, Any]]:
+    """Verifies a password reset token's signature, expiration, and purpose."""
+    try:
+        parts = (token or "").split(".")
+        if len(parts) != 2:
+            return None
+        payload_b64, signature = parts
+        expected_sig = hmac.new(
+            settings.jwt_secret_key.encode(),
+            payload_b64.encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(signature, expected_sig):
+            return None
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64.encode()).decode())
+        if payload.get("purpose") != "password_reset":
+            return None
+        if payload.get("exp", 0) < time.time():
+            return None
+        return payload
+    except Exception:
         return None
 
 async def find_user_in_db(identifier: str, session: AsyncSession) -> Optional[DBUser]:
@@ -501,6 +545,7 @@ async def authenticate_user_async(
                     token_version=int(getattr(db_user, "token_version", 1) or 1),
                     default_profile=getattr(db_user, "default_profile", None) or scope["default_profile"],
                     allowed_profiles=getattr(db_user, "allowed_profiles", None) or scope["allowed_profiles"],
+                    onboarding_dismissed=bool(getattr(db_user, "onboarding_dismissed", False)),
                 )
         except Exception as e:
             logger.warning(f"Error querying DB for authentication: {e}")
@@ -617,6 +662,7 @@ async def _resolve_user_by_email(
                 token_version=tv,
                 default_profile=getattr(db_user, "default_profile", None) or scope["default_profile"],
                 allowed_profiles=getattr(db_user, "allowed_profiles", None) or scope["allowed_profiles"],
+                onboarding_dismissed=bool(getattr(db_user, "onboarding_dismissed", False)),
             )
             _AUTH_USER_CACHE[user_email] = (now_mono, resolved)
             return _bind_tenant_context_from_user(resolved)

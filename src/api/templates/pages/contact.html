@@ -1,0 +1,177 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Contact Commercial &amp; Démonstration &bull; Bergag{% endblock %}
+
+{% block head_extra %}
+<meta name="description" content="Contactez Bergag (NexenFlow) pour une démonstration adaptée à votre entreprise, un devis B2B ou une rencontre en personne au Maroc." />
+{% endblock %}
+
+{% block shell %}
+<div class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col"
+     x-data="{
+        form: {
+            company_name: '',
+            contact_name: '',
+            email: '',
+            phone: '',
+            preferred_channel: 'demo_visio',
+            activity_summary: '',
+            website: '',
+        },
+        loading: false,
+        error: '',
+        reference: '',
+        successMsg: '',
+        async submit() {
+            this.error = '';
+            this.successMsg = '';
+            if (!this.form.company_name.trim() || !this.form.contact_name.trim() || !this.form.email.includes('@')) {
+                this.error = 'Veuillez renseigner votre entreprise, votre nom et une adresse e-mail valide.';
+                return;
+            }
+            this.loading = true;
+            try {
+                const res = await fetch('/api/public/contact-demo', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.form),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.error = data.detail || `Erreur lors de l'envoi (HTTP ${res.status}).`;
+                    return;
+                }
+                this.reference = data.reference || '';
+                this.successMsg = data.message || 'Votre demande a bien été enregistrée.';
+                this.form = { company_name: '', contact_name: '', email: '', phone: '', preferred_channel: 'demo_visio', activity_summary: '', website: '' };
+            } catch (e) {
+                this.error = 'Erreur réseau lors de l’envoi de votre demande.';
+            } finally {
+                this.loading = false;
+            }
+        }
+     }">
+
+    <!-- Header -->
+    <header class="bg-[#0e1117]/95 border-b border-white/[0.07]">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4">
+            <a href="/" class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-xl bg-emerald-500 flex items-center justify-center font-extrabold text-sm text-zinc-950">B</div>
+                <span class="text-base font-extrabold text-white">bergag.</span>
+            </a>
+            <div class="flex items-center gap-3 text-xs">
+                <a href="/decouvrir" class="text-slate-300 hover:text-white font-medium">Découvrir Bergag</a>
+                <a href="/inscription" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold">
+                    Créer un compte
+                </a>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <!-- Left: Commercial Invitation & Direct Contacts -->
+        <div class="lg:col-span-5 space-y-6">
+            <div class="space-y-2">
+                <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Contact commercial B2B</div>
+                <h1 class="text-2xl sm:text-3xl font-extrabold text-white leading-tight">
+                    Parlons de vos besoins en marchés publics
+                </h1>
+                <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                    Vous souhaitez surveiller les consultations de votre secteur, améliorer votre sélection des opportunités ou équiper votre équipe ? Contactez Bergag pour une démonstration adaptée à votre activité.
+                </p>
+            </div>
+
+            <div class="p-5 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-3 text-xs">
+                <div class="font-bold text-white">Coordonnées directes</div>
+                <div class="flex items-center justify-between gap-2 py-1.5 border-b border-white/[0.06]">
+                    <span class="text-slate-400">E-mail professionnel</span>
+                    <a href="mailto:bergag@nexenflow.com?subject=Demande%20de%20d%C3%A9monstration%20Bergag" class="font-semibold text-emerald-400 hover:underline">bergag@nexenflow.com</a>
+                </div>
+                <div class="flex items-center justify-between gap-2 py-1.5 border-b border-white/[0.06]">
+                    <span class="text-slate-400">Opérateur</span>
+                    <span class="font-semibold text-white">Bergag, une solution NexenFlow</span>
+                </div>
+                <div class="flex items-center justify-between gap-2 py-1.5">
+                    <span class="text-slate-400">Format d’échange</span>
+                    <span class="font-semibold text-slate-200">Rencontre en personne / Visio / E-mail</span>
+                </div>
+            </div>
+
+            <div class="p-5 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-2 text-xs">
+                <div class="font-bold text-white">Ce qui se passe après l’envoi</div>
+                <ul class="space-y-1.5 text-slate-400">
+                    <li>1. Réception immédiate de votre demande avec numéro de suivi.</li>
+                    <li>2. Prise de contact sous 24h ouvrées par e-mail ou téléphone.</li>
+                    <li>3. Démonstration sur de vraies consultations de votre secteur et proposition adaptée.</li>
+                </ul>
+            </div>
+        </div>
+
+        <!-- Right: Essential 5-Field Contact Form -->
+        <div class="lg:col-span-7 bg-[#11141b] border border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
+            <h2 class="text-base font-bold text-white">Demander une démonstration ou un devis entreprise</h2>
+
+            <div x-show="error" x-cloak role="alert" class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300" x-text="error"></div>
+            <div x-show="successMsg" x-cloak class="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 space-y-1">
+                <div class="font-bold" x-text="reference ? ('Demande enregistrée (' + reference + ')') : 'Demande enregistrée'"></div>
+                <div x-text="successMsg"></div>
+            </div>
+
+            <form @submit.prevent="submit()" class="space-y-4">
+                <div class="hidden" aria-hidden="true">
+                    <input type="text" tabindex="-1" autocomplete="off" x-model="form.website" />
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label for="c-company" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Nom de l’entreprise</label>
+                        <input id="c-company" type="text" x-model="form.company_name" required placeholder="ex: Atlas Réseaux SARL"
+                               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white" />
+                    </div>
+                    <div>
+                        <label for="c-name" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Nom du contact</label>
+                        <input id="c-name" type="text" x-model="form.contact_name" required placeholder="Nom &amp; Prénom"
+                               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white" />
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label for="c-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">E-mail professionnel</label>
+                        <input id="c-email" type="email" x-model="form.email" required placeholder="contact@entreprise.ma"
+                               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white" />
+                    </div>
+                    <div>
+                        <label for="c-phone" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Téléphone / WhatsApp</label>
+                        <input id="c-phone" type="text" x-model="form.phone" placeholder="+212 6 ..."
+                               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white" />
+                    </div>
+                </div>
+
+                <div>
+                    <label for="c-channel" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Mode d’échange souhaité</label>
+                    <select id="c-channel" x-model="form.preferred_channel"
+                            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white">
+                        <option value="demo_visio">Démonstration en visioconférence</option>
+                        <option value="rencontre">Rencontre en personne</option>
+                        <option value="email">Échange par e-mail</option>
+                        <option value="whatsapp">Contact téléphonique / WhatsApp</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="c-summary" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Votre activité &amp; besoin</label>
+                    <textarea id="c-summary" rows="3" x-model="form.activity_summary"
+                              placeholder="Décrivez brièvement votre secteur d'activité et le nombre de personnes concernées..."
+                              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white"></textarea>
+                </div>
+
+                <button type="submit" :disabled="loading"
+                        class="w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition-colors">
+                    <span x-text="loading ? 'Envoi en cours...' : 'Envoyer ma demande de démonstration →'"></span>
+                </button>
+            </form>
+        </div>
+    </main>
+</div>
+{% endblock %}

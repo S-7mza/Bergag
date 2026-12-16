@@ -6,16 +6,180 @@
 <script>
     window.__BERGAG_STANDALONE_SIGNUP__ = true;
 </script>
-<script src="/static/js/core/landing_signup.js?v=20261216a"></script>
+<script src="/static/js/core/landing_signup.js?v=20261216b"></script>
 {% endblock %}
 
 {% block shell %}
-<div x-init="
-    (async () => {
-        const ok = await $store.app.initAuth();
-        if (ok) window.location.href = '/';
-    })();
-">
-    {% include "partials/_landing_subscription.html" %}
+<div x-data="landingSignupWidget({ standalone: true })"
+     x-init="
+        (async () => {
+            const ok = await $store.app.initAuth();
+            if (ok) window.location.replace('/app');
+        })();
+     "
+     class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col justify-between">
+
+    <!-- Focused Header -->
+    <header class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
+        <a href="/" class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center font-extrabold text-base text-zinc-950">B</div>
+            <span class="text-lg font-extrabold tracking-tight text-white">bergag.</span>
+        </a>
+        <div class="flex items-center gap-4 text-xs">
+            <a href="/decouvrir" class="text-slate-400 hover:text-white transition-colors">Découvrir Bergag</a>
+            <a href="/connexion" class="font-semibold text-emerald-400 hover:text-emerald-300">Déjà inscrit ? Se connecter</a>
+        </div>
+    </header>
+
+    <!-- Focused 3-Step Social Registration Card -->
+    <main class="max-w-lg w-full mx-auto px-4 py-6 sm:py-10">
+        <div class="bg-[#11141b] border border-white/[0.08] rounded-3xl shadow-2xl p-6 sm:p-8 space-y-5">
+            <div x-show="error" x-cloak role="alert" aria-live="polite"
+                 class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium flex items-start justify-between gap-2">
+                <span x-text="error"></span>
+                <button type="button" @click="error = ''" class="text-rose-300 hover:text-white leading-none">&times;</button>
+            </div>
+
+            <form @submit.prevent="step < 3 ? nextStep() : submitRegister()" class="space-y-5" novalidate>
+                <div class="hidden" aria-hidden="true">
+                    <input type="text" tabindex="-1" autocomplete="off" x-model="form.website" />
+                </div>
+
+                <!-- Progress Header -->
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between text-[11px] font-semibold">
+                        <span class="text-emerald-400" x-text="'Étape ' + step + ' sur 3'"></span>
+                        <span class="text-slate-400" x-text="step === 1 ? 'Votre accès' : (step === 2 ? 'Entreprise &amp; Secteur' : 'Zone &amp; Alertes')"></span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-1.5">
+                        <div class="h-1.5 rounded-full transition-colors" :class="step >= 1 ? 'bg-emerald-500' : 'bg-slate-800'"></div>
+                        <div class="h-1.5 rounded-full transition-colors" :class="step >= 2 ? 'bg-emerald-500' : 'bg-slate-800'"></div>
+                        <div class="h-1.5 rounded-full transition-colors" :class="step >= 3 ? 'bg-emerald-500' : 'bg-slate-800'"></div>
+                    </div>
+                </div>
+
+                <!-- Step 1 -->
+                <div x-show="step === 1" class="space-y-4">
+                    <div>
+                        <h1 class="text-lg font-bold text-white">Créer votre espace Bergag</h1>
+                        <p class="text-xs text-slate-400 mt-0.5">Inscription gratuite, sans carte bancaire. 30 jours d’accès complet offerts.</p>
+                    </div>
+                    <div class="space-y-1.5">
+                        <label for="signup-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">E-mail professionnel</label>
+                        <input id="signup-email" type="email" x-model="form.email" required autocomplete="email" placeholder="contact@votre-entreprise.ma"
+                               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                    </div>
+                    <div class="space-y-1.5">
+                        <label for="signup-password" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Mot de passe</label>
+                        <div class="relative">
+                            <input id="signup-password" :type="showPassword ? 'text' : 'password'" x-model="form.password" required minlength="8" autocomplete="new-password" placeholder="8 caractères minimum"
+                                   class="w-full px-3.5 py-2.5 pr-16 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                            <button type="button" @click="showPassword = !showPassword" class="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-white">
+                                <span x-text="showPassword ? 'Masquer' : 'Voir'"></span>
+                            </button>
+                        </div>
+                        <div x-show="form.password.length > 0" x-cloak class="space-y-1 pt-1">
+                            <div class="h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+                                <div class="h-full transition-all duration-200" :class="passwordStrength().color" :style="'width:' + passwordStrength().pct + '%'"></div>
+                            </div>
+                            <div class="text-[11px] text-slate-400" x-text="passwordStrength().label"></div>
+                        </div>
+                    </div>
+                    <button type="submit" class="w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors flex items-center justify-center gap-2">
+                        <span>Continuer</span><span>&rarr;</span>
+                    </button>
+                </div>
+
+                <!-- Step 2 -->
+                <div x-show="step === 2" x-cloak class="space-y-4">
+                    <div>
+                        <h2 class="text-lg font-bold text-white">Votre entreprise et secteur</h2>
+                        <p class="text-xs text-slate-400 mt-0.5">Sélectionnez votre activité principale pour recevoir les consultations adaptées.</p>
+                    </div>
+                    <div class="space-y-1.5">
+                        <label for="signup-company" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Nom de l’entreprise</label>
+                        <input id="signup-company" type="text" x-model="form.company_name" required autocomplete="organization" placeholder="ex: Atlas Réseaux SARL"
+                               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                    </div>
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Secteur principal</span>
+                            <button type="button" x-show="sectors.length > 8" @click="showAllSectors = !showAllSectors" class="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300">
+                                <span x-text="showAllSectors ? 'Voir moins' : ('Voir tout (' + sectors.length + ')')"></span>
+                            </button>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                            <template x-for="sec in visibleSectors()" :key="'su-sec-' + sec.id">
+                                <button type="button" @click="form.sector_slug = sec.id"
+                                        :class="form.sector_slug === sec.id ? 'bg-emerald-500/15 border-emerald-500 text-white' : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'"
+                                        class="p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all">
+                                    <span class="text-lg shrink-0" x-text="sec.icon"></span>
+                                    <span class="text-xs font-semibold leading-tight line-clamp-2" x-text="sec.name"></span>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2.5 pt-1">
+                        <button type="button" @click="prevStep()" class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-300">&larr; Retour</button>
+                        <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm">Continuer &rarr;</button>
+                    </div>
+                </div>
+
+                <!-- Step 3 -->
+                <div x-show="step === 3" x-cloak class="space-y-4">
+                    <div>
+                        <h2 class="text-lg font-bold text-white">Zone et alertes</h2>
+                        <p class="text-xs text-slate-400 mt-0.5">Préconfiguré pour démarrer immédiatement (modifiable ensuite).</p>
+                    </div>
+                    <div class="space-y-2">
+                        <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Zone géographique</span>
+                        <div class="flex flex-wrap gap-1.5">
+                            <template x-for="reg in regions" :key="'su-reg-' + reg">
+                                <button type="button" @click="form.region = reg"
+                                        :class="form.region === reg ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-bold' : 'bg-slate-950 text-slate-300 border-slate-800 font-medium'"
+                                        class="px-3 py-1.5 rounded-full border text-xs transition-colors" x-text="reg"></button>
+                            </template>
+                        </div>
+                    </div>
+                    <label class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-start justify-between gap-3 cursor-pointer">
+                        <div class="space-y-0.5">
+                            <div class="text-xs font-bold text-white">Alertes quotidiennes par e-mail</div>
+                            <div class="text-[11px] text-slate-400">Recevez chaque matin les consultations pertinentes pour votre secteur.</div>
+                        </div>
+                        <input type="checkbox" x-model="form.alerts_enabled" class="mt-1 h-4 w-4 rounded border-slate-700 text-emerald-500" />
+                    </label>
+                    <div class="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs flex items-center gap-2.5">
+                        <span class="text-lg shrink-0" x-text="selectedSectorMeta().icon"></span>
+                        <div class="min-w-0">
+                            <div class="font-bold text-white truncate" x-text="form.company_name"></div>
+                            <div class="text-[11px] text-emerald-300 truncate" x-text="selectedSectorMeta().name + ' · ' + form.region"></div>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2.5 pt-1">
+                        <button type="button" @click="prevStep()" :disabled="loading" class="px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-300">&larr; Retour</button>
+                        <button type="submit" :disabled="loading"
+                                class="flex-1 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm flex items-center justify-center gap-2">
+                            <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
+                            <span x-text="loading ? 'Création de l’espace...' : 'Lancer mon espace Bergag →'"></span>
+                        </button>
+                    </div>
+                </div>
+
+                <p class="pt-2 border-t border-slate-800/80 text-[11px] text-slate-400 leading-relaxed">
+                    Inscription gratuite, sans carte bancaire. Vos informations ICE et RC seront demandées uniquement lorsque vous souhaiterez compléter votre profil d’entreprise et préremplir vos documents.
+                </p>
+            </form>
+        </div>
+    </main>
+
+    <footer class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+        <span>Bergag, une solution NexenFlow</span>
+        <div class="flex items-center gap-4">
+            <a href="/decouvrir" class="hover:text-white">Découvrir Bergag</a>
+            <a href="/contact" class="hover:text-white">Contact commercial</a>
+            <a href="/conditions" class="hover:text-white">Conditions</a>
+            <a href="/confidentialite" class="hover:text-white">Confidentialité</a>
+        </div>
+    </footer>
 </div>
 {% endblock %}

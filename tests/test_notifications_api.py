@@ -156,7 +156,7 @@ def test_rule_preview_and_watch_toggle():
 
 def test_home_page_includes_notification_bell_without_p0_strip():
     client = TestClient(app)
-    resp = client.get("/")
+    resp = client.get("/app")
     assert resp.status_code == 200
     assert "notifications_center.js" in resp.text
     assert "$store.notifications.togglePopover()" in resp.text
@@ -313,7 +313,7 @@ def test_bell_notifications_use_direct_page_urls_instead_of_popup():
     nc_js = client.get("/static/js/core/notifications_center.js").text
     assert "resolveUrl(" in nc_js
     assert "/?tender=" not in nc_js
-    home_html = client.get("/").text
+    home_html = client.get("/app").text
     assert "$store.notifications.resolveUrl(it)" in home_html
     assert "$store.notifications.resolveUrl(it, sub)" in home_html
 
@@ -545,7 +545,7 @@ def test_new_match_notification_includes_and_renders_published_at():
     nc_js = client.get("/static/js/core/notifications_center.js").text
     assert "formatPublishedAt(" in nc_js
     assert "getPublishedAt(" in nc_js
-    home_html = client.get("/").text
+    home_html = client.get("/app").text
     assert "Date mise en ligne" in home_html
     assert "getPublishedAt(" in home_html
     notif_html = client.get("/notifications").text
@@ -669,7 +669,7 @@ def test_sync_now_uses_selected_sector_and_frontend_force_refreshes():
     finally:
         app.dependency_overrides.pop(get_db_session, None)
 
-    home_html = client.get("/").text
+    home_html = client.get("/app").text
     assert "selectProfile('all')" in home_html
     assert "selectProfile(p.id)" in home_html
     assert "latestP0" not in home_html

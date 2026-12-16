@@ -191,7 +191,7 @@
                 }
 
                 if (this.standalone) {
-                    window.location.href = '/';
+                    window.location.href = '/app';
                     return;
                 }
                 window.dispatchEvent(new CustomEvent('bergag:auth-success', { detail: data }));

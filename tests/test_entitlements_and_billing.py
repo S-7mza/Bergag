@@ -188,14 +188,14 @@ async def test_usage_metering_and_quota_enforcement(sqlite_db):
 def test_b2b_onboarding_billing_requests_and_platform_activation(sqlite_db):
     client = TestClient(app)
 
-    # Landing and billing pages render cleanly without public MAD price tags
-    home = client.get("/")
-    assert home.status_code == 200
-    assert "Starter (Freemium)" in home.text
-    assert "Pro PME" in home.text
-    assert "Offert au lancement" in home.text
-    assert "490 MAD" not in home.text
-    assert "rencontre en personne" in home.text
+    # Discovery and billing pages render cleanly without public MAD price tags
+    discover = client.get("/decouvrir")
+    assert discover.status_code == 200
+    assert "Starter (Offre gratuite)" in discover.text
+    assert "Pro PME" in discover.text
+    assert "30 jours offerts au lancement" in discover.text
+    assert "490 MAD" not in discover.text
+    assert "rencontre en personne" in discover.text
 
     billing_html = client.get("/abonnement")
     assert billing_html.status_code == 200

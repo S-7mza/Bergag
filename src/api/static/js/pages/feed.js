@@ -5280,7 +5280,8 @@
 
                 async fetchWorkspaceOnboarding() {
                     try {
-                        this.onboardingBannerDismissed = window.BergagAPI?.getTenantItem?.('bergag_onb_banner_dismissed') === '1';
+                        this.onboardingBannerDismissed = Boolean(this.currentUser?.onboarding_dismissed)
+                            || window.BergagAPI?.getTenantItem?.('bergag_onb_banner_dismissed') === '1';
                         const res = await fetch('/api/tenant/onboarding-status', { credentials: 'same-origin' });
                         if (res.ok) {
                             this.workspaceOnboarding = await res.json();
@@ -5288,9 +5289,21 @@
                     } catch (e) {}
                 },
 
-                dismissOnboardingBanner() {
+                async dismissOnboardingBanner() {
                     this.onboardingBannerDismissed = true;
+                    if (this.currentUser) {
+                        this.currentUser.onboarding_dismissed = true;
+                        window.BergagAPI?.syncUserSession?.(this.currentUser);
+                    }
                     window.BergagAPI?.setTenantItem?.('bergag_onb_banner_dismissed', '1');
+                    try {
+                        await fetch('/api/auth/me/onboarding', {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            credentials: 'same-origin',
+                            body: JSON.stringify({ dismissed: true }),
+                        });
+                    } catch (e) {}
                 },
 
                 async fetchMarketPulse() {

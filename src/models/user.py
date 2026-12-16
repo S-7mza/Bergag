@@ -54,6 +54,8 @@ class User(Base, TimestampMixin):
     token_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     default_profile: Mapped[str] = mapped_column(String(128), default="special_ai_hybrid", nullable=False)
     allowed_profiles: Mapped[List[str]] = mapped_column(JSONType, default=lambda: ["*"], nullable=False)
+    onboarding_dismissed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    onboarding_completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     @property
     def permissions(self) -> List[str]:

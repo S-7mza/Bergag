@@ -12,8 +12,8 @@
         error: '',
         safeNextUrl() {
             const params = new URLSearchParams(window.location.search);
-            const raw = params.get('next') || '/';
-            return (raw.startsWith('/') && !raw.startsWith('//')) ? raw : '/';
+            const raw = params.get('next') || '/app';
+            return (raw.startsWith('/') && !raw.startsWith('//')) ? raw : '/app';
         },
         async init() {
             const ok = await $store.app.initAuth();
@@ -88,9 +88,9 @@
         </form>
 
         <div class="pt-4 border-t border-white/[0.07] flex items-center justify-between text-xs text-slate-400">
-            <span>Pas encore d’espace ?</span>
+            <a href="/mot-de-passe-oublie" class="hover:text-white transition-colors">Mot de passe oublié ?</a>
             <a href="/inscription" class="font-semibold text-emerald-400 hover:text-emerald-300 transition-colors">
-                Créer un compte en 30s &rarr;
+                Créer un compte &rarr;
             </a>
         </div>
     </div>

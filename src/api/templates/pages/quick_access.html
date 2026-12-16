@@ -1,0 +1,195 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Bergag &bull; Accès Marchés Publics Maroc{% endblock %}
+
+{% block head_extra %}
+<meta name="description" content="La plateforme intelligente pour identifier, analyser et préparer vos réponses aux marchés publics au Maroc (Bons de commande et Appels d'offres)." />
+{% endblock %}
+
+{% block shell %}
+<div x-data="{
+        lang: localStorage.getItem('bergag_lang') === 'ar' ? 'ar' : 'fr',
+        loginForm: { username_or_email: '', password: '' },
+        showPassword: false,
+        loading: false,
+        error: '',
+        setLang(next) {
+            this.lang = next === 'ar' ? 'ar' : 'fr';
+            try { localStorage.setItem('bergag_lang', this.lang); } catch (e) {}
+        },
+        safeNextUrl() {
+            const params = new URLSearchParams(window.location.search);
+            const raw = params.get('next') || '/app';
+            return (raw.startsWith('/') && !raw.startsWith('//')) ? raw : '/app';
+        },
+        async init() {
+            const ok = await $store.app.initAuth();
+            if (ok) {
+                window.location.replace(this.safeNextUrl());
+            }
+        },
+        async submitLogin() {
+            this.error = '';
+            const identifier = (this.loginForm.username_or_email || '').trim();
+            const pwd = this.loginForm.password || '';
+            if (!identifier || !pwd) {
+                this.error = this.lang === 'ar'
+                    ? 'يرجى إدخال البريد الإلكتروني وكلمة المرور.'
+                    : 'Veuillez saisir votre adresse e-mail et votre mot de passe.';
+                return;
+            }
+            this.loading = true;
+            try {
+                const res = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ username_or_email: identifier, password: pwd }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.error = data.detail || (this.lang === 'ar' ? 'بيانات الدخول غير صحيحة.' : 'Identifiants incorrects.');
+                    return;
+                }
+                window.BergagAPI.syncUserSession(data.user, data.token);
+                if (data.user?.default_profile) {
+                    window.BergagAPI.setActiveProfile(data.user.default_profile);
+                }
+                window.location.href = this.safeNextUrl();
+            } catch (e) {
+                this.error = this.lang === 'ar'
+                    ? 'تعذر الاتصال بالخادم، يرجى المحاولة لاحقاً.'
+                    : 'Erreur réseau lors de la connexion.';
+            } finally {
+                this.loading = false;
+            }
+        }
+     }"
+     :dir="lang === 'ar' ? 'rtl' : 'ltr'"
+     class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col justify-between">
+
+    <!-- Minimal Header -->
+    <header class="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-2 flex items-center justify-between gap-4">
+        <a href="/" class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center font-extrabold text-base text-zinc-950 shadow-sm">
+                B
+            </div>
+            <span class="text-lg font-extrabold tracking-tight text-white">bergag.</span>
+        </a>
+
+        <div class="flex items-center gap-3">
+            <a href="/decouvrir" class="hidden sm:inline-block text-xs font-semibold text-slate-300 hover:text-emerald-400 transition-colors"
+               x-text="lang === 'ar' ? 'اكتشف المنصة' : 'Découvrir Bergag'"></a>
+            <div class="inline-flex items-center rounded-xl bg-[#11141b] border border-white/[0.08] p-0.5 text-[11px] font-bold">
+                <button type="button" @click="setLang('fr')"
+                        :class="lang === 'fr' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'"
+                        class="px-2.5 py-1 rounded-lg transition-colors">FR</button>
+                <button type="button" @click="setLang('ar')"
+                        :class="lang === 'ar' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'"
+                        class="px-2.5 py-1 rounded-lg transition-colors">AR</button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Centered Two-Column Quick Access (1-Column on Mobile) -->
+    <main class="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+        <!-- Left: Identification Only -->
+        <div class="lg:col-span-6 space-y-5 text-center lg:text-start">
+            <h1 class="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-white leading-[1.15]"
+                x-text="lang === 'ar' ? 'الصفقات العمومية. باستهداف أدق.' : 'Les marchés publics. Mieux ciblés.'"></h1>
+            <p class="text-sm sm:text-base text-slate-300 max-w-lg mx-auto lg:mx-0 leading-relaxed"
+               x-text="lang === 'ar'
+                    ? 'المنصة الذكية لمساعدة المقاولات المغربية على رصد الصفقات العمومية (سندات الطلب وطلبات العروض)، تقييم ملاءمتها وتحضير ملفات المشاركة.'
+                    : 'La plateforme intelligente pour identifier et analyser les marchés publics au Maroc. Surveillez les opportunités, évaluez leur pertinence et préparez vos réponses.'"></p>
+
+            <!-- Prominent-but-Secondary Discovery Link -->
+            <div class="pt-2">
+                <p class="text-xs text-slate-400 mb-2"
+                   x-text="lang === 'ar' ? 'هل تود التعرف على المنصة قبل التسجيل؟' : 'Vous souhaitez découvrir Bergag avant de vous inscrire ?'"></p>
+                <a href="/decouvrir"
+                   class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#11141b] hover:bg-slate-800 border border-white/[0.10] text-xs font-semibold text-emerald-400 transition-colors">
+                    <span x-text="lang === 'ar' ? 'اكتشف منصة Bergag ←' : 'Découvrir la plateforme →'"></span>
+                </a>
+            </div>
+        </div>
+
+        <!-- Right: Immediate Login & Free Account Creation Card -->
+        <div class="lg:col-span-6 w-full max-w-md mx-auto">
+            <div class="bg-[#11141b] border border-white/[0.08] rounded-3xl shadow-2xl p-6 sm:p-7 space-y-5">
+                <div class="space-y-1">
+                    <h2 class="text-base font-bold text-white"
+                        x-text="lang === 'ar' ? 'مرحباً بك في Bergag' : 'Bienvenue sur Bergag'"></h2>
+                    <p class="text-xs text-slate-400"
+                       x-text="lang === 'ar' ? 'سجّل الدخول إلى فضاء مقاولتك أو أنشئ حساباً مجانياً.' : 'Accédez à votre espace entreprise ou créez un compte en 30 secondes.'"></p>
+                </div>
+
+                <div x-show="error" x-cloak role="alert" aria-live="polite"
+                     class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 font-medium"
+                     x-text="error"></div>
+
+                <form @submit.prevent="submitLogin()" class="space-y-3.5">
+                    <div>
+                        <label for="qa-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1"
+                               x-text="lang === 'ar' ? 'البريد الإلكتروني المهني' : 'Adresse e-mail'"></label>
+                        <input id="qa-email"
+                               type="text"
+                               x-model="loginForm.username_or_email"
+                               required
+                               autocomplete="username"
+                               :placeholder="lang === 'ar' ? 'contact@entreprise.ma' : 'nom@entreprise.ma'"
+                               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                    </div>
+
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label for="qa-password" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                                   x-text="lang === 'ar' ? 'كلمة المرور' : 'Mot de passe'"></label>
+                            <a href="/mot-de-passe-oublie" class="text-[11px] text-emerald-400 hover:underline"
+                               x-text="lang === 'ar' ? 'نسيت كلمة المرور؟' : 'Mot de passe oublié ?'"></a>
+                        </div>
+                        <div class="relative">
+                            <input id="qa-password"
+                                   :type="showPassword ? 'text' : 'password'"
+                                   x-model="loginForm.password"
+                                   required
+                                   autocomplete="current-password"
+                                   placeholder="••••••••"
+                                   class="w-full px-3.5 py-2.5 pe-16 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                            <button type="button" @click="showPassword = !showPassword"
+                                    class="absolute end-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-white"
+                                    x-text="showPassword ? (lang === 'ar' ? 'إخفاء' : 'Masquer') : (lang === 'ar' ? 'إظهار' : 'Voir')"></button>
+                        </div>
+                    </div>
+
+                    <button type="submit" :disabled="loading"
+                            class="w-full py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition-colors flex items-center justify-center gap-2">
+                        <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
+                        <span x-text="loading ? (lang === 'ar' ? 'جاري الدخول...' : 'Connexion...') : (lang === 'ar' ? 'تسجيل الدخول' : 'Se connecter')"></span>
+                    </button>
+                </form>
+
+                <div class="flex items-center gap-3 text-[11px] text-slate-500">
+                    <div class="h-px flex-1 bg-white/[0.08]"></div>
+                    <span x-text="lang === 'ar' ? 'أو' : 'OU'"></span>
+                    <div class="h-px flex-1 bg-white/[0.08]"></div>
+                </div>
+
+                <a href="/inscription"
+                   class="w-full py-2.5 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-center text-sm font-bold text-white transition-colors block"
+                   x-text="lang === 'ar' ? 'إنشاء حساب مجاني' : 'Créer un compte gratuitement'"></a>
+            </div>
+        </div>
+    </main>
+
+    <!-- Minimal Utility Footer -->
+    <footer class="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
+        <span>Bergag, une solution NexenFlow</span>
+        <nav class="flex flex-wrap items-center gap-4">
+            <a href="/decouvrir" class="hover:text-white transition-colors" x-text="lang === 'ar' ? 'اكتشف Bergag' : 'Découvrir Bergag'"></a>
+            <a href="/contact" class="hover:text-white transition-colors" x-text="lang === 'ar' ? 'تواصل تجاري' : 'Contact commercial'"></a>
+            <a href="/conditions" class="hover:text-white transition-colors" x-text="lang === 'ar' ? 'الشروط' : 'Conditions d’utilisation'"></a>
+            <a href="/confidentialite" class="hover:text-white transition-colors" x-text="lang === 'ar' ? 'الخصوصية' : 'Confidentialité'"></a>
+        </nav>
+    </footer>
+</div>
+{% endblock %}

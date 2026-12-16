@@ -24,6 +24,7 @@ from src.database.session import get_db_session, system_db_session
 from src.models.preparation import TenderPreparation
 from src.models.profile import CompanyProfile, UserTenderAction
 from src.models.tenant import (
+    B2BContactRequest,
     DEFAULT_TENANT_ID,
     DEFAULT_TENANT_SLUG,
     Tenant,
@@ -450,3 +451,80 @@ async def update_tenant_plan_platform_admin(
         async with system_db_session() as sys_sess:
             return await _apply(sys_sess)
     return await _apply(session)
+
+
+class PublicContactDemoRequest(BaseModel):
+    company_name: str = Field(..., min_length=2, max_length=200)
+    contact_name: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=5, max_length=255)
+    phone: str = Field(default="", max_length=40)
+    preferred_channel: str = Field(default="demo_visio", pattern="^(demo_visio|rencontre|email|whatsapp)$")
+    activity_summary: str = Field(default="", max_length=1500)
+    website: str = Field(default="", max_length=120)  # bot honeypot
+
+
+@router.post("/api/public/contact-demo", status_code=status.HTTP_201_CREATED)
+async def submit_public_contact_demo(
+    req: PublicContactDemoRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Public B2B contact & demonstration request endpoint (/contact)."""
+    if (req.website or "").strip():
+        raise HTTPException(status_code=400, detail="Requête invalide.")
+    clean_email = (req.email or "").strip().lower()
+    if "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+        raise HTTPException(status_code=422, detail="Veuillez saisir une adresse e-mail professionnelle valide.")
+
+    row = B2BContactRequest(
+        id=uuid.uuid4(),
+        company_name=req.company_name.strip(),
+        contact_name=req.contact_name.strip(),
+        email=clean_email,
+        phone=req.phone.strip() or None,
+        preferred_channel=req.preferred_channel,
+        activity_summary=req.activity_summary.strip() or None,
+        status="new",
+        source_page="/contact",
+    )
+    session.add(row)
+    await session.commit()
+    await session.refresh(row)
+
+    return {
+        "status": "ok",
+        "id": str(row.id),
+        "reference": f"B2B-{str(row.id)[:8].upper()}",
+        "message": (
+            "Votre demande a bien été transmise à l'équipe Bergag (bergag@nexenflow.com). "
+            "Un interlocuteur vous contactera sous 24h ouvrées."
+        ),
+    }
+
+
+@router.get("/api/admin/platform/contact-requests")
+async def list_platform_contact_requests(
+    admin: User = Depends(require_platform_admin),
+    session: AsyncSession = Depends(get_db_session),
+) -> List[Dict[str, Any]]:
+    """Lists public B2B demo/contact requests (Platform Super-Admin only)."""
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+    stmt = select(B2BContactRequest).order_by(B2BContactRequest.created_at.desc())
+    if dialect == "postgresql":
+        async with system_db_session() as sys_sess:
+            rows = (await sys_sess.execute(stmt)).scalars().all()
+    else:
+        rows = (await session.execute(stmt)).scalars().all()
+    return [
+        {
+            "id": str(r.id),
+            "company_name": r.company_name,
+            "contact_name": r.contact_name,
+            "email": r.email,
+            "phone": r.phone,
+            "preferred_channel": r.preferred_channel,
+            "activity_summary": r.activity_summary,
+            "status": r.status,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]

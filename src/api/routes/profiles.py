@@ -1933,6 +1933,8 @@ async def update_profile_raw_yaml(
             "lint_warnings": lint_warnings[:10],
             "profile": saved.model_dump(),
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error saving raw YAML for {clean_slug}: {e}")
         raise HTTPException(status_code=400, detail=f"YAML invalide : {str(e)}")
@@ -2030,6 +2032,13 @@ async def update_profile_configuration(
         if "negative_keywords" in payload:
             merged["negative_constraints"]["keywords"] = _split_kws(payload.get("negative_keywords"))
 
+        from src.profiles.validator import deduplicate_profile_dictionary, validate_profile_dictionary
+
+        merged = deduplicate_profile_dictionary(merged)
+        dict_errors = validate_profile_dictionary(merged)
+        if dict_errors:
+            raise HTTPException(status_code=422, detail=dict_errors[0])
+
         is_global = bool(user.is_platform_admin and parse_tenant_uuid(user.tenant_id) == DEFAULT_TENANT_ID)
         saved = save_profile(merged, clean_slug, tenant_id=user.tenant_id, global_template=is_global)
         await _invalidate_profile_and_trigger_prewarm(
@@ -2045,6 +2054,8 @@ async def update_profile_configuration(
             "message": f"Secteur '{saved.profile_name}' mis à jour avec succès",
             "profile": saved.model_dump(),
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error updating profile {profile_id}: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail=f"Erreur mise à jour secteur: {str(e)}")
@@ -2169,6 +2180,8 @@ async def create_new_sector_profile(
             "is_active": saved.is_active,
             "profile": saved.model_dump(),
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error creating profile: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail=f"Erreur création secteur: {str(e)}")

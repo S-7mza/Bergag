@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from src.api.auth import User, get_optional_current_user
@@ -23,9 +23,75 @@ def _page_ctx(ssr_user: Optional[User], **extra: Any) -> Dict[str, Any]:
 
 
 @router.get("/login", response_class=HTMLResponse)
+@router.get("/connexion", response_class=HTMLResponse)
 async def login_page(request: Request):
     """Dedicated authentication page."""
     return templates.TemplateResponse(request, "pages/login.html", _page_ctx(None, active_nav="login"))
+
+
+@router.get("/mot-de-passe-oublie", response_class=HTMLResponse)
+async def forgot_password_page(request: Request):
+    """Password recovery & reset page."""
+    return templates.TemplateResponse(request, "pages/forgot_password.html", _page_ctx(None, active_nav="login"))
+
+
+@router.get("/decouvrir", response_class=HTMLResponse)
+async def discover_bergag_page(request: Request):
+    """Interface 2 — Voluntary, jargon-free commercial presentation of Bergag."""
+    from src.api.routes.auth import _list_public_signup_sectors
+
+    return templates.TemplateResponse(
+        request,
+        "pages/decouvrir.html",
+        _page_ctx(None, active_nav="discover", public_sectors=_list_public_signup_sectors()),
+    )
+
+
+@router.get("/fonctionnalites", include_in_schema=False)
+async def redirect_fonctionnalites():
+    return RedirectResponse(url="/decouvrir#fonctionnalites", status_code=302)
+
+
+@router.get("/tarifs", include_in_schema=False)
+async def redirect_tarifs():
+    return RedirectResponse(url="/decouvrir#offres", status_code=302)
+
+
+@router.get("/secteurs", include_in_schema=False)
+async def redirect_secteurs():
+    return RedirectResponse(url="/decouvrir#secteurs", status_code=302)
+
+
+@router.get("/contact", response_class=HTMLResponse)
+async def contact_demo_page(request: Request):
+    """Dedicated B2B Commercial Contact & Demo Request page."""
+    return templates.TemplateResponse(request, "pages/contact.html", _page_ctx(None, active_nav="contact"))
+
+
+@router.get("/conditions", response_class=HTMLResponse)
+async def terms_page(request: Request):
+    """Public terms of use page."""
+    return templates.TemplateResponse(request, "pages/conditions.html", _page_ctx(None, active_nav="legal"))
+
+
+@router.get("/confidentialite", response_class=HTMLResponse)
+async def privacy_page(request: Request):
+    """Public privacy & data isolation policy page."""
+    return templates.TemplateResponse(request, "pages/confidentialite.html", _page_ctx(None, active_nav="legal"))
+
+
+@router.get("/app/aide", response_class=HTMLResponse)
+async def app_help_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
+    """Persistent in-app help & onboarding reopen hub."""
+    return templates.TemplateResponse(
+        request,
+        "pages/help.html",
+        _page_ctx(ssr_user, active_nav="help"),
+        headers={"X-Robots-Tag": "noindex, nofollow"},
+    )
 
 
 @router.get("/inscription", response_class=HTMLResponse)

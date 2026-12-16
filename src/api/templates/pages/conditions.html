@@ -1,0 +1,56 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Conditions d'utilisation &bull; Bergag{% endblock %}
+
+{% block shell %}
+<div class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col">
+    <header class="bg-[#0e1117]/95 border-b border-white/[0.07]">
+        <div class="max-w-4xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between">
+            <a href="/" class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-xl bg-emerald-500 flex items-center justify-center font-extrabold text-sm text-zinc-950">B</div>
+                <span class="text-base font-extrabold text-white">bergag.</span>
+            </a>
+            <div class="flex items-center gap-3 text-xs">
+                <a href="/decouvrir" class="text-slate-300 hover:text-white">Découvrir Bergag</a>
+                <a href="/contact" class="text-emerald-400 hover:underline font-semibold">Contact commercial</a>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-6 text-xs sm:text-sm text-slate-300 leading-relaxed">
+        <div class="space-y-1">
+            <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Mentions &amp; Cadre d'utilisation</div>
+            <h1 class="text-2xl font-extrabold text-white">Conditions d’utilisation de Bergag</h1>
+            <p class="text-xs text-slate-400">Bergag, une solution NexenFlow</p>
+        </div>
+
+        <section class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-2">
+            <h2 class="text-sm font-bold text-white">1. Objet du service et relation avec le portail officiel</h2>
+            <p class="text-xs text-slate-400">
+                Bergag est une plateforme privée d’aide à la veille, à l’analyse et à la préparation commerciale des réponses aux marchés publics marocains. Elle est indépendante des administrations publiques et ne se substitue pas au Portail Marocain des Marchés Publics officiel (marchespublics.gov.ma).
+            </p>
+        </section>
+
+        <section class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-2">
+            <h2 class="text-sm font-bold text-white">2. Vérification réglementaire et responsabilité</h2>
+            <p class="text-xs text-slate-400">
+                Les scores de pertinence, synthèses d’analyse, estimations financières et indicateurs de suivi réglementaire (notamment au titre de l’Article 91 du décret n° 2-22-431) sont fournis à titre d’aide à la décision. Chaque entreprise demeure seule responsable de la vérification des avis originaux, des cahiers des charges et du dépôt réglementaire final.
+            </p>
+        </section>
+
+        <section class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-2">
+            <h2 class="text-sm font-bold text-white">3. Offre de lancement et évolution des plans</h2>
+            <p class="text-xs text-slate-400">
+                L’inscription gratuite durant la période de lancement n’entraîne aucune facturation automatique. À l’issue de la période d’essai, l’espace reste accessible sur l’offre gratuite Starter ou évolue vers un contrat entreprise validé d’un commun accord.
+            </p>
+        </section>
+
+        <section class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-2">
+            <h2 class="text-sm font-bold text-white">4. Contact</h2>
+            <p class="text-xs text-slate-400">
+                Pour toute question juridique ou commerciale : <a href="mailto:bergag@nexenflow.com" class="text-emerald-400 underline">bergag@nexenflow.com</a> ou via <a href="/contact" class="text-emerald-400 underline">le formulaire de contact</a>.
+            </p>
+        </section>
+    </main>
+</div>
+{% endblock %}

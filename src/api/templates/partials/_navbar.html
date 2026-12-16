@@ -477,14 +477,19 @@
                href="/radar"
                class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-white/[0.08] text-white' if active_nav == 'radar' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
                 <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V8M17 16v-8"/></svg>
-                <span>Radar &amp; Concurrence</span>
+                <span>Prix attribués &amp; Concurrence</span>
             </a>
 
             <a x-show="$store.app.currentUser.role !== 'viewer'" x-cloak
                href="/tuner"
                class="px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap {{ 'bg-indigo-500/15 text-indigo-200' if active_nav == 'tuner' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
                 <svg class="w-3.5 h-3.5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
-                <span>Calibrage</span>
+                <span>Paramètres de mon entreprise</span>
+            </a>
+
+            <a href="/app/aide"
+               class="px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap {{ 'bg-white/[0.08] text-white' if active_nav == 'help' else 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]' }}">
+                <span>Aide</span>
             </a>
         </nav>
 

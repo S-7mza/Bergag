@@ -1,0 +1,386 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Découvrir Bergag &bull; Solution Marchés Publics Maroc{% endblock %}
+
+{% block head_extra %}
+<meta name="description" content="Comprendre comment Bergag aide les entreprises marocaines à surveiller les bons de commande et appels d'offres, évaluer leur pertinence et préparer leurs dossiers." />
+{% endblock %}
+
+{% block shell %}
+<div class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col">
+
+    <!-- Persistent Discovery Header (Always offers Account Creation & Demo) -->
+    <header class="sticky top-0 z-30 bg-[#0e1117]/95 backdrop-blur-xl border-b border-white/[0.07]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3">
+            <a href="/" class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-xl bg-emerald-500 flex items-center justify-center font-extrabold text-sm text-zinc-950">B</div>
+                <span class="text-base font-extrabold tracking-tight text-white">bergag.</span>
+            </a>
+
+            <nav class="hidden lg:flex items-center gap-5 text-xs font-medium text-slate-400">
+                <a href="#fonctionnalites" class="hover:text-white transition-colors">Fonctionnalités</a>
+                <a href="#exemple" class="hover:text-white transition-colors">Exemple réel</a>
+                <a href="#secteurs" class="hover:text-white transition-colors">Secteurs</a>
+                <a href="#offres" class="hover:text-white transition-colors">Offres &amp; conditions</a>
+                <a href="#faq" class="hover:text-white transition-colors">FAQ</a>
+                <a href="/contact" class="hover:text-white transition-colors">Contact commercial</a>
+            </nav>
+
+            <div class="flex items-center gap-2 shrink-0">
+                <a href="/connexion" class="hidden sm:inline-flex px-3 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white">
+                    Se connecter
+                </a>
+                <a href="/contact" class="px-3 py-2 rounded-xl border border-slate-700 hover:border-slate-500 text-xs font-semibold text-slate-200 transition-colors">
+                    Demander une démo
+                </a>
+                <a href="/inscription" class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-colors">
+                    Créer mon compte
+                </a>
+            </div>
+        </div>
+    </header>
+
+    <!-- 1. Présentation & Problèmes Résolus -->
+    <section class="py-12 lg:py-16 border-b border-white/[0.06]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+            <div class="lg:col-span-7 space-y-5">
+                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs font-semibold">
+                    Solution dédiée aux entreprises marocaines
+                </div>
+                <h1 class="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-white leading-[1.15]">
+                    Trouvez les marchés publics qui correspondent réellement à votre entreprise.
+                </h1>
+                <p class="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl">
+                    Bergag surveille les bons de commande (BDC) et les appels d’offres (AO) au Maroc, identifie les consultations adaptées à votre activité et accompagne vos équipes pour décider, chiffrer et préparer vos réponses.
+                </p>
+                <div class="flex flex-wrap items-center gap-3 pt-1">
+                    <a href="/inscription" class="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-bold transition-colors">
+                        Créer un compte gratuit &rarr;
+                    </a>
+                    <a href="/contact" class="px-5 py-3 rounded-xl bg-[#11141b] hover:bg-slate-800 border border-white/10 text-sm font-semibold text-white transition-colors">
+                        Demander une démonstration
+                    </a>
+                </div>
+            </div>
+
+            <div class="lg:col-span-5 bg-[#11141b] border border-white/[0.08] rounded-3xl p-6 space-y-4">
+                <h2 class="text-sm font-bold text-white uppercase tracking-wider text-emerald-400">Problèmes résolus au quotidien</h2>
+                <ul class="space-y-3 text-xs text-slate-300">
+                    <li class="flex items-start gap-2.5"><span class="text-emerald-400 font-bold">1.</span><span><strong>Ne plus manquer de consultation :</strong> finies les vérifications irrégulières et tardives sur le portail public.</span></li>
+                    <li class="flex items-start gap-2.5"><span class="text-emerald-400 font-bold">2.</span><span><strong>Qualifier en quelques secondes :</strong> identifier si les articles et prestations correspondent vraiment à votre savoir-faire.</span></li>
+                    <li class="flex items-start gap-2.5"><span class="text-emerald-400 font-bold">3.</span><span><strong>Chiffrer avec visibilité :</strong> estimer coûts, transport et marges en s’appuyant sur l’historique des prix attribués.</span></li>
+                    <li class="flex items-start gap-2.5"><span class="text-emerald-400 font-bold">4.</span><span><strong>Coordonner la préparation :</strong> suivre les devis fournisseurs, pièces administratives et échéances en équipe.</span></li>
+                </ul>
+            </div>
+        </div>
+    </section>
+
+    <!-- 2. Bergag et le Portail Officiel -->
+    <section class="py-12 border-b border-white/[0.06] bg-[#0e1117]/50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            <div class="max-w-3xl space-y-2">
+                <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Complémentarité</div>
+                <h2 class="text-2xl font-extrabold text-white">Le portail officiel publie les opportunités. Bergag vous aide à mieux les exploiter.</h2>
+                <p class="text-xs sm:text-sm text-slate-400">
+                    Bergag est un outil indépendant d’analyse et d’organisation commerciale (édité par NexenFlow). Il ne remplace pas le Portail Marocain des Marchés Publics ni les vérifications réglementaires effectuées par votre entreprise.
+                </p>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div class="p-6 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-2">
+                    <div class="text-xs font-bold uppercase tracking-wider text-slate-400">Portail officiel (marchespublics.gov.ma)</div>
+                    <h3 class="text-base font-bold text-white">Publication &amp; dépôt réglementaire</h3>
+                    <p class="text-xs text-slate-400 leading-relaxed">
+                        Publier les avis officiels, consulter les attributions, télécharger les dossiers réglementaires et effectuer le dépôt électronique des plis.
+                    </p>
+                </div>
+                <div class="p-6 rounded-3xl bg-[#11141b] border border-emerald-500/35 space-y-2">
+                    <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Bergag</div>
+                    <h3 class="text-base font-bold text-white">Ciblage, chiffrage &amp; préparation d’équipe</h3>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        Filtrer selon votre activité, comprendre l’essentiel de chaque avis, estimer les marges à partir des prix passés et organiser la préparation du dossier jusqu’au dépôt.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 3. Comment ça marche & 4. Fonctionnalités -->
+    <section id="fonctionnalites" class="py-12 lg:py-16 border-b border-white/[0.06]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+            <div class="max-w-2xl space-y-2">
+                <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Fonctionnement</div>
+                <h2 class="text-2xl sm:text-3xl font-extrabold text-white">Découvrir &rarr; Analyser &rarr; Décider &rarr; Préparer</h2>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+                <div class="p-5 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-2.5">
+                    <div class="text-lg">🔎</div>
+                    <h3 class="text-sm font-bold text-white">Veille ciblée BDC &amp; AO</h3>
+                    <p class="text-xs text-slate-400 leading-relaxed">
+                        Suivi automatisé des Bons de commande (BDC) et Appels d’offres (AO) classés par score de pertinence pour votre activité.
+                    </p>
+                </div>
+                <div class="p-5 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-2.5">
+                    <div class="text-lg">✅</div>
+                    <h3 class="text-sm font-bold text-white">Analyse GO / NO-GO</h3>
+                    <p class="text-xs text-slate-400 leading-relaxed">
+                        Identification claire des exigences techniques, pièces obligatoires, délais et points de vigilance avant d’engager vos ressources.
+                    </p>
+                </div>
+                <div class="p-5 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-2.5">
+                    <div class="text-lg">🧮</div>
+                    <h3 class="text-sm font-bold text-white">Chiffrage &amp; Prix attribués</h3>
+                    <p class="text-xs text-slate-400 leading-relaxed">
+                        Simulateur de coûts et marges éclairé par l’historique des attributions publiques et l’intensité concurrentielle.
+                    </p>
+                </div>
+                <div class="p-5 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-2.5">
+                    <div class="text-lg">📁</div>
+                    <h3 class="text-sm font-bold text-white">Préparation des dossiers</h3>
+                    <p class="text-xs text-slate-400 leading-relaxed">
+                        Liste de contrôle, demandes de devis fournisseurs, documents préremplis avec l’Identifiant Commun de l’Entreprise (ICE) et suivi en équipe.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 5. Exemple Réel Anonymisé -->
+    <section id="exemple" class="py-12 lg:py-16 border-b border-white/[0.06]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            <div class="max-w-3xl space-y-2">
+                <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Démonstration concrète</div>
+                <h2 class="text-2xl sm:text-3xl font-extrabold text-white">Comment Bergag traite une consultation de bout en bout</h2>
+                <p class="text-xs text-slate-400">
+                    Illustration anonymisée à titre d’exemple (entreprise fournissant du matériel informatique) — libellé et montants indicatifs.
+                </p>
+            </div>
+
+            <div class="bg-[#11141b] border border-white/[0.08] rounded-3xl p-6 sm:p-8 space-y-6">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
+                    <div>
+                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Bon de commande &bull; Exemple illustré</span>
+                        <h3 class="text-base font-bold text-white mt-1.5">Fourniture de serveurs et équipements de stockage</h3>
+                        <p class="text-xs text-slate-400">Établissement public &bull; Domaine : Matériel informatique et réseaux</p>
+                    </div>
+                    <div class="px-4 py-2 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-center shrink-0">
+                        <div class="text-[10px] font-bold uppercase text-emerald-300">Décision suggérée</div>
+                        <div class="text-lg font-black text-emerald-400">GO</div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+                    <div class="p-4 rounded-2xl bg-[#0a0c10] border border-white/[0.06] space-y-1">
+                        <div class="font-bold text-white">1. Correspondance avec votre activité</div>
+                        <p class="text-slate-400">Articles alignés sur vos gammes déclarées : serveurs, stockage et réseaux.</p>
+                    </div>
+                    <div class="p-4 rounded-2xl bg-[#0a0c10] border border-white/[0.06] space-y-1">
+                        <div class="font-bold text-white">2. Éligibilité &amp; faisabilité</div>
+                        <p class="text-slate-400">Lieu de livraison, délai de réponse, conditions techniques et pièces administratives identifiées.</p>
+                    </div>
+                    <div class="p-4 rounded-2xl bg-[#0a0c10] border border-white/[0.06] space-y-1">
+                        <div class="font-bold text-white">3. Évaluation financière</div>
+                        <p class="text-slate-400">Estimation du coût d’achat, du transport, de l’installation et de la marge cible.</p>
+                    </div>
+                    <div class="p-4 rounded-2xl bg-[#0a0c10] border border-white/[0.06] space-y-1">
+                        <div class="font-bold text-white">4. Concurrence historique</div>
+                        <p class="text-slate-400">Consultation des attributions comparables passées (avec dates sources et limites d’estimation).</p>
+                    </div>
+                    <div class="p-4 rounded-2xl bg-[#0a0c10] border border-white/[0.06] space-y-1">
+                        <div class="font-bold text-white">5. Décision encadrée</div>
+                        <p class="text-slate-400">Passage en étude détaillée, sous réserve de vérification des pièces originales et de la capacité réelle de l’entreprise.</p>
+                    </div>
+                    <div class="p-4 rounded-2xl bg-[#0a0c10] border border-white/[0.06] space-y-1">
+                        <div class="font-bold text-white">6. Préparation du dossier</div>
+                        <p class="text-slate-400">Liste des tâches, consultations fournisseurs et documents administratifs prêts pour vérification finale.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 6. Secteurs Couverts -->
+    <section id="secteurs" class="py-12 lg:py-16 border-b border-white/[0.06]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div class="space-y-1.5">
+                    <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Couverture Sectorielle</div>
+                    <h2 class="text-2xl font-extrabold text-white">Secteurs d’activité pris en charge</h2>
+                    <p class="text-xs text-slate-400">Sélectionnez votre secteur dès l’inscription gratuite pour recevoir uniquement les consultations pertinentes.</p>
+                </div>
+                <a href="/inscription" class="text-xs font-bold text-emerald-400 hover:text-emerald-300 shrink-0">
+                    Choisir mon secteur lors de l’inscription &rarr;
+                </a>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                {% for sec in public_sectors %}
+                <a href="/inscription?sector={{ sec.id }}"
+                   class="p-4 rounded-2xl bg-[#11141b] border border-white/[0.08] hover:border-emerald-500/40 transition-colors space-y-1.5 block">
+                    <div class="text-2xl">{{ sec.icon }}</div>
+                    <div class="text-xs font-bold text-white">{{ sec.name }}</div>
+                    <p class="text-[11px] text-slate-400 line-clamp-2">{{ sec.description }}</p>
+                </a>
+                {% endfor %}
+            </div>
+        </div>
+    </section>
+
+    <!-- 7. Sources, Fiabilité & Précision Réglementaire -->
+    <section id="sources" class="py-12 lg:py-16 border-b border-white/[0.06] bg-[#0e1117]/50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="p-6 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-3">
+                <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Sources &amp; Actualisation</div>
+                <h3 class="text-lg font-bold text-white">Origine des données et fréquence de mise à jour</h3>
+                <p class="text-xs text-slate-300 leading-relaxed">
+                    Les données sont collectées à partir des publications publiques de la <strong>Trésorerie Générale du Royaume (TGR)</strong> et du <strong>Portail Marocain des Marchés Publics</strong>.
+                </p>
+                <p class="text-xs text-slate-400 leading-relaxed">
+                    Bergag assure une surveillance automatisée des publications avec actualisation régulière tout au long de la journée, envoi d’un récapitulatif quotidien le matin et affichage systématique de la date de dernière vérification sur chaque vue.
+                </p>
+            </div>
+
+            <div class="p-6 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-3">
+                <div class="text-xs font-bold uppercase tracking-wider text-amber-400">Cadre réglementaire &bull; Décret n° 2-22-431</div>
+                <h3 class="text-lg font-bold text-white">Indicateur de suivi du seuil réglementaire (Article 91)</h3>
+                <p class="text-xs text-slate-300 leading-relaxed">
+                    Conformément au décret n° 2-22-431 (Article 91), le plafond de 500 000 MAD TTC pour les bons de commande s’apprécie par <strong>année budgétaire</strong>, selon des <strong>prestations de même nature</strong> et par <strong>ordonnateur ou sous-ordonnateur</strong>.
+                </p>
+                <p class="text-xs text-slate-400 leading-relaxed">
+                    L’indicateur Bergag affiche l’entité acheteuse, la nature des prestations, l’année budgétaire et distingue les montants confirmés des montants estimés. Il constitue un outil d’aide à la prospection et non une certification juridique officielle du solde disponible.
+                </p>
+                <a href="https://www.tgr.gov.ma/wps/wcm/connect/1f3081fc-2d01-41de-8339-9a2c7de0480f/DECRET%2B2-22-431%2BFR.pdf?CACHEID=1f3081fc-2d01-41de-8339-9a2c7de0480f&MOD=AJPERES"
+                   target="_blank" rel="noopener noreferrer"
+                   class="inline-block text-xs font-semibold text-emerald-400 hover:underline">
+                    Consulter le texte officiel sur le portail de la TGR &nearrow;
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- 8. Offres & Conditions -->
+    <section id="offres" class="py-12 lg:py-16 border-b border-white/[0.06]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div class="max-w-3xl space-y-2">
+                <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Offres &amp; Conditions</div>
+                <h2 class="text-2xl sm:text-3xl font-extrabold text-white">Accès gratuit pendant le lancement, puis formule adaptée à votre entreprise</h2>
+                <p class="text-xs sm:text-sm text-slate-400">
+                    Inscription gratuite, sans carte bancaire. Vos informations légales (Identifiant Commun de l’Entreprise — ICE, Registre du Commerce — RC) sont demandées uniquement lorsque vous souhaitez compléter votre profil d’entreprise et préremplir vos documents.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <div class="p-6 rounded-3xl bg-[#11141b] border border-white/[0.08] flex flex-col justify-between space-y-4">
+                    <div class="space-y-2">
+                        <div class="text-sm font-bold text-white">Starter (Offre gratuite)</div>
+                        <div class="text-xs text-slate-400">Accès continu après la période de lancement.</div>
+                        <ul class="space-y-2 text-xs text-slate-300 pt-2 border-t border-white/[0.06]">
+                            <li>✓ 1 utilisateur &amp; 1 secteur principal</li>
+                            <li>✓ Consultation des BDC et AO avec score de pertinence</li>
+                            <li>✓ Quotas mensuels découverte (3 analyses détaillées, 2 dossiers préparés)</li>
+                            <li>✓ Récapitulatif hebdomadaire par e-mail</li>
+                        </ul>
+                    </div>
+                    <a href="/inscription" class="py-2.5 px-4 rounded-xl border border-slate-700 hover:border-slate-500 text-center text-xs font-semibold text-white">
+                        Créer un compte gratuit
+                    </a>
+                </div>
+
+                <div class="p-6 rounded-3xl bg-slate-900 border-2 border-emerald-500 flex flex-col justify-between space-y-4">
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-sm font-bold text-white">Pro PME</span>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500 text-slate-950">30 jours offerts au lancement</span>
+                        </div>
+                        <div class="text-xs text-emerald-200/90">Activé automatiquement à l’inscription pour tester l’outil complet en conditions réelles.</div>
+                        <ul class="space-y-2 text-xs text-slate-200 pt-2 border-t border-white/[0.08]">
+                            <li>✓ Jusqu’à 5 utilisateurs &amp; 3 secteurs</li>
+                            <li>✓ Préparation de dossiers et chiffrage complets</li>
+                            <li>✓ Indicateur de suivi Article 91 &amp; prix attribués</li>
+                            <li>✓ Alertes quotidiennes par e-mail et notifications</li>
+                        </ul>
+                    </div>
+                    <a href="/inscription" class="py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-center text-xs font-bold text-slate-950">
+                        Démarrer la période gratuite &rarr;
+                    </a>
+                </div>
+
+                <div class="p-6 rounded-3xl bg-[#11141b] border border-white/[0.08] flex flex-col justify-between space-y-4">
+                    <div class="space-y-2">
+                        <div class="text-sm font-bold text-white">Entreprise Sur Mesure</div>
+                        <div class="text-xs text-slate-400">Conditions alignées par e-mail et lors d’une rencontre en personne selon vos volumes.</div>
+                        <ul class="space-y-2 text-xs text-slate-300 pt-2 border-t border-white/[0.06]">
+                            <li>✓ Équipe multi-utilisateurs et secteurs illimités</li>
+                            <li>✓ Paramétrage des activités avec notre équipe</li>
+                            <li>✓ Démonstration et accompagnement au démarrage</li>
+                            <li>✓ Facturation annuelle par virement ou bon de commande</li>
+                        </ul>
+                    </div>
+                    <a href="/contact" class="py-2.5 px-4 rounded-xl border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-center text-xs font-semibold text-indigo-200">
+                        Demander une offre B2B &rarr;
+                    </a>
+                </div>
+            </div>
+
+            <!-- Transparent Policy Clarification -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                <div class="p-4 rounded-2xl bg-[#11141b] border border-white/[0.07] space-y-1">
+                    <div class="font-bold text-white">Que se passe-t-il après les 30 jours ?</div>
+                    <p class="text-slate-400">Aucun passage automatique en facturation payante. Sans souscription de votre part, votre compte bascule sur l’offre gratuite Starter.</p>
+                </div>
+                <div class="p-4 rounded-2xl bg-[#11141b] border border-white/[0.07] space-y-1">
+                    <div class="font-bold text-white">Mes dossiers restent-ils accessibles ?</div>
+                    <p class="text-slate-400">Oui. Toutes vos opportunités sauvegardées, votre fiche entreprise et vos dossiers préparés restent conservés et consultables.</p>
+                </div>
+                <div class="p-4 rounded-2xl bg-[#11141b] border border-white/[0.07] space-y-1">
+                    <div class="font-bold text-white">Comment sont fixés les tarifs B2B ?</div>
+                    <p class="text-slate-400">Les conditions commerciales sont définies ensemble par e-mail et lors d’une rencontre en personne (ou visio) selon la taille de votre équipe et vos secteurs.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 9. FAQ & Confiance -->
+    <section id="faq" class="py-12 lg:py-16 border-b border-white/[0.06]">
+        <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            <div class="text-center space-y-1">
+                <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Questions fréquentes &amp; Confiance</div>
+                <h2 class="text-2xl font-extrabold text-white">Tout savoir avant de démarrer</h2>
+            </div>
+
+            <div class="space-y-3 text-xs">
+                <div class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-1.5">
+                    <div class="font-bold text-white">Qui opère la plateforme Bergag ?</div>
+                    <p class="text-slate-400">Bergag est une solution éditée par NexenFlow. Notre équipe est joignable directement via <a href="/contact" class="text-emerald-400 underline">la page Contact commercial</a> ou par e-mail à <a href="mailto:bergag@nexenflow.com" class="text-emerald-400 underline">bergag@nexenflow.com</a>.</p>
+                </div>
+                <div class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-1.5">
+                    <div class="font-bold text-white">Mes chiffrages et marges sont-ils visibles par d’autres entreprises ?</div>
+                    <p class="text-slate-400">Non. Chaque entreprise dispose d’un espace strictement cloisonné. Vos coûts, marges, devis fournisseurs et informations légales restent privés à votre organisation.</p>
+                </div>
+                <div class="p-5 rounded-2xl bg-[#11141b] border border-white/[0.08] space-y-1.5">
+                    <div class="font-bold text-white">Bergag permet-il de déposer directement l’offre sur le portail officiel ?</div>
+                    <p class="text-slate-400">Le dépôt réglementaire s’effectue toujours sur le Portail Marocain des Marchés Publics officiel. Bergag prépare vos calculs, vérifications et pièces pour vous faire gagner du temps avant le dépôt.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 10. Footer & Contact CTA -->
+    <footer class="py-10 bg-[#0e1117]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-5">
+            <div class="space-y-1 text-center md:text-left">
+                <div class="text-sm font-bold text-white">Prêt à structurer votre veille marchés publics ?</div>
+                <div class="text-xs text-slate-400">Bergag, une solution NexenFlow &bull; Décret n° 2-22-431</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <a href="/contact" class="px-4 py-2.5 rounded-xl border border-white/10 hover:bg-white/[0.06] text-xs font-semibold text-white">
+                    Contact commercial
+                </a>
+                <a href="/inscription" class="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold">
+                    Créer mon compte gratuitement &rarr;
+                </a>
+            </div>
+        </div>
+    </footer>
+</div>
+{% endblock %}

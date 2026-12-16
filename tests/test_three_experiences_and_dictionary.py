@@ -1,0 +1,295 @@
+"""Verification tests for the 3-experience architecture (/, /decouvrir, /app), B2B contact, password reset, onboarding persistence, and sector dictionary quality."""
+
+from importlib.machinery import SourceFileLoader
+import sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+import uuid
+
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from src.api.auth import create_password_reset_token, create_session_token, invalidate_auth_user_cache
+from src.api.main import app
+from src.api.routes import auth as auth_routes
+from src.database.session import get_db_session
+from src.models.base import Base
+from src.models.tenant import B2BContactRequest
+from src.models.user import User as DBUser
+from src.profiles.loader import load_all_profiles
+from src.profiles.validator import validate_profile_dictionary
+
+
+@compiles(PG_UUID, "sqlite")
+def _compile_pg_uuid_sqlite(type_, compiler, **kw):
+    return "CHAR(32)"
+
+
+class _SyncToAsyncSession:
+    def __init__(self, sync_session):
+        self._s = sync_session
+
+    def add(self, obj):
+        self._s.add(obj)
+
+    async def execute(self, stmt, params=None):
+        return self._s.execute(stmt, params or {})
+
+    async def flush(self):
+        self._s.flush()
+
+    async def commit(self):
+        self._s.commit()
+
+    async def rollback(self):
+        self._s.rollback()
+
+    async def refresh(self, obj):
+        self._s.refresh(obj)
+
+
+@pytest.fixture
+def sqlite_db():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    sync_sess = SessionLocal()
+
+    async def _override_db():
+        yield _SyncToAsyncSession(sync_sess)
+
+    app.dependency_overrides[get_db_session] = _override_db
+    auth_routes._REGISTER_ATTEMPTS.clear()
+    try:
+        yield sync_sess
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+        auth_routes._REGISTER_ATTEMPTS.clear()
+        invalidate_auth_user_cache()
+        sync_sess.close()
+        engine.dispose()
+
+
+def test_quick_access_home_excludes_app_and_dev_jargon():
+    client = TestClient(app)
+    res = client.get("/")
+    assert res.status_code == 200
+    assert "bergag." in res.text
+    assert "Se connecter" in res.text
+    assert "Créer un compte gratuitement" in res.text
+    assert "/decouvrir" in res.text
+    assert "/contact" in res.text
+    assert "/mot-de-passe-oublie" in res.text
+
+    # No application DOM or developer terminology leaked on /
+    for forbidden in (
+        "dashboardApp()",
+        "PostgreSQL",
+        "Séquence X",
+        "Studio Expert",
+        "YAML",
+        "DCE Inbox",
+        "Article 91",
+    ):
+        assert forbidden not in res.text, f"Unexpected internal marker '{forbidden}' on /"
+
+
+def test_authenticated_user_opening_home_redirects_to_app(sqlite_db):
+    client = TestClient(app)
+    token = create_session_token("analyst@bergag.ma", "analyst")
+    client.cookies.set("bergag_session", token)
+    res = client.get("/", follow_redirects=False)
+    assert res.status_code == 302
+    assert res.headers["location"] == "/app"
+
+
+def test_discover_page_jargon_free_with_legal_and_portal_clarity():
+    client = TestClient(app)
+    res = client.get("/decouvrir")
+    assert res.status_code == 200
+    assert "Le portail officiel publie les opportunités" in res.text
+    assert "Indicateur de suivi du seuil réglementaire" in res.text
+    assert "Bergag, une solution NexenFlow" in res.text
+    assert "bergag@nexenflow.com" in res.text
+
+    for forbidden in ("PostgreSQL", "Séquence X", "Studio Expert", "Score Cascade", "Competitor Radar", "YAML", "JSON", "DCE Inbox"):
+        assert forbidden not in res.text, f"Developer jargon '{forbidden}' leaked on /decouvrir"
+
+    # Alias redirects work cleanly
+    for alias in ("/fonctionnalites", "/tarifs", "/secteurs"):
+        r = client.get(alias, follow_redirects=False)
+        assert r.status_code == 302
+        assert r.headers["location"].startswith("/decouvrir#")
+
+
+def test_app_route_noindex_and_business_labels():
+    client = TestClient(app)
+    res = client.get("/app")
+    assert res.status_code == 200
+    assert res.headers.get("x-robots-tag") == "noindex, nofollow"
+    assert "Opportunités" in res.text
+    assert "Prix attribués &amp; Concurrence" in res.text
+    assert "Paramètres de mon entreprise" in res.text
+    assert 'href="/app/aide"' in res.text
+
+    help_res = client.get("/app/aide")
+    assert help_res.status_code == 200
+    assert help_res.headers.get("x-robots-tag") == "noindex, nofollow"
+
+    robots = client.get("/robots.txt")
+    assert robots.status_code == 200
+    assert "Disallow: /app" in robots.text
+    assert "Allow: /decouvrir" in robots.text
+
+    sitemap = client.get("/sitemap.xml")
+    assert sitemap.status_code == 200
+    assert "/decouvrir</loc>" in sitemap.text
+    assert "/app</loc>" not in sitemap.text
+
+
+def test_public_contact_demo_persistence_and_honeypot(sqlite_db):
+    client = TestClient(app)
+    assert client.get("/contact").status_code == 200
+    assert client.get("/conditions").status_code == 200
+    assert client.get("/confidentialite").status_code == 200
+
+    bot = client.post(
+        "/api/public/contact-demo",
+        json={
+            "company_name": "Spam Corp",
+            "contact_name": "Bot",
+            "email": "bot@spam.ma",
+            "website": "http://spam.example",
+        },
+    )
+    assert bot.status_code == 400
+
+    res = client.post(
+        "/api/public/contact-demo",
+        json={
+            "company_name": "Atlas Réseaux",
+            "contact_name": "Karim Bennani",
+            "email": "k.bennani@atlas-reseaux.ma",
+            "phone": "+212600000000",
+            "preferred_channel": "rencontre",
+            "activity_summary": "Veille BDC et AO matériel informatique",
+        },
+    )
+    assert res.status_code == 201
+    assert res.json()["reference"].startswith("B2B-")
+
+    saved = sqlite_db.execute(select(B2BContactRequest)).scalar_one()
+    assert saved.email == "k.bennani@atlas-reseaux.ma"
+    assert saved.preferred_channel == "rencontre"
+
+
+def test_onboarding_persistence_and_password_reset_flow(sqlite_db):
+    client = TestClient(app)
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "email": "user@pme-maroc.ma",
+            "password": "OldPassword2026!",
+            "company_name": "PME Maroc",
+            "sector_slug": "it_hardware",
+        },
+    )
+    assert reg.status_code == 201
+    token = reg.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Dismiss onboarding persistently on user account
+    patch_res = client.patch("/api/auth/me/onboarding", headers=headers, json={"dismissed": True})
+    assert patch_res.status_code == 200
+    assert patch_res.json()["onboarding_dismissed"] is True
+
+    me_res = client.get("/api/auth/me", headers=headers)
+    assert me_res.status_code == 200
+    assert me_res.json()["onboarding_dismissed"] is True
+
+    # Forgot password returns anti-enumeration response
+    fp_res = client.post("/api/auth/forgot-password", json={"email": "user@pme-maroc.ma"})
+    assert fp_res.status_code == 200
+
+    # Reset password via signed token updates password and bumps token_version
+    db_user = sqlite_db.execute(select(DBUser).where(DBUser.email == "user@pme-maroc.ma")).scalar_one()
+    reset_tok = create_password_reset_token(db_user.email, token_version=db_user.token_version)
+    rst_res = client.post(
+        "/api/auth/reset-password",
+        json={"token": reset_tok, "new_password": "NewStrongPassword2026!"},
+    )
+    assert rst_res.status_code == 200
+
+    # Reusing the same reset token fails
+    reuse_res = client.post(
+        "/api/auth/reset-password",
+        json={"token": reset_tok, "new_password": "AnotherPassword2026!"},
+    )
+    assert reuse_res.status_code == 400
+
+    # Login succeeds with the new password
+    login_res = client.post(
+        "/api/auth/login",
+        json={"username_or_email": "user@pme-maroc.ma", "password": "NewStrongPassword2026!"},
+    )
+    assert login_res.status_code == 200
+
+
+def test_all_sector_dictionaries_pass_quality_validation():
+    profiles = load_all_profiles(include_inactive=True)
+    assert len(profiles) >= 10
+    for prof in profiles:
+        issues = validate_profile_dictionary(prof.model_dump())
+        assert issues == [], f"Profile {prof.profile_id} has dictionary issues: {issues}"
+
+    # Verify validator catches bad tokens while keeping legitimate technical acronyms
+    bad = validate_profile_dictionary({
+        "catalog": [
+            {
+                "id": "test-item",
+                "synonyms_fr": ["a", "12345", "achat"],
+                "technical_keywords": ["NAS", "SSD", "2U", "PC"],
+            }
+        ]
+    })
+    assert len(bad) == 3
+
+    good = validate_profile_dictionary({
+        "catalog": [
+            {
+                "id": "servers",
+                "synonyms_fr": ["serveurs informatiques", "serveur rack"],
+                "technical_keywords": ["NAS", "SSD", "2U", "RJ45", "Xeon", "RAID"],
+            }
+        ]
+    })
+    assert good == []
+
+
+def test_migration_028_adds_contact_and_onboarding_columns():
+    fake_op = MagicMock()
+    fake_bind = MagicMock()
+    fake_op.get_bind.return_value = fake_bind
+    fake_inspector = MagicMock()
+    fake_inspector.get_table_names.return_value = ["users"]
+    fake_inspector.get_columns.return_value = [{"name": "id"}, {"name": "email"}]
+
+    with patch.dict(sys.modules, {"alembic": SimpleNamespace(op=fake_op)}):
+        with patch("sqlalchemy.inspect", return_value=fake_inspector):
+            mod_028 = SourceFileLoader(
+                "m028", "alembic/versions/028_public_contact_and_onboarding.py"
+            ).load_module()
+            assert len(mod_028.revision) <= 32
+            mod_028.upgrade()
+
+    assert fake_op.add_column.call_count == 2
+    assert fake_op.create_table.call_count == 1

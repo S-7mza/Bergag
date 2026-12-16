@@ -1,0 +1,44 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Aide &amp; Guide de Démarrage &bull; Bergag{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-6" x-data="{ init() { $store.app.initAuth({ requireAuth: true }); } }">
+    <div class="bg-[#11141b] rounded-3xl border border-white/[0.08] p-6 space-y-2">
+        <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Assistance &amp; Tutoriel</div>
+        <h1 class="text-xl font-extrabold text-white">Prendre en main votre espace Bergag</h1>
+        <p class="text-xs text-slate-400">
+            Retrouvez ici les étapes clés pour surveiller vos opportunités quotidiennes, vérifier la pertinence d’un marché et préparer votre réponse en équipe.
+        </p>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="p-5 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-2">
+            <div class="text-sm font-bold text-white">1. Filtrer vos opportunités</div>
+            <p class="text-xs text-slate-400">Sélectionnez votre secteur principal dans la barre supérieure pour afficher les bons de commande et appels d’offres classés par score de pertinence.</p>
+            <a href="/app" class="inline-block text-xs font-semibold text-emerald-400 hover:underline">Ouvrir mes opportunités &rarr;</a>
+        </div>
+        <div class="p-5 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-2">
+            <div class="text-sm font-bold text-white">2. Analyser &amp; Chiffrer</div>
+            <p class="text-xs text-slate-400">Consultez la fiche de chaque consultation pour vérifier les exigences techniques, les attributions passées et estimer votre marge avant de décider GO ou NO-GO.</p>
+            <a href="/chiffrage" class="inline-block text-xs font-semibold text-emerald-400 hover:underline">Ouvrir le simulateur de chiffrage &rarr;</a>
+        </div>
+        <div class="p-5 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-2">
+            <div class="text-sm font-bold text-white">3. Préparer votre dossier</div>
+            <p class="text-xs text-slate-400">Complétez une seule fois votre profil entreprise (ICE, RC, CNSS) pour préremplir vos documents et coordonner la réponse dans votre suivi de dossiers.</p>
+            <a href="/admin/profil-entreprise" class="inline-block text-xs font-semibold text-emerald-400 hover:underline">Compléter mon profil entreprise &rarr;</a>
+        </div>
+    </div>
+
+    <div class="p-5 rounded-3xl bg-[#11141b] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="space-y-1">
+            <div class="text-sm font-bold text-white">Besoin d’un accompagnement ?</div>
+            <p class="text-xs text-slate-400">Notre équipe est joignable à <a href="mailto:bergag@nexenflow.com" class="text-emerald-400 underline">bergag@nexenflow.com</a> ou via notre page contact.</p>
+        </div>
+        <div class="flex items-center gap-2.5">
+            <a href="/contact" class="px-4 py-2 rounded-xl border border-white/10 text-xs font-semibold text-white hover:bg-white/[0.06]">Contacter l’équipe</a>
+            <a href="/app" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold">Retour au travail &rarr;</a>
+        </div>
+    </div>
+</div>
+{% endblock %}

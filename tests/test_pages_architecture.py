@@ -10,7 +10,7 @@ def test_all_feature_pages_render():
         ("/login", "Bergag Intelligence"),
         ("/profil", "Mon Profil"),
         ("/pipeline", "Pipeline de Suivi"),
-        ("/radar", "Radar &amp; Concurrence"),
+        ("/radar", "Prix attribués &amp; Concurrence"),
         ("/tuner", "Swipe &amp; Tune"),
         ("/chiffrage", "Simulateur de Prix"),
         ("/admin/ingestion", "Couverture Zéro-Perte"),
@@ -189,8 +189,9 @@ def test_stale_in_progress_batches_are_reconciled_and_abortable():
 
 
 def test_index_separates_admin_layer_to_dedicated_routes():
-    res = client.get("/")
+    res = client.get("/app")
     assert res.status_code == 200
+    assert res.headers.get("x-robots-tag") == "noindex, nofollow"
     assert "/static/js/pages/feed.js" in res.text
     for href in ('href="/admin/ingestion"', 'href="/pipeline"', 'href="/radar"', 'href="/tuner"'):
         assert href in res.text, f"Missing separated route link {href} in index.html"
@@ -284,7 +285,7 @@ def test_pwa_service_worker_and_plus_controls():
     assert manifest_data["display"] == "standalone"
     assert len(manifest_data["icons"]) >= 3
 
-    for route in ("/", "/radar"):
+    for route in ("/app", "/radar"):
         page = client.get(route)
         assert page.status_code == 200
         assert "/static/js/core/pwa.js" in page.text
@@ -482,7 +483,7 @@ def test_high_score_alerts_endpoint_and_pwa_fallback(monkeypatch):
 
 
 def test_home_smart_headroom_navigation():
-    page = client.get("/")
+    page = client.get("/app")
     assert page.status_code == 200
     assert 'id="smart-top-nav"' in page.text
     assert "overflow-x: clip" in page.text
@@ -613,7 +614,7 @@ def test_avis_and_ao_detail_pages_show_published_time():
 
 
 def test_home_theme_switcher_unified_inside_plus_menu():
-    home_html = client.get("/").text
+    home_html = client.get("/app").text
     assert "Passer au mode sombre (Black)" not in home_html
     assert "Apparence" in home_html
     assert "toggleTheme('light')" in home_html
@@ -790,7 +791,7 @@ def test_recalculate_scores_live_progress_ui_and_task_steps(monkeypatch):
     import src.core.redis_bus as redis_bus
     from src.workers.tasks import task_recalculate_scores
 
-    home = client.get("/")
+    home = client.get("/app")
     assert home.status_code == 200
     assert "$store.jobs" in home.text
     assert "/static/js/pages/feed.js" in home.text
@@ -1040,7 +1041,7 @@ console.log('MARKDOWN_OK');
 
 
 def test_profile_pill_and_auth_modal_synced_across_home_and_other_pages():
-    pages = ["/", "/pipeline", "/radar", "/tuner", "/profil", "/avis/409807", "/ao/10001065517"]
+    pages = ["/app", "/pipeline", "/radar", "/tuner", "/profil", "/avis/409807", "/ao/10001065517"]
     for url in pages:
         res = client.get(url)
         assert res.status_code == 200
@@ -1052,7 +1053,7 @@ def test_profile_pill_and_auth_modal_synced_across_home_and_other_pages():
         assert "Changer de compte" in html
         assert "Se déconnecter" in html
         assert "Mon Profil &amp; Préférences" in html
-        if url != "/":
+        if url != "/app":
             assert "$store.app.openAuthModal()" in html
             assert "Quitter" not in html
 
@@ -1254,7 +1255,7 @@ def test_phase0_phase1_tokens_icons_zebra_and_detail_layout():
         assert token in css_res.text
 
     # Home feed: SVG sprite, vector sector icons, and index-based zebra striping
-    home = client.get("/")
+    home = client.get("/app")
     assert home.status_code == 200
     assert 'id="i-monitor"' in home.text
     assert "profileIconHref" in home.text
