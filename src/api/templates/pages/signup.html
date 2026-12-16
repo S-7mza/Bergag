@@ -1,0 +1,21 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Créer votre espace &bull; Bergag{% endblock %}
+
+{% block head_scripts %}
+<script>
+    window.__BERGAG_STANDALONE_SIGNUP__ = true;
+</script>
+<script src="/static/js/core/landing_signup.js?v=20261216a"></script>
+{% endblock %}
+
+{% block shell %}
+<div x-init="
+    (async () => {
+        const ok = await $store.app.initAuth();
+        if (ok) window.location.href = '/';
+    })();
+">
+    {% include "partials/_landing_subscription.html" %}
+</div>
+{% endblock %}

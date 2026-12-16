@@ -989,6 +989,11 @@
 
                 init() {
                     window.__BERGAG_SHOW_TOAST__ = (msg, type, duration) => this.showToast(msg, type, duration);
+                    window.addEventListener('bergag:auth-success', (ev) => {
+                        if (ev?.detail?.user) {
+                            this._applyAuthenticatedSession(ev.detail, { isNewSignup: Boolean(ev.detail.onboarding) });
+                        }
+                    });
                     window.__bergagPullRefreshHandler = async () => {
                         if (!this.isAuthenticated) return;
                         const jobs = [this.fetchFeed({ forceRefresh: true }), this.fetchMarketPulse()];
@@ -2237,66 +2242,73 @@
                             this.loginError = data.detail || 'Identifiants incorrects.';
                             return;
                         }
-
-                        this.currentUser = data.user;
-                        this.isAuthenticated = true;
-                        this.showLoginForm = false;
-                        this.authModalOpen = false;
-                        this.loginForm = { username_or_email: '', password: '' };
-
-                        if (window.BergagAPI?.syncUserSession) {
-                            window.BergagAPI.syncUserSession(data.user, data.token);
-                        } else {
-                            localStorage.setItem('bergag_user', JSON.stringify(data.user));
-                            localStorage.setItem('bergag_token', data.token);
-                        }
-
-                        if (data.user?.default_profile) {
-                            this.selectedProfile = data.user.default_profile;
-                            try {
-                                if (window.BergagAPI?.setActiveProfile) {
-                                    window.BergagAPI.setActiveProfile(this.selectedProfile);
-                                } else {
-                                    localStorage.setItem('bergag_active_profile', this.selectedProfile);
-                                    localStorage.setItem('bergag_selected_profile', this.selectedProfile);
-                                }
-                            } catch (e) {}
-                        }
-
-                        await this.fetchProfiles();
-                        await this.fetchFeed({ forceRefresh: true });
-                        this.fetchPipeline();
-                        this.fetchMarketPulse();
-                        const notifStore = window.Alpine && typeof Alpine.store === 'function' ? Alpine.store('notifications') : null;
-                        if (notifStore && typeof notifStore.setSector === 'function') {
-                            notifStore.setSector(this.selectedProfile, { forceRefresh: true });
-                        }
-                        if (window.BergagPWA && typeof window.BergagPWA.setActiveProfile === 'function') {
-                            window.BergagPWA.setActiveProfile(this.selectedProfile, { forceRefresh: true });
-                        }
-                        this.recalcStudioPricing();
-                        this.checkUrlHash();
-                        if (this.currentUser?.is_platform_admin) {
-                            if (typeof this.fetchTeamUsers === 'function') this.fetchTeamUsers();
-                            this.startHeartbeatPolling();
-                            setTimeout(() => {
-                                if (this.isAuthenticated && this.currentUser?.is_platform_admin) {
-                                    this.runActiveAudit();
-                                }
-                            }, 1500);
-                        } else if (this.currentUser?.role === 'admin' && typeof this.fetchTeamUsers === 'function') {
-                            this.fetchTeamUsers();
-                        }
-
-                        if ((this.activeModule === 'crawler' || (this.activeModule === 'admin' && this.adminSection === 'crawler')) && !this.hasPermission('crawler:telemetry')) {
-                            this.activeModule = 'feed';
-                        }
-
-                        this.showToast(`Bienvenue ${data.user.full_name} — Rôle : ${data.user.role.toUpperCase()}`, 'success');
+                        await this._applyAuthenticatedSession(data, { isNewSignup: false });
                     } catch (e) {
                         this.loginError = 'Erreur réseau lors de la connexion.';
                     } finally {
                         this.loginLoading = false;
+                    }
+                },
+
+                async _applyAuthenticatedSession(data, { isNewSignup = false } = {}) {
+                    this.currentUser = data.user;
+                    this.isAuthenticated = true;
+                    this.showLoginForm = false;
+                    this.authModalOpen = false;
+                    this.loginForm = { username_or_email: '', password: '' };
+
+                    if (window.BergagAPI?.syncUserSession) {
+                        window.BergagAPI.syncUserSession(data.user, data.token);
+                    } else {
+                        localStorage.setItem('bergag_user', JSON.stringify(data.user));
+                        localStorage.setItem('bergag_token', data.token);
+                    }
+
+                    if (data.user?.default_profile) {
+                        this.selectedProfile = data.user.default_profile;
+                        try {
+                            if (window.BergagAPI?.setActiveProfile) {
+                                window.BergagAPI.setActiveProfile(this.selectedProfile);
+                            } else {
+                                localStorage.setItem('bergag_active_profile', this.selectedProfile);
+                                localStorage.setItem('bergag_selected_profile', this.selectedProfile);
+                            }
+                        } catch (e) {}
+                    }
+
+                    await this.fetchProfiles();
+                    await this.fetchFeed({ forceRefresh: true });
+                    this.fetchPipeline();
+                    this.fetchMarketPulse();
+                    const notifStore = window.Alpine && typeof Alpine.store === 'function' ? Alpine.store('notifications') : null;
+                    if (notifStore && typeof notifStore.setSector === 'function') {
+                        notifStore.setSector(this.selectedProfile, { forceRefresh: true });
+                    }
+                    if (window.BergagPWA && typeof window.BergagPWA.setActiveProfile === 'function') {
+                        window.BergagPWA.setActiveProfile(this.selectedProfile, { forceRefresh: true });
+                    }
+                    this.recalcStudioPricing();
+                    this.checkUrlHash();
+                    if (this.currentUser?.is_platform_admin) {
+                        if (typeof this.fetchTeamUsers === 'function') this.fetchTeamUsers();
+                        this.startHeartbeatPolling();
+                        setTimeout(() => {
+                            if (this.isAuthenticated && this.currentUser?.is_platform_admin) {
+                                this.runActiveAudit();
+                            }
+                        }, 1500);
+                    } else if (this.currentUser?.role === 'admin' && typeof this.fetchTeamUsers === 'function') {
+                        this.fetchTeamUsers();
+                    }
+
+                    if ((this.activeModule === 'crawler' || (this.activeModule === 'admin' && this.adminSection === 'crawler')) && !this.hasPermission('crawler:telemetry')) {
+                        this.activeModule = 'feed';
+                    }
+
+                    if (isNewSignup) {
+                        this.showToast(`Espace prêt pour ${data.tenant?.company_name || data.user.full_name} !`, 'success');
+                    } else {
+                        this.showToast(`Bienvenue ${data.user.full_name} — Rôle : ${data.user.role.toUpperCase()}`, 'success');
                     }
                 },
 

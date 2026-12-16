@@ -1,0 +1,286 @@
+/**
+ * Interactive 3-Step Social-Style Subscription & Landing Page Controller.
+ * Works both embedded on `/` (unauthenticated view) and standalone on `/inscription`.
+ */
+(function () {
+    const FALLBACK_SECTORS = [
+        { id: 'special_ai_hybrid', name: 'Solutions Numériques & IA', icon: '⚡', description: 'Digital, logiciels, matériel IT & services hybrides' },
+        { id: 'software_data', name: 'Logiciels, Web & Data', icon: '💻', description: 'Développement applicatif, cloud, ERP & cybersécurité' },
+        { id: 'it_hardware', name: 'Matériel Informatique & Réseaux', icon: '🖥️', description: 'Serveurs, postes de travail, switches & infrastructure' },
+        { id: 'cctv_security', name: 'Vidéosurveillance & Contrôle d’Accès', icon: '📹', description: 'Caméras IP, NVR, alarmes & sécurité électronique' },
+        { id: 'btp_construction', name: 'BTP, Génie Civil & Aménagement', icon: '🏗️', description: 'Travaux publics, gros œuvre, voirie & réhabilitation' },
+        { id: 'electricite_fluides', name: 'Électricité, Éclairage & Fluides', icon: '🔌', description: 'Câblage, solaire, climatisation & groupes électrogènes' },
+        { id: 'medical_pharma', name: 'Médical, Laboratoire & Pharma', icon: '🏥', description: 'Équipements hospitaliers, réactifs & consommables' },
+        { id: 'transport_vehicules', name: 'Transport, Véhicules & Logistique', icon: '🚚', description: 'Flotte auto, location, maintenance & acheminement' },
+        { id: 'nettoyage_gardiennage', name: 'Nettoyage, Hygiène & Gardiennage', icon: '🧹', description: 'Propreté des locaux, sécurité privée & espaces verts' },
+        { id: 'bureau_mobilier', name: 'Fournitures & Mobilier de Bureau', icon: '📑', description: 'Papeterie, mobilier ergonomique & impression' },
+        { id: 'etudes_conseil', name: 'Études, Audit & Conseil', icon: '📊', description: 'Assistance technique, maîtrise d’œuvre & formation' },
+        { id: 'communication_event', name: 'Communication & Événementiel', icon: '📢', description: 'Impression, signalétique, régie & campagnes' },
+    ];
+
+    const FALLBACK_REGIONS = [
+        'Tout le Maroc',
+        'Casablanca-Settat',
+        'Rabat-Salé-Kénitra',
+        'Tanger-Tétouan-Al Hoceïma',
+        'Marrakech-Safi',
+        'Fès-Meknès',
+        'Souss-Massa',
+        'Oriental',
+    ];
+
+    window.landingSignupWidget = function ({ standalone = false } = {}) {
+        return {
+            standalone,
+            mode: 'signup', // 'signup' | 'login'
+            step: 1,
+            loading: false,
+            error: '',
+            showPassword: false,
+            showAllSectors: false,
+
+            form: {
+                email: '',
+                password: '',
+                company_name: '',
+                sector_slug: 'special_ai_hybrid',
+                region: 'Tout le Maroc',
+                alerts_enabled: true,
+                website: '', // honeypot
+            },
+
+            loginForm: {
+                username_or_email: '',
+                password: '',
+                showPassword: false,
+            },
+
+            sectors: FALLBACK_SECTORS,
+            regions: FALLBACK_REGIONS,
+            pulse: {
+                active_bdc: null,
+                active_ao: null,
+                closing_24h: null,
+                total_awards: null,
+            },
+
+            init() {
+                try {
+                    const params = new URLSearchParams(window.location.search);
+                    const reqMode = (params.get('mode') || '').toLowerCase();
+                    if (reqMode === 'login') this.mode = 'login';
+                    const reqSector = (params.get('sector') || '').trim();
+                    if (reqSector) this.form.sector_slug = reqSector;
+                } catch (e) {}
+                this.loadLandingData();
+            },
+
+            async loadLandingData() {
+                try {
+                    const [optRes, pulseRes] = await Promise.allSettled([
+                        fetch('/api/auth/signup-options'),
+                        fetch('/api/analytics/market-pulse'),
+                    ]);
+                    if (optRes.status === 'fulfilled' && optRes.value.ok) {
+                        const opts = await optRes.value.json();
+                        if (Array.isArray(opts.sectors) && opts.sectors.length > 0) {
+                            this.sectors = opts.sectors;
+                        }
+                        if (Array.isArray(opts.regions) && opts.regions.length > 0) {
+                            this.regions = opts.regions;
+                        }
+                    }
+                    if (pulseRes.status === 'fulfilled' && pulseRes.value.ok) {
+                        const p = await pulseRes.value.json();
+                        this.pulse = {
+                            active_bdc: p.active_bdc ?? null,
+                            active_ao: p.active_ao ?? null,
+                            closing_24h: p.closing_24h ?? null,
+                            total_awards: p.total_awards ?? null,
+                        };
+                    }
+                } catch (e) {}
+            },
+
+            visibleSectors() {
+                if (this.showAllSectors) return this.sectors;
+                return this.sectors.slice(0, 8);
+            },
+
+            selectedSectorMeta() {
+                return (
+                    this.sectors.find((s) => s.id === this.form.sector_slug)
+                    || this.sectors[0]
+                    || { id: this.form.sector_slug, name: 'Secteur principal', icon: '🏷️' }
+                );
+            },
+
+            passwordStrength() {
+                const pwd = this.form.password || '';
+                if (!pwd) return { label: '', pct: 0, color: 'bg-slate-700' };
+                let score = 0;
+                if (pwd.length >= 8) score += 40;
+                if (pwd.length >= 12) score += 20;
+                if (/[A-Z]/.test(pwd) && /[a-z]/.test(pwd)) score += 20;
+                if (/[0-9]/.test(pwd) || /[^A-Za-z0-9]/.test(pwd)) score += 20;
+                if (score >= 80) return { label: 'Mot de passe solide', pct: 100, color: 'bg-emerald-500' };
+                if (score >= 50) return { label: 'Correct', pct: 66, color: 'bg-amber-400' };
+                return { label: '8 caractères minimum', pct: 33, color: 'bg-rose-500' };
+            },
+
+            switchMode(nextMode) {
+                this.mode = nextMode;
+                this.error = '';
+            },
+
+            pickSectorAndFocus(sectorId) {
+                this.form.sector_slug = sectorId;
+                this.mode = 'signup';
+                if (this.step < 2 && this.isValidEmail(this.form.email) && this.form.password.length >= 8) {
+                    this.step = 2;
+                }
+                const el = document.getElementById('signup-card');
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            },
+
+            isValidEmail(val) {
+                const cleaned = String(val || '').trim();
+                const at = cleaned.indexOf('@');
+                return at > 0 && cleaned.indexOf('.', at) > at + 1 && !cleaned.includes(' ');
+            },
+
+            nextStep() {
+                this.error = '';
+                if (this.step === 1) {
+                    if (!this.isValidEmail(this.form.email)) {
+                        this.error = 'Veuillez saisir une adresse email professionnelle valide.';
+                        return;
+                    }
+                    if ((this.form.password || '').length < 8) {
+                        this.error = 'Le mot de passe doit contenir au moins 8 caractères.';
+                        return;
+                    }
+                    this.step = 2;
+                    return;
+                }
+                if (this.step === 2) {
+                    if ((this.form.company_name || '').trim().length < 2) {
+                        this.error = 'Veuillez indiquer le nom de votre entreprise.';
+                        return;
+                    }
+                    this.step = 3;
+                }
+            },
+
+            prevStep() {
+                this.error = '';
+                if (this.step > 1) this.step -= 1;
+            },
+
+            _completeAuth(data) {
+                if (window.BergagAPI?.syncUserSession) {
+                    window.BergagAPI.syncUserSession(data.user, data.token);
+                    if (data.user?.default_profile) {
+                        window.BergagAPI.setActiveProfile(data.user.default_profile);
+                    }
+                } else {
+                    try {
+                        localStorage.setItem('bergag_user', JSON.stringify(data.user));
+                        localStorage.setItem('bergag_token', data.token);
+                    } catch (e) {}
+                }
+
+                if (this.standalone) {
+                    window.location.href = '/';
+                    return;
+                }
+                window.dispatchEvent(new CustomEvent('bergag:auth-success', { detail: data }));
+            },
+
+            async submitRegister() {
+                this.error = '';
+                if (!this.isValidEmail(this.form.email)) {
+                    this.step = 1;
+                    this.error = 'Veuillez saisir une adresse email professionnelle valide.';
+                    return;
+                }
+                if ((this.form.password || '').length < 8) {
+                    this.step = 1;
+                    this.error = 'Le mot de passe doit contenir au moins 8 caractères.';
+                    return;
+                }
+                if ((this.form.company_name || '').trim().length < 2) {
+                    this.step = 2;
+                    this.error = 'Veuillez indiquer le nom de votre entreprise.';
+                    return;
+                }
+
+                this.loading = true;
+                try {
+                    const res = await fetch('/api/auth/register', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'same-origin',
+                        body: JSON.stringify({
+                            email: this.form.email.trim(),
+                            password: this.form.password,
+                            company_name: this.form.company_name.trim(),
+                            sector_slug: this.form.sector_slug,
+                            region: this.form.region,
+                            alerts_enabled: Boolean(this.form.alerts_enabled),
+                            website: this.form.website || '',
+                        }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                        this.error = data.detail || `Inscription impossible (HTTP ${res.status}).`;
+                        if (res.status === 409) {
+                            this.loginForm.username_or_email = this.form.email.trim();
+                        }
+                        return;
+                    }
+                    this._completeAuth(data);
+                } catch (e) {
+                    this.error = 'Erreur réseau lors de la création de votre espace.';
+                } finally {
+                    this.loading = false;
+                }
+            },
+
+            async submitLogin() {
+                this.error = '';
+                const identifier = (this.loginForm.username_or_email || '').trim();
+                const password = this.loginForm.password || '';
+                if (!identifier || !password) {
+                    this.error = 'Veuillez saisir votre email (ou identifiant) et votre mot de passe.';
+                    return;
+                }
+
+                this.loading = true;
+                try {
+                    const res = await fetch('/api/auth/login', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'same-origin',
+                        body: JSON.stringify({ username_or_email: identifier, password }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                        this.error = data.detail || 'Identifiants incorrects.';
+                        return;
+                    }
+                    this._completeAuth(data);
+                } catch (e) {
+                    this.error = 'Erreur réseau lors de la connexion.';
+                } finally {
+                    this.loading = false;
+                }
+            },
+
+            formatStat(val, fallbackLabel) {
+                if (val === null || val === undefined) return fallbackLabel;
+                return Number(val).toLocaleString('fr-FR');
+            },
+        };
+    };
+})();

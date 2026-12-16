@@ -1,0 +1,476 @@
+<!-- Bergag Public Landing Page + Social-Style 3-Step Express Subscription -->
+<div x-data="landingSignupWidget({ standalone: Boolean(window.__BERGAG_STANDALONE_SIGNUP__) })"
+     class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col">
+
+    <!-- Minimal Landing Header -->
+    <header class="sticky top-0 z-30 bg-[#0e1117]/95 backdrop-blur-xl border-b border-white/[0.07]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4">
+            <a href="/" class="flex items-center gap-2.5 group">
+                <div class="w-9 h-9 rounded-xl bg-emerald-500 flex items-center justify-center font-extrabold text-base text-zinc-950 shadow-sm shadow-emerald-500/25">
+                    B
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="text-sm font-bold tracking-tight text-white">Bergag</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+                            Décret 2-22-431
+                        </span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 hidden sm:block">Intelligence Marchés Publics Maroc</p>
+                </div>
+            </a>
+
+            <nav class="hidden md:flex items-center gap-6 text-xs font-medium text-slate-400">
+                <a href="#how-it-works" class="hover:text-white transition-colors">Comment ça marche</a>
+                <a href="#sectors" class="hover:text-white transition-colors">Secteurs couverts</a>
+                <a href="#radar-advantage" class="hover:text-white transition-colors">Radar Art. 91</a>
+            </nav>
+
+            <div class="flex items-center gap-2">
+                <button type="button"
+                        @click="switchMode(mode === 'login' ? 'signup' : 'login'); document.getElementById('signup-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' })"
+                        class="px-3.5 py-2 rounded-xl border border-slate-800 hover:border-slate-700 bg-slate-900 text-xs font-semibold text-slate-200 transition-colors">
+                    <span x-text="mode === 'login' ? 'Créer un compte' : 'Se connecter'"></span>
+                </button>
+                <a href="#signup-card"
+                   @click="switchMode('signup')"
+                   class="hidden sm:inline-flex px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shadow-lg shadow-emerald-500/15 transition-colors">
+                    Démarrer en 30s
+                </a>
+            </div>
+        </div>
+    </header>
+
+    <!-- Hero Section: Value Proposition + Live 3-Step Subscription Card -->
+    <section class="relative overflow-hidden border-b border-white/[0.06]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+
+            <!-- Left: Solution Narrative & Live Market Pulse -->
+            <div class="lg:col-span-6 space-y-6 pt-2">
+                <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs font-semibold">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <span>Veille temps réel &bull; marchespublics.gov.ma &amp; TGR</span>
+                </div>
+
+                <h1 class="text-3xl sm:text-4xl lg:text-[2.65rem] font-extrabold tracking-tight text-white leading-[1.15]">
+                    Trouvez et gagnez les <span class="text-emerald-400">Bons de Commande &amp; Appels d’Offres</span> faits pour votre entreprise.
+                </h1>
+
+                <p class="text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl">
+                    Bergag scanne en continu les consultations publiques marocaines, calcule votre score de compatibilité technique en 60 secondes et vous alerte uniquement sur les dossiers rentables.
+                </p>
+
+                <!-- 3 Frictionless Promises -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div class="p-3 rounded-2xl bg-[#11141b] border border-white/[0.07] flex items-center gap-2.5">
+                        <span class="text-base">⚡</span>
+                        <div>
+                            <div class="font-bold text-white">Prêt en 30 sec</div>
+                            <div class="text-slate-400 text-[11px]">3 infos critiques seulement</div>
+                        </div>
+                    </div>
+                    <div class="p-3 rounded-2xl bg-[#11141b] border border-white/[0.07] flex items-center gap-2.5">
+                        <span class="text-base">🎯</span>
+                        <div>
+                            <div class="font-bold text-white">Scoring IA 4 étapes</div>
+                            <div class="text-slate-400 text-[11px]">Zéro bruit hors-secteur</div>
+                        </div>
+                    </div>
+                    <div class="p-3 rounded-2xl bg-[#11141b] border border-white/[0.07] flex items-center gap-2.5">
+                        <span class="text-base">🔒</span>
+                        <div>
+                            <div class="font-bold text-white">Espace isolé</div>
+                            <div class="text-slate-400 text-[11px]">Sans carte bancaire</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Live Platform Telemetry Strip -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                    <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
+                        <div class="text-lg sm:text-xl font-extrabold text-emerald-400 tabular-nums" x-text="formatStat(pulse.active_bdc, 'Live')"></div>
+                        <div class="text-[11px] text-slate-400 font-medium mt-0.5">BDC actifs suivis</div>
+                    </div>
+                    <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
+                        <div class="text-lg sm:text-xl font-extrabold text-indigo-400 tabular-nums" x-text="formatStat(pulse.active_ao, 'Live')"></div>
+                        <div class="text-[11px] text-slate-400 font-medium mt-0.5">Appels d’Offres</div>
+                    </div>
+                    <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
+                        <div class="text-lg sm:text-xl font-extrabold text-amber-400 tabular-nums" x-text="formatStat(pulse.closing_24h, '24h')"></div>
+                        <div class="text-[11px] text-slate-400 font-medium mt-0.5">Clôture &lt; 24h</div>
+                    </div>
+                    <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
+                        <div class="text-lg sm:text-xl font-extrabold text-cyan-400 tabular-nums" x-text="formatStat(pulse.total_awards, '340k+')"></div>
+                        <div class="text-[11px] text-slate-400 font-medium mt-0.5">Attributions Radar</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right: Embedded Social-Style 3-Step Subscription Card -->
+            <div class="lg:col-span-6 w-full max-w-lg lg:max-w-none mx-auto" id="signup-card">
+                <div class="bg-slate-900/95 border border-slate-800 rounded-3xl shadow-2xl p-5 sm:p-7 space-y-5">
+
+                    <!-- Mode Tabs -->
+                    <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-950 border border-slate-800">
+                        <button type="button"
+                                @click="switchMode('signup')"
+                                :class="mode === 'signup' ? 'bg-emerald-500 text-slate-950 font-bold shadow' : 'text-slate-400 hover:text-white font-medium'"
+                                class="py-2 rounded-xl text-xs transition-all">
+                            Créer mon espace
+                        </button>
+                        <button type="button"
+                                @click="switchMode('login')"
+                                :class="mode === 'login' ? 'bg-slate-800 text-white font-bold shadow' : 'text-slate-400 hover:text-white font-medium'"
+                                class="py-2 rounded-xl text-xs transition-all">
+                            Déjà inscrit ? Connexion
+                        </button>
+                    </div>
+
+                    <!-- Error Banner -->
+                    <div x-show="error" x-cloak role="alert" aria-live="polite"
+                         class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium flex items-start justify-between gap-2">
+                        <span x-text="error"></span>
+                        <button type="button" @click="error = ''" class="text-rose-300 hover:text-white leading-none">&times;</button>
+                    </div>
+
+                    <!-- ================= 3-STEP SOCIAL-STYLE SIGNUP FLOW ================= -->
+                    <form x-show="mode === 'signup'" @submit.prevent="step < 3 ? nextStep() : submitRegister()" class="space-y-5" novalidate>
+                        <!-- Honeypot field (hidden from humans) -->
+                        <div class="hidden" aria-hidden="true">
+                            <input type="text" tabindex="-1" autocomplete="off" x-model="form.website" />
+                        </div>
+
+                        <!-- Progress Header -->
+                        <div class="space-y-2">
+                            <div class="flex items-center justify-between text-[11px] font-semibold">
+                                <span class="text-emerald-400" x-text="'Étape ' + step + ' sur 3'"></span>
+                                <span class="text-slate-400" x-text="step === 1 ? 'Votre accès' : (step === 2 ? 'Entreprise &amp; Secteur' : 'Zone &amp; Alertes')"></span>
+                            </div>
+                            <div class="grid grid-cols-3 gap-1.5">
+                                <div class="h-1.5 rounded-full transition-colors" :class="step >= 1 ? 'bg-emerald-500' : 'bg-slate-800'"></div>
+                                <div class="h-1.5 rounded-full transition-colors" :class="step >= 2 ? 'bg-emerald-500' : 'bg-slate-800'"></div>
+                                <div class="h-1.5 rounded-full transition-colors" :class="step >= 3 ? 'bg-emerald-500' : 'bg-slate-800'"></div>
+                            </div>
+                        </div>
+
+                        <!-- STEP 1: Email & Password (Critical Only) -->
+                        <div x-show="step === 1" class="space-y-4">
+                            <div>
+                                <h2 class="text-base font-bold text-white">Démarrez votre veille gratuite</h2>
+                                <p class="text-xs text-slate-400 mt-0.5">Créez votre accès en 2 champs. Aucune paperasse administrative requise.</p>
+                            </div>
+
+                            <div class="space-y-1.5">
+                                <label for="signup-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                    Email professionnel
+                                </label>
+                                <input id="signup-email"
+                                       type="email"
+                                       x-model="form.email"
+                                       required
+                                       autocomplete="email"
+                                       placeholder="contact@votre-entreprise.ma"
+                                       class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                            </div>
+
+                            <div class="space-y-1.5">
+                                <label for="signup-password" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                    Mot de passe
+                                </label>
+                                <div class="relative">
+                                    <input id="signup-password"
+                                           :type="showPassword ? 'text' : 'password'"
+                                           x-model="form.password"
+                                           required
+                                           minlength="8"
+                                           autocomplete="new-password"
+                                           placeholder="8 caractères minimum"
+                                           class="w-full px-3.5 py-2.5 pr-16 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                                    <button type="button"
+                                            @click="showPassword = !showPassword"
+                                            class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400 hover:text-white">
+                                        <span x-text="showPassword ? 'Masquer' : 'Voir'"></span>
+                                    </button>
+                                </div>
+                                <div x-show="form.password.length > 0" x-cloak class="space-y-1 pt-1">
+                                    <div class="h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+                                        <div class="h-full transition-all duration-200"
+                                             :class="passwordStrength().color"
+                                             :style="'width:' + passwordStrength().pct + '%'"></div>
+                                    </div>
+                                    <div class="text-[11px] text-slate-400" x-text="passwordStrength().label"></div>
+                                </div>
+                            </div>
+
+                            <button type="submit"
+                                    class="w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors shadow-lg shadow-emerald-950/40 flex items-center justify-center gap-2">
+                                <span>Continuer</span>
+                                <span>&rarr;</span>
+                            </button>
+                        </div>
+
+                        <!-- STEP 2: Company Name + 1-Tap Sector Chips -->
+                        <div x-show="step === 2" x-cloak class="space-y-4">
+                            <div>
+                                <h2 class="text-base font-bold text-white">Personnalisez votre flux d’opportunités</h2>
+                                <p class="text-xs text-slate-400 mt-0.5">Indiquez votre entreprise et choisissez votre secteur principal.</p>
+                            </div>
+
+                            <div class="space-y-1.5">
+                                <label for="signup-company" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                    Nom de votre entreprise
+                                </label>
+                                <input id="signup-company"
+                                       type="text"
+                                       x-model="form.company_name"
+                                       required
+                                       autocomplete="organization"
+                                       placeholder="ex: Atlas Réseaux SARL"
+                                       class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                            </div>
+
+                            <div class="space-y-2">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Votre secteur principal</span>
+                                    <button type="button"
+                                            x-show="sectors.length > 8"
+                                            @click="showAllSectors = !showAllSectors"
+                                            class="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300">
+                                        <span x-text="showAllSectors ? 'Voir moins' : ('Voir tout (' + sectors.length + ')')"></span>
+                                    </button>
+                                </div>
+
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+                                    <template x-for="sec in visibleSectors()" :key="'step2-sec-' + sec.id">
+                                        <button type="button"
+                                                @click="form.sector_slug = sec.id"
+                                                :class="form.sector_slug === sec.id
+                                                    ? 'bg-emerald-500/15 border-emerald-500 text-white shadow-sm'
+                                                    : 'bg-slate-950 border-slate-800 hover:border-slate-700 text-slate-300'"
+                                                class="p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition-all">
+                                            <span class="text-lg shrink-0" x-text="sec.icon"></span>
+                                            <span class="text-xs font-semibold leading-tight line-clamp-2" x-text="sec.name"></span>
+                                        </button>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center gap-2.5 pt-1">
+                                <button type="button"
+                                        @click="prevStep()"
+                                        class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 text-xs font-semibold text-slate-300">
+                                    &larr; Retour
+                                </button>
+                                <button type="submit"
+                                        class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors flex items-center justify-center gap-2">
+                                    <span>Continuer</span>
+                                    <span>&rarr;</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- STEP 3: Smart Defaults (Region Chips & Morning Alerts) -->
+                        <div x-show="step === 3" x-cloak class="space-y-4">
+                            <div>
+                                <h2 class="text-base font-bold text-white">Dernier réglage avant votre espace</h2>
+                                <p class="text-xs text-slate-400 mt-0.5">Déjà pré-configuré pour démarrer tout de suite (modifiable à tout moment).</p>
+                            </div>
+
+                            <div class="space-y-2">
+                                <span class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Zone géographique ciblée</span>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <template x-for="reg in regions" :key="'reg-' + reg">
+                                        <button type="button"
+                                                @click="form.region = reg"
+                                                :class="form.region === reg
+                                                    ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-bold'
+                                                    : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700 font-medium'"
+                                                class="px-3 py-1.5 rounded-full border text-xs transition-colors"
+                                                x-text="reg">
+                                        </button>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <!-- Morning Alert Toggle -->
+                            <label class="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-start justify-between gap-3 cursor-pointer">
+                                <div class="space-y-0.5">
+                                    <div class="text-xs font-bold text-white">Alertes intelligentes par email</div>
+                                    <div class="text-[11px] text-slate-400">Recevez chaque matin à 08h30 les BDC &amp; AO avec score &ge; 70%.</div>
+                                </div>
+                                <input type="checkbox"
+                                       x-model="form.alerts_enabled"
+                                       class="mt-1 h-4 w-4 rounded border-slate-700 text-emerald-500 focus:ring-emerald-500" />
+                            </label>
+
+                            <!-- Summary Pill -->
+                            <div class="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs flex items-center gap-2.5">
+                                <span class="text-lg shrink-0" x-text="selectedSectorMeta().icon"></span>
+                                <div class="min-w-0">
+                                    <div class="font-bold text-white truncate" x-text="form.company_name"></div>
+                                    <div class="text-[11px] text-emerald-300 truncate" x-text="selectedSectorMeta().name + ' · ' + form.region"></div>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center gap-2.5 pt-1">
+                                <button type="button"
+                                        @click="prevStep()"
+                                        :disabled="loading"
+                                        class="px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 text-xs font-semibold text-slate-300">
+                                    &larr; Retour
+                                </button>
+                                <button type="submit"
+                                        :disabled="loading"
+                                        class="flex-1 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition-colors shadow-lg shadow-emerald-950/40 flex items-center justify-center gap-2">
+                                    <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
+                                    <span x-text="loading ? 'Création de l’espace...' : 'Lancer mon espace Bergag →'"></span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
+                            <span>Données isolées · Sans engagement</span>
+                            <span class="font-mono">ICE / RC ajoutés plus tard</span>
+                        </div>
+                    </form>
+
+                    <!-- ================= QUICK LOGIN TAB ================= -->
+                    <form x-show="mode === 'login'" x-cloak @submit.prevent="submitLogin()" class="space-y-4">
+                        <div>
+                            <h2 class="text-base font-bold text-white">Connexion à votre espace</h2>
+                            <p class="text-xs text-slate-400 mt-0.5">Retrouvez votre flux de marchés scorés et votre pipeline.</p>
+                        </div>
+
+                        <div class="space-y-1.5">
+                            <label for="landing-login-id" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                Nom d’utilisateur ou Email
+                            </label>
+                            <input id="landing-login-id"
+                                   type="text"
+                                   x-model="loginForm.username_or_email"
+                                   required
+                                   autocomplete="username"
+                                   placeholder="ex: nom@entreprise.ma"
+                                   class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                        </div>
+
+                        <div class="space-y-1.5">
+                            <label for="landing-login-pwd" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                Mot de passe
+                            </label>
+                            <div class="relative">
+                                <input id="landing-login-pwd"
+                                       :type="loginForm.showPassword ? 'text' : 'password'"
+                                       x-model="loginForm.password"
+                                       required
+                                       autocomplete="current-password"
+                                       placeholder="••••••••••••"
+                                       class="w-full px-3.5 py-2.5 pr-16 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-500" />
+                                <button type="button"
+                                        @click="loginForm.showPassword = !loginForm.showPassword"
+                                        class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400 hover:text-white">
+                                    <span x-text="loginForm.showPassword ? 'Masquer' : 'Voir'"></span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <button type="submit"
+                                :disabled="loading"
+                                class="w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition-colors flex items-center justify-center gap-2">
+                            <span x-show="loading" class="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin"></span>
+                            <span x-text="loading ? 'Vérification...' : 'Se connecter'"></span>
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- How It Works Section -->
+    <section id="how-it-works" class="py-12 lg:py-16 border-b border-white/[0.06]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+            <div class="max-w-2xl space-y-2">
+                <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">La Solution Bergag</div>
+                <h2 class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                    De l’avis publié sur le portail à votre décision GO / NO-GO en 60 secondes.
+                </h2>
+                <p class="text-sm text-slate-400">
+                    Fini les recherches manuelles sur marchespublics.gov.ma et les tableurs éparpillés.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <div class="p-6 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-3">
+                    <div class="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-lg">🛰️</div>
+                    <h3 class="text-base font-bold text-white">1. Collecte Unifiée BDC &amp; AO</h3>
+                    <p class="text-xs text-slate-400 leading-relaxed">
+                        Synchronisation continue des Bons de Commande (Art. 91) et Appels d’Offres, avec extraction automatique des articles, quantités et pièces jointes PDF.
+                    </p>
+                </div>
+                <div class="p-6 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-3">
+                    <div class="w-10 h-10 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-lg">🧠</div>
+                    <h3 class="text-base font-bold text-white">2. Scoring IA 4-Étapes &amp; Chiffrage</h3>
+                    <p class="text-xs text-slate-400 leading-relaxed">
+                        Chaque marché est noté selon votre catalogue métier, la proximité géographique et les marges cibles, avec simulateur de devis et alerte risques.
+                    </p>
+                </div>
+                <div id="radar-advantage" class="p-6 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-3">
+                    <div class="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-lg">📡</div>
+                    <h3 class="text-base font-bold text-white">3. Radar Art. 91 &amp; Concurrence</h3>
+                    <p class="text-xs text-slate-400 leading-relaxed">
+                        Repérez les acheteurs publics approchant le plafond annuel de 500 000 MAD TTC et consultez l’historique des prix et concurrents gagnants.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Sectors Showcase (Click to prefill Step 2) -->
+    <section id="sectors" class="py-12 lg:py-16 border-b border-white/[0.06]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div class="space-y-1.5">
+                    <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">Secteurs Prêts à l’Emploi</div>
+                    <h2 class="text-2xl font-extrabold text-white tracking-tight">Cliquez sur votre métier pour démarrer</h2>
+                </div>
+                <a href="#signup-card" class="text-xs font-semibold text-emerald-400 hover:text-emerald-300">
+                    Choisir dans le formulaire &uarr;
+                </a>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <template x-for="sec in sectors" :key="'showcase-' + sec.id">
+                    <button type="button"
+                            @click="pickSectorAndFocus(sec.id)"
+                            :class="form.sector_slug === sec.id ? 'border-emerald-500 bg-emerald-500/10' : 'border-white/[0.08] bg-[#11141b] hover:border-slate-700'"
+                            class="p-4 rounded-2xl border text-left space-y-2 transition-all">
+                        <div class="flex items-center justify-between">
+                            <span class="text-2xl" x-text="sec.icon"></span>
+                            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-slate-300">
+                                Sélectionner
+                            </span>
+                        </div>
+                        <div class="text-xs font-bold text-white" x-text="sec.name"></div>
+                        <p class="text-[11px] text-slate-400 line-clamp-2" x-text="sec.description || 'Veille et scoring dédiés à ce secteur.'"></p>
+                    </button>
+                </template>
+            </div>
+        </div>
+    </section>
+
+    <!-- Bottom Conversion Footer -->
+    <footer class="py-8 bg-[#0e1117]">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
+            <div class="flex items-center gap-2.5">
+                <div class="w-7 h-7 rounded-lg bg-emerald-500 flex items-center justify-center font-bold text-xs text-zinc-950">B</div>
+                <span>Bergag Intelligence &bull; Veille Marchés Publics Maroc &bull; Décret 2-22-431</span>
+            </div>
+            <div class="flex items-center gap-4">
+                <a href="/login" class="hover:text-white transition-colors">Connexion</a>
+                <a href="#signup-card" @click="switchMode('signup')" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold transition-colors">
+                    Créer mon compte gratuitement
+                </a>
+            </div>
+        </div>
+    </footer>
+</div>

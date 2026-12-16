@@ -28,6 +28,13 @@ async def login_page(request: Request):
     return templates.TemplateResponse(request, "pages/login.html", _page_ctx(None, active_nav="login"))
 
 
+@router.get("/inscription", response_class=HTMLResponse)
+@router.get("/bienvenue", response_class=HTMLResponse)
+async def signup_landing_page(request: Request):
+    """Dedicated shareable landing page with embedded 3-step social-style subscription."""
+    return templates.TemplateResponse(request, "pages/signup.html", _page_ctx(None, active_nav="signup"))
+
+
 @router.get("/profil", response_class=HTMLResponse)
 @router.get("/profil/{tab}", response_class=HTMLResponse)
 async def user_profile_page(

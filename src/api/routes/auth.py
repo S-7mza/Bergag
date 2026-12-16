@@ -1,15 +1,20 @@
+from decimal import Decimal
 import logging
+import re
+import time
 import uuid
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Request, Response, status
 from src.config.settings import settings
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.tenant_context import parse_tenant_uuid
 from src.database.session import get_db_session, system_db_session
-from src.models.tenant import DEFAULT_TENANT_ID
+from src.models.notification import NotificationPreference
+from src.models.profile import CompanyProfile, ProfileAlertSubscription
+from src.models.tenant import DEFAULT_TENANT_ID, Tenant
 from src.models.user import User as DBUser, ROLE_PERMISSIONS
 from src.api.auth import (
     User,
@@ -534,3 +539,391 @@ async def update_my_default_profile(
         "profile_name": profile_name,
         "user": updated_user,
     }
+
+
+# ---------------------------------------------------------------------------
+# Self-Serve Onboarding & 3-Step Subscription API
+# ---------------------------------------------------------------------------
+
+_REGISTER_ATTEMPTS: Dict[str, List[float]] = {}
+MAX_REGISTER_ATTEMPTS = 5
+REGISTER_WINDOW_SECONDS = 600
+_PRIVATE_SIGNUP_SLUGS = {"bascule_mondial"}
+
+MOROCCAN_REGIONS: List[str] = [
+    "Tout le Maroc",
+    "Casablanca-Settat",
+    "Rabat-Salé-Kénitra",
+    "Tanger-Tétouan-Al Hoceïma",
+    "Marrakech-Safi",
+    "Fès-Meknès",
+    "Souss-Massa",
+    "Oriental",
+    "Béni Mellal-Khénifra",
+    "Drâa-Tafilalet",
+    "Laâyoune-Sakia El Hamra",
+]
+
+
+def _client_ip_from_request(request: Request) -> str:
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if fwd:
+        return fwd
+    return request.client.host if request.client else "unknown"
+
+
+def _check_register_rate_limit(client_ip: str) -> None:
+    now = time.time()
+    recent = [ts for ts in _REGISTER_ATTEMPTS.get(client_ip, []) if now - ts < REGISTER_WINDOW_SECONDS]
+    _REGISTER_ATTEMPTS[client_ip] = recent
+    if len(recent) >= MAX_REGISTER_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Trop de créations de compte depuis cette connexion. Veuillez patienter quelques minutes.",
+        )
+
+
+def _record_register_attempt(client_ip: str) -> None:
+    _REGISTER_ATTEMPTS.setdefault(client_ip, []).append(time.time())
+
+
+def _slugify_company(name: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", (name or "").strip().lower()).strip("-")
+    if len(base) < 2:
+        base = "entreprise"
+    return base[:48]
+
+
+def _derive_display_name(full_name: Optional[str], email: str, company_name: str) -> str:
+    cleaned = (full_name or "").strip()
+    if len(cleaned) >= 2:
+        return cleaned
+    local = (email.split("@")[0] if "@" in email else "").replace(".", " ").replace("_", " ").replace("-", " ").strip()
+    if len(local) >= 2:
+        return " ".join(part.capitalize() for part in local.split()[:3])
+    return company_name.strip()
+
+
+class SelfServeRegisterRequest(BaseModel):
+    """Minimal 3-step social-style signup payload (critical info only)."""
+
+    email: str = Field(..., min_length=5, max_length=255)
+    password: str = Field(..., min_length=8, max_length=128)
+    company_name: str = Field(..., min_length=2, max_length=120)
+    full_name: Optional[str] = Field(default=None, max_length=120)
+    sector_slug: str = Field(default="special_ai_hybrid", min_length=2, max_length=128)
+    region: str = Field(default="Tout le Maroc", max_length=100)
+    alerts_enabled: bool = True
+    website: str = Field(default="", max_length=120)  # Bot honeypot field
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, v: str) -> str:
+        cleaned = (v or "").strip().lower()
+        if "@" not in cleaned or "." not in cleaned.split("@")[-1] or " " in cleaned:
+            raise ValueError("Veuillez saisir une adresse email professionnelle valide.")
+        return cleaned
+
+    @field_validator("company_name")
+    @classmethod
+    def _validate_company_name(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if len(cleaned) < 2:
+            raise ValueError("Veuillez saisir le nom de votre entreprise (2 caractères minimum).")
+        return cleaned
+
+
+class SelfServeRegisterResponse(BaseModel):
+    token: str
+    user: User
+    tenant: Dict[str, Any]
+    onboarding: Dict[str, Any]
+
+
+def _list_public_signup_sectors() -> List[Dict[str, str]]:
+    from src.profiles.loader import DEFAULT_SECTOR_ICONS, load_all_profiles
+
+    items: List[Dict[str, str]] = []
+    for prof in load_all_profiles(include_inactive=False):
+        slug = (prof.profile_id or "").strip()
+        if not slug or slug in _PRIVATE_SIGNUP_SLUGS:
+            continue
+        items.append(
+            {
+                "id": slug,
+                "name": prof.profile_name,
+                "icon": prof.icon or DEFAULT_SECTOR_ICONS.get(slug, "🏷️"),
+                "description": (prof.description or "")[:140],
+            }
+        )
+    return items
+
+
+@router.get("/signup-options")
+async def get_signup_options() -> Dict[str, Any]:
+    """Public metadata for the 3-step landing page subscription flow (no sensitive tenant data)."""
+    return {
+        "sectors": _list_public_signup_sectors(),
+        "regions": MOROCCAN_REGIONS,
+        "default_sector": "special_ai_hybrid",
+        "default_region": "Tout le Maroc",
+        "min_password_length": 8,
+    }
+
+
+async def _provision_self_serve_workspace(
+    session: AsyncSession,
+    *,
+    clean_email: str,
+    password: str,
+    company_name: str,
+    display_name: str,
+    sector_slug: str,
+    sector_name: str,
+    sector_yaml: str,
+    clean_region: str,
+    alerts_enabled: bool,
+) -> tuple[Tenant, DBUser]:
+    existing_email = (
+        await session.execute(select(DBUser).where(DBUser.email.ilike(clean_email)))
+    ).scalar_one_or_none()
+    if existing_email is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Un compte existe déjà avec cette adresse email. Connectez-vous pour accéder à votre espace.",
+        )
+
+    base_slug = _slugify_company(company_name)
+    candidate_slug = base_slug
+    existing_tenant = (
+        await session.execute(select(Tenant).where(Tenant.slug == candidate_slug))
+    ).scalar_one_or_none()
+    if existing_tenant is not None:
+        candidate_slug = f"{base_slug[:40]}-{uuid.uuid4().hex[:6]}"
+
+    raw_username = re.sub(r"[^a-z0-9._-]", "", clean_email.split("@")[0]) or "user"
+    candidate_username = raw_username[:56]
+    existing_username = (
+        await session.execute(select(DBUser).where(DBUser.username.ilike(candidate_username)))
+    ).scalar_one_or_none()
+    if existing_username is not None:
+        candidate_username = f"{candidate_username[:48]}_{uuid.uuid4().hex[:6]}"
+
+    tenant_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    region_pref = clean_region or "Tout le Maroc"
+
+    tenant = Tenant(
+        id=tenant_id,
+        slug=candidate_slug,
+        company_name=company_name,
+        plan="trial",
+        is_active=True,
+        company_details={
+            "raison_social": company_name,
+            "email": clean_email,
+            "ville": "" if region_pref == "Tout le Maroc" else region_pref,
+        },
+        settings={
+            "onboarding_completed": True,
+            "onboarding_source": "self_serve_3step",
+            "onboarding_region": region_pref,
+            "primary_sector": sector_slug,
+        },
+    )
+    session.add(tenant)
+    await session.flush()
+
+    db_user = DBUser(
+        id=user_id,
+        tenant_id=tenant_id,
+        email=clean_email,
+        username=candidate_username,
+        password_hash=hash_password(password),
+        full_name=display_name,
+        role="admin",
+        title="Fondateur / Administrateur",
+        avatar_color="emerald",
+        is_active=True,
+        is_platform_admin=False,
+        default_profile=sector_slug,
+        allowed_profiles=["*"],
+    )
+    session.add(db_user)
+
+    session.add(
+        CompanyProfile(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            profile_slug=sector_slug,
+            profile_name=sector_name,
+            config_yaml=sector_yaml,
+            is_active=True,
+        )
+    )
+
+    session.add(
+        NotificationPreference(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            user_email=clean_email,
+            timezone="Africa/Casablanca",
+            quiet_hours_enabled=True,
+            quiet_start="20:00",
+            quiet_end="07:30",
+            p0_bypass_quiet_hours=True,
+            digest_enabled=alerts_enabled,
+            digest_hour=8,
+            email_instant_enabled=alerts_enabled,
+            pwa_push_enabled=True,
+        )
+    )
+
+    session.add(
+        ProfileAlertSubscription(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            profile_id=sector_slug,
+            user_email=clean_email,
+            min_score=Decimal("70.00"),
+            digest_enabled=alerts_enabled,
+            instant_enabled=alerts_enabled,
+            is_active=alerts_enabled,
+        )
+    )
+
+    await session.commit()
+    return tenant, db_user
+
+
+@router.post("/register", response_model=SelfServeRegisterResponse, status_code=status.HTTP_201_CREATED)
+async def self_serve_register(
+    req: SelfServeRegisterRequest,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """
+    Frictionless 3-step self-serve workspace subscription:
+    creates isolated Tenant + Admin User + Sector anchor + Alert preferences and logs in immediately.
+    """
+    if (req.website or "").strip():
+        raise HTTPException(status_code=400, detail="Requête invalide.")
+
+    client_ip = _client_ip_from_request(request)
+    _check_register_rate_limit(client_ip)
+    _record_register_attempt(client_ip)
+
+    clean_email = req.email.strip().lower()
+    if clean_email in SYSTEM_USERS:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Un compte existe déjà avec cette adresse email. Connectez-vous pour accéder à votre espace.",
+        )
+
+    from src.profiles.loader import load_profile, resolve_profile_slug
+    import yaml as _yaml
+
+    resolved_slug = resolve_profile_slug(req.sector_slug) or req.sector_slug.strip().lower()
+    if resolved_slug in _PRIVATE_SIGNUP_SLUGS:
+        resolved_slug = "special_ai_hybrid"
+    try:
+        loaded_prof = load_profile(resolved_slug)
+        sector_slug = loaded_prof.profile_id or resolved_slug
+        sector_name = loaded_prof.profile_name
+        sector_yaml = _yaml.safe_dump(
+            loaded_prof.model_dump(exclude={"profile_id"}, exclude_none=True),
+            allow_unicode=True,
+            sort_keys=False,
+        )
+    except FileNotFoundError:
+        raise HTTPException(status_code=422, detail=f"Secteur '{req.sector_slug}' introuvable.")
+
+    display_name = _derive_display_name(req.full_name, clean_email, req.company_name)
+    clean_region = (req.region or "Tout le Maroc").strip() or "Tout le Maroc"
+
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+    try:
+        if dialect == "postgresql":
+            async with system_db_session() as sys_session:
+                tenant, db_user = await _provision_self_serve_workspace(
+                    sys_session,
+                    clean_email=clean_email,
+                    password=req.password,
+                    company_name=req.company_name,
+                    display_name=display_name,
+                    sector_slug=sector_slug,
+                    sector_name=sector_name,
+                    sector_yaml=sector_yaml,
+                    clean_region=clean_region,
+                    alerts_enabled=req.alerts_enabled,
+                )
+        else:
+            tenant, db_user = await _provision_self_serve_workspace(
+                session,
+                clean_email=clean_email,
+                password=req.password,
+                company_name=req.company_name,
+                display_name=display_name,
+                sector_slug=sector_slug,
+                sector_name=sector_name,
+                sector_yaml=sector_yaml,
+                clean_region=clean_region,
+                alerts_enabled=req.alerts_enabled,
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception(f"Self-serve registration failed for {clean_email}: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Service d'inscription momentanément indisponible. Réessayez dans quelques instants.",
+        )
+
+    set_user_profile_scope(clean_email, sector_slug, ["*"])
+    invalidate_auth_user_cache(clean_email)
+
+    api_user = User(
+        id=str(db_user.id),
+        email=clean_email,
+        username=db_user.username,
+        full_name=db_user.full_name,
+        role=db_user.role,
+        title=db_user.title,
+        avatar_color=db_user.avatar_color,
+        permissions=ROLE_PERMISSIONS.get(db_user.role, ROLE_PERMISSIONS["admin"]),
+        is_active=True,
+        tenant_id=str(tenant.id),
+        is_platform_admin=False,
+        token_version=int(getattr(db_user, "token_version", 1) or 1),
+        default_profile=sector_slug,
+        allowed_profiles=["*"],
+    )
+    token = create_session_token(
+        api_user.email,
+        api_user.role,
+        tenant_id=api_user.tenant_id,
+        user_id=api_user.id,
+        is_platform_admin=False,
+        token_version=api_user.token_version,
+    )
+    _set_session_cookie(response, request, token)
+    logger.info(f"Self-serve signup completed: tenant={tenant.slug} ({tenant.id}) user={clean_email} sector={sector_slug}")
+
+    return SelfServeRegisterResponse(
+        token=token,
+        user=api_user,
+        tenant={
+            "id": str(tenant.id),
+            "slug": tenant.slug,
+            "company_name": tenant.company_name,
+            "plan": tenant.plan,
+        },
+        onboarding={
+            "sector_slug": sector_slug,
+            "sector_name": sector_name,
+            "region": clean_region,
+            "alerts_enabled": req.alerts_enabled,
+            "next_profile_completion": "/admin/profil-entreprise",
+        },
+    )

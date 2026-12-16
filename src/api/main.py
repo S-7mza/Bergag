@@ -393,7 +393,9 @@ def load_dashboard_html() -> str:
     if not template_path.exists():
         return "<html><body><h1>Dashboard template not found</h1></body></html>"
     has_tw = (STATIC_DIR / "css" / "tailwind.min.css").exists()
-    sig = (template_path.stat().st_mtime, has_tw)
+    landing_path = TEMPLATES_DIR / "partials" / "_landing_subscription.html"
+    landing_mtime = landing_path.stat().st_mtime if landing_path.exists() else 0.0
+    sig = (template_path.stat().st_mtime, landing_mtime, has_tw)
     if _DASHBOARD_HTML_CACHE and _DASHBOARD_HTML_CACHE[0] == sig:
         return _DASHBOARD_HTML_CACHE[1]
 
@@ -401,6 +403,8 @@ def load_dashboard_html() -> str:
     sprite_path = TEMPLATES_DIR / "partials" / "_icon_sprite.html"
     if sprite_path.exists() and "<!-- ICON_SPRITE_PLACEHOLDER -->" in html:
         html = html.replace("<!-- ICON_SPRITE_PLACEHOLDER -->", sprite_path.read_text(encoding="utf-8"), 1)
+    if landing_path.exists() and "<!-- LANDING_SUBSCRIPTION_PLACEHOLDER -->" in html:
+        html = html.replace("<!-- LANDING_SUBSCRIPTION_PLACEHOLDER -->", landing_path.read_text(encoding="utf-8"), 1)
     if has_tw:
         import re
         html = re.sub(
