@@ -325,6 +325,7 @@ def test_migration_027_enables_rls_on_postgres():
             mod_027 = SourceFileLoader(
                 "m027", "alembic/versions/027_tenant_entitlements_and_usage.py"
             ).load_module()
+            assert len(mod_027.revision) <= 32
             mod_027.upgrade()
 
     executed_sql = " ".join(str(c.args[0]) for c in fake_op.execute.call_args_list if c.args)
