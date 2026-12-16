@@ -42,6 +42,11 @@ class Tenant(Base, TimestampMixin):
     slug: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     company_name: Mapped[str] = mapped_column(String(255), nullable=False)
     plan: Mapped[str] = mapped_column(String(32), default="pro", nullable=False)
+    plan_status: Mapped[str] = mapped_column(String(32), default="launch_free", nullable=False)
+    trial_ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cohort: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    billing_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    billing_cycle: Mapped[str] = mapped_column(String(16), default="annual", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     # Legal/tax/banking profile replacing singleton data/company_profile.json
     company_details: Mapped[Dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
@@ -176,3 +181,62 @@ class RadarShareLink(Base, TimestampMixin):
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     view_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_viewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TenantUsageMonthly(Base, TimestampMixin):
+    """Per-tenant monthly usage counters for B2B SaaS quota & ROI telemetry."""
+
+    __tablename__ = "tenant_usage_monthly"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "period_ym", name="uq_tenant_usage_period"),
+        Index("idx_tenant_usage_tenant_period", "tenant_id", "period_ym"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    period_ym: Mapped[str] = mapped_column(String(7), nullable=False)
+    ai_diagnoses_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    bid_packs_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    dce_extractions_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class TenantBillingRequest(Base, TimestampMixin):
+    """B2B invoice / bank transfer / purchase order subscription upgrade requests."""
+
+    __tablename__ = "tenant_billing_requests"
+    __table_args__ = (
+        Index("idx_tenant_billing_req_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    requested_by_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    requested_plan: Mapped[str] = mapped_column(String(32), default="pro_pme", nullable=False)
+    billing_cycle: Mapped[str] = mapped_column(String(16), default="annual", nullable=False)
+    company_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    ice: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    contact_phone: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    payment_method: Mapped[str] = mapped_column(String(32), default="virement", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    invoice_ref: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

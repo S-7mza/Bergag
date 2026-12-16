@@ -902,6 +902,13 @@
                     </div>
 
                     <a x-show="currentUser.role === 'admin'"
+                       href="/abonnement"
+                       class="px-2 py-1 rounded-lg border bg-emerald-500/10 text-emerald-300 border-emerald-500/25 hover:bg-emerald-500/20 text-[11px] font-semibold transition-colors flex items-center gap-1 whitespace-nowrap"
+                       :title="workspaceOnboarding?.entitlements?.plan_label || 'Mon abonnement B2B'">
+                        <span x-text="workspaceOnboarding?.entitlements?.is_launch_free ? ('Lancement Gratuit' + (workspaceOnboarding?.entitlements?.days_remaining ? ' · J-' + workspaceOnboarding.entitlements.days_remaining : '')) : (workspaceOnboarding?.entitlements?.plan_label || 'Abonnement')"></span>
+                    </a>
+
+                    <a x-show="currentUser.role === 'admin'"
                        :href="currentUser.is_platform_admin ? '/admin/ingestion' : '/admin/profil-entreprise'"
                        class="px-2 py-1 rounded-lg border bg-white/[0.03] text-slate-300 border-white/[0.08] hover:bg-white/[0.07] hover:text-white text-[11px] font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap">
                         <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
@@ -1135,6 +1142,38 @@
             <!-- ========================================== -->
 
             <div x-show="activeModule === 'feed'" x-cloak class="space-y-4">
+
+                <!-- Progressive B2B Company Setup Checklist (Dismissible, 2-min ICE/RC + Team) -->
+                <div x-show="isAuthenticated && !onboardingBannerDismissed && workspaceOnboarding && !workspaceOnboarding.legal_profile_ready"
+                     x-cloak
+                     class="rounded-2xl bg-[#11141b] border border-emerald-500/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+                    <div class="flex items-start sm:items-center gap-3 min-w-0">
+                        <span class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-sm shrink-0">🏢</span>
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="text-xs font-bold text-white" x-text="'Finalisez ' + (workspaceOnboarding?.company_name || 'votre entreprise') + ' (' + (workspaceOnboarding?.completed_steps || 1) + '/' + (workspaceOnboarding?.total_steps || 3) + ')'"></span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300"
+                                      x-text="workspaceOnboarding?.entitlements?.plan_label || 'Offre Lancement'"></span>
+                            </div>
+                            <p class="text-[11px] text-slate-400 truncate">
+                                Ajoutez votre ICE &amp; RC en 2 min pour pré-remplir vos Actes d’Engagement, Devis et Packs DCE.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <a href="/admin/profil-entreprise"
+                           class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold whitespace-nowrap">
+                            Compléter ICE / RC &rarr;
+                        </a>
+                        <a href="/abonnement"
+                           class="px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.08] text-xs font-semibold text-slate-200 whitespace-nowrap">
+                            Mon Plan
+                        </a>
+                        <button type="button" @click="dismissOnboardingBanner()"
+                                title="Masquer ce rappel"
+                                class="px-2 py-1 text-slate-400 hover:text-white text-sm leading-none">&times;</button>
+                    </div>
+                </div>
 
                 <!-- Hero Segmented Switcher: BDC vs AO (Linear/Stripe Dual-Card Control) -->
                 <div class="flex flex-wrap items-center justify-between gap-3">

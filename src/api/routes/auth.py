@@ -290,6 +290,9 @@ async def create_user(
 
     # 1. Attempt PostgreSQL user creation
     try:
+        from src.core.entitlements import check_seat_limit
+
+        await check_seat_limit(session, target_tenant_uuid)
         # Check uniqueness
         stmt = select(DBUser).where((DBUser.email == clean_email) | (DBUser.username == clean_username))
         res = await session.execute(stmt)
@@ -709,15 +712,23 @@ async def _provision_self_serve_workspace(
     if existing_username is not None:
         candidate_username = f"{candidate_username[:48]}_{uuid.uuid4().hex[:6]}"
 
+    from src.core.entitlements import compute_launch_trial_end
+
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     region_pref = clean_region or "Tout le Maroc"
+    trial_ends_at = compute_launch_trial_end()
 
     tenant = Tenant(
         id=tenant_id,
         slug=candidate_slug,
         company_name=company_name,
-        plan="trial",
+        plan="launch_free",
+        plan_status="launch_free",
+        trial_ends_at=trial_ends_at,
+        cohort=settings.launch_cohort_tag,
+        billing_email=clean_email,
+        billing_cycle="annual",
         is_active=True,
         company_details={
             "raison_social": company_name,
@@ -907,6 +918,9 @@ async def self_serve_register(
         is_platform_admin=False,
         token_version=api_user.token_version,
     )
+    from src.core.entitlements import resolve_tenant_entitlements
+
+    entitlements = resolve_tenant_entitlements(tenant, active_users_count=1)
     _set_session_cookie(response, request, token)
     logger.info(f"Self-serve signup completed: tenant={tenant.slug} ({tenant.id}) user={clean_email} sector={sector_slug}")
 
@@ -918,6 +932,10 @@ async def self_serve_register(
             "slug": tenant.slug,
             "company_name": tenant.company_name,
             "plan": tenant.plan,
+            "plan_status": tenant.plan_status,
+            "trial_ends_at": tenant.trial_ends_at.isoformat() if tenant.trial_ends_at else None,
+            "cohort": tenant.cohort,
+            "entitlements": entitlements.model_dump(),
         },
         onboarding={
             "sector_slug": sector_slug,

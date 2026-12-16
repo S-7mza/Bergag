@@ -586,6 +586,10 @@ async def download_preparation_document(
     if content is None or media_type is None or fname is None:
         raise HTTPException(status_code=400, detail=f"Type de document inconnu : {doc_type}")
 
+    from src.core.entitlements import check_and_increment_usage
+
+    await check_and_increment_usage(session, current_user.tenant_id, "bid_packs_count")
+
     record_generation_snapshot(
         state,
         eff_doc_type,

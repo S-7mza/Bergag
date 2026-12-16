@@ -62,6 +62,12 @@ class Settings(BaseSettings):
     token_validity_seconds: int = Field(default=86400 * 7, alias="TOKEN_VALIDITY_SECONDS")
     allow_anonymous_dev_admin: bool = Field(default=False, alias="ALLOW_ANONYMOUS_DEV_ADMIN")
 
+    # B2B SaaS Launch Period & Entitlements
+    launch_free_until: str | None = Field(default=None, alias="LAUNCH_FREE_UNTIL")
+    default_trial_days: int = Field(default=30, alias="DEFAULT_TRIAL_DAYS")
+    launch_cohort_tag: str = Field(default="early_adopter_2026", alias="LAUNCH_COHORT_TAG")
+    enforce_plan_quotas: bool = Field(default=False, alias="ENFORCE_PLAN_QUOTAS")
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

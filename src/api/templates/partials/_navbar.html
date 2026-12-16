@@ -295,6 +295,14 @@
             </button>
             {% endif %}
 
+            <!-- Workspace Plan Pill -->
+            <a x-show="$store.app.isAuthenticated && $store.app.currentUser?.role === 'admin'" x-cloak
+               href="/abonnement"
+               class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-[11px] font-semibold text-emerald-300 transition-colors whitespace-nowrap">
+                <span>✦</span>
+                <span>Abonnement</span>
+            </a>
+
             <!-- User Account / Authentication Pill (Synced with Home Page config) -->
             <button type="button"
                     x-show="$store.app.isAuthenticated || !$store.app.authLoading" x-cloak

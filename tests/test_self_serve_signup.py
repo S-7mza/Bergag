@@ -131,7 +131,10 @@ def test_self_serve_register_creates_isolated_tenant_and_auto_logs_in(sqlite_db)
     assert body["user"]["is_platform_admin"] is False
     assert body["user"]["default_profile"] == "btp_construction"
     assert body["tenant"]["company_name"] == "Atlas BTP Maroc"
-    assert body["tenant"]["plan"] == "trial"
+    assert body["tenant"]["plan"] == "launch_free"
+    assert body["tenant"]["plan_status"] == "launch_free"
+    assert body["tenant"]["entitlements"]["effective_plan"] == "pro_pme"
+    assert body["tenant"]["entitlements"]["is_launch_free"] is True
     assert "bergag_session" in res.cookies
 
     # Verify DB records exist and match tenant isolation

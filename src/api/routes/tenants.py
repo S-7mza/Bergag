@@ -1,12 +1,14 @@
 """Tenant workspace self-info and Platform Admin multi-tenant provisioning endpoints."""
 
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 import re
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth import (
     User,
@@ -14,13 +16,20 @@ from src.api.auth import (
     hash_password,
     invalidate_auth_user_cache,
     require_platform_admin,
+    require_role,
 )
+from src.core.entitlements import PLAN_CATALOG, get_tenant_entitlements, resolve_tenant_entitlements
 from src.core.tenant_context import parse_tenant_uuid
 from src.database.session import get_db_session, system_db_session
-from src.models.profile import CompanyProfile
-from src.models.tenant import DEFAULT_TENANT_ID, DEFAULT_TENANT_SLUG, Tenant
+from src.models.preparation import TenderPreparation
+from src.models.profile import CompanyProfile, UserTenderAction
+from src.models.tenant import (
+    DEFAULT_TENANT_ID,
+    DEFAULT_TENANT_SLUG,
+    Tenant,
+    TenantBillingRequest,
+)
 from src.models.user import User as DBUser
-from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter(tags=["Tenants & Workspaces"])
 
@@ -34,24 +43,48 @@ class CreateTenantRequest(BaseModel):
     admin_full_name: str = "Administrateur Entreprise"
 
 
+class BillingRequestPayload(BaseModel):
+    requested_plan: str = Field(default="pro_pme", pattern="^(pro_pme|enterprise)$")
+    billing_cycle: str = Field(default="annual", pattern="^(monthly|annual)$")
+    company_name: str = Field(..., min_length=2, max_length=255)
+    ice: str = Field(default="", max_length=64)
+    contact_phone: str = Field(default="", max_length=40)
+    payment_method: str = Field(default="rencontre", pattern="^(rencontre|email|virement|cheque|bon_commande|carte)$")
+    notes: str = Field(default="", max_length=1000)
+
+
+class PlatformPlanUpdateRequest(BaseModel):
+    plan: str = Field(..., pattern="^(starter_free|launch_free|pro_pme|enterprise)$")
+    plan_status: Optional[str] = Field(default=None, pattern="^(launch_free|trialing|active|free_tier|suspended)$")
+    extend_trial_days: Optional[int] = Field(default=None, ge=1, le=365)
+    billing_request_id: Optional[str] = None
+    invoice_ref: Optional[str] = Field(default=None, max_length=64)
+
+
 @router.get("/api/tenant")
 async def get_current_tenant(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """Returns metadata for the authenticated user's active tenant workspace."""
+    """Returns metadata and active entitlements for the authenticated user's tenant workspace."""
     tid = parse_tenant_uuid(user.tenant_id)
+    entitlements = await get_tenant_entitlements(session, tid)
     try:
         tenant = (
             await session.execute(select(Tenant).where(Tenant.id == tid))
         ).scalar_one_or_none()
-        if tenant is not None:
+        if isinstance(tenant, Tenant):
             return {
                 "id": str(tenant.id),
                 "slug": tenant.slug,
                 "company_name": tenant.company_name,
                 "plan": tenant.plan,
+                "plan_status": tenant.plan_status,
+                "trial_ends_at": tenant.trial_ends_at.isoformat() if tenant.trial_ends_at else None,
+                "cohort": tenant.cohort,
+                "billing_cycle": tenant.billing_cycle,
                 "is_active": tenant.is_active,
+                "entitlements": entitlements.model_dump(),
             }
     except Exception:
         pass
@@ -59,8 +92,165 @@ async def get_current_tenant(
         "id": str(tid),
         "slug": DEFAULT_TENANT_SLUG if tid == DEFAULT_TENANT_ID else f"tenant-{str(tid)[:8]}",
         "company_name": "Bergag Workspace",
-        "plan": "pro",
+        "plan": entitlements.effective_plan,
+        "plan_status": entitlements.plan_status,
+        "trial_ends_at": entitlements.trial_ends_at,
+        "cohort": entitlements.cohort,
+        "billing_cycle": "annual",
         "is_active": True,
+        "entitlements": entitlements.model_dump(),
+    }
+
+
+@router.get("/api/tenant/onboarding-status")
+async def get_tenant_onboarding_status(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Returns progressive B2B company setup checklist, ROI counters, and workspace entitlements."""
+    tid = parse_tenant_uuid(user.tenant_id)
+    entitlements = await get_tenant_entitlements(session, tid)
+
+    details: Dict[str, Any] = {}
+    company_name = "Mon Entreprise"
+    try:
+        tenant = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+        if isinstance(tenant, Tenant):
+            company_name = tenant.company_name
+            details = tenant.company_details if isinstance(tenant.company_details, dict) else {}
+    except Exception:
+        pass
+
+    has_ice = bool(str(details.get("ice") or "").strip())
+    has_rc = bool(str(details.get("rc") or "").strip())
+    legal_ready = has_ice and has_rc
+
+    prep_count = 0
+    pipeline_count = 0
+    active_users = entitlements.usage.get("active_users_count", 1)
+    try:
+        prep_res = (
+            await session.execute(
+                select(func.count(TenderPreparation.id)).where(TenderPreparation.tenant_id == tid)
+            )
+        ).scalar_one_or_none()
+        if isinstance(prep_res, int):
+            prep_count = prep_res
+        pipe_res = (
+            await session.execute(
+                select(func.count(UserTenderAction.id)).where(UserTenderAction.tenant_id == tid)
+            )
+        ).scalar_one_or_none()
+        if isinstance(pipe_res, int):
+            pipeline_count = pipe_res
+    except Exception:
+        pass
+
+    first_bid_or_team = prep_count > 0 or pipeline_count > 0 or active_users > 1
+    steps = [
+        {
+            "key": "sector_configured",
+            "title": "Secteur métier activé",
+            "done": True,
+            "href": "/profil",
+        },
+        {
+            "key": "legal_profile_ready",
+            "title": "Fiche légale ICE & RC (auto-remplissage DCE)",
+            "done": legal_ready,
+            "href": "/admin/profil-entreprise",
+        },
+        {
+            "key": "first_bid_or_team",
+            "title": "1er dossier suivi ou collaborateur invité",
+            "done": first_bid_or_team,
+            "href": "/admin/equipe" if user.role == "admin" else "/pipeline",
+        },
+    ]
+    done_count = sum(1 for s in steps if s["done"])
+    return {
+        "company_name": company_name,
+        "completed_steps": done_count,
+        "total_steps": len(steps),
+        "all_completed": done_count == len(steps),
+        "legal_profile_ready": legal_ready,
+        "steps": steps,
+        "roi": {
+            "preparations_count": prep_count,
+            "pipeline_actions_count": pipeline_count,
+            "active_users": active_users,
+        },
+        "entitlements": entitlements.model_dump(),
+        "plans": PLAN_CATALOG,
+    }
+
+
+@router.get("/api/tenant/billing-requests")
+async def list_tenant_billing_requests(
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> List[Dict[str, Any]]:
+    """Lists invoice / bank transfer upgrade requests for the caller's tenant workspace."""
+    tid = parse_tenant_uuid(user.tenant_id)
+    rows = (
+        await session.execute(
+            select(TenantBillingRequest)
+            .where(TenantBillingRequest.tenant_id == tid)
+            .order_by(TenantBillingRequest.created_at.desc())
+        )
+    ).scalars().all()
+    return [
+        {
+            "id": str(r.id),
+            "requested_by_email": r.requested_by_email,
+            "requested_plan": r.requested_plan,
+            "billing_cycle": r.billing_cycle,
+            "company_name": r.company_name,
+            "ice": r.ice,
+            "payment_method": r.payment_method,
+            "status": r.status,
+            "invoice_ref": r.invoice_ref,
+            "notes": r.notes,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.post("/api/tenant/billing-requests", status_code=status.HTTP_201_CREATED)
+async def create_tenant_billing_request(
+    req: BillingRequestPayload,
+    user: User = Depends(require_role(["admin"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Records a B2B Devis / Facture / Virement subscription request for the caller's tenant."""
+    tid = parse_tenant_uuid(user.tenant_id)
+    req_id = uuid.uuid4()
+    row = TenantBillingRequest(
+        id=req_id,
+        tenant_id=tid,
+        requested_by_email=user.email,
+        requested_plan=req.requested_plan,
+        billing_cycle=req.billing_cycle,
+        company_name=req.company_name.strip(),
+        ice=req.ice.strip() or None,
+        contact_phone=req.contact_phone.strip() or None,
+        payment_method=req.payment_method,
+        status="pending",
+        notes=req.notes.strip() or None,
+    )
+    session.add(row)
+    await session.commit()
+    await session.refresh(row)
+    return {
+        "id": str(row.id),
+        "status": row.status,
+        "requested_plan": row.requested_plan,
+        "billing_cycle": row.billing_cycle,
+        "payment_method": row.payment_method,
+        "company_name": row.company_name,
+        "ice": row.ice,
+        "reference": f"DEV-{str(row.id)[:8].upper()}",
     }
 
 
@@ -162,3 +352,101 @@ async def provision_tenant(
             "plan": tenant.plan,
             "admin_email": created_admin_email,
         }
+
+
+@router.get("/api/admin/platform/billing-requests")
+async def list_platform_billing_requests(
+    admin: User = Depends(require_platform_admin),
+    session: AsyncSession = Depends(get_db_session),
+) -> List[Dict[str, Any]]:
+    """Lists all tenant Devis/Facture/Virement requests (Platform Super-Admin only)."""
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+    stmt = select(TenantBillingRequest).order_by(TenantBillingRequest.created_at.desc())
+    if dialect == "postgresql":
+        async with system_db_session() as sys_sess:
+            rows = (await sys_sess.execute(stmt)).scalars().all()
+    else:
+        rows = (await session.execute(stmt)).scalars().all()
+    return [
+        {
+            "id": str(r.id),
+            "tenant_id": str(r.tenant_id),
+            "requested_by_email": r.requested_by_email,
+            "requested_plan": r.requested_plan,
+            "billing_cycle": r.billing_cycle,
+            "company_name": r.company_name,
+            "ice": r.ice,
+            "payment_method": r.payment_method,
+            "status": r.status,
+            "invoice_ref": r.invoice_ref,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.patch("/api/admin/platform/tenants/{tenant_id}/plan")
+async def update_tenant_plan_platform_admin(
+    tenant_id: str,
+    req: PlatformPlanUpdateRequest,
+    admin: User = Depends(require_platform_admin),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Activates a paid B2B plan, extends a launch trial, or switches a tenant to Freemium."""
+    tid = parse_tenant_uuid(tenant_id)
+
+    async def _apply(db: AsyncSession) -> Dict[str, Any]:
+        tenant = (await db.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+        if tenant is None:
+            raise HTTPException(status_code=404, detail="Tenant introuvable.")
+
+        tenant.plan = req.plan
+        if req.plan_status:
+            tenant.plan_status = req.plan_status
+        elif req.plan in ("pro_pme", "enterprise"):
+            tenant.plan_status = "active"
+        elif req.plan == "launch_free":
+            tenant.plan_status = "launch_free"
+        else:
+            tenant.plan_status = "free_tier"
+
+        if req.extend_trial_days is not None:
+            now_utc = datetime.now(timezone.utc)
+            base = tenant.trial_ends_at
+            if base is not None:
+                if base.tzinfo is None:
+                    base = base.replace(tzinfo=timezone.utc)
+                start_from = max(base, now_utc)
+            else:
+                start_from = now_utc
+            tenant.trial_ends_at = start_from + timedelta(days=req.extend_trial_days)
+
+        if req.billing_request_id:
+            try:
+                br_uuid = uuid.UUID(req.billing_request_id)
+                br = (
+                    await db.execute(select(TenantBillingRequest).where(TenantBillingRequest.id == br_uuid))
+                ).scalar_one_or_none()
+                if br is not None:
+                    br.status = "paid" if tenant.plan_status == "active" else "invoiced"
+                    if req.invoice_ref:
+                        br.invoice_ref = req.invoice_ref.strip()
+            except ValueError:
+                pass
+
+        await db.commit()
+        ent = resolve_tenant_entitlements(tenant)
+        return {
+            "id": str(tenant.id),
+            "slug": tenant.slug,
+            "plan": tenant.plan,
+            "plan_status": tenant.plan_status,
+            "trial_ends_at": tenant.trial_ends_at.isoformat() if tenant.trial_ends_at else None,
+            "entitlements": ent.model_dump(),
+        }
+
+    dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
+    if dialect == "postgresql":
+        async with system_db_session() as sys_sess:
+            return await _apply(sys_sess)
+    return await _apply(session)

@@ -1033,6 +1033,9 @@ async def save_ao_ai_brief(
     if decision not in VALID_DECISIONS:
         raise HTTPException(status_code=400, detail="Décision invalide (GO, STUDY, NO-GO ou vide).")
     summary_clean = (payload.summary or "").strip()
+    from src.core.entitlements import check_and_increment_usage
+
+    await check_and_increment_usage(session, user.tenant_id, "ai_diagnoses_count")
     saved = save_ao_brief(
         portal_id=portal_id,
         decision=decision,

@@ -35,6 +35,19 @@ async def signup_landing_page(request: Request):
     return templates.TemplateResponse(request, "pages/signup.html", _page_ctx(None, active_nav="signup"))
 
 
+@router.get("/abonnement", response_class=HTMLResponse)
+async def workspace_billing_page(
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
+    """Workspace B2B plan, usage telemetry, onboarding checklist, and invoice request hub."""
+    return templates.TemplateResponse(
+        request,
+        "pages/billing.html",
+        _page_ctx(ssr_user, active_nav="admin", admin_section="billing"),
+    )
+
+
 @router.get("/profil", response_class=HTMLResponse)
 @router.get("/profil/{tab}", response_class=HTMLResponse)
 async def user_profile_page(
