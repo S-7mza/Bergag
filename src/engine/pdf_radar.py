@@ -391,13 +391,59 @@ def _chart_ticket_distribution(buckets: List[Dict[str, Any]], avg_amt: float, me
     return d
 
 
+def _fmt_bar_mad(val: Any) -> str:
+    """Ultra-compact MAD string without unit for tight bar annotations (e.g. 464k, 1,2M)."""
+    try:
+        num = float(val or 0.0)
+    except (TypeError, ValueError):
+        return ""
+    if num <= 0:
+        return ""
+    if num >= 1_000_000:
+        return f"{num / 1_000_000:.1f}M".replace(".", ",")
+    if num >= 10_000:
+        return f"{round(num / 1_000)}k"
+    if num >= 1_000:
+        return f"{num / 1_000:.1f}k".replace(".", ",")
+    return f"{round(num)}"
+
+
+def _wrap_chart_label(text: str, max_chars: int = 56, max_lines: int = 2) -> List[str]:
+    """Wraps long buyer/company names cleanly onto max_lines without dropping the distinctive suffix."""
+    import textwrap
+
+    clean = " ".join(str(text or "—").split())
+    lines = textwrap.wrap(clean, width=max_chars, break_long_words=True, break_on_hyphens=False)
+    if not lines:
+        return ["—"]
+    if len(lines) <= max_lines:
+        return lines
+    kept = lines[:max_lines]
+    tail = kept[-1]
+    if len(tail) >= max_chars:
+        kept[-1] = tail[: max(4, max_chars - 1)] + "…"
+    else:
+        kept[-1] = tail + "…"
+    return kept
+
+
 def _chart_pareto(partners: List[Dict[str, Any]], is_buyer: bool, tot_vol: float, width_pt: float, height_pt: float) -> Drawing:
-    """Descending Pareto bar chart showing Top 1-5 buyers/winners and cumulative share."""
+    """Full-width descending Pareto chart displaying full Top 1-5 names, value, share, and cumulative %."""
     d = Drawing(width_pt, height_pt)
     d.add(Rect(0, 0, width_pt, height_pt, fillColor=_SLATE_BG, strokeColor=_pd.BORDER_SOFT, strokeWidth=0.5, rx=4, ry=4))
     title = "Concentration titulaires (Pareto)" if is_buyer else "Concentration acheteurs (Pareto)"
-    d.add(String(8, height_pt - 13, title, fontName=_pd._FONT_BOLD, fontSize=8, fillColor=_pd.INK))
-    d.add(String(8, height_pt - 23, "Top 5 en DH TTC et % cumulé", fontName=_pd._FONT_REGULAR, fontSize=6.7, fillColor=_SLATE_MUTED))
+    d.add(String(8, height_pt - 13, title, fontName=_pd._FONT_BOLD, fontSize=8.2, fillColor=_pd.INK))
+    d.add(
+        String(
+            width_pt - 8,
+            height_pt - 13,
+            "Top 5 en DH TTC · part individuelle & % cumulé",
+            fontName=_pd._FONT_REGULAR,
+            fontSize=6.7,
+            fillColor=_SLATE_MUTED,
+            textAnchor="end",
+        )
+    )
 
     rows = sorted(partners or [], key=lambda x: (-float(x.get("total_mad") or 0.0), -int(x.get("wins_count") or 0)))[:5]
     if not rows:
@@ -405,53 +451,93 @@ def _chart_pareto(partners: List[Dict[str, Any]], is_buyer: bool, tot_vol: float
         return d
 
     max_v = max([float(r.get("total_mad") or 0.0) for r in rows] + [1.0])
-    y_top = height_pt - 37
-    step = min(15.0, (height_pt - 45) / max(1, len(rows)))
-    bar_x = 76.0
-    bar_max_w = max(25.0, width_pt - bar_x - 42.0)
-    cum_pct = 0.0
+    use_wide = width_pt >= 340.0
+    if use_wide:
+        d.add(Line(8, height_pt - 18.5, width_pt - 8, height_pt - 18.5, strokeColor=_pd.BORDER_SOFT, strokeWidth=0.4))
+        bar_x = 278.0
+        right_col_w = 112.0
+        bar_max_w = max(55.0, width_pt - bar_x - right_col_w - 10.0)
+        y_top = height_pt - 34.0
+        step = min(20.5, (height_pt - 38.0) / max(1, len(rows)))
+    else:
+        bar_x = 84.0
+        right_col_w = 46.0
+        bar_max_w = max(25.0, width_pt - bar_x - right_col_w)
+        y_top = height_pt - 37.0
+        step = min(15.0, (height_pt - 45.0) / max(1, len(rows)))
 
+    cum_pct = 0.0
     for idx, r in enumerate(rows):
         y = y_top - idx * step
         raw_name = str((r.get("winner_name") if is_buyer else r.get("buyer_name")) or "—")
-        short_n = (raw_name[:14] + "…") if len(raw_name) > 15 else raw_name
         val = float(r.get("total_mad") or 0.0)
+        cnt_w = int(r.get("wins_count") or 0)
         sh = float(r.get("share_pct") or ((val / tot_vol) * 100.0 if tot_vol > 0 else 0.0))
         cum_pct = min(100.0, cum_pct + sh)
         fill = _AMBER_MAIN if idx < 2 else _BLUE_MAIN
-        d.add(String(6, y + 2, short_n, fontName=_pd._FONT_REGULAR, fontSize=6.3, fillColor=_SLATE_MID))
-        d.add(Rect(bar_x, y + 1, bar_max_w, 7, fillColor=colors.HexColor("#e2e8f0"), strokeWidth=0))
-        if val > 0:
-            bw = max(4.0, (val / max_v) * bar_max_w)
-            d.add(Rect(bar_x, y + 1, bw, 7, fillColor=fill, strokeWidth=0))
-        d.add(String(bar_x + bar_max_w + 4, y + 2, f"{round(cum_pct)}% cum", fontName=_pd._FONT_BOLD, fontSize=6.2, fillColor=_pd.INK))
+
+        if use_wide:
+            if idx > 0:
+                d.add(Line(8, y + step - 4.0, width_pt - 8, y + step - 4.0, strokeColor=_pd.BORDER_SUBTLE, strokeWidth=0.35))
+            suffix = f" ({cnt_w})" if cnt_w > 0 else ""
+            label_lines = _wrap_chart_label(f"#{idx + 1} {raw_name}{suffix}", max_chars=58, max_lines=2)
+            font_nm = _pd._FONT_BOLD if idx < 2 else _pd._FONT_REGULAR
+            if len(label_lines) == 1:
+                d.add(String(8, y + 4.0, label_lines[0], fontName=font_nm, fontSize=6.8, fillColor=_pd.INK if idx < 2 else _SLATE_MID))
+            else:
+                d.add(String(8, y + 8.0, label_lines[0], fontName=font_nm, fontSize=6.5, fillColor=_pd.INK if idx < 2 else _SLATE_MID))
+                d.add(String(18, y + 0.5, label_lines[1], fontName=font_nm, fontSize=6.5, fillColor=_pd.INK if idx < 2 else _SLATE_MID))
+
+            d.add(Rect(bar_x, y + 2.5, bar_max_w, 8.0, fillColor=colors.HexColor("#e2e8f0"), strokeWidth=0))
+            if val > 0:
+                bw = max(4.0, (val / max_v) * bar_max_w)
+                d.add(Rect(bar_x, y + 2.5, bw, 8.0, fillColor=fill, strokeWidth=0))
+
+            amt_str = _fmt_compact_mad(val) if val > 0 else "N/P"
+            metric_txt = f"{amt_str} · {round(sh)}% (cum {round(cum_pct)}%)"
+            d.add(String(bar_x + bar_max_w + 6, y + 4.0, metric_txt, fontName=_pd._FONT_BOLD, fontSize=6.6, fillColor=_pd.INK))
+        else:
+            short_n = (raw_name[:15] + "…") if len(raw_name) > 16 else raw_name
+            d.add(String(6, y + 2, short_n, fontName=_pd._FONT_REGULAR, fontSize=6.3, fillColor=_SLATE_MID))
+            d.add(Rect(bar_x, y + 1, bar_max_w, 7, fillColor=colors.HexColor("#e2e8f0"), strokeWidth=0))
+            if val > 0:
+                bw = max(4.0, (val / max_v) * bar_max_w)
+                d.add(Rect(bar_x, y + 1, bw, 7, fillColor=fill, strokeWidth=0))
+            d.add(String(bar_x + bar_max_w + 4, y + 2, f"{round(cum_pct)}% cum", fontName=_pd._FONT_BOLD, fontSize=6.2, fillColor=_pd.INK))
     return d
 
 
 def _chart_monthly(months: List[Dict[str, Any]], peak_month: Optional[int], q4_cnt_pct: float, q4_mad_pct: float, width_pt: float, height_pt: float) -> Drawing:
-    """12-month column chart showing awarded count/value and highlighting Q4 Nb vs Value split."""
+    """12-month column chart showing awarded count on top and BDC/AO MAD value at the start of each bar."""
     d = Drawing(width_pt, height_pt)
     d.add(Rect(0, 0, width_pt, height_pt, fillColor=_SLATE_BG, strokeColor=_pd.BORDER_SOFT, strokeWidth=0.5, rx=4, ry=4))
     d.add(String(8, height_pt - 13, "Activité mensuelle (12 mois)", fontName=_pd._FONT_BOLD, fontSize=8, fillColor=_pd.INK))
-    d.add(String(8, height_pt - 23, f"T4 : {q4_cnt_pct:.1f}% nb vs {q4_mad_pct:.1f}% val.", fontName=_pd._FONT_REGULAR, fontSize=6.7, fillColor=_SLATE_MUTED))
 
     m_list = months if len(months) == 12 else [{"month": m, "count": 0, "total_mad": 0.0} for m in range(1, 13)]
     max_mad = max([float(x.get("total_mad") or 0.0) for x in m_list] + [0.0])
     use_cnt = max_mad <= 0
     max_val = max([int(x.get("count") or 0) for x in m_list] + [1]) if use_cnt else max_mad
 
+    sub_txt = f"T4 : {q4_cnt_pct:.1f}% nb vs {q4_mad_pct:.1f}% val."
+    if not use_cnt and width_pt >= 240.0:
+        sub_txt += " · Haut: nb · Base: montant DH"
+    d.add(String(8, height_pt - 23, sub_txt, fontName=_pd._FONT_REGULAR, fontSize=6.7, fillColor=_SLATE_MUTED))
+
     chart_x0 = 10.0
     chart_w = width_pt - 20.0
     slot_w = chart_w / 12.0
-    base_y = 20.0
-    max_bar_h = height_pt - 52.0
-    d.add(Line(chart_x0, base_y, width_pt - 10.0, base_y, strokeColor=_pd.BORDER_SUBTLE, strokeWidth=0.5))
+    show_base_val = not use_cnt and slot_w >= 17.0
+    base_y = 26.5 if show_base_val else 20.0
+    max_bar_h = height_pt - (base_y + 34.0)
+    d.add(Line(chart_x0, base_y, width_pt - 10.0, base_y, strokeColor=_pd.BORDER_SUBTLE, strokeWidth=0.6))
 
     for i, entry in enumerate(m_list):
         m_num = int(entry.get("month") or (i + 1))
-        val = float(entry.get("count") or 0) if use_cnt else float(entry.get("total_mad") or 0.0)
-        bx = chart_x0 + i * slot_w + 1.5
-        bw = max(4.0, slot_w - 3.0)
+        mad_v = float(entry.get("total_mad") or 0.0)
+        val = float(entry.get("count") or 0) if use_cnt else mad_v
+        bx = chart_x0 + i * slot_w + 2.0
+        bw = max(4.0, slot_w - 4.0)
+        cx = bx + bw / 2.0
         is_peak = peak_month is not None and int(peak_month) == m_num and val > 0
         bar_col = _AMBER_MAIN if is_peak else _TEAL_MAIN
         if val > 0 and max_val > 0:
@@ -459,9 +545,15 @@ def _chart_monthly(months: List[Dict[str, Any]], peak_month: Optional[int], q4_c
             d.add(Rect(bx, base_y, bw, bh, fillColor=bar_col, strokeWidth=0))
             cnt_n = int(entry.get("count") or 0)
             if cnt_n > 0:
-                d.add(String(bx + bw / 2, base_y + bh + 2, str(cnt_n), fontName=_pd._FONT_BOLD, fontSize=5.8, fillColor=_pd.INK, textAnchor="middle"))
+                d.add(String(cx, base_y + bh + 2.2, str(cnt_n), fontName=_pd._FONT_BOLD, fontSize=6.0, fillColor=_pd.INK, textAnchor="middle"))
+            if show_base_val and mad_v > 0:
+                v_txt = _fmt_bar_mad(mad_v)
+                d.add(String(cx, 17.0, v_txt, fontName=_pd._FONT_BOLD, fontSize=5.2, fillColor=_AMBER_MAIN if is_peak else _TEAL_MAIN, textAnchor="middle"))
+        elif show_base_val:
+            d.add(String(cx, 17.0, "—", fontName=_pd._FONT_REGULAR, fontSize=5.0, fillColor=_pd.BORDER_SOFT, textAnchor="middle"))
+
         lbl = _FR_MONTHS[(m_num - 1) % 12]
-        d.add(String(bx + bw / 2, 9.0, lbl, fontName=_pd._FONT_REGULAR, fontSize=5.5, fillColor=_SLATE_MUTED, textAnchor="middle"))
+        d.add(String(cx, 8.0, lbl, fontName=_pd._FONT_REGULAR, fontSize=5.6, fillColor=_SLATE_MUTED, textAnchor="middle"))
     return d
 
 
@@ -630,26 +722,33 @@ def build_radar_entity_pdf_bytes(
     story.append(v_tbl)
     story.append(Spacer(1, 2.5 * mm))
 
-    # 3 Vector Charts Row (Ticket Distribution | Pareto Concentration | Monthly Cadence)
+    # 3 Vector Charts over 2 balanced rows on Page 1:
+    # Row 1: Ticket Distribution (38%) | Monthly Cadence (62%, wide enough for count + DH values)
+    # Row 2: Full-width Pareto Concentration (full entity names without clipping)
     story.append(_section_heading("Empreinte commerciale", s_h2, f"{m['tot_cnt']} attribution(s) · {m['year_label']}"))
-    cw = (usable_w - 4 * mm) / 3.0
-    ch = 116.0
-    charts_tbl = Table(
+    gap_w = 2.5 * mm
+    cw_ticket = (usable_w - gap_w) * 0.38
+    cw_month = (usable_w - gap_w) * 0.62
+    ch_row1 = 122.0
+    row1_tbl = Table(
         [[
-            _chart_ticket_distribution(m["ticket_distribution"], m["avg_amt"], m["med_amt"], cw, ch),
-            _chart_pareto(m["partners"], is_buyer, m["tot_vol"], cw, ch),
-            _chart_monthly(m["months"], m["peak_month"], m["q4_cnt_pct"], m["q4_mad_pct"], cw, ch),
+            _chart_ticket_distribution(m["ticket_distribution"], m["avg_amt"], m["med_amt"], cw_ticket, ch_row1),
+            _chart_monthly(m["months"], m["peak_month"], m["q4_cnt_pct"], m["q4_mad_pct"], cw_month, ch_row1),
         ]],
-        colWidths=[cw, cw, cw],
+        colWidths=[cw_ticket, cw_month],
         spaceBefore=1,
     )
-    charts_tbl.setStyle(TableStyle([
+    row1_tbl.setStyle(TableStyle([
         ("LEFTPADDING", (0, 0), (-1, -1), 1),
         ("RIGHTPADDING", (0, 0), (-1, -1), 1),
         ("TOPPADDING", (0, 0), (-1, -1), 0),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
     ]))
-    story.append(charts_tbl)
+    story.append(row1_tbl)
+    story.append(Spacer(1, 2.0 * mm))
+    pareto_cnt = min(5, max(1, len(m["partners"])))
+    ch_pareto = 136.0 if pareto_cnt >= 4 else (96.0 + pareto_cnt * 10.0)
+    story.append(_chart_pareto(m["partners"], is_buyer, m["tot_vol"], usable_w, ch_pareto))
     story.append(Spacer(1, 2.5 * mm))
 
     # Competitive Posture Matrix + Strategy Actions side-by-side / stacked compactly

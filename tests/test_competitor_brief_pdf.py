@@ -157,10 +157,56 @@ async def test_bestmark_two_page_brief_pdf_layout_and_sections():
     assert "Empreinte commerciale" in p1_text
     assert "NON ÉVALUABLE" in p1_text
     assert "Combatif Prix" not in p1_text
+    # Full buyer name on Pareto (not truncated at 14 chars like "Gouverneur Pro…") + monthly DH values
+    assert "Gouverneur Province Moulay Yacoub" in p1_text
+    assert "464k" in p1_text
+    assert "219k" in p1_text
     assert "Registre chronologique" in p2_text
     assert "Spécialisation par famille" in p2_text
     assert "Méthodologie" in p2_text
     assert p2_text.index("09/12/2026") < p2_text.index("24/04/2026")
+
+
+@pytest.mark.asyncio
+async def test_pdf_pareto_long_moroccan_names_untruncated():
+    """Ensures long buyer/company names wrap onto 2 lines in Pareto instead of clipping at 2 boilerplate words."""
+    long_buyer_1 = "INSTITUT MAROCAIN DE NORMALISATION ET CERTIFICATION INDUSTRIELLE"
+    long_buyer_2 = "GOUVERNEUR DE LA PROVINCE DE KHOURIBGA CABINET ET LOGISTIQUE"
+    profile_data = {
+        "found": True,
+        "total_recorded_wins": 4,
+        "bdc_summary": {"count": 4, "total_mad": 400000.0, "priced_count": 4},
+        "ao_summary": {"count": 0, "total_mad": 0.0, "priced_count": 0},
+        "total_awarded_mad": 400000.0,
+        "priced_count": 4,
+        "buyer_concentration": {"top1_share_pct": 62.5, "top2_share_pct": 90.0, "top3_share_pct": 100.0},
+        "top_client_buyers_detail": [
+            {"buyer_name": long_buyer_1, "total_mad": 250000.0, "wins_count": 2, "share_pct": 62.5},
+            {"buyer_name": long_buyer_2, "total_mad": 110000.0, "wins_count": 1, "share_pct": 27.5},
+            {"buyer_name": "CENTRE REGIONAL D'INVESTISSEMENT BENI MELLAL KHENIFRA", "total_mad": 40000.0, "wins_count": 1, "share_pct": 10.0},
+        ],
+        "monthly_trend": {
+            "months": [
+                {"month": m, "count": 1 if m in (3, 10, 11, 12) else 0, "total_mad": 100000.0 if m in (3, 10, 11, 12) else 0.0}
+                for m in range(1, 13)
+            ],
+            "peak_month": 11,
+            "q4_count_pct": 75.0,
+            "q4_mad_pct": 75.0,
+        },
+        "ticket_distribution": [{"label": "50k-150k DH", "count": 4, "is_unpriced": False}],
+        "recent_wins": [],
+    }
+    pdf_bytes = build_radar_entity_pdf_bytes(entity_type="company", entity_name="TEST SARL", profile_data=profile_data)
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    assert len(reader.pages) == 2
+    p1_norm = " ".join((reader.pages[0].extract_text() or "").split())
+    assert "CERTIFICATION INDUSTRIELLE" in p1_norm
+    assert "KHOURIBGA CABINET ET LOGISTIQUE" in p1_norm
+    assert "BENI MELLAL KHENIFRA" in p1_norm
+    assert "100k" in p1_norm
 
 
 def test_product_family_and_ticket_brackets_semantics():
