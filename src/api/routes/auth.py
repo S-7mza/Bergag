@@ -26,6 +26,7 @@ from src.api.auth import (
     get_user_profile_scope,
     invalidate_auth_user_cache,
     set_user_profile_scope,
+    user_can_access_profile,
 )
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,10 @@ class UpdateUserRoleRequest(BaseModel):
     is_active: Optional[bool] = None
     default_profile: Optional[str] = None
     allowed_profiles: Optional[List[str]] = None
+
+
+class UpdateDefaultProfileRequest(BaseModel):
+    default_profile: str
 
 def _set_session_cookie(response: Response, request: Request, token: str) -> None:
     fwd_proto = (request.headers.get("x-forwarded-proto") or "").lower()
@@ -467,3 +472,65 @@ async def update_user_access(
         default_profile=scope["default_profile"],
         allowed_profiles=scope["allowed_profiles"],
     )
+
+
+@router.patch("/me/default-profile")
+async def update_my_default_profile(
+    req: UpdateDefaultProfileRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Allows the signed-in user to persist their primary business sector (`default_profile`)."""
+    from src.profiles.loader import load_profile, resolve_profile_slug
+
+    raw_pid = (req.default_profile or "").strip()
+    if not raw_pid:
+        raise HTTPException(status_code=422, detail="Le secteur principal ne peut pas être vide.")
+
+    lowered = raw_pid.lower()
+    if lowered in ("all", "tous", "all_sectors", "*"):
+        clean_pid = "all"
+        profile_name = "Tous les Secteurs"
+        if not user_can_access_profile(user, "all"):
+            raise HTTPException(status_code=403, detail="Accès refusé au mode transversal « Tous les Secteurs ».")
+    else:
+        clean_pid = resolve_profile_slug(raw_pid) or raw_pid
+        try:
+            loaded = load_profile(clean_pid, tenant_id=user.tenant_id)
+            clean_pid = loaded.profile_id or clean_pid
+            profile_name = loaded.profile_name or clean_pid
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail=f"Profil secteur '{raw_pid}' introuvable.")
+        if not user_can_access_profile(user, clean_pid):
+            raise HTTPException(status_code=403, detail=f"Accès refusé au secteur '{clean_pid}'.")
+
+    clean_email = (user.email or "").strip().lower()
+    set_user_profile_scope(clean_email, default_profile=clean_pid)
+    invalidate_auth_user_cache(clean_email)
+    scope = get_user_profile_scope(clean_email, user.role)
+
+    if clean_email in SYSTEM_USERS:
+        SYSTEM_USERS[clean_email]["default_profile"] = clean_pid
+
+    try:
+        stmt = select(DBUser).where(DBUser.email.ilike(clean_email))
+        db_user = (await session.execute(stmt)).scalar_one_or_none()
+        if db_user and hasattr(db_user, "default_profile"):
+            db_user.default_profile = clean_pid
+            await session.commit()
+            invalidate_auth_user_cache(clean_email)
+    except Exception as e:
+        logger.debug(f"DB update_my_default_profile fallback: {e}")
+
+    updated_user = user.model_copy(
+        update={
+            "default_profile": clean_pid,
+            "allowed_profiles": scope.get("allowed_profiles") or user.allowed_profiles,
+        }
+    )
+    return {
+        "success": True,
+        "default_profile": clean_pid,
+        "profile_name": profile_name,
+        "user": updated_user,
+    }

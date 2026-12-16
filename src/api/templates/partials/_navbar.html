@@ -17,28 +17,28 @@
             </div>
         </a>
 
-        <!-- Desktop Sector Switcher (Radar) + Bell Notification Center + User Account Pill -->
+        <!-- Desktop Profile / Secteur Principal Switcher (Radar, synced with Home) + Bell Notification Center + User Account Pill -->
         <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {% if active_nav == 'radar' %}
             <div class="hidden sm:flex items-center gap-1.5">
                 <div class="relative" @click.outside="sectorDropdownOpen = false">
                     <button type="button"
                             id="radar-sector-dropdown-btn"
-                            @click="sectorDropdownOpen = !sectorDropdownOpen"
+                            @click="sectorDropdownOpen = !sectorDropdownOpen; if (sectorDropdownOpen && availableProfiles.length === 0) loadAvailableProfiles()"
                             :aria-expanded="sectorDropdownOpen ? 'true' : 'false'"
-                            class="flex items-center bg-slate-950 hover:bg-slate-900 px-3 py-1.5 rounded-xl border text-xs shadow-sm transition-all text-white gap-2 max-w-[205px] lg:max-w-[280px]"
-                            :class="(radarFilters.nature && radarFilters.nature !== 'all') ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-slate-800 hover:border-slate-700'">
+                            class="flex items-center bg-slate-950 hover:bg-slate-900 px-3 py-1.5 rounded-xl border text-xs shadow-sm transition-all text-white gap-2 max-w-[230px] lg:max-w-[300px]"
+                            :class="(oppFilters.profileId && oppFilters.profileId !== 'all') ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-slate-800 hover:border-slate-700'">
                         <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <use href="#i-globe"/>
+                            <use :href="profileIconHref(oppFilters.profileId || 'all')"/>
                         </svg>
                         <span class="text-slate-500 text-[11px] font-medium shrink-0">Secteur :</span>
-                        <span class="font-semibold truncate text-slate-100" x-text="getSelectedNatureLabel()">Tous secteurs</span>
+                        <span class="font-semibold truncate text-slate-100" x-text="getActiveProfileLabel()">Mon profil</span>
                         <svg class="w-3.5 h-3.5 text-slate-400 shrink-0 ml-auto transition-transform" :class="sectorDropdownOpen ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                         </svg>
                     </button>
 
-                    <!-- Radar Desktop Sector Dropdown Menu -->
+                    <!-- Radar Desktop Profile & Secteur Principal Dropdown Menu -->
                     <div x-show="sectorDropdownOpen" x-cloak
                          x-transition:enter="transition ease-out duration-100"
                          x-transition:enter-start="opacity-0 scale-95"
@@ -46,39 +46,49 @@
                          x-transition:leave="transition ease-in duration-75"
                          x-transition:leave-start="opacity-100 scale-100"
                          x-transition:leave-end="opacity-0 scale-95"
-                         class="absolute right-0 md:left-0 md:right-auto mt-1.5 w-80 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl z-50 p-1.5 max-h-96 overflow-y-auto">
-                        <div class="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800/80 mb-1 flex items-center justify-between gap-2">
-                            <span>Choisir un Secteur</span>
+                         class="absolute right-0 md:left-0 md:right-auto mt-1.5 w-80 sm:w-96 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl z-50 p-1.5 max-h-96 overflow-y-auto">
+                        <div class="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800/80 mb-1 flex items-center justify-between gap-2">
+                            <span>Profil &amp; Secteur Principal</span>
                             <div class="flex items-center gap-1.5 shrink-0">
-                                <span class="text-emerald-400 font-mono" x-text="natureTags.filter(t => t.id !== 'all').length + ' secteurs'"></span>
-                                <button type="button"
-                                        x-show="radarFilters.nature && radarFilters.nature !== 'all'" x-cloak
-                                        @click.stop="selectRadarNature('all')"
-                                        title="Réinitialiser sur Tous les Secteurs"
-                                        class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-semibold">✕ Tous</button>
+                                <span class="text-emerald-400 font-mono" x-text="availableProfiles.filter(p => p.id !== 'all').length + ' profils'"></span>
+                                <a x-show="$store.app.currentUser?.role === 'admin'" x-cloak href="/admin/profils"
+                                   title="Gérer les Profils &amp; Mots-Clés"
+                                   class="w-6 h-6 rounded-lg bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/40 text-slate-300 hover:text-emerald-300 flex items-center justify-center transition-colors">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-settings"/></svg>
+                                </a>
                             </div>
                         </div>
-                        <div class="space-y-0.5">
-                            <button type="button" @click="selectRadarNature('all')"
-                                    :class="(!radarFilters.nature || radarFilters.nature === 'all') ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30' : 'text-slate-200 hover:bg-slate-800/80 border border-transparent'"
-                                    class="w-full text-left px-2.5 py-2 rounded-xl text-xs flex items-center gap-2.5 transition-colors">
-                                <span class="w-7 h-7 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-center shrink-0">
-                                    <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-globe"/></svg>
-                                </span>
-                                <div class="flex-1 min-w-0">
-                                    <div class="truncate text-xs font-semibold">Tous les Secteurs</div>
-                                    <div class="text-[10px] text-emerald-400/90 font-medium mt-0.5 truncate">Vue transversale &bull; Aucun filtre secteur</div>
+                        <div x-show="profilesLoading && availableProfiles.length === 0" class="py-4 text-center text-xs text-slate-400">
+                            Chargement des profils...
+                        </div>
+                        <div class="space-y-1">
+                            <template x-for="p in availableProfiles" :key="'desk-prof-' + p.id">
+                                <div :class="isRadarActiveProfile(p.id) ? 'bg-emerald-500/15 border-emerald-500/35' : 'hover:bg-slate-800/70 border-transparent'"
+                                     class="rounded-xl border p-1.5 flex items-center gap-2 transition-colors">
+                                    <button type="button" @click="selectRadarProfile(p.id)"
+                                            class="flex-1 min-w-0 text-left flex items-center gap-2.5 px-1 py-0.5">
+                                        <span class="w-7 h-7 rounded-lg bg-slate-800/80 border border-slate-700/70 flex items-center justify-center shrink-0">
+                                            <svg class="w-4 h-4" :class="isRadarActiveProfile(p.id) ? 'text-emerald-400' : 'text-slate-300'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <use :href="profileIconHref(p)"/>
+                                            </svg>
+                                        </span>
+                                        <div class="flex-1 min-w-0">
+                                            <div class="truncate text-xs font-semibold"
+                                                 :class="isRadarActiveProfile(p.id) ? 'text-emerald-200 font-bold' : 'text-slate-100'"
+                                                 x-text="p.profile_name"></div>
+                                            <div class="text-[10px] text-slate-400 truncate"
+                                                 x-text="p.id === 'all' ? 'Vue transversale multi-secteurs' : (p.catalog_count + ' concepts · ' + p.keywords_count + ' mots-clés')"></div>
+                                        </div>
+                                    </button>
+                                    <button type="button"
+                                            @click.stop="setPrincipalProfile(p.id)"
+                                            :disabled="savingDefaultProfileId === p.id || isPrincipalProfile(p.id)"
+                                            :title="isPrincipalProfile(p.id) ? 'Secteur principal actuel de votre compte' : 'Définir comme secteur principal permanent'"
+                                            :class="isPrincipalProfile(p.id) ? 'bg-amber-500/20 border-amber-400/40 text-amber-300 font-bold' : 'bg-slate-950 hover:bg-amber-500/15 border-slate-800 hover:border-amber-500/35 text-slate-400 hover:text-amber-300'"
+                                            class="px-2 py-1 rounded-lg border text-[10px] whitespace-nowrap shrink-0 transition-colors">
+                                        <span x-text="savingDefaultProfileId === p.id ? '...' : (isPrincipalProfile(p.id) ? '★ Principal' : '☆ Principal')"></span>
+                                    </button>
                                 </div>
-                                <span x-show="!radarFilters.nature || radarFilters.nature === 'all'" class="text-emerald-400 font-bold text-xs shrink-0">✓</span>
-                            </button>
-                            <div class="my-1 border-t border-slate-800/70"></div>
-                            <template x-for="tag in natureTags.filter(t => t.id !== 'all')" :key="'desk-sec-' + tag.id">
-                                <button type="button" @click="selectRadarNature(tag.id)"
-                                        :class="radarFilters.nature === tag.id ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30' : 'text-slate-200 hover:bg-slate-800/80 border border-transparent'"
-                                        class="w-full text-left px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors">
-                                    <span class="truncate font-medium" x-text="tag.label"></span>
-                                    <span x-show="radarFilters.nature === tag.id" class="text-emerald-400 font-bold text-xs shrink-0">✓</span>
-                                </button>
                             </template>
                         </div>
                     </div>

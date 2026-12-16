@@ -40,6 +40,40 @@ document.addEventListener('alpine:init', () => {
             this.showToast(next === 'light' ? 'Mode clair (White) activé' : 'Mode sombre (Black) activé', 'info', 2500);
         },
 
+        async setDefaultProfile(profileId) {
+            const cleanPid = String(profileId || '').trim();
+            if (!cleanPid) return { ok: false };
+            try {
+                const res = await (window.BergagAPI.patch
+                    ? window.BergagAPI.patch('/api/auth/me/default-profile', { default_profile: cleanPid })
+                    : window.BergagAPI.request('/api/auth/me/default-profile', {
+                        method: 'PATCH',
+                        body: JSON.stringify({ default_profile: cleanPid }),
+                    }));
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    this.showToast(data?.detail || 'Impossible de mettre à jour le secteur principal.', 'error');
+                    return { ok: false, error: data?.detail };
+                }
+                const nextPid = data.default_profile || cleanPid;
+                this.currentUser = {
+                    ...this.currentUser,
+                    default_profile: nextPid,
+                    ...(data.user || {}),
+                };
+                if (window.__BERGAG_SSR_USER__) {
+                    window.__BERGAG_SSR_USER__ = { ...window.__BERGAG_SSR_USER__, default_profile: nextPid };
+                }
+                window.BergagAPI?.syncUserSession?.(this.currentUser);
+                window.BergagAPI?.setActiveProfile?.(nextPid);
+                this.showToast(`Secteur principal défini : ${data.profile_name || nextPid}`, 'success');
+                return { ok: true, default_profile: nextPid, profile_name: data.profile_name };
+            } catch (e) {
+                this.showToast('Erreur réseau lors de l’enregistrement du secteur principal.', 'error');
+                return { ok: false };
+            }
+        },
+
         hasPermission(permission) {
             return Array.isArray(this.currentUser.permissions)
                 && this.currentUser.permissions.includes(permission);

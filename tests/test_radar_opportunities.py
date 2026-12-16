@@ -72,6 +72,7 @@ def _make_award(
     days_ago: int = 30,
     anchor: datetime | None = None,
     ref: str | None = None,
+    category: str | None = None,
 ) -> dict:
     base_now = anchor or datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
     return {
@@ -87,6 +88,7 @@ def _make_award(
         "status": "Attribué",
         "published_at": base_now - timedelta(days=days_ago),
         "sector_slug": sector,
+        "category": category,
         "tax_basis": "ttc",
         "buyer_region": None,
         "buyer_city": buyer_city,
@@ -426,7 +428,7 @@ def test_radar_tab1_and_mobile_shell_m1_to_m13_contract():
     assert "formatPctFr" in js
     assert "formatCountFr" in js
     assert "liveViability(" in js
-    assert "bergag_radar_opp_last_v1" in js
+    assert "bergag_radar_opp_last_v2" in js
     assert "Mois record" in js
     assert "Pic moyen" not in js
     assert "Sweet Spot" not in js
@@ -457,3 +459,160 @@ def test_compiled_profile_matcher_matches_lexical_matcher_exact_parity():
     ]
     for aw in cases:
         assert fast_fn(aw) == _profile_matches_award(aw, prof), f"Mismatch for {aw}"
+
+
+def test_segment_level_granularity_in_scope_trap_and_cta_filters():
+    """Verify level='segment' breaks profile scope into Annexe 4 segments & prioritizes in-scope traps."""
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    prof = _sample_profile()
+    records = []
+    # In-scope Priority segment: software / licences (low devis, distributed buyers)
+    for i in range(45):
+        records.append(
+            _make_award(
+                i,
+                sector="software_data",
+                title="Acquisition de licences logiciel et progiciel de gestion",
+                category="Fournitures",
+                amount=180000.0,
+                devis=3,
+                buyer=f"Ministère {i % 15}",
+                buyer_city="Rabat",
+                winner=f"DEV CORP {i % 12}",
+                days_ago=(i % 300) + 1,
+                anchor=now,
+            )
+        )
+    # In-scope Saturated Trap segment: maintenance portail/logiciel with negative bid ROI (small ticket + high devis)
+    for i in range(55):
+        records.append(
+            _make_award(
+                500 + i,
+                sector="software_data",
+                title="Entretien et maintenance portail web et logiciel applicatif",
+                category="Services",
+                amount=12000.0,
+                devis=30,
+                buyer="Office Captif National",
+                buyer_city="Casablanca",
+                winner="MONOPOLE IT",
+                days_ago=(i % 300) + 1,
+                anchor=now,
+            )
+        )
+    # Out-of-scope BTP segment (should be filtered out under scope='profile', never shown as generic trap)
+    for i in range(60):
+        records.append(
+            _make_award(
+                1000 + i,
+                sector="btp_construction",
+                title="Travaux voirie route bitume assainissement",
+                category="Travaux",
+                amount=400000.0,
+                devis=20,
+                buyer="Commune BTP",
+                buyer_city="Tanger",
+                winner="ROUTE SARL",
+                days_ago=(i % 300) + 1,
+                anchor=now,
+            )
+        )
+
+    res = evaluate_opportunities_from_records(
+        records,
+        profile=prof,
+        source_type="bdc",
+        window_months=12,
+        level="segment",
+        scope="profile",
+        active_offers_by_niche={"annexe4_fourn_it_logiciels": 16, "annexe4_serv_entretien_it": 8},
+        now_utc=now,
+    )
+    assert res["meta"]["level"] == "segment"
+    niche_ids = [n["id"] for n in res["niches"]]
+    assert "annexe4_fourn_it_logiciels" in niche_ids
+    assert "annexe4_serv_entretien_it" in niche_ids
+    assert "annexe4_trav_vrd_eau_genie_civil" not in niche_ids
+
+    kinds = {b["kind"]: b for b in res["brief"]}
+    assert kinds["priority"]["title"] == "Segment prioritaire"
+    assert kinds["priority"]["niche_id"] == "annexe4_fourn_it_logiciels"
+    assert kinds["priority"]["cta"]["label"] == "Voir les 16 offres actives"
+    assert "segment=annexe4_fourn_it_logiciels" in kinds["priority"]["cta"]["target"]
+    assert "status_filter=open" in kinds["priority"]["cta"]["target"]
+
+    assert "trap" in kinds
+    assert kinds["trap"]["title"] == "Segment saturé (Piège)"
+    assert kinds["trap"]["niche_id"] == "annexe4_serv_entretien_it"
+    assert "faible compatibilité profil" not in kinds["trap"]["text"]
+
+
+def test_feed_filters_segment_region_and_url_deep_link():
+    """Verify _filter_scored_pool supports Annexe 4 segment & normalized region aliases + frontend markers."""
+    from src.api.routes.feed import _filter_scored_pool
+    from src.api.schemas import TenderFeedItem
+
+    it_soft = TenderFeedItem(
+        portal_id=1001,
+        source_type="bdc",
+        reference="01/2026",
+        title="Acquisition de licences logiciel et progiciel de gestion",
+        buyer_name="Ministère Numérique",
+        execution_location="Oujda",
+        normalized_region="Oriental",
+        main_category="Fournitures",
+        published_at="10/12/2026 10:00",
+        deadline_at="28/12/2026 12:00",
+        status="active",
+        match_score=82.0,
+        decision_verdict="GO",
+        line_item_count=3,
+        portal_url="https://example.com/1001",
+    )
+    it_btp = TenderFeedItem(
+        portal_id=1002,
+        source_type="bdc",
+        reference="02/2026",
+        title="Travaux d'aménagement et peinture bâtiment administratif",
+        buyer_name="Commune Rabat",
+        execution_location="Rabat",
+        normalized_region="Rabat-Salé-Kénitra",
+        main_category="Travaux",
+        published_at="10/12/2026 10:00",
+        deadline_at="28/12/2026 12:00",
+        status="active",
+        match_score=30.0,
+        decision_verdict="CONSIDER",
+        line_item_count=5,
+        portal_url="https://example.com/1002",
+    )
+
+    seg_out = _filter_scored_pool(
+        [it_soft, it_btp],
+        region="all",
+        category="all",
+        urgency="all",
+        status_filter="open",
+        exclude_closed=True,
+        segment="annexe4_fourn_it_logiciels",
+    )
+    assert [x.portal_id for x in seg_out] == [1001]
+
+    reg_out = _filter_scored_pool(
+        [it_soft, it_btp],
+        region="Oriental",
+        category="all",
+        urgency="all",
+        status_filter="open",
+        exclude_closed=True,
+    )
+    assert [x.portal_id for x in reg_out] == [1001]
+
+    from pathlib import Path
+    root_dir = Path(__file__).resolve().parents[1]
+    feed_js = (root_dir / "src/api/static/js/pages/feed.js").read_text(encoding="utf-8")
+    assert "applyUrlFilterParams(" in feed_js
+    assert "selectedSegment" in feed_js
+    assert "&segment=" in feed_js
+    index_html = (root_dir / "src/api/templates/index.html").read_text(encoding="utf-8")
+    assert "/static/js/pages/feed.js?v=20261215a" in index_html

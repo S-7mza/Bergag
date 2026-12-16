@@ -26,7 +26,11 @@ function radarPage() {
         oppLoading: false,
         oppError: '',
         oppData: { meta: null, brief: [], niches: [], unclassified_clusters: [], data_gaps: [] },
-        oppFilters: { type: 'bdc', window: 12, level: 'sector', scope: 'profile', q: '' },
+        oppFilters: { type: 'bdc', window: 12, level: 'segment', scope: 'profile', profileId: '', q: '' },
+        availableProfiles: [],
+        profilesLoading: false,
+        profileSheetOpen: false,
+        savingDefaultProfileId: '',
         oppShowAll: false,
         oppClustersOpen: false,
         selectedNiche: null,
@@ -197,10 +201,10 @@ function radarPage() {
             }
 
             try {
-                const cachedRaw = localStorage.getItem('bergag_radar_opp_last_v1');
+                const cachedRaw = localStorage.getItem('bergag_radar_opp_last_v2');
                 if (cachedRaw) {
                     const cachedOpp = JSON.parse(cachedRaw);
-                    if (cachedOpp && Array.isArray(cachedOpp.niches)) {
+                    if (cachedOpp && Array.isArray(cachedOpp.niches) && cachedOpp.meta?.level === this.oppFilters.level) {
                         this.oppData = cachedOpp;
                         const firstRanked = cachedOpp.niches.find((n) => n.ranked);
                         if (firstRanked) this.selectedNiche = firstRanked;
@@ -221,9 +225,17 @@ function radarPage() {
             this._restoringHistory = true;
             let parsed = { deepBuyer: '', deepCompetitor: '', buyerYearVal: 0, compYearVal: null, compNatVal: 'all' };
             try {
+                await this.loadAvailableProfiles();
                 const params = new URLSearchParams(window.location.search);
                 parsed = this._applyUrlParams(params);
                 this.oppFilters.type = this.radarFilters.sourceType === 'ao' ? 'ao' : 'bdc';
+                if (!this.oppFilters.profileId) {
+                    const savedProf = window.BergagAPI?.getActiveProfile?.('') || Alpine.store('app')?.currentUser?.default_profile || 'all';
+                    this.oppFilters.profileId = savedProf || 'all';
+                    if (!params.get('scope') && this.oppFilters.profileId === 'all') {
+                        this.oppFilters.scope = 'all';
+                    }
+                }
 
                 const tasks = [this.fetchMarketRadar({ skipUrlSync: true }), this.fetchOpportunities()];
                 if (this.mobileTab === 'segments') {
@@ -256,6 +268,10 @@ function radarPage() {
             if ((this.radarFilters.buyer || '').trim()) params.set('buyer', this.radarFilters.buyer.trim());
             if (this.radarFilters.nature && this.radarFilters.nature !== 'all') params.set('nature', this.radarFilters.nature);
             if (this.radarFilters.period && this.radarFilters.period !== 'all') params.set('period', this.radarFilters.period);
+            if (this.oppFilters?.window && Number(this.oppFilters.window) !== 12) params.set('window', String(this.oppFilters.window));
+            if (this.oppFilters?.level && this.oppFilters.level !== 'segment') params.set('level', this.oppFilters.level);
+            if (this.oppFilters?.scope && this.oppFilters.scope !== 'profile') params.set('scope', this.oppFilters.scope);
+            if ((this.oppFilters?.profileId || '').trim()) params.set('profile', this.oppFilters.profileId.trim());
             if (this.radarFilters.buyerAlert && this.radarFilters.buyerAlert !== 'all') params.set('alert', this.radarFilters.buyerAlert);
             if (sourceType !== 'bdc') params.set('source_type', sourceType);
             const defaultSort = sourceType === 'ao' ? 'wins' : 'amount';
@@ -314,7 +330,8 @@ function radarPage() {
         _applyUrlParams(params) {
             const sourceType = ['bdc', 'ao', 'all'].includes(params.get('source_type')) ? params.get('source_type') : 'bdc';
             this.radarFilters.winner = params.get('winner') || '';
-            this.radarFilters.keyword = params.get('keyword') || '';
+            this.radarFilters.keyword = params.get('keyword') || params.get('q') || '';
+            this.oppFilters.q = this.radarFilters.keyword;
             this.radarFilters.buyer = params.get('buyer') || '';
             const rawNat = (params.get('nature') || '').trim();
             if (rawNat && rawNat !== 'all') {
@@ -325,7 +342,24 @@ function radarPage() {
             } else {
                 this.radarFilters.nature = 'all';
             }
-            this.radarFilters.period = params.get('period') || 'all';
+            const winRaw = Number(params.get('window') || 0);
+            const periodRaw = params.get('period') || '';
+            if ([6, 12, 24].includes(winRaw)) {
+                this.oppFilters.window = winRaw;
+                this.radarFilters.period = periodRaw || `${winRaw}m`;
+            } else if (['6m', '12m', '24m'].includes(periodRaw)) {
+                this.oppFilters.window = Number(periodRaw.replace('m', ''));
+                this.radarFilters.period = periodRaw;
+            } else {
+                this.oppFilters.window = 12;
+                this.radarFilters.period = periodRaw || 'all';
+            }
+            const lvlRaw = (params.get('level') || '').trim();
+            this.oppFilters.level = ['segment', 'sector', 'category', 'region'].includes(lvlRaw) ? lvlRaw : 'segment';
+            const scpRaw = (params.get('scope') || '').trim();
+            this.oppFilters.scope = ['profile', 'all'].includes(scpRaw) ? scpRaw : 'profile';
+            const profRaw = (params.get('profile') || '').trim();
+            if (profRaw) this.oppFilters.profileId = profRaw;
             this.radarFilters.buyerAlert = params.get('alert') || 'all';
             this.radarFilters.sourceType = sourceType;
             const sortParam = params.get('sort_by');
@@ -545,6 +579,95 @@ function radarPage() {
             return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35';
         },
 
+        async loadAvailableProfiles() {
+            if (this.profilesLoading) return;
+            this.profilesLoading = true;
+            try {
+                const res = await window.BergagAPI.get('/api/profiles');
+                if (res && res.ok) {
+                    const list = await res.json();
+                    if (Array.isArray(list)) {
+                        this.availableProfiles = list;
+                    }
+                }
+            } catch (e) {
+            } finally {
+                this.profilesLoading = false;
+            }
+        },
+
+        profileIconHref(profileOrSlug) {
+            if (window.BergagIcons) {
+                if (typeof profileOrSlug === 'string') {
+                    const found = (this.availableProfiles || []).find(
+                        (p) => p.id === profileOrSlug || p.tenant_id === profileOrSlug
+                    );
+                    return window.BergagIcons.href(found || profileOrSlug);
+                }
+                return window.BergagIcons.href(profileOrSlug);
+            }
+            return '#i-globe';
+        },
+
+        getActiveProfileLabel() {
+            const pid = (this.oppFilters?.profileId || '').trim();
+            if (pid === 'all' || this.oppFilters?.scope === 'all') return 'Tous les secteurs';
+            const found = (this.availableProfiles || []).find((p) => p.id === pid || p.tenant_id === pid);
+            if (found && found.profile_name) return found.profile_name;
+            if (this.oppData?.meta?.profile_name) return this.oppData.meta.profile_name;
+            return pid || 'Mon profil';
+        },
+
+        isRadarActiveProfile(pid) {
+            const cur = (this.oppFilters?.profileId || '').trim() || (this.oppData?.meta?.profile_id || 'all');
+            return cur === pid;
+        },
+
+        isPrincipalProfile(pid) {
+            const def = (Alpine.store('app')?.currentUser?.default_profile || '').trim();
+            return Boolean(def && def === pid);
+        },
+
+        openProfileSheet() {
+            if ((this.availableProfiles || []).length === 0) {
+                this.loadAvailableProfiles();
+            }
+            this.profileSheetOpen = true;
+        },
+
+        async selectRadarProfile(profileId) {
+            const nextPid = String(profileId || 'all').trim() || 'all';
+            this.oppFilters.profileId = nextPid;
+            this.oppFilters.scope = nextPid === 'all' ? 'all' : 'profile';
+            this.sectorDropdownOpen = false;
+            this.profileSheetOpen = false;
+            try {
+                window.BergagAPI?.setActiveProfile?.(nextPid);
+            } catch (e) {}
+            this.syncUrl('push');
+            await Promise.all([this.fetchOpportunities(), this.fetchMarketRadar({ skipUrlSync: true })]);
+        },
+
+        async setPrincipalProfile(profileId) {
+            const cleanPid = String(profileId || '').trim();
+            if (!cleanPid) return;
+            this.savingDefaultProfileId = cleanPid;
+            try {
+                const res = await Alpine.store('app').setDefaultProfile(cleanPid);
+                if (res && res.ok) {
+                    await this.selectRadarProfile(res.default_profile || cleanPid);
+                }
+            } finally {
+                this.savingDefaultProfileId = '';
+            }
+        },
+
+        setRadarWindow(winMonths) {
+            const w = [6, 12, 24].includes(Number(winMonths)) ? Number(winMonths) : 12;
+            this.oppFilters.window = w;
+            this.radarFilters.period = `${w}m`;
+        },
+
         async fetchOpportunities() {
             this.oppLoading = true;
             this.oppError = '';
@@ -552,9 +675,12 @@ function radarPage() {
                 const params = new URLSearchParams({
                     type: this.oppFilters.type || 'bdc',
                     window: String(this.oppFilters.window || 12),
-                    level: this.oppFilters.level || 'sector',
+                    level: this.oppFilters.level || 'segment',
                     scope: this.oppFilters.scope || 'profile',
                 });
+                if ((this.oppFilters.profileId || '').trim()) {
+                    params.set('profile_id', this.oppFilters.profileId.trim());
+                }
                 if ((this.oppFilters.q || '').trim()) {
                     params.set('q', this.oppFilters.q.trim());
                 }
@@ -562,6 +688,9 @@ function radarPage() {
                 if (res && res.ok) {
                     const data = await res.json();
                     this.oppData = data;
+                    if (!this.oppFilters.profileId && data?.meta?.profile_id) {
+                        this.oppFilters.profileId = data.meta.profile_id;
+                    }
                     if (!this.viabilityInputs._userEdited && data?.meta) {
                         this.viabilityInputs.marginPct = Number(data.meta.margin_pct || 15);
                         this.viabilityInputs.hoursPerBid = Number(data.meta.hours_per_bid || 2);
@@ -575,7 +704,7 @@ function radarPage() {
                         this.selectedNiche = niches.find((n) => n.ranked) || niches[0] || null;
                     }
                     try {
-                        localStorage.setItem('bergag_radar_opp_last_v1', JSON.stringify(data));
+                        localStorage.setItem('bergag_radar_opp_last_v2', JSON.stringify(data));
                     } catch (e) {}
                 } else {
                     this.oppError = `Impossible de charger l'analyse « Où jouer ? » (HTTP ${res?.status || '—'}).`;
@@ -591,6 +720,10 @@ function radarPage() {
             this.oppFilterSheetOpen = false;
             if (['bdc', 'ao'].includes(this.oppFilters.type)) {
                 this.radarFilters.sourceType = this.oppFilters.type;
+            }
+            this.radarFilters.keyword = (this.oppFilters.q || '').trim();
+            if ([6, 12, 24].includes(Number(this.oppFilters.window))) {
+                this.radarFilters.period = `${Number(this.oppFilters.window)}m`;
             }
             await Promise.all([this.fetchOpportunities(), this.fetchMarketRadar()]);
         },
@@ -689,9 +822,21 @@ function radarPage() {
         },
 
         nicheOfferUrl(niche) {
-            const pid = (this.oppFilters.level === 'sector' && niche?.id) ? niche.id : (this.oppData?.meta?.profile_id || 'all');
+            if (niche?.cta?.target) return niche.cta.target;
             const st = this.oppFilters.type || 'bdc';
-            return `/?profile=${encodeURIComponent(pid)}&source_type=${encodeURIComponent(st)}`;
+            const lvl = this.oppData?.meta?.level || this.oppFilters.level || 'segment';
+            const nid = niche?.id || '';
+            if (lvl === 'segment' && nid) {
+                return `/?profile=all&source_type=${encodeURIComponent(st)}&segment=${encodeURIComponent(nid)}&status_filter=open`;
+            }
+            if (lvl === 'region' && (niche?.label || nid)) {
+                return `/?profile=all&source_type=${encodeURIComponent(st)}&region=${encodeURIComponent(niche?.label || nid)}&status_filter=open`;
+            }
+            if (lvl === 'category' && (niche?.label || nid)) {
+                return `/?profile=all&source_type=${encodeURIComponent(st)}&category=${encodeURIComponent(niche?.label || nid)}&status_filter=open`;
+            }
+            const pid = (lvl === 'sector' && nid) ? nid : (this.oppData?.meta?.profile_id || 'all');
+            return `/?profile=${encodeURIComponent(pid)}&source_type=${encodeURIComponent(st)}&status_filter=open`;
         },
 
         async followNiche(niche) {
@@ -950,14 +1095,23 @@ function radarPage() {
         },
 
         homeOpenOffersUrl() {
+            const st = this.radarFilters.sourceType || this.oppFilters.type || 'bdc';
             const nat = this.radarFilters.nature || 'all';
+            let targetPid = 'all';
             if (nat && nat !== 'all') {
                 const foundTag = (this.natureTags || []).find((t) => t.id === nat || t.slug === nat);
                 if (foundTag && foundTag.slug && foundTag.slug !== 'all') {
-                    return '/?profile=' + encodeURIComponent(foundTag.slug);
+                    targetPid = foundTag.slug;
                 }
             }
-            return '/?profile=all';
+            const qs = new URLSearchParams({
+                profile: targetPid,
+                source_type: st,
+                status_filter: 'open',
+            });
+            const kw = (this.radarFilters.keyword || this.oppFilters?.q || '').trim();
+            if (kw) qs.set('search', kw);
+            return '/?' + qs.toString();
         },
 
         buildSeasonalityParams(sourceType) {
@@ -979,6 +1133,8 @@ function radarPage() {
                 params.set('months', '6');
             } else if (this.radarFilters.period === '12m') {
                 params.set('months', '12');
+            } else if (this.radarFilters.period === '24m') {
+                params.set('months', '24');
             }
             return params;
         },
@@ -1074,6 +1230,8 @@ function radarPage() {
                     compParams.set('months', '6'); sectorParams.set('months', '6'); aoParams.set('months', '6'); buyerParams.set('months', '6');
                 } else if (period === '12m') {
                     compParams.set('months', '12'); sectorParams.set('months', '12'); aoParams.set('months', '12'); buyerParams.set('months', '12');
+                } else if (period === '24m') {
+                    compParams.set('months', '24'); sectorParams.set('months', '24'); aoParams.set('months', '24'); buyerParams.set('months', '24');
                 } else if (period === 'year_2026') {
                     compParams.set('year', '2026');
                     sectorParams.set('year', '2026');
@@ -1614,6 +1772,10 @@ function radarPage() {
             this._userPickedSort = false;
             this._userPickedSeasonalityMetric = false;
             this.activeQuestionPreset = '';
+            const defProf = Alpine.store('app')?.currentUser?.default_profile || 'all';
+            this.companyQuery = '';
+            this.companySuggestions = [];
+            this.buyerSuggestions = [];
             this.radarFilters = {
                 winner: '',
                 keyword: '',
@@ -1624,7 +1786,14 @@ function radarPage() {
                 sourceType: 'bdc',
                 sortBy: 'amount',
             };
-            this.oppFilters = { type: 'bdc', window: 12, level: 'sector', scope: 'profile', q: '' };
+            this.oppFilters = {
+                type: 'bdc',
+                window: 12,
+                level: 'segment',
+                scope: defProf === 'all' ? 'all' : 'profile',
+                profileId: defProf,
+                q: '',
+            };
             this.oppFilterSheetOpen = false;
             this.fetchMarketRadar();
             this.fetchOpportunities();
@@ -1869,6 +2038,7 @@ function radarPage() {
         clearKeywordSearch() {
             clearTimeout(this._keywordSearchTimer);
             this.radarFilters.keyword = '';
+            this.oppFilters.q = '';
             this.searchByKeyword();
         },
 
@@ -1885,6 +2055,7 @@ function radarPage() {
             this.companySuggestOpen = false;
             if (!q) return;
             this.radarFilters.keyword = q;
+            this.oppFilters.q = q;
             this.mobileSearchMode = 'keyword';
             await this.searchByKeyword();
         },
@@ -2110,11 +2281,11 @@ function radarPage() {
             if ((this.radarFilters?.buyer || '').trim()) n += 1;
             if ((this.radarFilters?.winner || '').trim()) n += 1;
             if (this.radarFilters?.nature && this.radarFilters.nature !== 'all') n += 1;
-            if (this.radarFilters?.period && this.radarFilters.period !== 'all') n += 1;
-            if (this.oppFilters?.type && this.oppFilters.type !== 'bdc') n += 1;
-            if (this.oppFilters?.window && Number(this.oppFilters.window) !== 12) n += 1;
-            if (this.oppFilters?.level && this.oppFilters.level !== 'sector') n += 1;
-            if (this.oppFilters?.scope && this.oppFilters.scope !== 'profile') n += 1;
+            const win = Number(this.oppFilters?.window || 12);
+            const per = this.radarFilters?.period || 'all';
+            if (win !== 12 || (per !== 'all' && per !== '12m')) n += 1;
+            if (this.oppFilters?.level && this.oppFilters.level !== 'segment') n += 1;
+            if (this.oppFilters?.scope && this.oppFilters.scope !== 'profile' && (this.oppFilters?.profileId || '') !== 'all') n += 1;
             return n;
         },
 
@@ -2493,6 +2664,7 @@ function radarPage() {
             if (period === '3m') params.set('months', '3');
             else if (period === '6m') params.set('months', '6');
             else if (period === '12m') params.set('months', '12');
+            else if (period === '24m') params.set('months', '24');
             else if (period === 'year_2026') params.set('year', '2026');
 
             const key = params.toString();

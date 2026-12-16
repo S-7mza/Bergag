@@ -12,7 +12,7 @@ from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
 MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any, Sequence, Tuple
 from fastapi import APIRouter, Depends, Query, HTTPException, Request, Response, UploadFile, File, Header
 from pydantic import BaseModel, Field
 from fastapi.responses import RedirectResponse
@@ -554,6 +554,51 @@ def _serialize_ao_detail_dict(
     return out
 
 
+_REGION_FILTER_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "casablanca": ("casablanca", "settat", "mohammedia", "el jadida", "berrechid", "benslimane", "nouaceur", "mediouna", "médiouna", "sidi bennour"),
+    "rabat": ("rabat", "sale", "salé", "kenitra", "kénitra", "temara", "témara", "skhirate", "khemisset", "khémisset", "sidi kacem", "sidi slimane"),
+    "fes": ("fes", "fès", "meknes", "meknès", "taza", "ifrane", "sefrou", "el hajeb", "moulay yacoub", "boulemane", "taounate"),
+    "fès": ("fes", "fès", "meknes", "meknès", "taza", "ifrane", "sefrou", "el hajeb", "moulay yacoub", "boulemane", "taounate"),
+    "marrakech": ("marrakech", "safi", "essaouira", "el kelaa", "chichaoua", "al haouz", "rehamna", "youssoufia"),
+    "tanger": ("tanger", "tetouan", "tétouan", "hoceima", "larache", "chefchaouen", "ouazzane", "m'diq", "mdiq", "fnideq"),
+    "souss": ("souss", "agadir", "inezgane", "taroudant", "tiznit", "tata", "chtouka"),
+    "oriental": ("oriental", "oujda", "nador", "berkane", "taourirt", "guercif", "jerada", "driouch", "figuig"),
+    "beni mellal": ("beni mellal", "béni mellal", "khenifra", "khénifra", "khouribga", "azilal", "fqih ben salah"),
+    "béni mellal": ("beni mellal", "béni mellal", "khenifra", "khénifra", "khouribga", "azilal", "fqih ben salah"),
+    "draa": ("draa", "drâa", "tafilalet", "ouarzazate", "errachidia", "zagora", "tinghir", "midelt"),
+    "drâa": ("draa", "drâa", "tafilalet", "ouarzazate", "errachidia", "zagora", "tinghir", "midelt"),
+    "laayoune": ("laayoune", "laâyoune", "boujdour", "tarfaya", "es-semara", "semara"),
+    "laâyoune": ("laayoune", "laâyoune", "boujdour", "tarfaya", "es-semara", "semara"),
+    "guelmim": ("guelmim", "tan-tan", "tantan", "sidi ifni", "assa"),
+    "dakhla": ("dakhla", "oued ed-dahab", "aousserd"),
+}
+
+
+def _expand_region_terms(raw_terms: Sequence[str]) -> List[str]:
+    expanded: List[str] = []
+    for rt in raw_terms:
+        low = rt.strip().lower()
+        if not low:
+            continue
+        expanded.append(low)
+        for prefix, aliases in _REGION_FILTER_ALIASES.items():
+            if prefix in low or low in prefix:
+                expanded.extend(aliases)
+    # Deduplicate preserving order
+    return list(dict.fromkeys(expanded))
+
+
+def _build_region_sql_clause(raw_terms: Sequence[str]):
+    expanded = _expand_region_terms(raw_terms)
+    clauses = []
+    for term in expanded:
+        pat = f"%{term}%"
+        clauses.append(Tender.execution_location.ilike(pat))
+        clauses.append(Tender.normalized_region.ilike(pat))
+        clauses.append(Tender.normalized_city.ilike(pat))
+    return or_(*clauses) if clauses else None
+
+
 def _filter_scored_pool(
     pool: List[TenderFeedItem],
     region: Optional[str],
@@ -563,8 +608,9 @@ def _filter_scored_pool(
     exclude_closed: bool,
     published_within: Optional[str] = "all",
     ao_type: Optional[str] = "all",
+    segment: Optional[str] = None,
 ) -> List[TenderFeedItem]:
-    """Applies region, category, urgency, publication recency, and status filters in-memory (<2ms) on a pre-scored pool."""
+    """Applies region, category, segment, urgency, publication recency, and status filters in-memory (<2ms) on a pre-scored pool."""
     now = datetime.now(timezone.utc)
     is_open_only = (status_filter == "open" or exclude_closed)
 
@@ -579,7 +625,17 @@ def _filter_scored_pool(
 
     region_terms: List[str] = []
     if region and region != "all":
-        region_terms = [r.strip().lower() for r in region.split(",") if r.strip() and r.strip().lower() != "all"]
+        raw_r = [r.strip().lower() for r in region.split(",") if r.strip() and r.strip().lower() != "all"]
+        region_terms = _expand_region_terms(raw_r)
+
+    seg_clean = (segment or "").strip()
+    if seg_clean.lower() in ("", "all", "tous"):
+        seg_clean = ""
+    seg_cat_map = None
+    seg_cache: Dict[Tuple[str, str, str], Tuple[str, str, bool]] = {}
+    if seg_clean:
+        from src.engine.radar_opportunities import classify_tender_annexe4_segment, get_annexe4_segment_catalog
+        seg_cat_map = get_annexe4_segment_catalog()
 
     cat_clean = (category or "all").lower().strip()
     cat_terms: List[str] = []
@@ -616,8 +672,21 @@ def _filter_scored_pool(
             continue
 
         if region_terms:
-            loc = (item.execution_location or "").lower()
+            loc = f"{item.execution_location or ''} {item.normalized_region or ''}".lower()
             if not any(rt in loc for rt in region_terms):
+                continue
+
+        if seg_clean:
+            item_seg = item.annexe4_segment
+            if not item_seg:
+                seg_code, _, _ = classify_tender_annexe4_segment(
+                    item.title,
+                    main_category=item.main_category,
+                    segment_catalog=seg_cat_map,
+                    cache=seg_cache,
+                )
+                item_seg = seg_code
+            if item_seg != seg_clean:
                 continue
 
         if cat_terms:
@@ -843,8 +912,9 @@ async def _try_precomputed_profile_feed(
 
         if region and region != "all":
             region_list = [r.strip() for r in region.split(",") if r.strip() and r.strip().lower() != "all"]
-            if region_list:
-                base_filters.append(or_(*[Tender.execution_location.ilike(f"%{r}%") for r in region_list]))
+            reg_clause = _build_region_sql_clause(region_list)
+            if reg_clause is not None:
+                base_filters.append(reg_clause)
 
         if category and category != "all":
             cat_clean = category.lower().strip()
@@ -933,6 +1003,8 @@ async def _try_precomputed_profile_feed(
             ProfileMatch.decision_recommendation,
             ProfileMatch.ai_diagnosis,
             ProfileMatch.xyz_evaluation,
+            Tender.normalized_region,
+            Tender.normalized_city,
         ]
         page_stmt = (
             select(*cols)
@@ -992,6 +1064,7 @@ async def _try_precomputed_profile_feed(
                     title=r[3],
                     buyer_name=r[4] or "Acheteur Inconnu",
                     execution_location=r[5] or "Maroc (National)",
+                    normalized_region=r[15] or r[16] or None,
                     main_category=r[6],
                     published_at=_format_morocco_dt(r[7]),
                     deadline_at=_format_morocco_dt(r[8]),
@@ -1029,6 +1102,7 @@ async def get_tender_feed(
     search: Optional[str] = Query(None, description="Search keyword in title, reference, or line items"),
     region: Optional[str] = Query(None, description="Filter by location/region"),
     category: Optional[str] = Query(None, description="Filter by category (Fournitures, Services, etc.)"),
+    segment: Optional[str] = Query(None, description="Filter by Annexe 4 segment code (e.g. annexe4_fourn_it_logiciels)"),
     urgency: Optional[str] = Query(None, description="Urgency / Deadline filter ('1d', '2d', '3d', '4d', '1w', '2w', '1m', 'urgent_24h', 'urgent_48h')"),
     published_within: Optional[str] = Query("all", description="Launch recency filter ('all', '24h', '48h', '7d')"),
     status_filter: Optional[str] = Query("all", description="Status filter: 'all', 'open' (eliminate closed), 'closed'"),
@@ -1062,6 +1136,7 @@ async def get_tender_feed(
     search = _q(search)
     region = _q(region)
     category = _q(category)
+    segment = _q(segment)
     urgency = _q(urgency)
     published_within = _q(published_within)
     status_filter = _q(status_filter)
@@ -1103,16 +1178,21 @@ async def get_tender_feed(
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST")
     search_clean = (search or "").strip().lower()
     has_search = bool(search_clean)
+    seg_clean = (segment or "").strip()
+    if seg_clean.lower() in ("all", "tous"):
+        seg_clean = ""
+    has_segment = bool(seg_clean)
+    use_active_pool_cache = (status_filter not in ("closed", "cancelled"))
     tid_str = _active_feed_tid_str(getattr(user, "tenant_id", None))
 
     base_key = (tid_str, profile_name, source_type)
     cache_key = (
-        (tid_str, "search", profile_name, source_type, search_clean, region or "all", category or "all", urgency or "all", published_within or "all", status_filter or "all", ao_type or "all", bool(exclude_closed))
-        if has_search
+        (tid_str, "search", profile_name, source_type, search_clean, region or "all", category or "all", seg_clean or "all", urgency or "all", published_within or "all", status_filter or "all", ao_type or "all", bool(exclude_closed))
+        if (has_search or has_segment or not use_active_pool_cache)
         else base_key
     )
 
-    if use_cache and not has_search and not is_all_sectors and not fast_preview and source_type in ("bdc", "ao") and (alignment_filter or "all") == "all" and (studio_filter or "all") == "all" and integrity_filter == "all" and ao_type == "all":
+    if use_cache and use_active_pool_cache and not has_search and not has_segment and not is_all_sectors and not fast_preview and source_type in ("bdc", "ao") and (alignment_filter or "all") == "all" and (studio_filter or "all") == "all" and integrity_filter == "all" and ao_type == "all":
         precomputed_items = await _try_precomputed_profile_feed(
             session=session,
             response=response,
@@ -1141,7 +1221,7 @@ async def get_tender_feed(
     if use_cache and not has_search and source_type == "all":
         # Reuse the prewarmed/disk-cached ('profile', 'bdc') and ('profile', 'ao') pools
         # instead of computing a separate cold ('profile', 'all') full-DB query.
-        sub_limit = max(offset + limit, 300) if (urgency or published_within != "all" or region or category) else max(offset + limit, 500)
+        sub_limit = max(offset + limit, 300) if (urgency or published_within != "all" or region or category or has_segment) else max(offset + limit, 500)
         merged_pool: List[TenderFeedItem] = []
         for sub_src in ("bdc", "ao"):
             sub_items = await get_tender_feed(
@@ -1151,6 +1231,7 @@ async def get_tender_feed(
                 search=None,
                 region=region,
                 category=category,
+                segment=seg_clean or None,
                 urgency=urgency,
                 published_within=published_within,
                 status_filter=status_filter,
@@ -1170,7 +1251,7 @@ async def get_tender_feed(
         scored_items = merged_pool
 
     if use_cache and scored_items is None:
-        if has_search:
+        if has_search or not use_active_pool_cache:
             if cache_key in _FEED_SCORED_CACHE:
                 ts, cached_list = _FEED_SCORED_CACHE[cache_key]
                 if (_time.monotonic() - ts) < FEED_CACHE_TTL_SECONDS:
@@ -1211,10 +1292,11 @@ async def get_tender_feed(
                     exclude_closed=exclude_closed,
                     published_within=published_within,
                     ao_type=ao_type,
+                    segment=seg_clean or None,
                 )
 
     pw_req = (published_within or "all").strip().lower()
-    fast_scoped_recency = (not has_search) and (pw_req in ("24h", "48h", "7d", "1w"))
+    fast_scoped_recency = (not has_search) and use_active_pool_cache and (pw_req in ("24h", "48h", "7d", "1w"))
     fast_pw_key = (tid_str, profile_name, source_type, "pw", pw_req)
 
     if use_cache and scored_items is None and fast_scoped_recency and fast_pw_key in _FEED_SCORED_CACHE:
@@ -1230,6 +1312,7 @@ async def get_tender_feed(
                 exclude_closed=exclude_closed,
                 published_within=published_within,
                 ao_type=ao_type,
+                segment=seg_clean or None,
             )
 
     if scored_items is None:
@@ -1241,7 +1324,7 @@ async def get_tender_feed(
             await lock.acquire()
         try:
             # Re-check cache after acquiring single-flight lock
-            if use_cache and not has_search and base_key in _FEED_SCORED_CACHE:
+            if use_cache and use_active_pool_cache and not has_search and base_key in _FEED_SCORED_CACHE:
                 ts, cached_list = _FEED_SCORED_CACHE[base_key]
                 if (_time.monotonic() - ts) < FEED_CACHE_TTL_SECONDS:
                     scored_items = _filter_scored_pool(
@@ -1253,6 +1336,7 @@ async def get_tender_feed(
                         exclude_closed=exclude_closed,
                         published_within=published_within,
                         ao_type=ao_type,
+                        segment=seg_clean or None,
                     )
 
             if scored_items is None:
@@ -1261,8 +1345,9 @@ async def get_tender_feed(
                 stmt = (
                     select(Tender)
                     .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
-                    .where(Tender.status == "active")
                 )
+                if status_filter != "cancelled":
+                    stmt = stmt.where(Tender.status == "active")
                 if source_type != "all":
                     stmt = stmt.where(Tender.source_type == source_type)
 
@@ -1346,11 +1431,12 @@ async def get_tender_feed(
                             if len(nkw) >= 4:
                                 stmt = stmt.where(~Tender.title.ilike(f"%{nkw}%"))
 
-                if has_search or not use_cache:
+                if has_search or not use_cache or not use_active_pool_cache:
                     if region and region != "all":
                         region_list = [r.strip() for r in region.split(",") if r.strip() and r.strip().lower() != "all"]
-                        if region_list:
-                            stmt = stmt.where(or_(*[Tender.execution_location.ilike(f"%{r}%") for r in region_list]))
+                        reg_clause = _build_region_sql_clause(region_list)
+                        if reg_clause is not None:
+                            stmt = stmt.where(reg_clause)
 
                     if category and category != "all":
                         cat_clean = category.lower().strip()
@@ -1371,7 +1457,7 @@ async def get_tender_feed(
                 now = datetime.now(timezone.utc)
                 is_open_only = (status_filter == "open" or exclude_closed)
 
-                if has_search or not use_cache:
+                if has_search or not use_cache or not use_active_pool_cache:
                     if is_open_only:
                         stmt = stmt.where(
                             Tender.deadline_at > now,
@@ -1594,6 +1680,7 @@ async def get_tender_feed(
                             title=t.title,
                             buyer_name=t.buyer.official_name if t.buyer else "Acheteur Inconnu",
                             execution_location=t.execution_location or "Maroc (National)",
+                            normalized_region=getattr(t, "normalized_region", None) or getattr(t, "normalized_city", None),
                             main_category=t.main_category,
                             published_at=_format_morocco_dt(t.published_at),
                             deadline_at=_format_morocco_dt(t.deadline_at),
@@ -1614,7 +1701,7 @@ async def get_tender_feed(
                     import asyncio as _asyncio_bg
                     _asyncio_bg.create_task(_asyncio_bg.to_thread(ai_matching_agent._persist_ledger))
 
-                if use_cache and not has_search and not fast_scoped_recency and not fast_preview:
+                if use_cache and use_active_pool_cache and not has_search and not fast_scoped_recency and not fast_preview:
                     _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), list(scored_items))
                     _save_disk_feed_cache(profile_name, source_type, scored_items, tenant_id=tid_str)
                     scored_items = _filter_scored_pool(
@@ -1626,6 +1713,7 @@ async def get_tender_feed(
                         exclude_closed=exclude_closed,
                         published_within=published_within,
                         ao_type=ao_type,
+                        segment=seg_clean or None,
                     )
                 elif fast_preview:
                     response.headers["X-Score-Cache"] = "PREVIEW-MISS"
@@ -1638,6 +1726,7 @@ async def get_tender_feed(
                         exclude_closed=exclude_closed,
                         published_within=published_within,
                         ao_type=ao_type,
+                        segment=seg_clean or None,
                     )
                 elif fast_scoped_recency:
                     if use_cache:
@@ -1653,6 +1742,7 @@ async def get_tender_feed(
                         exclude_closed=exclude_closed,
                         published_within=published_within,
                         ao_type=ao_type,
+                        segment=seg_clean or None,
                     )
                 else:
                     pw_val = (published_within or "all").strip().lower()
@@ -1693,6 +1783,19 @@ async def get_tender_feed(
                             item for item in scored_items
                             if _matches_ao_type(item.ao_detail, ao_type)
                         ]
+
+                    if has_segment:
+                        scored_items = _filter_scored_pool(
+                            scored_items,
+                            region=None,
+                            category=None,
+                            urgency=None,
+                            status_filter=status_filter,
+                            exclude_closed=exclude_closed,
+                            published_within="all",
+                            ao_type="all",
+                            segment=seg_clean,
+                        )
 
                     if use_cache:
                         _FEED_SCORED_CACHE[cache_key] = (_time.monotonic(), list(scored_items))

@@ -19,6 +19,8 @@ class TenderFeedItem(BaseModel):
     title: str
     buyer_name: str
     execution_location: Optional[str] = None
+    normalized_region: Optional[str] = None
+    annexe4_segment: Optional[str] = None
     main_category: str
     published_at: str
     deadline_at: str
@@ -44,6 +46,8 @@ class TenderDetailResponse(BaseModel):
     title: str
     buyer_name: str
     execution_location: Optional[str] = None
+    normalized_region: Optional[str] = None
+    annexe4_segment: Optional[str] = None
     main_category: str
     prestation_type: Optional[str] = None
     published_at: str

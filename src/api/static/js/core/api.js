@@ -193,6 +193,13 @@ window.BergagAPI = {
         });
     },
 
+    patch(url, body = null) {
+        return this.request(url, {
+            method: 'PATCH',
+            body: body !== null ? JSON.stringify(body) : undefined,
+        });
+    },
+
     del(url) {
         return this.request(url, { method: 'DELETE' });
     },

@@ -19,11 +19,13 @@ from decimal import Decimal
 from functools import lru_cache
 from statistics import median, pstdev
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
 from src.engine.competitor_radar import _is_ao_award_expr, _named_winner_expr, sector_label_for_slug
 from src.engine.lexical_matcher import (
     LexicalMatcher,
@@ -548,12 +550,77 @@ def _profile_matches_award(
     return kw_match, in_band, in_reg
 
 
+def get_annexe4_segment_catalog() -> Dict[str, Dict[str, Any]]:
+    """Returns loaded Annexe 4 catalog (`annexe4_*` segments) excluding hors-champ items."""
+    raw = load_art91_mappings().get("annexe4_catalog") or {}
+    return {
+        str(k): dict(v)
+        for k, v in raw.items()
+        if isinstance(v, dict) and not str(k).startswith("hors_champ_")
+    }
+
+
+def classify_tender_annexe4_segment(
+    title: Optional[str],
+    prestation_type: Optional[str] = None,
+    main_category: Optional[str] = None,
+    legal_nature_code: Optional[str] = None,
+    segment_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
+    cache: Optional[Dict[Tuple[str, str, str], Tuple[str, str, bool]]] = None,
+) -> Tuple[str, str, bool]:
+    """Resolves a tender/award into `(annexe4_code, label, is_unclassified)` consistently."""
+    cat = segment_catalog if segment_catalog is not None else get_annexe4_segment_catalog()
+    lnc = (legal_nature_code or "").strip()
+    if lnc and lnc != "unresolved" and lnc in cat:
+        return lnc, str(cat[lnc].get("label") or lnc), False
+
+    t_str = (title or "").strip()
+    p_str = (prestation_type or "").strip()
+    mc_str = (main_category or "").strip()
+    c_key = (t_str, p_str, mc_str)
+    if cache is not None and c_key in cache:
+        return cache[c_key]
+
+    combined = f"{t_str} {p_str}".strip()
+    matched = None
+    if combined and cat:
+        matched = match_annexe4_signals(
+            combined,
+            annexe4_catalog=cat,
+            macro_category_hint=mc_str or None,
+            title_text=t_str or None,
+            designations_text=p_str or None,
+            return_review_as_unresolved=False,
+        )
+    if matched and matched.get("code") in cat:
+        code = str(matched["code"])
+        lbl = str(cat[code].get("label") or matched.get("label") or code)
+        res = (code, lbl, False)
+    else:
+        res = ("__unclassified_segment__", "Segment non classé", True)
+    if cache is not None:
+        cache[c_key] = res
+    return res
+
+
 def _resolve_niche_identity(
     row: Dict[str, Any],
     level: str,
     sector_labels_map: Optional[Dict[str, str]] = None,
+    segment_catalog: Optional[Dict[str, Dict[str, Any]]] = None,
+    segment_cache: Optional[Dict[Tuple[str, str, str], Tuple[str, str, bool]]] = None,
 ) -> Tuple[str, str, bool]:
-    """Returns `(niche_id, niche_label, is_unclassified)` for `sector` | `category` | `region`."""
+    """Returns `(niche_id, niche_label, is_unclassified)` for `sector` | `segment` | `category` | `region`."""
+    if level == "segment":
+        return classify_tender_annexe4_segment(
+            row.get("title_raw") or row.get("title"),
+            prestation_type=row.get("prestation_type"),
+            main_category=row.get("main_category") or row.get("category"),
+            legal_nature_code=row.get("legal_nature_code"),
+            segment_catalog=segment_catalog,
+            cache=segment_cache,
+        )
+
     if level == "region":
         reg = (row.get("region") or "").strip()
         if not reg:
@@ -667,7 +734,7 @@ def evaluate_opportunities_from_records(
     """
     st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
     win_m = int(window_months) if int(window_months) in (6, 12, 24) else 12
-    lvl = level if level in ("sector", "category", "region") else "sector"
+    lvl = level if level in ("sector", "segment", "category", "region") else "sector"
     scp = "all" if (scope or "profile").strip().lower() == "all" else "profile"
 
     anchor_utc = now_utc or datetime.now(timezone.utc)
@@ -803,8 +870,10 @@ def evaluate_opportunities_from_records(
     unclassified_v = 0.0
 
     sector_labels_cache: Dict[str, str] = {}
+    segment_catalog = get_annexe4_segment_catalog() if lvl == "segment" else None
+    segment_cache: Optional[Dict[Tuple[str, str, str], Tuple[str, str, bool]]] = {} if lvl == "segment" else None
     for r in w_rows:
-        nid, nlabel, is_unc = _resolve_niche_identity(r, lvl, sector_labels_cache)
+        nid, nlabel, is_unc = _resolve_niche_identity(r, lvl, sector_labels_cache, segment_catalog, segment_cache)
         niche_all_hist_dates[nid].append(r["dt_local"])
         if is_unc:
             unclassified_count += 1
@@ -815,7 +884,7 @@ def evaluate_opportunities_from_records(
         niche_w[nid].append(r)
 
     for r in w_prev_rows:
-        nid, nlabel, is_unc = _resolve_niche_identity(r, lvl, sector_labels_cache)
+        nid, nlabel, is_unc = _resolve_niche_identity(r, lvl, sector_labels_cache, segment_catalog, segment_cache)
         niche_all_hist_dates[nid].append(r["dt_local"])
         if is_unc:
             continue
@@ -1233,7 +1302,8 @@ def evaluate_opportunities_from_records(
             or any(q_norm in strip_accents(w["name"]) for w in n["top_winners"])
         ]
 
-    # Assign 1-based ranks for ranked niches
+    # Assign 1-based ranks & attach deep-link CTAs for ranked/filtered niches
+    resolved_pid = getattr(profile, "profile_id", None) or "all"
     r_idx = 0
     for n in filtered_niches:
         if n["ranked"]:
@@ -1241,13 +1311,27 @@ def evaluate_opportunities_from_records(
             n["rank"] = r_idx
         else:
             n["rank"] = None
+        nav_n = _build_niche_offer_url(
+            n["id"],
+            st_clean,
+            resolved_pid,
+            level=lvl,
+            niche_label=n.get("label"),
+        )
+        cnt_n = int(n.get("active_offers_count") or 0)
+        n["cta"] = {
+            "label": f"Voir les {cnt_n} offres actives" if cnt_n > 0 else "Voir les offres actives",
+            "target": nav_n["target"],
+            "filters": nav_n["filters"],
+        }
 
     # 4. Decision Brief (Deterministic, up to 3 cards: priority | rising | trap)
     brief = _build_decision_brief(
         filtered_niches,
         source_type=st_clean,
         window_months=win_m,
-        profile_id=getattr(profile, "profile_id", None) or "all",
+        profile_id=resolved_pid,
+        level=lvl,
     )
 
     return {
@@ -1263,7 +1347,7 @@ def evaluate_opportunities_from_records(
             "excluded_amount_count": excluded_amount_count,
             "total_awards_window": total_w_count,
             "reliability": round(classified_share * 100.0, 1) if total_w_count > 0 else 0.0,
-            "profile_id": getattr(profile, "profile_id", None) or "all",
+            "profile_id": resolved_pid,
             "profile_name": getattr(profile, "profile_name", None) or "Tous les secteurs",
             "margin_pct": round(eff_margin * 100.0, 1),
             "hours_per_bid": eff_hours,
@@ -1289,11 +1373,34 @@ def _fmt_mad_fr(val: Optional[float]) -> str:
     return f"{round(val):,} DH".replace(",", " ")
 
 
-def _build_niche_offer_url(niche_id: str, source_type: str, profile_id: str, level: str = "sector") -> Dict[str, Any]:
+def _build_niche_offer_url(
+    niche_id: str,
+    source_type: str,
+    profile_id: str,
+    level: str = "sector",
+    niche_label: Optional[str] = None,
+) -> Dict[str, Any]:
+    if level == "segment" and niche_id:
+        return {
+            "target": f"/?profile=all&source_type={source_type}&segment={quote(niche_id)}&status_filter=open",
+            "filters": {"profile": "all", "source_type": source_type, "segment": niche_id, "status_filter": "open"},
+        }
+    if level == "region" and (niche_label or niche_id):
+        reg_val = niche_label or niche_id
+        return {
+            "target": f"/?profile=all&source_type={source_type}&region={quote(reg_val)}&status_filter=open",
+            "filters": {"profile": "all", "source_type": source_type, "region": reg_val, "status_filter": "open"},
+        }
+    if level == "category" and (niche_label or niche_id):
+        cat_val = niche_label or niche_id
+        return {
+            "target": f"/?profile=all&source_type={source_type}&category={quote(cat_val)}&status_filter=open",
+            "filters": {"profile": "all", "source_type": source_type, "category": cat_val, "status_filter": "open"},
+        }
     target_profile = niche_id if (level == "sector" and niche_id and niche_id != "autre") else (profile_id or "all")
     return {
-        "target": f"/?profile={target_profile}&source_type={source_type}",
-        "filters": {"profile": target_profile, "source_type": source_type, "sector": niche_id},
+        "target": f"/?profile={target_profile}&source_type={source_type}&status_filter=open",
+        "filters": {"profile": target_profile, "source_type": source_type, "sector": niche_id, "status_filter": "open"},
     }
 
 
@@ -1303,6 +1410,7 @@ def _build_decision_brief(
     source_type: str,
     window_months: int,
     profile_id: str,
+    level: str = "sector",
 ) -> List[Dict[str, Any]]:
     """Generates up to 3 deterministic brief cards (`priority`, `rising`, `trap`) without duplicates."""
     ranked = [n for n in niches if n.get("ranked")]
@@ -1312,7 +1420,7 @@ def _build_decision_brief(
     brief: List[Dict[str, Any]] = []
     used_ids: set[str] = set()
 
-    def _make_text(n: Dict[str, Any], prefix: str = "") -> str:
+    def _make_text(n: Dict[str, Any], prefix: str = "", extra_driver: str = "") -> str:
         k = n["kpis"]
         v_str = _fmt_mad_fr(k["v"])
         p50_str = _fmt_mad_fr(k["p50"])
@@ -1326,13 +1434,22 @@ def _build_decision_brief(
         else:
             g_part = ""
         head = f"{prefix}{n['label']}"
-        return (
+        base = (
             f"{head} : {k['n']} attributions sur {window_months} mois, "
-            f"{v_str}, ticket typique {p50_str}{q50_part}{g_part}. Verdict : {n['verdict']}."
+            f"{v_str}, ticket typique {p50_str}{q50_part}{g_part}."
         )
+        if extra_driver:
+            return f"{base} {extra_driver}"
+        return f"{base} Verdict : {n['verdict']}."
 
     def _cta(n: Dict[str, Any]) -> Dict[str, Any]:
-        nav = _build_niche_offer_url(n["id"], source_type, profile_id)
+        nav = _build_niche_offer_url(
+            n["id"],
+            source_type,
+            profile_id,
+            level=level,
+            niche_label=n.get("label"),
+        )
         cnt = int(n.get("active_offers_count") or 0)
         lbl = f"Voir les {cnt} offres actives" if cnt > 0 else "Voir les offres actives"
         return {"label": lbl, "target": nav["target"], "filters": nav["filters"]}
@@ -1344,13 +1461,22 @@ def _build_decision_brief(
     if pri is not None:
         used_ids.add(pri["id"])
         k = pri["kpis"]
+        pri_drivers: List[str] = []
+        if k.get("captive_share") is not None:
+            open_pct = max(0, round((1.0 - float(k["captive_share"])) * 100))
+            pri_drivers.append(f"{open_pct} % acheteurs ouverts")
+        if pri.get("top_buyers"):
+            pri_drivers.append(f"acheteur clé : {pri['top_buyers'][0]['name']}")
+        if int(pri.get("active_offers_count") or 0) > 0:
+            pri_drivers.append(f"{int(pri['active_offers_count'])} offre(s) ouverte(s)")
+        extra_pri = ("Atouts : " + " · ".join(pri_drivers) + ".") if pri_drivers else ""
         brief.append({
             "kind": "priority",
-            "title": "Priorité",
+            "title": "Segment prioritaire" if level == "segment" else "Priorité",
             "niche_id": pri["id"],
             "niche_label": pri["label"],
             "verdict": pri["verdict"],
-            "text": _make_text(pri),
+            "text": _make_text(pri, extra_driver=extra_pri),
             "metrics": [
                 {"label": "Adressable", "value": _fmt_mad_fr(k["v_addr"])},
                 {"label": "Ticket typique", "value": _fmt_mad_fr(k["p50_addr"] or k["p50"])},
@@ -1359,12 +1485,13 @@ def _build_decision_brief(
             "cta": _cta(pri),
         })
 
-    # 2. En hausse: highest growth_v among confidence >= Moyenne and N_addr >= 50, not already shown
+    # 2. En hausse: highest growth_v among confidence >= Moyenne and sufficient N_addr, not already shown
+    min_rising_n = 15 if level == "segment" else 50
     rising_cands = [
         n for n in ranked
         if n["id"] not in used_ids
         and n["confidence"] in ("Moyenne", "Haute")
-        and n["kpis"]["n_addr"] >= 50
+        and n["kpis"]["n_addr"] >= min_rising_n
         and n["kpis"].get("growth_v") is not None
     ]
     rising_cands.sort(key=lambda x: -float(x["kpis"]["growth_v"]))
@@ -1375,7 +1502,7 @@ def _build_decision_brief(
         g_pct = round(float(k["growth_v"]) * 100.0, 1)
         brief.append({
             "kind": "rising",
-            "title": "En hausse",
+            "title": "Segment en hausse" if level == "segment" else "En hausse",
             "niche_id": ris["id"],
             "niche_label": ris["label"],
             "verdict": ris["verdict"],
@@ -1388,16 +1515,40 @@ def _build_decision_brief(
             "cta": _cta(ris),
         })
 
-    # 3. Piège: niche in top 5 by V that is À éviter / Surveiller OR captive_share >= 35%
-    top5_by_v = sorted(ranked, key=lambda x: -float(x["kpis"]["v"]))[:5]
-    trap_cands = [
-        n for n in top5_by_v
-        if n["id"] not in used_ids
-        and (
+    # 3. Piège: prefer in-scope high-volume segments with real friction (quotes, captivity, CR3, negative ROI),
+    # avoiding trivial out-of-domain "low fit" warnings when profile-relevant traps exist.
+    def _has_real_trap(n: Dict[str, Any]) -> bool:
+        kk = n["kpis"]
+        v_rat = (kk.get("viability") or {}).get("ratio")
+        return bool(
             n["verdict"] in ("À éviter", "Surveiller")
-            or (n["kpis"].get("captive_share") is not None and n["kpis"]["captive_share"] >= 0.35)
+            or (v_rat is not None and v_rat < 1.0)
+            or (kk.get("captive_share") is not None and kk["captive_share"] >= 0.35)
+            or (kk.get("q50") is not None and kk["q50"] >= 6.0)
+            or (kk.get("cr3") is not None and kk["cr3"] >= 0.55)
         )
-    ]
+
+    in_scope_traps = sorted(
+        [
+            n for n in ranked
+            if n["id"] not in used_ids
+            and (n["kpis"]["fit"] >= 0.15 or n["kpis"]["n_addr"] >= 10)
+            and _has_real_trap(n)
+        ],
+        key=lambda x: -float(x["kpis"]["v"]),
+    )
+    trap_cands = in_scope_traps
+    if not trap_cands:
+        top5_by_v = sorted(ranked, key=lambda x: -float(x["kpis"]["v"]))[:5]
+        trap_cands = [
+            n for n in top5_by_v
+            if n["id"] not in used_ids
+            and (
+                n["verdict"] in ("À éviter", "Surveiller")
+                or (n["kpis"].get("captive_share") is not None and n["kpis"]["captive_share"] >= 0.35)
+            )
+        ]
+
     if trap_cands:
         trp = trap_cands[0]
         used_ids.add(trp["id"])
@@ -1405,22 +1556,26 @@ def _build_decision_brief(
         reasons: List[str] = []
         if k.get("viability", {}).get("ratio") is not None and k["viability"]["ratio"] < 1.0:
             reasons.append("rentabilité par offre négative")
+        if k.get("q50") is not None and k["q50"] >= 6.0:
+            reasons.append(f"forte pression ({int(round(k['q50']))} devis typiques)")
         if k.get("captive_share") is not None and k["captive_share"] >= 0.35:
             reasons.append(f"part captive élevée ({round(k['captive_share'] * 100)} %)")
-        if k["fit"] < 0.25:
+        if k.get("cr3") is not None and k["cr3"] >= 0.55:
+            reasons.append(f"Top 3 capte {round(k['cr3'] * 100)} % du volume")
+        if not reasons and k["fit"] < 0.25:
             reasons.append("faible compatibilité profil")
         why_note = ", ".join(reasons) if reasons else "volume trompeur au vu de la concurrence"
         brief.append({
             "kind": "trap",
-            "title": "Piège",
+            "title": "Segment saturé (Piège)" if level == "segment" else "Piège",
             "niche_id": trp["id"],
             "niche_label": trp["label"],
             "verdict": trp["verdict"],
-            "text": f"{_make_text(trp)} Attention : {why_note}.",
+            "text": _make_text(trp, extra_driver=f"Risque : {why_note}."),
             "metrics": [
                 {"label": "Volume brut", "value": _fmt_mad_fr(k["v"])},
                 {"label": "Devis", "value": f"{int(round(k['q50']))} devis" if k.get("q50") else "—"},
-                {"label": "Compatibilité", "value": f"{round(k['fit'] * 100)} %"},
+                {"label": "Captivité", "value": f"{round(k['captive_share'] * 100)} %" if k.get("captive_share") is not None else f"{round(k['fit'] * 100)} %"},
             ],
             "cta": _cta(trp),
         })

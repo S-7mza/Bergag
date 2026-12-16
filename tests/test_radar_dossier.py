@@ -798,9 +798,12 @@ def test_radar_browser_history_navigation_support():
         client = TestClient(app)
         radar_html = client.get("/radar").text
         for marker in [
-            "/static/js/pages/radar.js?v=20261215l",
+            "/static/js/pages/radar.js?v=20261215n",
             "radar-sticky-bar",
             "oppFilterSheetOpen",
+            "profileSheetOpen",
+            "id=\"radar-profile-pill-btn\"",
+            "id=\"radar-sector-dropdown-btn\"",
             "Décision de la semaine",
             "Classement des niches",
             "Carte des niches",
@@ -983,5 +986,100 @@ async def test_active_target_buyers_engine_and_route():
         assert payload[0]["active_count"] == 3
     finally:
         app.dependency_overrides.clear()
+
+
+def test_radar_default_profile_endpoint_and_deduped_filters_popup():
+    """Verifies PATCH /api/auth/me/default-profile + unified profile picker & deduped Filtres Radar popup."""
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.api.auth import User, get_current_user
+    from src.database.session import get_db_session
+
+    fake_sess = AsyncMock()
+    r_none = MagicMock()
+    r_none.scalar_one_or_none.return_value = None
+    fake_sess.execute.return_value = r_none
+
+    restricted_user = User(
+        id="99",
+        email="restricted_radar@bergag.ma",
+        full_name="Analyst Restricted",
+        title="Before-Sales",
+        role="analyst",
+        avatar_color="#10b981",
+        permissions=["radar:view_all"],
+        is_active=True,
+        default_profile="it_hardware",
+        allowed_profiles=["it_hardware", "special_ai_hybrid"],
+    )
+
+    app.dependency_overrides[get_current_user] = lambda: restricted_user
+    app.dependency_overrides[get_db_session] = lambda: fake_sess
+    try:
+        client = TestClient(app)
+
+        # 1) Valid update to allowed profile works & returns updated user + profile_name
+        res_ok = client.patch(
+            "/api/auth/me/default-profile",
+            json={"default_profile": "special_ai_hybrid"},
+        )
+        assert res_ok.status_code == 200
+        d_ok = res_ok.json()
+        assert d_ok["success"] is True
+        assert d_ok["default_profile"] == "special_ai_hybrid"
+        assert "Solutions Numériques" in d_ok["profile_name"]
+        assert d_ok["user"]["default_profile"] == "special_ai_hybrid"
+
+        # 2) Unauthorized profile (not in allowed_profiles) returns 403
+        res_403 = client.patch(
+            "/api/auth/me/default-profile",
+            json={"default_profile": "btp_construction"},
+        )
+        assert res_403.status_code == 403
+
+        # 3) Nonexistent profile returns 404
+        res_404 = client.patch(
+            "/api/auth/me/default-profile",
+            json={"default_profile": "nonexistent_sector_xyz"},
+        )
+        assert res_404.status_code == 404
+
+        # 4) Verify Radar UI: desktop profile dropdown between Brand and Bell,
+        #    mobile sticky pill opens profileSheetOpen, Filtres Radar removed duplicates,
+        #    and Data Quality dialog is accessible outside market tab.
+        html = client.get("/radar").text
+        hdr_start = html.index("<header")
+        hdr_end = html.index("</header>")
+        brand_pos = html.index("Portail Marocain des Marchés Publics", hdr_start, hdr_end)
+        prof_btn_pos = html.index('id="radar-sector-dropdown-btn"', hdr_start, hdr_end)
+        bell_pos = html.index("bergag-bell-btn", hdr_start, hdr_end)
+        assert brand_pos < prof_btn_pos < bell_pos
+
+        flt_start = html.index('aria-label="Filtres Radar"')
+        flt_end = html.index('aria-label="Qualité des données Radar"')
+        flt_block = html[flt_start:flt_end]
+        assert "Fenêtre temporelle (tous onglets)" in flt_block
+        assert "setRadarWindow(w)" in flt_block
+        assert "Changer le secteur principal" in flt_block
+        assert "Rechercher une société ou un acheteur" not in flt_block
+        assert "BDC (Bons de commande)" not in flt_block
+
+        radar_js = client.get("/static/js/pages/radar.js").text
+        for marker in [
+            "setPrincipalProfile(",
+            "selectRadarProfile(",
+            "setRadarWindow(",
+            "params.set('profile_id'",
+            "period === '24m'",
+            "setDefaultProfile(",
+        ]:
+            assert marker in radar_js
+
+        store_js = client.get("/static/js/core/store.js").text
+        assert "/api/auth/me/default-profile" in store_js
+        assert "setDefaultProfile(" in store_js
+    finally:
+        app.dependency_overrides.clear()
+
 
 

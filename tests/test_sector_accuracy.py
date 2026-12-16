@@ -141,6 +141,18 @@ def test_ramadan_aid_clothing_sports_gifts_and_velomoteurs_annexe4_and_sector():
             "annexe4_fourn_medicaments_reactifs",
             "medical_pharma",
         ),
+        (
+            "Achat de solution informatique 3DEXPERIENCE ACADEMIA",
+            None,
+            "annexe4_fourn_it_logiciels",
+            "software_data",
+        ),
+        (
+            "Achat de solution informatique 3DEXPERIENCE ACADEMIA",
+            "Fournitures",
+            "annexe4_fourn_it_logiciels",
+            "software_data",
+        ),
     ]
     for title, macro, exp_a4, exp_sec in cases:
         a4 = match_annexe4_signals(title, annexe4_cat, macro_category_hint=macro, title_text=title)

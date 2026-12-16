@@ -376,6 +376,8 @@ radar:
       - "sécurité applicative"
       - "solution logicielle"
       - "solutions logicielles"
+      - "solution informatique"
+      - "solutions informatiques"
     strong:
       - "logiciel"
       - "progiciel"
@@ -398,6 +400,12 @@ radar:
       - "postgresql"
       - "antivirus"
       - "kaspersky"
+      - "3dexperience"
+      - "solidworks"
+      - "autocad"
+      - "catia"
+      - "matlab"
+      - "ansys"
     contextual:
       - "intelligence artificielle"
       - "transformation numérique"

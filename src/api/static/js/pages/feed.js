@@ -95,6 +95,10 @@
 
                 selectedCategory: 'all',
 
+                selectedSegment: 'all',
+
+                _hasUrlFilterOverrides: false,
+
                 selectedUrgencies: [],
 
                 get selectedUrgency() {
@@ -757,6 +761,162 @@
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                 },
 
+                annexe4SegmentLabel(code) {
+                    const map = {
+                        annexe4_trav_amenagement_entretien: 'Aménagement & entretien bâtiments',
+                        annexe4_trav_voirie_reseaux: 'Entretien voies, réseaux & ouvrages',
+                        annexe4_trav_vrd_eau_genie_civil: 'VRD, eau potable & génie civil',
+                        annexe4_trav_espaces_verts: 'Espaces verts & jardinage',
+                        annexe4_trav_equipements_techniques: 'Fourniture & pose équipements techniques',
+                        annexe4_fourn_bureau_papeterie: 'Fournitures bureau & imprimés',
+                        annexe4_fourn_it_logiciels: 'Logiciels, progiciels & IT',
+                        annexe4_fourn_it_materiel: 'Matériel IT, datacenter & terminaux',
+                        annexe4_fourn_mobilier: 'Mobilier & matériel d\'équipement',
+                        annexe4_fourn_cuisine_electromenager: 'Cuisine, électroménager & froid',
+                        annexe4_fourn_carburants: 'Carburants, lubrifiants & pneus',
+                        annexe4_fourn_medicaments_reactifs: 'Médicaments, médical & réactifs',
+                        annexe4_fourn_hygiene_desinfection: 'Hygiène, nettoyage & désinfection',
+                        annexe4_fourn_materiaux_outillage: 'Matériaux, électricité & outillage',
+                        annexe4_fourn_equipements_techniques_industriels: 'Équipements hydrauliques & industriels',
+                        annexe4_fourn_habillement: 'Habillement, tenues & sport',
+                        annexe4_fourn_pieces_auto: 'Pièces auto & engins',
+                        annexe4_fourn_denrees_alimentaires: 'Denrées alimentaires',
+                        annexe4_fourn_vehicules_engins: 'Véhicules & engins',
+                        annexe4_serv_entretien_it: 'Entretien & maintenance IT',
+                        annexe4_serv_entretien_clim_elec: 'Maintenance clim, ascenseurs & technique',
+                        annexe4_serv_entretien_vehicules: 'Entretien & réparation véhicules',
+                        annexe4_serv_entretien_mobilier_bureau: 'Entretien mobilier & matériel bureau',
+                        annexe4_serv_nettoyage_gardiennage: 'Nettoyage & gardiennage',
+                        annexe4_serv_sante_analyses: 'Analyses, soins & déchets médicaux',
+                        annexe4_serv_etudes_conseil_formation: 'Études, conseil, audit & formation',
+                        annexe4_serv_impression_evenementiel: 'Impression, restauration & événementiel',
+                        annexe4_serv_transport_courrier: 'Transport, location & courrier',
+                    };
+                    return map[code] || String(code || '').replace(/^annexe4_[a-z]+_/, '').replace(/_/g, ' ');
+                },
+
+                _normalizeRegionSelectValue(rawReg) {
+                    const s = String(rawReg || '').trim();
+                    if (!s || s.toLowerCase() === 'all') return 'all';
+                    const low = s.toLowerCase();
+                    if (low.includes('casablanca')) return 'Casablanca';
+                    if (low.includes('rabat')) return 'Rabat';
+                    if (low.includes('fès') || low.includes('fes')) return 'Fès';
+                    if (low.includes('marrakech')) return 'Marrakech';
+                    if (low.includes('tanger')) return 'Tanger';
+                    if (low.includes('souss')) return 'Souss';
+                    if (low.includes('oriental')) return 'Oriental';
+                    if (low.includes('béni mellal') || low.includes('beni mellal')) return 'Béni Mellal';
+                    if (low.includes('drâa') || low.includes('draa')) return 'Drâa';
+                    if (low.includes('laâyoune') || low.includes('laayoune')) return 'Laâyoune';
+                    return s;
+                },
+
+                _normalizeCategoryParamValue(rawCat) {
+                    const s = String(rawCat || '').trim();
+                    if (!s || s.toLowerCase() === 'all') return 'all';
+                    const low = s.toLowerCase();
+                    if (low === 'fournitures' || low === 'fourniture' || low === 'materiel') return 'Fournitures';
+                    if (low === 'services' || low === 'service') return 'Services';
+                    if (low === 'travaux') return 'Travaux';
+                    if (low === 'both') return 'both';
+                    return s;
+                },
+
+                applyUrlFilterParams(urlParams = null) {
+                    const qs = urlParams || new URLSearchParams(window.location.search);
+                    let hasOverride = false;
+
+                    const urlSrc = (qs.get('source_type') || '').trim().toLowerCase();
+                    if (urlSrc && ['bdc', 'ao', 'all'].includes(urlSrc)) {
+                        this.sourceType = urlSrc;
+                        hasOverride = true;
+                    } else {
+                        const lastSrc = window.BergagAPI?.getTenantItem
+                            ? window.BergagAPI.getTenantItem('bergag_last_source_type', 'session')
+                            : sessionStorage.getItem('bergag_last_source_type');
+                        if (lastSrc && ['bdc', 'ao', 'all'].includes(lastSrc)) {
+                            this.sourceType = lastSrc;
+                        }
+                    }
+
+                    const urlSeg = (qs.get('segment') || '').trim();
+                    if (urlSeg && urlSeg !== 'all') {
+                        this.selectedSegment = urlSeg;
+                        hasOverride = true;
+                    }
+
+                    const urlCat = (qs.get('category') || '').trim();
+                    if (urlCat && urlCat !== 'all') {
+                        this.selectedCategory = this._normalizeCategoryParamValue(urlCat);
+                        hasOverride = true;
+                    }
+
+                    const urlReg = (qs.get('region') || '').trim();
+                    if (urlReg && urlReg !== 'all') {
+                        this.selectedRegion = this._normalizeRegionSelectValue(urlReg);
+                        hasOverride = true;
+                    }
+
+                    const urlSearch = (qs.get('search') || qs.get('q') || '').trim();
+                    if (urlSearch) {
+                        this.searchQuery = urlSearch;
+                        hasOverride = true;
+                    }
+
+                    const urlStatus = (qs.get('status_filter') || qs.get('status') || '').trim().toLowerCase();
+                    if (urlStatus && ['open', 'all', 'closed', 'cancelled'].includes(urlStatus)) {
+                        this.statusFilter = urlStatus;
+                        hasOverride = true;
+                    }
+
+                    const urlMinScore = qs.get('min_score');
+                    if (urlMinScore !== null && urlMinScore !== '') {
+                        const ms = Number(urlMinScore);
+                        if (!isNaN(ms) && ms >= 0) {
+                            this.minScore = ms;
+                            hasOverride = true;
+                        }
+                    }
+
+                    const urlUrgency = (qs.get('urgency') || '').trim();
+                    if (urlUrgency && urlUrgency !== 'all') {
+                        this.selectedUrgency = urlUrgency;
+                        hasOverride = true;
+                    }
+
+                    const urlPw = (qs.get('published_within') || '').trim().toLowerCase();
+                    if (urlPw && ['24h', '48h', '7d', '1w'].includes(urlPw)) {
+                        this.publishedWithin = urlPw;
+                        hasOverride = true;
+                    }
+
+                    const urlAlign = (qs.get('alignment_filter') || '').trim().toLowerCase();
+                    if (urlAlign && ['aligned', 'unreviewed', 'misaligned', 'all'].includes(urlAlign)) {
+                        this.alignmentFilter = urlAlign;
+                        hasOverride = true;
+                    }
+
+                    const urlAoType = (qs.get('ao_type') || '').trim().toLowerCase();
+                    if (urlAoType && urlAoType !== 'all') {
+                        this.aoTypeFilter = urlAoType;
+                        hasOverride = true;
+                    }
+
+                    if ((qs.get('profile') || '').trim()) {
+                        hasOverride = true;
+                    }
+                    this._hasUrlFilterOverrides = hasOverride;
+                },
+
+                _clearUrlFilterQueryParams() {
+                    try {
+                        if (window.location.search) {
+                            history.replaceState(null, document.title, window.location.pathname + window.location.hash);
+                        }
+                    } catch (e) {}
+                },
+
                 init() {
                     window.__BERGAG_SHOW_TOAST__ = (msg, type, duration) => this.showToast(msg, type, duration);
                     window.__bergagPullRefreshHandler = async () => {
@@ -816,7 +976,7 @@
                                 const allowedList = Array.isArray(this.currentUser?.allowed_profiles) ? this.currentUser.allowed_profiles : ['*'];
                                 const canUseProf = (p) => {
                                     if (!p) return false;
-                                    if (this.currentUser?.role === 'admin' || allowedList.includes('*')) return true;
+                                    if (p === 'all' || this.currentUser?.role === 'admin' || allowedList.includes('*')) return true;
                                     return allowedList.map(x => String(x).toLowerCase()).includes(p.toLowerCase());
                                 };
                                 const initialProf = canUseProf(urlProf)
@@ -836,17 +996,7 @@
                                         notifStore.setSector(this.selectedProfile, { forceRefresh: false });
                                     }
                                 }
-                                const urlSrc = urlParams.get('source_type');
-                                if (urlSrc && ['bdc', 'ao', 'all'].includes(urlSrc)) {
-                                    this.sourceType = urlSrc;
-                                } else {
-                                    const lastSrc = window.BergagAPI?.getTenantItem
-                                        ? window.BergagAPI.getTenantItem('bergag_last_source_type', 'session')
-                                        : sessionStorage.getItem('bergag_last_source_type');
-                                    if (lastSrc && ['bdc', 'ao', 'all'].includes(lastSrc)) {
-                                        this.sourceType = lastSrc;
-                                    }
-                                }
+                                this.applyUrlFilterParams(urlParams);
                             } catch (e) {}
                             this.verifyStoredSession();
                         } catch(e) {
@@ -957,7 +1107,7 @@
                     this.fetchProfiles();
 
                     // 1. Immediately fetch Opportunity Feed with 100% network priority
-                    this.fetchFeed();
+                    this.fetchFeed({ forceRefresh: Boolean(this._hasUrlFilterOverrides) });
 
                     // Defer secondary dashboard widgets slightly so feed gets full bandwidth & main-thread priority
                     setTimeout(() => {
@@ -1029,8 +1179,29 @@
                     const pwCutoff = pw === '24h' ? nowMs - 86400000
                         : (pw === '48h' ? nowMs - 2 * 86400000
                         : ((pw === '7d' || pw === '1w') ? nowMs - 7 * 86400000 : null));
+                    if (this.selectedSegment && this.selectedSegment !== 'all') {
+                        return null;
+                    }
+                    const regionAliases = {
+                        casablanca: ['casablanca', 'settat', 'mohammedia', 'el jadida', 'berrechid', 'benslimane', 'nouaceur', 'mediouna', 'médiouna'],
+                        rabat: ['rabat', 'sale', 'salé', 'kenitra', 'kénitra', 'temara', 'témara', 'skhirate', 'khemisset', 'khémisset', 'sidi kacem'],
+                        fes: ['fes', 'fès', 'meknes', 'meknès', 'taza', 'ifrane', 'sefrou', 'el hajeb'],
+                        fès: ['fes', 'fès', 'meknes', 'meknès', 'taza', 'ifrane', 'sefrou', 'el hajeb'],
+                        marrakech: ['marrakech', 'safi', 'essaouira', 'el kelaa', 'chichaoua', 'al haouz', 'rehamna'],
+                        tanger: ['tanger', 'tetouan', 'tétouan', 'hoceima', 'larache', 'chefchaouen', 'ouazzane', 'mdiq', 'fnideq'],
+                        souss: ['souss', 'agadir', 'inezgane', 'taroudant', 'tiznit', 'tata', 'chtouka'],
+                        oriental: ['oriental', 'oujda', 'nador', 'berkane', 'taourirt', 'guercif', 'jerada', 'driouch', 'figuig'],
+                        'béni mellal': ['beni mellal', 'béni mellal', 'khenifra', 'khénifra', 'khouribga', 'azilal'],
+                        'drâa': ['draa', 'drâa', 'tafilalet', 'ouarzazate', 'errachidia', 'zagora', 'tinghir', 'midelt'],
+                        'laâyoune': ['laayoune', 'laâyoune', 'boujdour', 'tarfaya', 'es-semara'],
+                    };
                     const regTerms = (this.selectedRegion && this.selectedRegion !== 'all')
-                        ? this.selectedRegion.split(',').map(r => r.trim().toLowerCase()).filter(Boolean)
+                        ? this.selectedRegion.split(',').flatMap((r) => {
+                            const low = r.trim().toLowerCase();
+                            if (!low) return [];
+                            const extras = regionAliases[low] || [];
+                            return [low, ...extras];
+                        })
                         : [];
                     const cat = (this.selectedCategory || 'all').toLowerCase();
                     const minSc = Number(this.minScore || 0);
@@ -1040,7 +1211,7 @@
                         if (!it) return false;
                         if (minSc > 0 && (it.match_score || 0) < minSc) return false;
                         if (q) {
-                            const hay = `${it.portal_id} ${it.reference || ''} ${it.title || ''} ${it.buyer_name || ''} ${it.execution_location || ''}`.toLowerCase();
+                            const hay = `${it.portal_id} ${it.reference || ''} ${it.title || ''} ${it.buyer_name || ''} ${it.execution_location || ''} ${it.normalized_region || ''}`.toLowerCase();
                             if (!hay.includes(q)) return false;
                         }
                         const dlMs = this._parseFrDateMs(it.deadline_at);
@@ -1050,7 +1221,7 @@
                         if (this.statusFilter === 'closed' && !isClosed) return false;
                         if (this.statusFilter === 'cancelled' && !isCancelled) return false;
                         if (regTerms.length > 0) {
-                            const loc = (it.execution_location || '').toLowerCase();
+                            const loc = `${it.execution_location || ''} ${it.normalized_region || ''}`.toLowerCase();
                             if (!regTerms.some(rt => loc.includes(rt))) return false;
                         }
                         if (cat !== 'all') {
@@ -1097,6 +1268,7 @@
                     if (this.searchQuery) url += `&search=${encodeURIComponent(this.searchQuery)}`;
                     if (this.selectedRegion !== 'all') url += `&region=${encodeURIComponent(this.selectedRegion)}`;
                     if (this.selectedCategory !== 'all') url += `&category=${encodeURIComponent(this.selectedCategory)}`;
+                    if (this.selectedSegment && this.selectedSegment !== 'all') url += `&segment=${encodeURIComponent(this.selectedSegment)}`;
                     if (this.selectedUrgency !== 'all') url += `&urgency=${encodeURIComponent(this.selectedUrgency)}`;
                     if (this.publishedWithin && this.publishedWithin !== 'all') url += `&published_within=${encodeURIComponent(this.publishedWithin)}`;
                     if (this.statusFilter && this.statusFilter !== 'all') url += `&status_filter=${encodeURIComponent(this.statusFilter)}`;
@@ -1636,6 +1808,10 @@
 
                     if (this.selectedRegion !== 'all') chips.push({ key: 'region', label: 'Région: ' + this.selectedRegion });
 
+                    if (this.selectedSegment && this.selectedSegment !== 'all') {
+                        chips.push({ key: 'segment', label: 'Segment: ' + this.annexe4SegmentLabel(this.selectedSegment) });
+                    }
+
                     if (this.selectedCategory && this.selectedCategory !== 'all') {
                         let catLabel = 'Catégorie: ' + this.selectedCategory;
                         if (this.selectedCategory === 'both') {
@@ -1755,6 +1931,8 @@
 
                     if (key === 'region') this.selectedRegion = 'all';
 
+                    if (key === 'segment') this.selectedSegment = 'all';
+
                     if (key === 'category') this.selectedCategory = 'all';
 
                     if (key === 'integrityFilter') this.integrityFilter = 'all';
@@ -1778,6 +1956,8 @@
                     if (key === 'statusFilter') this.statusFilter = 'all';
 
                     if (key === 'alignmentFilter') this.alignmentFilter = 'all';
+
+                    this._clearUrlFilterQueryParams();
 
                     this.fetchFeed();
 
@@ -2256,6 +2436,7 @@
                     } catch (e) {}
 
                     // Clear current view & client caches immediately so stale items never persist
+                    this._clearUrlFilterQueryParams();
                     this.items = [];
                     this.feedStats = { total: 0, ge80: 0, ge50: 0, aligned: 0, studioStudied: 0, studioGo: 0 };
                     this._invalidateClientFeedCaches();
@@ -2301,6 +2482,7 @@
                     const isDefaultFeed = !this.searchQuery
                         && this.selectedRegion === 'all'
                         && this.selectedCategory === 'all'
+                        && (!this.selectedSegment || this.selectedSegment === 'all')
                         && this.selectedUrgency === 'all'
                         && this.publishedWithin === 'all'
                         && this.minScore === 0
@@ -2910,6 +3092,8 @@
 
                     this.selectedCategory = 'all';
 
+                    this.selectedSegment = 'all';
+
                     this.selectedUrgencies = [];
 
                     this.selectedUrgency = 'all';
@@ -2925,6 +3109,8 @@
                     this.aoTypeFilter = 'all';
 
                     this.sortBy = 'score_desc';
+
+                    this._clearUrlFilterQueryParams();
 
                     this.fetchFeed();
 

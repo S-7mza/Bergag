@@ -16,6 +16,7 @@ from src.api.auth import User, get_current_user, require_role, user_can_access_p
 from src.database.session import get_db_session
 from src.engine.radar_opportunities import (
     _resolve_niche_identity,
+    get_annexe4_segment_catalog,
     get_radar_opportunities,
     normalize_buyer_region,
 )
@@ -84,6 +85,9 @@ async def _count_active_offers_snapshot(
         rows = (await session.execute(stmt)).all()
         counts: Counter[str] = Counter()
         total = 0
+        seg_cat = get_annexe4_segment_catalog() if level == "segment" else None
+        seg_cache = {} if level == "segment" else None
+        sec_labels = {} if level == "sector" else None
         for row in rows:
             if not isinstance(row, tuple) and not hasattr(row, "_mapping"):
                 continue
@@ -97,11 +101,17 @@ async def _count_active_offers_snapshot(
             sec_res = classify_award_sector(str(title or ""), main_category=main_cat)
             nid, _, is_unc = _resolve_niche_identity(
                 {
+                    "title": str(title or ""),
+                    "prestation_type": prest,
+                    "main_category": main_cat,
                     "sector_slug": sec_res.get("slug"),
                     "category": main_cat or prest,
                     "region": normalize_buyer_region(n_reg, n_city, exec_loc),
                 },
                 level,
+                sec_labels,
+                seg_cat,
+                seg_cache,
             )
             if not is_unc and nid:
                 counts[nid] += 1
@@ -114,7 +124,7 @@ async def _count_active_offers_snapshot(
 async def read_radar_opportunities(
     type: Literal["bdc", "ao"] = Query("bdc", description="Type de marché strictement séparé: bdc ou ao"),
     window: int = Query(12, description="Fenêtre d'analyse en mois (6, 12, 24)"),
-    level: Literal["sector", "category", "region"] = Query("sector", description="Niveau d'analyse: sector, category, region"),
+    level: Literal["sector", "segment", "category", "region"] = Query("segment", description="Niveau d'analyse: segment, sector, category, region"),
     scope: Literal["profile", "all"] = Query("profile", description="Périmètre: profile (Mes secteurs) ou all (Tous)"),
     profile_id: Optional[str] = Query(None, description="Profil cible (par défaut celui de la session)"),
     q: Optional[str] = Query(None, description="Filtre texte sur nom de niche, acheteur ou attributaire"),

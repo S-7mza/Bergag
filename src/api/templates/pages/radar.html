@@ -4,24 +4,33 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261215l"></script>
+<script src="/static/js/pages/radar.js?v=20261215n"></script>
 {% endblock %}
 
 {% block shell %}
 <div x-data="radarPage()" class="flex-1 flex flex-col">
     {% include "partials/_navbar.html" %}
 
-    <!-- Sticky Compact Bar (max 56px, M1: profile chip left, BDC | AO toggle + Filtres right) -->
+    <!-- Sticky Compact Bar (max 56px, M1: mobile profile chip left, BDC | AO toggle + Filtres right) -->
     <div class="sticky top-0 md:static z-30 radar-sticky-bar bg-slate-900/95 backdrop-blur-xl border-b border-slate-800/90 px-3 sm:px-6 lg:px-8 h-13 min-h-[52px] max-h-[56px] flex items-center">
         <div class="max-w-7xl mx-auto w-full flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 min-w-0">
-                <button type="button" @click="oppFilterSheetOpen = true"
-                        class="min-h-[36px] px-2.5 rounded-full bg-slate-950 border border-slate-700 text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 min-w-0 max-w-[165px] sm:max-w-[220px]">
+                <button type="button" id="radar-profile-pill-btn" @click="openProfileSheet()"
+                        aria-label="Changer de secteur principal ou profil métier"
+                        class="md:hidden min-h-[36px] px-2.5 rounded-full bg-slate-950 border border-slate-700 hover:border-emerald-500/50 text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 min-w-0 max-w-[175px] sm:max-w-[220px] transition-colors">
                     <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
-                    <span class="truncate" x-text="oppData?.meta?.profile_name || (oppFilters.scope === 'all' ? 'Tous les secteurs' : 'Mon profil')">Mon profil</span>
+                    <span class="truncate" x-text="getActiveProfileLabel()">Mon profil</span>
+                    <svg class="w-3 h-3 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
                 </button>
-                <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-[11px] text-slate-300 tabular-nums shrink-0"
-                      x-text="(oppFilters.window || 12) + ' mois'"></span>
+                <button type="button" @click="oppFilterSheetOpen = true"
+                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 hover:border-slate-700 text-[11px] text-slate-300 tabular-nums shrink-0 transition-colors">
+                    <span x-text="(oppFilters.window || 12) + ' mois'">12 mois</span>
+                    <span class="hidden md:inline text-slate-500">&bull;</span>
+                    <span class="hidden md:inline" x-text="oppFilters.scope === 'all' ? 'Tous les secteurs' : 'Mes secteurs'"></span>
+                    <template x-if="radarFilters.nature && radarFilters.nature !== 'all'">
+                        <span class="hidden lg:inline text-emerald-300 font-semibold truncate max-w-[130px]" x-text="'· ' + getSelectedNatureLabel(true)"></span>
+                    </template>
+                </button>
             </div>
 
             <!-- Desktop Inline 3-Tab Switcher (<= 3 equal tabs, M5) -->
@@ -286,9 +295,29 @@
 
         <!-- 1. Décision de la semaine (immediately visible within 160px of top on 390x844, M1) -->
         <section aria-label="Décision de la semaine" class="space-y-2.5">
-            <div class="flex items-center justify-between gap-2">
-                <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Décision de la semaine</h2>
-                <span class="text-xs text-slate-400" x-text="oppData?.meta?.profile_name || ''"></span>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Décision de la semaine</h2>
+                    <span class="text-xs text-slate-400 truncate" x-text="oppData?.meta?.profile_name || ''"></span>
+                </div>
+                <!-- Inline Granularity & Scope Switcher -->
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold" role="group" aria-label="Granularité d'analyse">
+                        <button type="button" @click="oppFilters.level = 'segment'; fetchOpportunities()"
+                                :class="oppFilters.level === 'segment' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+                                class="min-h-[30px] px-2.5 rounded-md transition-colors">Segments</button>
+                        <button type="button" @click="oppFilters.level = 'sector'; fetchOpportunities()"
+                                :class="oppFilters.level === 'sector' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+                                class="min-h-[30px] px-2.5 rounded-md transition-colors">Secteurs</button>
+                        <button type="button" @click="oppFilters.level = 'region'; fetchOpportunities()"
+                                :class="oppFilters.level === 'region' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+                                class="min-h-[30px] px-2.5 rounded-md transition-colors">Régions</button>
+                    </div>
+                    <button type="button" @click="oppFilters.scope = (oppFilters.scope === 'profile' ? 'all' : 'profile'); fetchOpportunities()"
+                            :class="oppFilters.scope === 'all' ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40' : 'bg-slate-950 text-slate-300 border-slate-800 hover:text-white'"
+                            class="min-h-[32px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors"
+                            x-text="oppFilters.scope === 'profile' ? 'Mes segments' : 'Tout le marché'"></button>
+                </div>
             </div>
 
             <!-- Loading Skeletons (M12) -->
@@ -560,37 +589,6 @@
                     </template>
                 </div>
 
-                <!-- Data Quality & Admin Sync Drawer (Preserved cleanly inside Footer) -->
-                <div x-show="dataQuality && dataQuality.total_awards > 0 && dataQualityOpen" x-cloak class="p-3.5 rounded-2xl bg-slate-950/90 border border-slate-800 space-y-2.5 text-xs">
-                    <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-800/70">
-                        <span class="text-slate-300 tabular-nums"
-                              x-text="(dataQuality?.classified_pct || 0) + ' % classées · ' + (dataQuality?.priced_pct || 0) + ' % chiffrées · ' + (dataQuality?.named_winner_pct || 0) + ' % attributaires'"></span>
-                        <button type="button" @click="dataQualityOpen = false" aria-label="Fermer la qualité des données" class="min-w-[44px] min-h-[44px] text-slate-400 hover:text-white inline-flex items-center justify-center">✕</button>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-2">
-                        <span class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-300" x-text="'Périmètre : ' + formatTrustScopeLabel()"></span>
-                        <button type="button" @click="methodologyOpen = !methodologyOpen"
-                                class="ml-auto px-2.5 py-1 rounded-md bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 font-semibold"
-                                x-text="methodologyOpen ? 'Masquer méthode −' : 'Comment est-ce calculé ?'">Comment est-ce calculé ?</button>
-                    </div>
-                    <div x-show="methodologyOpen" x-cloak class="p-2.5 rounded-lg bg-slate-900/90 border border-indigo-500/25 text-xs text-slate-300 space-y-1">
-                        <p>• Moyennes calculées strictement sur les marchés avec montant attribué publié (&gt; 0 DH).</p>
-                        <p>• Les estimations (AoDetail) ne sont jamais additionnées aux montants attribués.</p>
-                    </div>
-                    <div x-show="$store.app?.currentUser?.role === 'admin' && ((dataQuality?.stale_count || 0) > 0 || (dataQuality?.not_enriched_pct || 0) > 0 || (dataQuality?.unclassified_pct || 0) > 0 || sectorSyncProgress.status !== 'idle')"
-                         x-cloak class="p-2.5 rounded-xl bg-slate-900/90 border border-indigo-500/30 space-y-2">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-xs font-bold text-slate-100">Synchronisation Catalogue Secteurs (DB)</span>
-                            <button type="button" @click="syncSectorsDb(false)" :disabled="sectorSyncLoading"
-                                    class="min-h-[36px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
-                                <span x-text="sectorSyncLoading ? ('Sync ' + sectorSyncProgress.pct + '%...') : 'Synchroniser Secteurs DB'"></span>
-                            </button>
-                        </div>
-                        <div x-show="sectorSyncProgress.status !== 'idle'" x-cloak class="space-y-1">
-                            <div class="text-xs text-slate-300" x-text="sectorSyncProgress.message"></div>
-                        </div>
-                    </div>
-                </div>
             </div>
 
             <!-- Desktop Sticky Right Column: Selected Niche Detail (Section 8.3) -->
@@ -729,17 +727,17 @@
                         <!-- Action Buttons -->
                         <div class="grid grid-cols-1 gap-2 pt-2 border-t border-slate-800">
                             <a :href="nicheOfferUrl(selectedNiche)"
-                               class="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center">
-                                Voir les offres actives →
+                               class="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                                <span x-text="selectedNiche.cta?.label || 'Voir les offres actives'"></span>
+                                <span aria-hidden="true">→</span>
                             </a>
                             <div class="grid grid-cols-2 gap-2">
                                 <button type="button" @click="followNiche(selectedNiche)"
                                         class="min-h-[44px] px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-100"
-                                        x-text="followingNiches[selectedNiche.id] ? 'Secteur suivi ✓' : 'Suivre ce secteur'"></button>
+                                        x-text="followingNiches[selectedNiche.id] ? 'Suivi actif ✓' : (oppFilters.level === 'segment' ? 'Suivre ce segment' : 'Suivre ce secteur')"></button>
                                 <button type="button" @click="ignoreNiche(selectedNiche)"
-                                        class="min-h-[44px] px-3 rounded-xl bg-slate-950 hover:bg-rose-950/40 border border-slate-700 text-xs font-semibold text-rose-300">
-                                    Ignorer ce secteur
-                                </button>
+                                        class="min-h-[44px] px-3 rounded-xl bg-slate-950 hover:bg-rose-950/40 border border-slate-700 text-xs font-semibold text-rose-300"
+                                        x-text="oppFilters.level === 'segment' ? 'Ignorer ce segment' : 'Ignorer ce secteur'"></button>
                             </div>
                         </div>
                     </div>
@@ -748,61 +746,127 @@
         </div>
     </div>
 
-    <!-- Single Filter & Search Bottom Sheet (M1, M4, M5) -->
-    <div x-show="oppFilterSheetOpen" x-cloak role="dialog" aria-modal="true" aria-label="Filtres et outils Radar"
+    <!-- Dedicated Profile & Secteur Principal Sheet (Mobile + Quick Switcher from Sticky Pill or Filters) -->
+    <div x-show="profileSheetOpen" x-cloak role="dialog" aria-modal="true" aria-label="Changer de secteur principal"
+         @keydown.escape.window="profileSheetOpen = false"
+         @click="profileSheetOpen = false"
+         class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center">
+        <div @click.stop class="w-full sm:max-w-lg bg-[#11141b] border-t sm:border border-white/10 rounded-t-3xl sm:rounded-3xl p-4 pb-safe space-y-3.5 max-h-[85dvh] overflow-y-auto shadow-2xl">
+            <div class="mobile-sheet-handle sm:hidden"></div>
+            <div class="flex items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-base font-bold text-white">Secteur Principal &amp; Profil</h2>
+                    <p class="text-[11px] text-slate-400">Touchez un profil pour analyser · ★ pour enregistrer comme principal</p>
+                </div>
+                <button type="button" @click="profileSheetOpen = false" aria-label="Fermer la sélection de profil"
+                        class="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900 border border-slate-800 text-slate-300 flex items-center justify-center text-lg">
+                    &times;
+                </button>
+            </div>
+            <div x-show="profilesLoading && availableProfiles.length === 0" class="py-6 text-center text-xs text-slate-400">
+                Chargement des profils...
+            </div>
+            <div class="space-y-1.5">
+                <template x-for="p in availableProfiles" :key="'mob-prof-' + p.id">
+                    <div :class="isRadarActiveProfile(p.id) ? 'bg-emerald-500/15 border-emerald-500/40' : 'bg-[#0a0c10] border-white/[0.07]'"
+                         class="p-2.5 rounded-2xl border flex items-center gap-2.5 transition-colors">
+                        <button type="button" @click="selectRadarProfile(p.id)"
+                                class="flex-1 min-w-0 text-left flex items-center gap-3 min-h-[44px]">
+                            <span class="w-8 h-8 rounded-xl bg-slate-800/80 border border-slate-700/70 flex items-center justify-center shrink-0">
+                                <svg class="w-4 h-4" :class="isRadarActiveProfile(p.id) ? 'text-emerald-400' : 'text-slate-300'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <use :href="profileIconHref(p)"/>
+                                </svg>
+                            </span>
+                            <div class="flex-1 min-w-0">
+                                <div class="text-xs sm:text-sm font-bold truncate"
+                                     :class="isRadarActiveProfile(p.id) ? 'text-emerald-200' : 'text-slate-100'"
+                                     x-text="p.profile_name"></div>
+                                <div class="text-[10px] text-slate-400 truncate"
+                                     x-text="p.id === 'all' ? 'Vue transversale sans filtre profil' : (p.catalog_count + ' concepts · ' + p.keywords_count + ' mots-clés')"></div>
+                            </div>
+                        </button>
+                        <button type="button"
+                                @click.stop="setPrincipalProfile(p.id)"
+                                :disabled="savingDefaultProfileId === p.id || isPrincipalProfile(p.id)"
+                                :class="isPrincipalProfile(p.id) ? 'bg-amber-500/20 border-amber-400/40 text-amber-300 font-bold' : 'bg-slate-900 hover:bg-amber-500/15 border-slate-700 text-slate-300 hover:text-amber-300'"
+                                class="min-h-[36px] px-2.5 rounded-xl border text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors">
+                            <span x-text="savingDefaultProfileId === p.id ? '...' : (isPrincipalProfile(p.id) ? '★ Principal' : '☆ Principal')"></span>
+                        </button>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+
+    <!-- Unified Radar Filters & Tools Bottom Sheet (zero duplication with Sticky Bar or Tab Search) -->
+    <div x-show="oppFilterSheetOpen" x-cloak role="dialog" aria-modal="true" aria-label="Filtres Radar"
          @keydown.escape.window="oppFilterSheetOpen = false"
          @click="oppFilterSheetOpen = false"
          class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center">
         <div @click.stop class="w-full sm:max-w-lg bg-[#11141b] border-t sm:border border-white/10 rounded-t-3xl sm:rounded-3xl p-4 pb-safe space-y-4 max-h-[88dvh] overflow-y-auto shadow-2xl">
             <div class="mobile-sheet-handle sm:hidden"></div>
             <div class="flex items-center justify-between">
-                <h2 class="text-base font-bold text-white">Filtres &amp; Outils Radar</h2>
+                <div>
+                    <h2 class="text-base font-bold text-white">Filtres Radar</h2>
+                    <p class="text-[11px] text-slate-400">Synchronisés sur Où jouer ?, Saisonnalité, Acheteurs &amp; Concurrents</p>
+                </div>
                 <button type="button" @click="oppFilterSheetOpen = false" aria-label="Fermer les filtres"
                         class="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900 border border-slate-800 text-slate-300 flex items-center justify-center text-lg">
                     &times;
                 </button>
             </div>
 
-            <div class="space-y-3 text-xs">
+            <div class="space-y-3.5 text-xs">
                 <div>
-                    <span class="block font-semibold text-slate-300 mb-1.5">Type de marché</span>
-                    <div class="grid grid-cols-2 gap-2">
-                        <button type="button" @click="oppFilters.type = 'bdc'"
-                                :class="oppFilters.type === 'bdc' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
-                                class="min-h-[44px] rounded-xl border font-semibold">BDC (Bons de commande)</button>
-                        <button type="button" @click="oppFilters.type = 'ao'"
-                                :class="oppFilters.type === 'ao' ? 'bg-cyan-600 text-white border-cyan-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
-                                class="min-h-[44px] rounded-xl border font-semibold">AO (Appels d'offres)</button>
-                    </div>
-                </div>
-
-                <div>
-                    <span class="block font-semibold text-slate-300 mb-1.5">Fenêtre temporelle</span>
+                    <span class="block font-semibold text-slate-300 mb-1.5">Fenêtre temporelle (tous onglets)</span>
                     <div class="grid grid-cols-3 gap-2">
                         <template x-for="w in [6, 12, 24]" :key="'win-' + w">
-                            <button type="button" @click="oppFilters.window = w"
-                                    :class="oppFilters.window === w ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
+                            <button type="button" @click="setRadarWindow(w)"
+                                    :class="Number(oppFilters.window) === w ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
                                     class="min-h-[44px] rounded-xl border font-semibold tabular-nums"
                                     x-text="w + ' mois'"></button>
                         </template>
                     </div>
                 </div>
 
-                <div>
-                    <span class="block font-semibold text-slate-300 mb-1.5">Périmètre</span>
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="font-semibold text-slate-300">Périmètre « Où jouer ? »</span>
+                        <button type="button" @click="oppFilterSheetOpen = false; openProfileSheet()"
+                                class="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300">
+                            Changer le secteur principal ›
+                        </button>
+                    </div>
                     <div class="grid grid-cols-2 gap-2">
                         <button type="button" @click="oppFilters.scope = 'profile'"
                                 :class="oppFilters.scope === 'profile' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
-                                class="min-h-[44px] rounded-xl border font-semibold">Mes secteurs</button>
+                                class="min-h-[44px] px-2 rounded-xl border font-semibold truncate"
+                                x-text="oppFilters.profileId && oppFilters.profileId !== 'all' ? 'Mon secteur actif' : 'Mes secteurs'"></button>
                         <button type="button" @click="oppFilters.scope = 'all'"
                                 :class="oppFilters.scope === 'all' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
-                                class="min-h-[44px] rounded-xl border font-semibold">Tous</button>
+                                class="min-h-[44px] rounded-xl border font-semibold">Tous les secteurs</button>
                     </div>
                 </div>
 
                 <div>
-                    <span class="block font-semibold text-slate-300 mb-1.5">Niveau d'analyse</span>
-                    <div class="grid grid-cols-3 gap-2">
+                    <label class="block">
+                        <span class="block font-semibold text-slate-300 mb-1.5">Secteur fin (Acheteurs, Concurrents &amp; Saisonnalité)</span>
+                        <select x-model="radarFilters.nature"
+                                class="w-full min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs">
+                            <option value="all">Tous secteurs (aucun filtre fin)</option>
+                            <template x-for="tag in natureTags.filter(t => t.id !== 'all')" :key="'flt-nat-' + tag.id">
+                                <option :value="tag.id" x-text="tag.label"></option>
+                            </template>
+                        </select>
+                    </label>
+                </div>
+
+                <div>
+                    <span class="block font-semibold text-slate-300 mb-1.5">Regroupement « Où jouer ? »</span>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <button type="button" @click="oppFilters.level = 'segment'"
+                                :class="oppFilters.level === 'segment' ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
+                                class="min-h-[44px] rounded-xl border font-semibold">Segments</button>
                         <button type="button" @click="oppFilters.level = 'sector'"
                                 :class="oppFilters.level === 'sector' ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
                                 class="min-h-[44px] rounded-xl border font-semibold">Secteur</button>
@@ -815,42 +879,24 @@
                     </div>
                 </div>
 
-                <!-- Search Moved into Sheet (M1) -->
-                <div class="space-y-2 pt-2 border-t border-slate-800">
+                <div class="pt-2 border-t border-slate-800">
                     <label class="block">
-                        <span class="font-semibold text-slate-300">Rechercher une société ou un acheteur</span>
-                        <input type="search" x-model="companyQuery" @input="scheduleCompanySearch()" @keydown.enter.prevent="searchCompanies(true); oppFilterSheetOpen = false"
-                               placeholder="Ex : DISWAY, CHU Rabat..."
-                               class="mt-1 w-full min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-100" />
-                    </label>
-                    <div x-show="buyerSuggestions.length > 0 || companySuggestions.length > 0" class="space-y-1">
-                        <template x-for="bs in buyerSuggestions.slice(0, 3)" :key="'fbs-' + bs.buyer_name">
-                            <button type="button" @click="oppFilterSheetOpen = false; openBuyerDashboard(bs.buyer_name, 0)"
-                                    class="w-full min-h-[40px] text-left px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-emerald-300 font-semibold leading-snug break-words"
-                                    x-text="'Acheteur : ' + bs.buyer_name"></button>
-                        </template>
-                        <template x-for="cs in companySuggestions.slice(0, 3)" :key="'fcs-' + cs.winner_name">
-                            <button type="button" @click="oppFilterSheetOpen = false; openCompetitorDossier(cs.winner_name, null)"
-                                    class="w-full min-h-[40px] text-left px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-cyan-300 font-semibold leading-snug break-words"
-                                    x-text="'Société : ' + cs.winner_name"></button>
-                        </template>
-                    </div>
-                    <label class="block">
-                        <span class="font-semibold text-slate-300">Filtrer par mot-clé ou niche</span>
+                        <span class="font-semibold text-slate-300">Mot-clé ou niche (global)</span>
                         <input type="search" x-model="oppFilters.q" @input="radarFilters.keyword = oppFilters.q"
+                               @keydown.enter.prevent="applyOppFiltersAndClose()"
                                placeholder="Ex : caméra, logiciel, maintenance..."
                                class="mt-1 w-full min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-100" />
                     </label>
                 </div>
 
-                <!-- Quick Access Menu (moved from horizontal bar M5) -->
+                <!-- Complementary Tools (accessible from any tab) -->
                 <div class="pt-2 border-t border-slate-800 space-y-2">
-                    <span class="block font-semibold text-slate-400">Vues complémentaires</span>
+                    <span class="block font-semibold text-slate-400">Outils complémentaires</span>
                     <div class="grid grid-cols-2 gap-2">
                         <button type="button" @click="oppFilterSheetOpen = false; openSegmentationTab()"
-                                class="min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 font-semibold">Segments &amp; Alertes</button>
-                        <button type="button" @click="oppFilterSheetOpen = false; dataQualityOpen = true"
-                                class="min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 font-semibold">Qualité des données</button>
+                                class="min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-200 font-semibold">Segments &amp; Alertes</button>
+                        <button type="button" @click="oppFilterSheetOpen = false; dataQualityOpen = true; fetchDataQuality(radarFilters.sourceType, false)"
+                                class="min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-200 font-semibold">Qualité des données</button>
                     </div>
                 </div>
             </div>
@@ -860,6 +906,69 @@
                         class="min-h-[44px] rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold">Réinitialiser</button>
                 <button type="button" @click="applyOppFiltersAndClose()"
                         class="min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">Appliquer</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Global Data Quality & Admin Sector Sync Modal (Works from ALL tabs: market, buyers, competitors, segments) -->
+    <div x-show="dataQuality && dataQuality.total_awards > 0 && dataQualityOpen" x-cloak role="dialog" aria-modal="true" aria-label="Qualité des données Radar"
+         @keydown.escape.window="dataQualityOpen = false"
+         @click="dataQualityOpen = false"
+         class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center">
+        <div @click.stop class="w-full sm:max-w-lg bg-[#11141b] border-t sm:border border-white/10 rounded-t-3xl sm:rounded-3xl p-4 pb-safe space-y-3 text-xs max-h-[85dvh] overflow-y-auto shadow-2xl">
+            <div class="mobile-sheet-handle sm:hidden"></div>
+            <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+                <div>
+                    <h2 class="text-sm font-bold text-white">Qualité des données Radar</h2>
+                    <span class="text-[11px] text-slate-300 tabular-nums"
+                          x-text="(dataQuality?.classified_pct || 0) + ' % classées · ' + (dataQuality?.priced_pct || 0) + ' % chiffrées · ' + (dataQuality?.named_winner_pct || 0) + ' % attributaires'"></span>
+                </div>
+                <button type="button" @click="dataQualityOpen = false" aria-label="Fermer la qualité des données"
+                        class="min-w-[44px] min-h-[44px] rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white inline-flex items-center justify-center text-lg">&times;</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-300" x-text="'Périmètre : ' + formatTrustScopeLabel()"></span>
+                <button type="button" @click="methodologyOpen = !methodologyOpen"
+                        class="ml-auto px-2.5 py-1 rounded-md bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 font-semibold"
+                        x-text="methodologyOpen ? 'Masquer méthode −' : 'Comment est-ce calculé ?'">Comment est-ce calculé ?</button>
+            </div>
+            <div x-show="methodologyOpen" x-cloak class="p-2.5 rounded-lg bg-slate-900/90 border border-indigo-500/25 text-xs text-slate-300 space-y-1">
+                <p>• Moyennes calculées strictement sur les marchés avec montant attribué publié (&gt; 0 DH).</p>
+                <p>• Les estimations (AoDetail) ne sont jamais additionnées aux montants attribués.</p>
+            </div>
+            <template x-if="(dataQuality?.findings || []).length > 0">
+                <div class="space-y-1.5">
+                    <template x-for="(fn, fIdx) in (dataQuality?.findings || [])" :key="'dqf-' + fIdx">
+                        <div class="p-2 rounded-xl bg-slate-900/70 border border-slate-800 flex items-start justify-between gap-2 text-[11px] text-slate-300">
+                            <span x-text="fn.message"></span>
+                            <span class="font-mono text-[10px] text-slate-500 shrink-0" x-text="fn.rule_code"></span>
+                        </div>
+                    </template>
+                </div>
+            </template>
+            <div x-show="$store.app?.currentUser?.role === 'admin' && ((dataQuality?.stale_count || 0) > 0 || (dataQuality?.not_enriched_pct || 0) > 0 || (dataQuality?.unclassified_pct || 0) > 0 || sectorSyncProgress.status !== 'idle')"
+                 x-cloak class="p-2.5 rounded-xl bg-slate-900/90 border border-indigo-500/30 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <span class="block text-xs font-bold text-slate-100">Synchronisation Catalogue Secteurs (DB)</span>
+                        <span class="block text-[10px] text-slate-400"
+                              x-text="(dataQuality?.stale_count || 0) > 0 ? ((dataQuality.stale_count).toLocaleString('fr-FR') + ' attribution(s) à actualiser.') : 'Recalcul des secteurs sans secteur ou obsolètes.'"></span>
+                    </div>
+                    <button type="button" @click="syncSectorsDb(false)" :disabled="sectorSyncLoading"
+                            class="min-h-[36px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0">
+                        <span x-text="sectorSyncLoading ? ('Sync ' + sectorSyncProgress.pct + '%...') : '🔄 Synchroniser Secteurs DB'"></span>
+                    </button>
+                </div>
+                <div x-show="sectorSyncProgress.status !== 'idle'" x-cloak class="space-y-1">
+                    <div class="flex items-center justify-between text-[10px] font-mono">
+                        <span class="text-slate-300" x-text="sectorSyncProgress.message"></span>
+                        <span class="text-slate-400" x-text="(sectorSyncProgress.pct || 0) + '%'"></span>
+                    </div>
+                    <div class="w-full h-1.5 rounded-full bg-slate-950 overflow-hidden border border-slate-800">
+                        <div class="h-full bg-emerald-500 transition-all duration-300"
+                             :style="'width:' + Math.min(100, Math.max(4, sectorSyncProgress.pct || 0)) + '%'"></div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -999,17 +1108,17 @@
 
                     <div class="grid grid-cols-1 gap-2 pt-2 border-t border-slate-800">
                         <a :href="nicheOfferUrl(selectedNiche)"
-                           class="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center justify-center">
-                            Voir les offres actives →
+                           class="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                            <span x-text="selectedNiche.cta?.label || 'Voir les offres actives'"></span>
+                            <span aria-hidden="true">→</span>
                         </a>
                         <div class="grid grid-cols-2 gap-2">
                             <button type="button" @click="followNiche(selectedNiche)"
                                     class="min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs font-semibold text-slate-100"
-                                    x-text="followingNiches[selectedNiche.id] ? 'Secteur suivi ✓' : 'Suivre ce secteur'"></button>
+                                    x-text="followingNiches[selectedNiche.id] ? 'Suivi actif ✓' : (oppFilters.level === 'segment' ? 'Suivre ce segment' : 'Suivre ce secteur')"></button>
                             <button type="button" @click="ignoreNiche(selectedNiche)"
-                                    class="min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs font-semibold text-rose-300">
-                                Ignorer ce secteur
-                            </button>
+                                    class="min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs font-semibold text-rose-300"
+                                    x-text="oppFilters.level === 'segment' ? 'Ignorer ce segment' : 'Ignorer ce secteur'"></button>
                         </div>
                     </div>
                 </div>
@@ -3456,49 +3565,6 @@
                         </div>
                     </template>
                 </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Mobile Bottom Sheet: Radar Sector Switcher (Home Pattern · Default = Tous) -->
-    <div x-show="mobileSectorSheetOpen" x-cloak role="dialog" aria-modal="true"
-         @keydown.escape.window="mobileSectorSheetOpen = false"
-         @click="mobileSectorSheetOpen = false"
-         class="sm:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end">
-        <div @click.stop class="w-full bg-[#11141b] border-t border-white/10 rounded-t-3xl p-4 pb-safe space-y-3 max-h-[82dvh] overflow-y-auto shadow-2xl">
-            <div class="mobile-sheet-handle"></div>
-            <div class="flex items-center justify-between px-1">
-                <div>
-                    <h3 class="text-sm font-bold text-white">Choisir un Secteur</h3>
-                    <p class="text-[11px] text-slate-400" x-text="natureTags.filter(t => t.id !== 'all').length + ' secteurs disponibles'"></p>
-                </div>
-                <button type="button" @click="mobileSectorSheetOpen = false"
-                        aria-label="Fermer la sélection de secteur"
-                        class="min-w-[44px] min-h-[44px] rounded-xl bg-[#0a0c10] border border-white/10 text-slate-400 hover:text-white flex items-center justify-center text-lg tap-scale">
-                    &times;
-                </button>
-            </div>
-            <div class="space-y-1.5">
-                <button type="button" @click="selectRadarNature('all')"
-                        :class="(!radarFilters.nature || radarFilters.nature === 'all') ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-[#0a0c10] border-white/[0.07] text-slate-200'"
-                        class="w-full text-left p-3.5 rounded-2xl border flex items-center gap-3 tap-scale">
-                    <span class="w-8 h-8 rounded-xl bg-slate-800/80 border border-slate-700/70 flex items-center justify-center shrink-0">
-                        <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-globe"/></svg>
-                    </span>
-                    <div class="flex-1 min-w-0">
-                        <div class="text-sm font-bold truncate">Tous les Secteurs</div>
-                        <div class="text-[11px] text-slate-400">Recherche transversale sans filtre</div>
-                    </div>
-                    <span x-show="!radarFilters.nature || radarFilters.nature === 'all'" class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold shrink-0">Actif ✓</span>
-                </button>
-                <template x-for="tag in natureTags.filter(t => t.id !== 'all')" :key="'mob-sec-' + tag.id">
-                    <button type="button" @click="selectRadarNature(tag.id)"
-                            :class="radarFilters.nature === tag.id ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-[#0a0c10] border-white/[0.07] text-slate-200'"
-                            class="w-full text-left p-3.5 rounded-2xl border flex items-center justify-between gap-3 tap-scale">
-                        <span class="text-sm font-semibold truncate" x-text="tag.label"></span>
-                        <span x-show="radarFilters.nature === tag.id" class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold shrink-0">Actif ✓</span>
-                    </button>
-                </template>
             </div>
         </div>
     </div>
