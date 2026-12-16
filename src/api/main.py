@@ -405,7 +405,7 @@ def load_dashboard_html() -> str:
         import re
         html = re.sub(
             r"<!--\s*Tailwind CSS CDN\s*-->.*?<script>\s*tailwind\.config\s*=.*?</script>",
-            '<link rel="stylesheet" href="/static/css/tailwind.min.css?v=20261202e">',
+            '<link rel="stylesheet" href="/static/css/tailwind.min.css?v=20261216b">',
             html,
             count=1,
             flags=re.DOTALL,
