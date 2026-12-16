@@ -3,7 +3,7 @@
 from importlib.machinery import SourceFileLoader
 import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 import uuid
 
 from fastapi.testclient import TestClient
@@ -360,9 +360,10 @@ async def test_password_reset_email_dispatcher_smtp_and_token_redaction():
         sync_mock.assert_called_once()
 
 
-def test_forgot_password_rate_limit_message(client):
+def test_forgot_password_rate_limit_message(sqlite_db):
     from src.api.routes import auth as auth_routes
 
+    client = TestClient(app)
     auth_routes._REGISTER_ATTEMPTS.clear()
     with patch("src.alerts.email_dispatcher.EmailDispatcher.send_password_reset_email", new_callable=AsyncMock, return_value=True):
         for _ in range(auth_routes.MAX_REGISTER_ATTEMPTS):
