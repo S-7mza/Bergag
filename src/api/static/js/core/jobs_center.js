@@ -59,6 +59,20 @@
         } catch (e) {}
     }
 
+    function hasAuthContext() {
+        try {
+            if (window.Alpine && typeof Alpine.store === 'function' && Alpine.store('app')?.isAuthenticated) {
+                return true;
+            }
+            if (window.__BERGAG_SSR_USER__ && window.__BERGAG_SSR_USER__.email) {
+                return true;
+            }
+            return Boolean(localStorage.getItem('bergag_token'));
+        } catch (e) {
+            return false;
+        }
+    }
+
     function authHeaders() {
         if (window.BergagAPI && typeof window.BergagAPI.authHeaders === 'function') {
             return window.BergagAPI.authHeaders();
@@ -120,6 +134,7 @@
             },
 
             async syncActiveFromServer() {
+                if (!hasAuthContext()) return;
                 try {
                     const r = await fetch('/api/jobs/active', {
                         credentials: 'same-origin',

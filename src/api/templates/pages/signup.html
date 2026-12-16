@@ -10,13 +10,20 @@
 {% endblock %}
 
 {% block shell %}
-<div x-data="landingSignupWidget({ standalone: true })"
-     x-init="
-        (async () => {
-            const ok = await $store.app.initAuth();
-            if (ok) window.location.replace('/app');
-        })();
-     "
+<div x-data="{
+        ...landingSignupWidget({ standalone: true }),
+        activeSessionEmail: '',
+        async checkExistingSession() {
+            this.init();
+            try {
+                const ok = await $store.app.initAuth();
+                if (ok && $store.app.currentUser?.email) {
+                    this.activeSessionEmail = $store.app.currentUser.email;
+                }
+            } catch (e) {}
+        }
+     }"
+     x-init="checkExistingSession()"
      class="min-h-screen bg-[#0a0c10] text-slate-100 flex flex-col justify-between">
 
     <!-- Focused Header -->
@@ -33,6 +40,13 @@
 
     <!-- Focused 3-Step Social Registration Card -->
     <main class="max-w-lg w-full mx-auto px-4 py-6 sm:py-10">
+        <div x-show="activeSessionEmail" x-cloak
+             class="mb-4 px-4 py-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="text-slate-200">
+                Session active (<strong class="text-white" x-text="activeSessionEmail"></strong>). Vous pouvez créer un autre espace ci-dessous.
+            </span>
+            <a href="/app" class="font-bold text-emerald-400 hover:text-emerald-300 shrink-0">Ouvrir mon espace &rarr;</a>
+        </div>
         <div class="bg-[#11141b] border border-white/[0.08] rounded-3xl shadow-2xl p-6 sm:p-8 space-y-5">
             <div x-show="error" x-cloak role="alert" aria-live="polite"
                  class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium flex items-start justify-between gap-2">

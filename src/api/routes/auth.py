@@ -594,14 +594,17 @@ async def request_password_reset(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
-    """Generates a short-lived password reset link without disclosing account existence."""
+    """Generates a short-lived password reset link and dispatches it via SMTP without disclosing account existence."""
     clean_email = (req.email or "").strip().lower()
     client_ip = _client_ip_from_request(request)
-    _check_register_rate_limit(f"pwd_reset:{client_ip}")
+    _check_register_rate_limit(
+        f"pwd_reset:{client_ip}",
+        detail="Trop de demandes de réinitialisation depuis cette connexion. Veuillez patienter quelques minutes.",
+    )
     _record_register_attempt(f"pwd_reset:{client_ip}")
 
     generic_msg = (
-        "Si un compte est associé à cette adresse e-mail, un lien de réinitialisation vient d’être préparé."
+        "Si un compte est associé à cette adresse e-mail, un lien de réinitialisation vient d’être envoyé."
     )
     if "@" not in clean_email:
         return {"status": "ok", "message": generic_msg}
@@ -612,20 +615,17 @@ async def request_password_reset(
         reset_token = create_password_reset_token(db_user.email, token_version=tv)
         reset_url = f"{settings.app_url.rstrip('/')}/mot-de-passe-oublie?token={reset_token}"
         try:
-            from src.alerts.email_dispatcher import send_plain_email
+            from src.alerts.email_dispatcher import EmailDispatcher
 
-            send_plain_email(
+            sent_ok = await EmailDispatcher().send_password_reset_email(
                 to_email=db_user.email,
-                subject="Réinitialisation de votre mot de passe Bergag",
-                body=(
-                    f"Bonjour {db_user.full_name},\n\n"
-                    f"Cliquez sur le lien ci-dessous (valable 30 minutes) pour définir un nouveau mot de passe :\n"
-                    f"{reset_url}\n\n"
-                    f"Si vous n'êtes pas à l'origine de cette demande, ignorez ce message."
-                ),
+                full_name=getattr(db_user, "full_name", "") or db_user.email,
+                reset_url=reset_url,
             )
+            if not sent_ok:
+                logger.warning(f"Password reset email delivery failed for {db_user.email}")
         except Exception as exc:
-            logger.info(f"Password reset generated for {db_user.email} (SMTP skipped/unavailable: {exc})")
+            logger.warning(f"Password reset dispatch error for {db_user.email}: {exc}")
 
     return {"status": "ok", "message": generic_msg}
 
@@ -701,14 +701,17 @@ def _client_ip_from_request(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _check_register_rate_limit(client_ip: str) -> None:
+def _check_register_rate_limit(
+    client_ip: str,
+    detail: str = "Trop de créations de compte depuis cette connexion. Veuillez patienter quelques minutes.",
+) -> None:
     now = time.time()
     recent = [ts for ts in _REGISTER_ATTEMPTS.get(client_ip, []) if now - ts < REGISTER_WINDOW_SECONDS]
     _REGISTER_ATTEMPTS[client_ip] = recent
     if len(recent) >= MAX_REGISTER_ATTEMPTS:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Trop de créations de compte depuis cette connexion. Veuillez patienter quelques minutes.",
+            detail=detail,
         )
 
 

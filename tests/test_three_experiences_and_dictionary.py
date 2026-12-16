@@ -216,9 +216,14 @@ def test_onboarding_persistence_and_password_reset_flow(sqlite_db):
     assert me_res.status_code == 200
     assert me_res.json()["onboarding_dismissed"] is True
 
-    # Forgot password returns anti-enumeration response
-    fp_res = client.post("/api/auth/forgot-password", json={"email": "user@pme-maroc.ma"})
-    assert fp_res.status_code == 200
+    # Forgot password dispatches actual reset link via EmailDispatcher and returns anti-enumeration response
+    with patch("src.alerts.email_dispatcher.EmailDispatcher.send_password_reset_email", new_callable=AsyncMock, return_value=True) as send_mock:
+        fp_res = client.post("/api/auth/forgot-password", json={"email": "user@pme-maroc.ma"})
+        assert fp_res.status_code == 200
+        send_mock.assert_awaited_once()
+        call_kw = send_mock.call_args.kwargs
+        assert call_kw["to_email"] == "user@pme-maroc.ma"
+        assert "/mot-de-passe-oublie?token=" in call_kw["reset_url"]
 
     # Reset password via signed token updates password and bumps token_version
     db_user = sqlite_db.execute(select(DBUser).where(DBUser.email == "user@pme-maroc.ma")).scalar_one()
@@ -293,3 +298,77 @@ def test_migration_028_adds_contact_and_onboarding_columns():
 
     assert fake_op.add_column.call_count == 2
     assert fake_op.create_table.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_password_reset_email_dispatcher_smtp_and_token_redaction():
+    """Verifies send_password_reset_email + send_plain_email dispatch over SMTP and redact tokens in history."""
+    from src.alerts.email_dispatcher import EmailDispatcher, email_history_manager, send_plain_email
+
+    sent_messages = []
+
+    class _FakeSMTP:
+        def __init__(self, host, port, timeout=15):
+            self.host = host
+            self.port = port
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def ehlo(self):
+            pass
+
+        def starttls(self):
+            pass
+
+        def login(self, user, password):
+            self.logged_in = (user, password)
+
+        def send_message(self, msg):
+            sent_messages.append(msg)
+
+    dispatcher = EmailDispatcher()
+    dispatcher.user = "savflowops@gmail.com"
+    dispatcher.password = "app-pass-test"
+    secret_url = "https://bergag.nexenflow.com/mot-de-passe-oublie?token=abc.secret.xyz"
+
+    with patch("src.alerts.email_dispatcher.smtplib.SMTP", _FakeSMTP), \
+         patch.object(email_history_manager, "record", new_callable=AsyncMock) as rec_mock:
+        ok = await dispatcher.send_password_reset_email(
+            to_email="user@pme-maroc.ma",
+            full_name="Hamza Test",
+            reset_url=secret_url,
+        )
+        assert ok is True
+        assert len(sent_messages) == 1
+        msg = sent_messages[0]
+        assert "Bergag Sécurité <savflowops@gmail.com>" == msg["From"]
+        assert msg["To"] == "user@pme-maroc.ma"
+        rec_mock.assert_awaited_once()
+        logged_kw = rec_mock.call_args.kwargs
+        assert logged_kw["email_type"] == "password_reset"
+        assert logged_kw["status"] == "sent"
+        assert "abc.secret.xyz" not in logged_kw["text_content"]
+        assert "abc.secret.xyz" not in logged_kw["html_content"]
+        assert "token=<REDACTED>" in logged_kw["text_content"]
+
+    with patch("src.alerts.email_dispatcher.EmailDispatcher._send_sync_with_status", return_value=(True, "sent", None)) as sync_mock:
+        assert send_plain_email("dest@example.ma", "Sujet Test", "Corps test") is True
+        sync_mock.assert_called_once()
+
+
+def test_forgot_password_rate_limit_message(client):
+    from src.api.routes import auth as auth_routes
+
+    auth_routes._REGISTER_ATTEMPTS.clear()
+    with patch("src.alerts.email_dispatcher.EmailDispatcher.send_password_reset_email", new_callable=AsyncMock, return_value=True):
+        for _ in range(auth_routes.MAX_REGISTER_ATTEMPTS):
+            r = client.post("/api/auth/forgot-password", json={"email": "nobody@example.ma"})
+            assert r.status_code == 200
+        blocked = client.post("/api/auth/forgot-password", json={"email": "nobody@example.ma"})
+        assert blocked.status_code == 429
+        assert "réinitialisation" in blocked.json()["detail"].lower()
+    auth_routes._REGISTER_ATTEMPTS.clear()

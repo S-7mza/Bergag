@@ -1021,15 +1021,21 @@
                         window.fetch = async (input, init = {}) => {
                             const url = typeof input === 'string' ? input : (input?.url || '');
                             const token = localStorage.getItem('bergag_token');
-                            if (token && url.startsWith('/api/')) {
+                            if (url.startsWith('/api/')) {
                                 const headers = new Headers(init.headers || (typeof input !== 'string' ? input.headers : undefined) || {});
-                                if (!headers.has('Authorization')) {
+                                if (token && !headers.has('Authorization')) {
                                     headers.set('Authorization', `Bearer ${token}`);
                                 }
-                                init = { ...init, headers };
+                                init = { credentials: 'same-origin', ...init, headers };
                             }
                             const res = await origFetch(input, init);
-                            if (res.status === 401 && url.startsWith('/api/') && !url.includes('/api/auth/login') && this.isAuthenticated) {
+                            if (
+                                res.status === 401
+                                && url.startsWith('/api/')
+                                && !url.includes('/api/auth/login')
+                                && !url.includes('/api/auth/logout')
+                                && this.isAuthenticated
+                            ) {
                                 this.logout(true);
                             }
                             return res;
@@ -1046,40 +1052,7 @@
                             this.isAuthenticated = true;
                             this.showLoginForm = false;
                             this.authModalOpen = false;
-                            try {
-                                const urlParams = new URLSearchParams(window.location.search);
-                                const pathParsed = this._parseCleanOffersPath();
-                                const urlProf = (
-                                    pathParsed.profile
-                                    || ((pathParsed.segment || pathParsed.region || pathParsed.category) ? 'all' : '')
-                                    || (urlParams.get('profile') || '').trim()
-                                );
-                                const savedProf = (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile('') : (localStorage.getItem('bergag_active_profile') || localStorage.getItem('bergag_selected_profile') || '')).trim();
-                                const allowedList = Array.isArray(this.currentUser?.allowed_profiles) ? this.currentUser.allowed_profiles : ['*'];
-                                const canUseProf = (p) => {
-                                    if (!p) return false;
-                                    if (p === 'all' || this.currentUser?.role === 'admin' || allowedList.includes('*')) return true;
-                                    return allowedList.map(x => String(x).toLowerCase()).includes(p.toLowerCase());
-                                };
-                                const initialProf = canUseProf(urlProf)
-                                    ? urlProf
-                                    : (canUseProf(savedProf) ? savedProf : (this.currentUser?.default_profile || 'all'));
-                                this.selectedProfile = initialProf;
-                                if (window.BergagAPI?.setActiveProfile) {
-                                    window.BergagAPI.setActiveProfile(initialProf);
-                                } else {
-                                    localStorage.setItem('bergag_active_profile', initialProf);
-                                    localStorage.setItem('bergag_selected_profile', initialProf);
-                                }
-                                if (window.BergagPWA) window.BergagPWA.setActiveProfile(this.selectedProfile);
-                                if (window.Alpine && typeof Alpine.store === 'function') {
-                                    const notifStore = Alpine.store('notifications');
-                                    if (notifStore && typeof notifStore.setSector === 'function') {
-                                        notifStore.setSector(this.selectedProfile, { forceRefresh: false });
-                                    }
-                                }
-                                this.applyUrlFilterParams(urlParams, pathParsed);
-                            } catch (e) {}
+                            this._syncInitialProfileContext();
                             this.verifyStoredSession();
                         } catch(e) {
                             this.isAuthenticated = false;
@@ -1090,6 +1063,7 @@
                         this.isAuthenticated = false;
                         this.showLoginForm = true;
                         this.authModalOpen = false;
+                        this._tryResumeCookieSession();
                     }
 
                     // Refresh countdown clock every 30s (avoids 1s full-DOM Alpine re-evaluation)
@@ -1177,13 +1151,61 @@
                         return;
                     }
 
+                    this._startAuthenticatedDashboard();
+
+                },
+
+                _syncInitialProfileContext() {
+                    try {
+                        const urlParams = new URLSearchParams(window.location.search);
+                        const pathParsed = this._parseCleanOffersPath();
+                        const urlProf = (
+                            pathParsed.profile
+                            || ((pathParsed.segment || pathParsed.region || pathParsed.category) ? 'all' : '')
+                            || (urlParams.get('profile') || '').trim()
+                        );
+                        const savedProf = (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile('') : (localStorage.getItem('bergag_active_profile') || localStorage.getItem('bergag_selected_profile') || '')).trim();
+                        const allowedList = Array.isArray(this.currentUser?.allowed_profiles) ? this.currentUser.allowed_profiles : ['*'];
+                        const canUseProf = (p) => {
+                            if (!p) return false;
+                            if (p === 'all' || this.currentUser?.role === 'admin' || allowedList.includes('*')) return true;
+                            return allowedList.map(x => String(x).toLowerCase()).includes(p.toLowerCase());
+                        };
+                        const initialProf = canUseProf(urlProf)
+                            ? urlProf
+                            : (canUseProf(savedProf) ? savedProf : (this.currentUser?.default_profile || 'all'));
+                        this.selectedProfile = initialProf;
+                        if (window.BergagAPI?.setActiveProfile) {
+                            window.BergagAPI.setActiveProfile(initialProf);
+                        } else {
+                            localStorage.setItem('bergag_active_profile', initialProf);
+                            localStorage.setItem('bergag_selected_profile', initialProf);
+                        }
+                        if (window.BergagPWA) window.BergagPWA.setActiveProfile(this.selectedProfile);
+                        if (window.Alpine && typeof Alpine.store === 'function') {
+                            const notifStore = Alpine.store('notifications');
+                            if (notifStore && typeof notifStore.setSector === 'function') {
+                                notifStore.setSector(this.selectedProfile, { forceRefresh: false });
+                            }
+                        }
+                        this.applyUrlFilterParams(urlParams, pathParsed);
+                    } catch (e) {}
+                },
+
+                _startAuthenticatedDashboard() {
+                    if (!this.isAuthenticated || this._dashboardStarted) return;
+                    this._dashboardStarted = true;
+
                     // Support direct deep-linking to Fiche 60s (e.g. #tender=410170 from alerts)
                     this.checkUrlHash();
 
-                    window.addEventListener('bergag:job-complete', () => {
-                        this._invalidateClientFeedCaches();
-                        this.fetchFeed();
-                    });
+                    if (!this._jobCompleteBound) {
+                        this._jobCompleteBound = true;
+                        window.addEventListener('bergag:job-complete', () => {
+                            this._invalidateClientFeedCaches();
+                            this.fetchFeed();
+                        });
+                    }
 
                     // 0. Load available sector profiles dynamically
                     this.fetchProfiles();
@@ -1217,7 +1239,25 @@
                             }
                         }, 3000);
                     }
+                },
 
+                async _tryResumeCookieSession() {
+                    try {
+                        const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+                        if (!res.ok) return false;
+                        const user = await res.json();
+                        if (!user || !user.email) return false;
+                        this.currentUser = user;
+                        window.BergagAPI?.syncUserSession?.(user);
+                        this.isAuthenticated = true;
+                        this.showLoginForm = false;
+                        this.authModalOpen = false;
+                        this._syncInitialProfileContext();
+                        this._startAuthenticatedDashboard();
+                        return true;
+                    } catch (e) {
+                        return false;
+                    }
                 },
 
 
@@ -2206,16 +2246,23 @@
 
                 async verifyStoredSession() {
                     try {
-                        const res = await fetch('/api/auth/me');
-                        if (!res.ok) {
+                        const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+                        if (res.status === 401 || res.status === 403) {
                             this.logout(true);
+                            return;
+                        }
+                        if (!res.ok) {
                             return;
                         }
                         const user = await res.json();
                         this.currentUser = user;
                         this.isAuthenticated = true;
                         this.showLoginForm = false;
-                        localStorage.setItem('bergag_user', JSON.stringify(user));
+                        if (window.BergagAPI?.syncUserSession) {
+                            window.BergagAPI.syncUserSession(user);
+                        } else {
+                            localStorage.setItem('bergag_user', JSON.stringify(user));
+                        }
                     } catch (e) {
                         // Keep cached session if network offline
                     }
@@ -2317,6 +2364,11 @@
                 },
 
                 logout(silent = false) {
+                    try {
+                        fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', keepalive: true }).catch(() => {});
+                    } catch (e) {}
+                    window.__BERGAG_SSR_USER__ = null;
+                    this._dashboardStarted = false;
                     if (window.BergagAPI?.clearClientCaches) {
                         window.BergagAPI.clearClientCaches({ keepAuth: false });
                     } else {

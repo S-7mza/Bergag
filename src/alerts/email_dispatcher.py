@@ -408,6 +408,7 @@ class EmailDispatcher:
         text_body: str,
         html_body: str,
         recipient_override: Optional[str] = None,
+        from_name: str = "Bergag Alertes Marchés",
     ) -> tuple[bool, str, Optional[str]]:
         target_recipient = (recipient_override or self.recipient or "").strip()
         if not self.user or not self.password:
@@ -416,11 +417,13 @@ class EmailDispatcher:
 
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
-        msg["From"] = f"Bergag Alertes Marchés <{self.user}>"
+        sender_label = (from_name or "Bergag").strip()
+        msg["From"] = f"{sender_label} <{self.user}>"
         msg["To"] = target_recipient
 
         msg.attach(MIMEText(text_body, "plain", "utf-8"))
-        msg.attach(MIMEText(html_body, "html", "utf-8"))
+        if html_body:
+            msg.attach(MIMEText(html_body, "html", "utf-8"))
 
         try:
             with smtplib.SMTP(self.host, self.port, timeout=15) as server:
@@ -429,14 +432,95 @@ class EmailDispatcher:
                 server.ehlo()
                 server.login(self.user, self.password)
                 server.send_message(msg)
-                logger.info(f"Decision Card email successfully sent to {target_recipient} via Gmail SMTP")
+                logger.info(f"Email '{subject}' successfully sent to {target_recipient} via {self.host}:{self.port} ({self.user})")
                 return True, "sent", None
         except Exception as e:
-            logger.error(f"Failed to send email via Gmail SMTP: {e}")
+            logger.error(f"Failed to send email via SMTP ({self.host}:{self.port}): {e}")
             return False, "failed", str(e)
 
-    def _send_sync(self, subject: str, text_body: str, html_body: str, recipient_override: Optional[str] = None) -> bool:
-        ok, _, _ = self._send_sync_with_status(subject, text_body, html_body, recipient_override=recipient_override)
+    def _send_sync(
+        self,
+        subject: str,
+        text_body: str,
+        html_body: str,
+        recipient_override: Optional[str] = None,
+        from_name: str = "Bergag Alertes Marchés",
+    ) -> bool:
+        ok, _, _ = self._send_sync_with_status(
+            subject,
+            text_body,
+            html_body,
+            recipient_override=recipient_override,
+            from_name=from_name,
+        )
+        return ok
+
+    async def send_password_reset_email(
+        self,
+        to_email: str,
+        full_name: str,
+        reset_url: str,
+    ) -> bool:
+        """Asynchronously sends a transactional password-reset email via configured SMTP and logs redacted history."""
+        from html import escape as _html_escape
+        import re as _re
+
+        target = (to_email or "").strip()
+        if not target:
+            return False
+
+        safe_name = _html_escape((full_name or target).strip())
+        safe_url = _html_escape(reset_url.strip())
+        subject = "Réinitialisation de votre mot de passe Bergag"
+        text_body = (
+            f"Bonjour {full_name or target},\n\n"
+            "Une demande de réinitialisation de votre mot de passe Bergag a été effectuée.\n\n"
+            f"Cliquez sur le lien ci-dessous (valable 30 minutes) pour définir un nouveau mot de passe :\n"
+            f"{reset_url}\n\n"
+            "Si vous n'êtes pas à l'origine de cette demande, ignorez simplement ce message.\n"
+        )
+        html_body = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#F1F5F9;margin:0;padding:24px;color:#0F172A;">
+  <div style="max-width:560px;margin:0 auto;background:#FFFFFF;border-radius:12px;overflow:hidden;border:1px solid #E2E8F0;">
+    <div style="background:#0F172A;color:#FFFFFF;padding:20px 24px;">
+      <div style="font-size:12px;font-weight:700;letter-spacing:0.06em;color:#34D399;text-transform:uppercase;">Bergag Sécurité</div>
+      <h1 style="margin:6px 0 0 0;font-size:18px;line-height:1.35;">Réinitialisation de mot de passe</h1>
+    </div>
+    <div style="padding:22px 24px;font-size:14px;line-height:1.6;color:#334155;">
+      <p style="margin:0 0 12px 0;">Bonjour <strong>{safe_name}</strong>,</p>
+      <p style="margin:0 0 18px 0;">Cliquez sur le bouton ci-dessous pour choisir un nouveau mot de passe pour votre compte Bergag (lien valable <strong>30 minutes</strong>) :</p>
+      <div style="margin:20px 0;">
+        <a href="{safe_url}" style="background:#10B981;color:#052E16;text-decoration:none;font-weight:700;font-size:14px;padding:12px 20px;border-radius:8px;display:inline-block;">Définir un nouveau mot de passe →</a>
+      </div>
+      <p style="margin:14px 0 6px 0;font-size:12px;color:#64748B;">Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :</p>
+      <p style="margin:0 0 16px 0;font-size:11px;word-break:break-all;color:#0F172A;background:#F8FAFC;padding:10px;border-radius:6px;border:1px solid #E2E8F0;">{safe_url}</p>
+      <p style="margin:0;font-size:12px;color:#64748B;">Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre mot de passe actuel reste inchangé.</p>
+    </div>
+  </div>
+</body></html>"""
+
+        ok, status_str, err = await asyncio.to_thread(
+            self._send_sync_with_status,
+            subject,
+            text_body,
+            html_body,
+            target,
+            "Bergag Sécurité",
+        )
+        redacted_url = _re.sub(r"([?&]token=)[^&\s\"'<>]+", r"\1<REDACTED>", reset_url)
+        redacted_text = text_body.replace(reset_url, redacted_url)
+        redacted_html = html_body.replace(safe_url, _html_escape(redacted_url))
+        await email_history_manager.record(
+            email_type="password_reset",
+            recipient=target,
+            subject=subject,
+            status=status_str,
+            html_content=redacted_html,
+            text_content=redacted_text,
+            portal_ids=[],
+            error_message=err,
+        )
         return ok
 
     async def send_decision_card(
@@ -749,3 +833,30 @@ def render_daily_digest_text(
             "-" * 72,
         ])
     return "\n".join(lines)
+
+
+def send_plain_email(
+    to_email: str,
+    subject: str,
+    body: str,
+    *,
+    html_body: Optional[str] = None,
+    from_name: str = "Bergag Sécurité",
+) -> bool:
+    """Synchronous plain/HTML transactional email helper backed by EmailDispatcher SMTP configuration."""
+    from html import escape as _html_escape
+
+    dispatcher = EmailDispatcher()
+    rendered_html = html_body or (
+        "<!DOCTYPE html><html><body style=\"font-family:Inter,Arial,sans-serif;color:#0F172A;line-height:1.6;\">"
+        f"<pre style=\"font-family:inherit;white-space:pre-wrap;\">{_html_escape(body or '')}</pre>"
+        "</body></html>"
+    )
+    ok, _, _ = dispatcher._send_sync_with_status(
+        subject=subject,
+        text_body=body or "",
+        html_body=rendered_html,
+        recipient_override=to_email,
+        from_name=from_name,
+    )
+    return ok

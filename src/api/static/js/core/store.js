@@ -263,8 +263,9 @@ document.addEventListener('alpine:init', () => {
 
         async logout() {
             try {
-                await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+                await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', keepalive: true });
             } catch (e) {}
+            window.__BERGAG_SSR_USER__ = null;
             if (window.BergagAPI?.clearClientCaches) {
                 window.BergagAPI.clearClientCaches({ keepAuth: false });
             } else {

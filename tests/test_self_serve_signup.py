@@ -240,3 +240,45 @@ def test_self_serve_register_rejects_duplicate_honeypot_weak_password_and_rate_l
             break
     else:
         pytest.fail("Expected 429 rate limit on burst self-serve registrations")
+
+
+def test_signup_page_does_not_auto_redirect_to_app_and_logout_revokes_cookie(sqlite_db):
+    client = TestClient(app)
+
+    # Register and verify cookie-based /me works, then logout revokes cookie
+    reg_res = client.post(
+        "/api/auth/register",
+        json={
+            "email": "flow@maroc-it.ma",
+            "password": "Password2026!",
+            "company_name": "Flow SARL",
+            "sector_slug": "special_ai_hybrid",
+        },
+    )
+    assert reg_res.status_code == 201
+    assert "bergag_session" in client.cookies
+
+    me_res = client.get("/api/auth/me")
+    assert me_res.status_code == 200
+    assert me_res.json()["email"] == "flow@maroc-it.ma"
+
+    # /inscription stays accessible even when a session cookie exists (never bounces to /app)
+    page_res = client.get("/inscription")
+    assert page_res.status_code == 200
+    assert "window.location.replace('/app')" not in page_res.text
+    assert "landingSignupWidget" in page_res.text
+
+    # Logout clears the session cookie cleanly
+    out_res = client.post("/api/auth/logout")
+    assert out_res.status_code == 200
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_feed_js_calls_server_logout_and_resumes_cookie_session():
+    client = TestClient(app)
+    feed_res = client.get("/static/js/pages/feed.js")
+    assert feed_res.status_code == 200
+    js_body = feed_res.text
+    assert "/api/auth/logout" in js_body
+    assert "_tryResumeCookieSession" in js_body
+
