@@ -1068,7 +1068,7 @@ def test_radar_company_dashboard_view_and_search_wired():
     html = res.text
     assert 'id="radar-company-search"' in html
     assert "mobileTab === 'company'" in html
-    assert "Prix Médian &amp; IQR" in html
+    assert "Prix Médian &amp; IQR" in html or "Montant Médian &amp; IQR" in html
     assert "Concurrence (Devis)" in html
     assert "Tranches de Montants" in html
     assert "Spécialisation Secteurs" in html
@@ -1100,7 +1100,7 @@ def test_radar_buyer_search_and_360_dashboard_wired():
     assert "before_sales_insights" in html
     assert "Secteurs d'Achat" in html
     assert "filteredBuyerAwards" in html
-    assert "Élasticité Prix selon Nombre de Devis" in html
+    assert "Répartition selon Nombre de Devis" in html
     assert "openAwardModal(" in html
     assert "toggleCompanyChartFilter(" in html
     assert "toggleBuyerChartFilter(" in html
@@ -1269,4 +1269,201 @@ def test_phase0_phase1_tokens_icons_zebra_and_detail_layout():
         assert "detail-grid" in res.text
         assert "detail-rail" in res.text
         assert "offer_side_rail" in res.text or "Décision &amp; Suite" in res.text
+
+
+def test_radar_share_sanitization_limited_filters_and_dashboard_parity(tmp_path, monkeypatch):
+    from pathlib import Path
+    from unittest.mock import AsyncMock, patch
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    from src.api.routes import radar_shares
+    from src.api.auth import User, get_current_user
+    from src.database.session import get_db_session
+
+    monkeypatch.setattr(radar_shares, "_SHARES_PATH", tmp_path / "radar_shares.json")
+    client = TestClient(app)
+
+    rich_buyer = {
+        "buyer_name": "CHU RABAT",
+        "found": True,
+        "source_type": "all",
+        "years_available": [2026, 2025],
+        "total_bdc_count": 2,
+        "total_bdc_mad": 300000.0,
+        "total_ao_count": 1,
+        "total_ao_mad": 600000.0,
+        "summary_kpis": {"total_contracts": 3, "total_volume_mad": 900000.0, "avg_ticket_mad": 300000.0, "unique_winners_count": 2},
+        "price_corridor": {"sample_size": 3, "p25_mad": 100000.0, "median_mad": 200000.0, "p75_mad": 400000.0},
+        "competition_profile": {"avg_devis_count": 5.0, "devis_sample_size": 2, "single_devis_pct": 0.0, "high_comp_pct": 50.0},
+        "supplier_concentration": {"top1_share_pct": 60.0, "top3_share_pct": 100.0},
+        "monthly_trend": {"months": [{"month": 1, "count": 1, "total_mad": 100000.0}], "q4_share_pct": 25.0, "wins_90d": 1},
+        "ticket_distribution": [{"label": "50k–150k DH", "count": 1, "share_pct": 33.3}],
+        "sector_breakdown": [{"slug": "medical_pharma", "label": "Médical", "contracts_count": 3, "share_pct": 100.0, "avg_ticket_mad": 300000.0}],
+        "devis_price_brackets": [{"key": "low", "label": "1–2 devis", "count": 1, "median_mad": 180000.0}],
+        "price_compression_pct": -12.0,
+        "active_tenders": [
+            {"portal_id": 9991, "detail_url": "/avis/9991", "source_type": "bdc", "reference": "BC-99/2026", "title": "Achat réactifs", "deadline_at": "28/12/2026"}
+        ],
+        "art91_monitor": {"eligible_count": 1, "confirmed_ttc_mad": 180000.0, "groups": []},
+        "art91_summary": {"missing_authority_count": 3, "missing_db_nature_count": 2, "unknown_tax_count": 1},
+        "art91_yaml_lines": [
+            {
+                "ligne_label": "Médicaments & réactifs",
+                "macro_category": "Fournitures",
+                "legal_nature_code": "annexe4_fourn_medicaments_reactifs",
+                "total_spent_mad": 180000.0,
+                "exhaustion_pct": 36.0,
+                "remaining_mad": 320000.0,
+                "bdc_count": 1,
+                "distinct_winners_count": 1,
+                "review_count": 1,
+                "bdcs": [
+                    {
+                        "award_id": "aw-internal-1",
+                        "tender_id": 8881,
+                        "detail_url": "/avis/8881",
+                        "title": "Achat réactifs biochimie",
+                        "winner_name": "MEDTECH SARL",
+                        "awarded_at": "10/12/2026",
+                        "amount_ttc": 180000.0,
+                        "devis_count": 4,
+                        "art91_classification_source": "yaml_review",
+                        "suggested_score": 4.2,
+                        "suggested_matched_signals": ["reactifs"],
+                        "legal_nature_match_status": "review",
+                        "multi_nature_flag": True,
+                        "line_items_preview": [{"designation": "Kit réactif", "specs": "500 tests", "internal_id": 42}],
+                    }
+                ],
+            }
+        ],
+        "recent_awards": [
+            {
+                "award_id": "aw-internal-1",
+                "tender_id": 8881,
+                "portal_id": 8881,
+                "title": "Achat réactifs biochimie",
+                "winner_name": "MEDTECH SARL",
+                "reference": "01/2026",
+                "awarded_at": "10/12/2026",
+                "amount_ttc": 180000.0,
+                "devis_count": 4,
+                "art91_classification_source": "yaml_review",
+                "suggested_score": 4.2,
+            }
+        ],
+        "rival_awards_at_buyers": [{"winner_name": "OTHER", "award_id": "secret"}],
+    }
+
+    user = User(
+        id="1", email="secret-owner@bergag.ma", full_name="Owner", title="Analyst", role="analyst",
+        avatar_color="#6366f1", permissions=["view:radar"], is_active=True,
+    )
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+    try:
+        fetch_mock = AsyncMock(return_value=rich_buyer)
+        with patch.object(radar_shares, "_fetch_entity_profile", fetch_mock):
+            # 1) Locked link (allow_period_switch=False, allow_pdf=False)
+            r1 = client.post("/api/analytics/shares", json={
+                "entity_type": "buyer",
+                "entity_name": "CHU RABAT",
+                "source_type": "all",
+                "year": 2026,
+                "allow_period_switch": False,
+                "include_art91": True,
+                "include_active_tenders": True,
+                "allow_pdf": False,
+            })
+            assert r1.status_code == 201
+            t1 = r1.json()["token"]
+
+            data_res = client.get(f"/api/share/radar/{t1}/data")
+            assert data_res.status_code == 200
+            payload = data_res.json()
+            assert payload["pdf_url"] is None
+            prof = payload["profile"]
+            raw_text = str(payload)
+
+            # Sensitive/internal keys & links must NEVER leak
+            for forbidden in (
+                "secret-owner@bergag.ma",
+                "art91_monitor",
+                "art91_summary",
+                "rival_awards_at_buyers",
+                "art91_classification_source",
+                "suggested_score",
+                "suggested_matched_signals",
+                "missing_authority_count",
+                "/avis/9991",
+                "/avis/8881",
+                "aw-internal-1",
+            ):
+                assert forbidden not in raw_text, f"Forbidden internal field leaked in share API: {forbidden}"
+
+            # Safe business content & clean bordereau MUST survive
+            assert prof["art91_yaml_lines"][0]["bdcs"][0]["line_items_preview"] == [{"designation": "Kit réactif", "specs": "500 tests"}]
+            assert prof["active_tenders"] == [{"source_type": "bdc", "reference": "BC-99/2026", "title": "Achat réactifs", "deadline_at": "28/12/2026"}]
+
+            # Locked overrides -> 403
+            assert client.get(f"/api/share/radar/{t1}/data?year=2025").status_code == 403
+            assert client.get(f"/api/share/radar/{t1}/export-pdf").status_code == 403
+
+            # 2) Flexible link (allow_period_switch=True, include_art91=False, include_active_tenders=False)
+            r2 = client.post("/api/analytics/shares", json={
+                "entity_type": "buyer",
+                "entity_name": "CHU RABAT",
+                "source_type": "all",
+                "year": 2026,
+                "allow_period_switch": True,
+                "include_art91": False,
+                "include_active_tenders": False,
+                "allow_pdf": True,
+            })
+            assert r2.status_code == 201
+            t2 = r2.json()["token"]
+            d2 = client.get(f"/api/share/radar/{t2}/data?year=2025&source_type=bdc")
+            assert d2.status_code == 200
+            assert d2.json()["effective_filters"] == {"source_type": "bdc", "year": 2025, "nature": "all"}
+            assert d2.json()["profile"]["art91_yaml_lines"] == []
+            assert d2.json()["profile"]["active_tenders"] == []
+            assert fetch_mock.await_args_list[-1].kwargs["year"] == 2025
+            assert fetch_mock.await_args_list[-1].kwargs["source_type"] == "bdc"
+    finally:
+        app.dependency_overrides.clear()
+
+    # Shared view HTML/JS parity & zero internal navigation leakage
+    from pathlib import Path
+    share_html = Path("src/api/templates/pages/radar_share_view.html").read_text(encoding="utf-8")
+    share_js = Path("src/api/static/js/pages/radar_share.js").read_text(encoding="utf-8")
+    for required_ui in (
+        "📅 Activité Mensuelle",
+        "💰 Tranches de Montants",
+        "⚖️ Répartition selon Nombre de Devis",
+        "Familles d'objets observées",
+        "📈 Trajectoire Pluriannuelle",
+        "🔓 Consultations Ouvertes en Cours",
+        "⚖️ Plafonds Art. 91",
+        "📜 Historique Contrats",
+        "⚔️ Rivaux Directs",
+        "switchPeriod(",
+        "setAwardSort(",
+        "toggleTheme()",
+    ):
+        assert required_ui in share_html
+    for forbidden_ui in (
+        "/avis/",
+        "/ao/",
+        "openBuyerDashboard",
+        "openCompetitorDossier",
+        "openCatRequestModal",
+        "compareWithRival",
+        "À auditer",
+        "✏️ Catégorie",
+        "DB vérifié",
+        "suggested_score",
+    ):
+        assert forbidden_ui not in share_html
+        assert forbidden_ui not in share_js
+
 

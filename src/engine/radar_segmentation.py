@@ -207,13 +207,13 @@ def build_candidate_bdc_clusters(
 PRICE_ZONE_DEFS = [
     ("micro", "< 50k DH", "Micro-marchés & fournitures courantes (< 50k DH)"),
     ("core_bdc", "50k – 200k DH", "Cœur de marché BDC PME (50k – 200k DH)"),
-    ("high_bdc", "200k – 500k DH", "BDC à fort enjeu proches Art. 91 (200k – 500k DH)"),
-    ("ao_large", "> 500k DH (AO)", "Grands marchés & Appels d'Offres (> 500k DH)"),
+    ("high_bdc", "200k – 500k DH TTC", "Marchés 200k – 500k DH TTC"),
+    ("ao_large", "> 500k DH TTC", "Grands marchés (> 500k DH TTC)"),
     ("unpriced", "Montant N/P", "Actifs principalement sur marchés sans montant publié"),
 ]
 
 COMPANY_PROFILE_DEFS = [
-    ("price_fighter", "⚔️ Combatifs Prix", "≥ 5 devis moy., ≥ 40% forte concurrence, ou décote AO ≤ -12%"),
+    ("price_fighter", "📊 Forte concurrence", "≥ 5 devis moy., ≥ 40% forte concurrence, ou décote AO ≤ -12%"),
     ("captive_specialist", "🔒 Captifs / Mono-devis", "≥ 45% de gains à 1 devis ou ≥ 65% sur 1 seul acheteur"),
     ("balanced", "⚖️ Équilibrés", "Portefeuille multi-acheteurs et concurrence modérée"),
     ("ao_specialist", "🏛️ Spécialistes AO", "Majorité d'attributions en Appels d'Offres formels"),

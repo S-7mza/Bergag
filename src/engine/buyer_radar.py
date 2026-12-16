@@ -1720,10 +1720,10 @@ class BuyerRadar:
         if st_clean in ("bdc", "all") and d_n >= 2:
             if high_comp_pct >= 45.0 or (avg_devis is not None and avg_devis >= 5.0):
                 before_sales_insights.append({
-                    "tone": "rose",
-                    "icon": "⚔️",
-                    "title": f"Forte concurrence BDC : moy. {avg_devis} devis reçus",
-                    "detail": f"{high_comp_pct}% des BDC attirent ≥5 soumissionnaires ; prévoir un chiffrage agressif et des références solides.",
+                    "tone": "cyan",
+                    "icon": "📊",
+                    "title": f"Forte intensité concurrentielle BDC : moy. {avg_devis} devis",
+                    "detail": f"{high_comp_pct}% des BDC enregistrent ≥5 devis ; construire un benchmark prix par article avant de chiffrer.",
                 })
             elif single_devis_pct >= 40.0:
                 before_sales_insights.append({

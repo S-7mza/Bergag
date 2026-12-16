@@ -758,7 +758,7 @@ def test_radar_before_sales_endpoints_and_ui_markers():
             "Classement des niches",
             "Saisonnalité budgétaire (12 mois)",
             "compareWithRival(",
-            "Élasticité Prix selon Nombre de Devis",
+            "Répartition selon Nombre de Devis",
             "Trajectoire Pluriannuelle",
             "Comparatif Direct",
             "Attribution",

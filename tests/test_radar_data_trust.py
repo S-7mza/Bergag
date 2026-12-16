@@ -787,7 +787,7 @@ def test_pdf_export_and_radar_count_vs_value_ui_markers():
 
     client = TestClient(app)
     html = client.get("/radar").text
-    assert "marketSectorMetric" in html
+    assert "oppBubbleChartItems" in html
     assert "companyChartMetric" in html
     assert "buyerChartMetric" in html
     assert "companyMonthlyBarHeight(" in html

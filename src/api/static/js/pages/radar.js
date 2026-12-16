@@ -195,6 +195,10 @@ function radarPage() {
         radarShareExpiryHours: 168,
         radarSharePin: '',
         radarShareLabel: '',
+        radarShareAllowPeriodSwitch: false,
+        radarShareIncludeArt91: true,
+        radarShareIncludeActiveTenders: true,
+        radarShareAllowPdf: true,
         radarShareCreating: false,
         radarShareLoading: false,
         radarShareLinks: [],
@@ -2365,7 +2369,7 @@ function radarPage() {
         companyStyleBadge(comp) {
             const style = comp?.competition_profile?.competitiveness_style || 'unknown';
             if (style === 'price_fighter') {
-                return { icon: '⚔️', label: comp?.competition_profile?.style_label || 'Combatif Prix', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35' };
+                return { icon: '📊', label: comp?.competition_profile?.style_label || 'Concurrence élevée observée', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' };
             }
             if (style === 'captive_specialist') {
                 return { icon: '🔒', label: comp?.competition_profile?.style_label || 'Ancrage Acheteur', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' };
@@ -3139,6 +3143,10 @@ function radarPage() {
             this.radarShareYear = (year && Number(year) > 0) ? Number(year) : null;
             this.radarSharePin = '';
             this.radarShareLabel = '';
+            this.radarShareAllowPeriodSwitch = false;
+            this.radarShareIncludeArt91 = true;
+            this.radarShareIncludeActiveTenders = true;
+            this.radarShareAllowPdf = true;
             this.radarShareModalOpen = true;
             await this.fetchRadarShares();
         },
@@ -3168,9 +3176,14 @@ function radarPage() {
                     entity_name: this.radarShareEntityName,
                     source_type: this.radarFilters.sourceType || 'all',
                     year: this.radarShareYear,
+                    nature: this.radarShareEntityType === 'company' ? (this.competitorNatureScope || 'all') : null,
                     expires_hours: Number(this.radarShareExpiryHours || 168),
                     label: this.radarShareLabel.trim() || null,
                     pin: this.radarSharePin.trim() || null,
+                    allow_period_switch: Boolean(this.radarShareAllowPeriodSwitch),
+                    include_art91: Boolean(this.radarShareIncludeArt91),
+                    include_active_tenders: Boolean(this.radarShareIncludeActiveTenders),
+                    allow_pdf: Boolean(this.radarShareAllowPdf),
                 });
                 if (res.ok) {
                     const created = await res.json();
@@ -3309,7 +3322,7 @@ function radarPage() {
                 high_volume_ao: { label: '🏛️ AO', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
                 standard: { label: '📋 Standard', cls: 'bg-slate-800 text-slate-300 border-slate-700' },
             } : {
-                price_fighter: { label: '⚔️ Combatif Prix', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35' },
+                price_fighter: { label: '📊 Forte concurrence', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },
                 captive_specialist: { label: '🔒 Captif', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35' },
                 balanced: { label: '⚖️ Équilibré', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' },
                 ao_specialist: { label: '🏛️ Spéc. AO', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' },

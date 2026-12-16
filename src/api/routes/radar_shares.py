@@ -1,6 +1,7 @@
 """Tokenized read-only sharing & A4 PDF export for Company (Competitor) and Public Buyer 360° Dashboards."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -121,8 +122,13 @@ def _serialize_meta(rec: Dict[str, Any], base_url: str = "") -> Dict[str, Any]:
         "entity_name": rec["entity_name"],
         "source_type": rec.get("source_type") or "all",
         "year": rec.get("year"),
+        "nature": rec.get("nature") or "all",
         "label": rec.get("label") or "",
         "has_pin": bool(rec.get("pin_hash")),
+        "allow_period_switch": bool(rec.get("allow_period_switch", False)),
+        "include_art91": bool(rec.get("include_art91", True)),
+        "include_active_tenders": bool(rec.get("include_active_tenders", True)),
+        "allow_pdf": bool(rec.get("allow_pdf", True)),
         "expires_at": rec.get("expires_at"),
         "revoked_at": rec.get("revoked_at"),
         "view_count": int(rec.get("view_count") or 0),
@@ -135,6 +141,119 @@ def _serialize_meta(rec: Dict[str, Any], base_url: str = "") -> Dict[str, Any]:
     }
 
 
+_INTERNAL_AWARD_KEYS = {
+    "award_id",
+    "tender_id",
+    "portal_id",
+    "detail_url",
+    "canonical_url",
+    "url",
+    "art91_classification_source",
+    "suggested_score",
+    "suggested_margin",
+    "suggested_matched_signals",
+    "suggested_runner_up",
+    "suggested_detected_action",
+    "suggested_match_status",
+    "legal_nature_match_status",
+    "multi_nature_flag",
+    "unresolved_macro_label",
+    "unresolved_macro_icon",
+    "authority_scope_key",
+    "audit_score",
+    "needs_audit",
+    "legal_nature_code",
+}
+
+
+def _sanitize_award_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Strips internal IDs, portal deep links, and YAML/Art.91 tuning diagnostics from an award row."""
+    clean = {k: v for k, v in item.items() if k not in _INTERNAL_AWARD_KEYS}
+    raw_lines = clean.get("line_items_preview")
+    if isinstance(raw_lines, list):
+        clean["line_items_preview"] = [
+            {
+                "designation": li.get("designation"),
+                "specs": li.get("specs"),
+            }
+            for li in raw_lines
+            if isinstance(li, dict) and li.get("designation")
+        ]
+    return clean
+
+
+def sanitize_radar_share_profile(
+    profile: Dict[str, Any],
+    entity_type: str,
+    *,
+    include_art91: bool = True,
+    include_active_tenders: bool = True,
+) -> Dict[str, Any]:
+    """
+    Produces a safe external read-only copy of a Buyer/Competitor 360° profile:
+    preserves rich analytical KPIs, charts, and drill-down tabs while removing confidential
+    engine diagnostics, internal `/avis/` or `/ao/` portal URLs, IDs, and cross-entity pivot payloads.
+    """
+    data = copy.deepcopy(profile or {})
+    for secret_key in (
+        "rival_awards_at_buyers",
+        "art91_monitor",
+        "art91_summary",
+        "art91_hors_champ_items",
+        "art91_review_count",
+        "art91_multi_nature_count",
+        "matching_ligne_label",
+        "matching_ligne",
+        "rows_truncated",
+    ):
+        data.pop(secret_key, None)
+
+    for list_key in ("recent_awards", "recent_wins", "ao_awards"):
+        if isinstance(data.get(list_key), list):
+            data[list_key] = [_sanitize_award_item(x) for x in data[list_key] if isinstance(x, dict)]
+
+    if entity_type == "buyer":
+        if not include_art91:
+            data["lignes_budgetaires"] = []
+            data["art91_yaml_lines"] = []
+        else:
+            for lg_key in ("lignes_budgetaires", "art91_yaml_lines"):
+                lines = data.get(lg_key)
+                if not isinstance(lines, list):
+                    continue
+                sanitized_lines: List[Dict[str, Any]] = []
+                for lg in lines:
+                    if not isinstance(lg, dict):
+                        continue
+                    lg_clean = {
+                        k: v
+                        for k, v in lg.items()
+                        if k not in ("review_count", "multi_nature_count", "confirmed_spent_mad", "tentative_spent_mad")
+                    }
+                    if isinstance(lg_clean.get("bdcs"), list):
+                        lg_clean["bdcs"] = [_sanitize_award_item(b) for b in lg_clean["bdcs"] if isinstance(b, dict)]
+                    sanitized_lines.append(lg_clean)
+                data[lg_key] = sanitized_lines
+
+        if not include_active_tenders:
+            data["active_tenders"] = []
+            if isinstance(data.get("reconciliation"), dict):
+                data["reconciliation"]["active_tenders_count"] = 0
+        elif isinstance(data.get("active_tenders"), list):
+            data["active_tenders"] = [
+                {
+                    "source_type": at.get("source_type"),
+                    "reference": at.get("reference"),
+                    "title": at.get("title"),
+                    "deadline_at": at.get("deadline_at"),
+                }
+                for at in data["active_tenders"]
+                if isinstance(at, dict)
+            ]
+
+    return data
+
+
 async def _fetch_entity_profile(
     *,
     entity_type: str,
@@ -142,9 +261,12 @@ async def _fetch_entity_profile(
     year: Optional[int],
     session: AsyncSession,
     source_type: str = "all",
+    nature: Optional[str] = None,
 ) -> Dict[str, Any]:
     et = (entity_type or "").strip().lower()
     st = (source_type or "all").strip().lower()
+    nat = (nature or "").strip()
+    nat_arg = nat if (nat and nat.lower() != "all") else None
     if et == "buyer":
         yr_arg = 0 if not year else int(year)
         data = await BuyerRadar(session).get_buyer_dossier(
@@ -160,6 +282,7 @@ async def _fetch_entity_profile(
         data = await CompetitorRadar(session).get_competitor_profile(
             winner_name=entity_name,
             year=yr_arg,
+            nature=nat_arg,
             source_type=st,
         )
         if not data.get("found"):
@@ -173,9 +296,14 @@ class CreateRadarShareRequest(BaseModel):
     entity_name: str = Field(..., min_length=1, max_length=300)
     source_type: str = Field(default="all", pattern="^(bdc|ao|all)$")
     year: Optional[int] = Field(default=None)
+    nature: Optional[str] = Field(default=None, max_length=120)
     label: Optional[str] = Field(default=None, max_length=120)
     expires_hours: int = Field(default=168, ge=1, le=720)
     pin: Optional[str] = Field(default=None, max_length=12)
+    allow_period_switch: bool = Field(default=False)
+    include_art91: bool = Field(default=True)
+    include_active_tenders: bool = Field(default=True)
+    allow_pdf: bool = Field(default=True)
 
 
 class UnlockRadarShareRequest(BaseModel):
@@ -237,7 +365,12 @@ async def create_radar_share_link(
         "entity_name": payload.entity_name.strip(),
         "source_type": payload.source_type,
         "year": payload.year,
+        "nature": (payload.nature or "").strip() or "all",
         "label": (payload.label or "").strip() or None,
+        "allow_period_switch": bool(payload.allow_period_switch),
+        "include_art91": bool(payload.include_art91),
+        "include_active_tenders": bool(payload.include_active_tenders),
+        "allow_pdf": bool(payload.allow_pdf),
         "pin_hash": _hash_pin(token, pin_clean) if pin_clean else None,
         "created_by_email": user.email,
         "created_at": now_utc.isoformat(),
@@ -318,6 +451,7 @@ async def render_radar_share_page(
             "pin_required": pin_required,
             "entity_type": rec.get("entity_type") if rec else "",
             "entity_name": rec.get("entity_name") if rec else "",
+            "has_compiled_tailwind": Path("src/api/static/css/tailwind.min.css").exists(),
         },
     )
 
@@ -351,6 +485,8 @@ async def unlock_radar_share(
 async def get_radar_share_data(
     token: str,
     request: Request,
+    year: Optional[int] = Query(None, description="Filtre année optionnel (si autorisé par le lien)"),
+    source_type: Optional[str] = Query(None, pattern="^(bdc|ao|all)$", description="Filtre BDC/AO optionnel (si autorisé)"),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     rec, owner_tid = _find_share_across_tenants(token)
@@ -360,23 +496,49 @@ async def get_radar_share_data(
     if not _is_pin_unlocked(request, rec):
         raise HTTPException(status_code=401, detail="Code PIN requis.")
 
-    rec["view_count"] = int(rec.get("view_count") or 0) + 1
-    rec["last_viewed_at"] = datetime.now(timezone.utc).isoformat()
-    store = _load_shares(owner_tid)
-    store[token] = rec
-    _save_shares(store, owner_tid)
+    allow_switch = bool(rec.get("allow_period_switch", False))
+    if (year is not None or source_type is not None) and not allow_switch:
+        raise HTTPException(status_code=403, detail="Les filtres de période/canal sont verrouillés sur ce lien.")
 
-    profile = await _fetch_entity_profile(
-        entity_type=rec["entity_type"],
-        entity_name=rec["entity_name"],
-        year=rec.get("year"),
-        session=session,
-        source_type=rec.get("source_type") or "all",
+    eff_year = rec.get("year") if year is None else (None if int(year) <= 0 else int(year))
+    eff_source_type = (source_type or rec.get("source_type") or "all").strip().lower()
+    eff_nature = rec.get("nature") or "all"
+
+    # Only count fresh page view on initial load (not interactive period toggles)
+    if year is None and source_type is None:
+        rec["view_count"] = int(rec.get("view_count") or 0) + 1
+        rec["last_viewed_at"] = datetime.now(timezone.utc).isoformat()
+        store = _load_shares(owner_tid)
+        store[token] = rec
+        _save_shares(store, owner_tid)
+
+    fetch_kwargs: Dict[str, Any] = {
+        "entity_type": rec["entity_type"],
+        "entity_name": rec["entity_name"],
+        "year": eff_year,
+        "session": session,
+        "source_type": eff_source_type,
+    }
+    if rec["entity_type"] == "company" and eff_nature and eff_nature != "all":
+        fetch_kwargs["nature"] = eff_nature
+    raw_profile = await _fetch_entity_profile(**fetch_kwargs)
+    profile = sanitize_radar_share_profile(
+        raw_profile,
+        rec["entity_type"],
+        include_art91=bool(rec.get("include_art91", True)),
+        include_active_tenders=bool(rec.get("include_active_tenders", True)),
     )
+    allow_pdf = bool(rec.get("allow_pdf", True))
+    pdf_qs = f"?source_type={eff_source_type}" + (f"&year={eff_year}" if eff_year else "")
     return {
         "share": _serialize_meta(rec),
+        "effective_filters": {
+            "source_type": eff_source_type,
+            "year": eff_year,
+            "nature": eff_nature,
+        },
         "profile": profile,
-        "pdf_url": f"/api/share/radar/{token}/export-pdf",
+        "pdf_url": (f"/api/share/radar/{token}/export-pdf{pdf_qs if allow_switch else ''}") if allow_pdf else None,
     }
 
 
@@ -384,6 +546,8 @@ async def get_radar_share_data(
 async def export_radar_share_pdf(
     token: str,
     request: Request,
+    year: Optional[int] = Query(None),
+    source_type: Optional[str] = Query(None, pattern="^(bdc|ao|all)$"),
     session: AsyncSession = Depends(get_db_session),
 ):
     rec, _owner_tid = _find_share_across_tenants(token)
@@ -392,19 +556,38 @@ async def export_radar_share_pdf(
         raise HTTPException(status_code=410 if state in ("revoked", "expired") else 404, detail="Lien de partage invalide ou expiré.")
     if not _is_pin_unlocked(request, rec):
         raise HTTPException(status_code=401, detail="Code PIN requis.")
+    if not bool(rec.get("allow_pdf", True)):
+        raise HTTPException(status_code=403, detail="L'export PDF est désactivé sur ce lien de partage.")
 
-    profile = await _fetch_entity_profile(
-        entity_type=rec["entity_type"],
-        entity_name=rec["entity_name"],
-        year=rec.get("year"),
-        session=session,
-        source_type=rec.get("source_type") or "all",
+    allow_switch = bool(rec.get("allow_period_switch", False))
+    if (year is not None or source_type is not None) and not allow_switch:
+        raise HTTPException(status_code=403, detail="Les filtres de période/canal sont verrouillés sur ce lien.")
+
+    eff_year = rec.get("year") if year is None else (None if int(year) <= 0 else int(year))
+    eff_source_type = (source_type or rec.get("source_type") or "all").strip().lower()
+    eff_nature = rec.get("nature") or "all"
+
+    fetch_kwargs: Dict[str, Any] = {
+        "entity_type": rec["entity_type"],
+        "entity_name": rec["entity_name"],
+        "year": eff_year,
+        "session": session,
+        "source_type": eff_source_type,
+    }
+    if rec["entity_type"] == "company" and eff_nature and eff_nature != "all":
+        fetch_kwargs["nature"] = eff_nature
+    raw_profile = await _fetch_entity_profile(**fetch_kwargs)
+    profile = sanitize_radar_share_profile(
+        raw_profile,
+        rec["entity_type"],
+        include_art91=bool(rec.get("include_art91", True)),
+        include_active_tenders=bool(rec.get("include_active_tenders", True)),
     )
     pdf_bytes = build_radar_entity_pdf_bytes(
         entity_type=rec["entity_type"],
         entity_name=rec["entity_name"],
         profile_data=profile,
-        year=rec.get("year"),
+        year=eff_year,
     )
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", rec["entity_name"]).strip("_")[:48] or "fiche"
     prefix = "Acheteur" if rec["entity_type"] == "buyer" else "Concurrent"

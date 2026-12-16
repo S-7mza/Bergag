@@ -198,17 +198,17 @@ def _compute_ticket_distribution(
         bands = [
             ("< 100k DH", 0.0, 100000.0),
             ("100k–300k DH", 100000.0, 300000.0),
-            ("300k–500k (Art. 91)", 300000.0, 500000.01),
-            ("500k–2M (AO)", 500000.01, 2000000.0),
-            ("> 2M (AO)", 2000000.0, float("inf")),
+            ("300k–500k DH TTC", 300000.0, 500000.01),
+            ("500k–2M DH TTC", 500000.01, 2000000.0),
+            ("> 2M DH TTC", 2000000.0, float("inf")),
         ]
     else:
         bands = [
             ("< 50k DH", 0.0, 50000.0),
             ("50k–150k DH", 50000.0, 150000.0),
             ("150k–300k DH", 150000.0, 300000.0),
-            ("300k–500k (Art. 91)", 300000.0, 500000.01),
-            ("> 500k (AO)", 500000.01, float("inf")),
+            ("300k–500k DH TTC", 300000.0, 500000.01),
+            ("> 500k DH TTC", 500000.01, float("inf")),
         ]
     buckets = [{"label": lbl, "count": 0, "total_mad": 0.0, "share_pct": 0.0, "is_unpriced": False} for lbl, _, _ in bands]
     positive_wins = [w for w in wins if float(w.get("amount_ttc") or 0.0) > 0]
@@ -361,6 +361,77 @@ def _compute_ao_analytics(items: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+_PRODUCT_FAMILY_RULES: List[Tuple[str, Tuple[str, ...]]] = [
+    ("Impression & consommables", ("imprimante", "photocopieur", "scanner", "toner", "cartouche", "multifonction", "traceur", "copieur")),
+    ("Tablettes & mobilité", ("tablette", "ipad", "smartphone", "pda", "terminal mobile")),
+    ("Affichage & audiovisuel", ("videoprojecteur", "projecteur", "ecran", "televiseur", "visio", "interactif", "sonorisation", "audiovisuel")),
+    ("Réseaux, télécoms & sécurité", ("switch", "routeur", "firewall", "pare-feu", "wifi", "cablage", "rj45", "fibre optique", "camera", "videosurveillance", "cctv", "rack", "baie", "controle d'acces")),
+    ("Logiciels, licences & cloud", ("logiciel", "licence", "plateforme", "erp", "cloud", "antivirus", "developpement", "application", "site web", "hebergement")),
+    ("Équipement informatique", ("ordinateur", "pc ", "portable", "poste de travail", "station", "serveur", "onduleur", "informatique", "micro-ordinateur", "clavier", "souris", "disque")),
+    ("Services, installation & maintenance", ("maintenance", "installation", "assistance", "support", "formation", "entretien", "deploiement", "infogerance")),
+]
+
+
+def _classify_product_family(title: Optional[str], nature: Optional[str] = None) -> str:
+    """Extracts a concrete procurement product/service family from contract title (fallback to sector)."""
+    from src.engine.lexical_matcher import strip_accents
+
+    norm = f" {strip_accents(title or '')} "
+    if norm.strip():
+        for family_lbl, kws in _PRODUCT_FAMILY_RULES:
+            if any(kw in norm for kw in kws):
+                return family_lbl
+    clean_nat = (nature or "").strip()
+    if clean_nat and clean_nat.lower() not in ("autre", "autre / divers"):
+        return clean_nat
+    return "Autre objet observé"
+
+
+def _extract_product_families_summary(wins: List[Dict[str, Any]], total_mad: float) -> List[Dict[str, Any]]:
+    """Aggregates awarded contracts by observed product family while keeping evidence status explicit."""
+    fam_map: Dict[str, Dict[str, Any]] = {}
+    tot_n = len(wins)
+    for w in wins:
+        fam = w.get("product_family") or _classify_product_family(w.get("title"), w.get("nature"))
+        w["product_family"] = fam
+        ent = fam_map.setdefault(
+            fam,
+            {
+                "family": fam,
+                "count": 0,
+                "priced_count": 0,
+                "total_mad": 0.0,
+                "buyers": set(),
+            },
+        )
+        ent["count"] += 1
+        amt = float(w.get("amount_ttc") or 0.0)
+        if amt > 0:
+            ent["priced_count"] += 1
+            ent["total_mad"] = round(ent["total_mad"] + amt, 2)
+        b_name = (w.get("buyer") or "").strip()
+        if b_name:
+            ent["buyers"].add(b_name)
+    out: List[Dict[str, Any]] = []
+    for ent in fam_map.values():
+        cnt = ent["count"]
+        p_cnt = ent["priced_count"]
+        t_mad = ent["total_mad"]
+        out.append({
+            "family": ent["family"],
+            "count": cnt,
+            "priced_count": p_cnt,
+            "total_mad": round(t_mad, 2),
+            "avg_mad": round(t_mad / p_cnt, 2) if p_cnt > 0 else 0.0,
+            "share_mad_pct": round((t_mad / total_mad) * 100.0, 1) if total_mad > 0 else 0.0,
+            "share_count_pct": round((cnt / tot_n) * 100.0, 1) if tot_n > 0 else 0.0,
+            "buyers_count": len(ent["buyers"]),
+            "evidence_status": "CONSTATÉ (objet)",
+        })
+    out.sort(key=lambda x: (-x["count"], -x["total_mad"], x["family"]))
+    return out
+
+
 def _compute_company_dashboard_analytics(
     *,
     wins: List[Dict[str, Any]],
@@ -435,21 +506,27 @@ def _compute_company_dashboard_analytics(
     ranked_by_count = sorted(top_client_buyers_detail, key=lambda b: (-int(b.get("wins_count") or 0), -float(b.get("total_mad") or 0.0)))
     top1_buyer = (ranked_by_count[0] if (default_metric == "count" and ranked_by_count) else (top_client_buyers_detail[0] if top_client_buyers_detail else None))
     top1_share_pct = round(float(top1_buyer.get("share_pct") or 0.0), 1) if top1_buyer else 0.0
+    top2_pool = ranked_by_count[:2] if default_metric == "count" else top_client_buyers_detail[:2]
+    top2_share_pct = round(min(100.0, sum(float(b.get("share_pct") or 0.0) for b in top2_pool)), 1)
     top3_pool = ranked_by_count[:3] if default_metric == "count" else top_client_buyers_detail[:3]
     top3_share_pct = round(sum(float(b.get("share_pct") or 0.0) for b in top3_pool), 1)
     top1_count_share_pct = round(float(ranked_by_count[0].get("share_count_pct") or 0.0), 1) if ranked_by_count else 0.0
+    top2_count_share_pct = round(min(100.0, sum(float(b.get("share_count_pct") or 0.0) for b in ranked_by_count[:2])), 1) if ranked_by_count else 0.0
     top3_count_share_pct = round(min(100.0, sum(float(b.get("share_count_pct") or 0.0) for b in ranked_by_count[:3])), 1)
     repeat_buyers_count = sum(1 for b in top_client_buyers_detail if int(b.get("wins_count") or 0) >= 2)
     buyer_concentration = {
         "top1_buyer_name": top1_buyer.get("buyer_name") if top1_buyer else None,
         "top1_share_pct": top1_share_pct,
+        "top2_share_pct": top2_share_pct,
         "top3_share_pct": min(100.0, top3_share_pct),
         "top1_count_share_pct": top1_count_share_pct,
+        "top2_count_share_pct": top2_count_share_pct,
         "top3_count_share_pct": top3_count_share_pct,
         "repeat_buyers_count": repeat_buyers_count,
     }
 
-    # Competitive intensity (how many quotes/devis this company typically faces & beats)
+    # Competitive intensity (how many quotes/devis this company faced on its awarded contracts)
+    # Strictly separated from actual price competitiveness, since losing bids are unpublished.
     devis_vals = [
         int(w["devis_count"])
         for w in wins
@@ -466,11 +543,11 @@ def _compute_company_dashboard_analytics(
     if d_n == 0:
         comp_style, comp_label = "unknown", "Données devis N/C"
     elif single_pct >= 45.0:
-        comp_style, comp_label = "captive_specialist", "Ancrage Acheteur / Mono-devis"
+        comp_style, comp_label = "captive_specialist", "Mono-devis fréquent (observé)"
     elif high_comp_pct >= 40.0 or (avg_devis is not None and avg_devis >= 5.0):
-        comp_style, comp_label = "price_fighter", "Combatif Prix (Forte Concurrence)"
+        comp_style, comp_label = "price_fighter", "Concurrence élevée observée"
     else:
-        comp_style, comp_label = "balanced", "Positionnement Équilibré"
+        comp_style, comp_label = "balanced", "Concurrence modérée observée"
 
     competition_profile = {
         "devis_sample_size": d_n,
@@ -483,6 +560,7 @@ def _compute_company_dashboard_analytics(
         "high_comp_pct": high_comp_pct,
         "competitiveness_style": comp_style,
         "style_label": comp_label,
+        "price_aggressiveness_verdict": "Non évaluable sans montants des soumissions concurrentes",
     }
 
     # AO discount vs official MO estimation (when both AO estimation & awarded TTC exist)
@@ -553,17 +631,19 @@ def _compute_company_dashboard_analytics(
         "last_win_at": last_win_dt.strftime("%d/%m/%Y") if last_win_dt else None,
     }
 
-    # Actionable Before-Sales Tactical Takeaways (strictly number-driven)
+    # Actionable Before-Sales Tactical Takeaways (strictly evidence-backed)
     insights: List[Dict[str, str]] = []
     if price_corridor["sample_size"] >= 2:
         med = round(price_corridor["median_mad"])
+        avg_v = round(price_corridor.get("avg_mad") or 0)
         p25 = round(price_corridor["p25_mad"])
         p75 = round(price_corridor["p75_mad"])
+        skew_note = f" Moyenne {avg_v:,} DH tirée par les gros lots." if (med > 0 and avg_v >= med * 2.0) else ""
         insights.append({
             "tone": "indigo",
             "icon": "🎯",
-            "title": f"Zone de prix cœur : {p25:,} – {p75:,} DH".replace(",", " "),
-            "detail": f"Médiane à {med:,} DH TTC sur {price_corridor['sample_size']} marché(s) chiffré(s).".replace(",", " "),
+            "title": f"Intervalle interquartile : {p25:,} – {p75:,} DH TTC".replace(",", " "),
+            "detail": f"Médiane à {med:,} DH TTC sur {price_corridor['sample_size']} attribution(s) chiffrée(s).{skew_note}".replace(",", " "),
         })
     if d_n >= 2:
         if comp_style == "captive_specialist":
@@ -571,21 +651,21 @@ def _compute_company_dashboard_analytics(
                 "tone": "amber",
                 "icon": "🔒",
                 "title": f"{single_pct}% de gains à 1 seul devis ({single_wins}/{d_n})",
-                "detail": "Forte captivité relationnelle ; privilégier la vérification du CPS et du sourcing exclusif avant de répondre.",
+                "detail": "Forte proportion d'attributions à devis unique ; vérifier le CPS et les exigences techniques avant de chiffrer.",
             })
         elif comp_style == "price_fighter":
             insights.append({
-                "tone": "rose",
-                "icon": "⚔️",
-                "title": f"Concurrent agressif : moy. {avg_devis} devis affrontés",
-                "detail": f"Remporte {high_comp_pct}% de ses BDC face à ≥5 concurrents ; prévoir un chiffrage serré pour l'emporter.",
+                "tone": "cyan",
+                "icon": "📊",
+                "title": f"Intensité concurrentielle élevée : moy. {avg_devis} devis",
+                "detail": f"{high_comp_wins}/{d_n} attribution(s) gagnée(s) avec ≥5 devis enregistrés (ne mesure ni le prix unitaire ni le taux de transformation).",
             })
         else:
             insights.append({
                 "tone": "emerald",
                 "icon": "⚖️",
-                "title": f"Concurrence modérée : moy. {avg_devis} devis par BDC",
-                "detail": f"{high_comp_wins} marché(s) gagné(s) en forte concurrence (≥5 devis).",
+                "title": f"Concurrence modérée : moy. {avg_devis} devis par marché",
+                "detail": f"{high_comp_wins} attribution(s) observée(s) avec ≥5 devis enregistrés.",
             })
     if st_clean == "ao":
         if eff_ao["discount_stats"]["sample_size"] >= 1 and eff_ao["discount_stats"]["median_discount_pct"] is not None:
@@ -644,11 +724,14 @@ def _compute_company_dashboard_analytics(
         insights.append({
             "tone": "amber" if top1_share_pct >= 55.0 else "indigo",
             "icon": "🏛️",
-            "title": f"Dépendance acheteur : {top1_share_pct}% chez {top1_buyer['buyer_name'][:42]}",
-            "detail": f"Top 3 acheteurs représentent {buyer_concentration['top3_share_pct']}% du volume total.",
+            "title": f"Concentration financière élevée : {top1_share_pct}% chez {top1_buyer['buyer_name'][:42]}",
+            "detail": (
+                f"Top 2 : {buyer_concentration['top2_share_pct']}% · Top 3 : {buyer_concentration['top3_share_pct']}% du montant attribué. "
+                + ("Aucun acheteur récurrent observé sur l'échantillon." if repeat_buyers_count == 0 else f"{repeat_buyers_count} acheteur(s) récurrent(s) observé(s).")
+            ),
         })
 
-    # Devis-pressure price sensitivity (how much they cut ticket when competition >= 5 devis vs <= 2 devis)
+    # Contract distribution across devis brackets (never claim price elasticity without >= 3 contracts in >= 2 brackets)
     devis_brackets = []
     bracket_defs = [
         ("low", "1–2 devis", lambda d: d <= 2),
@@ -656,6 +739,7 @@ def _compute_company_dashboard_analytics(
         ("high", "≥5 devis", lambda d: d >= 5),
     ]
     med_by_key: Dict[str, Optional[float]] = {}
+    cnt_by_key: Dict[str, int] = {}
     for b_key, b_lbl, pred in bracket_defs:
         amts = sorted(
             float(w.get("amount_ttc") or 0.0)
@@ -664,6 +748,7 @@ def _compute_company_dashboard_analytics(
         )
         b_med = round(_percentile(amts, 50.0), 2) if amts else None
         med_by_key[b_key] = b_med
+        cnt_by_key[b_key] = len(amts)
         devis_brackets.append({
             "key": b_key,
             "label": b_lbl,
@@ -674,7 +759,7 @@ def _compute_company_dashboard_analytics(
     if med_by_key.get("low") and med_by_key.get("high") and med_by_key["low"] > 0:
         compression_pct = round(((med_by_key["high"] - med_by_key["low"]) / med_by_key["low"]) * 100.0, 1)
 
-    # Multi-year trajectory (YoY momentum)
+    # Multi-year trajectory (YoY momentum — explicitly mark single-year history as non-assessable)
     yr_map: Dict[int, Dict[str, Any]] = {}
     for w in wins:
         yr = w.get("award_year")
@@ -696,7 +781,8 @@ def _compute_company_dashboard_analytics(
 
     yoy_delta_pct = None
     yoy_count_delta_pct = None
-    momentum = "stable"
+    momentum = "insufficient_history"
+    momentum_label = "Tendance non évaluable — une seule année observée"
     if len(yearly_list) >= 2:
         prev_y, curr_y = yearly_list[-2], yearly_list[-1]
         if prev_y["count"] > 0:
@@ -709,23 +795,30 @@ def _compute_company_dashboard_analytics(
             ref_delta = yoy_count_delta_pct
         else:
             ref_delta = None
+        momentum = "stable"
+        momentum_label = "Tendance stable"
         if ref_delta is not None:
             if ref_delta >= 20.0:
                 momentum = "growing"
+                momentum_label = "En croissance"
             elif ref_delta <= -25.0:
                 momentum = "declining"
+                momentum_label = "En repli"
     elif len(yearly_list) == 1:
         if yearly_list[0]["year"] < now_utc.year and wins_90d == 0:
             momentum = "dormant"
+            momentum_label = "Inactif récemment"
 
     if wins_90d == 0 and total_wins > 0 and yearly_list and yearly_list[-1]["year"] < now_utc.year:
         momentum = "dormant"
+        momentum_label = "Inactif récemment"
 
     yearly_trend = {
         "years": yearly_list,
         "yoy_delta_pct": yoy_delta_pct,
         "yoy_count_delta_pct": yoy_count_delta_pct,
         "momentum": momentum,
+        "momentum_label": momentum_label,
     }
 
     if total_wins > 0 and unpriced_count > 0 and (st_clean == "ao" or priced_ratio_pct < 50.0):
@@ -1396,8 +1489,15 @@ class CompetitorRadar:
             if est_mad and est_mad > 0:
                 b_entry["estimated_mad"] += float(est_mad)
 
-        # Sort awards by nature (grouped), then highest price first within each nature
-        wins.sort(key=lambda w: (w["nature"], -w["amount_ttc"]))
+        product_families = _extract_product_families_summary(wins, float(total_mad))
+        # Sort awards strictly chronologically newest-first for the audit contract register
+        wins.sort(
+            key=lambda w: (
+                -(w["_pub_dt"].timestamp() if isinstance(w.get("_pub_dt"), datetime) else 0.0),
+                -float(w.get("amount_ttc") or 0.0),
+                str(w.get("reference") or ""),
+            )
+        )
         priced_wins_cnt = sum(1 for w in wins if float(w.get("amount_ttc") or 0.0) > 0)
         count_first_mode = (st_clean == "ao" and priced_wins_cnt * 2 < len(wins)) or float(total_mad) <= 0.0
         nature_breakdown = sorted(
@@ -1407,7 +1507,7 @@ class CompetitorRadar:
         top_client_buyers_detail = sorted(
             buyer_stats.values(),
             key=(lambda b: (-b["wins_count"], -b["total_mad"])) if count_first_mode else (lambda b: (-b["total_mad"], -b["wins_count"])),
-        )[:10]
+        )[:15]
 
         ao_wins_list = [w for w in wins if w["source_type"] == "ao"]
         bdc_wins_list = [w for w in wins if w["source_type"] == "bdc"]
@@ -1540,6 +1640,7 @@ class CompetitorRadar:
             "top_client_buyers": [b["buyer_name"] for b in top_client_buyers_detail[:5]],
             "top_client_buyers_detail": top_client_buyers_detail,
             "nature_breakdown": nature_breakdown,
+            "product_families": product_families,
             "recent_wins": wins,
             "rival_awards_at_buyers": rival_awards,
             "rivals_summary": rivals_summary,
