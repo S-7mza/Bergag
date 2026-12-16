@@ -220,6 +220,7 @@
         sectorDropdownOpen: false,
         sectorQuery: '',
         showcaseLoading: false,
+        offerDetailOpen: false,
         animCycle: 1,
         loginCardHighlight: false,
         loginForm: { username_or_email: '', password: '' },
@@ -259,6 +260,13 @@
                 this.$refs.emailInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             });
             setTimeout(() => { this.loginCardHighlight = false; }, 1400);
+        },
+        openOfferDetail() {
+            this.offerDetailOpen = true;
+        },
+        connectFromDetail() {
+            this.offerDetailOpen = false;
+            this.focusLoginCard();
         },
         async loadShowcaseForSector(sectorId, lastToken = null) {
             this.showcaseLoading = true;
@@ -480,10 +488,12 @@
                         <div class="qa-skel-bar w-[38%]"></div>
                     </div>
 
-                    <!-- Highlighted Matched Offer Card (Randomly Chosen High-Scoring BDC/AO) -->
-                    <div class="qa-row qa-row-hit cursor-pointer" @click="focusLoginCard()"
-                         :class="showcaseLoading ? 'opacity-60' : 'opacity-100'">
-                        <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                    <!-- Highlighted Matched Offer Card (Randomly Chosen High-Scoring BDC/AO -> Opens Offer Detail & Client Analysis Modal) -->
+                    <button type="button"
+                            @click="openOfferDetail()"
+                            class="qa-row qa-row-hit cursor-pointer text-left w-full focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            :class="showcaseLoading ? 'opacity-60' : 'opacity-100'">
+                        <div class="flex items-center justify-between gap-1.5 flex-wrap w-full">
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide"
                                   :class="currentOffer.source_type === 'ao'
                                     ? 'bg-cyan-100 text-cyan-800 border border-cyan-300 dark:bg-cyan-500/20 dark:text-cyan-200 dark:border-cyan-400/40'
@@ -494,9 +504,13 @@
                         </div>
                         <div class="text-[12.5px] font-bold text-slate-900 dark:text-white leading-snug line-clamp-2"
                              x-text="currentOffer.title || 'Consultation adaptée à votre secteur'"></div>
-                        <div class="text-[11px] font-medium text-emerald-800 dark:text-emerald-300 truncate"
-                             x-text="(currentOffer.buyer_name || 'Acheteur public') + (currentOffer.location ? ' · ' + currentOffer.location : '')"></div>
-                    </div>
+                        <div class="flex items-center justify-between gap-2 w-full text-[11px]">
+                            <span class="font-medium text-emerald-800 dark:text-emerald-300 truncate"
+                                  x-text="(currentOffer.buyer_name || 'Acheteur public') + (currentOffer.location ? ' · ' + currentOffer.location : '')"></span>
+                            <span class="shrink-0 font-bold text-emerald-700 dark:text-emerald-300 underline decoration-emerald-500/50"
+                                  x-text="lang === 'ar' ? 'عرض التفاصيل ←' : 'Voir le détail →'"></span>
+                        </div>
+                    </button>
 
                     <div class="qa-row">
                         <div class="qa-skel-bar w-[70%]"></div>
@@ -506,8 +520,10 @@
 
                 <!-- Pane 2: Staggered Partial Client & Competitors Report Cards -->
                 <div class="flex flex-col gap-3">
-                    <!-- Stage 2 Card: Partial Client Report -->
-                    <div class="qa-panel qa-stage-s2 flex flex-col gap-1.5 text-[12px]">
+                    <!-- Stage 2 Card: Partial Client Report (Clickable to open Detail + Client Analysis Modal) -->
+                    <div @click="openOfferDetail()"
+                         role="button" tabindex="0" @keydown.enter="openOfferDetail()"
+                         class="qa-panel qa-stage-s2 flex flex-col gap-1.5 text-[12px] cursor-pointer hover:border-emerald-500/70 transition-colors">
                         <div class="flex items-center justify-between gap-2">
                             <strong class="text-slate-900 dark:text-white text-[13px]"
                                     x-text="lang === 'ar' ? 'تقرير العميل (مقتطف)' : 'Rapport Client'"></strong>
@@ -659,6 +675,161 @@
             </div>
         </section>
     </main>
+
+    <!-- Offer Detail & Partial Client Analysis Modal (Public Preview -> Subscribe/Login CTA to Analyse More) -->
+    <div x-show="offerDetailOpen"
+         x-cloak
+         @keydown.escape.window="offerDetailOpen = false"
+         class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div @click.outside="offerDetailOpen = false"
+             class="w-full max-w-2xl bg-white dark:bg-[#11141b] border border-[#dde4ee] dark:border-white/10 rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
+
+            <!-- Modal Header -->
+            <div class="px-5 py-4 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-3 bg-slate-50/80 dark:bg-[#0e1117]">
+                <div class="flex items-center gap-2 flex-wrap min-w-0">
+                    <span class="px-2.5 py-0.5 rounded-full text-[10.5px] font-extrabold uppercase tracking-wide"
+                          :class="currentOffer.source_type === 'ao'
+                            ? 'bg-cyan-100 text-cyan-800 border border-cyan-300 dark:bg-cyan-500/20 dark:text-cyan-200 dark:border-cyan-400/40'
+                            : 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-400/40'"
+                          x-text="currentOffer.source_label || 'Bon de commande'"></span>
+                    <span class="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10.5px] font-extrabold tabular-nums"
+                          x-text="(currentOffer.match_score || 90) + '% · ' + (currentOffer.verdict_label || 'Ciblé')"></span>
+                    <span class="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate"
+                          x-text="(selectedSector.icon || '') + ' ' + (selectedSector.name || '')"></span>
+                </div>
+                <button type="button"
+                        @click="offerDetailOpen = false"
+                        aria-label="Fermer l’aperçu"
+                        class="w-9 h-9 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white flex items-center justify-center text-lg shrink-0">&times;</button>
+            </div>
+
+            <!-- Modal Body -->
+            <div class="p-5 sm:p-6 overflow-y-auto space-y-5 text-xs sm:text-sm">
+                <!-- 01. Détail de l'Offre (Same presentation style as Offer Detail) -->
+                <div class="space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-[10.5px] font-mono font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400"
+                              x-text="lang === 'ar' ? '01 · تفاصيل الصفقة' : '01 · Détail de la consultation'"></span>
+                        <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400"
+                              x-text="currentOffer.main_category || 'Prestations'"></span>
+                    </div>
+
+                    <h3 class="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white leading-snug"
+                        x-text="currentOffer.full_title || currentOffer.title"></h3>
+
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+                        <span class="inline-flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
+                            <span>🏛️</span>
+                            <span x-text="currentOffer.buyer_name || 'Acheteur public'"></span>
+                        </span>
+                        <span class="inline-flex items-center gap-1">
+                            <span>📍</span>
+                            <span x-text="currentOffer.location || 'Maroc'"></span>
+                        </span>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                        <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
+                            <span class="text-slate-500 dark:text-slate-400">Publié :</span>
+                            <strong x-text="currentOffer.published_display || 'Récent'"></strong>
+                        </span>
+                        <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
+                            <span class="text-slate-500 dark:text-slate-400">Clôture :</span>
+                            <strong x-text="(currentOffer.deadline_display || '') + (currentOffer.deadline_hint ? ' · ' + currentOffer.deadline_hint : '')"></strong>
+                        </span>
+                        <span class="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 font-sans font-semibold">
+                            🔒 Référence &amp; lien officiel sur compte
+                        </span>
+                    </div>
+
+                    <!-- Preview Line Items (Bordereau Aperçu) -->
+                    <div class="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0a0c10] overflow-hidden">
+                        <div class="px-3.5 py-2 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between text-[11px]">
+                            <span class="font-bold text-slate-800 dark:text-slate-200"
+                                  x-text="'Articles demandés' + (currentOffer.line_item_count > 0 ? ' (' + currentOffer.line_item_count + ')' : '')"></span>
+                            <span class="text-slate-500 dark:text-slate-400 font-medium">Aperçu partiel</span>
+                        </div>
+                        <div class="divide-y divide-slate-200/80 dark:divide-white/[0.06]">
+                            <template x-for="(li, lIdx) in (currentOffer.line_items_preview || [])" :key="'qa-li-' + lIdx">
+                                <div class="px-3.5 py-2 flex items-center justify-between gap-3 text-xs">
+                                    <span class="text-slate-800 dark:text-slate-200 leading-snug" x-text="li.designation"></span>
+                                    <span class="shrink-0 font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                                          x-text="li.quantity + ' ' + (li.unit || 'U')"></span>
+                                </div>
+                            </template>
+                            <div x-show="!(currentOffer.line_items_preview || []).length" class="px-3.5 py-2.5 text-xs text-slate-500">
+                                Consultation dans la catégorie <strong class="text-slate-700 dark:text-slate-200" x-text="currentOffer.prestation_type || currentOffer.main_category"></strong>.
+                            </div>
+                        </div>
+                        <div class="px-3.5 py-2 bg-slate-100/80 dark:bg-white/[0.03] border-t border-slate-200 dark:border-white/[0.07] text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between gap-2">
+                            <span x-text="currentOffer.remaining_items_count > 0
+                                ? ('🔒 + ' + currentOffer.remaining_items_count + ' autre(s) article(s), spécifications &amp; DCE téléchargeable après connexion')
+                                : '🔒 Spécifications détaillées, estimation des prix &amp; DCE ZIP débloqués sur votre compte'"></span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 02. Analyse Client (Aperçu partiel) & 03. Concurrence -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div class="rounded-2xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/50 dark:bg-emerald-500/10 p-4 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <strong class="text-xs font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300"
+                                    x-text="lang === 'ar' ? '02 · تحليل العميل (مقتطف)' : '02 · Analyse Client (Aperçu)'"></strong>
+                        </div>
+                        <div class="space-y-1.5 text-xs">
+                            <template x-for="(pt, aIdx) in (currentOffer.client_report?.points || [])" :key="'mod-cl-' + aIdx">
+                                <div class="flex items-start gap-1.5"
+                                     :class="pt.kind === 'warn' ? 'text-amber-700 dark:text-amber-300 font-medium' : 'text-slate-800 dark:text-slate-200'">
+                                    <span class="font-bold shrink-0" :class="pt.kind === 'warn' ? 'text-amber-600' : 'text-emerald-600'" x-text="pt.kind === 'warn' ? '!' : '✓'"></span>
+                                    <span x-text="pt.text"></span>
+                                </div>
+                            </template>
+                        </div>
+                        <div class="pt-1.5 border-t border-emerald-200/80 dark:border-emerald-500/20 text-[11px] text-slate-600 dark:text-slate-400"
+                             x-text="'🔒 ' + (currentOffer.client_report?.locked_hint || 'Plafonds annuels & historique complet client sur compte')"></div>
+                    </div>
+
+                    <div class="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-[#0a0c10] p-4 space-y-2">
+                        <strong class="block text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200"
+                                x-text="lang === 'ar' ? '03 · تحليل المنافسين' : '03 · Analyse Concurrents'"></strong>
+                        <div class="space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+                            <template x-for="(cp, cIdx) in (currentOffer.competitors_report?.points || [])" :key="'mod-cp-' + cIdx">
+                                <div class="flex items-start gap-1.5">
+                                    <span class="text-emerald-600 font-bold shrink-0" x-text="cp.kind === 'info' ? '•' : '✓'"></span>
+                                    <span x-text="cp.text"></span>
+                                </div>
+                            </template>
+                        </div>
+                        <div class="pt-1.5 border-t border-slate-200 dark:border-white/10 text-[11px] text-slate-600 dark:text-slate-400"
+                             x-text="'🔒 ' + (currentOffer.competitors_report?.locked_hint || 'Prix attribués, marges estimées & concurrents réservés aux membres')"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Modal Footer: Next Step to Analyse Offre & Client -->
+            <div class="px-5 py-4 border-t border-slate-200 dark:border-white/10 bg-slate-50/90 dark:bg-[#0e1117] flex flex-wrap items-center justify-between gap-2.5">
+                <button type="button"
+                        @click="shuffleShowcase()"
+                        :disabled="showcaseLoading"
+                        class="px-3 py-2 rounded-xl border border-slate-300 dark:border-white/15 bg-white dark:bg-white/[0.04] hover:bg-slate-100 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-50">
+                    <span>🔄</span>
+                    <span x-text="lang === 'ar' ? 'عرض صفقة أخرى' : 'Autre offre'"></span>
+                </button>
+
+                <div class="flex flex-wrap items-center gap-2 ml-auto">
+                    <button type="button"
+                            @click="connectFromDetail()"
+                            class="px-3.5 py-2 rounded-xl border border-emerald-600/35 bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 text-xs font-bold text-emerald-800 dark:text-emerald-300 transition-colors">
+                        <span x-text="lang === 'ar' ? 'تسجيل الدخول للتحليل' : 'Se connecter'"></span>
+                    </button>
+                    <a :href="'/inscription?sector=' + encodeURIComponent(selectedSectorId)"
+                       class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-emerald-950 font-bold text-xs sm:text-sm transition-all shadow-sm">
+                        <span x-text="lang === 'ar' ? 'تحليل الصفقة والعميل مجاناً ←' : 'Analyser l’offre & le client →'"></span>
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <!-- Minimal Utility Footer -->
     <footer class="w-full border-t border-[#dde4ee] dark:border-white/[0.07]">

@@ -1142,10 +1142,14 @@ def _format_showcase_candidate(
     match_score: float,
     deadline_at: Optional[datetime],
     matched_label: str,
+    prestation_type: Optional[str] = None,
+    published_at: Optional[datetime] = None,
+    line_items: Optional[List[Dict[str, Any]]] = None,
     is_live: bool = True,
 ) -> Dict[str, Any]:
     now = datetime.now(timezone.utc)
     dl = _ensure_utc_dt(deadline_at)
+    pub = _ensure_utc_dt(published_at)
     days_left = 6
     if dl is not None:
         secs = max(0.0, (dl - now).total_seconds())
@@ -1166,11 +1170,31 @@ def _format_showcase_candidate(
     clean_buyer = (buyer_name or "Acheteur public").strip()
     clean_loc = (location or "Maroc").strip()
     clean_cat = "Matériel" if (main_category or "") == "Fournitures" else (main_category or "Prestations")
+    clean_prestation = (prestation_type or "").strip() or clean_cat
+    effective_item_count = max(int(line_item_count or 0), len(line_items or []))
     count_txt = (
-        f"Devis détaillé ({line_item_count} article{'s' if line_item_count > 1 else ''})"
-        if line_item_count > 0
+        f"Devis détaillé ({effective_item_count} article{'s' if effective_item_count > 1 else ''})"
+        if effective_item_count > 0
         else "Devis & bordereau estimatif"
     )
+    preview_items: List[Dict[str, Any]] = []
+    for li in (line_items or [])[:3]:
+        des = re.sub(r"\s+", " ", str(li.get("designation") or "").strip())
+        if not des:
+            continue
+        qty_raw = li.get("quantity")
+        try:
+            qty_val = float(qty_raw) if qty_raw is not None else 1.0
+            qty_fmt: Any = int(qty_val) if qty_val.is_integer() else round(qty_val, 2)
+        except (TypeError, ValueError):
+            qty_fmt = 1
+        preview_items.append(
+            {
+                "designation": des[:120] + ("…" if len(des) > 120 else ""),
+                "unit": str(li.get("unit") or "U")[:16],
+                "quantity": qty_fmt,
+            }
+        )
 
     return {
         "_portal_id": portal_id,
@@ -1178,14 +1202,23 @@ def _format_showcase_candidate(
         "source_type": src_clean,
         "source_label": "Appel d'offres" if src_clean == "ao" else "Bon de commande",
         "title": clean_title[:150] + ("…" if len(clean_title) > 150 else ""),
-        "buyer_name": clean_buyer[:72] + ("…" if len(clean_buyer) > 72 else ""),
-        "location": clean_loc[:48],
+        "full_title": clean_title[:420] + ("…" if len(clean_title) > 420 else ""),
+        "buyer_name": clean_buyer[:90] + ("…" if len(clean_buyer) > 90 else ""),
+        "location": clean_loc[:60],
+        "main_category": clean_cat,
+        "prestation_type": clean_prestation[:100],
+        "published_display": pub.strftime("%d/%m/%Y") if pub else "Récent",
+        "deadline_display": dl.strftime("%d/%m/%Y") if dl else "En cours",
+        "line_item_count": effective_item_count,
+        "line_items_preview": preview_items,
+        "remaining_items_count": max(0, effective_item_count - len(preview_items)),
         "match_score": score_int,
         "verdict_label": verdict_label,
         "deadline_hint": deadline_hint,
         "matched_label": matched_label,
+        "is_live": is_live,
         "client_report": {
-            "buyer_name": clean_buyer[:72] + ("…" if len(clean_buyer) > 72 else ""),
+            "buyer_name": clean_buyer[:90] + ("…" if len(clean_buyer) > 90 else ""),
             "points": [
                 {"kind": "ok", "text": f"Activité : {matched_label}"},
                 {"kind": "ok", "text": f"Zone : {clean_loc[:42]}"},
@@ -1208,18 +1241,115 @@ def _fallback_showcase_offer(selected_sector: Dict[str, str]) -> Dict[str, Any]:
     slug = selected_sector.get("id", "special_ai_hybrid")
     name = selected_sector.get("name", "Solutions Numériques & IA")
     samples = {
-        "cctv_security": ("bdc", "Fourniture et installation de caméras de surveillance IP et NVR", "Établissement public", "Rabat-Salé-Kénitra", "Matériel", 6, 94, "Vidéosurveillance & accès"),
-        "it_hardware": ("bdc", "Acquisition de serveurs, postes informatiques et équipements réseau", "Administration publique", "Casablanca-Settat", "Matériel", 8, 92, "Infrastructure & matériel IT"),
-        "software_data": ("ao", "Développement d'une plateforme digitale et tableau de bord décisionnel", "Organisme public", "Rabat-Salé-Kénitra", "Services", 4, 91, "Logiciels & solutions web"),
-        "btp_construction": ("ao", "Travaux d'aménagement et de réhabilitation de bâtiments administratifs", "Collectivité territoriale", "Marrakech-Safi", "Travaux", 12, 90, "BTP & aménagement"),
-        "medical_pharma": ("bdc", "Fourniture de consommables de laboratoire et équipements médicaux", "Centre hospitalier", "Fès-Meknès", "Matériel", 9, 93, "Équipements & réactifs médicaux"),
-        "electricite_fluides": ("bdc", "Fourniture et pose d'éclairage public LED et tableaux électriques", "Commune urbaine", "Tanger-Tétouan-Al Hoceïma", "Travaux", 7, 89, "Électricité & fluides"),
+        "cctv_security": (
+            "bdc",
+            "Fourniture et installation de caméras de surveillance IP et NVR",
+            "Établissement public",
+            "Rabat-Salé-Kénitra",
+            "Matériel",
+            6,
+            94,
+            "Vidéosurveillance & accès",
+            [
+                {"designation": "Caméra dôme IP 4MP PoE vision nocturne 30m", "quantity": 12, "unit": "U"},
+                {"designation": "Enregistreur NVR 16 canaux 4K avec stockage 8 To", "quantity": 1, "unit": "U"},
+                {"designation": "Switch PoE administrable 24 ports Gigabit", "quantity": 2, "unit": "U"},
+            ],
+        ),
+        "it_hardware": (
+            "bdc",
+            "Acquisition de serveurs, postes informatiques et équipements réseau",
+            "Administration publique",
+            "Casablanca-Settat",
+            "Matériel",
+            8,
+            92,
+            "Infrastructure & matériel IT",
+            [
+                {"designation": "Ordinateur de bureau professionnel i7 / 16 Go / SSD 512 Go", "quantity": 15, "unit": "U"},
+                {"designation": "Serveur rack 2U bi-processeur avec disques SAS RAID", "quantity": 1, "unit": "U"},
+                {"designation": "Onduleur Online 3000 VA", "quantity": 2, "unit": "U"},
+            ],
+        ),
+        "software_data": (
+            "ao",
+            "Développement d'une plateforme digitale et tableau de bord décisionnel",
+            "Organisme public",
+            "Rabat-Salé-Kénitra",
+            "Services",
+            4,
+            91,
+            "Logiciels & solutions web",
+            [
+                {"designation": "Conception architecture, portail web sécurisé et API REST", "quantity": 1, "unit": "Forfait"},
+                {"designation": "Module BI & tableaux de bord de pilotage temps réel", "quantity": 1, "unit": "Forfait"},
+                {"designation": "Formation des administrateurs et transfert de compétences", "quantity": 5, "unit": "J/H"},
+            ],
+        ),
+        "btp_construction": (
+            "ao",
+            "Travaux d'aménagement et de réhabilitation de bâtiments administratifs",
+            "Collectivité territoriale",
+            "Marrakech-Safi",
+            "Travaux",
+            12,
+            90,
+            "BTP & aménagement",
+            [
+                {"designation": "Revêtement sol en carreaux grès cérame antidérapant", "quantity": 320, "unit": "m²"},
+                {"designation": "Faux plafond acoustique démontable 60x60", "quantity": 280, "unit": "m²"},
+                {"designation": "Peinture vinylique mate intérieure 2 couches", "quantity": 640, "unit": "m²"},
+            ],
+        ),
+        "medical_pharma": (
+            "bdc",
+            "Fourniture de consommables de laboratoire et équipements médicaux",
+            "Centre hospitalier",
+            "Fès-Meknès",
+            "Matériel",
+            9,
+            93,
+            "Équipements & réactifs médicaux",
+            [
+                {"designation": "Réactifs d'analyse biochimique (coffret multiparamètres)", "quantity": 40, "unit": "Coffret"},
+                {"designation": "Gants d'examen nitrile non poudrés (boîte de 100)", "quantity": 300, "unit": "Boîte"},
+                {"designation": "Analyseur portable hématologie avec calibration", "quantity": 2, "unit": "U"},
+            ],
+        ),
+        "electricite_fluides": (
+            "bdc",
+            "Fourniture et pose d'éclairage public LED et tableaux électriques",
+            "Commune urbaine",
+            "Tanger-Tétouan-Al Hoceïma",
+            "Travaux",
+            7,
+            89,
+            "Électricité & fluides",
+            [
+                {"designation": "Luminaire LED 120W IP66 haute efficacité avec parafoudre", "quantity": 45, "unit": "U"},
+                {"designation": "Armoire de commande éclairage public équipée horloge astro", "quantity": 3, "unit": "U"},
+                {"designation": "Câble armé U1000 R02V 4x16 mm²", "quantity": 600, "unit": "ml"},
+            ],
+        ),
     }
     sample = samples.get(
         slug,
-        ("bdc", f"Consultation ciblée — {name}", "Acheteur public", "Tout le Maroc", "Matériel", 5, 90, name),
+        (
+            "bdc",
+            f"Consultation ciblée — {name}",
+            "Acheteur public",
+            "Tout le Maroc",
+            "Matériel",
+            5,
+            90,
+            name,
+            [
+                {"designation": f"Lot principal adapté au secteur {name}", "quantity": 1, "unit": "Lot"},
+                {"designation": "Prestation d'installation, mise en service et garantie", "quantity": 1, "unit": "Forfait"},
+            ],
+        ),
     )
-    src_type, title, buyer, loc, cat, items_cnt, score, sig = sample
+    src_type, title, buyer, loc, cat, items_cnt, score, sig, sample_items = sample
     res = _format_showcase_candidate(
         portal_id=None,
         source_type=src_type,
@@ -1231,6 +1361,7 @@ def _fallback_showcase_offer(selected_sector: Dict[str, str]) -> Dict[str, Any]:
         match_score=score,
         deadline_at=None,
         matched_label=sig,
+        line_items=sample_items,
         is_live=False,
     )
     res.pop("_portal_id", None)
@@ -1317,6 +1448,8 @@ async def _fetch_showcase_candidates(session: AsyncSession, selected_sector: Dic
                         match_score=float(pm.overall_score or 0.0),
                         deadline_at=t.deadline_at,
                         matched_label=label,
+                        prestation_type=t.prestation_type,
+                        published_at=t.published_at,
                         is_live=True,
                     )
                 )
@@ -1403,6 +1536,9 @@ async def _fetch_showcase_candidates(session: AsyncSession, selected_sector: Dic
                             match_score=score,
                             deadline_at=t.deadline_at,
                             matched_label=label,
+                            prestation_type=t.prestation_type,
+                            published_at=t.published_at,
+                            line_items=li_dicts,
                             is_live=True,
                         ),
                     )
@@ -1434,22 +1570,63 @@ async def _enrich_client_and_competitors_teaser(
 ) -> Dict[str, Any]:
     """Builds sanitized aggregate partial Client and Competitors report snippets without exposing raw DB rows."""
     from sqlalchemy import func
-    from src.models.tender import Award
+    from src.models.tender import Award, LineItem
 
     buyer_name = offer.get("buyer_name") or ""
     clean_buyer_core = re.sub(r"^(commune|province|préfecture|ministère|direction)\s+(de|du|d'|des|la)?\s*", "", buyer_name.lower()).strip()
     buyer_awards_count = 0
+    buyer_sector_awards_count = 0
     sector_avg_devis = None
     sector_winners_count = 0
     masked_leader = None
+    line_items_preview = list(offer.get("line_items_preview") or [])
+    line_item_count = int(offer.get("line_item_count") or 0)
+    portal_id = offer.get("_portal_id")
 
     try:
+        # Fetch up to 3 preview items for ONLY the single randomly chosen tender when not already attached
+        if portal_id and not line_items_preview:
+            li_rows = list(
+                (
+                    await session.execute(
+                        select(LineItem)
+                        .where(LineItem.tender_id == portal_id)
+                        .order_by(LineItem.item_order.asc())
+                        .limit(3)
+                    )
+                ).scalars().all()
+            )
+            for li in li_rows:
+                des = re.sub(r"\s+", " ", str(li.designation or "").strip())
+                if not des:
+                    continue
+                qty_val = float(li.quantity) if li.quantity is not None else 1.0
+                qty_fmt: Any = int(qty_val) if qty_val.is_integer() else round(qty_val, 2)
+                line_items_preview.append(
+                    {
+                        "designation": des[:120] + ("…" if len(des) > 120 else ""),
+                        "unit": str(li.unit or "U")[:16],
+                        "quantity": qty_fmt,
+                    }
+                )
+            line_item_count = max(line_item_count, len(line_items_preview))
+
         if clean_buyer_core and len(clean_buyer_core) >= 4:
             buyer_awards_count = int(
                 (
                     await session.execute(
                         select(func.count(Award.id)).where(
                             Award.buyer_name_raw.ilike(f"%{clean_buyer_core[:36]}%"),
+                        )
+                    )
+                ).scalar() or 0
+            )
+            buyer_sector_awards_count = int(
+                (
+                    await session.execute(
+                        select(func.count(Award.id)).where(
+                            Award.buyer_name_raw.ilike(f"%{clean_buyer_core[:36]}%"),
+                            Award.sector_slug == sector_slug,
                         )
                     )
                 ).scalar() or 0
@@ -1484,13 +1661,11 @@ async def _enrich_client_and_competitors_teaser(
 
     client_pts = list((offer.get("client_report") or {}).get("points") or [])
     if buyer_awards_count > 0:
-        client_pts.insert(
-            0,
-            {
-                "kind": "ok",
-                "text": f"{buyer_awards_count} attribution{'s' if buyer_awards_count > 1 else ''} observée{'s' if buyer_awards_count > 1 else ''} chez ce client",
-            },
+        buyer_activity_text = (
+            f"{buyer_awards_count} attribution{'s' if buyer_awards_count > 1 else ''} observée{'s' if buyer_awards_count > 1 else ''}"
+            + (f" ({buyer_sector_awards_count} dans ce secteur)" if buyer_sector_awards_count > 0 else " chez ce client")
         )
+        client_pts.insert(0, {"kind": "ok", "text": buyer_activity_text})
         client_pts = client_pts[:3]
 
     comp_pts = []
@@ -1505,19 +1680,31 @@ async def _enrich_client_and_competitors_teaser(
         comp_pts.append({"kind": "info", "text": "Concurrence & attributaires du secteur analysés"})
 
     sanitized = {
-        "preview_token": _opaque_preview_token(offer.get("_portal_id"), sector_slug),
+        "preview_token": _opaque_preview_token(portal_id, sector_slug),
         "source_type": offer.get("source_type", "bdc"),
         "source_label": offer.get("source_label", "Bon de commande"),
         "title": offer.get("title", ""),
+        "full_title": offer.get("full_title", offer.get("title", "")),
         "buyer_name": offer.get("buyer_name", "Acheteur public"),
         "location": offer.get("location", "Maroc"),
+        "main_category": offer.get("main_category", "Prestations"),
+        "prestation_type": offer.get("prestation_type", offer.get("main_category", "Prestations")),
+        "published_display": offer.get("published_display", "Récent"),
+        "deadline_display": offer.get("deadline_display", "En cours"),
+        "line_item_count": line_item_count,
+        "line_items_preview": line_items_preview,
+        "remaining_items_count": max(0, line_item_count - len(line_items_preview)),
         "match_score": offer.get("match_score", 90),
         "verdict_label": offer.get("verdict_label", "Opportunité ciblée"),
         "deadline_hint": offer.get("deadline_hint", ""),
+        "matched_label": offer.get("matched_label", ""),
+        "is_live": bool(offer.get("is_live", False)),
         "client_report": {
             "buyer_name": offer.get("buyer_name", "Acheteur public"),
+            "awards_count": buyer_awards_count,
+            "sector_awards_count": buyer_sector_awards_count,
             "points": client_pts,
-            "locked_hint": "Historique client, plafonds & fréquence complets sur compte",
+            "locked_hint": "Historique complet, plafonds annuels & fréquence client sur compte",
         },
         "competitors_report": {
             "points": comp_pts,

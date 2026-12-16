@@ -391,6 +391,7 @@ def test_public_showcase_selects_high_score_offer_by_sector(sqlite_db):
     assert "portal_id" not in empty_data["offer"]
     assert "pool_size" not in empty_data
     assert empty_data["offer"]["requires_auth_for_full_report"] is True
+    assert len(empty_data["offer"]["line_items_preview"]) >= 2
     assert len(empty_data["offer"]["client_report"]["points"]) >= 2
     assert len(empty_data["offer"]["competitors_report"]["points"]) >= 2
 
@@ -486,3 +487,6 @@ def test_public_showcase_selects_high_score_offer_by_sector(sqlite_db):
     assert "qa-col-auth order-1 lg:order-2" in home_res.text
     assert "qa-col-showcase order-2 lg:order-1" in home_res.text
     assert 'href="#qa-discover"' in home_res.text
+    assert "openOfferDetail()" in home_res.text
+    assert "01 · Détail de la consultation" in home_res.text
+    assert "02 · Analyse Client (Aperçu)" in home_res.text
