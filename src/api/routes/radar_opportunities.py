@@ -1,11 +1,13 @@
 """API routes for Radar Tab 1 (« Où jouer ? »)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import time
 import uuid
 from decimal import Decimal
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -59,63 +61,111 @@ async def _save_ignored_niches(tenant_id: str, profile_id: str, ignored_list: Li
     await set_cached_json(key, sorted(set(ignored_list)), ttl_seconds=90 * 86400)
 
 
+_ACTIVE_OFFERS_TTL_SECONDS = 300.0
+_ACTIVE_OFFERS_CACHE: Dict[str, Tuple[float, int, Dict[str, int]]] = {}
+_ACTIVE_OFFERS_LOCKS: Dict[str, asyncio.Lock] = {}
+_OPP_ROUTE_LOCKS: Dict[str, asyncio.Lock] = {}
+
+
+def clear_radar_opportunities_route_cache() -> None:
+    """Clears in-process active-offers snapshot cache when ingestion or mappings update."""
+    _ACTIVE_OFFERS_CACHE.clear()
+
+
 async def _count_active_offers_snapshot(
     session: AsyncSession,
     source_type: str,
     level: str = "sector",
+    *,
+    use_cache: Optional[bool] = None,
 ) -> tuple[int, Dict[str, int]]:
     """Returns `(active_total, by_niche_id)` for currently open tenders cleanly without mixing BDC/AO."""
     try:
         from collections import Counter
         from datetime import datetime, timezone
+        from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
 
-        now = datetime.now(timezone.utc)
-        stmt = select(
-            Tender.title,
-            Tender.main_category,
-            Tender.prestation_type,
-            Tender.normalized_region,
-            Tender.normalized_city,
-            Tender.execution_location,
-        ).where(
-            Tender.status == "active",
-            Tender.source_type == source_type,
-            Tender.deadline_at >= now,
-        )
-        rows = (await session.execute(stmt)).all()
-        counts: Counter[str] = Counter()
-        total = 0
-        seg_cat = get_annexe4_segment_catalog() if level == "segment" else None
-        seg_cache = {} if level == "segment" else None
-        sec_labels = {} if level == "sector" else None
-        for row in rows:
-            if not isinstance(row, tuple) and not hasattr(row, "_mapping"):
-                continue
-            total += 1
-            title = getattr(row, "title", None) or (row[0] if len(row) > 0 else "")
-            main_cat = getattr(row, "main_category", None) or (row[1] if len(row) > 1 else None)
-            prest = getattr(row, "prestation_type", None) or (row[2] if len(row) > 2 else None)
-            n_reg = getattr(row, "normalized_region", None) or (row[3] if len(row) > 3 else None)
-            n_city = getattr(row, "normalized_city", None) or (row[4] if len(row) > 4 else None)
-            exec_loc = getattr(row, "execution_location", None) or (row[5] if len(row) > 5 else None)
-            sec_res = classify_award_sector(str(title or ""), main_category=main_cat)
-            nid, _, is_unc = _resolve_niche_identity(
-                {
-                    "title": str(title or ""),
-                    "prestation_type": prest,
-                    "main_category": main_cat,
-                    "sector_slug": sec_res.get("slug"),
-                    "category": main_cat or prest,
-                    "region": normalize_buyer_region(n_reg, n_city, exec_loc),
-                },
-                level,
-                sec_labels,
-                seg_cat,
-                seg_cache,
+        cache_enabled = (not os.environ.get("PYTEST_CURRENT_TEST")) if use_cache is None else bool(use_cache)
+        cat_ver = sector_catalog_version()
+        epoch = await get_radar_cache_epoch() if cache_enabled else "test"
+        mem_key = f"{source_type}:{level}:{cat_ver}:{epoch}"
+        redis_key = f"bergag:radar:active_offers:v1:{source_type}:{level}:{cat_ver}"
+
+        if cache_enabled:
+            mem = _ACTIVE_OFFERS_CACHE.get(mem_key)
+            if mem and (time.monotonic() - mem[0]) < _ACTIVE_OFFERS_TTL_SECONDS:
+                return mem[1], dict(mem[2])
+            cached = await get_cached_json(redis_key)
+            if isinstance(cached, dict) and isinstance(cached.get("by_niche"), dict):
+                total_c = int(cached.get("total") or 0)
+                by_niche_c = {str(k): int(v) for k, v in cached["by_niche"].items()}
+                _ACTIVE_OFFERS_CACHE[mem_key] = (time.monotonic(), total_c, by_niche_c)
+                return total_c, dict(by_niche_c)
+
+        lock = _ACTIVE_OFFERS_LOCKS.setdefault(mem_key, asyncio.Lock())
+        async with lock:
+            if cache_enabled:
+                mem = _ACTIVE_OFFERS_CACHE.get(mem_key)
+                if mem and (time.monotonic() - mem[0]) < _ACTIVE_OFFERS_TTL_SECONDS:
+                    return mem[1], dict(mem[2])
+                cached = await get_cached_json(redis_key)
+                if isinstance(cached, dict) and isinstance(cached.get("by_niche"), dict):
+                    total_c = int(cached.get("total") or 0)
+                    by_niche_c = {str(k): int(v) for k, v in cached["by_niche"].items()}
+                    _ACTIVE_OFFERS_CACHE[mem_key] = (time.monotonic(), total_c, by_niche_c)
+                    return total_c, dict(by_niche_c)
+
+            now = datetime.now(timezone.utc)
+            stmt = select(
+                Tender.title,
+                Tender.main_category,
+                Tender.prestation_type,
+                Tender.normalized_region,
+                Tender.normalized_city,
+                Tender.execution_location,
+            ).where(
+                Tender.status == "active",
+                Tender.source_type == source_type,
+                Tender.deadline_at >= now,
             )
-            if not is_unc and nid:
-                counts[nid] += 1
-        return total, dict(counts)
+            rows = (await session.execute(stmt)).all()
+            counts: Counter[str] = Counter()
+            total = 0
+            seg_cat = get_annexe4_segment_catalog() if level == "segment" else None
+            seg_cache = {} if level == "segment" else None
+            sec_labels = {} if level == "sector" else None
+            for row in rows:
+                if not isinstance(row, tuple) and not hasattr(row, "_mapping"):
+                    continue
+                total += 1
+                title = getattr(row, "title", None) or (row[0] if len(row) > 0 else "")
+                main_cat = getattr(row, "main_category", None) or (row[1] if len(row) > 1 else None)
+                prest = getattr(row, "prestation_type", None) or (row[2] if len(row) > 2 else None)
+                n_reg = getattr(row, "normalized_region", None) or (row[3] if len(row) > 3 else None)
+                n_city = getattr(row, "normalized_city", None) or (row[4] if len(row) > 4 else None)
+                exec_loc = getattr(row, "execution_location", None) or (row[5] if len(row) > 5 else None)
+                sec_res = classify_award_sector(str(title or ""), main_category=main_cat)
+                nid, _, is_unc = _resolve_niche_identity(
+                    {
+                        "title": str(title or ""),
+                        "prestation_type": prest,
+                        "main_category": main_cat,
+                        "sector_slug": sec_res.get("slug"),
+                        "category": main_cat or prest,
+                        "region": normalize_buyer_region(n_reg, n_city, exec_loc),
+                    },
+                    level,
+                    sec_labels,
+                    seg_cat,
+                    seg_cache,
+                )
+                if not is_unc and nid:
+                    counts[nid] += 1
+            by_niche = dict(counts)
+            if cache_enabled:
+                _ACTIVE_OFFERS_CACHE[mem_key] = (time.monotonic(), total, by_niche)
+                await set_cached_json(redis_key, {"total": total, "by_niche": by_niche}, ttl_seconds=900)
+            return total, by_niche
     except Exception:
         return 0, {}
 
@@ -159,7 +209,7 @@ async def read_radar_opportunities(
     cat_ver = sector_catalog_version()
     use_cache = not os.environ.get("PYTEST_CURRENT_TEST") and not (q and q.strip())
     cache_key = (
-        f"bergag:radar:opp:v1:{user.tenant_id}:{resolved_pid}:{type}:{window}:{level}:{scope}:"
+        f"bergag:radar:opp:v2:{user.tenant_id}:{resolved_pid}:{type}:{window}:{level}:{scope}:"
         f"{margin_pct or 'd'}:{hours_per_bid or 'd'}:{hourly_cost_mad or 'd'}:{cat_ver}:{len(ignored_ids)}"
     )
     if use_cache:
@@ -167,31 +217,73 @@ async def read_radar_opportunities(
         if isinstance(cached, dict) and "niches" in cached:
             return cached
 
-    active_total, active_by_niche = await _count_active_offers_snapshot(session, type, level)
-    res = await get_radar_opportunities(
-        session,
-        profile=active_profile,
-        source_type=type,
-        window_months=int(window),
-        level=level,
-        scope=scope,
-        search_query=q,
-        margin_pct=margin_pct,
-        hours_per_bid=hours_per_bid,
-        hourly_cost_mad=hourly_cost_mad,
-        active_offers_by_niche=active_by_niche or None,
-    )
+    lock = _OPP_ROUTE_LOCKS.setdefault(cache_key, asyncio.Lock())
+    async with lock:
+        if use_cache:
+            cached = await get_cached_json(cache_key)
+            if isinstance(cached, dict) and "niches" in cached:
+                return cached
 
-    # Filter out user-ignored niches cleanly from primary list while preserving ignored list in meta
-    if ignored_ids:
-        ignored_set = set(ignored_ids)
-        res["niches"] = [n for n in res["niches"] if n["id"] not in ignored_set]
-    res["meta"]["ignored_niches"] = ignored_ids
-    res["meta"]["active_offers_total"] = active_total
+        active_total, active_by_niche = await _count_active_offers_snapshot(session, type, level)
+        res = await get_radar_opportunities(
+            session,
+            profile=active_profile,
+            source_type=type,
+            window_months=int(window),
+            level=level,
+            scope=scope,
+            search_query=q,
+            margin_pct=margin_pct,
+            hours_per_bid=hours_per_bid,
+            hourly_cost_mad=hourly_cost_mad,
+            active_offers_by_niche=active_by_niche or None,
+        )
 
-    if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=300)
-    return res
+        # Filter out user-ignored niches cleanly from primary list while preserving ignored list in meta
+        if ignored_ids:
+            ignored_set = set(ignored_ids)
+            res["niches"] = [n for n in res["niches"] if n["id"] not in ignored_set]
+        res["meta"]["ignored_niches"] = ignored_ids
+        res["meta"]["active_offers_total"] = active_total
+
+        if use_cache:
+            await set_cached_json(cache_key, res, ttl_seconds=3600)
+        return res
+
+
+async def prewarm_radar_opportunities_cache(
+    session: AsyncSession,
+    *,
+    source_types: Tuple[str, ...] = ("bdc", "ao"),
+    levels: Tuple[str, ...] = ("segment", "sector", "region"),
+    window: int = 12,
+) -> int:
+    """Pre-warms Redis & prepared dataset caches after ingestion/sync so first user toggles hit warm Redis."""
+    from src.core.redis_bus import set_cached_json
+    from src.models.tenant import DEFAULT_TENANT_ID
+
+    warmed = 0
+    cat_ver = sector_catalog_version()
+    tid_str = str(DEFAULT_TENANT_ID)
+    for st in source_types:
+        for lvl in levels:
+            active_total, active_by_niche = await _count_active_offers_snapshot(session, st, lvl, use_cache=True)
+            res = await get_radar_opportunities(
+                session,
+                profile=None,
+                source_type=st,
+                window_months=window,
+                level=lvl,
+                scope="all",
+                active_offers_by_niche=active_by_niche or None,
+                use_process_cache=True,
+            )
+            res["meta"]["ignored_niches"] = []
+            res["meta"]["active_offers_total"] = active_total
+            cache_key = f"bergag:radar:opp:v2:{tid_str}:all:{st}:{window}:{lvl}:all:d:d:d:{cat_ver}:0"
+            await set_cached_json(cache_key, res, ttl_seconds=3600)
+            warmed += 1
+    return warmed
 
 
 @router.post("/opportunities/follow-niche")

@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261215n"></script>
+<script src="/static/js/pages/radar.js?v=20261216a"></script>
 {% endblock %}
 
 {% block shell %}
@@ -12,7 +12,13 @@
     {% include "partials/_navbar.html" %}
 
     <!-- Sticky Compact Bar (max 56px, M1: mobile profile chip left, BDC | AO toggle + Filtres right) -->
-    <div class="sticky top-0 md:static z-30 radar-sticky-bar bg-slate-900/95 backdrop-blur-xl border-b border-slate-800/90 px-3 sm:px-6 lg:px-8 h-13 min-h-[52px] max-h-[56px] flex items-center">
+    <div class="sticky top-0 md:static z-30 radar-sticky-bar relative bg-slate-900/95 backdrop-blur-xl border-b border-slate-800/90 px-3 sm:px-6 lg:px-8 h-13 min-h-[52px] max-h-[56px] flex items-center">
+        <div x-show="oppProgress.active" x-cloak
+             class="pointer-events-none absolute bottom-0 left-0 right-0 h-[2px] bg-slate-800/70 overflow-hidden">
+            <div class="h-full transition-all duration-300"
+                 :class="oppProgress.pct >= 100 ? 'bg-emerald-400' : 'bg-indigo-400'"
+                 :style="`width: ${Math.max(8, Math.min(100, oppProgress.pct || 0))}%`"></div>
+        </div>
         <div class="max-w-7xl mx-auto w-full flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 min-w-0">
                 <button type="button" id="radar-profile-pill-btn" @click="openProfileSheet()"
@@ -26,7 +32,7 @@
                         class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 hover:border-slate-700 text-[11px] text-slate-300 tabular-nums shrink-0 transition-colors">
                     <span x-text="(oppFilters.window || 12) + ' mois'">12 mois</span>
                     <span class="hidden md:inline text-slate-500">&bull;</span>
-                    <span class="hidden md:inline" x-text="oppFilters.scope === 'all' ? 'Tous les secteurs' : 'Mes secteurs'"></span>
+                    <span class="hidden md:inline" x-text="oppScopeHeaderSummary()"></span>
                     <template x-if="radarFilters.nature && radarFilters.nature !== 'all'">
                         <span class="hidden lg:inline text-emerald-300 font-semibold truncate max-w-[130px]" x-text="'· ' + getSelectedNatureLabel(true)"></span>
                     </template>
@@ -52,10 +58,10 @@
             <div class="flex items-center gap-1.5 shrink-0">
                 <!-- Inline BDC | AO Segmented Switch (Strict Separation) -->
                 <div class="inline-flex rounded-xl bg-slate-950 border border-slate-800 p-0.5 text-xs font-semibold" role="group" aria-label="Type de marché">
-                    <button type="button" @click="oppFilters.type = 'bdc'; setContractScope('bdc'); fetchOpportunities()"
+                    <button type="button" @click="setContractScope('bdc')"
                             :class="oppFilters.type === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'text-slate-400 border border-transparent'"
                             class="min-h-[36px] px-2.5 rounded-lg transition-colors">BDC</button>
-                    <button type="button" @click="oppFilters.type = 'ao'; setContractScope('ao'); fetchOpportunities()"
+                    <button type="button" @click="setContractScope('ao')"
                             :class="oppFilters.type === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-slate-400 border border-transparent'"
                             class="min-h-[36px] px-2.5 rounded-lg transition-colors">AO</button>
                 </div>
@@ -303,20 +309,54 @@
                 <!-- Inline Granularity & Scope Switcher -->
                 <div class="flex flex-wrap items-center gap-1.5">
                     <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold" role="group" aria-label="Granularité d'analyse">
-                        <button type="button" @click="oppFilters.level = 'segment'; fetchOpportunities()"
+                        <button type="button" @click="setOppGranularity('segment')"
                                 :class="oppFilters.level === 'segment' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
-                                class="min-h-[30px] px-2.5 rounded-md transition-colors">Segments</button>
-                        <button type="button" @click="oppFilters.level = 'sector'; fetchOpportunities()"
+                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
+                            <span x-show="oppLoading && oppLoadingTarget === 'segment'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
+                            <span>Segments</span>
+                        </button>
+                        <button type="button" @click="setOppGranularity('sector')"
                                 :class="oppFilters.level === 'sector' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
-                                class="min-h-[30px] px-2.5 rounded-md transition-colors">Secteurs</button>
-                        <button type="button" @click="oppFilters.level = 'region'; fetchOpportunities()"
+                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
+                            <span x-show="oppLoading && oppLoadingTarget === 'sector'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
+                            <span>Secteurs</span>
+                        </button>
+                        <button type="button" @click="setOppGranularity('region')"
                                 :class="oppFilters.level === 'region' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
-                                class="min-h-[30px] px-2.5 rounded-md transition-colors">Régions</button>
+                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
+                            <span x-show="oppLoading && oppLoadingTarget === 'region'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
+                            <span>Régions</span>
+                        </button>
                     </div>
-                    <button type="button" @click="oppFilters.scope = (oppFilters.scope === 'profile' ? 'all' : 'profile'); fetchOpportunities()"
+                    <button type="button" @click="toggleOppScope()"
+                            :title="(!oppFilters.profileId || oppFilters.profileId === 'all') ? 'Choisir un profil / secteur pour filtrer sur votre périmètre' : 'Basculer entre votre périmètre et tout le marché'"
                             :class="oppFilters.scope === 'all' ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40' : 'bg-slate-950 text-slate-300 border-slate-800 hover:text-white'"
-                            class="min-h-[32px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors"
-                            x-text="oppFilters.scope === 'profile' ? 'Mes segments' : 'Tout le marché'"></button>
+                            class="min-h-[32px] px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors">
+                        <span x-show="oppLoading && oppLoadingTarget === 'scope'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
+                        <span x-text="oppScopeButtonLabel()"></span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Small Step-by-Step Progress Indicator (always visible during refreshes, even with cached cards) -->
+            <div x-show="oppProgress.active" x-cloak
+                 x-transition.opacity.duration.150ms
+                 role="status" aria-live="polite"
+                 class="rounded-xl bg-slate-900/95 border px-3 py-1.5 flex items-center justify-between gap-2.5 shadow-sm"
+                 :class="oppProgress.pct >= 100 ? 'border-emerald-500/35' : 'border-indigo-500/35'">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2 h-2 rounded-full shrink-0"
+                          :class="oppProgress.pct >= 100 ? 'bg-emerald-400' : 'bg-indigo-400 animate-pulse'"></span>
+                    <span class="text-[11px] font-medium text-slate-200 truncate" x-text="oppProgress.label">Chargement...</span>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <span class="text-[10px] font-semibold text-indigo-300 tabular-nums" x-show="oppProgress.stepText" x-text="oppProgress.stepText"></span>
+                    <span class="text-[10px] text-slate-400 tabular-nums" x-show="oppProgress.elapsedText" x-text="oppProgress.elapsedText"></span>
+                    <div class="w-16 sm:w-24 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                        <div class="h-full rounded-full transition-all duration-200"
+                             :class="oppProgress.pct >= 100 ? 'bg-emerald-400' : 'bg-indigo-500'"
+                             :style="`width: ${Math.max(8, Math.min(100, oppProgress.pct || 0))}%`"></div>
+                    </div>
                 </div>
             </div>
 
@@ -349,7 +389,10 @@
             </div>
 
             <!-- Up to 3 Deterministic Brief Cards (max 2 chips/card M9) -->
-            <div x-show="(oppData?.brief || []).length > 0" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div x-show="(oppData?.brief || []).length > 0"
+                 :aria-busy="oppLoading ? 'true' : 'false'"
+                 :class="oppLoading ? 'opacity-55 pointer-events-none transition-opacity duration-150' : 'transition-opacity duration-150'"
+                 class="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <template x-for="b in (oppData?.brief || [])" :key="b.kind + '-' + b.niche_id">
                     <article class="bg-slate-900 rounded-2xl border p-4 flex flex-col justify-between gap-3 shadow-md"
                              :class="b.kind === 'priority' ? 'border-emerald-500/45' : (b.kind === 'trap' ? 'border-rose-500/40' : 'border-cyan-500/40')">
@@ -390,12 +433,15 @@
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             <div class="lg:col-span-7 space-y-4 min-w-0">
                 <!-- Classement des niches (Top 5 + Voir tout in-flow, min 56px rows, max 2 chips/row) -->
-                <section aria-label="Classement des niches" class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
+                <section aria-label="Classement des niches"
+                         :aria-busy="oppLoading ? 'true' : 'false'"
+                         :class="oppLoading ? 'opacity-60 pointer-events-none transition-opacity duration-150' : 'transition-opacity duration-150'"
+                         class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
                     <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
                         <div>
                             <h2 class="text-sm font-bold text-white">Classement des niches</h2>
                             <p class="text-xs text-slate-400"
-                               x-text="(oppFilters.scope === 'profile' ? 'Mes secteurs' : 'Tous les secteurs') + ' · Touchez une ligne pour analyser'"></p>
+                               x-text="oppClassementSubtitle()"></p>
                         </div>
                         <span class="text-xs text-slate-400 tabular-nums shrink-0"
                               x-text="formatCountFr(oppAllNiches().length) + ' niches'"></span>

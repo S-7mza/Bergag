@@ -8,9 +8,12 @@ Strict architectural invariants:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
+import os
 import re
+import time
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -26,7 +29,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
-from src.engine.competitor_radar import _is_ao_award_expr, _named_winner_expr, sector_label_for_slug
+from src.engine.competitor_radar import _is_ao_award_expr, _named_winner_expr, sector_catalog_version, sector_label_for_slug
+from src.engine.url_slugs import build_clean_offers_url
 from src.engine.lexical_matcher import (
     LexicalMatcher,
     _get_lexical_pattern,
@@ -766,6 +770,22 @@ def evaluate_opportunities_from_records(
     all_dates: List[datetime] = []
 
     for raw in records:
+        if raw.get("_prepared"):
+            if raw.get("_excluded_only"):
+                dt_exc = raw.get("dt_local")
+                if dt_exc is not None:
+                    all_dates.append(dt_exc)
+                excluded_amount_count += 1
+                continue
+            dt_local = raw["dt_local"]
+            all_dates.append(dt_local)
+            total_valid_status += 1
+            if w_start <= dt_local <= anchor_local:
+                w_rows.append(raw)
+            elif w_prev_start <= dt_local < w_start:
+                w_prev_rows.append(raw)
+            continue
+
         row_type = str(raw.get("source_type") or "bdc").strip().lower()
         if row_type != st_clean:
             continue
@@ -873,7 +893,12 @@ def evaluate_opportunities_from_records(
     segment_catalog = get_annexe4_segment_catalog() if lvl == "segment" else None
     segment_cache: Optional[Dict[Tuple[str, str, str], Tuple[str, str, bool]]] = {} if lvl == "segment" else None
     for r in w_rows:
-        nid, nlabel, is_unc = _resolve_niche_identity(r, lvl, sector_labels_cache, segment_catalog, segment_cache)
+        if lvl == "segment" and "_seg_identity" in r:
+            nid, nlabel, is_unc = r["_seg_identity"]
+        elif lvl == "sector" and "_sec_identity" in r:
+            nid, nlabel, is_unc = r["_sec_identity"]
+        else:
+            nid, nlabel, is_unc = _resolve_niche_identity(r, lvl, sector_labels_cache, segment_catalog, segment_cache)
         niche_all_hist_dates[nid].append(r["dt_local"])
         if is_unc:
             unclassified_count += 1
@@ -884,7 +909,12 @@ def evaluate_opportunities_from_records(
         niche_w[nid].append(r)
 
     for r in w_prev_rows:
-        nid, nlabel, is_unc = _resolve_niche_identity(r, lvl, sector_labels_cache, segment_catalog, segment_cache)
+        if lvl == "segment" and "_seg_identity" in r:
+            nid, nlabel, is_unc = r["_seg_identity"]
+        elif lvl == "sector" and "_sec_identity" in r:
+            nid, nlabel, is_unc = r["_sec_identity"]
+        else:
+            nid, nlabel, is_unc = _resolve_niche_identity(r, lvl, sector_labels_cache, segment_catalog, segment_cache)
         niche_all_hist_dates[nid].append(r["dt_local"])
         if is_unc:
             continue
@@ -1382,24 +1412,24 @@ def _build_niche_offer_url(
 ) -> Dict[str, Any]:
     if level == "segment" and niche_id:
         return {
-            "target": f"/?profile=all&source_type={source_type}&segment={quote(niche_id)}&status_filter=open",
+            "target": build_clean_offers_url(source_type=source_type, segment_code=niche_id),
             "filters": {"profile": "all", "source_type": source_type, "segment": niche_id, "status_filter": "open"},
         }
     if level == "region" and (niche_label or niche_id):
         reg_val = niche_label or niche_id
         return {
-            "target": f"/?profile=all&source_type={source_type}&region={quote(reg_val)}&status_filter=open",
+            "target": build_clean_offers_url(source_type=source_type, region=reg_val),
             "filters": {"profile": "all", "source_type": source_type, "region": reg_val, "status_filter": "open"},
         }
     if level == "category" and (niche_label or niche_id):
         cat_val = niche_label or niche_id
         return {
-            "target": f"/?profile=all&source_type={source_type}&category={quote(cat_val)}&status_filter=open",
+            "target": build_clean_offers_url(source_type=source_type, category=cat_val),
             "filters": {"profile": "all", "source_type": source_type, "category": cat_val, "status_filter": "open"},
         }
     target_profile = niche_id if (level == "sector" and niche_id and niche_id != "autre") else (profile_id or "all")
     return {
-        "target": f"/?profile={target_profile}&source_type={source_type}&status_filter=open",
+        "target": build_clean_offers_url(source_type=source_type, profile_id=target_profile),
         "filters": {"profile": target_profile, "source_type": source_type, "sector": niche_id, "status_filter": "open"},
     }
 
@@ -1658,6 +1688,144 @@ async def _fetch_award_rows_for_opportunities(
     return out
 
 
+_OPP_DATASET_TTL_SECONDS = 900.0
+_OPP_DATASET_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+_OPP_DATASET_LOCKS: Dict[str, asyncio.Lock] = {}
+
+
+def clear_radar_opportunities_process_cache() -> None:
+    """Clears in-process normalized award dataset cache (called on ingestion/mapping invalidation)."""
+    _OPP_DATASET_CACHE.clear()
+
+
+def prepare_award_records_for_opportunities(
+    records: Iterable[Dict[str, Any]],
+    *,
+    source_type: str = "bdc",
+) -> List[Dict[str, Any]]:
+    """Normalizes, deduplicates, and pre-tags awards once so rapid level/window/scope switches avoid re-scanning DB/regexes."""
+    st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
+    dedup_seen: set[str] = set()
+    buyer_key_cache: Dict[str, str] = {}
+    winner_key_cache: Dict[str, str] = {}
+    sector_labels_cache: Dict[str, str] = {}
+    segment_catalog = get_annexe4_segment_catalog()
+    segment_cache: Dict[Tuple[str, str, str], Tuple[str, str, bool]] = {}
+    prepared: List[Dict[str, Any]] = []
+
+    for raw in records:
+        if raw.get("_prepared"):
+            prepared.append(raw)
+            continue
+        row_type = str(raw.get("source_type") or "bdc").strip().lower()
+        if row_type != st_clean:
+            continue
+        status = str(raw.get("status") or "Attribué").strip()
+        if status != "Attribué":
+            continue
+        if str(raw.get("tax_basis") or "").strip().lower() == "ht":
+            prepared.append({"_prepared": True, "_excluded_only": True, "dt_local": None})
+            continue
+
+        ck = str(raw.get("compound_ref_key") or "").strip().lower()
+        wn = str(raw.get("winner_name") or "").strip().lower()
+        dedup_key = f"{ck}|{wn}" if ck else str(raw.get("id") or len(dedup_seen))
+        if dedup_key in dedup_seen:
+            continue
+        dedup_seen.add(dedup_key)
+
+        if st_clean == "bdc" and is_non_company_winner(raw.get("winner_name") or ""):
+            continue
+
+        pub_dt = raw.get("published_at")
+        if not isinstance(pub_dt, datetime):
+            continue
+        if pub_dt.tzinfo is None:
+            pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+        dt_local = pub_dt.astimezone(MOROCCO_TZ)
+
+        raw_amt = raw.get("amount_ttc")
+        amt = float(raw_amt) if isinstance(raw_amt, (int, float, Decimal)) and not isinstance(raw_amt, bool) else 0.0
+        if amt <= 0:
+            prepared.append({"_prepared": True, "_excluded_only": True, "dt_local": dt_local})
+            continue
+
+        b_raw = raw.get("buyer_name_raw") or ""
+        b_key = raw.get("buyer_key")
+        if not b_key:
+            b_key = buyer_key_cache.get(b_raw)
+            if b_key is None:
+                b_key = strip_accents(b_raw).strip()
+                buyer_key_cache[b_raw] = b_key
+        region_norm = normalize_buyer_region(raw.get("buyer_region"), raw.get("buyer_city"), b_raw)
+        w_key = raw.get("winner_key")
+        if not w_key:
+            w_raw = raw.get("winner_name") or ""
+            w_key = winner_key_cache.get(w_raw)
+            if w_key is None:
+                w_key = str(company_group_key(w_raw) or wn).strip()
+                winner_key_cache[w_raw] = w_key
+
+        enriched: Dict[str, Any] = {
+            **raw,
+            "_prepared": True,
+            "amount_ttc": amt,
+            "dt_local": dt_local,
+            "region": region_norm,
+            "buyer_key": str(b_key),
+            "winner_canon": str(w_key),
+        }
+        enriched["_sec_identity"] = _resolve_niche_identity(enriched, "sector", sector_labels_cache, None, None)
+        enriched["_seg_identity"] = _resolve_niche_identity(enriched, "segment", None, segment_catalog, segment_cache)
+        prepared.append(enriched)
+
+    return prepared
+
+
+async def _get_prepared_dataset_for_opportunities(
+    session: AsyncSession,
+    *,
+    source_type: str,
+    window_months: int,
+    use_process_cache: Optional[bool] = None,
+) -> List[Dict[str, Any]]:
+    """Returns shared 48-month prepared award rows with single-flight locking across concurrent UI toggles."""
+    st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
+    cache_enabled = (not os.environ.get("PYTEST_CURRENT_TEST")) if use_process_cache is None else bool(use_process_cache)
+
+    now_local = datetime.now(timezone.utc).astimezone(MOROCCO_TZ)
+    if not cache_enabled:
+        since_dt = _subtract_months(now_local, int(window_months) * 2)
+        rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=since_dt)
+        return prepare_award_records_for_opportunities(rows, source_type=st_clean)
+
+    from src.core.redis_bus import get_radar_cache_epoch
+
+    epoch = await get_radar_cache_epoch()
+    cat_ver = sector_catalog_version()
+    cache_key = f"{st_clean}:{cat_ver}:{epoch}"
+
+    entry = _OPP_DATASET_CACHE.get(cache_key)
+    if entry and (time.monotonic() - entry[0]) < _OPP_DATASET_TTL_SECONDS:
+        return entry[1]
+
+    lock = _OPP_DATASET_LOCKS.setdefault(cache_key, asyncio.Lock())
+    async with lock:
+        entry = _OPP_DATASET_CACHE.get(cache_key)
+        if entry and (time.monotonic() - entry[0]) < _OPP_DATASET_TTL_SECONDS:
+            return entry[1]
+
+        # Evict older epochs for same source_type cleanly before storing fresh 48m snapshot
+        for old_k in [k for k in list(_OPP_DATASET_CACHE.keys()) if k.startswith(f"{st_clean}:") and k != cache_key]:
+            _OPP_DATASET_CACHE.pop(old_k, None)
+
+        since_48m = _subtract_months(now_local, 48)
+        raw_rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=since_48m)
+        prepared = prepare_award_records_for_opportunities(raw_rows, source_type=st_clean)
+        _OPP_DATASET_CACHE[cache_key] = (time.monotonic(), prepared)
+        return prepared
+
+
 async def refresh_radar_niche_stats(
     session: AsyncSession,
     *,
@@ -1673,7 +1841,8 @@ async def refresh_radar_niche_stats(
     for st in source_types:
         max_w = max(windows)
         since_dt = _subtract_months(now_local, max_w * 2)
-        rows = await _fetch_award_rows_for_opportunities(session, source_type=st, since_dt=since_dt)
+        raw_rows = await _fetch_award_rows_for_opportunities(session, source_type=st, since_dt=since_dt)
+        rows = prepare_award_records_for_opportunities(raw_rows, source_type=st)
         for win_m in windows:
             for lvl in levels:
                 res = evaluate_opportunities_from_records(
@@ -1753,14 +1922,19 @@ async def get_radar_opportunities(
     hours_per_bid: Optional[float] = None,
     hourly_cost_mad: Optional[float] = None,
     active_offers_by_niche: Optional[Dict[str, int]] = None,
+    use_process_cache: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Computes live or cached Tab 1 « Où jouer ? » opportunities payload for the given user profile & filters."""
     st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
     win_m = int(window_months) if int(window_months) in (6, 12, 24) else 12
     now_utc = datetime.now(timezone.utc)
-    since_dt = _subtract_months(now_utc.astimezone(MOROCCO_TZ), win_m * 2)
 
-    rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=since_dt)
+    rows = await _get_prepared_dataset_for_opportunities(
+        session,
+        source_type=st_clean,
+        window_months=win_m,
+        use_process_cache=use_process_cache,
+    )
     return evaluate_opportunities_from_records(
         rows,
         profile=profile,

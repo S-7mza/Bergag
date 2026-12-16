@@ -285,7 +285,7 @@ def test_decision_brief_generates_priority_and_trap_cards():
     kinds = {b["kind"]: b for b in res["brief"]}
     assert "priority" in kinds
     assert kinds["priority"]["niche_id"] == "software_data"
-    assert "/?profile=software_data&source_type=bdc" in kinds["priority"]["cta"]["target"]
+    assert kinds["priority"]["cta"]["target"] == "/offres/bdc/secteur/software-data"
     assert "trap" in kinds
     assert kinds["trap"]["niche_id"] == "btp_construction"
 
@@ -538,8 +538,8 @@ def test_segment_level_granularity_in_scope_trap_and_cta_filters():
     assert kinds["priority"]["title"] == "Segment prioritaire"
     assert kinds["priority"]["niche_id"] == "annexe4_fourn_it_logiciels"
     assert kinds["priority"]["cta"]["label"] == "Voir les 16 offres actives"
-    assert "segment=annexe4_fourn_it_logiciels" in kinds["priority"]["cta"]["target"]
-    assert "status_filter=open" in kinds["priority"]["cta"]["target"]
+    assert kinds["priority"]["cta"]["target"] == "/offres/bdc/segment/logiciels-progiciels"
+    assert "?" not in kinds["priority"]["cta"]["target"]
 
     assert "trap" in kinds
     assert kinds["trap"]["title"] == "Segment saturé (Piège)"
@@ -612,7 +612,165 @@ def test_feed_filters_segment_region_and_url_deep_link():
     root_dir = Path(__file__).resolve().parents[1]
     feed_js = (root_dir / "src/api/static/js/pages/feed.js").read_text(encoding="utf-8")
     assert "applyUrlFilterParams(" in feed_js
+    assert "_parseCleanOffersPath(" in feed_js
     assert "selectedSegment" in feed_js
     assert "&segment=" in feed_js
     index_html = (root_dir / "src/api/templates/index.html").read_text(encoding="utf-8")
-    assert "/static/js/pages/feed.js?v=20261215a" in index_html
+    assert "/static/js/pages/feed.js?v=20261215b" in index_html
+
+
+def test_prepared_award_records_exact_parity_across_levels_and_windows():
+    """Verify prepared 48m award caching produces identical results to raw evaluate_opportunities_from_records."""
+    from src.engine.radar_opportunities import prepare_award_records_for_opportunities
+
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    prof = _sample_profile()
+    raw_records = [
+        _make_award(
+            i,
+            sector="software_data" if i % 2 == 0 else "btp_construction",
+            title="Acquisition de licences logiciel et progiciel" if i % 2 == 0 else "Travaux de réfection voirie",
+            category="Fournitures" if i % 2 == 0 else "Travaux",
+            amount=150000.0 if i % 2 == 0 else 320000.0,
+            devis=4 if i % 2 == 0 else 9,
+            buyer=f"Organisme {i % 10}",
+            buyer_city="Rabat" if i % 2 == 0 else "Casablanca",
+            winner=f"SOCIETE {i % 8}",
+            days_ago=(i * 11) % 700 + 1,
+            anchor=now,
+        )
+        for i in range(60)
+    ]
+    prepared = prepare_award_records_for_opportunities(raw_records, source_type="bdc")
+
+    for lvl in ("segment", "sector", "region"):
+        for win in (6, 12, 24):
+            res_raw = evaluate_opportunities_from_records(
+                raw_records,
+                profile=prof,
+                source_type="bdc",
+                window_months=win,
+                level=lvl,
+                scope="all",
+                now_utc=now,
+            )
+            res_prep = evaluate_opportunities_from_records(
+                prepared,
+                profile=prof,
+                source_type="bdc",
+                window_months=win,
+                level=lvl,
+                scope="all",
+                now_utc=now,
+            )
+            assert [(n["id"], n["kpis"]["n"], n["kpis"]["v"], n["score"]) for n in res_prep["niches"]] == [
+                (n["id"], n["kpis"]["n"], n["kpis"]["v"], n["score"]) for n in res_raw["niches"]
+            ]
+            assert res_prep["meta"]["total_awards_window"] == res_raw["meta"]["total_awards_window"]
+
+
+def test_radar_opportunities_shared_dataset_and_active_cache_plus_progress_ui():
+    """Verify shared 48m dataset & active-offers caching plus compact step progress UI & abort guard."""
+    import asyncio
+    from pathlib import Path
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from src.engine import radar_opportunities as engine_mod
+    from src.api.routes import radar_opportunities as route_mod
+
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+    sample_raw = [
+        _make_award(
+            i,
+            sector="software_data",
+            title="Acquisition de licences logiciel de gestion",
+            category="Fournitures",
+            amount=120000.0,
+            devis=4,
+            buyer=f"Ministère {i % 6}",
+            buyer_city="Rabat",
+            winner=f"DEV {i % 5}",
+            days_ago=(i * 7) % 300 + 1,
+            anchor=now,
+        )
+        for i in range(30)
+    ]
+
+    async def _run():
+        engine_mod.clear_radar_opportunities_process_cache()
+        route_mod.clear_radar_opportunities_route_cache()
+
+        fetch_mock = AsyncMock(return_value=sample_raw)
+        with patch.object(engine_mod, "_fetch_award_rows_for_opportunities", fetch_mock):
+            res_seg = await engine_mod.get_radar_opportunities(
+                MagicMock(),
+                profile=None,
+                source_type="bdc",
+                window_months=12,
+                level="segment",
+                scope="all",
+                use_process_cache=True,
+            )
+            res_sec = await engine_mod.get_radar_opportunities(
+                MagicMock(),
+                profile=None,
+                source_type="bdc",
+                window_months=12,
+                level="sector",
+                scope="all",
+                use_process_cache=True,
+            )
+            res_reg = await engine_mod.get_radar_opportunities(
+                MagicMock(),
+                profile=None,
+                source_type="bdc",
+                window_months=6,
+                level="region",
+                scope="all",
+                use_process_cache=True,
+            )
+        assert fetch_mock.await_count == 1, "Shared 48m dataset cache must prevent repeated SQL queries across level/window switches!"
+        assert res_seg["meta"]["level"] == "segment"
+        assert res_sec["meta"]["level"] == "sector"
+        assert res_reg["meta"]["level"] == "region"
+
+        # Active offers snapshot cache must deduplicate repeated calls for same (source_type, level)
+        fake_row = ("Acquisition de licences logiciel", "Fournitures", "Fourniture", "Rabat-Salé-Kénitra", "Rabat", "Rabat")
+        fake_res = MagicMock()
+        fake_res.all.return_value = [fake_row, fake_row]
+        fake_session = AsyncMock()
+        fake_session.execute = AsyncMock(return_value=fake_res)
+
+        t1, m1 = await route_mod._count_active_offers_snapshot(fake_session, "bdc", "segment", use_cache=True)
+        t2, m2 = await route_mod._count_active_offers_snapshot(fake_session, "bdc", "segment", use_cache=True)
+        assert fake_session.execute.await_count == 1
+        assert t1 == t2 == 2 and m1 == m2
+        route_mod.clear_radar_opportunities_route_cache()
+        engine_mod.clear_radar_opportunities_process_cache()
+
+    asyncio.run(_run())
+
+    root_dir = Path(__file__).resolve().parents[1]
+    html = (root_dir / "src/api/templates/pages/radar.html").read_text(encoding="utf-8")
+    js = (root_dir / "src/api/static/js/pages/radar.js").read_text(encoding="utf-8")
+
+    # Compact step-by-step indicator & opacity feedback while oppLoading is true
+    assert 'x-show="oppProgress.active"' in html
+    assert 'x-text="oppProgress.stepText"' in html
+    assert 'x-text="oppProgress.label"' in html
+    assert "opacity-55 pointer-events-none" in html
+    assert "setOppGranularity('segment')" in html
+    assert "setOppGranularity('sector')" in html
+    assert "setOppGranularity('region')" in html
+    assert "toggleOppScope()" in html
+    # Sticky BDC/AO buttons should not invoke fetchOpportunities twice
+    assert "setContractScope('bdc'); fetchOpportunities()" not in html
+    assert "setContractScope('ao'); fetchOpportunities()" not in html
+
+    # AbortController, sequence guard, and multi-step progress in JS
+    assert "_oppAbortCtrl" in js
+    assert "_oppRequestSeq" in js
+    assert "_oppCache" in js
+    assert "new AbortController()" in js
+    assert "e.name === 'AbortError'" in js
+    assert "Étape 1/3" in js and "Étape 2/3" in js and "Étape 3/3" in js
+    assert "/static/js/pages/radar.js?v=20261216a" in html

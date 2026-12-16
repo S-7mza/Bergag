@@ -143,7 +143,8 @@ function adminProfilesPage() {
             } else {
                 localStorage.setItem('bergag_selected_profile', profileId);
             }
-            window.location.href = `/?profile=${encodeURIComponent(profileId)}`;
+            const profSlug = String(profileId || '').trim().toLowerCase().replace(/_/g, '-');
+            window.location.href = profSlug && profSlug !== 'all' ? `/offres/bdc/secteur/${encodeURIComponent(profSlug)}` : '/offres/bdc';
         },
 
         async toggleProfileStatus(prof, targetState) {

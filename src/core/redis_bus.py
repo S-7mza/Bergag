@@ -18,6 +18,8 @@ _LOCAL_LOCKS: Dict[str, Dict[str, Any]] = {}
 _LOCAL_LIVE_STATES: Dict[str, Dict[str, Any]] = {}
 _LOCAL_CONTROLS: Dict[str, Dict[str, Any]] = {}
 _LOCAL_PENDING_JOBS: Dict[str, Dict[str, Dict[str, Any]]] = {}
+_LOCAL_RADAR_EPOCH: str = "init"
+_LOCAL_RADAR_EPOCH_CHECKED_AT: float = 0.0
 
 QUEUE_FAST = "arq:queue:fast"
 QUEUE_CRAWL = "arq:queue:crawl"
@@ -112,8 +114,48 @@ async def get_cached_json(key: str) -> Optional[Any]:
         await r.aclose()
 
 
+async def get_radar_cache_epoch() -> str:
+    """Returns shared Radar epoch across worker/web processes (memoized 3s locally to avoid Redis chatter)."""
+    global _LOCAL_RADAR_EPOCH, _LOCAL_RADAR_EPOCH_CHECKED_AT
+    now_mono = time.monotonic()
+    if (now_mono - _LOCAL_RADAR_EPOCH_CHECKED_AT) < 3.0:
+        return _LOCAL_RADAR_EPOCH
+    r = await get_redis_client()
+    if r is None:
+        _LOCAL_RADAR_EPOCH_CHECKED_AT = now_mono
+        return _LOCAL_RADAR_EPOCH
+    try:
+        val = await r.get("bergag:radar_epoch")
+        if val:
+            _LOCAL_RADAR_EPOCH = str(val)
+        _LOCAL_RADAR_EPOCH_CHECKED_AT = now_mono
+        return _LOCAL_RADAR_EPOCH
+    except Exception:
+        return _LOCAL_RADAR_EPOCH
+    finally:
+        await r.aclose()
+
+
+def _clear_local_radar_process_caches() -> None:
+    try:
+        from src.engine.radar_opportunities import clear_radar_opportunities_process_cache
+        clear_radar_opportunities_process_cache()
+    except Exception:
+        pass
+    try:
+        from src.api.routes.radar_opportunities import clear_radar_opportunities_route_cache
+        clear_radar_opportunities_route_cache()
+    except Exception:
+        pass
+
+
 async def invalidate_radar_caches(prefix: str = "bergag:radar:") -> int:
-    """Deletes only scoped Radar cache keys (`bergag:radar:*`) without flushing other Redis keys."""
+    """Deletes scoped Radar cache keys (`bergag:radar:*`), bumps shared epoch, and clears local process caches."""
+    global _LOCAL_RADAR_EPOCH, _LOCAL_RADAR_EPOCH_CHECKED_AT
+    _LOCAL_RADAR_EPOCH = uuid.uuid4().hex[:12]
+    _LOCAL_RADAR_EPOCH_CHECKED_AT = time.monotonic()
+    _clear_local_radar_process_caches()
+
     r = await get_redis_client()
     if r is None:
         return 0
@@ -128,6 +170,7 @@ async def invalidate_radar_caches(prefix: str = "bergag:radar:") -> int:
                 batch.clear()
         if batch:
             deleted += int(await r.delete(*batch))
+        await r.set("bergag:radar_epoch", _LOCAL_RADAR_EPOCH, ex=7 * 86400)
         return deleted
     except Exception as e:
         logger.debug(f"Redis invalidate_radar_caches skipped ({pattern}): {e}")

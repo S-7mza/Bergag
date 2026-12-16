@@ -1111,9 +1111,20 @@ def test_radar_buyer_search_and_360_dashboard_wired():
     assert "Décote AO vs Est. MO" in html
     assert "Distribution Décotes AO vs Est. MO" in html
     avis_html = client.get("/avis/1").text
-    assert "/radar?tab=buyer&amp;buyer_entity=" in avis_html or "/radar?tab=buyer&buyer_entity=" in avis_html
+    assert "/radar/acheteur/" in avis_html
     ao_html = client.get("/ao/1").text
-    assert "/radar?tab=buyer&amp;buyer_entity=" in ao_html or "/radar?tab=buyer&buyer_entity=" in ao_html
+    assert "/radar/acheteur/" in ao_html
+
+    for clean_path in [
+        "/offres/bdc/segment/logiciels-progiciels",
+        "/offres/ao/secteur/it-hardware",
+        "/radar/acheteurs",
+        "/radar/secteur/it-hardware",
+        "/profil/alertes",
+        "/notifications/matches",
+    ]:
+        r_clean = client.get(clean_path)
+        assert r_clean.status_code == 200, f"{clean_path} returned {r_clean.status_code}"
 
     radar_js = client.get("/static/js/pages/radar.js").text
     assert "/api/analytics/buyers/search?" in radar_js

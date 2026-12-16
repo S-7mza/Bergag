@@ -29,8 +29,10 @@ async def login_page(request: Request):
 
 
 @router.get("/profil", response_class=HTMLResponse)
+@router.get("/profil/{tab}", response_class=HTMLResponse)
 async def user_profile_page(
     request: Request,
+    tab: Optional[str] = None,
     ssr_user: Optional[User] = Depends(get_optional_current_user),
 ):
     """Dedicated mobile-first user profile & preferences hub."""
@@ -38,8 +40,10 @@ async def user_profile_page(
 
 
 @router.get("/notifications", response_class=HTMLResponse)
+@router.get("/notifications/{tab}", response_class=HTMLResponse)
 async def notifications_page(
     request: Request,
+    tab: Optional[str] = None,
     ssr_user: Optional[User] = Depends(get_optional_current_user),
 ):
     """Full LinkedIn/Facebook-style Notification Center inbox."""
@@ -88,8 +92,10 @@ async def pipeline_page(
 
 
 @router.get("/radar", response_class=HTMLResponse)
+@router.get("/radar/{subpath:path}", response_class=HTMLResponse)
 async def radar_page(
     request: Request,
+    subpath: Optional[str] = None,
     ssr_user: Optional[User] = Depends(get_optional_current_user),
 ):
     """Market Radar & Competitor Intelligence page."""

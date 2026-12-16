@@ -18,7 +18,8 @@ window.notificationsPage = function () {
 
         async init() {
             const qs = new URLSearchParams(window.location.search);
-            const qTab = qs.get('tab');
+            const pathTab = (window.location.pathname.replace(/^\/notifications\/?/, '').split('/')[0] || '').toLowerCase();
+            const qTab = pathTab || qs.get('tab');
             const qSector = qs.get('sector') || qs.get('profile');
             if (qTab && ['unread', 'dossiers', 'outcomes', 'matches', 'all'].includes(qTab)) {
                 this.tab = qTab;

@@ -795,6 +795,73 @@
                     return map[code] || String(code || '').replace(/^annexe4_[a-z]+_/, '').replace(/_/g, ' ');
                 },
 
+                _segmentCodeFromSlug(slug) {
+                    const s = String(slug || '').trim().toLowerCase();
+                    if (!s || s === 'all' || s === 'tous') return 'all';
+                    if (s.startsWith('annexe4_')) return s;
+                    const slugMap = {
+                        'amenagement-entretien-batiments': 'annexe4_trav_amenagement_entretien',
+                        'entretien-voies-reseaux-ouvrages': 'annexe4_trav_voirie_reseaux',
+                        'vrd-eau-assainissement-genie-civil': 'annexe4_trav_vrd_eau_genie_civil',
+                        'espaces-verts-jardinage': 'annexe4_trav_espaces_verts',
+                        'installation-equipements-techniques': 'annexe4_trav_equipements_techniques',
+                        'fournitures-bureau-imprimes': 'annexe4_fourn_bureau_papeterie',
+                        'logiciels-progiciels': 'annexe4_fourn_it_logiciels',
+                        'materiel-it-datacenter': 'annexe4_fourn_it_materiel',
+                        'mobilier-bureau-equipement': 'annexe4_fourn_mobilier',
+                        'cuisine-electromenager-froid': 'annexe4_fourn_cuisine_electromenager',
+                        'carburants-lubrifiants-pneus': 'annexe4_fourn_carburants',
+                        'medicaments-medical-reactifs': 'annexe4_fourn_medicaments_reactifs',
+                        'hygiene-nettoyage-desinfection': 'annexe4_fourn_hygiene_desinfection',
+                        'materiaux-outillage-quincaillerie': 'annexe4_fourn_materiaux_outillage',
+                        'equipements-hydrauliques-industriels': 'annexe4_fourn_equipements_techniques_industriels',
+                        'habillement-tenues-sport': 'annexe4_fourn_habillement',
+                        'pieces-auto-engins': 'annexe4_fourn_pieces_auto',
+                        'denrees-alimentaires-fourrage': 'annexe4_fourn_denrees_alimentaires',
+                        'vehicules-motocycles-engins': 'annexe4_fourn_vehicules_engins',
+                        'maintenance-it-logiciels': 'annexe4_serv_entretien_it',
+                        'maintenance-clim-ascenseurs-technique': 'annexe4_serv_entretien_clim_elec',
+                        'entretien-reparation-vehicules': 'annexe4_serv_entretien_vehicules',
+                        'entretien-mobilier-materiel-bureau': 'annexe4_serv_entretien_mobilier_bureau',
+                        'nettoyage-locaux-gardiennage': 'annexe4_serv_nettoyage_gardiennage',
+                        'prestations-medicales-analyses': 'annexe4_serv_sante_analyses',
+                        'etudes-conseil-audit-formation': 'annexe4_serv_etudes_conseil_formation',
+                        'impression-restauration-evenementiel': 'annexe4_serv_impression_evenementiel',
+                        'transport-location-courrier': 'annexe4_serv_transport_courrier',
+                    };
+                    return slugMap[s] || slug.trim();
+                },
+
+                _parseCleanOffersPath() {
+                    const out = { sourceType: '', profile: '', segment: '', region: '', category: '' };
+                    const p = String(window.location.pathname || '').replace(/\/+$/, '');
+                    if (!p.startsWith('/offres')) return out;
+                    const parts = p.slice('/offres'.length).split('/').filter(Boolean).map((x) => {
+                        try { return decodeURIComponent(x); } catch (e) { return x; }
+                    });
+                    let idx = 0;
+                    if (parts[idx] && ['bdc', 'ao', 'all'].includes(parts[idx].toLowerCase())) {
+                        out.sourceType = parts[idx].toLowerCase();
+                        idx += 1;
+                    }
+                    while (idx < parts.length - 1) {
+                        const key = parts[idx].toLowerCase();
+                        const val = parts[idx + 1] || '';
+                        if (key === 'secteur' && val) {
+                            const low = val.toLowerCase();
+                            out.profile = (low === 'tous' || low === 'all') ? 'all' : low.replace(/-/g, '_');
+                        } else if (key === 'segment' && val) {
+                            out.segment = this._segmentCodeFromSlug(val);
+                        } else if (key === 'region' && val) {
+                            out.region = val;
+                        } else if ((key === 'categorie' || key === 'category') && val) {
+                            out.category = val;
+                        }
+                        idx += 2;
+                    }
+                    return out;
+                },
+
                 _normalizeRegionSelectValue(rawReg) {
                     const s = String(rawReg || '').trim();
                     if (!s || s.toLowerCase() === 'all') return 'all';
@@ -815,19 +882,20 @@
                 _normalizeCategoryParamValue(rawCat) {
                     const s = String(rawCat || '').trim();
                     if (!s || s.toLowerCase() === 'all') return 'all';
-                    const low = s.toLowerCase();
+                    const low = s.toLowerCase().replace(/-/g, '_');
                     if (low === 'fournitures' || low === 'fourniture' || low === 'materiel') return 'Fournitures';
                     if (low === 'services' || low === 'service') return 'Services';
                     if (low === 'travaux') return 'Travaux';
-                    if (low === 'both') return 'both';
+                    if (low === 'both' || low === 'materiel_services') return 'both';
                     return s;
                 },
 
-                applyUrlFilterParams(urlParams = null) {
+                applyUrlFilterParams(urlParams = null, pathParsed = null) {
                     const qs = urlParams || new URLSearchParams(window.location.search);
-                    let hasOverride = false;
+                    const pp = pathParsed || this._parseCleanOffersPath();
+                    let hasOverride = Boolean(pp.sourceType || pp.profile || pp.segment || pp.region || pp.category);
 
-                    const urlSrc = (qs.get('source_type') || '').trim().toLowerCase();
+                    const urlSrc = (pp.sourceType || qs.get('source_type') || '').trim().toLowerCase();
                     if (urlSrc && ['bdc', 'ao', 'all'].includes(urlSrc)) {
                         this.sourceType = urlSrc;
                         hasOverride = true;
@@ -840,19 +908,19 @@
                         }
                     }
 
-                    const urlSeg = (qs.get('segment') || '').trim();
+                    const urlSeg = (pp.segment || qs.get('segment') || '').trim();
                     if (urlSeg && urlSeg !== 'all') {
-                        this.selectedSegment = urlSeg;
+                        this.selectedSegment = this._segmentCodeFromSlug(urlSeg);
                         hasOverride = true;
                     }
 
-                    const urlCat = (qs.get('category') || '').trim();
+                    const urlCat = (pp.category || qs.get('category') || '').trim();
                     if (urlCat && urlCat !== 'all') {
                         this.selectedCategory = this._normalizeCategoryParamValue(urlCat);
                         hasOverride = true;
                     }
 
-                    const urlReg = (qs.get('region') || '').trim();
+                    const urlReg = (pp.region || qs.get('region') || '').trim();
                     if (urlReg && urlReg !== 'all') {
                         this.selectedRegion = this._normalizeRegionSelectValue(urlReg);
                         hasOverride = true;
@@ -868,6 +936,8 @@
                     if (urlStatus && ['open', 'all', 'closed', 'cancelled'].includes(urlStatus)) {
                         this.statusFilter = urlStatus;
                         hasOverride = true;
+                    } else if (pp.segment || pp.region || pp.category) {
+                        this.statusFilter = 'open';
                     }
 
                     const urlMinScore = qs.get('min_score');
@@ -911,8 +981,8 @@
 
                 _clearUrlFilterQueryParams() {
                     try {
-                        if (window.location.search) {
-                            history.replaceState(null, document.title, window.location.pathname + window.location.hash);
+                        if (window.location.search || window.location.pathname.startsWith('/offres')) {
+                            history.replaceState(null, document.title, '/' + (window.location.hash || ''));
                         }
                     } catch (e) {}
                 },
@@ -971,7 +1041,12 @@
                             this.authModalOpen = false;
                             try {
                                 const urlParams = new URLSearchParams(window.location.search);
-                                const urlProf = (urlParams.get('profile') || '').trim();
+                                const pathParsed = this._parseCleanOffersPath();
+                                const urlProf = (
+                                    pathParsed.profile
+                                    || ((pathParsed.segment || pathParsed.region || pathParsed.category) ? 'all' : '')
+                                    || (urlParams.get('profile') || '').trim()
+                                );
                                 const savedProf = (window.BergagAPI?.getActiveProfile ? window.BergagAPI.getActiveProfile('') : (localStorage.getItem('bergag_active_profile') || localStorage.getItem('bergag_selected_profile') || '')).trim();
                                 const allowedList = Array.isArray(this.currentUser?.allowed_profiles) ? this.currentUser.allowed_profiles : ['*'];
                                 const canUseProf = (p) => {
@@ -996,7 +1071,7 @@
                                         notifStore.setSector(this.selectedProfile, { forceRefresh: false });
                                     }
                                 }
-                                this.applyUrlFilterParams(urlParams);
+                                this.applyUrlFilterParams(urlParams, pathParsed);
                             } catch (e) {}
                             this.verifyStoredSession();
                         } catch(e) {

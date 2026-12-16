@@ -31,7 +31,7 @@
                     class="px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-rose-500/15 border border-white/[0.08] text-slate-200 hover:text-rose-200 text-xs font-semibold disabled:opacity-40 tap-scale">
                 <span x-text="clearing ? '...' : '🧹 Nettoyer la liste'"></span>
             </button>
-            <a href="/profil?tab=alerts"
+            <a href="/profil/alertes"
                class="px-3 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-200 text-xs font-semibold tap-scale">
                 ⚙️ Mes Règles &amp; Secteurs
             </a>
@@ -86,7 +86,7 @@
         </p>
         <div class="flex justify-center gap-2 pt-2">
             <button type="button" @click="syncNow()" class="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">Analyser maintenant</button>
-            <a href="/profil?tab=alerts" class="px-4 py-2 rounded-xl bg-white/[0.06] text-slate-200 text-xs font-semibold">Configurer mes règles</a>
+            <a href="/profil/alertes" class="px-4 py-2 rounded-xl bg-white/[0.06] text-slate-200 text-xs font-semibold">Configurer mes règles</a>
         </div>
     </div>
 

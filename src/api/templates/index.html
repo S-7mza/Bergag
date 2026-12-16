@@ -601,7 +601,7 @@
                                         <span x-text="$store.notifications?.clearing ? '...' : '🧹'" class="sm:hidden"></span>
                                         <span x-text="$store.notifications?.clearing ? '...' : '🧹 Nettoyer'" class="hidden sm:inline"></span>
                                     </button>
-                                    <a href="/profil?tab=alerts" @click="$store.notifications.popoverOpen = false"
+                                    <a href="/profil/alertes" @click="$store.notifications.popoverOpen = false"
                                        class="px-2 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.10] text-indigo-300 font-semibold" title="Règles &amp; Secteurs">
                                         ⚙️
                                     </a>
@@ -885,7 +885,7 @@
                             <div class="p-2.5 rounded-xl bg-[#0a0c10] border border-white/[0.07] space-y-2">
                                 <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.06] text-[10px]">
                                     <a href="/notifications" @click="plusOpen = false" class="font-bold text-emerald-400 hover:text-emerald-300">🔔 Centre d'alertes →</a>
-                                    <a href="/profil?tab=alerts" @click="plusOpen = false" class="font-semibold text-indigo-300 hover:text-indigo-200">⚙️ Règles &amp; Secteurs</a>
+                                    <a href="/profil/alertes" @click="plusOpen = false" class="font-semibold text-indigo-300 hover:text-indigo-200">⚙️ Règles &amp; Secteurs</a>
                                 </div>
                                 <div class="flex items-center justify-between gap-2">
                                     <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
@@ -3306,7 +3306,7 @@
         <div class="p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.07] space-y-2">
             <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.06] text-[11px]">
                 <a href="/notifications" @click="mobileMoreSheetOpen = false" class="font-bold text-emerald-400">🔔 Centre d'alertes →</a>
-                <a href="/profil?tab=alerts" @click="mobileMoreSheetOpen = false" class="font-semibold text-indigo-300">⚙️ Règles &amp; Secteurs</a>
+                <a href="/profil/alertes" @click="mobileMoreSheetOpen = false" class="font-semibold text-indigo-300">⚙️ Règles &amp; Secteurs</a>
             </div>
             <div class="flex items-center justify-between gap-3">
                 <button type="button" @click="$store.pwa && $store.pwa.toggleScoreAlerts()"
@@ -3549,7 +3549,7 @@
                     <div class="grid grid-cols-2 gap-px rounded-2xl border border-slate-800 bg-slate-800/70 overflow-hidden">
                         <div class="p-3.5 space-y-1 bg-slate-950">
                             <span class="text-slate-500 text-[10px] block uppercase font-mono font-semibold">Acheteur</span>
-                            <a :href="'/radar?tab=buyer&buyer_entity=' + encodeURIComponent(activeTender?.buyer_name || '')"
+                            <a :href="'/radar/acheteur/' + encodeURIComponent(activeTender?.buyer_name || '')"
                                class="block text-left font-bold text-slate-100 hover:text-indigo-300 transition-colors line-clamp-2 leading-snug underline decoration-slate-700 hover:decoration-indigo-400"
                                x-text="activeTender?.buyer_name || 'Organisme Public'"></a>
                             <div x-show="buyerArt91Hint?.found" class="pt-0.5 flex flex-wrap items-center gap-1">
@@ -5414,7 +5414,7 @@
 
 
 
-    <script src="/static/js/pages/feed.js?v=20261215a"></script>
+    <script src="/static/js/pages/feed.js?v=20261215b"></script>
 
 </body>
 

@@ -798,7 +798,7 @@ def test_radar_browser_history_navigation_support():
         client = TestClient(app)
         radar_html = client.get("/radar").text
         for marker in [
-            "/static/js/pages/radar.js?v=20261215n",
+            "/static/js/pages/radar.js?v=20261216a",
             "radar-sticky-bar",
             "oppFilterSheetOpen",
             "profileSheetOpen",
@@ -828,6 +828,8 @@ def test_radar_browser_history_navigation_support():
             "addEventListener('popstate'",
             "handlePopState()",
             "_buildRadarUrlParams()",
+            "_buildRadarCleanPath()",
+            "_parseCleanRadarPath()",
             "_applyUrlParams(",
             "_restoringHistory",
             "preserveSubFilters",

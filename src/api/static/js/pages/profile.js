@@ -53,7 +53,9 @@ window.userProfilePage = function () {
         },
 
         async init() {
-            const urlTab = new URLSearchParams(window.location.search).get('tab');
+            const pathSeg = (window.location.pathname.replace(/^\/profil\/?/, '').split('/')[0] || '').toLowerCase();
+            const pathTabMap = { alertes: 'alerts', alerts: 'alerts', acces: 'access', access: 'access', preferences: 'prefs', prefs: 'prefs', session: 'session' };
+            const urlTab = pathTabMap[pathSeg] || new URLSearchParams(window.location.search).get('tab');
             if (urlTab && ['access', 'alerts', 'prefs', 'session'].includes(urlTab)) {
                 this.activeTab = urlTab;
             }

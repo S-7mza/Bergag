@@ -70,6 +70,10 @@
 
     function resolveActiveProfile() {
         try {
+            const secMatch = window.location.pathname.match(/\/(?:offres(?:\/(?:bdc|ao|all))?\/)?secteur\/([^/?#]+)/i);
+            if (secMatch && secMatch[1]) {
+                return decodeURIComponent(secMatch[1]).replace(/-/g, '_');
+            }
             const urlProf = new URLSearchParams(window.location.search).get('profile');
             if (urlProf) return urlProf;
             if (window.BergagAPI?.getActiveProfile) {

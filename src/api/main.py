@@ -512,8 +512,11 @@ async def get_avis_og_image(portal_id: int, session: AsyncSession = Depends(get_
 
 
 @app.get("/", response_class=HTMLResponse)
+@app.get("/offres", response_class=HTMLResponse)
+@app.get("/offres/{subpath:path}", response_class=HTMLResponse)
 async def serve_dashboard(
     request: Request,
+    subpath: Optional[str] = None,
     tender: Optional[int] = Query(default=None, description="Optional portal_id for OG preview & deep-link"),
     session: AsyncSession = Depends(get_db_session),
 ):

@@ -305,7 +305,7 @@ class NotificationEngine:
                     ]
                     more_cnt = len(deduped_items) - len(preview_refs)
                     rollup_target.body = " · ".join(preview_refs) + (f" (+{more_cnt} autres)" if more_cnt > 0 else "")
-                    rollup_target.action_url = f"/notifications?tab=matches&sector={sector or 'all'}"
+                    rollup_target.action_url = "/notifications/matches"
                     rollup_target.event_type = "NEW_MATCH_ROLLUP"
                 rollup_target.updated_at = now
                 await session.flush()

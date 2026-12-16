@@ -100,7 +100,7 @@
 
                     <!-- Who & Where (Buyer + Location) -->
                     <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 text-xs">
-                        <a :href="'/radar?tab=buyer&buyer_entity=' + encodeURIComponent(tender.buyer_name || '')"
+                        <a :href="'/radar/acheteur/' + encodeURIComponent(tender.buyer_name || '')"
                            class="inline-flex items-center gap-1.5 text-left font-bold text-indigo-300 hover:text-indigo-200 underline decoration-indigo-500/40 underline-offset-2 leading-snug">
                             <span class="shrink-0">🏛️</span>
                             <span x-text="tender.buyer_name || 'Maître d\'Ouvrage'"></span>
