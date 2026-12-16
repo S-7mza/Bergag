@@ -476,10 +476,13 @@ def test_public_showcase_selects_high_score_offer_by_sector(sqlite_db):
     assert data_soft["offer"]["source_type"] == "ao"
     assert data_soft["offer"]["match_score"] >= 40
 
-    # Homepage renders sector listbox + animated showcase cleanly
+    # Homepage renders sector listbox + animated showcase cleanly, with auth-first ordering on mobile
     home_res = client.get("/")
     assert home_res.status_code == 200
     assert "Secteur d’activité" in home_res.text
     assert "Rapport Client" in home_res.text
     assert "Rapport Concurrents" in home_res.text
     assert "Trouver" in home_res.text and "Analyser" in home_res.text and "Préparer" in home_res.text
+    assert "qa-col-auth order-1 lg:order-2" in home_res.text
+    assert "qa-col-showcase order-2 lg:order-1" in home_res.text
+    assert 'href="#qa-discover"' in home_res.text

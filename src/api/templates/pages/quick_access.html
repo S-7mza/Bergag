@@ -190,6 +190,13 @@
         0%, 64% { transform: scaleX(0); }
         95%, 100% { transform: scaleX(1); }
     }
+    .qa-col-auth { order: 1; }
+    .qa-col-showcase { order: 2; }
+    @media (min-width: 1024px) {
+        .qa-col-showcase { order: 1; }
+        .qa-col-auth { order: 2; }
+    }
+
     @media (prefers-reduced-motion: reduce) {
         .qa-scan, .qa-row-hit, .qa-stage-s2, .qa-stage-s3, .qa-bar {
             animation: none !important;
@@ -355,18 +362,25 @@
         </div>
     </header>
 
-    <!-- Main Two-Column Centered Showcase & Login (2 Equal Columns on Desktop, 1 Column on Mobile) -->
-    <main class="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-8 sm:py-12 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-14 items-center">
+    <!-- Main Two-Column Centered Showcase & Login (Auth first on Mobile; Showcase Left + Auth Right on Desktop) -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-6 sm:py-10 lg:py-12 grid grid-cols-1 lg:grid-cols-2 gap-9 lg:gap-14 items-center">
 
-        <!-- Left: Headline + Interactive Sector Listbox + Live Animated Showcase -->
-        <section class="w-full max-w-[600px] mx-auto lg:mx-0 flex flex-col gap-5">
-            <div class="text-center lg:text-start">
-                <h1 class="text-3xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.12]"
+        <!-- Showcase Column (Second on Mobile below Auth, Left on Desktop) -->
+        <section id="qa-discover" class="qa-col-showcase order-2 lg:order-1 w-full max-w-[600px] mx-auto lg:mx-0 flex flex-col gap-5 pt-4 lg:pt-0 border-t border-slate-200/80 dark:border-white/[0.07] lg:border-t-0">
+            <div class="text-center lg:text-start space-y-2">
+                <div class="lg:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
+                     x-text="lang === 'ar' ? 'تعرّف على المنصة' : 'Découvrir comment fonctionne Bergag'"></div>
+                <h1 class="text-2xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.12]"
                     x-text="lang === 'ar' ? 'الصفقات العمومية. باستهداف أدق.' : 'Les marchés publics. Mieux ciblés.'"></h1>
-                <p class="mt-2.5 text-sm sm:text-[16px] text-slate-600 dark:text-slate-300 leading-relaxed"
+                <p class="text-sm sm:text-[16px] text-slate-600 dark:text-slate-300 leading-relaxed"
                    x-text="lang === 'ar'
-                        ? 'سندات الطلب وطلبات العروض في المغرب — اختر قطاعك لمعاينة فرصة مناسبة وتحليلها فوراً.'
-                        : 'Bons de commande et appels d’offres au Maroc. Choisissez votre secteur pour prévisualiser une opportunité ciblée.'"></p>
+                        ? 'ترصد منصة Bergag سندات الطلب وطلبات العروض في المغرب، وتحسب توافقها مع نشاطك وتكشف مؤشرات العميل والمنافسين قبل التقديم.'
+                        : 'Bergag surveille les bons de commande et appels d’offres au Maroc, score leur pertinence selon votre activité et pré-analyse le client et la concurrence. Choisissez un secteur ci-dessous :'"></p>
+                <div class="lg:hidden pt-0.5">
+                    <a href="/decouvrir" class="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline">
+                        <span x-text="lang === 'ar' ? 'اكتشف كل المزايا ←' : 'Voir la présentation complète →'"></span>
+                    </a>
+                </div>
             </div>
 
             <!-- Interactive Sector List Box + Randomize Button -->
@@ -563,8 +577,8 @@
             </div>
         </section>
 
-        <!-- Right: Elevated Login & Free Subscription Card -->
-        <section class="w-full max-w-[440px] mx-auto">
+        <!-- Authentication Card (First on Mobile, Right on Desktop) -->
+        <section class="qa-col-auth order-1 lg:order-2 w-full max-w-[440px] mx-auto">
             <div class="qa-auth-card p-7 sm:p-8 space-y-5"
                  :class="loginCardHighlight ? 'is-highlighted' : ''">
                 <div class="space-y-1">
@@ -636,6 +650,12 @@
                    x-text="lang === 'ar'
                         ? 'تجربة مجانية كاملة بدون بطاقة بنكية — مخصصة لقطاعك.'
                         : 'Essai complet sans carte bancaire — adapté à votre secteur.'"></p>
+            </div>
+            <div class="lg:hidden mt-3 text-center">
+                <a href="#qa-discover"
+                   class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-900 dark:text-emerald-400">
+                    <span x-text="lang === 'ar' ? 'تعرّف على المنصة ومعاينة الصفقات ↓' : 'Découvrir la plateforme & aperçu par secteur ↓'"></span>
+                </a>
             </div>
         </section>
     </main>
