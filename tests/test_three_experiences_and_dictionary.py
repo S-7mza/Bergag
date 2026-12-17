@@ -490,3 +490,36 @@ def test_public_showcase_selects_high_score_offer_by_sector(sqlite_db):
     assert "openOfferDetail()" in home_res.text
     assert "01 · Détail de la consultation" in home_res.text
     assert "02 · Analyse Client (Aperçu)" in home_res.text
+
+
+def test_app_mobile_home_filter_sheet_spacing_and_shadow():
+    """Verify mobile home moved quick-filter buttons into Trier & Filtrer sheet, tightened top gap, and uses light bottom shadow."""
+    from pathlib import Path
+
+    html = Path("src/api/templates/index.html").read_text(encoding="utf-8")
+    css = Path("src/api/static/css/app.css").read_text(encoding="utf-8")
+    js = Path("src/api/static/js/pages/feed.js").read_text(encoding="utf-8")
+
+    # Tightened mobile gap between attached sector bar and BDC/AO switcher + light bottom shadow class
+    assert 'class="flex-1 max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 pt-2 pb-24 md:py-6 w-full"' in html
+    assert 'class="flex flex-wrap items-center justify-between gap-3 !mt-0"' in html
+    assert "bergag-hero-switcher" in html
+    assert ".bergag-hero-switcher" in css and "html.light .bergag-hero-switcher" in css
+
+    # Inline mobile search rail stays uncluttered (quick filters removed from inline feed row)
+    inline_start = html.index("Native Mobile Search & Swipeable Quick-Filter Chip Rail")
+    inline_end = html.index("<!-- Mobile Active Filter Chips", inline_start)
+    inline_block = html[inline_start:inline_end]
+    for moved_label in ("Toutes ", "⭐ Top", "👍 Confirmées", "Actives", "🆕 24h", "🔥 &lt;48h"):
+        assert moved_label not in inline_block
+
+    # Quick-filter buttons live at the top of the "Trier & Filtrer" bottom sheet, right before "Trier par"
+    sheet_start = html.index('x-show="mobileFilterSheetOpen"')
+    trier_idx = html.index("Trier par", sheet_start)
+    top_sheet_block = html[sheet_start:trier_idx]
+    for moved_label in ("Toutes", "⭐ Top", "👍 Confirmées", "Actives", "🆕 24h", "🔥 &lt;48h"):
+        assert moved_label in top_sheet_block
+
+    # Filter badge / chips support publishedWithin=24h and urgency=1d,2d
+    assert "'1d,2d':" in js
+    assert "key: 'publishedWithin'" in js

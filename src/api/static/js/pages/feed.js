@@ -1953,6 +1953,7 @@
                         '1d': '🚨 < 1 jour (≤ 24h)',
                         'under_1d': '🚨 < 1 jour (≤ 24h)',
                         'urgent_24h': '🚨 < 1 jour (≤ 24h)',
+                        '1d,2d': '🔥 Clôture < 48h',
                         '2d': '⏳ 1 à 2 jours',
                         '1_2d': '⏳ 1 à 2 jours',
                         'urgent_48h': '⏳ 1 à 2 jours',
@@ -1991,6 +1992,11 @@
 
 
                     if (this.statusFilter === 'cancelled') chips.push({ key: 'statusFilter', label: '🚫 Annulés uniquement' });
+
+                    if (this.publishedWithin && this.publishedWithin !== 'all') {
+                        const pwLabel = this.publishedWithin === '24h' ? '🆕 Publiées ≤ 24h' : ('🆕 Publiées ≤ ' + this.publishedWithin);
+                        chips.push({ key: 'publishedWithin', label: pwLabel });
+                    }
 
                     if (this.alignmentFilter === 'aligned') chips.push({ key: 'alignmentFilter', label: '✅ Confirmés Alignés' });
 
@@ -2064,6 +2070,7 @@
 
                     if (key === 'urgency') {
 
+                        this.selectedUrgency = 'all';
                         this.selectedUrgencies = [];
 
                     } else if (key && key.startsWith('urgency_')) {
@@ -2075,6 +2082,8 @@
                     }
 
 
+
+                    if (key === 'publishedWithin') this.publishedWithin = 'all';
 
                     if (key === 'statusFilter') this.statusFilter = 'all';
 

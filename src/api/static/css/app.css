@@ -1339,3 +1339,11 @@ html.light .radar-sticky-bar {
     background: rgba(255, 255, 255, 0.94) !important;
     border-color: #cbd5e1 !important;
 }
+
+/* Very light bottom shadow on the BDC / Appels d'Offres switcher container */
+.bergag-hero-switcher {
+    box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.42), 0 2px 6px -2px rgba(255, 255, 255, 0.08);
+}
+html.light .bergag-hero-switcher {
+    box-shadow: 0 6px 14px -6px rgba(15, 23, 42, 0.14), 0 2px 4px -2px rgba(15, 23, 42, 0.06) !important;
+}
