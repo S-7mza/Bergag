@@ -798,9 +798,10 @@ def test_radar_browser_history_navigation_support():
         client = TestClient(app)
         radar_html = client.get("/radar").text
         for marker in [
-            "/static/js/pages/radar.js?v=20261216b",
+            "/static/js/pages/radar.js?v=20261217b",
             "radar-sticky-bar",
             "oppFilterSheetOpen",
+            "art91InfoOpen",
             "profileSheetOpen",
             "id=\"radar-profile-pill-btn\"",
             "id=\"radar-sector-dropdown-btn\"",
@@ -1046,25 +1047,31 @@ def test_radar_default_profile_endpoint_and_deduped_filters_popup():
         )
         assert res_404.status_code == 404
 
-        # 4) Verify Radar UI: desktop profile dropdown between Brand and Bell,
-        #    mobile sticky pill opens profileSheetOpen, Filtres Radar removed duplicates,
-        #    and Data Quality dialog is accessible outside market tab.
+        # 4) Verify Radar UI: same mobile+desktop header as Home with attached sector bar below </header>,
+        #    desktop profile dropdown between Brand and Bell, Art. 91 "+" popup indicator, and deduped Filtres Observatoire.
         html = client.get("/radar").text
         hdr_start = html.index("<header")
         hdr_end = html.index("</header>")
+        assert 'hidden md:block' not in html[:hdr_start]
         brand_pos = html.index("Portail Marocain des Marchés Publics", hdr_start, hdr_end)
         prof_btn_pos = html.index('id="radar-sector-dropdown-btn"', hdr_start, hdr_end)
         bell_pos = html.index("bergag-bell-btn", hdr_start, hdr_end)
         assert brand_pos < prof_btn_pos < bell_pos
 
-        flt_start = html.index('aria-label="Filtres Radar"')
-        flt_end = html.index('aria-label="Qualité des données Radar"')
+        # Attached mobile sector bar sits directly after </header>
+        mob_sec_pos = html.index('id="radar-profile-pill-btn"')
+        assert hdr_end < mob_sec_pos < html.index("<main")
+
+        flt_start = html.index('aria-label="Filtres Observatoire"')
+        flt_end = html.index('aria-label="Qualité des données Observatoire"')
         flt_block = html[flt_start:flt_end]
         assert "Fenêtre temporelle (tous onglets)" in flt_block
         assert "setRadarWindow(w)" in flt_block
-        assert "Changer le secteur principal" in flt_block
+        assert "Changer le secteur principal" not in flt_block
         assert "Rechercher une société ou un acheteur" not in flt_block
         assert "BDC (Bons de commande)" not in flt_block
+        assert 'aria-label="Indicateur de suivi du seuil réglementaire Art. 91"' in html
+        assert "art91InfoOpen = true" in html
 
         radar_js = client.get("/static/js/pages/radar.js").text
         for marker in [

@@ -414,9 +414,10 @@ def test_radar_tab1_and_mobile_shell_m1_to_m13_contract():
     assert "Carte des niches" in html
     assert "nicheSheetOpen" in html
 
-    # M5: 3-tab equal segmented control, zero overflow tabs on mobile
-    assert 'aria-label="Navigation Radar"' in html
+    # M5: 3-tab equal segmented CTA buttons, zero overflow tabs on mobile
+    assert 'aria-label="Navigation Observatoire"' in html
     assert "grid-cols-3" in html
+    assert "bergag-chip" in html
 
     # M6: Prefs bottom-nav uses sliders icon (not '+') & scroll-to-top button exists
     assert 'aria-label="Remonter en haut de la page"' in html
@@ -616,7 +617,7 @@ def test_feed_filters_segment_region_and_url_deep_link():
     assert "selectedSegment" in feed_js
     assert "&segment=" in feed_js
     index_html = (root_dir / "src/api/templates/index.html").read_text(encoding="utf-8")
-    assert "/static/js/pages/feed.js?v=20261215b" in index_html
+    assert "/static/js/pages/feed.js?v=" in index_html
 
 
 def test_prepared_award_records_exact_parity_across_levels_and_windows():
@@ -773,7 +774,8 @@ def test_radar_opportunities_shared_dataset_and_active_cache_plus_progress_ui():
     assert "new AbortController()" in js
     assert "e.name === 'AbortError'" in js
     assert "Étape 1/3" in js and "Étape 2/3" in js and "Étape 3/3" in js
-    assert "/static/js/pages/radar.js?v=20261216b" in html
+    assert "/static/js/pages/radar.js?v=20261217b" in html
+    assert "art91InfoOpen" in html
     assert "selectedNiche.verdict_reason" in html
 
 

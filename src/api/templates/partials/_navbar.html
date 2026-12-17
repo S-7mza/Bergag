@@ -1,6 +1,6 @@
 <!-- Top App Bar + Native Mobile Shell -->
 <div x-data="{ mobileMoreOpen: false, desktopMoreOpen: false }">
-<div class="sticky top-0 z-40 {{ 'hidden md:block' if active_nav == 'radar' else '' }}">
+<div class="sticky top-0 z-40">
 <header class="bg-[#0e1117]/95 backdrop-blur-xl border-b border-white/[0.07] pt-safe relative z-10">
     <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-2.5 flex justify-between items-center gap-2.5">
         <!-- Brand -->
@@ -454,6 +454,26 @@
         </div>
     </div>
 </header>
+{% if active_nav == 'radar' %}
+<!-- Attached Mobile Sector Bar (Matches Home Page Head Section: Flat Top, Rounded Bottom) -->
+<div class="sm:hidden px-3.5 -mt-px">
+    <button type="button" id="radar-profile-pill-btn" @click="openProfileSheet()"
+            aria-label="Changer de secteur principal ou profil métier"
+            class="w-full min-h-[42px] px-3 py-2 rounded-t-none rounded-b-2xl bg-[#11141b] border border-t-0 border-emerald-500/35 hover:border-emerald-400/60 flex items-center justify-between gap-2 shadow-md tap-scale text-left">
+        <div class="flex items-center gap-2 min-w-0">
+            <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <use :href="profileIconHref(oppFilters.profileId || 'all')"/>
+            </svg>
+            <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 shrink-0">Secteur :</span>
+            <span class="text-xs font-bold text-white truncate" x-text="getActiveProfileLabel()">Mon profil</span>
+        </div>
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold shrink-0">
+            <span>Changer</span>
+            <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+        </span>
+    </button>
+</div>
+{% endif %}
 </div>
 
 <!-- Desktop Sub-Nav Modules Bar -->
@@ -650,7 +670,7 @@
             <span class="px-3 py-1 rounded-full {{ 'bg-emerald-500/15' if active_nav == 'radar' else '' }}">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V8M17 16v-8"/></svg>
             </span>
-            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Radar</span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Prix &amp; Marché</span>
         </a>
 
         <a x-show="$store.app.currentUser.role !== 'viewer'" x-cloak
@@ -819,9 +839,9 @@
                     <span class="text-slate-500 transition-transform duration-150" :class="adminOpen ? 'rotate-180' : ''">▾</span>
                 </button>
                 <div x-show="adminOpen" x-cloak class="grid grid-cols-2 gap-2 p-2.5 pt-0">
-                    <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/platform" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-amber-500/25 text-[11px] font-semibold text-amber-300 flex items-center gap-1.5 tap-scale">🛡️ Super-Admin SaaS</a>
+                    <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/platform" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-amber-500/25 text-[11px] font-semibold text-amber-300 flex items-center gap-1.5 tap-scale">🛡️ Plateforme Admin</a>
                     <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/ingestion" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">⚡ Couverture &amp; Lots</a>
-                    <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/crawler" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🕷️ Crawler WAF</a>
+                    <a x-show="$store.app.currentUser.is_platform_admin" x-cloak href="/admin/crawler" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🕷️ Collecte Portail TGR</a>
                     <a href="/admin/profils" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🏷️ Profils YAML</a>
                     <a href="/admin/equipe" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">👥 Équipe &amp; RBAC</a>
                     <a href="/admin/emails" @click="mobileMoreOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">✉️ E-mails</a>

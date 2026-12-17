@@ -15,6 +15,7 @@ function radarPage() {
         _popstateBound: false,
         awardsStats: null,
         mobileTab: 'market',
+        art91InfoOpen: false,
         showHeaderInfo: false,
         filtersOpen: false,
         sectorDropdownOpen: false,
@@ -1432,7 +1433,7 @@ function radarPage() {
             const defs = {
                 v: 'Somme des attributions chiffrées (> 0 DH) sur la fenêtre sélectionnée.',
                 v_addr: 'Volume des marchés correspondant à vos mots-clés (règles Offres), dans votre fourchette de ticket et vos régions.',
-                p50: 'Ticket typique (médiane) : moitié des marchés au-dessous, moitié au-dessus.',
+                p50: 'Montant médian : moitié des marchés au-dessous, moitié au-dessus.',
                 fit: 'Part des marchés du secteur correspondant à votre catalogue de compétences.',
                 q50: 'Nombre médian de devis concurrents reçus par marché (— si non publié).',
                 conc: 'Dispersion des gagnants : Fragmenté (ouvert), Modéré, ou Concentré sur quelques acteurs.',
@@ -1807,7 +1808,7 @@ function radarPage() {
                         if (compRes && compRes.ok) {
                             this.marketRadar.competitors = await compRes.json();
                         } else if (compRes && !this.radarError) {
-                            this.radarError = `Certaines données Radar n'ont pas pu être chargées (HTTP ${compRes.status}).`;
+                            this.radarError = `Certaines données de l'Observatoire n'ont pas pu être chargées (HTTP ${compRes.status}).`;
                         }
                         return compRes;
                     })
@@ -1821,7 +1822,7 @@ function radarPage() {
                         } else {
                             this.marketRadar.buyers = [];
                             if (buyerRes && !this.radarError) {
-                                this.radarError = `Certaines données Radar n'ont pas pu être chargées (HTTP ${buyerRes.status}).`;
+                                this.radarError = `Certaines données de l'Observatoire n'ont pas pu être chargées (HTTP ${buyerRes.status}).`;
                             }
                         }
                         return buyerRes;
@@ -1931,8 +1932,8 @@ function radarPage() {
                 }
             } catch (e) {
                 if (e && e.name === 'AbortError') return;
-                this.radarError = 'Erreur réseau lors du chargement du Radar.';
-                Alpine.store('app').showToast('Erreur chargement Radar.', 'error');
+                this.radarError = 'Erreur réseau lors du chargement de l\'Observatoire.';
+                Alpine.store('app').showToast('Erreur chargement Observatoire.', 'error');
             } finally {
                 if (reqSeq === this._radarRequestSeq) {
                     this.loadingRadar = false;
