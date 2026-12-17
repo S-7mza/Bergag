@@ -632,7 +632,7 @@ document.addEventListener('alpine:init', () => {
             if (ev === 'DOSSIER_INFRUCTUEUX') return { label: 'Infructueux', cls: 'bg-orange-500/20 text-orange-300 border-orange-500/40' };
             if (ev === 'DOSSIER_AMENDED') return { label: 'Modifié', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' };
             if (ev === 'DEADLINE_COUNTDOWN') return { label: 'Échéance', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
-            if (ev === 'ENTITY_RADAR_SIGNAL') return { label: 'Radar Suivi', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' };
+            if (ev === 'ENTITY_RADAR_SIGNAL') return { label: 'Suivi Prix & Marché', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' };
             if (item?.grouped_count > 1) return { label: `${item.grouped_count} Offres`, cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' };
             const src = (item?.source_type || 'BDC').toUpperCase();
             const sc = item?.payload?.score;

@@ -8,7 +8,7 @@
                 ? (fullAnalysisStep === 'files' ? 'Analyse : pièces jointes...'
                     : (fullAnalysisStep === 'ocr' ? 'Analyse : extraction texte & OCR...'
                     : (fullAnalysisStep === 'market' ? 'Analyse : marché & Art. 91...'
-                    : 'Génération Prompt IA...')))
+                    : 'Préparation Trame IA...')))
                 : 'Statut & Alignement du Dossier'"></span>
         </div>
     </div>
@@ -82,8 +82,8 @@
                   x-text="aoPromptLoading
                       ? 'Génération...'
                       : (aoPromptText
-                          ? (aoPromptMeta?.has_zip ? 'Prompt + PJ prêt' : 'Prompt prêt')
-                          : 'Prompt à générer')"></span>
+                          ? (aoPromptMeta?.has_zip ? 'Trame + PJ prête' : 'Trame prête')
+                          : 'Trame à préparer')"></span>
         </button>
     </div>
 </div>

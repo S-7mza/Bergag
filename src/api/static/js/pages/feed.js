@@ -1842,11 +1842,11 @@
                             target.match_score = Math.min(100, Math.max(88, Math.round((target.match_score || 70) + 15)));
                             target.decision_verdict = 'GO';
                             this.feedStats.aligned = (this.feedStats.aligned || 0) + 1;
-                            this.showToast('✅ Consultation confirmée alignée (+15% boost & apprentissage IA)', 'success');
+                            this.showToast('✅ Consultation confirmée pertinente (+15% pertinence & apprentissage IA)', 'success');
                         } else {
                             target.match_score = Math.min(20, Math.round(target.match_score || 50));
                             target.decision_verdict = 'NO-GO';
-                            this.showToast('❌ Consultation classée hors secteur (Score ajusté en NO-GO)', 'info');
+                            this.showToast('❌ Consultation classée hors secteur (statut Écarté)', 'info');
                         }
 
                         // Sync with activeTender if updating from feed list
@@ -1924,10 +1924,10 @@
                     if (this.searchQuery) chips.push({ key: 'search', label: 'Recherche: ' + this.searchQuery });
 
                     if (this.studioFilter && this.studioFilter !== 'all') {
-                        chips.push({ key: 'studioFilter', label: '🧠 Studio: ' + this.studioFilter.toUpperCase() });
+                        chips.push({ key: 'studioFilter', label: '🧠 Analyse: ' + (window.BergagLabels ? BergagLabels.verdict(this.studioFilter.toUpperCase()) : this.studioFilter.toUpperCase()) });
                     }
 
-                    if (this.minScore > 0) chips.push({ key: 'minScore', label: 'Score ≥ ' + this.minScore + '%' });
+                    if (this.minScore > 0) chips.push({ key: 'minScore', label: 'Pertinence ≥ ' + this.minScore + '%' });
 
                     if (this.selectedRegion !== 'all') chips.push({ key: 'region', label: 'Région: ' + this.selectedRegion });
 
@@ -2020,9 +2020,9 @@
 
                     if (this.sortBy && this.sortBy !== 'score_desc') {
                         const sortLabels = {
-                            'ai_score_desc': 'Tri: 🎯 Score Technique (Décroissant)',
-                            'ai_score_asc': 'Tri: 🎯 Score Technique (Croissant)',
-                            'score_asc': 'Tri: 🎯 Score Réglementaire (Croissant)',
+                            'ai_score_desc': 'Tri: 🎯 Adéquation Métier (Décroissant)',
+                            'ai_score_asc': 'Tri: 🎯 Adéquation Métier (Croissant)',
+                            'score_asc': 'Tri: 🎯 Pertinence Profil (Croissant)',
                             'deadline_asc': 'Tri: ⏳ Plus Urgent',
                             'deadline_desc': 'Tri: ⏳ Plus Lointain',
                             'items_desc': 'Tri: 📦 Nombre d\'Articles (Max)',
@@ -3844,15 +3844,15 @@
                             } catch (e) {}
                             const copied = await this._copyPromptText(this.aoPromptText);
                             if (copied) {
-                                this.showToast(`📋 Prompt généré et copié (${(data.char_count || 0).toLocaleString()} car.) — prêt à coller dans votre IA !`, 'success');
+                                this.showToast(`📋 Trame d'analyse générée et copiée (${(data.char_count || 0).toLocaleString()} car.) — prête à coller dans votre IA !`, 'success');
                             } else {
-                                this.showToast(`✨ Prompt généré (${(data.char_count || 0).toLocaleString()} car.) — cliquez sur Copier.`, 'success');
+                                this.showToast(`✨ Trame d'analyse générée (${(data.char_count || 0).toLocaleString()} car.) — cliquez sur Copier.`, 'success');
                             }
                         } else {
-                            this.showToast(data.detail || 'Erreur génération du prompt.', 'error');
+                            this.showToast(data.detail || 'Erreur génération de la trame.', 'error');
                         }
                     } catch (e) {
-                        this.showToast('Erreur réseau lors de la génération du prompt.', 'error');
+                        this.showToast('Erreur réseau lors de la préparation de la trame.', 'error');
                     } finally {
                         this.aoPromptLoading = false;
                     }
@@ -3886,7 +3886,7 @@
                     if (!this.aoPromptText) return;
                     const copied = await this._copyPromptText(this.aoPromptText);
                     if (copied) {
-                        this.showToast('📋 Prompt copié ! Collez-le dans votre IA locale ou cloud (Ollama, LM Studio, ChatGPT, Claude...).', 'success');
+                        this.showToast('📋 Trame copiée ! Collez-la dans votre IA locale ou cloud (Ollama, LM Studio, ChatGPT, Claude...).', 'success');
                     } else {
                         this.showToast('Impossible de copier automatiquement — utilisez l’aperçu.', 'warning');
                     }
@@ -4214,7 +4214,7 @@
                     ].filter(Boolean).join('\n\n');
 
                     navigator.clipboard.writeText(promptPack).then(() => {
-                        this.showToast(`Dossier #${t.portal_id} + prompt Studio Expert copié !`, 'success');
+                        this.showToast(`Dossier #${t.portal_id} + trame Analyse IA copiée !`, 'success');
                     }).catch(() => {
                         this.showToast('Impossible de copier dans le presse-papier.', 'error');
                     });
@@ -4235,7 +4235,7 @@
                             `<tender_cps_data>\n${JSON.stringify(data.queue, null, 2)}\n</tender_cps_data>`
                         ].join('\n\n');
                         await navigator.clipboard.writeText(payloadText);
-                        this.showToast(`Lot de ${data.count} avis copié dans le presse-papier (Studio Expert) !`, 'success');
+                        this.showToast(`Lot de ${data.count} avis copié dans le presse-papier (Analyse IA) !`, 'success');
                     } catch (e) {
                         this.showToast('Erreur export lot : ' + (e.message || e), 'error');
                     } finally {
@@ -4277,7 +4277,7 @@
                         });
                         const data = await res.json();
                         if (!res.ok) {
-                            this.showToast(data.detail || 'Erreur lors de la sauvegarde Studio Expert.', 'error');
+                            this.showToast(data.detail || 'Erreur lors de la sauvegarde Analyse IA.', 'error');
                             return;
                         }
                         this.agStudyEditorOpen = false;

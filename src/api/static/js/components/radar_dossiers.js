@@ -712,7 +712,7 @@ window.BergagDossierMixin = function () {
                         }
                     } catch (e) {}
                 }
-                Alpine.store('app').showToast('✓ Prompt mis à jour.', 'success');
+                Alpine.store('app').showToast('✓ Trame d\'analyse mise à jour.', 'success');
             } else {
                 this.aoBriefSummary = nextVal;
                 Alpine.store('app').showToast('✓ Synthèse mise à jour (pensez à Enregistrer).', 'success');
@@ -1693,15 +1693,15 @@ window.BergagDossierMixin = function () {
                     const cpsBadge = data.cps_included ? ' · CPS inclus' : (data.has_zip ? ' · PJ incluses' : ' · Sans PJ');
                     const copied = await this._copyPromptText(this.aoPromptText);
                     if (copied) {
-                        Alpine.store('app').showToast(`📋 Prompt généré et copié (${(data.char_count || 0).toLocaleString()} car.${cpsBadge}) — prêt à coller dans votre IA !`, 'success');
+                        Alpine.store('app').showToast(`📋 Trame générée et copiée (${(data.char_count || 0).toLocaleString()} car.${cpsBadge}) — prête à coller dans votre IA !`, 'success');
                     } else {
-                        Alpine.store('app').showToast(`✨ Prompt généré (${(data.char_count || 0).toLocaleString()} car.${cpsBadge}) — cliquez sur Copier.`, 'success');
+                        Alpine.store('app').showToast(`✨ Trame générée (${(data.char_count || 0).toLocaleString()} car.${cpsBadge}) — cliquez sur Copier.`, 'success');
                     }
                 } else {
-                    Alpine.store('app').showToast(data.detail || 'Erreur génération du prompt.', 'error');
+                    Alpine.store('app').showToast(data.detail || 'Erreur préparation de la trame.', 'error');
                 }
             } catch (e) {
-                Alpine.store('app').showToast('Erreur réseau génération prompt.', 'error');
+                Alpine.store('app').showToast('Erreur réseau préparation trame.', 'error');
             } finally {
                 this.aoPromptLoading = false;
             }
@@ -1751,7 +1751,7 @@ window.BergagDossierMixin = function () {
             if (!this.aoPromptText) return;
             const copied = await this._copyPromptText(this.aoPromptText);
             if (copied) {
-                Alpine.store('app').showToast('📋 Prompt copié ! Collez-le dans votre IA puis collez sa réponse ici.', 'success');
+                Alpine.store('app').showToast('📋 Trame copiée ! Collez-la dans votre IA puis collez sa réponse ici.', 'success');
             } else {
                 Alpine.store('app').showToast('Copie auto bloquée — passage à l’étape 3.', 'warning');
             }
@@ -1771,7 +1771,7 @@ window.BergagDossierMixin = function () {
             if (!this.aoPromptText) return;
             const copied = await this._copyPromptText(this.aoPromptText);
             if (copied) {
-                Alpine.store('app').showToast('📋 Prompt copié ! Collez-le dans votre IA.', 'success');
+                Alpine.store('app').showToast('📋 Trame copiée ! Collez-la dans votre IA.', 'success');
             } else {
                 Alpine.store('app').showToast('Utilisez l’aperçu pour copier.', 'warning');
             }
@@ -1935,7 +1935,7 @@ window.BergagDossierMixin = function () {
             ].filter(Boolean).join('\n\n');
 
             navigator.clipboard.writeText(promptPack).then(() => {
-                Alpine.store('app').showToast(`Dossier #${t.portal_id} + prompt Studio Expert copié !`, 'success');
+                Alpine.store('app').showToast(`Dossier #${t.portal_id} + trame Analyse IA copiée !`, 'success');
             }).catch(() => {
                 Alpine.store('app').showToast('Impossible de copier.', 'error');
             });
@@ -1948,7 +1948,7 @@ window.BergagDossierMixin = function () {
                 const res = await window.BergagAPI.post(`/api/agent/expert/study/${this.tender.portal_id}`, parsed);
                 const data = await res.json();
                 if (!res.ok) {
-                    Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde Studio Expert.', 'error');
+                    Alpine.store('app').showToast(data.detail || 'Erreur sauvegarde Analyse IA.', 'error');
                     return;
                 }
                 this.agStudyEditorOpen = false;
@@ -2089,8 +2089,8 @@ window.BergagDossierMixin = function () {
             const steps = [
                 { id: 'files', label: 'Pièces & Dossier CPS/DCE', status: 'in_progress', detail: '' },
                 { id: 'ocr', label: 'Extraction OCR des PDF', status: 'pending', detail: '' },
-                { id: 'market', label: 'Corridor Prix & Art. 91', status: 'pending', detail: '' },
-                { id: 'prompt', label: 'Génération Prompt IA', status: 'pending', detail: '' },
+                { id: 'market', label: 'Fourchette Prix & Art. 91', status: 'pending', detail: '' },
+                { id: 'prompt', label: 'Préparation Trame IA', status: 'pending', detail: '' },
             ];
             if (jobsStore) {
                 jobsStore.trackLocalAction({
@@ -2164,7 +2164,7 @@ window.BergagDossierMixin = function () {
                 }
                 steps[2].status = 'done';
                 steps[3].status = 'in_progress';
-                if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 88, message: 'Génération du Prompt IA...', steps: [...steps] });
+                if (jobsStore) jobsStore.updateLocalAction(jobKey, { progress: 88, message: 'Préparation de la Trame IA...', steps: [...steps] });
 
                 // 4. Generate complete AI prompt (auto-copies & notifies inside generateAoPrompt)
                 this.fullAnalysisStep = 'prompt';

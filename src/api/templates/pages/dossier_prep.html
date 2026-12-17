@@ -3,7 +3,7 @@
 {% block title %}Préparation Dossier #{{ portal_id }} &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/dossier_prep.js?v=20261210a"></script>
+<script src="/static/js/pages/dossier_prep.js?v=20261217a"></script>
 {% endblock %}
 
 {% block content %}
@@ -49,12 +49,12 @@
                         <button type="button" @click="headerMenuOpen = false; runAiAnalyze(aiConfigured ? 'auto' : 'prompt')" :disabled="analyzing"
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold flex items-center gap-2">
                             <span x-text="analyzing ? '⏳' : '🤖'"></span>
-                            <span x-text="analyzing ? 'Extraction IA...' : (aiConfigured ? 'Analyser Exigences IA' : 'Extraire via Prompt IA')"></span>
+                            <span x-text="analyzing ? 'Extraction IA...' : (aiConfigured ? 'Analyser Exigences IA' : 'Extraire via Trame IA')"></span>
                         </button>
                         <button type="button" @click="headerMenuOpen = false; downloadDoc('pack_zip', `Dossier_Complet_${portalId}.zip`)" :disabled="!!downloading"
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-500/15 text-emerald-300 text-xs font-semibold flex items-center gap-2">
                             <span>📦</span>
-                            <span>Pack Complet (.ZIP)</span>
+                            <span>Dossier Complet (.ZIP)</span>
                         </button>
                         <button type="button" @click="headerMenuOpen = false; resetPreparation()"
                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-amber-500/15 text-amber-300 text-xs font-semibold flex items-center gap-2">
@@ -120,13 +120,13 @@
                     <button type="button" @click="switchTab('checklist')"
                             :class="activeTab === 'checklist' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'"
                             class="px-3 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors">
-                        <span>✅ Checklist</span>
+                        <span>✅ Pièces à préparer</span>
                         <span class="text-[10px] font-mono opacity-80" x-text="(readiness.checklist_done || 0) + '/' + (readiness.checklist_total || 0)"></span>
                     </button>
                     <button type="button" @click="switchTab('sourcing')"
                             :class="activeTab === 'sourcing' ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'"
                             class="px-3 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-colors">
-                        <span>🛒 Sourcing</span>
+                        <span>🛒 Fournisseurs</span>
                         <span class="text-[10px] font-mono opacity-80" x-text="(readiness.financials?.sourcing_ready_count || 0) + '/' + (readiness.financials?.sourcing_total_count || 0)"></span>
                     </button>
                     <button type="button" @click="switchTab('cvs')"
@@ -299,9 +299,9 @@
                                         <a :href="it.search_links?.google_morocco" target="_blank" rel="noopener noreferrer"
                                            class="block px-3 py-2 rounded-xl hover:bg-white/[0.06] text-cyan-300 text-xs font-semibold">🔍 Grossiste Maroc ↗</a>
                                         <a :href="it.search_links?.google_datasheet" target="_blank" rel="noopener noreferrer"
-                                           class="block px-3 py-2 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold">📄 Fiche Tech ↗</a>
+                                           class="block px-3 py-2 rounded-xl hover:bg-white/[0.06] text-slate-200 text-xs font-semibold">📄 Fiche Technique ↗</a>
                                         <button type="button" @click="openSourcingMenuId = null; downloadDoc('rfq_docx', `RFQ_Article_${idx+1}_${portalId}.docx`, it.id)"
-                                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold">📨 Télécharger RFQ (.docx)</button>
+                                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold">📨 Demande de prix (.docx)</button>
                                         <button type="button" @click="openSourcingMenuId = null; removeSourcingItem(idx)"
                                                 class="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-500/15 text-rose-300 text-xs font-semibold">✕ Supprimer l'article</button>
                                     </div>
@@ -311,10 +311,10 @@
                             <!-- Row 2: Status + Full-Width Supplier -->
                             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                 <div>
-                                    <label class="text-[10px] text-slate-400 font-semibold block mb-1">Statut Sourcing</label>
+                                    <label class="text-[10px] text-slate-400 font-semibold block mb-1">Statut Fournisseur</label>
                                     <select x-model="it.source_mode" @change="recomputeLocalFinancials()"
                                             class="w-full min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none">
-                                        <option value="to_source">⏳ À sourcer</option>
+                                        <option value="to_source">⏳ À rechercher</option>
                                         <option value="quoted">💬 Devis reçu</option>
                                         <option value="stock">📦 En stock</option>
                                         <option value="ordered">✅ Prêt / Validé</option>
@@ -614,12 +614,12 @@
                     <!-- 6. Demande Prix Fournisseurs -->
                     <div class="bg-slate-950 border border-indigo-500/30 rounded-2xl p-3 sm:p-4 flex sm:flex-col items-center sm:items-stretch justify-between gap-3">
                         <div class="min-w-0">
-                            <div class="text-xs sm:text-sm font-bold text-white">📨 Demande Prix (RFQ)</div>
-                            <p class="text-[11px] text-slate-400 mt-0.5 line-clamp-1 sm:line-clamp-none">RFQ complète des articles à envoyer aux grossistes.</p>
+                            <div class="text-xs sm:text-sm font-bold text-white">📨 Demande de Prix Fournisseur</div>
+                            <p class="text-[11px] text-slate-400 mt-0.5 line-clamp-1 sm:line-clamp-none">Lettre de demande de prix des articles à envoyer aux grossistes.</p>
                         </div>
                         <button type="button" @click="downloadDoc('rfq_docx', `Demande_Prix_Fournisseur_${portalId}.docx`)" :disabled="!!downloading"
                                 class="shrink-0 sm:w-full px-3.5 py-2.5 sm:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-bold whitespace-nowrap"
-                                x-text="downloading === 'rfq_docx' ? '⏳...' : '⬇ RFQ'"></button>
+                                x-text="downloading === 'rfq_docx' ? '⏳...' : '⬇ Demande prix'"></button>
                     </div>
                 </div>
             </div>
@@ -631,14 +631,14 @@
                         :class="activeTab === 'checklist' ? 'bg-emerald-500 text-slate-950 font-black' : 'text-slate-400 hover:text-white'"
                         class="rounded-xl py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 transition-colors">
                     <span class="text-sm leading-none">✅</span>
-                    <span class="text-[10px] leading-tight truncate max-w-full">Checklist</span>
+                    <span class="text-[10px] leading-tight truncate max-w-full">Pièces</span>
                     <span class="text-[9px] font-mono leading-none opacity-80" x-text="(readiness.checklist_done || 0) + '/' + (readiness.checklist_total || 0)"></span>
                 </button>
                 <button type="button" @click="switchTab('sourcing')"
                         :class="activeTab === 'sourcing' ? 'bg-emerald-500 text-slate-950 font-black' : 'text-slate-400 hover:text-white'"
                         class="rounded-xl py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 transition-colors">
                     <span class="text-sm leading-none">🛒</span>
-                    <span class="text-[10px] leading-tight truncate max-w-full">Sourcing</span>
+                    <span class="text-[10px] leading-tight truncate max-w-full">Fournisseurs</span>
                     <span class="text-[9px] font-mono leading-none opacity-80" x-text="(readiness.financials?.sourcing_ready_count || 0) + '/' + (readiness.financials?.sourcing_total_count || 0)"></span>
                 </button>
                 <button type="button" @click="switchTab('cvs')"
@@ -671,17 +671,17 @@
          class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
         <div @click.stop class="w-full max-w-2xl bg-[#11141b] border border-white/10 rounded-t-3xl sm:rounded-3xl p-4 sm:p-5 pb-safe space-y-3.5 shadow-2xl max-h-[90vh] overflow-y-auto text-xs">
             <div class="flex items-center justify-between">
-                <h2 class="text-sm font-bold text-white">🤖 Extraction IA Hybride (Checklist, Produits &amp; CVs)</h2>
+                <h2 class="text-sm font-bold text-white">🤖 Extraction IA Hybride (Pièces, Produits &amp; CVs)</h2>
                 <button type="button" @click="showPromptModal = false" aria-label="Fermer la fenêtre d'extraction IA"
                         class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center text-slate-400 hover:text-white text-lg px-2">&times;</button>
             </div>
             <p class="text-slate-400 text-[11px]">
-                1) Copiez ce prompt et envoyez-le à votre IA. 2) Collez le JSON retourné ci-dessous pour remplir l'espace.
+                1) Copiez cette trame et envoyez-la à votre IA. 2) Collez le JSON retourné ci-dessous pour remplir l'espace.
             </p>
             <div class="space-y-1.5">
                 <div class="flex justify-between items-center">
-                    <label for="prep-extraction-prompt" class="font-bold text-indigo-300">Prompt d'extraction prêt à copier</label>
-                    <button type="button" @click="copyExtractionPrompt()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold">📋 Copier Prompt</button>
+                    <label for="prep-extraction-prompt" class="font-bold text-indigo-300">Trame d'extraction prête à copier</label>
+                    <button type="button" @click="copyExtractionPrompt()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold">📋 Copier Trame</button>
                 </div>
                 <textarea id="prep-extraction-prompt" readonly rows="5" x-model="extractionPrompt" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 font-mono text-[10px] text-slate-300"></textarea>
             </div>

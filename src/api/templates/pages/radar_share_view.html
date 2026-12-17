@@ -49,7 +49,7 @@
             <div class="w-8 h-8 rounded-xl bg-emerald-500 text-slate-950 font-black flex items-center justify-center shrink-0">B</div>
             <div class="min-w-0">
                 <div class="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span>🔒 Fiche Radar Partagée &middot; Lecture Seule</span>
+                    <span>🔒 Fiche Observatoire Partagée &middot; Lecture Seule</span>
                 </div>
                 <div class="text-[11px] text-slate-400 truncate"
                      x-text="shareMeta?.label ? (shareMeta.label + (expiresText ? ' · Expire le ' + expiresText : '')) : (expiresText ? 'Expire le ' + expiresText : 'Accès sécurisé temporaire')"></div>
@@ -270,11 +270,11 @@
                     </template>
                     <template x-if="activeSourceType !== 'ao'">
                         <div class="space-y-1">
-                            <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Concentration Top 1</span>
+                            <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Part du 1er titulaire</span>
                             <span class="block text-base sm:text-lg font-mono font-black tabular-nums text-indigo-300"
                                   x-text="(isBuyer ? (profile.supplier_concentration?.top1_share_pct || 0) : (chartMetric === 'count' ? (profile.buyer_concentration?.top1_count_share_pct ?? profile.buyer_concentration?.top1_share_pct ?? 0) : (profile.buyer_concentration?.top1_share_pct || 0))) + (chartMetric === 'count' && !isBuyer ? '% ctr' : '% vol.')"></span>
                             <span class="block text-[10px] font-mono text-slate-400 truncate"
-                                  x-text="isBuyer ? ('Top 3 titulaires : ' + (profile.supplier_concentration?.top3_share_pct || 0) + '%') : ('Top 3 acheteurs : ' + (chartMetric === 'count' ? (profile.buyer_concentration?.top3_count_share_pct ?? profile.buyer_concentration?.top3_share_pct ?? 0) : (profile.buyer_concentration?.top3_share_pct || 0)) + '%')"></span>
+                                  x-text="isBuyer ? ('3 premiers titulaires : ' + (profile.supplier_concentration?.top3_share_pct || 0) + '%') : ('3 principaux acheteurs : ' + (chartMetric === 'count' ? (profile.buyer_concentration?.top3_count_share_pct ?? profile.buyer_concentration?.top3_share_pct ?? 0) : (profile.buyer_concentration?.top3_share_pct || 0)) + '%')"></span>
                         </div>
                     </template>
                 </div>

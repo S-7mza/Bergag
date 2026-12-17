@@ -6,7 +6,7 @@
 {% block og_meta %}{{ og_tags | safe }}{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261212g"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261217a"></script>
 <script src="/static/js/pages/avis_detail.js?v=20261211a"></script>
 {% endblock %}
 
@@ -69,15 +69,15 @@
                                 'bg-rose-500/15 border-rose-500/50 text-rose-300': tender.decision_verdict === 'NO-GO' || tender.decision_verdict === 'ANNULÉ'
                              }">
                             <div class="text-[8px] font-mono uppercase tracking-[0.14em] opacity-80 leading-none mb-0.5 flex items-center justify-end gap-1">
-                                <span>Score Bergag</span>
+                                <span>Pertinence</span>
                                 {{ info_plus(
-                                    "Score & Verdict Bergag",
-                                    "Score d'alignement avec votre secteur actif (0–100%). GO ≥ 80%, À étudier 50–79%, No-Go < 50% ou hors critères.",
-                                    "Scoring"
+                                    "Pertinence & Avis Bergag",
+                                    "Taux d'adéquation avec votre secteur actif (0–100%). Pertinent ≥ 80%, À étudier 50–79%, Écarté < 50% ou hors critères.",
+                                    "Évaluation"
                                 ) }}
                             </div>
                             <div class="text-xs sm:text-sm font-black font-mono tracking-tight tabular-nums leading-none"
-                                 x-text="(tender.decision_verdict || 'ANALYSE') + (tender.match_score ? ' · ' + Math.round(tender.match_score) + '%' : '')"></div>
+                                 x-text="(window.BergagLabels ? BergagLabels.verdict(tender.decision_verdict) : (tender.decision_verdict || 'À étudier')) + (tender.match_score ? ' · ' + Math.round(tender.match_score) + '%' : '')"></div>
                         </div>
                     </div>
 
@@ -223,7 +223,7 @@
                 <section id="chiffrage-stage" class="doc-sheet print-hide-rfq rounded-2xl overflow-hidden border-t-2 border-t-amber-500/60 px-4 sm:px-6 py-4 sm:py-5 space-y-3.5 text-xs">
                     <div class="no-print flex items-center justify-between gap-2 pb-2 border-b border-slate-800/70">
                         <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-300">
-                            03 · Chiffrage, Benchmark &amp; Studio Expert
+                            03 · Chiffrage, Comparatif &amp; Analyse IA
                         </span>
                         <span class="text-[10px] font-mono text-slate-500">Décision prix &amp; concurrence</span>
                     </div>
@@ -243,7 +243,7 @@
                         <div class="bg-slate-950/70 border border-slate-800 hover:border-slate-700 rounded-xl overflow-hidden transition-colors">
                             <button type="button" @click="accConcurrence = !accConcurrence" :aria-expanded="accConcurrence"
                                     class="w-full px-3.5 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-slate-900/60 transition-colors">
-                                <span class="font-bold text-slate-100 text-xs">📊 Annexe B · Benchmark Prix &amp; Concurrence</span>
+                                <span class="font-bold text-slate-100 text-xs">📊 Annexe B · Comparatif Prix &amp; Concurrence</span>
                                 <div class="flex items-center gap-2 ml-auto">
                                     <span class="text-[11px] font-mono font-semibold"
                                           :class="similarAwards?.price_estimation?.is_high_dispersion ? 'text-amber-300/80' : 'text-amber-300'"
@@ -281,9 +281,9 @@
                                         <span class="flex items-center gap-1.5">
                                             <span x-text="(similarAwards?.price_estimation?.is_high_dispersion ? '⚠️ ' : '✓ ') + (similarAwards?.price_estimation?.reliability_label || ('Confiance : ' + (similarAwards?.price_estimation?.confidence || 'Indicatif'))) + (similarAwards?.price_estimation?.outliers_excluded_count ? (' · ' + similarAwards.price_estimation.outliers_excluded_count + ' extrême(s) écarté(s)') : '')"></span>
                                             {{ info_plus(
-                                                "Fiabilité du Benchmark",
+                                                "Fiabilité du Comparatif",
                                                 "La médiane, moyenne et fourchette sont calculées sur des totaux globaux attribués (non normalisés par quantité unitaire). Vérifiez les quantités du bordereau avant de chiffrer.",
-                                                "Benchmark",
+                                                "Comparatif",
                                                 "left"
                                             ) }}
                                         </span>
@@ -344,13 +344,13 @@
                             </div>
                         </div>
 
-                        <!-- Annexe C: Prompt IA, Synthèse & Studio Expert -->
+                        <!-- Annexe C: Trame IA, Synthèse & Analyse Expert -->
                         <div class="no-print bg-slate-950/70 border border-slate-800 hover:border-slate-700 rounded-xl overflow-hidden transition-colors">
                             <button type="button" @click="accExperts = !accExperts" :aria-expanded="accExperts"
                                     class="w-full px-3.5 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-slate-900/60 transition-colors">
-                                <span class="font-bold text-slate-100 text-xs">🤖 Annexe C · Prompt IA &amp; Studio Expert</span>
+                                <span class="font-bold text-slate-100 text-xs">🤖 Annexe C · Trame &amp; Notes Analyse IA</span>
                                 <div class="flex items-center gap-2 ml-auto">
-                                    <span class="text-[10px] font-mono text-indigo-300" x-text="aoPromptText ? ('✓ Prompt prêt · ' + (aoPromptText.length).toLocaleString('fr-FR') + ' car.') : 'Prompt & Notes IA'"></span>
+                                    <span class="text-[10px] font-mono text-indigo-300" x-text="aoPromptText ? ('✓ Trame prête · ' + (aoPromptText.length).toLocaleString('fr-FR') + ' car.') : 'Trame & Notes IA'"></span>
                                     <span class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 text-[10px] font-mono font-semibold inline-flex items-center gap-1 shrink-0">
                                         <span x-text="accExperts ? 'Réduire' : 'Ouvrir'"></span>
                                         <svg class="w-3 h-3 transition-transform duration-200" :class="accExperts ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">

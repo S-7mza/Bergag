@@ -25,7 +25,7 @@
                             ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
                             : 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25'">
                     <span x-text="Math.round(tender.match_score || 0) + '%'"></span>
-                    <span x-show="tender.xyz_evaluation?.priority_tier" x-text="'· ' + tender.xyz_evaluation?.priority_tier"></span>
+                    <span x-show="tender.xyz_evaluation?.priority_tier" x-text="'· ' + (window.BergagLabels ? BergagLabels.priorityTier(tender.xyz_evaluation?.priority_tier) : tender.xyz_evaluation?.priority_tier)"></span>
                 </button>
             </div>
         </div>
@@ -53,8 +53,8 @@
             </a>
 
             {{ info_plus(
-                "Workflow Avant-Vente (2 étapes)",
-                "1) Étude IA : récupère les pièces/OCR, génère le Prompt IA et met à jour le devis et le score Go/No-Go. 2) Préparer Offre : studio complet de soumission (checklist Décret 2-22-431, sourcing, CVs et export DOCX/XLSX/ZIP).",
+                "Préparation Avant-Vente (2 étapes)",
+                "1) Étude IA : récupère les pièces/OCR, génère la trame d'analyse IA et met à jour le devis et la pertinence. 2) Préparer Offre : dossier complet de soumission (pièces Décret 2-22-431, fournisseurs, CVs et export DOCX/XLSX/ZIP).",
                 "2 étapes",
                 "left"
             ) }}
@@ -66,7 +66,7 @@
                     class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-60"
                     title="Exporter PDF, Partager ou Ouvrir sur le portail">
                 <span x-text="pdfGenerating ? '⏳' : '📤'"></span>
-                <span class="hidden md:inline" x-text="pdfGenerating ? 'PDF...' : 'Export'"></span>
+                <span class="hidden md:inline" x-text="pdfGenerating ? 'PDF...' : 'Exporter'"></span>
                 <span class="text-[10px] text-slate-400">▾</span>
             </button>
             <div x-show="pdfMenuOpen" x-cloak @click.away="pdfMenuOpen = false"

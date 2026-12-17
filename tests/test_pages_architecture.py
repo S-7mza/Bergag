@@ -9,9 +9,9 @@ def test_all_feature_pages_render():
     pages = [
         ("/login", "Bergag Intelligence"),
         ("/profil", "Mon Profil"),
-        ("/pipeline", "Pipeline de Suivi"),
+        ("/pipeline", "Suivi de Dossiers"),
         ("/radar", "Prix attribués &amp; Concurrence"),
-        ("/tuner", "Swipe &amp; Tune"),
+        ("/tuner", "Réglage de votre activité"),
         ("/chiffrage", "Simulateur de Prix"),
         ("/admin/ingestion", "Couverture Zéro-Perte"),
         ("/admin/profils", "Profils Métier Déclaratifs"),

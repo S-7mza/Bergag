@@ -88,11 +88,11 @@
                 <!-- Live Platform Telemetry Strip -->
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
                     <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
-                        <div class="text-lg sm:text-xl font-extrabold text-emerald-400 tabular-nums" x-text="formatStat(pulse.active_bdc, 'Live')"></div>
+                        <div class="text-lg sm:text-xl font-extrabold text-emerald-400 tabular-nums" x-text="formatStat(pulse.active_bdc, 'En direct')"></div>
                         <div class="text-[11px] text-slate-400 font-medium mt-0.5">BDC actifs suivis</div>
                     </div>
                     <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
-                        <div class="text-lg sm:text-xl font-extrabold text-indigo-400 tabular-nums" x-text="formatStat(pulse.active_ao, 'Live')"></div>
+                        <div class="text-lg sm:text-xl font-extrabold text-indigo-400 tabular-nums" x-text="formatStat(pulse.active_ao, 'En direct')"></div>
                         <div class="text-[11px] text-slate-400 font-medium mt-0.5">Appels d’Offres</div>
                     </div>
                     <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
@@ -101,7 +101,7 @@
                     </div>
                     <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
                         <div class="text-lg sm:text-xl font-extrabold text-cyan-400 tabular-nums" x-text="formatStat(pulse.total_awards, '340k+')"></div>
-                        <div class="text-[11px] text-slate-400 font-medium mt-0.5">Attributions Radar</div>
+                        <div class="text-[11px] text-slate-400 font-medium mt-0.5">Prix Attribués</div>
                     </div>
                 </div>
             </div>
@@ -392,7 +392,7 @@
             <div class="max-w-2xl space-y-2">
                 <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">La Solution Bergag</div>
                 <h2 class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                    De l’avis publié sur le portail à votre décision GO / NO-GO en 60 secondes.
+                    De l’avis publié sur le portail à votre décision (Pertinent / Écarté) en 60 secondes.
                 </h2>
                 <p class="text-sm text-slate-400">
                     Fini les recherches manuelles sur marchespublics.gov.ma et les tableurs éparpillés.
@@ -402,23 +402,23 @@
             <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
                 <div class="p-6 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-3">
                     <div class="w-10 h-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-lg">🛰️</div>
-                    <h3 class="text-base font-bold text-white">1. Veille &amp; Scoring IA 60s</h3>
+                    <h3 class="text-base font-bold text-white">1. Veille &amp; Évaluation IA 60s</h3>
                     <p class="text-xs text-slate-400 leading-relaxed">
-                        Collecte continue des BDC (Art. 91) et Appels d’Offres, avec score de compatibilité calculé sur votre catalogue métier, vos zones et vos exclusions.
+                        Collecte continue des BDC (Art. 91) et Appels d’Offres, avec indice de pertinence calculé sur votre activité, vos zones et vos exclusions.
                     </p>
                 </div>
                 <div id="radar-advantage" class="p-6 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-3">
                     <div class="w-10 h-10 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-lg">🧮</div>
-                    <h3 class="text-base font-bold text-white">2. Chiffrage &amp; Radar Art. 91</h3>
+                    <h3 class="text-base font-bold text-white">2. Chiffrage &amp; Suivi Art. 91</h3>
                     <p class="text-xs text-slate-400 leading-relaxed">
-                        Simulateur de marges, historique des prix gagnants via Competitor Radar et repérage des acheteurs proches du plafond annuel de 500 000 MAD TTC.
+                        Simulateur de marges, historique des prix attribués aux concurrents et repérage des acheteurs proches du plafond annuel de 500 000 MAD TTC.
                     </p>
                 </div>
                 <div class="p-6 rounded-3xl bg-[#11141b] border border-white/[0.08] space-y-3">
                     <div class="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-lg">📁</div>
                     <h3 class="text-base font-bold text-white">3. Préparation Dossier &amp; Équipe</h3>
                     <p class="text-xs text-slate-400 leading-relaxed">
-                        Pipeline partagé, checklists DCE, demandes de prix fournisseurs et génération de vos pièces (Devis, Acte d’Engagement, Déclaration sur l’Honneur) pré-remplies via votre ICE/RC.
+                        Suivi des dossiers en équipe, pièces exigées au DCE, demandes de prix fournisseurs et génération de vos documents (Devis, Acte d’Engagement, Déclaration sur l’Honneur) pré-remplis via votre ICE/RC.
                     </p>
                 </div>
             </div>
@@ -450,9 +450,9 @@
                         <p class="text-xs text-slate-400">Pour garder un œil sur les consultations de votre cœur de métier après le lancement.</p>
                         <ul class="space-y-2 text-xs text-slate-300 pt-2 border-t border-white/[0.06]">
                             <li>✓ 1 utilisateur &amp; 1 secteur principal</li>
-                            <li>✓ Flux BDC &amp; AO avec score Cascade</li>
+                            <li>✓ Flux BDC &amp; AO avec évaluation multicritères</li>
                             <li>✓ Quota découverte IA &amp; dossiers / mois</li>
-                            <li>✓ Digest hebdomadaire par email</li>
+                            <li>✓ Récapitulatif hebdomadaire par email</li>
                         </ul>
                     </div>
                     <a href="#signup-card" @click="switchMode('signup')"
@@ -474,8 +474,8 @@
                         <p class="text-xs text-emerald-200/90">Activé dès votre inscription. Pionniers : conditions préférentielles définies ensemble à l’issue de l’essai.</p>
                         <ul class="space-y-2 text-xs text-slate-200 pt-2 border-t border-white/[0.08]">
                             <li>✓ Jusqu’à 5 collaborateurs &amp; 3 secteurs</li>
-                            <li>✓ Studio Préparation Dossier &amp; Chiffrage illimités</li>
-                            <li>✓ Radar Art. 91 (500k MAD) &amp; prix concurrents</li>
+                            <li>✓ Préparation Dossier &amp; Chiffrage illimités</li>
+                            <li>✓ Suivi Art. 91 (500k MAD) &amp; prix concurrents</li>
                             <li>✓ Alertes matin 08h30 + notifications ≥ 70%</li>
                         </ul>
                     </div>

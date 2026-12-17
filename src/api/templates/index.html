@@ -35,12 +35,13 @@
         }
     </script>
 
-    <!-- Core API, Icons, AO Types, PWA, Notifications Center, Jobs Center & Title Preview -->
+    <!-- Core API, Labels, Icons, AO Types, PWA, Notifications Center, Jobs Center & Title Preview -->
     <script src="/static/js/core/api.js?v=20261216a"></script>
+    <script src="/static/js/core/labels.js?v=20261216a"></script>
     <script src="/static/js/core/icons.js?v=20261214a"></script>
     <script src="/static/js/core/ao_types.js?v=20261214a"></script>
     <script src="/static/js/core/pwa.js?v=20261216a"></script>
-    <script src="/static/js/core/notifications_center.js?v=20261212a"></script>
+    <script src="/static/js/core/notifications_center.js?v=20261217a"></script>
     <script src="/static/js/core/ux_feedback.js?v=20261207a" defer></script>
     <script src="/static/js/core/jobs_center.js?v=20261216b"></script>
 
@@ -2042,7 +2043,7 @@
                         <div class="flex items-center gap-1.5 shrink-0">
                             <select aria-label="Trier les consultations" x-model="sortBy" @change="sortLocalItems(); fetchFeed()" class="w-full sm:w-auto max-w-full min-w-0 truncate bg-[#0a0c10] border border-white/[0.08] text-slate-200 text-xs rounded-lg px-2.5 py-2 outline-none focus:border-emerald-500/60">
                                 <option value="score_desc">Tri : Plus pertinentes</option>
-                                <option value="ai_score_desc">Tri : Score Technique (Métier)</option>
+                                <option value="ai_score_desc">Tri : Adéquation Métier</option>
                                 <option value="deadline_asc">Tri : Date limite proche</option>
                                 <option value="id_desc">Tri : Plus récentes</option>
                                 <option value="items_desc">Tri : Plus d'articles</option>
@@ -2353,8 +2354,8 @@
                                                     @click.stop="toggleSort('score')"
                                                     :class="isSortActive('score') ? 'text-emerald-400 font-bold' : 'text-slate-400 hover:text-slate-200'"
                                                     class="inline-flex items-center gap-1 uppercase tracking-wider transition-colors cursor-pointer"
-                                                    title="Trier par Score Réglementaire">
-                                                <span>Score</span>
+                                                    title="Trier par pertinence secteur">
+                                                <span>Pertinence</span>
                                                 <span x-show="sortBy === 'score_desc'" class="text-emerald-400 text-[10px]">▼</span>
                                                 <span x-show="sortBy === 'score_asc'" class="text-emerald-400 text-[10px]">▲</span>
                                                 <span x-show="!isSortActive('score')" class="text-slate-600 text-[10px]">⇅</span>
@@ -2364,8 +2365,8 @@
                                                     @click.stop="toggleSort('ai_score')"
                                                     :class="isSortActive('ai_score') ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40 font-bold' : 'bg-slate-900 text-slate-400 hover:text-indigo-300 border-slate-800 hover:border-indigo-500/30'"
                                                     class="px-1.5 py-0.5 rounded text-[10px] font-mono border transition-all inline-flex items-center gap-0.5 cursor-pointer"
-                                                    title="Trier par Score Technique Métier">
-                                                <span>Tech</span>
+                                                    title="Trier par adéquation technique métier">
+                                                <span>Métier</span>
                                                 <span x-show="sortBy === 'ai_score_desc'" class="text-indigo-300 text-[9px]">▼</span>
                                                 <span x-show="sortBy === 'ai_score_asc'" class="text-indigo-300 text-[9px]">▲</span>
                                                 <span x-show="!isSortActive('ai_score')" class="text-slate-600 text-[9px]">⇅</span>
@@ -2461,7 +2462,7 @@
                                                         'bg-purple-400': item.decision_verdict === 'CLÔTURÉ',
                                                         'bg-rose-400': item.decision_verdict === 'NO-GO' || item.decision_verdict === 'ANNULÉ'
                                                     }" class="w-1.5 h-1.5 rounded-full shrink-0"></span>
-                                                    <span x-text="item.match_score.toFixed(0) + '% · ' + item.decision_verdict"></span>
+                                                    <span x-text="item.match_score.toFixed(0) + '% · ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
                                                 </span>
 
                                                 <div class="flex flex-wrap items-center gap-1">
@@ -2472,8 +2473,8 @@
                                                             'bg-sky-500/10 text-sky-300 border-sky-500/30': item.ai_matching.matching_rate >= 45 && item.ai_matching.matching_rate < 70,
                                                             'bg-slate-800/80 text-slate-400 border-slate-700/80': item.ai_matching.matching_rate < 45,
                                                             'ring-1 ring-indigo-400/70 font-bold': isSortActive('ai_score') && item.ai_matching.matching_rate >= 50
-                                                        }" class="px-1.5 py-0.5 rounded font-mono tabular-nums font-medium border inline-flex items-center gap-1 text-[10px]" :title="'Score Technique (' + (item.ai_matching.primary_domain || 'Profil') + ') : ' + item.ai_matching.rating_label">
-                                                            <span x-text="'Tech ' + item.ai_matching.matching_rate.toFixed(0) + '%'"></span>
+                                                        }" class="px-1.5 py-0.5 rounded font-mono tabular-nums font-medium border inline-flex items-center gap-1 text-[10px]" :title="'Adéquation Métier (' + (item.ai_matching.primary_domain || 'Profil') + ') : ' + (window.BergagLabels ? BergagLabels.ratingLabel(item.ai_matching.rating_label) : item.ai_matching.rating_label)">
+                                                            <span x-text="'Métier ' + item.ai_matching.matching_rate.toFixed(0) + '%'"></span>
                                                         </span>
                                                     </template>
 
@@ -2673,7 +2674,7 @@
                                             'bg-purple-400': item.decision_verdict === 'CLÔTURÉ',
                                             'bg-rose-400': item.decision_verdict === 'NO-GO' || item.decision_verdict === 'ANNULÉ'
                                         }"></span>
-                                        <span x-text="item.match_score.toFixed(0) + '% · ' + item.decision_verdict"></span>
+                                        <span x-text="item.match_score.toFixed(0) + '% · ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
                                     </span>
 
                                     <template x-if="item.ai_matching">
@@ -2781,11 +2782,11 @@
 
                                             <span x-text="item.decision_verdict === 'GO' ? '🎯' : (item.decision_verdict === 'CONSIDER' ? '⚠️' : (item.decision_verdict === 'CLÔTURÉ' ? '⏳' : '❌'))"></span>
 
-                                            <span x-text="item.match_score.toFixed(0) + '% ' + item.decision_verdict"></span>
+                                            <span x-text="item.match_score.toFixed(0) + '% ' + (window.BergagLabels ? BergagLabels.verdict(item.decision_verdict) : item.decision_verdict)"></span>
 
                                         </span>
 
-                                        <!-- Special Field: AI Matching Rate (Web, Dev, Data) -->
+                                        <!-- Special Field: AI Matching Rate -->
                                         <template x-if="item.ai_matching">
                                             <span :class="{
                                                 'bg-indigo-500/15 text-indigo-300 border-indigo-500/40': item.ai_matching.matching_rate >= 70,
@@ -2793,7 +2794,7 @@
                                                 'bg-slate-800/80 text-slate-400 border-slate-700': item.ai_matching.matching_rate < 45
                                             }" class="px-2 py-0.5 rounded-full font-mono font-bold border inline-flex items-center gap-1 text-[10px]" :title="'Analyse Technique Métier : ' + item.ai_matching.primary_domain">
                                                 <span>⚙️</span>
-                                                <span x-text="'Tech: ' + item.ai_matching.matching_rate.toFixed(0) + '% ' + (item.ai_matching.rating_label === 'EXCELLENT_MATCH' ? 'TOP' : item.ai_matching.rating_label.replace('_MATCH',''))"></span>
+                                                <span x-text="'Métier : ' + item.ai_matching.matching_rate.toFixed(0) + '% ' + (window.BergagLabels ? BergagLabels.shortRatingTag(item.ai_matching.rating_label) : '')"></span>
                                             </span>
                                         </template>
 
@@ -3102,7 +3103,7 @@
             <span class="px-3 py-1 rounded-full">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V8M17 16v-8"/></svg>
             </span>
-            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Radar</span>
+            <span class="text-[10px] font-semibold mt-0.5 tracking-tight">Prix &amp; Marché</span>
         </a>
 
         <a x-show="currentUser.role !== 'viewer'"
@@ -3198,8 +3199,8 @@
             <div>
                 <label class="text-xs font-semibold text-slate-400 block mb-1.5">Trier par</label>
                 <select x-model="sortBy" @change="sortLocalItems(); fetchFeed()" class="w-full bg-[#0a0c10] border border-white/10 text-white rounded-2xl px-3.5 py-3 outline-none">
-                    <option value="score_desc">Score Profil (Décroissant)</option>
-                    <option value="ai_score_desc">Score Technique (Métier)</option>
+                    <option value="score_desc">Pertinence Profil (Décroissant)</option>
+                    <option value="ai_score_desc">Adéquation Métier (Décroissant)</option>
                     <option value="deadline_asc">Échéance la plus urgente</option>
                     <option value="id_desc">Plus récents (# ID)</option>
                     <option value="items_desc">Nombre d'articles (Max)</option>
@@ -3238,13 +3239,13 @@
                 </select>
             </div>
             <div>
-                <label class="text-xs font-semibold text-slate-400 block mb-1.5">Studio Expert</label>
+                <label class="text-xs font-semibold text-slate-400 block mb-1.5">Notes &amp; Analyse IA</label>
                 <select x-model="studioFilter" @change="fetchFeed()" class="w-full bg-[#0a0c10] border border-white/10 text-white rounded-2xl px-3.5 py-3 outline-none">
-                    <option value="all">Tous</option>
-                    <option value="studied">✅ Étudiés Studio</option>
-                    <option value="pending">⏳ À étudier</option>
-                    <option value="p1">🚀 Studio P1</option>
-                    <option value="go">💎 Studio GO</option>
+                    <option value="all">Toutes</option>
+                    <option value="studied">✅ Analysées IA</option>
+                    <option value="pending">⏳ À analyser</option>
+                    <option value="p1">🚀 Priorité haute</option>
+                    <option value="go">💎 Recommandées</option>
                 </select>
             </div>
             <div x-show="sourceType === 'ao' || sourceType === 'all'">
@@ -3411,9 +3412,9 @@
                     <span class="text-slate-500 transition-transform duration-150" :class="adminOpen ? 'rotate-180' : ''">▾</span>
                 </button>
                 <div x-show="adminOpen" x-cloak class="grid grid-cols-2 gap-2 p-2.5 pt-0">
-                    <a x-show="currentUser.is_platform_admin" x-cloak href="/admin/platform" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-amber-500/25 text-[11px] font-semibold text-amber-300 flex items-center gap-1.5 tap-scale">🛡️ Super-Admin SaaS</a>
+                    <a x-show="currentUser.is_platform_admin" x-cloak href="/admin/platform" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-amber-500/25 text-[11px] font-semibold text-amber-300 flex items-center gap-1.5 tap-scale">🛡️ Plateforme Admin</a>
                     <a x-show="currentUser.is_platform_admin" x-cloak href="/admin/ingestion" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">⚡ Couverture &amp; Lots</a>
-                    <a x-show="currentUser.is_platform_admin" x-cloak href="/admin/crawler" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🕷️ Crawler WAF</a>
+                    <a x-show="currentUser.is_platform_admin" x-cloak href="/admin/crawler" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🕷️ Collecte Portail TGR</a>
                     <a href="/admin/profils" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">🏷️ Profils YAML</a>
                     <a href="/admin/equipe" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">👥 Équipe &amp; RBAC</a>
                     <a href="/admin/emails" @click="mobileMoreSheetOpen = false" class="p-2.5 rounded-xl bg-[#11141b] border border-white/[0.06] text-[11px] font-semibold text-slate-200 flex items-center gap-1.5 tap-scale">✉️ E-mails</a>
@@ -3460,14 +3461,14 @@
                             'bg-rose-500/15 text-rose-400 border-rose-500/30': activeTender?.decision_verdict === 'NO-GO' || activeTender?.decision_verdict === 'ANNULÉ'
                         }" class="px-2 py-0.5 rounded-full font-bold border inline-flex items-center gap-1 text-[11px] shrink-0 tabular-nums">
                             <span x-text="activeTender?.decision_verdict === 'GO' ? '🎯' : (activeTender?.decision_verdict === 'CONSIDER' ? '⚠️' : (activeTender?.decision_verdict === 'CLÔTURÉ' ? '⏳' : '❌'))"></span>
-                            <span x-text="(activeTender?.decision_verdict || 'ANALYSE') + (activeTender?.match_score ? ' ' + activeTender.match_score.toFixed(0) + '%' : '')"></span>
+                            <span x-text="(window.BergagLabels ? BergagLabels.verdict(activeTender?.decision_verdict) : (activeTender?.decision_verdict || 'ANALYSE')) + (activeTender?.match_score ? ' ' + activeTender.match_score.toFixed(0) + '%' : '')"></span>
                         </span>
                     </div>
 
                     <div class="flex items-center gap-1.5 flex-shrink-0">
                         <a x-show="activeTender?.portal_id && !activeTender?.is_closed_award"
                            :href="'/dossier/' + activeTender?.portal_id + '/preparer'"
-                           title="Ouvrir l'Assistant de Préparation (Checklist, Sourcing, CVs, Devis)"
+                           title="Ouvrir l'Assistant de Préparation (Pièces, Fournisseurs, CVs, Devis)"
                            class="px-2.5 py-1.5 sm:py-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg text-xs font-extrabold transition-colors inline-flex items-center gap-1 tap-scale">
                             <span>🛠️</span> <span class="hidden sm:inline">Préparer</span>
                         </a>
@@ -3752,13 +3753,13 @@
                         </div>
                     </div>
 
-                    <!-- Accordéon 4: 🛠️ Outils Experts & Feedback IA -->
+                    <!-- Accordéon 4: 🛠️ Outils Experts & Avis Pertinence -->
                     <div class="order-4 bg-slate-950/70 border border-slate-800 rounded-2xl overflow-hidden">
                         <button type="button" @click="modalAccExperts = !modalAccExperts"
                                 class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-900/60 transition-colors">
                             <span class="flex items-center gap-2 font-bold text-slate-100 text-xs">
                                 <span class="text-slate-400 text-[10px]" x-text="modalAccExperts ? '▾' : '▸'"></span>
-                                <span>🛠️ Outils Experts &amp; Feedback IA</span>
+                                <span>🛠️ Outils Experts &amp; Avis Pertinence</span>
                             </span>
                             <span class="text-[10px] font-mono text-slate-400"
                                   x-text="activeTender?.alignment_feedback === 'aligned' ? '✅ Aligné' : (activeTender?.alignment_feedback === 'misaligned' ? '❌ Hors secteur' : 'CPS · OCR · IA')"></span>
@@ -3785,12 +3786,12 @@
                                     <span x-show="activeTender?.alignment_feedback === 'aligned'" class="text-emerald-300 font-medium flex items-center gap-1">
                                         <span>Confirmé aligné par l'équipe</span>
                                         <span class="text-slate-500">&bull;</span>
-                                        <span class="text-emerald-400 font-mono">+15% Score & Apprentissage IA actif</span>
+                                        <span class="text-emerald-400 font-mono">+15% Pertinence &amp; calibrage actif</span>
                                     </span>
                                     <span x-show="activeTender?.alignment_feedback === 'misaligned'" class="text-rose-300 font-medium flex items-center gap-1">
                                         <span>Signalé hors secteur (Faux positif)</span>
                                         <span class="text-slate-500">&bull;</span>
-                                        <span class="text-rose-400 font-mono">Score plafonné à 20% NO-GO</span>
+                                        <span class="text-rose-400 font-mono">Pertinence plafonnée à 20% (Écarté)</span>
                                     </span>
                                     <span x-show="!activeTender?.alignment_feedback" class="text-slate-400">
                                         Cette consultation correspond-elle à votre activité ? Votre validation améliore le modèle IA.
@@ -3868,9 +3869,9 @@
                                     'bg-amber-500/20 text-amber-300 border-amber-500/40': activeTender?.ai_matching?.matching_rate >= 45 && activeTender?.ai_matching?.matching_rate < 65,
                                     'bg-rose-500/20 text-rose-300 border-rose-500/40': activeTender?.ai_matching?.matching_rate < 45
                                 }" class="px-2.5 py-1 rounded-xl font-mono font-black text-xs border inline-flex items-center gap-1.5 shadow-sm">
-                                    <span>🎯 Taux de Match :</span>
+                                    <span>🎯 Adéquation Métier :</span>
                                     <span x-text="(activeTender?.ai_matching?.matching_rate !== undefined ? activeTender.ai_matching.matching_rate.toFixed(0) : '0') + '%'"></span>
-                                    <span class="text-[10px] opacity-80" x-text="'(' + activeTender?.ai_matching?.rating_label + ')'"></span>
+                                    <span class="text-[10px] opacity-80" x-text="'(' + (window.BergagLabels ? BergagLabels.ratingLabel(activeTender?.ai_matching?.rating_label) : (activeTender?.ai_matching?.rating_label || '')) + ')'"></span>
                                 </span>
                                 <span x-show="activeTender?.profile_config?.show_hardware_dependency !== false"
                                       class="px-2 py-0.5 rounded-lg text-[10px] font-mono font-semibold border"
@@ -3879,15 +3880,15 @@
                                           'bg-amber-500/10 text-amber-400 border-amber-500/30': activeTender?.ai_matching?.hardware_dependency === 'LOW' || activeTender?.ai_matching?.hardware_dependency === 'MEDIUM',
                                           'bg-rose-500/10 text-rose-400 border-rose-500/30': activeTender?.ai_matching?.hardware_dependency === 'HIGH'
                                       }"
-                                      :title="'Dépendance en matériel physique : ' + activeTender?.ai_matching?.hardware_dependency">
-                                    <span x-text="'Matériel : ' + activeTender?.ai_matching?.hardware_dependency"></span>
+                                      :title="'Part de fourniture matérielle : ' + (window.BergagLabels ? BergagLabels.riskLevel(activeTender?.ai_matching?.hardware_dependency) : activeTender?.ai_matching?.hardware_dependency)">
+                                    <span x-text="'Matériel : ' + (window.BergagLabels ? BergagLabels.riskLevel(activeTender?.ai_matching?.hardware_dependency) : activeTender?.ai_matching?.hardware_dependency)"></span>
                                 </span>
                             </div>
                         </div>
 
                         <!-- Tech Stack chips -->
                         <div x-show="activeTender?.ai_matching?.detected_technologies?.length > 0" class="flex items-center flex-wrap gap-1.5">
-                            <span class="text-[10px] font-semibold text-slate-400 uppercase font-mono mr-1">Stack & Outils détectés :</span>
+                            <span class="text-[10px] font-semibold text-slate-400 uppercase font-mono mr-1">Technologies &amp; domaines :</span>
                             <template x-for="tech in activeTender?.ai_matching?.detected_technologies">
                                 <span class="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 font-mono text-[10px] font-semibold" x-text="tech"></span>
                             </template>
@@ -3928,14 +3929,14 @@
                             <div class="flex items-center gap-2">
                                 <span class="text-lg">🧭</span>
                                 <div>
-                                    <span class="font-bold text-white text-xs block">Pourquoi cette offre mérite votre attention (Décision X / Y / Z)</span>
+                                    <span class="font-bold text-white text-xs block">Pourquoi cette offre mérite votre attention (Métier, Rentabilité, Gain)</span>
                                     <span class="text-[10px] text-emerald-300 font-mono"
-                                          x-text="(activeTender?.antigravity_study ? 'Source : Étude Experte • ' : 'Source : Moteur X/Y/Z • ') + 'Priorité : ' + (activeTender?.xyz_evaluation?.priority_tier || activeTender?.antigravity_study?.priority_tier || 'P2')"></span>
+                                          x-text="(activeTender?.antigravity_study ? 'Source : Étude Experte • ' : 'Source : Analyse Décision • ') + (window.BergagLabels ? BergagLabels.priorityTier(activeTender?.xyz_evaluation?.priority_tier || activeTender?.antigravity_study?.priority_tier || 'P2') : ('Priorité : ' + (activeTender?.xyz_evaluation?.priority_tier || activeTender?.antigravity_study?.priority_tier || 'P2')))"></span>
                                 </div>
                             </div>
                             <div class="flex items-center gap-2">
                                 <span class="px-2.5 py-1 rounded-xl font-mono font-black text-xs bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                                      x-text="'Score Opportunité : ' + ((activeTender?.xyz_evaluation?.opportunity_score ?? activeTender?.antigravity_study?.opportunity_score ?? 0).toFixed(0)) + '%'"></span>
+                                      x-text="'Indice Opportunité : ' + ((activeTender?.xyz_evaluation?.opportunity_score ?? activeTender?.antigravity_study?.opportunity_score ?? 0).toFixed(0)) + '%'"></span>
                                 <button type="button"
                                         @click="copyAntigravityPrompt()"
                                         class="px-2.5 py-1 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-200 border border-indigo-500/40 font-semibold text-[11px] transition-colors">
@@ -3954,7 +3955,7 @@
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-slate-950/70 p-3 rounded-xl border border-slate-800/80">
                             <div>
                                 <div class="flex justify-between text-[10px] font-mono mb-1">
-                                    <span class="text-slate-400">X • Fit Technique (45%)</span>
+                                    <span class="text-slate-400">Adéquation Technique (45%)</span>
                                     <span class="font-bold text-indigo-300" x-text="((activeTender?.xyz_evaluation?.technical_fit_x ?? 0).toFixed(0)) + '%'"></span>
                                 </div>
                                 <div class="bg-slate-800 rounded-full h-1.5 overflow-hidden">
@@ -4154,7 +4155,7 @@
                                 </div>
                                 <div>
                                     <h4 class="font-bold text-slate-100 text-xs"
-                                        x-text="activeTender?.source_type === 'ao' ? 'Benchmark Marchés &amp; AO Attribués (Similarité)' : 'Benchmark Avis Clôturés &amp; Attribués (Similarité)'"></h4>
+                                        x-text="activeTender?.source_type === 'ao' ? 'Comparatif Marchés &amp; AO Attribués (Similarité)' : 'Comparatif Avis Clôturés &amp; Attribués (Similarité)'"></h4>
                                     <p class="text-[11px] text-slate-400"
                                        x-text="activeTender?.source_type === 'ao' ? 'Comparables filtrés sur marchés formels et montants ≥ 150k DH (similarité ≥ 30%)' : 'Estimation empirique des prix et concurrents récurrents sur des consultations similaires'"></p>
                                 </div>
@@ -4179,7 +4180,7 @@
                         <!-- No match state -->
                         <div x-show="!similarAwardsLoading && (!similarAwardsData || !similarAwardsData.price_estimation || similarAwardsData.price_estimation.sample_size === 0)"
                              class="text-xs text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3"
-                             x-text="activeTender?.source_type === 'ao' ? 'Aucun marché ou AO attribué comparable trouvé dans l\'archive (les petits BDC < 150k DH et faux positifs sont exclus pour garantir un benchmark pertinent).' : 'Aucun marché attribué similaire trouvé dans l\'archive pour ces mots-clés.'">
+                             x-text="activeTender?.source_type === 'ao' ? 'Aucun marché ou AO attribué comparable trouvé dans l\'archive (les petits BDC < 150k DH et faux positifs sont exclus pour garantir un comparatif pertinent).' : 'Aucun marché attribué similaire trouvé dans l\'archive pour ces mots-clés.'">
                         </div>
 
                         <!-- Populated similarity intelligence -->
@@ -4504,13 +4505,13 @@
                                 </div>
                                 <div>
                                     <h4 class="font-bold text-white text-xs flex flex-wrap items-center gap-2">
-                                        <span x-text="activeTender?.source_type === 'ao' ? 'Assistant Décision IA (Go/No-Go · RC · CPS · BPDE)' : 'Assistant Décision IA &amp; Proposition Devis (BDC)'"></span>
-                                        <span x-show="aoBriefDecision === 'GO'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">🟢 GO</span>
-                                        <span x-show="aoBriefDecision === 'STUDY'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">🟡 À ÉTUDIER</span>
-                                        <span x-show="aoBriefDecision === 'NO-GO'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">🔴 NO-GO</span>
+                                        <span x-text="activeTender?.source_type === 'ao' ? 'Assistant Décision IA (Avis · RC · CPS · BPDE)' : 'Assistant Décision IA &amp; Proposition Devis (BDC)'"></span>
+                                        <span x-show="aoBriefDecision === 'GO'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">🟢 Pertinent</span>
+                                        <span x-show="aoBriefDecision === 'STUDY'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">🟡 À étudier</span>
+                                        <span x-show="aoBriefDecision === 'NO-GO'" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">🔴 Écarté</span>
                                     </h4>
                                     <p class="text-[11px] text-slate-400"
-                                       x-text="activeTender?.source_type === 'ao' ? 'Générez un prompt complet (AO + Radar + pièces DCE extraites) pour votre IA, puis sauvegardez la synthèse ici.' : 'Générez un prompt optimisé IA locale (articles, corridor marché, effort J/H, coûts &amp; devis détaillé), puis sauvegardez la synthèse.'"></p>
+                                       x-text="activeTender?.source_type === 'ao' ? 'Générez une trame complète (AO + Observatoire + pièces DCE extraites) pour votre IA, puis sauvegardez la synthèse ici.' : 'Générez un prompt optimisé IA locale (articles, corridor marché, effort J/H, coûts &amp; devis détaillé), puis sauvegardez la synthèse.'"></p>
                                 </div>
                             </div>
 
@@ -4537,17 +4538,17 @@
                                 </template>
                                 <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none px-2">
                                     <input type="checkbox" x-model="aoPromptIncludeRadar" class="rounded border-slate-700 bg-slate-950 text-indigo-500">
-                                    <span>Radar Concurrence</span>
+                                    <span>Observatoire Concurrence</span>
                                 </label>
                                 <button type="button" @click="generateAoPrompt()" :disabled="aoPromptLoading"
                                         class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
                                     <span x-show="!aoPromptLoading">✨</span>
                                     <span x-show="aoPromptLoading" class="animate-spin">⚙️</span>
-                                    <span x-text="aoPromptLoading ? 'Extraction...' : 'Générer le Prompt'"></span>
+                                    <span x-text="aoPromptLoading ? 'Extraction...' : 'Générer la Trame IA'"></span>
                                 </button>
                                 <button type="button" x-show="aoPromptText" @click="copyAoPrompt()"
                                         class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
-                                    <span>📋</span> Copier le Prompt
+                                    <span>📋</span> Copier la Trame
                                 </button>
                             </div>
                         </div>
@@ -4556,7 +4557,7 @@
                         <div x-show="aoPromptText" x-cloak class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-2 text-[11px]">
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <div class="flex flex-wrap items-center gap-1.5">
-                                    <span class="font-bold text-indigo-300" x-text="(aoPromptMeta?.char_count || 0).toLocaleString() + ' car. (~' + (aoPromptMeta?.approx_tokens || 0).toLocaleString() + ' tokens)'"></span>
+                                    <span class="font-bold text-indigo-300" x-text="(aoPromptMeta?.char_count || 0).toLocaleString() + ' car. (~' + (aoPromptMeta?.approx_tokens || 0).toLocaleString() + ' mots-repères)'"></span>
                                     <template x-for="f in (aoPromptMeta?.files_included || [])" :key="f.filename">
                                         <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono text-[10px]"
                                               x-text="f.filename + ' (' + f.role + ')'"></span>
@@ -4567,7 +4568,7 @@
                                 </div>
                                 <button type="button" @click="aoPromptShowPreview = !aoPromptShowPreview"
                                         class="text-slate-400 hover:text-white font-semibold">
-                                    <span x-text="aoPromptShowPreview ? '🙈 Masquer le prompt' : '👁️ Aperçu du prompt'"></span>
+                                    <span x-text="aoPromptShowPreview ? '🙈 Masquer l\'aperçu' : '👁️ Aperçu de la trame'"></span>
                                 </button>
                             </div>
                             <textarea x-show="aoPromptShowPreview" readonly rows="7" x-model="aoPromptText"
@@ -4582,7 +4583,7 @@
                                     <button type="button" @click="aoBriefDecision = (aoBriefDecision === 'GO' ? '' : 'GO')"
                                             class="px-2.5 py-1 rounded-lg font-bold border transition-all"
                                             :class="aoBriefDecision === 'GO' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'">
-                                        🟢 GO
+                                        🟢 Pertinent
                                     </button>
                                     <button type="button" @click="aoBriefDecision = (aoBriefDecision === 'STUDY' ? '' : 'STUDY')"
                                             class="px-2.5 py-1 rounded-lg font-bold border transition-all"
@@ -4592,7 +4593,7 @@
                                     <button type="button" @click="aoBriefDecision = (aoBriefDecision === 'NO-GO' ? '' : 'NO-GO')"
                                             class="px-2.5 py-1 rounded-lg font-bold border transition-all"
                                             :class="aoBriefDecision === 'NO-GO' ? 'bg-rose-500/20 text-rose-300 border-rose-500/50' : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'">
-                                        🔴 NO-GO
+                                        🔴 Écarté
                                     </button>
                                 </div>
 
@@ -4613,7 +4614,7 @@
                             <textarea x-show="aoBriefEditMode || !aoBriefSummary"
                                       x-model="aoBriefSummary"
                                       rows="6"
-                                      placeholder="Collez ici la synthèse générée par votre IA (ChatGPT, Claude, Gemini...) — Verdict Go/No-Go, Caution, Visite des lieux, CPS, BPDE, Checklist..."
+                                      placeholder="Collez ici la synthèse générée par votre IA — Verdict Pertinent/Écarté, Caution, Visite des lieux, CPS, BPDE, Pièces..."
                                       class="w-full p-3 bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl text-xs text-slate-200 leading-relaxed outline-none font-mono"></textarea>
 
                             <div x-show="!aoBriefEditMode && aoBriefSummary"
@@ -4635,7 +4636,7 @@
                             <span class="font-bold text-emerald-300 flex items-center gap-1.5">
                                 <span>🚀</span> Plan d'Action Soumission en 4 Étapes (<span x-text="activeTender?.source_type === 'ao' ? 'AO' : 'BDC'"></span>)
                             </span>
-                            <button type="button" @click="applyChecklistOpen = false" aria-label="Fermer la checklist" class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 px-2 inline-flex items-center justify-center text-slate-400 hover:text-white">&times;</button>
+                            <button type="button" @click="applyChecklistOpen = false" aria-label="Fermer la liste des étapes" class="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 px-2 inline-flex items-center justify-center text-slate-400 hover:text-white">&times;</button>
                         </div>
                         <div class="space-y-2 text-[11px] text-slate-200">
                             <label class="flex items-start gap-2 cursor-pointer">
@@ -4940,14 +4941,14 @@
             <div @click.away="agBatchModalOpen = false" class="bg-slate-900 rounded-3xl shadow-2xl border border-indigo-500/30 max-w-2xl w-full p-6 space-y-4">
                 <div class="flex justify-between items-center border-b border-slate-800 pb-3">
                     <div>
-                        <h3 class="font-bold text-white text-base">🧠 Studio Expert (Analyse par Lot — 0 coût API)</h3>
-                        <p class="text-[11px] text-slate-400">Exportez les avis en attente avec votre prompt personnalisé, lancez l'analyse externe, puis collez le résultat JSON.</p>
+                        <h3 class="font-bold text-white text-base">🧠 Analyse IA par Lot (0 coût API)</h3>
+                        <p class="text-[11px] text-slate-400">Exportez les avis en attente avec votre consigne personnalisée, lancez l'analyse externe, puis collez le résultat JSON.</p>
                     </div>
                     <button @click="agBatchModalOpen = false" class="text-slate-400 hover:text-white text-lg px-1">&times;</button>
                 </div>
 
                 <div class="space-y-1.5">
-                    <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Votre Prompt d'Évaluation Personnalisé</label>
+                    <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Votre Consigne d'Analyse Personnalisée</label>
                     <textarea x-model="agCustomPrompt" @input="window.BergagAPI?.setTenantItem ? window.BergagAPI.setTenantItem('bergag_ag_prompt', agCustomPrompt) : localStorage.setItem('bergag_ag_prompt', agCustomPrompt)" rows="3"
                               class="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"></textarea>
                 </div>
@@ -5094,7 +5095,7 @@
                                             <span>🎯 Catalogue d'Articles & Mots-Clés Prioritaires</span>
                                             <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-emerald-400" x-text="(currentSectorDetail.catalog || []).length + ' concepts'"></span>
                                         </h3>
-                                        <p class="text-[11px] text-slate-400">Chaque concept possède un poids qui détermine son impact sur le score de couverture et la recommandation GO</p>
+                                        <p class="text-[11px] text-slate-400">Chaque concept possède un poids qui détermine son impact sur le taux de couverture et l'avis Pertinent</p>
                                     </div>
                                     <button type="button" @click="showAddCatalogItemModal = true" class="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center gap-1 transition-all">
                                         <span>+</span> Ajouter Concept / Mot-Clé
@@ -5178,7 +5179,7 @@
                                         <h3 class="text-xs font-bold text-rose-300 uppercase tracking-wider flex items-center gap-1.5">
                                             <span>🚫 Mots-Clés d'Exclusion Négative (Veto Immédiat)</span>
                                         </h3>
-                                        <p class="text-[11px] text-slate-400">Tout avis contenant ces termes est automatiquement disqualifié en NO-GO pour ce secteur</p>
+                                        <p class="text-[11px] text-slate-400">Tout avis contenant ces termes est automatiquement écarté pour ce secteur</p>
                                     </div>
                                     <span class="text-[10px] font-mono text-rose-400 font-bold" x-text="(currentSectorDetail.negative_constraints?.keywords || []).length + ' exclus'"></span>
                                 </div>
@@ -5449,7 +5450,7 @@
 
 
 
-    <script src="/static/js/pages/feed.js?v=20261216c"></script>
+    <script src="/static/js/pages/feed.js?v=20261217a"></script>
 
 </body>
 

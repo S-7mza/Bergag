@@ -17,7 +17,7 @@
                               : (tender.xyz_evaluation?.priority_tier === 'P2'
                                   ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
                                   : 'bg-slate-800 border-slate-700 text-slate-300')"
-                          x-text="tender.xyz_evaluation?.priority_tier"></span>
+                          x-text="window.BergagLabels ? BergagLabels.priorityTier(tender.xyz_evaluation?.priority_tier) : tender.xyz_evaluation?.priority_tier"></span>
                 </div>
                 <button type="button" @click="aiSynthesisModalOpen = false"
                         class="px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs font-bold">✕</button>
@@ -27,7 +27,7 @@
                 <div class="flex flex-wrap items-center gap-1.5">
                     <span x-show="tender.xyz_evaluation"
                           class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold bg-indigo-500/10 border border-indigo-500/30 text-indigo-200"
-                          x-text="'Fit ' + Math.round(tender.xyz_evaluation?.technical_fit_x || 0) + '% · Val ' + Math.round(tender.xyz_evaluation?.commercial_value_y || 0) + '% · Gain ' + Math.round(tender.xyz_evaluation?.win_probability_z || 0) + '%'"></span>
+                          x-text="'Métier ' + Math.round(tender.xyz_evaluation?.technical_fit_x || 0) + '% · Valeur ' + Math.round(tender.xyz_evaluation?.commercial_value_y || 0) + '% · Gain ' + Math.round(tender.xyz_evaluation?.win_probability_z || 0) + '%'"></span>
                     <template x-for="(chip, cidx) in parseDecisionNote(tender).chips.filter(c => c.label !== 'Calibrage' && c.label !== 'Swipe' && c.label !== 'Nature')" :key="'mchip-' + cidx">
                         <span class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border bg-slate-900/90 border-slate-700/80 text-slate-300"
                               x-text="chip.label + ' · ' + chip.value"></span>
@@ -67,7 +67,7 @@
                         class="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold">Fermer</button>
                 <button type="button" @click="aiSynthesisModalOpen = false; (hasAiAnalysis ? openAiAnalysisResults() : runFullOfferAnalysis())"
                         class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">
-                    <span x-text="hasAiAnalysis ? '⚡ Consulter Étude IA' : (aoPromptText ? '✨ Ouvrir Étude IA' : '⚡ Étude IA (Prompt)')"></span>
+                    <span x-text="hasAiAnalysis ? '⚡ Consulter Étude IA' : (aoPromptText ? '✨ Ouvrir Étude IA' : '⚡ Lancer Étude IA')"></span>
                 </button>
             </div>
         </div>

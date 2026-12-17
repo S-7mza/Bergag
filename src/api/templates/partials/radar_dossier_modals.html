@@ -60,7 +60,7 @@
                                 <span class="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-200 font-mono font-bold text-[11px]" x-text="(competitorDossier.ao_summary?.count || 0) + ' AO'"></span>
                             </div>
                             <div class="text-base font-mono font-black text-white tabular-nums" x-text="Math.round(competitorDossier.ao_summary?.total_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
-                            <div class="text-[10px] font-mono text-slate-400" x-text="'Ticket moy. ' + Math.round(competitorDossier.ao_summary?.avg_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
+                            <div class="text-[10px] font-mono text-slate-400" x-text="'Montant moy. ' + Math.round(competitorDossier.ao_summary?.avg_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
                         </div>
                         <div class="bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-3 space-y-1">
                             <div class="flex items-center justify-between">
@@ -68,7 +68,7 @@
                                 <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-200 font-mono font-bold text-[11px]" x-text="(competitorDossier.bdc_summary?.count || 0) + ' BDC'"></span>
                             </div>
                             <div class="text-base font-mono font-black text-white tabular-nums" x-text="Math.round(competitorDossier.bdc_summary?.total_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
-                            <div class="text-[10px] font-mono text-slate-400" x-text="'Ticket moy. ' + Math.round(competitorDossier.bdc_summary?.avg_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
+                            <div class="text-[10px] font-mono text-slate-400" x-text="'Montant moy. ' + Math.round(competitorDossier.bdc_summary?.avg_mad || 0).toLocaleString('fr-FR') + ' DH'"></div>
                         </div>
                     </div>
 
@@ -159,7 +159,7 @@
                 <a x-show="buyerDossier?.buyer_name"
                    :href="'/radar/acheteur/' + encodeURIComponent(buyerDossier?.buyer_name || '')"
                    class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold shrink-0">
-                    📊 Dashboard 360° ↗
+                    📊 Fiche Complète 360° ↗
                 </a>
                 <button type="button"
                         x-show="buyerDossier?.buyer_name"

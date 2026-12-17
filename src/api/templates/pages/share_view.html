@@ -122,7 +122,7 @@
                                 'bg-rose-500/15 border-rose-500/50 text-rose-300': analysis.decision_verdict === 'NO-GO'
                              }">
                             <div class="text-[8px] font-mono uppercase tracking-wider opacity-80">Évaluation IA</div>
-                            <div class="text-xs font-black font-mono" x-text="analysis.decision_verdict + (analysis.match_score ? ' · ' + Math.round(analysis.match_score) + '%' : '')"></div>
+                            <div class="text-xs font-black font-mono" x-text="(window.BergagLabels ? BergagLabels.verdict(analysis.decision_verdict) : ({'GO':'Pertinent','CONSIDER':'À étudier','NO-GO':'Écarté'}[analysis.decision_verdict] || analysis.decision_verdict)) + (analysis.match_score ? ' · ' + Math.round(analysis.match_score) + '%' : '')"></div>
                         </div>
                     </template>
                 </div>
@@ -170,14 +170,14 @@
                 <template x-if="analysis">
                     <section class="space-y-3">
                         <div class="doc-section-title text-indigo-300">
-                            <span>§ I. Analyse IA, Stratégie &amp; Prompt Expert</span>
+                            <span>§ I. Analyse IA, Stratégie &amp; Trame Expert</span>
                         </div>
                         <div class="rounded-xl bg-slate-950/80 border border-indigo-500/30 p-4 space-y-3">
                             <p x-show="analysis.llm_reasoning" class="text-xs text-slate-200 leading-relaxed" x-text="analysis.llm_reasoning"></p>
 
                             <template x-if="analysis.antigravity_study">
                                 <div class="space-y-2 pt-2 border-t border-slate-800/80">
-                                    <div class="font-bold text-emerald-300" x-text="'Synthèse Studio Expert (' + (analysis.antigravity_study.priority_tier || 'P2') + ')'"></div>
+                                    <div class="font-bold text-emerald-300" x-text="'Synthèse Analyse IA (' + ({'P1':'Priorité 1','P2':'Priorité 2','P3':'Priorité 3'}[analysis.antigravity_study.priority_tier] || analysis.antigravity_study.priority_tier || 'Priorité 2') + ')'"></div>
                                     <ul class="space-y-1 text-[11px] text-slate-300">
                                         <template x-for="r in (analysis.antigravity_study.why_reasons || [])" :key="r">
                                             <li x-text="'• ' + r"></li>
@@ -198,11 +198,11 @@
                                 <div class="flex items-center justify-between gap-2">
                                     <button type="button" @click="showPrompt = !showPrompt"
                                             class="text-[11px] font-bold text-indigo-300 hover:text-indigo-200">
-                                        <span x-text="showPrompt ? '▾ Masquer le Prompt IA complet' : '▸ Afficher le Prompt IA complet (' + (analysis.expert_prompt?.length || 0).toLocaleString('fr-FR') + ' car.)'"></span>
+                                        <span x-text="showPrompt ? '▾ Masquer la Trame IA complète' : '▸ Afficher la Trame IA complète (' + (analysis.expert_prompt?.length || 0).toLocaleString('fr-FR') + ' car.)'"></span>
                                     </button>
                                     <button type="button" @click="copyPrompt()"
                                             class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold">
-                                        📋 Copier Prompt
+                                        📋 Copier Trame
                                     </button>
                                 </div>
                                 <pre x-show="showPrompt" x-cloak

@@ -364,7 +364,7 @@ function dossierPrepPage(portalId) {
             if (!this.extractionPrompt) return;
             try {
                 await navigator.clipboard.writeText(this.extractionPrompt);
-                Alpine.store('app').showToast('Prompt IA copié — collez-le dans ChatGPT/Claude/Gemini.', 'success');
+                Alpine.store('app').showToast('Trame IA copiée — collez-la dans ChatGPT/Claude/Gemini.', 'success');
             } catch (e) {
                 Alpine.store('app').showToast('Copie manuelle requise.', 'warning');
             }
