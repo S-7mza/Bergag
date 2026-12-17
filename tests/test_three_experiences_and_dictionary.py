@@ -523,3 +523,10 @@ def test_app_mobile_home_filter_sheet_spacing_and_shadow():
     # Filter badge / chips support publishedWithin=24h and urgency=1d,2d
     assert "'1d,2d':" in js
     assert "key: 'publishedWithin'" in js
+
+    # Prix & Marché (/radar) BDC/AO mobile switcher matches Offers page small bottom shadow and current app.css
+    radar_html = Path("src/api/templates/pages/radar.html").read_text(encoding="utf-8")
+    base_html = Path("src/api/templates/layouts/base.html").read_text(encoding="utf-8")
+    assert 'aria-label="Type de marché"' in radar_html
+    assert "bergag-hero-switcher" in radar_html
+    assert "app.css?v=20261217b" in base_html
