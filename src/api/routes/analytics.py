@@ -1096,11 +1096,11 @@ async def prewarm_radar_analytics_caches(
 
             results_by_key[ck] = await _warm_slot(ck, exp_type, ttl, _wrapped)
 
-        # Warm Top 3 competitors & Top 3 buyers 360° dossiers for instant drilldown
+        # Warm Top 2 competitors & Top 2 buyers 360° dossiers for instant drilldown
         if prewarm_dossiers:
             top_comps = results_by_key.get(comp_key)
             if isinstance(top_comps, list):
-                for row in top_comps[:3]:
+                for row in top_comps[:2]:
                     wname = str((row or {}).get("winner_name") or "").strip()
                     if not wname:
                         continue
@@ -1119,7 +1119,7 @@ async def prewarm_radar_analytics_caches(
 
             top_buyers = results_by_key.get(buyers_key)
             if isinstance(top_buyers, list):
-                for row in top_buyers[:3]:
+                for row in top_buyers[:2]:
                     bname = str((row or {}).get("buyer_name") or "").strip()
                     if not bname:
                         continue

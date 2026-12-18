@@ -15,6 +15,7 @@ from src.engine.competitor_radar import (
     sector_label_for_slug,
     _has_null_sector_slug,
     _is_ao_award_expr,
+    _is_bdc_award_expr,
     _is_postgres_session,
     _named_winner_expr,
     _resolve_award_source_type,
@@ -316,14 +317,13 @@ class BuyerRadar:
                 func.max(Tender.title).label("sample_title"),
             )
             .join(Buyer, Tender.buyer_id == Buyer.id)
-            .outerjoin(Award, Award.tender_id == Tender.portal_id)
             .where(Tender.status == "active")
             .where(Tender.deadline_at > now_utc)
         )
         if st_clean in ("bdc", "ao"):
             stmt = stmt.where(Tender.source_type == st_clean)
         if nature_expr is not None:
-            stmt = stmt.where(nature_expr)
+            stmt = stmt.outerjoin(Award, Award.tender_id == Tender.portal_id).where(nature_expr)
         if title_keyword and title_keyword.strip():
             stmt = stmt.where(Tender.title.ilike(f"%{title_keyword.strip()}%"))
         if buyer_keyword and buyer_keyword.strip():
@@ -643,6 +643,7 @@ class BuyerRadar:
         ])
 
         is_ao_expr = _is_ao_award_expr()
+        is_bdc_expr = _is_bdc_award_expr()
         if months and int(months) > 0 and not year:
             cutoff = datetime.now(timezone.utc) - timedelta(days=int(months) * 30)
             date_preds: List[Any] = [Award.published_at >= cutoff]
@@ -658,7 +659,7 @@ class BuyerRadar:
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
-            .where(~is_ao_expr)
+            .where(is_bdc_expr)
             .where(*date_preds)
         )
 
@@ -755,7 +756,7 @@ class BuyerRadar:
                 .outerjoin(Tender, Award.tender_id == Tender.portal_id)
                 .where(Award.buyer_name_raw.in_(buyer_names))
                 .where(Award.status == "Attribué")
-                .where(~is_ao_expr)
+                .where(is_bdc_expr)
                 .where(*date_preds)
             )
             if title_keyword and title_keyword.strip():
@@ -2039,6 +2040,7 @@ class BuyerRadar:
                 stmt = stmt.where(Tender.published_at >= cutoff)
         else:
             is_ao_expr = _is_ao_award_expr()
+            is_bdc_expr = _is_bdc_award_expr()
             stmt = (
                 select(
                     extract("month", Award.published_at).label("month"),
@@ -2056,7 +2058,7 @@ class BuyerRadar:
             if st_clean == "ao":
                 stmt = stmt.where(is_ao_expr)
             elif st_clean == "bdc":
-                stmt = stmt.where(~is_ao_expr)
+                stmt = stmt.where(is_bdc_expr)
             if nature_expr is not None:
                 stmt = stmt.where(nature_expr)
             if title_keyword and title_keyword.strip():

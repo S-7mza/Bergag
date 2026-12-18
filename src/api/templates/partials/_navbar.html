@@ -26,7 +26,7 @@
                             id="radar-sector-dropdown-btn"
                             @click="sectorDropdownOpen = !sectorDropdownOpen; if (sectorDropdownOpen && availableProfiles.length === 0) loadAvailableProfiles()"
                             :aria-expanded="sectorDropdownOpen ? 'true' : 'false'"
-                            class="flex items-center bg-slate-950 hover:bg-slate-900 px-3 py-1.5 rounded-xl border text-xs shadow-sm transition-all text-white gap-2 max-w-[230px] lg:max-w-[300px]"
+                            class="h-10 flex items-center bg-slate-950 hover:bg-slate-900 px-3 rounded-xl border text-xs shadow-sm transition-all text-white gap-2 max-w-[230px] lg:max-w-[300px]"
                             :class="(oppFilters.profileId && oppFilters.profileId !== 'all') ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-slate-800 hover:border-slate-700'">
                         <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <use :href="profileIconHref(oppFilters.profileId || 'all')"/>
@@ -99,7 +99,7 @@
             <div x-show="$store.app.isAuthenticated" x-cloak class="relative">
                 <button type="button"
                         @click="$store.notifications && $store.notifications.togglePopover()"
-                        class="bergag-bell-btn w-9 h-9 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/40 flex items-center justify-center text-slate-200 transition-colors tap-scale"
+                        class="bergag-bell-btn w-10 h-10 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/40 flex items-center justify-center text-slate-200 transition-colors tap-scale"
                         :aria-label="'Notifications' + (($store.notifications?.unreadCount || 0) > 0 ? ' (' + $store.notifications.unreadCount + ' non lues)' : '')"
                         title="Centre de Notifications">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
@@ -300,8 +300,8 @@
                     x-show="$store.app.isAuthenticated || !$store.app.authLoading" x-cloak
                     @click="$store.app.openAuthModal()"
                     title="Mon Profil, Compte &amp; Connexion"
-                    class="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 transition-all tap-scale">
-                <div class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs uppercase shadow-sm"
+                    class="h-10 flex items-center gap-2.5 px-2.5 sm:px-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 transition-all tap-scale">
+                <div class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs uppercase shadow-sm shrink-0"
                      :class="{
                         'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30': $store.app.isAuthenticated && $store.app.currentUser.role === 'admin',
                         'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30': $store.app.isAuthenticated && $store.app.currentUser.role === 'analyst',
@@ -310,10 +310,10 @@
                      }"
                      x-text="$store.app.isAuthenticated && $store.app.currentUser.full_name ? $store.app.currentUser.full_name.substring(0, 2) : '🔐'">
                 </div>
-                <div class="text-left text-xs hidden sm:block">
+                <div class="text-left text-xs hidden sm:block leading-tight">
                     <div class="font-bold text-white text-[12px] leading-tight"
                          x-text="$store.app.isAuthenticated ? $store.app.currentUser.full_name : 'Connexion'"></div>
-                    <div class="text-[10px] text-slate-400 flex items-center gap-1">
+                    <div class="text-[10px] leading-tight text-slate-400 flex items-center gap-1">
                         <span class="uppercase font-semibold"
                               :class="{
                                   'text-emerald-400': $store.app.isAuthenticated && $store.app.currentUser.role === 'admin',

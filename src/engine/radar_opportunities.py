@@ -32,7 +32,13 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
-from src.engine.competitor_radar import AO_PLACEHOLDER_WINNER, _is_ao_award_expr, sector_catalog_version, sector_label_for_slug
+from src.engine.competitor_radar import (
+    AO_PLACEHOLDER_WINNER,
+    _is_ao_award_expr,
+    _is_bdc_award_expr,
+    sector_catalog_version,
+    sector_label_for_slug,
+)
 from src.engine.url_slugs import build_clean_offers_url
 from src.engine.lexical_matcher import (
     LexicalMatcher,
@@ -1995,9 +2001,7 @@ async def _fetch_award_rows_for_opportunities(
     else:
         # Index-friendly BDC predicate; `is_non_company_winner()` filters phrase noise in Python
         # instead of forcing 10x leading-wildcard NOT ILIKE scans inside PostgreSQL.
-        filters.append(or_(Award.tender_id.is_(None), Award.tender_id < 10_000_000_000))
-        filters.append(~Award.compound_ref_key.like("AO:%"))
-        filters.append(or_(Tender.source_type.is_(None), Tender.source_type != "ao"))
+        filters.append(_is_bdc_award_expr())
         filters.append(Award.winner_name.notin_(["", "-", "—", AO_PLACEHOLDER_WINNER]))
 
     stmt = (
@@ -2339,7 +2343,7 @@ async def _get_prepared_dataset_for_opportunities(
                     target_r_key = full_redis_key
             if r_hit is not None:
                 _OPP_DATASET_CACHE[target_mem_key] = (time.monotonic(), r_hit)
-                return await _finalize_mem(r_hit, save_redis_key=(target_r_key if need_segments else None))
+                return await _finalize_mem(r_hit)
 
         for old_k in [k for k in list(_OPP_DATASET_CACHE.keys()) if k.startswith(f"{st_clean}:") and not k.endswith(f":{epoch}:48m") and not k.endswith(f":{epoch}:full")]:
             _OPP_DATASET_CACHE.pop(old_k, None)

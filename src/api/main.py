@@ -367,7 +367,7 @@ async def _background_prewarm_feed_caches():
     from src.workers.tasks import task_prewarm_platform_caches
     await asyncio.sleep(3)
     try:
-        await task_prewarm_platform_caches({}, scope="all", recompute_niche_stats=False)
+        await task_prewarm_platform_caches({}, scope="all", recompute_niche_stats=False, split_secondary=True)
     except Exception as e:
         logger.debug(f"Startup platform cache prewarm skipped: {e}")
 

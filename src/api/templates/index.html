@@ -462,7 +462,7 @@
                     <div class="hidden sm:flex items-center gap-1.5">
                         <div class="relative">
                             <button type="button" @click="sectorDropdownOpen = !sectorDropdownOpen"
-                                    class="flex items-center bg-slate-950 hover:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-800 hover:border-slate-700 text-xs shadow-sm transition-all text-white gap-2 max-w-[205px] lg:max-w-[280px]">
+                                    class="h-10 flex items-center bg-slate-950 hover:bg-slate-900 px-3 rounded-xl border border-slate-800 hover:border-slate-700 text-xs shadow-sm transition-all text-white gap-2 max-w-[205px] lg:max-w-[280px]">
                                 <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                     <use :href="profileIconHref(selectedProfile)"/>
                                 </svg>
@@ -546,7 +546,7 @@
                     <div x-show="isAuthenticated" x-cloak class="relative">
                         <button type="button"
                                 @click="$store.notifications && $store.notifications.togglePopover()"
-                                class="bergag-bell-btn w-9 h-9 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/40 flex items-center justify-center text-slate-200 transition-colors tap-scale"
+                                class="bergag-bell-btn w-10 h-10 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/40 flex items-center justify-center text-slate-200 transition-colors tap-scale"
                                 :aria-label="'Notifications' + (($store.notifications?.unreadCount || 0) > 0 ? ' (' + $store.notifications.unreadCount + ' non lues)' : '')"
                                 title="Centre de Notifications (Nouvelles Offres, Résultats &amp; Annulations)">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
@@ -734,9 +734,9 @@
 
                     <!-- User Account / Authentication Pill -->
 
-                    <button @click="authModalOpen = true; showLoginForm = !isAuthenticated" class="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 transition-all">
+                    <button @click="authModalOpen = true; showLoginForm = !isAuthenticated" class="h-10 flex items-center gap-2.5 px-2.5 sm:px-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 transition-all">
 
-                        <div class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs uppercase shadow-sm"
+                        <div class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs uppercase shadow-sm shrink-0"
 
                              :class="{
 
@@ -754,11 +754,11 @@
 
                         </div>
 
-                        <div class="text-left text-xs hidden sm:block">
+                        <div class="text-left text-xs hidden sm:block leading-tight">
 
                             <div class="font-bold text-white text-[12px] leading-tight" x-text="isAuthenticated ? currentUser.full_name : 'Connexion'"></div>
 
-                            <div class="text-[10px] text-slate-400 flex items-center gap-1">
+                            <div class="text-[10px] leading-tight text-slate-400 flex items-center gap-1">
 
                                 <span class="uppercase font-semibold"
                                       :class="{

@@ -1765,7 +1765,7 @@ async def task_prewarm_platform_caches(
     from src.api.routes.analytics import get_market_pulse, prewarm_radar_analytics_caches
     from src.api.routes.feed import _all_prewarm_targets, prewarm_feed_caches
     from src.api.routes.radar_opportunities import prewarm_radar_opportunities_cache
-    from src.core.redis_bus import QUEUE_FAST, enqueue_job, get_radar_cache_epoch, set_cached_json
+    from src.core.redis_bus import QUEUE_FAST, enqueue_job, get_cached_json, get_radar_cache_epoch, set_cached_json
     from src.database.session import async_session_factory
     from src.engine.radar_opportunities import refresh_radar_niche_stats
     from src.ingestion.awards.auditor import AwardsAuditor
@@ -1784,12 +1784,13 @@ async def task_prewarm_platform_caches(
         # 1. Warm telemetry (`market-pulse` + `awards/stats`) immediately (< 50ms)
         try:
             async with async_session_factory() as session:
-                if want_analytics or recompute_niche_stats:
+                if want_analytics and (recompute_niche_stats or not await get_cached_json("bergag:awards_global_stats")):
                     await _refresh_mv_awards_global_stats(session)
                 await get_market_pulse(StarletteResponse(), session=session)
                 stats_res = await AwardsAuditor(session).get_stats()
                 radar_ep = await get_radar_cache_epoch()
                 if isinstance(stats_res, dict):
+                    await set_cached_json("bergag:awards_global_stats", stats_res, ttl_seconds=1800)
                     await set_cached_json(f"bergag:radar:e:{radar_ep}:awards_global_stats", stats_res, ttl_seconds=3600)
         except Exception as e_pulse:
             logger.debug(f"[PlatformPrewarm] Telemetry warm skipped: {e_pulse}")
@@ -1798,12 +1799,13 @@ async def task_prewarm_platform_caches(
         if want_opp or want_analytics:
             async with async_session_factory() as session:
                 if want_opp:
+                    opp_sources = ("bdc",) if split_secondary else ("bdc", "ao")
                     opp_modes = ("overall", "rolling") if split_secondary else ("overall", "rolling", "year", "active")
-                    opp_levels = ("segment", "sector") if split_secondary else ("segment", "sector", "region")
+                    opp_levels = ("segment",) if split_secondary else ("segment", "sector", "region")
                     warmed_opp = int(
                         await prewarm_radar_opportunities_cache(
                             session,
-                            source_types=("bdc", "ao"),
+                            source_types=opp_sources,
                             levels=opp_levels,
                             window=12,
                             modes=opp_modes,

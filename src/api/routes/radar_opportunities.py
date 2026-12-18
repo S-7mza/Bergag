@@ -877,7 +877,7 @@ async def _collect_prewarm_profile_ids(
 
     if "special_ai_hybrid" not in seen:
         ordered.append("special_ai_hybrid")
-    return ordered[:8]
+    return ordered[:5]
 
 
 async def prewarm_radar_opportunities_cache(
@@ -902,12 +902,14 @@ async def prewarm_radar_opportunities_cache(
     target_profiles = await _collect_prewarm_profile_ids(session, tid_str, explicit_profiles=profile_ids)
     cur_year = datetime.now(timezone.utc).astimezone(MOROCCO_TZ).year
 
-    # Order `overall` before `rolling`/`year`/`active` so the full dataset warms once and serves 48m in-memory/Redis
+    # Order `overall` before `rolling`/`year`/`active` when included so full dataset warms once,
+    # and always put `segment` before `sector`/`region` so `_seg_identity` is computed and uploaded once.
     ordered_modes = [m for m in ("overall", "rolling", "year", "active") if m in modes] or ["rolling"]
+    ordered_levels = tuple(l for l in ("segment", "sector", "region") if l in levels) or ("segment",)
 
     for st in source_types:
         for mode_val in ordered_modes:
-            mode_levels = levels if mode_val == "rolling" else tuple(l for l in levels if l in ("segment", "sector"))
+            mode_levels = ordered_levels if mode_val == "rolling" else tuple(l for l in ordered_levels if l in ("segment", "sector"))
             year_val = cur_year if mode_val == "year" else None
             for lvl in mode_levels:
                 if mode_val != "active":

@@ -14,12 +14,14 @@ import hashlib
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from sqlalchemy import and_, case, desc, func, or_, select
+from sqlalchemy import and_, case, desc, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.competitor_radar import (
+    _fast_named_winner_expr,
     _has_null_sector_slug,
     _is_ao_award_expr,
+    _is_bdc_award_expr,
     _is_postgres_session,
     _named_winner_expr,
     _safe_int_col,
@@ -283,13 +285,15 @@ class RadarSegmentationEngine:
         has_null_sec = await _has_null_sector_slug(self.session) if is_pg else True
         nature_expr = build_nature_filter_expr(nature, include_legacy_fallback=has_null_sec)
         is_ao_expr = _is_ao_award_expr()
-        named_expr = _named_winner_expr()
+        is_bdc_expr = _is_bdc_award_expr()
+        named_expr = _fast_named_winner_expr()
+        strict_named_expr = _named_winner_expr(is_pg=is_pg)
 
         base_filters: List[Any] = [Award.status == "Attribué"]
         if st_clean == "ao":
             base_filters.append(is_ao_expr)
         elif st_clean == "bdc":
-            base_filters.append(~is_ao_expr)
+            base_filters.append(is_bdc_expr)
         if nature_expr is not None:
             base_filters.append(nature_expr)
         if keyword and keyword.strip():
@@ -316,20 +320,25 @@ class RadarSegmentationEngine:
         published_amt_sum_expr = func.coalesce(func.sum(case((is_published_amt, Award.amount_ttc), else_=0)), 0)
         devis_pos_expr = case((Award.devis_received_count > 0, Award.devis_received_count), else_=None)
         is_comparable_ttc = or_(Award.tax_basis.is_(None), Award.tax_basis == "ttc")
-        disc_expr = case(
-            (and_(is_published_amt, is_comparable_ttc, AoDetail.estimation_mad > 0), ((Award.amount_ttc - AoDetail.estimation_mad) / AoDetail.estimation_mad) * 100.0),
-            else_=None,
-        )
+        need_ao_detail = st_clean != "bdc"
+        if need_ao_detail:
+            disc_expr = case(
+                (and_(is_published_amt, is_comparable_ttc, AoDetail.estimation_mad > 0), ((Award.amount_ttc - AoDetail.estimation_mad) / AoDetail.estimation_mad) * 100.0),
+                else_=None,
+            )
+            extreme_disc_expr = case(
+                (and_(is_published_amt, AoDetail.estimation_mad > 0, or_(disc_expr < -30.0, disc_expr > 20.0)), 1),
+                else_=0,
+            )
+        else:
+            disc_expr = literal(None)
+            extreme_disc_expr = literal(0)
         near_ceil_expr = case(
-            (and_(~is_ao_expr, is_published_amt, Award.amount_ttc >= 450_000.0, Award.amount_ttc <= LEGAL_BDC_CEILING_MAD), 1),
+            (and_(is_bdc_expr, is_published_amt, Award.amount_ttc >= 450_000.0, Award.amount_ttc <= LEGAL_BDC_CEILING_MAD), 1),
             else_=0,
         )
         over_cap_expr = case(
-            (and_(~is_ao_expr, is_published_amt, Award.amount_ttc > LEGAL_BDC_CEILING_MAD), 1),
-            else_=0,
-        )
-        extreme_disc_expr = case(
-            (and_(is_published_amt, AoDetail.estimation_mad > 0, or_(disc_expr < -30.0, disc_expr > 20.0)), 1),
+            (and_(is_bdc_expr, is_published_amt, Award.amount_ttc > LEGAL_BDC_CEILING_MAD), 1),
             else_=0,
         )
 
@@ -354,8 +363,11 @@ class RadarSegmentationEngine:
                 func.sum(extreme_disc_expr).label("extreme_discount_cnt"),
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-            .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
-            .where(*base_filters)
+        )
+        if need_ao_detail:
+            comp_stmt = comp_stmt.outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+        comp_stmt = (
+            comp_stmt.where(*base_filters)
             .where(named_expr)
             .group_by(canon_w_expr)
             .order_by(desc("total_wins"), desc("total_mad"))
@@ -376,14 +388,17 @@ class RadarSegmentationEngine:
                 func.avg(devis_pos_expr).label("avg_devis"),
                 func.sum(case((Award.devis_received_count == 1, 1), else_=0)).label("single_devis_cnt"),
                 func.sum(case((Award.devis_received_count >= 5, 1), else_=0)).label("high_comp_cnt"),
-                func.count(func.distinct(case((named_expr, canon_w_expr), else_=None))).label("distinct_winners"),
+                func.count(func.distinct(case((strict_named_expr, canon_w_expr), else_=None))).label("distinct_winners"),
                 func.sum(near_ceil_expr).label("near_ceiling_bdc"),
                 func.sum(over_cap_expr).label("over_cap_bdc"),
                 func.sum(extreme_disc_expr).label("extreme_discount_cnt"),
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
-            .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
-            .where(*base_filters)
+        )
+        if need_ao_detail:
+            buyer_stmt = buyer_stmt.outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+        buyer_stmt = (
+            buyer_stmt.where(*base_filters)
             .group_by(Award.buyer_name_raw)
             .order_by(desc("total_contracts"), desc("total_mad"))
         )
@@ -423,7 +438,7 @@ class RadarSegmentationEngine:
                 )
                 .outerjoin(Tender, Award.tender_id == Tender.portal_id)
                 .where(Award.status == "Attribué")
-                .where(~is_ao_expr)
+                .where(is_bdc_expr)
                 .where(Award.sector_slug.isnot(None))
                 .where(Award.amount_ttc > 0)
                 .where(or_(Award.amount_status.is_(None), Award.amount_status != "estimated"))

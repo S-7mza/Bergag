@@ -16,8 +16,27 @@ AO_PLACEHOLDER_WINNER = "Attribué (Voir Avis AO)"
 PROFILE_ROW_CAP = 5000
 
 
-def _named_winner_expr():
+_NON_COMPANY_WINNER_PG_REGEX = (
+    r"plus avantageuse|moins[- ]disant|mieux[- ]disant|"
+    r"crit[eè]re d.?attribution|mode d.?attribution|offre retenue|voir avis ao"
+)
+
+
+def _fast_named_winner_expr():
+    """Lightweight index-friendly SQL pre-filter excluding empty and static placeholder winner names."""
+    return and_(
+        Award.winner_name.isnot(None),
+        Award.winner_name.notin_(["", "-", "—", AO_PLACEHOLDER_WINNER]),
+    )
+
+
+def _named_winner_expr(*, is_pg: Optional[bool] = None):
     """SQLAlchemy filter keeping real company winners and excluding placeholders/evaluation criteria."""
+    if is_pg:
+        return and_(
+            _fast_named_winner_expr(),
+            ~Award.winner_name.op("~*")(_NON_COMPANY_WINNER_PG_REGEX),
+        )
     return and_(
         Award.winner_name != "",
         Award.winner_name != "-",
@@ -52,6 +71,15 @@ def _is_ao_award_expr():
         func.coalesce(Tender.source_type, "") == "ao",
         func.coalesce(Award.compound_ref_key, "").like("AO:%"),
         func.coalesce(Award.tender_id, 0) >= 10_000_000_000,
+    )
+
+
+def _is_bdc_award_expr():
+    """Index-friendly SQLAlchemy NULL-safe expression identifying BDC awards without wrapping columns in COALESCE."""
+    return and_(
+        or_(Tender.source_type.is_(None), Tender.source_type != "ao"),
+        or_(Award.compound_ref_key.is_(None), ~Award.compound_ref_key.like("AO:%")),
+        or_(Award.tender_id.is_(None), Award.tender_id < 10_000_000_000),
     )
 
 
@@ -1153,6 +1181,7 @@ class CompetitorRadar:
         procurement nature/section, time window, source_type (all/ao/bdc), and sort metric.
         """
         is_ao_expr = _is_ao_award_expr()
+        is_bdc_expr = _is_bdc_award_expr()
         is_pg = _is_postgres_session(self.session)
         group_expr = (
             func.coalesce(func.nullif(Award.winner_key, ""), Award.winner_name)
@@ -1176,14 +1205,14 @@ class CompetitorRadar:
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
             .where(Award.status == "Attribué")
-            .where(_named_winner_expr())
+            .where(_named_winner_expr(is_pg=is_pg))
         )
 
         st_clean = (source_type or "all").strip().lower()
         if st_clean == "ao":
             stmt = stmt.where(is_ao_expr)
         elif st_clean == "bdc":
-            stmt = stmt.where(~is_ao_expr)
+            stmt = stmt.where(is_bdc_expr)
 
         nature_clean = (nature or "").strip()
         has_filters = any([
@@ -1901,6 +1930,7 @@ class CompetitorRadar:
     ) -> Dict[str, Any]:
         """Aggregates volume, average ticket, competition (`avg_devis`), and 12-month seasonality per sector."""
         is_ao_expr = _is_ao_award_expr()
+        is_bdc_expr = _is_bdc_award_expr()
         st_clean = (source_type or "bdc").strip().lower()
         base_filters = [
             Award.status == "Attribué",
@@ -1908,11 +1938,11 @@ class CompetitorRadar:
         # Exclude placeholder/blank winners for BDCs; for AO/all keep placeholder AO awards
         # in market volume & attribution counts while excluding them from distinct_winners.
         if st_clean == "bdc":
-            base_filters.append(_named_winner_expr())
+            base_filters.append(_fast_named_winner_expr())
         if st_clean == "ao":
             base_filters.append(is_ao_expr)
         elif st_clean == "bdc":
-            base_filters.append(~is_ao_expr)
+            base_filters.append(is_bdc_expr)
 
         if title_keyword and title_keyword.strip():
             base_filters.append(Award.title_raw.ilike(f"%{title_keyword.strip()}%"))
@@ -2225,7 +2255,7 @@ class CompetitorRadar:
             .where(Award.sector_slug.isnot(None))
             .group_by(Award.sector_slug, mo_expr)
         )
-        named_w_expr = case((_named_winner_expr(), canon_w_expr), else_=None)
+        named_w_expr = case((_named_winner_expr(is_pg=True), canon_w_expr), else_=None)
         distinct_stmt = (
             select(
                 Award.sector_slug.label("sector_slug"),
@@ -2367,9 +2397,11 @@ class CompetitorRadar:
         Trust indicators for every Radar figure: how much of the data is classified,
         priced, attributed to a named & canonical company, and how fresh the enrichment is.
         """
+        is_pg = _is_postgres_session(self.session)
         is_ao_expr = _is_ao_award_expr()
+        is_bdc_expr = _is_bdc_award_expr()
         version = sector_catalog_version()
-        named = _named_winner_expr()
+        named = _named_winner_expr(is_pg=is_pg)
         now_utc = datetime.now(timezone.utc)
         future_cutoff = now_utc + timedelta(days=2)
 
@@ -2384,7 +2416,7 @@ class CompetitorRadar:
                 func.sum(case((Award.sector_confidence < 0.6, 1), else_=0)).label("low_confidence"),
                 func.count(func.distinct(case((named, Award.winner_name), else_=None))).label("raw_winners"),
                 func.count(func.distinct(Award.winner_key)).label("canonical_winners"),
-                func.sum(case((and_(~is_ao_expr, Award.amount_ttc > 500000), 1), else_=0)).label("bdc_over_cap"),
+                func.sum(case((and_(is_bdc_expr, Award.amount_ttc > 500000), 1), else_=0)).label("bdc_over_cap"),
                 func.sum(
                     case(
                         (
@@ -2409,8 +2441,8 @@ class CompetitorRadar:
                             and_(
                                 Tender.source_type == "bdc",
                                 or_(
-                                    func.coalesce(Award.compound_ref_key, "").like("AO:%"),
-                                    func.coalesce(Award.tender_id, 0) >= 10_000_000_000,
+                                    Award.compound_ref_key.like("AO:%"),
+                                    Award.tender_id >= 10_000_000_000,
                                 ),
                             ),
                             1,
@@ -2427,7 +2459,7 @@ class CompetitorRadar:
         if st_clean == "ao":
             base = base.where(is_ao_expr)
         elif st_clean == "bdc":
-            base = base.where(~is_ao_expr)
+            base = base.where(is_bdc_expr)
 
         row = (await self.session.execute(base)).first()
 
@@ -2452,7 +2484,7 @@ class CompetitorRadar:
         if st_clean == "ao":
             unc_stmt = unc_stmt.where(is_ao_expr)
         elif st_clean == "bdc":
-            unc_stmt = unc_stmt.where(~is_ao_expr)
+            unc_stmt = unc_stmt.where(is_bdc_expr)
         unc_rows = (await self.session.execute(unc_stmt)).all()
 
         not_enriched = _i("not_enriched")

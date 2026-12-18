@@ -483,3 +483,51 @@ async def test_split_prewarm_and_redis_feed_pool_roundtrip(monkeypatch):
         assert m_ana.call_args.kwargs["prewarm_segmentation"] is False
         m_enq.assert_awaited()
         assert m_enq.call_args.args[0] == "task_prewarm_secondary_caches"
+
+
+@pytest.mark.asyncio
+async def test_opp_dataset_redis_hit_does_not_reupload_blob(monkeypatch):
+    """Verifies cold-worker Redis hits with `_seg_identity` already present do not re-compress/re-upload `opp_ds`."""
+    from datetime import datetime, timezone
+    from src.engine import radar_opportunities as ro
+
+    ro.clear_radar_opportunities_process_cache()
+    prepared_sample = [
+        {
+            "_prepared": True,
+            "source_type": "bdc",
+            "dt_local": datetime(2026, 6, 1, 10, 0, tzinfo=timezone.utc),
+            "amount_ttc": 120000.0,
+            "devis_received_count": 3,
+            "buyer_key": "chu rabat",
+            "buyer_name_raw": "CHU Rabat",
+            "winner_canon": "disway",
+            "winner_name": "DISWAY",
+            "region": "Rabat-Sale-Kenitra",
+            "category": "Fournitures",
+            "legal_nature_code": "fourniture_materiel_informatique",
+            "sector_slug": "it_hardware",
+            "title_raw": "Achat ordinateurs portables",
+            "prestation_type": "Fournitures",
+            "_sec_identity": ("it_hardware", "Informatique & Réseaux", False),
+            "_seg_identity": ("fourniture_materiel_informatique", "Matériel Informatique", False),
+        }
+    ]
+    monkeypatch.setenv("BERGAG_ENABLE_REDIS_CACHE_TEST", "1")
+    with (
+        patch("src.core.redis_bus.get_radar_cache_epoch", new_callable=AsyncMock, return_value="ep-hit"),
+        patch.object(ro, "_load_opp_dataset_from_redis", new_callable=AsyncMock, return_value=prepared_sample) as m_load,
+        patch.object(ro, "_save_opp_dataset_to_redis", new_callable=AsyncMock, return_value=True) as m_save,
+    ):
+        rows = await ro._get_prepared_dataset_for_opportunities(
+            AsyncMock(),
+            source_type="bdc",
+            window_months=12,
+            level="segment",
+            include_full_history=False,
+            use_process_cache=True,
+        )
+        assert len(rows) == 1
+        m_load.assert_awaited_once()
+        m_save.assert_not_awaited()
+    ro.clear_radar_opportunities_process_cache()
