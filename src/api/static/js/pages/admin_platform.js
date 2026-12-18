@@ -92,7 +92,11 @@ window.adminPlatformPage = function () {
                 if (cRes.ok) this.contactRequests = await cRes.json();
                 if (pRes.ok) {
                     const pData = await pRes.json();
-                    this.availableProfiles = Array.isArray(pData) ? pData : (pData.profiles || []);
+                    const rawList = Array.isArray(pData) ? pData : (pData.profiles || []);
+                    this.availableProfiles = rawList.map((p) => ({
+                        ...p,
+                        name: p.profile_name || p.name || p.id,
+                    }));
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur lors du chargement des données plateforme.', 'error');
@@ -145,9 +149,14 @@ window.adminPlatformPage = function () {
             return found ? found.company_name : String(tid || '').slice(0, 8);
         },
 
-        sectorLabel(slug) {
+        sectorLabel(slug, tenant = null) {
             const found = this.availableProfiles.find((p) => p.id === slug);
-            return found ? found.name : (slug || '—');
+            if (found) return found.profile_name || found.name || slug;
+            const fromTenant = Array.isArray(tenant?.active_profiles)
+                ? tenant.active_profiles.find((ap) => ap.slug === slug)
+                : null;
+            if (fromTenant) return fromTenant.name || slug;
+            return slug || '—';
         },
 
         planBadgeClass(t) {

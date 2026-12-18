@@ -3,7 +3,7 @@
 {% block title %}Super-Admin SaaS &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_platform.js?v=20261216a"></script>
+<script src="/static/js/pages/admin_platform.js?v=20261218b"></script>
 {% endblock %}
 
 {% block admin_content %}
@@ -105,7 +105,7 @@
                             </div>
                             <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
                                 <span>Admin : <strong class="text-slate-200" x-text="t.primary_admin_email || '—'"></strong></span>
-                                <span>Secteur : <strong class="text-emerald-300" x-text="sectorLabel(t.primary_sector)"></strong></span>
+                                <span>Secteur : <strong class="text-emerald-300" x-text="sectorLabel(t.primary_sector, t)"></strong></span>
                                 <span>Utilisateurs : <strong class="text-slate-200" x-text="t.active_users_count + '/' + t.users_count"></strong></span>
                                 <span x-show="t.trial_ends_at">Fin essai : <strong class="text-slate-200" x-text="formatDate(t.trial_ends_at)"></strong></span>
                                 <span x-show="t.company_details?.ice">ICE : <strong class="text-slate-200" x-text="t.company_details.ice"></strong></span>
@@ -187,7 +187,7 @@
                                 <select @change="updateUserField(u, { default_profile: $event.target.value })"
                                         class="bg-[#0a0c10] border border-white/10 rounded-lg px-2 py-1 text-xs text-white max-w-[200px]">
                                     <template x-for="p in availableProfiles" :key="'up-' + u.email + '-' + p.id">
-                                        <option :value="p.id" :selected="u.default_profile === p.id" x-text="p.name"></option>
+                                        <option :value="p.id" :selected="u.default_profile === p.id" x-text="p.profile_name || p.name || p.id"></option>
                                     </template>
                                 </select>
                             </td>
@@ -278,7 +278,7 @@
                         <label class="block text-[11px] text-slate-400 mb-1">Secteur principal</label>
                         <select x-model="profileForm.primary_sector" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white">
                             <template x-for="p in availableProfiles" :key="'mp-' + p.id">
-                                <option :value="p.id" x-text="p.name"></option>
+                                <option :value="p.id" :selected="p.id === profileForm.primary_sector" x-text="p.profile_name || p.name || p.id"></option>
                             </template>
                         </select>
                     </div>
@@ -313,7 +313,7 @@
                     <template x-for="p in availableProfiles" :key="'ap-' + p.id">
                         <label class="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
                             <input type="checkbox" :checked="profileForm.allowed_profiles.includes(p.id)" @change="toggleAllowedProfile(p.id)" />
-                            <span class="truncate" x-text="p.name"></span>
+                            <span class="truncate" x-text="p.profile_name || p.name || p.id"></span>
                         </label>
                     </template>
                 </div>
