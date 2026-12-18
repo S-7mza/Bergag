@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.core.redis_bus import (
     QUEUE_CRAWL,
@@ -1361,6 +1361,7 @@ async def _schedule_boot_prewarm_once(delay_seconds: int = 8) -> bool:
         "task_prewarm_platform_caches",
         scope="all",
         recompute_niche_stats=False,
+        split_secondary=True,
         queue_name=QUEUE_FAST,
         _defer_by=timedelta(seconds=delay_seconds),
     )
@@ -1492,15 +1493,19 @@ async def task_run_lifecycle_housekeeping(ctx: Dict[str, Any]) -> Dict[str, Any]
     }
 
 
-async def task_send_daily_digest(ctx: Dict[str, Any], tenant_id: Optional[str] = None) -> Dict[str, Any]:
-    """ARQ fast-queue task for dispatching the daily procurement digest per tenant."""
+async def task_send_daily_digest(
+    ctx: Dict[str, Any],
+    tenant_id: Optional[str] = None,
+    scheduled_only: bool = False,
+) -> Dict[str, Any]:
+    """ARQ fast-queue task for dispatching the daily/scheduled procurement digest per tenant."""
     from src.scheduler.jobs import run_daily_digest_job
 
     job_id = str(ctx.get("job_id") or "")
     if job_id:
         await update_job_state(job_id, status="in_progress", progress=30, message="Envoi du digest quotidien...", tenant_id=tenant_id)
 
-    res = await run_daily_digest_job(tenant_id=tenant_id)
+    res = await run_daily_digest_job(tenant_id=tenant_id, scheduled_only=scheduled_only)
     if job_id:
         await update_job_state(job_id, status="complete", progress=100, message="Digest envoyé", result=res, tenant_id=tenant_id)
     return res
@@ -1708,6 +1713,40 @@ async def _refresh_mv_awards_global_stats(session: Any) -> None:
         pass
 
 
+async def _collect_priority_feed_targets(session: Any, explicit_profile: Optional[str] = None) -> List[Tuple[str, str]]:
+    """Orders active users' default profiles (+ `special_ai_hybrid` & `all`) ahead of cold bulk targets."""
+    if explicit_profile:
+        return [(explicit_profile, "bdc"), (explicit_profile, "ao")]
+    ordered_pids: List[str] = []
+    seen: set[str] = set()
+    try:
+        from sqlalchemy import select
+        from src.models.user import User as UserModel
+
+        rows = (
+            await session.execute(
+                select(UserModel.default_profile).where(UserModel.default_profile.is_not(None)).distinct()
+            )
+        ).scalars().all()
+        for raw_pid in rows:
+            p = str(raw_pid or "").strip()
+            if p and p not in seen:
+                seen.add(p)
+                ordered_pids.append(p)
+    except Exception:
+        pass
+    for fallback_pid in ("special_ai_hybrid", "it_hardware", "all"):
+        if fallback_pid not in seen:
+            seen.add(fallback_pid)
+            ordered_pids.append(fallback_pid)
+    targets: List[Tuple[str, str]] = []
+    for pid in ordered_pids[:6]:
+        targets.append((pid, "bdc"))
+    for pid in ordered_pids[:3]:
+        targets.append((pid, "ao"))
+    return targets
+
+
 async def task_prewarm_platform_caches(
     ctx: Dict[str, Any],
     *,
@@ -1715,15 +1754,18 @@ async def task_prewarm_platform_caches(
     profile_id: Optional[str] = None,
     tenant_id: Optional[str] = None,
     recompute_niche_stats: bool = False,
+    split_secondary: bool = False,
 ) -> Dict[str, Any]:
     """
-    Unified background prewarmer for Market Pulse, Feed pools, Radar Opportunities (`all` + active profiles),
-    Radar Analytics (`bdc` + `ao` + `ao-awards` + `segmentation` + Top 3 dossiers), and Awards global stats.
+    Unified background prewarmer prioritized for 1st-page-load speed:
+    1) Telemetry (`market-pulse` + `awards_global_stats`)
+    2) Priority Radar Opportunities + Core Analytics (before heavy dossiers/segmentation)
+    3) Priority user Feed pools (with remaining profiles/dossiers/niche_stats split into a background secondary job when `split_secondary=True`).
     """
     from src.api.routes.analytics import get_market_pulse, prewarm_radar_analytics_caches
     from src.api.routes.feed import _all_prewarm_targets, prewarm_feed_caches
     from src.api.routes.radar_opportunities import prewarm_radar_opportunities_cache
-    from src.core.redis_bus import get_radar_cache_epoch, invalidate_radar_caches, set_cached_json
+    from src.core.redis_bus import QUEUE_FAST, enqueue_job, get_radar_cache_epoch, set_cached_json
     from src.database.session import async_session_factory
     from src.engine.radar_opportunities import refresh_radar_niche_stats
     from src.ingestion.awards.auditor import AwardsAuditor
@@ -1739,11 +1781,59 @@ async def task_prewarm_platform_caches(
     warmed_feed = 0
 
     try:
-        if want_analytics or recompute_niche_stats:
+        # 1. Warm telemetry (`market-pulse` + `awards/stats`) immediately (< 50ms)
+        try:
             async with async_session_factory() as session:
-                await _refresh_mv_awards_global_stats(session)
+                if want_analytics or recompute_niche_stats:
+                    await _refresh_mv_awards_global_stats(session)
+                await get_market_pulse(StarletteResponse(), session=session)
+                stats_res = await AwardsAuditor(session).get_stats()
+                radar_ep = await get_radar_cache_epoch()
+                if isinstance(stats_res, dict):
+                    await set_cached_json(f"bergag:radar:e:{radar_ep}:awards_global_stats", stats_res, ttl_seconds=3600)
+        except Exception as e_pulse:
+            logger.debug(f"[PlatformPrewarm] Telemetry warm skipped: {e_pulse}")
 
-        if recompute_niche_stats:
+        # 2. Warm primary Radar Opportunities + Core Analytics before bulk Feed pools
+        if want_opp or want_analytics:
+            async with async_session_factory() as session:
+                if want_opp:
+                    opp_modes = ("overall", "rolling") if split_secondary else ("overall", "rolling", "year", "active")
+                    opp_levels = ("segment", "sector") if split_secondary else ("segment", "sector", "region")
+                    warmed_opp = int(
+                        await prewarm_radar_opportunities_cache(
+                            session,
+                            source_types=("bdc", "ao"),
+                            levels=opp_levels,
+                            window=12,
+                            modes=opp_modes,
+                            profile_ids=([profile_id] if profile_id and profile_id != "all" else None),
+                        )
+                    )
+                if want_analytics:
+                    warmed_analytics = int(
+                        await prewarm_radar_analytics_caches(
+                            session,
+                            source_types=("bdc",) if split_secondary else ("bdc", "ao"),
+                            prewarm_dossiers=not split_secondary,
+                            prewarm_segmentation=not split_secondary,
+                        )
+                    )
+
+        # 3. Warm priority Feed pools (active users' default profiles first; secondary profiles deferred if split)
+        if want_feed:
+            try:
+                if split_secondary:
+                    async with async_session_factory() as session:
+                        targets = await _collect_priority_feed_targets(session, profile_id)
+                else:
+                    targets = _all_prewarm_targets(profile_id)
+                await prewarm_feed_caches(targets, tenant_id=tenant_id)
+                warmed_feed = len(targets)
+            except Exception as e_feed:
+                logger.debug(f"[PlatformPrewarm] Feed prewarm skipped: {e_feed}")
+
+        if not split_secondary and recompute_niche_stats:
             async with async_session_factory() as session:
                 written_niche = int(
                     await refresh_radar_niche_stats(
@@ -1753,29 +1843,80 @@ async def task_prewarm_platform_caches(
                         levels=("segment", "sector", "category", "region"),
                     )
                 )
-            await invalidate_radar_caches()
 
-        # 1. Warm telemetry (`market-pulse` + `awards/stats`)
-        try:
-            async with async_session_factory() as session:
-                await get_market_pulse(StarletteResponse(), session=session)
-                stats_res = await AwardsAuditor(session).get_stats()
-                radar_ep = await get_radar_cache_epoch()
-                if isinstance(stats_res, dict):
-                    await set_cached_json(f"bergag:radar:e:{radar_ep}:awards_global_stats", stats_res, ttl_seconds=120)
-        except Exception as e_pulse:
-            logger.debug(f"[PlatformPrewarm] Telemetry warm skipped: {e_pulse}")
+        if split_secondary:
+            await enqueue_job(
+                "task_prewarm_secondary_caches",
+                scope=norm_scope,
+                profile_id=profile_id,
+                tenant_id=tenant_id,
+                recompute_niche_stats=recompute_niche_stats,
+                queue_name=QUEUE_FAST,
+                _defer_by=timedelta(seconds=2),
+            )
 
-        # 2. Warm feed pools (active profile or all configured targets)
-        if want_feed:
+        return {
+            "status": "ok",
+            "scope": norm_scope,
+            "niche_rows": written_niche,
+            "warmed_feed": warmed_feed,
+            "warmed_opp": warmed_opp,
+            "warmed_analytics": warmed_analytics,
+        }
+    except Exception as exc:
+        logger.warning(f"[PlatformPrewarm] Skipped/failed cleanly: {exc}")
+        return {"status": "error", "error": str(exc)}
+
+
+async def task_prewarm_secondary_caches(
+    ctx: Dict[str, Any],
+    *,
+    scope: str = "all",
+    profile_id: Optional[str] = None,
+    tenant_id: Optional[str] = None,
+    recompute_niche_stats: bool = False,
+) -> Dict[str, Any]:
+    """Background Phase-2 prewarmer for secondary feed profiles, year/active Radar modes, AO analytics, dossiers & niche stats."""
+    from src.api.routes.analytics import prewarm_radar_analytics_caches
+    from src.api.routes.feed import _all_prewarm_targets, prewarm_feed_caches
+    from src.api.routes.radar_opportunities import prewarm_radar_opportunities_cache
+    from src.database.session import async_session_factory
+    from src.engine.radar_opportunities import refresh_radar_niche_stats
+
+    norm_scope = (scope or "all").strip().lower()
+    want_feed = norm_scope in ("all", "feed", "feed+radar_active_offers")
+    want_opp = norm_scope in ("all", "radar", "feed+radar_active_offers")
+    want_analytics = norm_scope in ("all", "radar")
+    written_niche = 0
+    warmed_opp = 0
+    warmed_analytics = 0
+    warmed_feed = 0
+
+    try:
+        need_niche_recompute = bool(recompute_niche_stats)
+        if not need_niche_recompute:
             try:
-                targets = _all_prewarm_targets(profile_id)
-                await prewarm_feed_caches(targets, tenant_id=tenant_id)
-                warmed_feed = len(targets)
-            except Exception as e_feed:
-                logger.debug(f"[PlatformPrewarm] Feed prewarm skipped: {e_feed}")
+                from sqlalchemy import select as _sel
+                from src.models.radar import RadarNicheStat
 
-        # 3. Warm Radar Opportunities (`scope=all` + active profiles) & Analytics (`bdc` + `ao`)
+                async with async_session_factory() as probe_sess:
+                    has_stat = (await probe_sess.execute(_sel(RadarNicheStat.id).limit(1))).first()
+                    if has_stat is None:
+                        need_niche_recompute = True
+            except Exception:
+                pass
+
+        if need_niche_recompute:
+            async with async_session_factory() as session:
+                written_niche = int(
+                    await refresh_radar_niche_stats(
+                        session,
+                        source_types=("bdc", "ao"),
+                        windows=(6, 12, 24),
+                        levels=("segment", "sector", "category", "region"),
+                    )
+                )
+
         if want_opp or want_analytics:
             async with async_session_factory() as session:
                 if want_opp:
@@ -1785,6 +1926,7 @@ async def task_prewarm_platform_caches(
                             source_types=("bdc", "ao"),
                             levels=("segment", "sector", "region"),
                             window=12,
+                            modes=("rolling", "overall", "year", "active"),
                             profile_ids=([profile_id] if profile_id and profile_id != "all" else None),
                         )
                     )
@@ -1798,16 +1940,20 @@ async def task_prewarm_platform_caches(
                         )
                     )
 
+        if want_feed:
+            targets = _all_prewarm_targets(profile_id)
+            await prewarm_feed_caches(targets, tenant_id=tenant_id)
+            warmed_feed = len(targets)
+
         return {
             "status": "ok",
-            "scope": norm_scope,
             "niche_rows": written_niche,
             "warmed_feed": warmed_feed,
             "warmed_opp": warmed_opp,
             "warmed_analytics": warmed_analytics,
         }
     except Exception as exc:
-        logger.warning(f"[PlatformPrewarm] Skipped/failed cleanly: {exc}")
+        logger.warning(f"[SecondaryPrewarm] Skipped/failed cleanly: {exc}")
         return {"status": "error", "error": str(exc)}
 
 
@@ -1869,6 +2015,7 @@ async def trigger_background_cache_refresh(
         profile_id=profile_id,
         tenant_id=tenant_id,
         recompute_niche_stats=recompute_niche_stats,
+        split_secondary=True,
         queue_name=QUEUE_FAST,
         _defer_by=timedelta(seconds=3 if sync_profiles_db else 1),
     )

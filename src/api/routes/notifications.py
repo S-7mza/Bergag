@@ -384,6 +384,7 @@ class PreferencesUpdateRequest(BaseModel):
     email_instant_enabled: bool = True
     pwa_push_enabled: bool = True
     webhook_url: Optional[str] = Field(default=None, max_length=1000)
+    notification_email: Optional[str] = Field(default=None, max_length=255)
 
 
 class RulePayload(BaseModel):
@@ -786,7 +787,10 @@ async def get_notification_preferences(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.api.auth import build_user_notification_fields, sync_user_notification_email_from_tenant
     from src.core.tenant_context import parse_tenant_uuid, use_tenant_context
+    from src.engine.email_policy import load_company_email_policy, load_user_email_override
+    from src.models.tenant import Tenant
 
     tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
@@ -805,7 +809,17 @@ async def get_notification_preferences(
                 )
             )
         ).scalar_one_or_none()
-    return _serialize_pref(pref)
+        explicit_notif = await sync_user_notification_email_from_tenant(session, tid, clean_email)
+        tenant = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+    t_settings = dict(getattr(tenant, "settings", None) or {}) if tenant is not None else {}
+    policy = load_company_email_policy(t_settings)
+    user_ovr = load_user_email_override(t_settings, clean_email, pref=pref)
+    notif_fields = build_user_notification_fields(clean_email, explicit_notif or user.notification_email)
+    data = _serialize_pref(pref)
+    data.update(notif_fields)
+    data["inherit_company_policy"] = user_ovr.inherit_company_policy
+    data["company_override_mode"] = policy.override_mode
+    return data
 
 
 @router.put("/preferences")
@@ -814,10 +828,43 @@ async def update_notification_preferences(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
+    from src.api.auth import (
+        build_user_notification_fields,
+        is_valid_email_address,
+        set_user_notification_email,
+    )
     from src.core.tenant_context import parse_tenant_uuid
+    from src.models.tenant import Tenant
 
     tid = parse_tenant_uuid(user.tenant_id)
     clean_email = user.email.strip().lower()
+
+    explicit_notif = None
+    if req.notification_email is not None:
+        raw_notif = req.notification_email.strip().lower()
+        if raw_notif:
+            if not is_valid_email_address(raw_notif):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Veuillez saisir une adresse e-mail valide pour les notifications (ex: contact@entreprise.ma).",
+                )
+            explicit_notif = raw_notif
+            set_user_notification_email(clean_email, raw_notif)
+            tenant = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+            if tenant is not None:
+                t_settings = dict(tenant.settings or {})
+                notif_map = dict(t_settings.get("notification_emails") or {})
+                notif_map[clean_email] = raw_notif
+                t_settings["notification_emails"] = notif_map
+                tenant.settings = t_settings
+                if user.role == "admin":
+                    if not is_valid_email_address(getattr(tenant, "billing_email", None)):
+                        tenant.billing_email = raw_notif
+                    details = dict(tenant.company_details or {})
+                    if not is_valid_email_address(details.get("email")):
+                        details["email"] = raw_notif
+                        tenant.company_details = details
+
     pref = (
         await session.execute(
             select(NotificationPreference).where(
@@ -840,8 +887,32 @@ async def update_notification_preferences(
     pref.email_instant_enabled = req.email_instant_enabled
     pref.pwa_push_enabled = req.pwa_push_enabled
     pref.webhook_url = (req.webhook_url or "").strip() or None
+
+    tenant_sync = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+    if tenant_sync is not None:
+        t_settings = dict(tenant_sync.settings or {})
+        ovr_map = dict(t_settings.get("email_user_overrides") or {})
+        cur_ovr = dict(ovr_map.get(clean_email) or {})
+        cur_ovr.update({
+            "digest_enabled": bool(req.digest_enabled),
+            "digest_hour": int(req.digest_hour),
+            "email_instant_enabled": bool(req.email_instant_enabled),
+            "quiet_hours_enabled": bool(req.quiet_hours_enabled),
+            "quiet_start": req.quiet_start,
+            "quiet_end": req.quiet_end,
+            "p0_bypass_quiet_hours": bool(req.p0_bypass_quiet_hours),
+        })
+        if explicit_notif:
+            cur_ovr["target_email"] = explicit_notif
+        ovr_map[clean_email] = cur_ovr
+        t_settings["email_user_overrides"] = ovr_map
+        tenant_sync.settings = t_settings
+
     await session.commit()
-    return {"success": True, "preferences": _serialize_pref(pref)}
+    notif_fields = build_user_notification_fields(clean_email, explicit_notif or user.notification_email)
+    serialized = _serialize_pref(pref)
+    serialized.update(notif_fields)
+    return {"success": True, "preferences": serialized}
 
 
 @router.get("/rules")

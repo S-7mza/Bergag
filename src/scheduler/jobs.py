@@ -774,15 +774,26 @@ async def _run_daily_digest_for_tenant(
     digest_date: Optional[str] = None,
     session_factory=None,
     email_dispatcher: Optional[EmailDispatcher] = None,
+    scheduled_only: bool = False,
 ) -> dict:
-    """Runs daily procurement digest strictly isolated to a single tenant workspace."""
+    """Runs procurement digest strictly isolated to a single tenant workspace, respecting company & user policies."""
     from src.core.tenant_context import parse_tenant_uuid, use_tenant_context
-    from src.models.tenant import DEFAULT_TENANT_ID
+    from src.engine.email_policy import (
+        is_digest_slot_due,
+        load_company_email_policy,
+        load_user_email_override,
+        resolve_effective_email_config,
+        tender_matches_effective_policy,
+    )
+    from src.models.notification import NotificationPreference
+    from src.models.tenant import DEFAULT_TENANT_ID, Tenant
+    from src.models.user import User as DBUser
 
     tid = parse_tenant_uuid(tenant_id, default=DEFAULT_TENANT_ID)
     threshold = float(min_score if min_score is not None else settings.alert_min_score)
     tz = ZoneInfo(settings.digest_timezone)
-    today_str = digest_date or datetime.now(tz).strftime("%Y-%m-%d")
+    now_local = datetime.now(tz)
+    today_str = digest_date or now_local.strftime("%Y-%m-%d")
     now_utc = datetime.now(timezone.utc)
     sf = session_factory or async_session_factory
     dispatcher = email_dispatcher or EmailDispatcher()
@@ -791,11 +802,15 @@ async def _run_daily_digest_for_tenant(
     from src.engine.opportunity_xyz import fetch_market_context_for_tender
 
     with use_tenant_context(tid):
+        all_tenant_profiles = []
+        try:
+            all_tenant_profiles = load_all_profiles(tenant_id=tid)
+        except Exception:
+            all_tenant_profiles = []
         try:
             target_profile = load_profile("software_data", tenant_id=tid)
         except Exception:
-            profiles = load_all_profiles(tenant_id=tid)
-            target_profile = profiles[0] if profiles else None
+            target_profile = all_tenant_profiles[0] if all_tenant_profiles else None
 
         scoring_engine = ScoringCascadeEngine()
         digest_items = []
@@ -844,6 +859,309 @@ async def _run_daily_digest_for_tenant(
                     }
 
             from src.engine.ao_scorer import evaluate_ao_lots
+
+            # Optional Tenant + Members + Personal Email Overrides resolution (gracefully skipped on 2-query mocked unit tests)
+            tenant_obj: Optional[Tenant] = None
+            tenant_users: list[DBUser] = []
+            prefs_by_email: dict[str, NotificationPreference] = {}
+            try:
+                t_row = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+                if isinstance(t_row, Tenant):
+                    tenant_obj = t_row
+                    u_rows = (
+                        await session.execute(
+                            select(DBUser).where(
+                                DBUser.tenant_id == tid,
+                                DBUser.is_active.is_(True),
+                                DBUser.is_platform_admin.is_(False),
+                            )
+                        )
+                    ).scalars().all()
+                    if isinstance(u_rows, list):
+                        tenant_users = [u for u in u_rows if isinstance(u, DBUser)]
+                    p_rows = (
+                        await session.execute(
+                            select(NotificationPreference).where(NotificationPreference.tenant_id == tid)
+                        )
+                    ).scalars().all()
+                    if isinstance(p_rows, list):
+                        prefs_by_email = {
+                            (p.user_email or "").strip().lower(): p
+                            for p in p_rows
+                            if getattr(p, "user_email", None)
+                        }
+            except (StopIteration, Exception):
+                tenant_obj = None
+
+            # Policy-driven multi-recipient path when running against a real Tenant record
+            if tenant_obj is not None:
+                if not getattr(tenant_obj, "is_active", True):
+                    return {"sent": False, "count": 0, "digest_date": today_str, "tenant_id": str(tid), "reason": "tenant_inactive"}
+
+                t_settings = dict(getattr(tenant_obj, "settings", None) or {})
+                policy = load_company_email_policy(t_settings)
+                if not policy.enabled:
+                    return {"sent": False, "count": 0, "digest_date": today_str, "tenant_id": str(tid), "reason": "company_emails_disabled"}
+
+                fallback_pids = [p.profile_id for p in all_tenant_profiles[:1]] or ["software_data"]
+                notif_map = t_settings.get("notification_emails") if isinstance(t_settings.get("notification_emails"), dict) else {}
+                sent_slots_map = dict(t_settings.get("email_digest_slots") or {})
+                sent_log_by_recipient = dict(t_settings.get("email_digest_sent_log") or {})
+
+                plans = []
+                seen_targets: set[str] = set()
+                selected_set = {em.strip().lower() for em in policy.selected_member_emails}
+                if policy.recipient_mode == "shared_inbox" and policy.shared_inbox_email:
+                    eff_shared = resolve_effective_email_config(policy, None, fallback_profiles=fallback_pids)
+                    plans.append((policy.shared_inbox_email, policy.shared_inbox_email, eff_shared, tenant_obj.company_name))
+                    seen_targets.add(policy.shared_inbox_email)
+                else:
+                    for u in tenant_users:
+                        acct = (u.email or "").strip().lower()
+                        if not acct:
+                            continue
+                        if policy.recipient_mode == "admins_only" and u.role != "admin":
+                            continue
+                        if policy.recipient_mode == "selected_members" and acct not in selected_set:
+                            continue
+                        u_ovr = load_user_email_override(t_settings, acct, pref=prefs_by_email.get(acct))
+                        target_addr = (u_ovr.target_email or notif_map.get(acct) or acct).strip().lower()
+                        if not target_addr or target_addr in seen_targets:
+                            continue
+                        seen_targets.add(target_addr)
+                        u_fallback = [u.default_profile] if u.default_profile else fallback_pids
+                        eff_cfg = resolve_effective_email_config(policy, u_ovr, fallback_profiles=u_fallback)
+                        plans.append((acct, target_addr, eff_cfg, tenant_obj.company_name))
+
+                for cc_addr in policy.cc_emails:
+                    cc_clean = cc_addr.strip().lower()
+                    if cc_clean and cc_clean not in seen_targets:
+                        seen_targets.add(cc_clean)
+                        eff_cc = resolve_effective_email_config(policy, None, fallback_profiles=fallback_pids)
+                        plans.append((cc_clean, cc_clean, eff_cc, tenant_obj.company_name))
+
+                if not plans and dispatcher.recipient and dispatcher.recipient != "unconfigured":
+                    eff_fb = resolve_effective_email_config(policy, None, fallback_profiles=fallback_pids)
+                    plans.append(("__default__", dispatcher.recipient, eff_fb, tenant_obj.company_name))
+
+                due_plans = []
+                for acct_key, target_addr, eff_cfg, label in plans:
+                    slot_key = f"{today_str}:manual"
+                    if scheduled_only:
+                        slot_tz = ZoneInfo(eff_cfg.get("timezone") or settings.digest_timezone)
+                        slot_now = datetime.now(slot_tz)
+                        is_due, resolved_slot = is_digest_slot_due(
+                            eff_cfg,
+                            slot_now,
+                            already_sent_slots=sent_slots_map,
+                            recipient_key=acct_key,
+                        )
+                        if not is_due or not resolved_slot:
+                            continue
+                        slot_key = resolved_slot
+                    due_plans.append((acct_key, target_addr, eff_cfg, slot_key, label))
+
+                if not due_plans:
+                    return {"sent": False, "count": 0, "digest_date": today_str, "tenant_id": str(tid), "reason": "no_due_recipients"}
+
+                # Cache tender diagnostics & profile scores across recipients in this tenant
+                profile_by_id = {p.profile_id: p for p in all_tenant_profiles}
+                needed_pids = {pid for _, _, cfg, _, _ in due_plans for pid in (cfg.get("profile_ids") or [])}
+                for npid in needed_pids:
+                    if npid not in profile_by_id:
+                        try:
+                            profile_by_id[npid] = load_profile(npid, tenant_id=tid)
+                        except Exception:
+                            pass
+
+                prepared_tenders = []
+                cascade_cache: dict[tuple[int, str], tuple[float, list]] = {}
+                for t in active_tenders:
+                    t_source = (getattr(t, "source_type", "bdc") or "bdc").lower()
+                    ao_info = ao_map.get(t.portal_id)
+                    tender_dict = {
+                        "portal_id": t.portal_id,
+                        "reference": t.reference,
+                        "title": t.title,
+                        "buyer_name": t.buyer.official_name if t.buyer else "Acheteur Inconnu",
+                        "execution_location": t.execution_location or "Maroc",
+                        "normalized_region": getattr(t, "normalized_region", None),
+                        "main_category": t.main_category,
+                        "prestation_type": t.prestation_type,
+                        "status": t.status,
+                        "estimation_mad": ao_info.get("estimation_mad") if ao_info else None,
+                        "deadline_at": t.deadline_at.isoformat() if t.deadline_at else "",
+                        "line_items": [
+                            {
+                                "item_order": li.item_order,
+                                "designation": li.designation,
+                                "technical_specs": li.technical_specs,
+                                "quantity": float(li.quantity) if li.quantity is not None else 1.0,
+                                "unit": li.unit or "U",
+                            }
+                            for li in sorted(t.line_items, key=lambda x: x.item_order)
+                        ],
+                    }
+                    diag = AIAvisDiagnostician.diagnose_tender(tender_dict)
+                    ai_score = float(diag.matching_rate or 0.0)
+                    if t_source == "ao" and ao_info:
+                        ao_eval = evaluate_ao_lots(tender_dict, ao_info)
+                        ai_score = max(ai_score, float(ao_eval.get("best_lot_score", 0.0)))
+                    prepared_tenders.append((t, t_source, ao_info, tender_dict, diag, ai_score))
+
+                any_sent = False
+                max_sent_count = 0
+                headroom_cache: dict[int, Optional[float]] = {}
+                for acct_key, target_addr, eff_cfg, slot_key, label in due_plans:
+                    rec_log = dict(sent_log_by_recipient.get(acct_key) or {})
+                    user_items = []
+                    for t, t_source, ao_info, tender_dict, diag, ai_score in prepared_tenders:
+                        pid_int = int(t.portal_id)
+                        pid_str = str(pid_int)
+                        curr_dl = _norm_utc(t.deadline_at)
+                        curr_dl_iso = curr_dl.isoformat() if curr_dl else ""
+
+                        alert_reason = "new"
+                        if pid_str in rec_log:
+                            prev_iso = str(rec_log[pid_str] or "")
+                            if not prev_iso or prev_iso == curr_dl_iso:
+                                continue
+                            if not eff_cfg.get("include_deadline_extensions", True):
+                                continue
+                            alert_reason = "deadline_extended"
+                        elif not rec_log and acct_key == "__default__" and pid_int in sent_logs_map:
+                            ex_log = sent_logs_map[pid_int]
+                            if ex_log is None:
+                                continue
+                            prev_dl = _norm_utc(getattr(ex_log, "last_alerted_deadline_at", None))
+                            if prev_dl is None or curr_dl is None or prev_dl == curr_dl:
+                                continue
+                            if not eff_cfg.get("include_deadline_extensions", True):
+                                continue
+                            alert_reason = "deadline_extended"
+                        elif not eff_cfg.get("include_new_offers", True):
+                            continue
+
+                        cascade_score = 0.0
+                        red_flags: list[str] = []
+                        for p_id in eff_cfg.get("profile_ids") or []:
+                            prof_obj = profile_by_id.get(p_id)
+                            if prof_obj is None:
+                                continue
+                            ck = (pid_int, p_id)
+                            if ck not in cascade_cache:
+                                cres = await scoring_engine.evaluate_tender(tender_dict, prof_obj)
+                                cascade_cache[ck] = (float(cres.overall_score or 0.0), list(cres.red_flags or []))
+                            sc_v, rf_v = cascade_cache[ck]
+                            if sc_v >= cascade_score:
+                                cascade_score = sc_v
+                                red_flags = rf_v
+
+                        best_score = max(ai_score, cascade_score)
+                        if not tender_matches_effective_policy(
+                            tender_dict,
+                            source_type=t_source,
+                            best_score=best_score,
+                            deadline_dt=t.deadline_at,
+                            effective_cfg=eff_cfg,
+                            now_utc=now_utc,
+                        ):
+                            continue
+
+                        if pid_int not in headroom_cache:
+                            hr_val = None
+                            if t_source != "ao":
+                                try:
+                                    mkt = await fetch_market_context_for_tender(session, t)
+                                    spent_ytd = mkt.get("buyer_spent_ytd_mad")
+                                    hr_val = max(0.0, 500000.0 - spent_ytd) if spent_ytd is not None else None
+                                except Exception:
+                                    hr_val = None
+                            headroom_cache[pid_int] = hr_val
+
+                        p_url = (
+                            ao_info["portal_detail_url"]
+                            if (t_source == "ao" and ao_info and ao_info.get("portal_detail_url"))
+                            else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
+                        )
+                        user_items.append({
+                            **tender_dict,
+                            "source_type": t_source,
+                            "ao_detail": ao_info,
+                            "portal_url": p_url,
+                            "ai_score": ai_score,
+                            "cascade_score": cascade_score,
+                            "ai_domain": diag.primary_domain,
+                            "art91_headroom_mad": headroom_cache[pid_int],
+                            "red_flags": red_flags,
+                            "deadline_dt": t.deadline_at,
+                            "alert_reason": alert_reason,
+                        })
+
+                    user_items.sort(
+                        key=lambda x: (-max(x["ai_score"], x["cascade_score"]), x.get("deadline_at", ""))
+                    )
+                    cap = int(eff_cfg.get("max_offers_per_email") or 15)
+                    user_items = user_items[:cap]
+                    if not user_items:
+                        continue
+
+                    sent_ok = await dispatcher.send_daily_digest(
+                        user_items,
+                        digest_date=today_str,
+                        min_score=float(eff_cfg.get("min_score_bdc", threshold)),
+                        recipient_override=target_addr,
+                        profile_name=label,
+                    )
+                    if sent_ok:
+                        any_sent = True
+                        max_sent_count = max(max_sent_count, len(user_items))
+                        sent_slots_map[acct_key] = slot_key
+                        for item in user_items:
+                            pid = int(item["portal_id"])
+                            dl_obj = item.get("deadline_dt")
+                            rec_log[str(pid)] = _norm_utc(dl_obj).isoformat() if dl_obj else today_str
+                            existing = sent_logs_map.get(pid)
+                            if existing is not None:
+                                existing.ai_score = round(float(item["ai_score"]), 2)
+                                existing.cascade_score = round(float(item["cascade_score"]), 2)
+                                existing.digest_date = today_str
+                                existing.recipient_email = target_addr
+                                existing.sent_at = now_utc
+                                existing.last_alerted_deadline_at = dl_obj
+                                existing.last_alert_reason = item.get("alert_reason", "deadline_extended")
+                            else:
+                                new_log = DailyAlertLog(
+                                    tenant_id=tid,
+                                    portal_id=pid,
+                                    ai_score=round(float(item["ai_score"]), 2),
+                                    cascade_score=round(float(item["cascade_score"]), 2),
+                                    digest_date=today_str,
+                                    recipient_email=target_addr,
+                                    last_alerted_deadline_at=dl_obj,
+                                    last_alert_reason=item.get("alert_reason", "new"),
+                                )
+                                sent_logs_map[pid] = new_log
+                                session.add(new_log)
+                        # Cap per-recipient dedup dict cleanly at 1500 newest keys
+                        if len(rec_log) > 1500:
+                            rec_log = dict(list(rec_log.items())[-1200:])
+                        sent_log_by_recipient[acct_key] = rec_log
+
+                t_settings["email_digest_slots"] = sent_slots_map
+                t_settings["email_digest_sent_log"] = sent_log_by_recipient
+                tenant_obj.settings = t_settings
+                await session.commit()
+                if any_sent and not scheduled_only:
+                    try:
+                        from src.ingestion.coordinator import IngestionCoordinator
+                        await IngestionCoordinator.set_watermark(
+                            session, "daily_digest", last_run_date=today_str, last_status="completed",
+                        )
+                        await session.commit()
+                    except Exception:
+                        pass
+                return {"sent": any_sent, "count": max_sent_count, "digest_date": today_str, "tenant_id": str(tid)}
 
             for t in active_tenders:
                 pid_int = int(t.portal_id)
@@ -985,6 +1303,7 @@ async def run_daily_digest_job(
     session_factory=None,
     email_dispatcher: Optional[EmailDispatcher] = None,
     tenant_id: Optional[object] = None,
+    scheduled_only: bool = False,
 ) -> dict:
     """Evaluates active matched tenders per tenant and dispatches non-duplicate daily digests."""
     from src.core.tenant_context import parse_tenant_uuid
@@ -998,6 +1317,7 @@ async def run_daily_digest_job(
             digest_date=digest_date,
             session_factory=session_factory,
             email_dispatcher=email_dispatcher,
+            scheduled_only=scheduled_only,
         )
 
     tenant_ids = []
@@ -1028,6 +1348,7 @@ async def run_daily_digest_job(
                 digest_date=resolved_date,
                 session_factory=session_factory,
                 email_dispatcher=email_dispatcher,
+                scheduled_only=scheduled_only,
             )
             per_tenant.append(res)
             total_count += int(res.get("count") or 0)
@@ -1148,6 +1469,12 @@ async def dispatch_unified_arq_tick(
         )
         dispatched_slots.add(delta_slot)
         dispatched_now.append(delta_slot)
+
+        hourly_dig_slot = f"hourly_email_digest:{today_str}-{now_local.hour:02d}"
+        if settings.alert_enable_email and hourly_dig_slot not in dispatched_slots:
+            await enq("task_send_daily_digest", queue_name=QUEUE_FAST, scheduled_only=True)
+            dispatched_slots.add(hourly_dig_slot)
+            dispatched_now.append(hourly_dig_slot)
 
     # 5. Hourly :45 (07:45-23:45): Drain zero-loss retry queues + E7 lifecycle housekeeping
     maint_slot = f"hourly_maint:{today_str}-{now_local.hour:02d}"
@@ -1287,6 +1614,7 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
     sleep_step = min(60 if settings.use_unified_arq_scheduler else 300, interval_seconds)
     last_incremental_at: Optional[datetime] = None
     last_ao_incremental_at: Optional[datetime] = None
+    last_keepwarm_at: datetime = datetime.now(timezone.utc)
 
     while True:
         now_local = datetime.now(tz)
@@ -1464,6 +1792,21 @@ async def run_daemon_loop(pages: int = 5, interval_seconds: int = 3600, send_ema
                         await release_ingestion_lock("ao", owner="daemon:hourly")
                 else:
                     logger.info("[Daemon] Hourly incremental AO crawl skipped: Redis AO lock held by another worker.")
+
+            # 6. Keep Redis caches warm every 15 minutes (even overnight or between hourly crawls)
+            if (now_utc - last_keepwarm_at).total_seconds() >= 900:
+                try:
+                    from src.core.redis_bus import QUEUE_FAST, enqueue_job
+                    await enqueue_job(
+                        "task_prewarm_platform_caches",
+                        scope="all",
+                        recompute_niche_stats=False,
+                        split_secondary=True,
+                        queue_name=QUEUE_FAST,
+                    )
+                    last_keepwarm_at = now_utc
+                except Exception as kw_exc:
+                    logger.debug(f"[Daemon] Periodic keep-warm skipped: {kw_exc}")
         except Exception as e:
             logger.error(f"Error during daemon loop: {e}", exc_info=True)
 

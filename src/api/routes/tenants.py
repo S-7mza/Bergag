@@ -413,12 +413,16 @@ async def provision_tenant(
         created_admin_email: Optional[str] = None
         if req.admin_email and req.admin_password:
             clean_email = req.admin_email.strip().lower()
+            username = re.sub(r"[^a-z0-9._-]", "", clean_email.split("@")[0]) or f"adm_{tenant.id.hex[:6]}"
             existing_usr = (
-                await db.execute(select(DBUser).where(DBUser.email == clean_email))
+                await db.execute(
+                    select(DBUser).where(
+                        (DBUser.email.ilike(clean_email)) | (DBUser.username.ilike(username))
+                    )
+                )
             ).scalar_one_or_none()
             if existing_usr is not None:
-                raise HTTPException(status_code=409, detail="L'email administrateur existe déjà.")
-            username = re.sub(r"[^a-z0-9._-]", "", clean_email.split("@")[0]) or f"adm_{tenant.id.hex[:6]}"
+                raise HTTPException(status_code=409, detail="L'identifiant ou email administrateur existe déjà.")
             db.add(
                 DBUser(
                     id=uuid.uuid4(),
@@ -865,3 +869,492 @@ async def update_platform_contact_request(
         return {"id": str(row.id), "status": row.status}
 
     return await _run_platform_db(session, _apply)
+
+
+_MOROCCO_EMAIL_REGIONS = [
+    "Casablanca-Settat",
+    "Rabat-Salé-Kénitra",
+    "Tanger-Tétouan-Al Hoceïma",
+    "Fès-Meknès",
+    "Marrakech-Safi",
+    "Souss-Massa",
+    "Oriental",
+    "Béni Mellal-Khénifra",
+    "Drâa-Tafilalet",
+    "Guelmim-Oued Noun",
+    "Laâyoune-Sakia El Hamra",
+    "Dakhla-Oued Ed-Dahab",
+]
+
+
+class EmailPreviewRequest(BaseModel):
+    scope: str = Field(default="company", pattern="^(company|personal)$")
+    policy: Optional[Dict[str, Any]] = None
+    personal_override: Optional[Dict[str, Any]] = None
+
+
+async def _load_tenant_email_state(
+    session: AsyncSession,
+    user: User,
+) -> Dict[str, Any]:
+    from src.api.auth import (
+        build_user_notification_fields,
+        is_valid_email_address,
+        sync_user_notification_email_from_tenant,
+        user_can_access_profile,
+    )
+    from src.core.tenant_context import use_tenant_context
+    from src.engine.email_policy import (
+        CompanyEmailPolicy,
+        load_company_email_policy,
+        load_user_email_override,
+        resolve_effective_email_config,
+    )
+    from src.models.notification import NotificationPreference
+    from src.profiles.loader import load_all_profiles
+
+    tid = parse_tenant_uuid(user.tenant_id)
+    clean_email = user.email.strip().lower()
+    tenant = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+    t_settings = dict(getattr(tenant, "settings", None) or {}) if tenant is not None else {}
+    policy = load_company_email_policy(t_settings)
+
+    pref = (
+        await session.execute(
+            select(NotificationPreference).where(
+                NotificationPreference.tenant_id == tid,
+                NotificationPreference.user_email == clean_email,
+            )
+        )
+    ).scalar_one_or_none()
+    user_override = load_user_email_override(t_settings, clean_email, pref=pref)
+    explicit_notif = await sync_user_notification_email_from_tenant(session, tid, clean_email)
+    notif_fields = build_user_notification_fields(clean_email, user_override.target_email or explicit_notif or user.notification_email)
+    if not user_override.target_email and is_valid_email_address(notif_fields.get("notification_email")):
+        user_override.target_email = notif_fields["notification_email"]
+
+    with use_tenant_context(tid):
+        all_profiles = load_all_profiles(tenant_id=tid)
+    visible_sectors = [
+        {"id": p.profile_id, "name": p.profile_name, "sector": getattr(p, "sector", None) or p.profile_id}
+        for p in all_profiles
+        if user_can_access_profile(user, p.profile_id)
+    ]
+    fallback_profiles = [s["id"] for s in visible_sectors[:1]] or [user.default_profile or "software_data"]
+
+    members: List[Dict[str, Any]] = []
+    if user.role == "admin":
+        db_users = (
+            await session.execute(
+                select(DBUser)
+                .where(DBUser.tenant_id == tid, DBUser.is_active.is_(True))
+                .order_by(DBUser.role.asc(), DBUser.email.asc())
+            )
+        ).scalars().all()
+        notif_map = t_settings.get("notification_emails") or {}
+        for u in db_users:
+            if u.is_platform_admin:
+                continue
+            em = (u.email or "").strip().lower()
+            members.append({
+                "email": em,
+                "full_name": u.full_name or em,
+                "role": u.role,
+                "notification_email": (notif_map.get(em) if isinstance(notif_map, dict) else None) or em,
+            })
+
+    effective_for_me = resolve_effective_email_config(policy, user_override, fallback_profiles=fallback_profiles)
+    return {
+        "tenant_id": str(tid),
+        "company_name": getattr(tenant, "company_name", None) or "Mon Entreprise",
+        "policy": policy.model_dump(),
+        "personal_override": user_override.model_dump(),
+        "effective_for_me": effective_for_me,
+        "personal_target_email": notif_fields.get("notification_email") or clean_email,
+        "members": members,
+        "available_sectors": visible_sectors,
+        "available_regions": list(_MOROCCO_EMAIL_REGIONS),
+        "fallback_profiles": fallback_profiles,
+    }
+
+
+@router.get("/api/tenant/email-policy")
+async def get_tenant_email_policy(
+    user: User = Depends(require_role(["admin", "analyst"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Returns workspace email policy, current user's personal overrides, resolved effective config, and member/sector choices."""
+    state = await _load_tenant_email_state(session, user)
+    return {"success": True, **state}
+
+
+@router.put("/api/tenant/email-policy")
+async def update_tenant_email_policy(
+    payload: Dict[str, Any],
+    user: User = Depends(require_role(["admin"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Updates company-wide automatic email notification timing, recipients, and matching parameters (Company Admin only)."""
+    from src.api.auth import user_can_access_profile
+    from src.engine.email_policy import CompanyEmailPolicy
+
+    try:
+        policy = CompanyEmailPolicy.model_validate(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Paramètres invalides : {exc}")
+
+    for pid in policy.profile_ids:
+        if not user_can_access_profile(user, pid):
+            raise HTTPException(status_code=403, detail=f"Accès refusé au secteur '{pid}'.")
+
+    tid = parse_tenant_uuid(user.tenant_id)
+    tenant = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Espace entreprise introuvable.")
+
+    if policy.selected_member_emails:
+        active_members = (
+            await session.execute(
+                select(DBUser.email).where(
+                    DBUser.tenant_id == tid,
+                    DBUser.is_active.is_(True),
+                    DBUser.is_platform_admin.is_(False),
+                )
+            )
+        ).scalars().all()
+        valid_member_set = {(m or "").strip().lower() for m in active_members if m}
+        invalid_members = [m for m in policy.selected_member_emails if m not in valid_member_set]
+        if invalid_members:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Membre(s) hors entreprise : {', '.join(invalid_members)}",
+            )
+
+    t_settings = dict(tenant.settings or {})
+    t_settings["email_policy"] = policy.model_dump()
+    tenant.settings = t_settings
+    await session.commit()
+    state = await _load_tenant_email_state(session, user)
+    return {"success": True, **state}
+
+
+@router.put("/api/tenant/email-policy/personal")
+async def update_personal_email_override(
+    payload: Dict[str, Any],
+    user: User = Depends(require_role(["admin", "analyst"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Updates personal account email timing, inheritance, and filters, synced with NotificationPreference."""
+    from src.api.auth import (
+        is_valid_email_address,
+        set_user_notification_email,
+        user_can_access_profile,
+    )
+    from src.engine.email_policy import UserEmailOverride
+    from src.models.notification import NotificationPreference
+
+    try:
+        override = UserEmailOverride.model_validate(payload)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Préférences personnelles invalides : {exc}")
+
+    for pid in override.profile_ids:
+        if not user_can_access_profile(user, pid):
+            raise HTTPException(status_code=403, detail=f"Accès refusé au secteur '{pid}'.")
+
+    tid = parse_tenant_uuid(user.tenant_id)
+    clean_email = user.email.strip().lower()
+    tenant = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Espace entreprise introuvable.")
+
+    t_settings = dict(tenant.settings or {})
+    overrides_map = dict(t_settings.get("email_user_overrides") or {})
+    overrides_map[clean_email] = override.model_dump()
+    t_settings["email_user_overrides"] = overrides_map
+
+    if override.target_email and is_valid_email_address(override.target_email):
+        notif_map = dict(t_settings.get("notification_emails") or {})
+        notif_map[clean_email] = override.target_email
+        t_settings["notification_emails"] = notif_map
+        set_user_notification_email(clean_email, override.target_email)
+
+    tenant.settings = t_settings
+
+    pref = (
+        await session.execute(
+            select(NotificationPreference).where(
+                NotificationPreference.tenant_id == tid,
+                NotificationPreference.user_email == clean_email,
+            )
+        )
+    ).scalar_one_or_none()
+    if pref is None:
+        pref = NotificationPreference(id=uuid.uuid4(), tenant_id=tid, user_email=clean_email)
+        session.add(pref)
+    pref.digest_enabled = override.digest_enabled
+    pref.digest_hour = override.digest_hour
+    pref.email_instant_enabled = override.email_instant_enabled
+    pref.quiet_hours_enabled = override.quiet_hours_enabled
+    pref.quiet_start = override.quiet_start
+    pref.quiet_end = override.quiet_end
+    pref.p0_bypass_quiet_hours = override.p0_bypass_quiet_hours
+
+    await session.commit()
+    state = await _load_tenant_email_state(session, user)
+    return {"success": True, **state}
+
+
+async def _evaluate_policy_matches(
+    session: AsyncSession,
+    tid: uuid.UUID,
+    effective_cfg: Dict[str, Any],
+    *,
+    limit: int = 250,
+) -> List[Dict[str, Any]]:
+    from sqlalchemy.orm import selectinload
+    from src.core.tenant_context import use_tenant_context
+    from src.engine.ai_diagnostician import AIAvisDiagnostician
+    from src.engine.ao_scorer import evaluate_ao_lots
+    from src.engine.email_policy import tender_matches_effective_policy
+    from src.engine.opportunity_xyz import fetch_market_context_for_tender
+    from src.engine.scoring_cascade import ScoringCascadeEngine
+    from src.models.tender import AoDetail, Tender
+    from src.profiles.loader import load_all_profiles, load_profile
+
+    now_utc = datetime.now(timezone.utc)
+    tenders = (
+        await session.execute(
+            select(Tender)
+            .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+            .where(Tender.status == "active", Tender.deadline_at > now_utc)
+            .order_by(Tender.deadline_at.asc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    if not tenders:
+        return []
+
+    ao_ids = [t.portal_id for t in tenders if getattr(t, "source_type", "bdc") == "ao"]
+    ao_map: Dict[int, Dict[str, Any]] = {}
+    if ao_ids:
+        ao_rows = (await session.execute(select(AoDetail).where(AoDetail.tender_id.in_(ao_ids)))).scalars().all()
+        for aod in ao_rows:
+            ao_map[int(aod.tender_id)] = {
+                "ref_consultation": aod.ref_consultation,
+                "estimation_mad": float(aod.estimation_mad) if aod.estimation_mad is not None else None,
+                "caution_provisoire_mad": float(aod.caution_provisoire_mad) if aod.caution_provisoire_mad is not None else None,
+                "attribution_mode": aod.attribution_mode,
+                "lots": aod.lots or [],
+                "portal_detail_url": aod.portal_detail_url,
+            }
+
+    with use_tenant_context(tid):
+        target_profiles = []
+        for pid in effective_cfg.get("profile_ids") or []:
+            try:
+                target_profiles.append(load_profile(pid, tenant_id=tid))
+            except Exception:
+                continue
+        if not target_profiles:
+            target_profiles = load_all_profiles(tenant_id=tid)[:2]
+
+    scoring_engine = ScoringCascadeEngine()
+    matched: List[Dict[str, Any]] = []
+    for t in tenders:
+        t_source = (getattr(t, "source_type", "bdc") or "bdc").lower()
+        ao_info = ao_map.get(int(t.portal_id))
+        tender_dict = {
+            "portal_id": t.portal_id,
+            "reference": t.reference,
+            "title": t.title,
+            "buyer_name": t.buyer.official_name if t.buyer else "Acheteur Inconnu",
+            "execution_location": t.execution_location or "Maroc",
+            "normalized_region": getattr(t, "normalized_region", None),
+            "main_category": t.main_category,
+            "prestation_type": t.prestation_type,
+            "status": t.status,
+            "estimation_mad": ao_info.get("estimation_mad") if ao_info else None,
+            "deadline_at": t.deadline_at.isoformat() if t.deadline_at else "",
+            "line_items": [
+                {
+                    "item_order": li.item_order,
+                    "designation": li.designation,
+                    "technical_specs": li.technical_specs,
+                    "quantity": float(li.quantity) if li.quantity is not None else 1.0,
+                    "unit": li.unit or "U",
+                }
+                for li in sorted(t.line_items, key=lambda x: x.item_order)
+            ],
+        }
+        diag = AIAvisDiagnostician.diagnose_tender(tender_dict)
+        ai_score = float(diag.matching_rate or 0.0)
+        if t_source == "ao" and ao_info:
+            ao_eval = evaluate_ao_lots(tender_dict, ao_info)
+            ai_score = max(ai_score, float(ao_eval.get("best_lot_score", 0.0)))
+
+        cascade_score = 0.0
+        red_flags: List[str] = []
+        for prof in target_profiles:
+            cres = await scoring_engine.evaluate_tender(tender_dict, prof)
+            sc_val = float(cres.overall_score or 0.0)
+            if sc_val >= cascade_score:
+                cascade_score = sc_val
+                red_flags = list(cres.red_flags or [])
+
+        best_score = max(ai_score, cascade_score)
+        if not tender_matches_effective_policy(
+            tender_dict,
+            source_type=t_source,
+            best_score=best_score,
+            deadline_dt=t.deadline_at,
+            effective_cfg=effective_cfg,
+            now_utc=now_utc,
+        ):
+            continue
+
+        headroom = None
+        if t_source != "ao":
+            try:
+                mkt = await fetch_market_context_for_tender(session, t)
+                spent_ytd = mkt.get("buyer_spent_ytd_mad")
+                headroom = max(0.0, 500000.0 - spent_ytd) if spent_ytd is not None else None
+            except Exception:
+                headroom = None
+
+        p_url = (
+            ao_info["portal_detail_url"]
+            if (t_source == "ao" and ao_info and ao_info.get("portal_detail_url"))
+            else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{t.portal_id}"
+        )
+        matched.append({
+            **tender_dict,
+            "source_type": t_source,
+            "ao_detail": ao_info,
+            "portal_url": p_url,
+            "ai_score": ai_score,
+            "cascade_score": cascade_score,
+            "best_score": round(best_score, 1),
+            "ai_domain": diag.primary_domain,
+            "art91_headroom_mad": headroom,
+            "red_flags": red_flags,
+            "deadline_dt": t.deadline_at,
+            "alert_reason": "preview",
+        })
+
+    matched.sort(key=lambda x: (-float(x["best_score"]), x.get("deadline_at", "")))
+    cap = int(effective_cfg.get("max_offers_per_email") or 15)
+    return matched[:cap]
+
+
+@router.post("/api/tenant/email-policy/preview")
+async def preview_tenant_email_policy(
+    req: EmailPreviewRequest,
+    user: User = Depends(require_role(["admin", "analyst"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Previews active consultations matching either the company email policy or personal override."""
+    from src.engine.email_policy import (
+        CompanyEmailPolicy,
+        UserEmailOverride,
+        resolve_effective_email_config,
+    )
+
+    if req.scope == "company" and user.role != "admin":
+        raise HTTPException(status_code=403, detail="Seul l'administrateur entreprise peut prévisualiser la politique société.")
+
+    state = await _load_tenant_email_state(session, user)
+    try:
+        policy = CompanyEmailPolicy.model_validate(req.policy or state["policy"])
+        override = (
+            UserEmailOverride.model_validate(req.personal_override or state["personal_override"])
+            if req.scope == "personal"
+            else None
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Paramètres invalides : {exc}")
+
+    eff_cfg = resolve_effective_email_config(policy, override, fallback_profiles=state["fallback_profiles"])
+    tid = parse_tenant_uuid(user.tenant_id)
+    items = await _evaluate_policy_matches(session, tid, eff_cfg)
+    return {
+        "success": True,
+        "scope": req.scope,
+        "matched_count": len(items),
+        "effective_config": eff_cfg,
+        "sample_items": [
+            {
+                "portal_id": i["portal_id"],
+                "reference": i["reference"],
+                "source_type": i["source_type"],
+                "title": i["title"],
+                "buyer_name": i["buyer_name"],
+                "location": i.get("normalized_region") or i.get("execution_location") or "Maroc",
+                "deadline_at": i["deadline_at"],
+                "best_score": i["best_score"],
+            }
+            for i in items
+        ],
+    }
+
+
+@router.post("/api/tenant/email-policy/test-send")
+async def test_send_tenant_email_policy(
+    req: EmailPreviewRequest,
+    user: User = Depends(require_role(["admin", "analyst"])),
+    session: AsyncSession = Depends(get_db_session),
+) -> Dict[str, Any]:
+    """Dispatches a non-deduped test digest to the caller's verified email using the selected scope settings."""
+    from zoneinfo import ZoneInfo
+    from src.alerts.email_dispatcher import EmailDispatcher
+    from src.core.tenant_context import use_tenant_context
+    from src.engine.email_policy import (
+        CompanyEmailPolicy,
+        UserEmailOverride,
+        resolve_effective_email_config,
+    )
+
+    if req.scope == "company" and user.role != "admin":
+        raise HTTPException(status_code=403, detail="Seul l'administrateur entreprise peut tester la politique société.")
+
+    state = await _load_tenant_email_state(session, user)
+    try:
+        policy = CompanyEmailPolicy.model_validate(req.policy or state["policy"])
+        override = (
+            UserEmailOverride.model_validate(req.personal_override or state["personal_override"])
+            if req.scope == "personal"
+            else None
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Paramètres invalides : {exc}")
+
+    eff_cfg = resolve_effective_email_config(policy, override, fallback_profiles=state["fallback_profiles"])
+    tid = parse_tenant_uuid(user.tenant_id)
+    items = await _evaluate_policy_matches(session, tid, eff_cfg)
+    target_email = (override.target_email if override else None) or state["personal_target_email"]
+    if not items:
+        return {
+            "success": True,
+            "sent": False,
+            "count": 0,
+            "recipient": target_email,
+            "detail": "Aucune offre active ne correspond aux critères sélectionnés pour cet envoi test.",
+        }
+
+    today_str = datetime.now(ZoneInfo(eff_cfg.get("timezone") or "Africa/Casablanca")).strftime("%Y-%m-%d")
+    label = f"TEST {'Entreprise' if req.scope == 'company' else 'Mon Compte'}"
+    dispatcher = EmailDispatcher()
+    with use_tenant_context(tid):
+        sent_ok = await dispatcher.send_daily_digest(
+            items,
+            digest_date=today_str,
+            min_score=float(eff_cfg.get("min_score_bdc", 70.0)),
+            recipient_override=target_email,
+            profile_name=label,
+        )
+    return {
+        "success": True,
+        "sent": bool(sent_ok),
+        "count": len(items),
+        "recipient": target_email,
+    }

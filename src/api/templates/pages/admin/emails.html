@@ -1,107 +1,598 @@
 {% extends "layouts/admin.html" %}
 
-{% block title %}Historique E-mails &bull; Administration Bergag{% endblock %}
+{% block title %}E-mails &amp; Alertes Automatiques &bull; Administration Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/admin_emails.js"></script>
+<script src="/static/js/pages/admin_emails.js?v=20261218a"></script>
 {% endblock %}
 
 {% block admin_content %}
-<div x-data="adminEmailsPage()" class="space-y-6">
+<div x-data="adminEmailsPage()" class="space-y-5">
+    <!-- Top Header & Scope Tabs -->
     <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.06]">
         <div>
-            <h1 class="text-base font-semibold text-white">Historique des E-mails Envoyés</h1>
-            <p class="text-xs text-slate-400 mt-0.5">Consultez chaque digest quotidien (08h00) et alerte unitaire avec son contenu HTML/texte exact.</p>
+            <h1 class="text-base font-semibold text-white">E-mails &amp; Planification Automatique</h1>
+            <p class="text-xs text-slate-400 mt-0.5">
+                Définissez les horaires et critères d'envoi pour <span class="text-slate-200 font-medium" x-text="companyName"></span> et pour votre compte personnel.
+            </p>
         </div>
-        <div class="flex items-center gap-2">
-            <button type="button" @click="fetchEmailHistory()"
-                    class="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.10] text-slate-200 text-xs font-medium border border-white/10 transition-colors">
-                ↻ Actualiser
+        <div class="flex flex-wrap items-center gap-1.5 bg-[#0f1623] p-1 rounded-xl border border-white/[0.08]">
+            <button type="button" @click="activeTab = 'company'; previewResult = null"
+                    :class="activeTab === 'company' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-slate-300 hover:text-white'"
+                    class="px-3 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap tap-scale">
+                🏢 Entreprise
             </button>
-            <button type="button" @click="triggerDailyDigestNow()" :disabled="digestTriggering"
-                    class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors">
-                <span x-text="digestTriggering ? 'Envoi en cours...' : '📧 Envoyer Digest (≥ 70%) Maintenant'"></span>
+            <button type="button" @click="activeTab = 'personal'; previewResult = null"
+                    :class="activeTab === 'personal' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-slate-300 hover:text-white'"
+                    class="px-3 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap tap-scale">
+                👤 Mon Compte
+            </button>
+            <button type="button" @click="activeTab = 'history'; previewResult = null"
+                    :class="activeTab === 'history' ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm' : 'text-slate-300 hover:text-white'"
+                    class="px-3 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap tap-scale">
+                📬 Historique (<span x-text="emailHistory.length"></span>)
             </button>
         </div>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <!-- Left: History List -->
-        <div class="lg:col-span-5 bg-[#0f1623] border border-white/[0.06] rounded-xl overflow-hidden">
-            <div class="px-4 py-3 border-b border-white/[0.06] flex items-center justify-between">
-                <span class="text-xs font-semibold text-slate-200">E-mails récents (<span x-text="emailHistory.length"></span>)</span>
-                <span x-show="emailHistoryLoading" class="text-[11px] text-slate-400">Chargement...</span>
+    <!-- ================================================================== -->
+    <!-- TAB 1: COMPANY-WIDE AUTOMATIC EMAIL POLICY (ADMIN)                 -->
+    <!-- ================================================================== -->
+    <div x-show="activeTab === 'company'" x-cloak class="space-y-5">
+        <!-- Governance & Master Switch -->
+        <div class="bg-[#0f1623] border border-white/[0.06] rounded-2xl p-4 sm:p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-sm font-semibold text-white">Politique générale de l'entreprise</h2>
+                    <p class="text-xs text-slate-400">Activez l'envoi automatique et choisissez si les membres peuvent personnaliser leur planning.</p>
+                </div>
+                <label class="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-950/80 border border-white/10 cursor-pointer text-xs font-semibold text-white">
+                    <input type="checkbox" x-model="policy.enabled" class="accent-emerald-500 w-4 h-4">
+                    <span>E-mails automatiques actifs</span>
+                </label>
             </div>
-            <div class="divide-y divide-white/[0.05] max-h-[620px] overflow-y-auto">
-                <template x-if="!emailHistoryLoading && emailHistory.length === 0">
-                    <div class="p-6 text-center text-xs text-slate-500">Aucun e-mail enregistré pour le moment.</div>
-                </template>
-                <template x-for="em in emailHistory" :key="em.id">
-                    <button type="button" @click="openEmailDetail(em.id); $nextTick(() => { if (window.innerWidth < 1024) document.getElementById('email-viewer-panel')?.scrollIntoView({behavior: 'smooth', block: 'start'}); })"
-                            :class="selectedEmail?.id === em.id ? 'bg-indigo-500/15 border-l-2 border-indigo-400' : 'hover:bg-white/[0.03]'"
-                            class="w-full text-left p-3.5 transition-colors block tap-scale">
-                        <div class="flex items-center justify-between gap-2 mb-1">
-                            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300"
-                                  x-text="em.email_type === 'daily_digest' ? 'DIGEST 08H' : 'DECISION CARD'"></span>
-                            <span :class="{
-                                    'bg-emerald-500/20 text-emerald-300': em.status === 'sent',
-                                    'bg-amber-500/20 text-amber-300': em.status === 'mocked',
-                                    'bg-rose-500/20 text-rose-300': em.status === 'failed'
-                                  }"
-                                  class="text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase"
-                                  x-text="em.status"></span>
-                        </div>
-                        <div class="text-xs font-medium text-white line-clamp-2" x-text="em.subject"></div>
-                        <div class="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
-                            <span x-text="em.recipient"></span>
-                            <span x-text="em.offers_count + ' offre(s) · ' + (em.sent_at ? em.sent_at.slice(0,16).replace('T',' ') : '')"></span>
-                        </div>
-                    </button>
-                </template>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <label class="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors"
+                       :class="policy.override_mode === 'allow_user_override' ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-slate-950/60 border-white/[0.06]'">
+                    <input type="radio" x-model="policy.override_mode" value="allow_user_override" class="accent-emerald-500 mt-0.5">
+                    <div>
+                        <div class="font-semibold text-white">Héritage flexible (Recommandé)</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">L'équipe utilise ces réglages par défaut, tout en pouvant ajuster ses propres horaires et filtres dans « Mon Compte ».</div>
+                    </div>
+                </label>
+                <label class="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors"
+                       :class="policy.override_mode === 'enforce_company_policy' ? 'bg-amber-500/10 border-amber-500/40' : 'bg-slate-950/60 border-white/[0.06]'">
+                    <input type="radio" x-model="policy.override_mode" value="enforce_company_policy" class="accent-amber-500 mt-0.5">
+                    <div>
+                        <div class="font-semibold text-white">Politique imposée par l'administrateur</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">Tous les destinataires sélectionnés suivent strictement les horaires et seuils définis ici.</div>
+                    </div>
+                </label>
             </div>
         </div>
 
-        <!-- Right: Full Content Viewer -->
-        <div id="email-viewer-panel" class="lg:col-span-7 bg-[#0f1623] border border-white/[0.06] rounded-xl overflow-hidden flex flex-col">
-            <template x-if="!selectedEmail">
-                <div class="p-12 text-center text-xs text-slate-500 my-auto">
-                    Sélectionnez un e-mail dans la liste de gauche pour afficher son contenu complet.
+        <!-- Timing & Quiet Hours + Recipients -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <!-- Timing -->
+            <div class="bg-[#0f1623] border border-white/[0.06] rounded-2xl p-4 sm:p-5 space-y-4">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">⏱️ Timing &amp; Fréquence d'envoi</h3>
+                    <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.05] text-slate-400" x-text="policy.timezone"></span>
                 </div>
-            </template>
-            <template x-if="selectedEmail">
-                <div class="flex flex-col h-full">
-                    <div class="p-4 border-b border-white/[0.06] space-y-2">
-                        <div class="flex items-start justify-between gap-3">
-                            <h2 class="text-sm font-semibold text-white" x-text="selectedEmail.subject"></h2>
-                            <div class="flex items-center gap-1 shrink-0 bg-white/[0.04] p-0.5 rounded-lg border border-white/[0.06]">
-                                <button type="button" @click="emailViewMode = 'html'"
-                                        :class="emailViewMode === 'html' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
-                                        class="px-2.5 py-1 rounded text-[11px] font-medium">Aperçu HTML</button>
-                                <button type="button" @click="emailViewMode = 'text'"
-                                        :class="emailViewMode === 'text' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
-                                        class="px-2.5 py-1 rounded text-[11px] font-medium">Texte brut</button>
-                            </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-white/[0.06]">
+                        <span class="text-slate-200 font-medium">Récapitulatif planifié</span>
+                        <input type="checkbox" x-model="policy.digest_enabled" class="accent-emerald-500 w-4 h-4">
+                    </label>
+                    <div>
+                        <select x-model="policy.digest_frequency" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-slate-200 text-xs outline-none">
+                            <option value="daily">1 fois / jour (jours actifs)</option>
+                            <option value="twice_daily">2 fois / jour (matin + après-midi)</option>
+                            <option value="weekly">1 fois / semaine</option>
+                            <option value="off">Désactivé (alertes P0 uniquement)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Heure principale</label>
+                        <div class="flex items-center gap-1">
+                            <input type="number" min="0" max="23" x-model.number="policy.digest_hour" class="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                            <span class="text-slate-500">h</span>
                         </div>
-                        <div class="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
-                            <span>À : <strong class="text-slate-200" x-text="selectedEmail.recipient"></strong></span>
-                            <span>Date : <strong class="text-slate-200" x-text="selectedEmail.sent_at"></strong></span>
-                            <span>Offres incluses : <strong class="text-emerald-300" x-text="(selectedEmail.portal_ids || []).join(', ') || '—'"></strong></span>
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Minute</label>
+                        <div class="flex items-center gap-1">
+                            <input type="number" min="0" max="59" step="5" x-model.number="policy.digest_minute" class="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                            <span class="text-slate-500">m</span>
                         </div>
-                        <template x-if="selectedEmail.error_message">
-                            <div class="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded px-2.5 py-1.5" x-text="'Erreur SMTP : ' + selectedEmail.error_message"></div>
+                    </div>
+                    <div x-show="policy.digest_frequency === 'twice_daily'">
+                        <label class="text-[11px] text-slate-400 block mb-1">2e envoi (heure)</label>
+                        <div class="flex items-center gap-1">
+                            <input type="number" min="0" max="23" x-model.number="policy.secondary_digest_hour" class="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                            <span class="text-slate-500">h</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1.5">Jours de réception</label>
+                    <div class="flex flex-wrap gap-1.5">
+                        <template x-for="d in weekdays" :key="'co-d-' + d.id">
+                            <button type="button" @click="toggleArrayItem(policy.digest_days, d.id)"
+                                    :class="policy.digest_days.includes(d.id) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 font-bold' : 'bg-slate-950 text-slate-400 border-white/10'"
+                                    class="px-2.5 py-1.5 rounded-lg border text-xs transition-colors" x-text="d.label"></button>
                         </template>
                     </div>
-                    <div class="p-3 bg-slate-950/60 flex-1">
-                        <iframe x-show="emailViewMode === 'html'"
-                                :srcdoc="selectedEmail.html_content || ''"
-                                sandbox="allow-same-origin"
-                                class="w-full h-[560px] bg-white rounded-lg border border-white/10"></iframe>
-                        <pre x-show="emailViewMode === 'text'"
-                             x-text="selectedEmail.text_content || ''"
-                             class="w-full h-[560px] overflow-auto p-4 bg-slate-950 text-slate-300 text-xs font-mono rounded-lg border border-white/10 whitespace-pre-wrap"></pre>
+                </div>
+
+                <div class="pt-3 border-t border-white/[0.06] space-y-2.5 text-xs">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-white/[0.06]">
+                            <span class="text-slate-200">Alertes immédiates P0</span>
+                            <input type="checkbox" x-model="policy.instant_alerts_enabled" class="accent-emerald-500 w-4 h-4">
+                        </label>
+                        <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-950/70 border border-white/[0.06]">
+                            <span class="text-slate-400">Seuil P0</span>
+                            <div class="flex items-center gap-1">
+                                <input type="number" min="0" max="100" x-model.number="policy.instant_min_score" class="w-16 px-2 py-1 rounded-lg bg-slate-900 border border-white/10 text-white font-mono">
+                                <span class="text-slate-500">%</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-white/[0.06]">
+                            <span class="text-slate-200">Plage calme (Ne pas déranger)</span>
+                            <input type="checkbox" x-model="policy.quiet_hours_enabled" class="accent-emerald-500 w-4 h-4">
+                        </label>
+                        <div class="flex items-center justify-between gap-1.5 p-2 rounded-xl bg-slate-950/70 border border-white/[0.06] font-mono">
+                            <input type="time" x-model="policy.quiet_start" class="bg-slate-900 border border-white/10 rounded-lg px-2 py-1 text-white">
+                            <span class="text-slate-500">&rarr;</span>
+                            <input type="time" x-model="policy.quiet_end" class="bg-slate-900 border border-white/10 rounded-lg px-2 py-1 text-white">
+                        </div>
                     </div>
                 </div>
+            </div>
+
+            <!-- Recipients -->
+            <div class="bg-[#0f1623] border border-white/[0.06] rounded-2xl p-4 sm:p-5 space-y-4">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">👥 Destinataires dans l'entreprise</h3>
+
+                <div class="space-y-2 text-xs">
+                    <select x-model="policy.recipient_mode" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-white outline-none">
+                        <option value="admins_only">Administrateurs de l'entreprise uniquement</option>
+                        <option value="all_active_members">Tous les collaborateurs actifs de l'entreprise</option>
+                        <option value="selected_members">Membres sélectionnés ci-dessous</option>
+                        <option value="shared_inbox">Une boîte e-mail partagée (unique)</option>
+                    </select>
+                </div>
+
+                <div x-show="policy.recipient_mode === 'shared_inbox'" class="space-y-1 text-xs">
+                    <label class="text-[11px] text-slate-400">E-mail de la boîte partagée</label>
+                    <input type="email" x-model="policy.shared_inbox_email" placeholder="marches@entreprise.ma"
+                           class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white">
+                </div>
+
+                <div x-show="policy.recipient_mode === 'selected_members'" class="space-y-1.5 text-xs">
+                    <label class="text-[11px] text-slate-400">Collaborateurs destinataires</label>
+                    <div class="max-h-40 overflow-y-auto divide-y divide-white/[0.05] bg-slate-950/70 border border-white/10 rounded-xl">
+                        <template x-for="m in members" :key="'sel-m-' + m.email">
+                            <label class="flex items-center justify-between gap-2 px-3 py-2 cursor-pointer hover:bg-white/[0.03]">
+                                <div class="min-w-0">
+                                    <div class="text-slate-200 font-medium truncate" x-text="m.full_name"></div>
+                                    <div class="text-[10px] text-slate-400 font-mono truncate" x-text="m.notification_email"></div>
+                                </div>
+                                <input type="checkbox" :checked="policy.selected_member_emails.includes(m.email)"
+                                       @change="toggleArrayItem(policy.selected_member_emails, m.email)"
+                                       class="accent-emerald-500 w-4 h-4 shrink-0">
+                            </label>
+                        </template>
+                        <div x-show="members.length === 0" class="p-3 text-slate-500">Aucun membre actif trouvé.</div>
+                    </div>
+                </div>
+
+                <div class="space-y-1 text-xs">
+                    <label class="text-[11px] text-slate-400">E-mails supplémentaires en copie (séparés par des virgules)</label>
+                    <input type="text" x-model="ccEmailsText" placeholder="direction@entreprise.ma, veille@entreprise.ma"
+                           class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                </div>
+
+                <div class="pt-2 border-t border-white/[0.06] space-y-2 text-xs">
+                    <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-white/[0.06]">
+                        <span class="text-slate-200">Inclure les nouvelles consultations détectées</span>
+                        <input type="checkbox" x-model="policy.include_new_offers" class="accent-emerald-500 w-4 h-4">
+                    </label>
+                    <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-white/[0.06]">
+                        <span class="text-slate-200">Ré-alerter si la date limite est reportée</span>
+                        <input type="checkbox" x-model="policy.include_deadline_extensions" class="accent-emerald-500 w-4 h-4">
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <!-- Matching & Content Parameters -->
+        <div class="bg-[#0f1623] border border-white/[0.06] rounded-2xl p-4 sm:p-5 space-y-4">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">🎯 Paramètres des consultations incluses (Entreprise)</h3>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Types de marchés</label>
+                    <div class="flex gap-2">
+                        <label class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl border cursor-pointer"
+                               :class="policy.source_types.includes('bdc') ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 font-semibold' : 'bg-slate-950 border-white/10 text-slate-400'">
+                            <input type="checkbox" :checked="policy.source_types.includes('bdc')" @change="toggleArrayItem(policy.source_types, 'bdc')" class="sr-only">
+                            <span>BDC</span>
+                        </label>
+                        <label class="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl border cursor-pointer"
+                               :class="policy.source_types.includes('ao') ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300 font-semibold' : 'bg-slate-950 border-white/10 text-slate-400'">
+                            <input type="checkbox" :checked="policy.source_types.includes('ao')" @change="toggleArrayItem(policy.source_types, 'ao')" class="sr-only">
+                            <span>Appels d'Offres</span>
+                        </label>
+                    </div>
+                </div>
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Score min. BDC (%)</label>
+                    <input type="number" min="0" max="100" x-model.number="policy.min_score_bdc" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                </div>
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Score min. AO (%)</label>
+                    <input type="number" min="0" max="100" x-model.number="policy.min_score_ao" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                </div>
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Délai min. avant clôture (h)</label>
+                    <input type="number" min="0" max="720" x-model.number="policy.min_hours_to_deadline" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Estimation min. (DH)</label>
+                    <input type="number" min="0" x-model="policy.min_estimation_mad" placeholder="Sans minimum" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                </div>
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Estimation max. (DH)</label>
+                    <input type="number" min="0" x-model="policy.max_estimation_mad" placeholder="Sans plafond" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                </div>
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Max offres par e-mail</label>
+                    <input type="number" min="1" max="50" x-model.number="policy.max_offers_per_email" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                </div>
+            </div>
+
+            <div>
+                <label class="text-[11px] text-slate-400 block mb-1.5">Secteurs surveillés (laisser vide = secteur principal de l'entreprise)</label>
+                <div class="flex flex-wrap gap-1.5">
+                    <template x-for="sec in availableSectors" :key="'co-sec-' + sec.id">
+                        <button type="button" @click="toggleArrayItem(policy.profile_ids, sec.id)"
+                                :class="policy.profile_ids.includes(sec.id) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 font-semibold' : 'bg-slate-950 text-slate-400 border-white/10'"
+                                class="px-2.5 py-1.5 rounded-lg border text-xs transition-colors" x-text="sec.name"></button>
+                    </template>
+                </div>
+            </div>
+
+            <div>
+                <label class="text-[11px] text-slate-400 block mb-1.5">Régions ciblées (laisser vide = tout le Maroc)</label>
+                <div class="flex flex-wrap gap-1.5">
+                    <template x-for="reg in availableRegions" :key="'co-reg-' + reg">
+                        <button type="button" @click="toggleArrayItem(policy.regions, reg)"
+                                :class="policy.regions.includes(reg) ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 font-semibold' : 'bg-slate-950 text-slate-400 border-white/10'"
+                                class="px-2.5 py-1 rounded-lg border text-[11px] transition-colors" x-text="reg"></button>
+                    </template>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Mots-clés prioritaires (au moins un requis si renseigné)</label>
+                    <input type="text" x-model="policyIncludeKwText" placeholder="serveur, sauvegarde, vidéosurveillance"
+                           class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white">
+                </div>
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Mots-clés à exclure</label>
+                    <input type="text" x-model="policyExcludeKwText" placeholder="location voiture, carburant, peinture"
+                           class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white">
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-white/[0.06]">
+                <button type="button" @click="previewEmailMatches('company')" :disabled="previewLoading"
+                        class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.10] border border-white/10 text-xs font-semibold text-slate-200 disabled:opacity-50">
+                    <span x-text="previewLoading ? 'Analyse...' : '👁️ Prévisualiser les offres'"></span>
+                </button>
+                <button type="button" @click="sendTestEmail('company')" :disabled="testSending"
+                        class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white disabled:opacity-50">
+                    <span x-text="testSending ? 'Envoi...' : '✉️ M’envoyer un e-mail test'"></span>
+                </button>
+                <button type="button" @click="saveCompanyPolicy()" :disabled="savingCompany"
+                        class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold disabled:opacity-50">
+                    <span x-text="savingCompany ? 'Enregistrement...' : 'Enregistrer pour l’entreprise'"></span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================================== -->
+    <!-- TAB 2: ADMIN PERSONAL ACCOUNT PREFERENCES & SCHEDULE               -->
+    <!-- ================================================================== -->
+    <div x-show="activeTab === 'personal'" x-cloak class="space-y-5">
+        <div class="bg-[#0f1623] border border-white/[0.06] rounded-2xl p-4 sm:p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-sm font-semibold text-white">Paramètres de mon compte personnel</h2>
+                    <p class="text-xs text-slate-400">Contrôlez la boîte de réception, les créneaux horaires et vos filtres personnels.</p>
+                </div>
+                <span x-show="policy.override_mode === 'enforce_company_policy'"
+                      class="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px] font-semibold">
+                    Politique entreprise imposée
+                </span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1">Adresse de réception de mes e-mails</label>
+                    <input type="email" x-model="personal.target_email" placeholder="mon-email@entreprise.ma"
+                           class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                </div>
+                <label class="flex items-center justify-between p-3 rounded-xl bg-slate-950/70 border border-white/[0.06] self-end">
+                    <div>
+                        <div class="text-slate-200 font-semibold">Suivre les paramètres de l'entreprise</div>
+                        <div class="text-[11px] text-slate-400">Décochez pour définir votre propre planning &amp; seuils.</div>
+                    </div>
+                    <input type="checkbox" x-model="personal.inherit_company_policy"
+                           :disabled="policy.override_mode === 'enforce_company_policy'"
+                           class="accent-emerald-500 w-4 h-4 shrink-0">
+                </label>
+            </div>
+        </div>
+
+        <div class="bg-[#0f1623] border border-white/[0.06] rounded-2xl p-4 sm:p-5 space-y-4"
+             :class="(personal.inherit_company_policy || policy.override_mode === 'enforce_company_policy') ? 'opacity-65' : ''">
+            <div class="flex items-center justify-between">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">⏱️ Mon Planning &amp; Mes Critères</h3>
+                <span x-show="personal.inherit_company_policy || policy.override_mode === 'enforce_company_policy'"
+                      class="text-[11px] text-emerald-300 font-medium">Hérite actuellement de la politique entreprise</span>
+            </div>
+
+            <fieldset :disabled="personal.inherit_company_policy || policy.override_mode === 'enforce_company_policy'" class="space-y-4">
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                    <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-white/[0.06]">
+                        <span class="text-slate-200 font-medium">Récapitulatif planifié</span>
+                        <input type="checkbox" x-model="personal.digest_enabled" class="accent-emerald-500 w-4 h-4">
+                    </label>
+                    <select x-model="personal.digest_frequency" class="px-3 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-white">
+                        <option value="daily">Quotidien</option>
+                        <option value="twice_daily">Matin + Après-midi</option>
+                        <option value="weekly">Hebdomadaire</option>
+                        <option value="off">Désactivé</option>
+                    </select>
+                    <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-white/[0.06]">
+                        <span class="text-slate-200 font-medium">E-mails instantanés P0</span>
+                        <input type="checkbox" x-model="personal.email_instant_enabled" class="accent-emerald-500 w-4 h-4">
+                    </label>
+                </div>
+
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Heure d'envoi</label>
+                        <input type="number" min="0" max="23" x-model.number="personal.digest_hour" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Minute</label>
+                        <input type="number" min="0" max="59" step="5" x-model.number="personal.digest_minute" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                    </div>
+                    <div x-show="personal.digest_frequency === 'twice_daily'">
+                        <label class="text-[11px] text-slate-400 block mb-1">2e envoi (heure)</label>
+                        <input type="number" min="0" max="23" x-model.number="personal.secondary_digest_hour" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Plage calme</label>
+                        <div class="flex items-center gap-1 font-mono">
+                            <input type="time" x-model="personal.quiet_start" class="w-full bg-slate-950 border border-white/10 rounded-lg px-1.5 py-1.5 text-white">
+                            <input type="time" x-model="personal.quiet_end" class="w-full bg-slate-950 border border-white/10 rounded-lg px-1.5 py-1.5 text-white">
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1.5">Mes jours actifs</label>
+                    <div class="flex flex-wrap gap-1.5">
+                        <template x-for="d in weekdays" :key="'me-d-' + d.id">
+                            <button type="button" @click="toggleArrayItem(personal.digest_days, d.id)"
+                                    :class="personal.digest_days.includes(d.id) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 font-bold' : 'bg-slate-950 text-slate-400 border-white/10'"
+                                    class="px-2.5 py-1.5 rounded-lg border text-xs transition-colors" x-text="d.label"></button>
+                        </template>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Score min. BDC (%)</label>
+                        <input type="number" min="0" max="100" x-model.number="personal.min_score_bdc" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Score min. AO (%)</label>
+                        <input type="number" min="0" max="100" x-model.number="personal.min_score_ao" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Délai min. clôture (h)</label>
+                        <input type="number" min="0" max="720" x-model.number="personal.min_hours_to_deadline" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Max offres / e-mail</label>
+                        <input type="number" min="1" max="50" x-model.number="personal.max_offers_per_email" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white font-mono">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="text-[11px] text-slate-400 block mb-1.5">Mes secteurs</label>
+                    <div class="flex flex-wrap gap-1.5">
+                        <template x-for="sec in availableSectors" :key="'me-sec-' + sec.id">
+                            <button type="button" @click="toggleArrayItem(personal.profile_ids, sec.id)"
+                                    :class="personal.profile_ids.includes(sec.id) ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 font-semibold' : 'bg-slate-950 text-slate-400 border-white/10'"
+                                    class="px-2.5 py-1.5 rounded-lg border text-xs transition-colors" x-text="sec.name"></button>
+                        </template>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Mots-clés inclus</label>
+                        <input type="text" x-model="personalIncludeKwText" placeholder="Ex: cloud, sécurité" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white">
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-slate-400 block mb-1">Mots-clés exclus</label>
+                        <input type="text" x-model="personalExcludeKwText" placeholder="Ex: gardiennage" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white">
+                    </div>
+                </div>
+            </fieldset>
+
+            <div class="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-white/[0.06]">
+                <button type="button" @click="previewEmailMatches('personal')" :disabled="previewLoading"
+                        class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.10] border border-white/10 text-xs font-semibold text-slate-200 disabled:opacity-50">
+                    <span x-text="previewLoading ? 'Analyse...' : '👁️ Prévisualiser pour mon compte'"></span>
+                </button>
+                <button type="button" @click="sendTestEmail('personal')" :disabled="testSending"
+                        class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white disabled:opacity-50">
+                    <span x-text="testSending ? 'Envoi...' : '✉️ M’envoyer un e-mail test'"></span>
+                </button>
+                <button type="button" @click="savePersonalOverride()" :disabled="savingPersonal"
+                        class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold disabled:opacity-50">
+                    <span x-text="savingPersonal ? 'Enregistrement...' : 'Enregistrer pour mon compte'"></span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Shared Live Preview Panel -->
+    <div x-show="previewResult && activeTab !== 'history'" x-cloak class="bg-[#0f1623] border border-emerald-500/30 rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+            <div class="text-xs font-bold text-white">
+                Aperçu en direct (<span x-text="previewResult?.scope === 'personal' ? 'Mon compte' : 'Entreprise'"></span>) :
+                <span class="text-emerald-300 font-mono" x-text="(previewResult?.matched_count || 0) + ' consultation(s) active(s) retenue(s)'"></span>
+            </div>
+            <button type="button" @click="previewResult = null" class="text-xs text-slate-400 hover:text-white">&times;</button>
+        </div>
+        <div x-show="(previewResult?.sample_items || []).length === 0" class="text-xs text-slate-400">
+            Aucune consultation active ne correspond actuellement à ces critères. Essayez d'assouplir les seuils ou régions.
+        </div>
+        <div class="divide-y divide-white/[0.06] max-h-64 overflow-y-auto">
+            <template x-for="item in (previewResult?.sample_items || [])" :key="'prev-' + item.portal_id">
+                <div class="py-2 flex items-center justify-between gap-3 text-xs">
+                    <div class="min-w-0">
+                        <div class="font-medium text-slate-100 truncate" x-text="item.title"></div>
+                        <div class="text-[11px] text-slate-400 truncate" x-text="item.source_type.toUpperCase() + ' · ' + item.buyer_name + ' · ' + item.location"></div>
+                    </div>
+                    <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-mono font-bold shrink-0" x-text="item.best_score + '%'"></span>
+                </div>
             </template>
+        </div>
+    </div>
+
+    <!-- ================================================================== -->
+    <!-- TAB 3: EMAIL DISPATCH HISTORY & MANUAL TRIGGER                     -->
+    <!-- ================================================================== -->
+    <div x-show="activeTab === 'history'" x-cloak class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h2 class="text-sm font-semibold text-white">Historique des E-mails Envoyés</h2>
+                <p class="text-xs text-slate-400">Consultez chaque digest et alerte unitaire envoyé dans cet espace entreprise.</p>
+            </div>
+            <div class="flex items-center gap-2">
+                <button type="button" @click="fetchEmailHistory()"
+                        class="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.10] text-slate-200 text-xs font-medium border border-white/10 transition-colors">
+                    ↻ Actualiser
+                </button>
+                <button type="button" @click="triggerDailyDigestNow()" :disabled="digestTriggering"
+                        class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors">
+                    <span x-text="digestTriggering ? 'Envoi en cours...' : '📧 Envoyer Digest Maintenant'"></span>
+                </button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <!-- Left: History List -->
+            <div class="lg:col-span-5 bg-[#0f1623] border border-white/[0.06] rounded-xl overflow-hidden">
+                <div class="px-4 py-3 border-b border-white/[0.06] flex items-center justify-between">
+                    <span class="text-xs font-semibold text-slate-200">E-mails récents (<span x-text="emailHistory.length"></span>)</span>
+                    <span x-show="emailHistoryLoading" class="text-[11px] text-slate-400">Chargement...</span>
+                </div>
+                <div class="divide-y divide-white/[0.05] max-h-[620px] overflow-y-auto">
+                    <template x-if="!emailHistoryLoading && emailHistory.length === 0">
+                        <div class="p-6 text-center text-xs text-slate-500">Aucun e-mail enregistré pour le moment.</div>
+                    </template>
+                    <template x-for="em in emailHistory" :key="em.id">
+                        <button type="button" @click="openEmailDetail(em.id); $nextTick(() => { if (window.innerWidth < 1024) document.getElementById('email-viewer-panel')?.scrollIntoView({behavior: 'smooth', block: 'start'}); })"
+                                :class="selectedEmail?.id === em.id ? 'bg-indigo-500/15 border-l-2 border-indigo-400' : 'hover:bg-white/[0.03]'"
+                                class="w-full text-left p-3.5 transition-colors block tap-scale">
+                            <div class="flex items-center justify-between gap-2 mb-1">
+                                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-300"
+                                      x-text="em.email_type === 'daily_digest' ? 'DIGEST' : 'ALERTE P0'"></span>
+                                <span :class="{
+                                        'bg-emerald-500/20 text-emerald-300': em.status === 'sent',
+                                        'bg-amber-500/20 text-amber-300': em.status === 'mocked',
+                                        'bg-rose-500/20 text-rose-300': em.status === 'failed'
+                                      }"
+                                      class="text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase"
+                                      x-text="em.status"></span>
+                            </div>
+                            <div class="text-xs font-medium text-white line-clamp-2" x-text="em.subject"></div>
+                            <div class="mt-1.5 flex items-center justify-between text-[11px] text-slate-400">
+                                <span x-text="em.recipient"></span>
+                                <span x-text="em.offers_count + ' offre(s) · ' + (em.sent_at ? em.sent_at.slice(0,16).replace('T',' ') : '')"></span>
+                            </div>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Right: Full Content Viewer -->
+            <div id="email-viewer-panel" class="lg:col-span-7 bg-[#0f1623] border border-white/[0.06] rounded-xl overflow-hidden flex flex-col">
+                <template x-if="!selectedEmail">
+                    <div class="p-12 text-center text-xs text-slate-500 my-auto">
+                        Sélectionnez un e-mail dans la liste de gauche pour afficher son contenu complet.
+                    </div>
+                </template>
+                <template x-if="selectedEmail">
+                    <div class="flex flex-col h-full">
+                        <div class="p-4 border-b border-white/[0.06] space-y-2">
+                            <div class="flex items-start justify-between gap-3">
+                                <h2 class="text-sm font-semibold text-white" x-text="selectedEmail.subject"></h2>
+                                <div class="flex items-center gap-1 shrink-0 bg-white/[0.04] p-0.5 rounded-lg border border-white/[0.06]">
+                                    <button type="button" @click="emailViewMode = 'html'"
+                                            :class="emailViewMode === 'html' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+                                            class="px-2.5 py-1 rounded text-[11px] font-medium">Aperçu HTML</button>
+                                    <button type="button" @click="emailViewMode = 'text'"
+                                            :class="emailViewMode === 'text' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+                                            class="px-2.5 py-1 rounded text-[11px] font-medium">Texte brut</button>
+                                </div>
+                            </div>
+                            <div class="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                                <span>À : <strong class="text-slate-200" x-text="selectedEmail.recipient"></strong></span>
+                                <span>Date : <strong class="text-slate-200" x-text="selectedEmail.sent_at"></strong></span>
+                                <span>Offres incluses : <strong class="text-emerald-300" x-text="(selectedEmail.portal_ids || []).join(', ') || '—'"></strong></span>
+                            </div>
+                            <template x-if="selectedEmail.error_message">
+                                <div class="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded px-2.5 py-1.5" x-text="'Erreur SMTP : ' + selectedEmail.error_message"></div>
+                            </template>
+                        </div>
+                        <div class="p-3 bg-slate-950/60 flex-1">
+                            <iframe x-show="emailViewMode === 'html'"
+                                    :srcdoc="selectedEmail.html_content || ''"
+                                    sandbox="allow-same-origin"
+                                    class="w-full h-[560px] bg-white rounded-lg border border-white/10"></iframe>
+                            <pre x-show="emailViewMode === 'text'"
+                                 x-text="selectedEmail.text_content || ''"
+                                 class="w-full h-[560px] overflow-auto p-4 bg-slate-950 text-slate-300 text-xs font-mono rounded-lg border border-white/10 whitespace-pre-wrap"></pre>
+                        </div>
+                    </div>
+                </template>
+            </div>
         </div>
     </div>
 </div>
