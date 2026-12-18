@@ -9,12 +9,15 @@ Strict architectural invariants:
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
 import math
 import os
 import re
 import time
 import uuid
+import zlib
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -25,11 +28,11 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
-from src.engine.competitor_radar import _is_ao_award_expr, _named_winner_expr, sector_catalog_version, sector_label_for_slug
+from src.engine.competitor_radar import AO_PLACEHOLDER_WINNER, _is_ao_award_expr, sector_catalog_version, sector_label_for_slug
 from src.engine.url_slugs import build_clean_offers_url
 from src.engine.lexical_matcher import (
     LexicalMatcher,
@@ -654,7 +657,7 @@ def classify_tender_annexe4_segment(
     t_str = (title or "").strip()
     p_str = (prestation_type or "").strip()
     mc_str = (main_category or "").strip()
-    c_key = (t_str, p_str, mc_str)
+    c_key = (" ".join(t_str.lower().split()), " ".join(p_str.lower().split()), mc_str.lower())
     if cache is not None and c_key in cache:
         return cache[c_key]
 
@@ -1980,7 +1983,6 @@ async def _fetch_award_rows_for_opportunities(
     since_dt: Optional[datetime],
 ) -> List[Dict[str, Any]]:
     """Fetches minimal projected award + buyer + tender columns needed for fast opportunities calculation."""
-    is_ao_expr = _is_ao_award_expr()
     st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
     filters = [
         Award.status == "Attribué",
@@ -1989,10 +1991,14 @@ async def _fetch_award_rows_for_opportunities(
     if since_dt is not None:
         filters.append(Award.published_at >= since_dt)
     if st_clean == "ao":
-        filters.append(is_ao_expr)
+        filters.append(_is_ao_award_expr())
     else:
-        filters.append(~is_ao_expr)
-        filters.append(_named_winner_expr())
+        # Index-friendly BDC predicate; `is_non_company_winner()` filters phrase noise in Python
+        # instead of forcing 10x leading-wildcard NOT ILIKE scans inside PostgreSQL.
+        filters.append(or_(Award.tender_id.is_(None), Award.tender_id < 10_000_000_000))
+        filters.append(~Award.compound_ref_key.like("AO:%"))
+        filters.append(or_(Tender.source_type.is_(None), Tender.source_type != "ao"))
+        filters.append(Award.winner_name.notin_(["", "-", "—", AO_PLACEHOLDER_WINNER]))
 
     stmt = (
         select(
@@ -2058,6 +2064,7 @@ def prepare_award_records_for_opportunities(
     records: Iterable[Dict[str, Any]],
     *,
     source_type: str = "bdc",
+    resolve_segments: bool = True,
 ) -> List[Dict[str, Any]]:
     """Normalizes, deduplicates, and pre-tags awards once so rapid level/window/scope switches avoid re-scanning DB/regexes."""
     st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
@@ -2065,8 +2072,8 @@ def prepare_award_records_for_opportunities(
     buyer_key_cache: Dict[str, str] = {}
     winner_key_cache: Dict[str, str] = {}
     sector_labels_cache: Dict[str, str] = {}
-    segment_catalog = get_annexe4_segment_catalog()
-    segment_cache: Dict[Tuple[str, str, str], Tuple[str, str, bool]] = {}
+    segment_catalog = get_annexe4_segment_catalog() if resolve_segments else None
+    segment_cache: Optional[Dict[Tuple[str, str, str], Tuple[str, str, bool]]] = {} if resolve_segments else None
     prepared: List[Dict[str, Any]] = []
 
     for raw in records:
@@ -2132,10 +2139,132 @@ def prepare_award_records_for_opportunities(
             "winner_canon": str(w_key),
         }
         enriched["_sec_identity"] = _resolve_niche_identity(enriched, "sector", sector_labels_cache, None, None)
-        enriched["_seg_identity"] = _resolve_niche_identity(enriched, "segment", None, segment_catalog, segment_cache)
+        if resolve_segments:
+            enriched["_seg_identity"] = _resolve_niche_identity(enriched, "segment", None, segment_catalog, segment_cache)
         prepared.append(enriched)
 
     return prepared
+
+
+def _ensure_opp_segment_identities(prepared: List[Dict[str, Any]]) -> bool:
+    """Lazily populates `_seg_identity` on prepared records that skipped segment classification initially."""
+    missing = any((not r.get("_excluded_only")) and ("_seg_identity" not in r) for r in prepared)
+    if not missing:
+        return False
+    segment_catalog = get_annexe4_segment_catalog()
+    segment_cache: Dict[Tuple[str, str, str], Tuple[str, str, bool]] = {}
+    for r in prepared:
+        if r.get("_excluded_only") or "_seg_identity" in r:
+            continue
+        r["_seg_identity"] = _resolve_niche_identity(r, "segment", None, segment_catalog, segment_cache)
+    return True
+
+
+def _serialize_opp_dataset_b64(prepared: Sequence[Dict[str, Any]]) -> str:
+    """Compacts and zlib-compresses prepared opportunity records for cross-worker Redis sharing."""
+    compact: List[Dict[str, Any]] = []
+    for r in prepared:
+        dt_val = r.get("dt_local")
+        dt_ts = int(dt_val.timestamp()) if isinstance(dt_val, datetime) else None
+        if r.get("_excluded_only"):
+            compact.append({"e": 1, "t": dt_ts})
+            continue
+        item: Dict[str, Any] = {
+            "t": dt_ts,
+            "a": r.get("amount_ttc"),
+            "q": r.get("devis_received_count"),
+            "bk": r.get("buyer_key"),
+            "bn": r.get("buyer_name_raw"),
+            "wk": r.get("winner_canon"),
+            "wn": r.get("winner_name"),
+            "rg": r.get("region"),
+            "ct": r.get("category"),
+            "ln": r.get("legal_nature_code"),
+            "ss": r.get("sector_slug"),
+            "tl": r.get("title_raw"),
+            "pr": r.get("prestation_type"),
+            "sc": list(r["_sec_identity"]) if "_sec_identity" in r else None,
+        }
+        if "_seg_identity" in r:
+            item["sg"] = list(r["_seg_identity"])
+        compact.append(item)
+    raw_bytes = json.dumps(compact, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return base64.b64encode(zlib.compress(raw_bytes, level=1)).decode("ascii")
+
+
+def _deserialize_opp_dataset_b64(blob: str, *, source_type: str) -> List[Dict[str, Any]]:
+    """Restores compacted prepared opportunity records from Redis."""
+    raw_bytes = zlib.decompress(base64.b64decode(blob.encode("ascii")))
+    compact = json.loads(raw_bytes.decode("utf-8"))
+    out: List[Dict[str, Any]] = []
+    for item in compact:
+        dt_ts = item.get("t")
+        dt_local = datetime.fromtimestamp(int(dt_ts), tz=timezone.utc).astimezone(MOROCCO_TZ) if dt_ts is not None else None
+        if item.get("e"):
+            out.append({"_prepared": True, "_excluded_only": True, "dt_local": dt_local})
+            continue
+        rec: Dict[str, Any] = {
+            "_prepared": True,
+            "source_type": source_type,
+            "dt_local": dt_local,
+            "amount_ttc": float(item.get("a") or 0.0),
+            "devis_received_count": item.get("q"),
+            "buyer_key": item.get("bk") or "",
+            "buyer_name_raw": item.get("bn") or "",
+            "winner_canon": item.get("wk") or "",
+            "winner_name": item.get("wn") or "",
+            "region": item.get("rg") or "",
+            "category": item.get("ct"),
+            "legal_nature_code": item.get("ln"),
+            "sector_slug": item.get("ss"),
+            "title_raw": item.get("tl") or "",
+            "prestation_type": item.get("pr"),
+        }
+        sc = item.get("sc")
+        if isinstance(sc, list) and len(sc) == 3:
+            rec["_sec_identity"] = (str(sc[0]), str(sc[1]), bool(sc[2]))
+        sg = item.get("sg")
+        if isinstance(sg, list) and len(sg) == 3:
+            rec["_seg_identity"] = (str(sg[0]), str(sg[1]), bool(sg[2]))
+        out.append(rec)
+    return out
+
+
+async def _load_opp_dataset_from_redis(redis_key: str, *, source_type: str) -> Optional[List[Dict[str, Any]]]:
+    from src.core.redis_bus import get_redis_client
+
+    r = await get_redis_client()
+    if r is None:
+        return None
+    try:
+        blob = await r.get(redis_key)
+        if not blob or not isinstance(blob, str):
+            return None
+        return await asyncio.to_thread(_deserialize_opp_dataset_b64, blob, source_type=source_type)
+    except Exception as exc:
+        logger.debug(f"[RadarOppDataset] Redis read skipped ({redis_key}): {exc}")
+        return None
+    finally:
+        await r.aclose()
+
+
+async def _save_opp_dataset_to_redis(redis_key: str, prepared: Sequence[Dict[str, Any]], *, ttl_seconds: int = 7200) -> bool:
+    from src.core.redis_bus import get_redis_client
+
+    if not prepared:
+        return False
+    r = await get_redis_client()
+    if r is None:
+        return False
+    try:
+        blob = await asyncio.to_thread(_serialize_opp_dataset_b64, prepared)
+        await r.set(redis_key, blob, ex=ttl_seconds)
+        return True
+    except Exception as exc:
+        logger.debug(f"[RadarOppDataset] Redis write skipped ({redis_key}): {exc}")
+        return False
+    finally:
+        await r.aclose()
 
 
 async def _get_prepared_dataset_for_opportunities(
@@ -2143,18 +2272,26 @@ async def _get_prepared_dataset_for_opportunities(
     *,
     source_type: str,
     window_months: int,
+    level: str = "segment",
     include_full_history: bool = False,
     use_process_cache: Optional[bool] = None,
 ) -> List[Dict[str, Any]]:
-    """Returns shared prepared award rows (48m rolling or full multi-year) with single-flight locking."""
+    """Returns shared prepared award rows (48m rolling or full multi-year) across workers with Redis + RAM caching."""
     st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
+    need_segments = (level or "segment").strip().lower() == "segment"
     cache_enabled = (not os.environ.get("PYTEST_CURRENT_TEST")) if use_process_cache is None else bool(use_process_cache)
+    redis_enabled = not os.environ.get("PYTEST_CURRENT_TEST") or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))
 
     now_local = datetime.now(timezone.utc).astimezone(MOROCCO_TZ)
     if not cache_enabled:
         since_dt = None if include_full_history else _subtract_months(now_local, int(window_months) * 2)
         rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=since_dt)
-        return prepare_award_records_for_opportunities(rows, source_type=st_clean)
+        return await asyncio.to_thread(
+            prepare_award_records_for_opportunities,
+            rows,
+            source_type=st_clean,
+            resolve_segments=need_segments,
+        )
 
     from src.core.redis_bus import get_radar_cache_epoch
 
@@ -2162,24 +2299,62 @@ async def _get_prepared_dataset_for_opportunities(
     cat_ver = sector_catalog_version()
     scope_tag = "full" if include_full_history else "48m"
     cache_key = f"{st_clean}:{cat_ver}:{epoch}:{scope_tag}"
+    full_cache_key = f"{st_clean}:{cat_ver}:{epoch}:full"
+    redis_key = f"bergag:radar:e:{epoch}:opp_ds:v1:{st_clean}:{cat_ver}:{scope_tag}"
+    full_redis_key = f"bergag:radar:e:{epoch}:opp_ds:v1:{st_clean}:{cat_ver}:full"
 
-    entry = _OPP_DATASET_CACHE.get(cache_key)
-    if entry and (time.monotonic() - entry[0]) < _OPP_DATASET_TTL_SECONDS:
-        return entry[1]
+    def _fresh_mem(key: str) -> Optional[List[Dict[str, Any]]]:
+        ent = _OPP_DATASET_CACHE.get(key)
+        if ent and (time.monotonic() - ent[0]) < _OPP_DATASET_TTL_SECONDS:
+            return ent[1]
+        return None
+
+    async def _finalize_mem(rows_list: List[Dict[str, Any]], save_redis_key: Optional[str] = None) -> List[Dict[str, Any]]:
+        updated = False
+        if need_segments:
+            updated = await asyncio.to_thread(_ensure_opp_segment_identities, rows_list)
+        if redis_enabled and (save_redis_key or updated):
+            target_rk = save_redis_key or (full_redis_key if (not include_full_history and _fresh_mem(full_cache_key) is rows_list) else redis_key)
+            await _save_opp_dataset_to_redis(target_rk, rows_list)
+        return rows_list
+
+    mem_hit = _fresh_mem(cache_key) or (None if include_full_history else _fresh_mem(full_cache_key))
+    if mem_hit is not None:
+        return await _finalize_mem(mem_hit)
 
     lock = _OPP_DATASET_LOCKS.setdefault(cache_key, asyncio.Lock())
     async with lock:
-        entry = _OPP_DATASET_CACHE.get(cache_key)
-        if entry and (time.monotonic() - entry[0]) < _OPP_DATASET_TTL_SECONDS:
-            return entry[1]
+        mem_hit = _fresh_mem(cache_key) or (None if include_full_history else _fresh_mem(full_cache_key))
+        if mem_hit is not None:
+            return await _finalize_mem(mem_hit)
+
+        if redis_enabled:
+            r_hit = await _load_opp_dataset_from_redis(redis_key, source_type=st_clean)
+            target_mem_key = cache_key
+            target_r_key = redis_key
+            if r_hit is None and not include_full_history:
+                r_hit = await _load_opp_dataset_from_redis(full_redis_key, source_type=st_clean)
+                if r_hit is not None:
+                    target_mem_key = full_cache_key
+                    target_r_key = full_redis_key
+            if r_hit is not None:
+                _OPP_DATASET_CACHE[target_mem_key] = (time.monotonic(), r_hit)
+                return await _finalize_mem(r_hit, save_redis_key=(target_r_key if need_segments else None))
 
         for old_k in [k for k in list(_OPP_DATASET_CACHE.keys()) if k.startswith(f"{st_clean}:") and not k.endswith(f":{epoch}:48m") and not k.endswith(f":{epoch}:full")]:
             _OPP_DATASET_CACHE.pop(old_k, None)
 
         since_dt = None if include_full_history else _subtract_months(now_local, 48)
         raw_rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=since_dt)
-        prepared = prepare_award_records_for_opportunities(raw_rows, source_type=st_clean)
+        prepared = await asyncio.to_thread(
+            prepare_award_records_for_opportunities,
+            raw_rows,
+            source_type=st_clean,
+            resolve_segments=need_segments,
+        )
         _OPP_DATASET_CACHE[cache_key] = (time.monotonic(), prepared)
+        if redis_enabled:
+            await _save_opp_dataset_to_redis(redis_key, prepared)
         return prepared
 
 
@@ -2296,10 +2471,12 @@ async def get_radar_opportunities(
         session,
         source_type=st_clean,
         window_months=win_m,
+        level=level,
         include_full_history=(eff_mode in ("overall", "year")),
         use_process_cache=use_process_cache,
     )
-    return evaluate_opportunities_from_records(
+    return await asyncio.to_thread(
+        evaluate_opportunities_from_records,
         rows,
         profile=profile,
         source_type=st_clean,

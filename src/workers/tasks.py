@@ -1321,15 +1321,43 @@ async def crawl_worker_on_startup(ctx: Dict[str, Any]) -> None:
                     queue_name=QUEUE_CRAWL,
                     _defer_by=timedelta(seconds=6),
                 )
-        await enqueue_job(
-            "task_prewarm_platform_caches",
-            scope="all",
-            recompute_niche_stats=False,
-            queue_name=QUEUE_FAST,
-            _defer_by=timedelta(seconds=8),
-        )
+        await _schedule_boot_prewarm_once(delay_seconds=8)
     except Exception as e_boot:
         logger.debug(f"[CrawlWorker Boot] Startup recovery deferred: {e_boot}")
+
+
+async def _schedule_boot_prewarm_once(delay_seconds: int = 8) -> bool:
+    """Enqueues startup platform cache prewarm once across crawl/fast worker boots via short Redis NX lock."""
+    from datetime import timedelta
+    from src.core.redis_bus import QUEUE_FAST, enqueue_job, get_redis_client
+
+    r = await get_redis_client()
+    if r is not None:
+        try:
+            acquired = await r.set("bergag:lock:boot_prewarm", "1", nx=True, ex=120)
+            if not acquired:
+                return False
+        except Exception:
+            pass
+        finally:
+            await r.aclose()
+
+    await enqueue_job(
+        "task_prewarm_platform_caches",
+        scope="all",
+        recompute_niche_stats=False,
+        queue_name=QUEUE_FAST,
+        _defer_by=timedelta(seconds=delay_seconds),
+    )
+    return True
+
+
+async def fast_worker_on_startup(ctx: Dict[str, Any]) -> None:
+    """Ensures fast-worker deploys also trigger Radar/Feed Redis prewarming cleanly."""
+    try:
+        await _schedule_boot_prewarm_once(delay_seconds=5)
+    except Exception as e_boot:
+        logger.debug(f"[FastWorker Boot] Startup prewarm deferred: {e_boot}")
 
 
 async def crawl_worker_on_shutdown(ctx: Dict[str, Any]) -> None:

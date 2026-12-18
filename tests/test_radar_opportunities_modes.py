@@ -4,8 +4,9 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from src.api.auth import User, get_current_user
@@ -246,3 +247,87 @@ def test_radar_opportunities_active_offers_endpoint_and_ui_wiring():
     assert "_radar_active_offers_cockpit.html" in radar_html
     assert "filteredNicheActiveOffers()" in cockpit_html
     assert "shortlistActiveOffer(of)" in cockpit_html
+
+
+@pytest.mark.asyncio
+async def test_cross_worker_redis_opp_dataset_sharing_and_pwa_key_alignment(monkeypatch):
+    """Verifies prepared dataset sharing across cleared worker RAM, full->48m reuse, and pwa.js key alignment."""
+    from src.core import redis_bus
+    from src.engine import radar_opportunities as engine_mod
+    from tests.test_redis_cache_architecture import _FakeAsyncRedis
+
+    store: dict[str, str] = {}
+
+    async def _redis_factory():
+        return _FakeAsyncRedis(store)
+
+    monkeypatch.setattr(redis_bus, "get_redis_client", _redis_factory)
+    monkeypatch.setenv("BERGAG_ENABLE_REDIS_CACHE_TEST", "1")
+    engine_mod.clear_radar_opportunities_process_cache()
+
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    sample_raw = [
+        {
+            "id": str(i),
+            "source_type": "bdc",
+            "compound_ref_key": f"min{i}:ref{i}:2026",
+            "buyer_name_raw": f"MIN TEST {i % 3}",
+            "title_raw": f"Acquisition de logiciels serveur et licences {i % 5}",
+            "winner_name": f"STE TEST {i % 4} SARL",
+            "winner_key": f"stetest{i % 4}",
+            "amount_ttc": 40000.0 + i * 1000.0,
+            "devis_received_count": 4,
+            "status": "Attribué",
+            "published_at": now - timedelta(days=10 + i),
+            "sector_slug": "it_software",
+            "tax_basis": "ttc",
+            "legal_nature_code": "annexe4_fourn_it_logiciels",
+            "prestation_type": "Fournitures",
+            "category": "Fournitures",
+            "buyer_region": "Rabat-Salé-Kénitra",
+            "buyer_city": "Rabat",
+        }
+        for i in range(12)
+    ]
+
+    fetch_mock = AsyncMock(return_value=sample_raw)
+    with patch.object(engine_mod, "_fetch_award_rows_for_opportunities", fetch_mock):
+        # Worker 1 loads `overall` at `sector` level -> skips heavy segment scan initially
+        res_overall_sec = await engine_mod.get_radar_opportunities(
+            MagicMock(),
+            profile=None,
+            source_type="bdc",
+            mode="overall",
+            window_months=12,
+            level="sector",
+            scope="all",
+            use_process_cache=True,
+        )
+        assert fetch_mock.await_count == 1
+        assert any(k.startswith("bergag:radar:e:") and ":opp_ds:v1:bdc:" in k and k.endswith(":full") for k in store)
+        assert res_overall_sec["meta"]["level"] == "sector"
+
+        # Simulate Worker 2 (fresh in-process RAM!) querying `rolling` at `segment` level ->
+        # must reuse Redis `full` dataset without re-hitting Postgres, and resolve `_seg_identity` on demand.
+        engine_mod.clear_radar_opportunities_process_cache()
+        res_rolling_seg = await engine_mod.get_radar_opportunities(
+            MagicMock(),
+            profile=None,
+            source_type="bdc",
+            mode="rolling",
+            window_months=12,
+            level="segment",
+            scope="all",
+            use_process_cache=True,
+        )
+        assert fetch_mock.await_count == 1
+        assert res_rolling_seg["meta"]["level"] == "segment"
+        assert any(n["id"] == "annexe4_fourn_it_logiciels" for n in res_rolling_seg["niches"])
+
+    engine_mod.clear_radar_opportunities_process_cache()
+
+    root = Path(__file__).resolve().parents[1]
+    pwa_js = (root / "src/api/static/js/core/pwa.js").read_text(encoding="utf-8")
+    assert "['bdc', 'rolling', 'd', '12', 'segment', scope, pid, ''].join('|')" in pwa_js
+    assert "['ao', 'rolling', 'd', '12', 'segment', scope, pid, ''].join('|')" in pwa_js
+    assert "mode=rolling&window=12&level=segment" in pwa_js

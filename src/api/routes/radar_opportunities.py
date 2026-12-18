@@ -187,22 +187,38 @@ async def _fetch_active_offers_detail_for_radar(
     """Loads currently open BDC or AO tenders with profile relevance & pipeline flags, grouped by niche."""
     from collections import defaultdict
     from datetime import datetime, timezone
-    from src.core.redis_bus import get_radar_cache_epoch
+    from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
     from src.core.tenant_context import parse_tenant_uuid
 
     st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
     lvl = level if level in ("sector", "segment", "category", "region") else "segment"
     pid_clean = (profile_id or "all").strip() or "all"
-    cache_enabled = (not os.environ.get("PYTEST_CURRENT_TEST")) if use_cache is None else bool(use_cache)
+    cache_enabled = (not os.environ.get("PYTEST_CURRENT_TEST") or bool(os.environ.get("BERGAG_ENABLE_REDIS_CACHE_TEST"))) if use_cache is None else bool(use_cache)
     cat_ver = sector_catalog_version()
     epoch = await get_radar_cache_epoch() if cache_enabled else "test"
     tid_uuid = parse_tenant_uuid(tenant_id)
     mem_key = f"actdet:{st_clean}:{lvl}:{tid_uuid}:{pid_clean}:{cat_ver}:{epoch}"
+    redis_key = f"bergag:radar:e:{epoch}:active_detail:v1:{st_clean}:{lvl}:{tid_uuid}:{pid_clean}:{cat_ver}"
 
     if cache_enabled:
         cached = _ACTIVE_OFFERS_DETAIL_CACHE.get(mem_key)
         if cached and (time.monotonic() - cached[0]) < 120.0:
             return cached[1]
+        r_cached = await get_cached_json(redis_key)
+        if isinstance(r_cached, dict) and isinstance(r_cached.get("summary_by_niche"), dict):
+            _ACTIVE_OFFERS_DETAIL_CACHE[mem_key] = (time.monotonic(), r_cached)
+            return r_cached
+
+    lock = _ACTIVE_OFFERS_LOCKS.setdefault(mem_key, asyncio.Lock())
+    async with lock:
+        if cache_enabled:
+            cached = _ACTIVE_OFFERS_DETAIL_CACHE.get(mem_key)
+            if cached and (time.monotonic() - cached[0]) < 120.0:
+                return cached[1]
+            r_cached = await get_cached_json(redis_key)
+            if isinstance(r_cached, dict) and isinstance(r_cached.get("summary_by_niche"), dict):
+                _ACTIVE_OFFERS_DETAIL_CACHE[mem_key] = (time.monotonic(), r_cached)
+                return r_cached
 
     now = datetime.now(timezone.utc)
     stmt = (
@@ -439,6 +455,7 @@ async def _fetch_active_offers_detail_for_radar(
     }
     if cache_enabled:
         _ACTIVE_OFFERS_DETAIL_CACHE[mem_key] = (time.monotonic(), payload)
+        await set_cached_json(redis_key, payload, ttl_seconds=300)
     return payload
 
 
@@ -627,7 +644,7 @@ async def read_radar_opportunities(
         res["meta"]["radar_epoch"] = radar_epoch
 
         if use_cache:
-            await set_cached_json(cache_key, res, ttl_seconds=3600)
+            await set_cached_json(cache_key, res, ttl_seconds=21600)
         return res
 
 
@@ -677,10 +694,13 @@ async def prewarm_radar_opportunities_cache(
     source_types: Tuple[str, ...] = ("bdc", "ao"),
     levels: Tuple[str, ...] = ("segment", "sector", "region"),
     window: int = 12,
+    modes: Tuple[str, ...] = ("overall", "rolling", "year", "active"),
     profile_ids: Optional[List[str]] = None,
 ) -> int:
-    """Pre-warms Redis & prepared dataset caches for `all` and active user profiles after ingestion/sync."""
+    """Pre-warms Redis & shared dataset caches for `all` and active user profiles across rolling/overall/year/active modes."""
+    from datetime import datetime, timezone
     from src.core.redis_bus import get_cached_json, get_radar_cache_epoch, set_cached_json
+    from src.engine.radar_opportunities import MOROCCO_TZ
     from src.models.tenant import DEFAULT_TENANT_ID
 
     warmed = 0
@@ -688,49 +708,77 @@ async def prewarm_radar_opportunities_cache(
     tid_str = str(DEFAULT_TENANT_ID)
     radar_epoch = await get_radar_cache_epoch()
     target_profiles = await _collect_prewarm_profile_ids(session, tid_str, explicit_profiles=profile_ids)
+    cur_year = datetime.now(timezone.utc).astimezone(MOROCCO_TZ).year
+
+    # Order `overall` before `rolling`/`year`/`active` so the full dataset warms once and serves 48m in-memory/Redis
+    ordered_modes = [m for m in ("overall", "rolling", "year", "active") if m in modes] or ["rolling"]
 
     for st in source_types:
-        for lvl in levels:
-            active_total, active_by_niche = await _count_active_offers_snapshot(session, st, lvl, use_cache=True)
-            for target_pid in target_profiles:
-                resolved_pid = target_pid or "all"
-                scope_val = "all" if resolved_pid == "all" else "profile"
-                active_profile = None
-                if resolved_pid != "all":
-                    try:
-                        active_profile = load_profile(resolved_pid, tenant_id=tid_str)
-                    except FileNotFoundError:
-                        continue
+        for mode_val in ordered_modes:
+            mode_levels = levels if mode_val == "rolling" else tuple(l for l in levels if l in ("segment", "sector"))
+            year_val = cur_year if mode_val == "year" else None
+            for lvl in mode_levels:
+                if mode_val != "active":
+                    active_total, active_by_niche = await _count_active_offers_snapshot(session, st, lvl, use_cache=True)
+                else:
+                    active_total, active_by_niche = 0, {}
+                for target_pid in target_profiles:
+                    resolved_pid = target_pid or "all"
+                    scope_val = "all" if resolved_pid == "all" else "profile"
+                    active_profile = None
+                    if resolved_pid != "all":
+                        try:
+                            active_profile = load_profile(resolved_pid, tenant_id=tid_str)
+                        except FileNotFoundError:
+                            continue
 
-                ignored_ids = await _load_ignored_niches(tid_str, resolved_pid)
-                cache_key = (
-                    f"bergag:radar:e:{radar_epoch}:opp:v3:{tid_str}:{resolved_pid}:{st}:rolling:d:{window}:{lvl}:"
-                    f"{scope_val}:d:d:d:{cat_ver}:{len(ignored_ids)}"
-                )
-                try:
-                    existing = await get_cached_json(cache_key)
-                    if isinstance(existing, dict) and "niches" in existing:
-                        continue
-                    res = await get_radar_opportunities(
-                        session,
-                        profile=active_profile,
-                        source_type=st,
-                        window_months=window,
-                        level=lvl,
-                        scope=scope_val,
-                        active_offers_by_niche=active_by_niche or None,
-                        use_process_cache=True,
+                    ignored_ids = await _load_ignored_niches(tid_str, resolved_pid)
+                    cache_key = (
+                        f"bergag:radar:e:{radar_epoch}:opp:v3:{tid_str}:{resolved_pid}:{st}:{mode_val}:{year_val or 'd'}:{window}:{lvl}:"
+                        f"{scope_val}:d:d:d:{cat_ver}:{len(ignored_ids)}"
                     )
-                    if ignored_ids:
-                        ignored_set = set(ignored_ids)
-                        res["niches"] = [n for n in res["niches"] if n["id"] not in ignored_set]
-                    res["meta"]["ignored_niches"] = ignored_ids
-                    res["meta"]["active_offers_total"] = active_total
-                    res["meta"]["radar_epoch"] = radar_epoch
-                    await set_cached_json(cache_key, res, ttl_seconds=3600)
-                    warmed += 1
-                except Exception as exc:
-                    logger.debug(f"[RadarOppPrewarm] Skipped {resolved_pid}/{st}/{lvl}: {exc}")
+                    try:
+                        existing = await get_cached_json(cache_key)
+                        if isinstance(existing, dict) and "niches" in existing:
+                            continue
+                        active_summary_by_niche = None
+                        eff_active_by_niche = active_by_niche
+                        eff_active_total = active_total
+                        if mode_val == "active":
+                            act_det = await _fetch_active_offers_detail_for_radar(
+                                session,
+                                source_type=st,
+                                level=lvl,
+                                tenant_id=tid_str,
+                                profile_id=resolved_pid,
+                                use_cache=True,
+                            )
+                            eff_active_total = int(act_det.get("total") or 0)
+                            eff_active_by_niche = act_det.get("counts_by_niche") or {}
+                            active_summary_by_niche = act_det.get("summary_by_niche") or {}
+                        res = await get_radar_opportunities(
+                            session,
+                            profile=active_profile,
+                            source_type=st,
+                            window_months=window,
+                            mode=mode_val,
+                            year=year_val,
+                            level=lvl,
+                            scope=scope_val,
+                            active_offers_by_niche=eff_active_by_niche or None,
+                            active_offers_summary_by_niche=active_summary_by_niche,
+                            use_process_cache=True,
+                        )
+                        if ignored_ids:
+                            ignored_set = set(ignored_ids)
+                            res["niches"] = [n for n in res["niches"] if n["id"] not in ignored_set]
+                        res["meta"]["ignored_niches"] = ignored_ids
+                        res["meta"]["active_offers_total"] = eff_active_total
+                        res["meta"]["radar_epoch"] = radar_epoch
+                        await set_cached_json(cache_key, res, ttl_seconds=21600)
+                        warmed += 1
+                    except Exception as exc:
+                        logger.debug(f"[RadarOppPrewarm] Skipped {resolved_pid}/{st}/{mode_val}/{lvl}: {exc}")
     return warmed
 
 

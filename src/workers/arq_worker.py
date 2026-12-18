@@ -5,6 +5,7 @@ from src.core.redis_bus import QUEUE_CRAWL, QUEUE_FAST
 from src.workers.tasks import (
     crawl_worker_on_shutdown,
     crawl_worker_on_startup,
+    fast_worker_on_startup,
     task_attachment_fetch_and_extract,
     task_backfill_ao_awards,
     task_check_deadline_countdowns,
@@ -41,6 +42,7 @@ class FastWorkerSettings:
         task_refresh_radar_niche_stats,
         task_prewarm_platform_caches,
     ]
+    on_startup = fast_worker_on_startup
     queue_name = QUEUE_FAST
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
     max_jobs = 4

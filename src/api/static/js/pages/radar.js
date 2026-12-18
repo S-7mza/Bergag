@@ -279,11 +279,17 @@ function radarPage() {
                     }
                 } catch (e) {}
 
-                const tasks = [
-                    this.loadAvailableProfiles(),
-                    this.fetchMarketRadar({ skipUrlSync: true }),
-                    this.fetchOpportunities({ target: this.oppFilters.level }),
-                ];
+                const tasks = [this.loadAvailableProfiles()];
+                if (this.mobileTab === 'market') {
+                    // Prioritize « Où jouer ? » first so it does not compete with 7 concurrent Observatoire queries
+                    tasks.push(
+                        this.fetchOpportunities({ target: this.oppFilters.level })
+                            .finally(() => this.fetchMarketRadar({ skipUrlSync: true }))
+                    );
+                } else {
+                    tasks.push(this.fetchMarketRadar({ skipUrlSync: true }));
+                    tasks.push(this.fetchOpportunities({ target: this.oppFilters.level }));
+                }
                 if (this.mobileTab === 'segments') {
                     tasks.push(this.fetchSegmentation(true));
                 }
@@ -678,6 +684,10 @@ function radarPage() {
             this.syncUrl('push');
             if (tab === 'segments' && !this.segmentationData && !this.segmentationLoading) {
                 this.fetchSegmentation(false);
+            } else if (tab === 'buyers' && (!this.marketRadar.buyers || this.marketRadar.buyers.length === 0) && !this.loadingBuyers) {
+                this.fetchMarketRadar({ skipUrlSync: true });
+            } else if (tab === 'competitors' && (!this.marketRadar.competitors || this.marketRadar.competitors.length === 0) && !this.loadingCompetitors) {
+                this.fetchMarketRadar({ skipUrlSync: true });
             }
         },
 
@@ -1992,8 +2002,9 @@ function radarPage() {
 
                 const isStale = () => signal.aborted || reqSeq !== this._radarRequestSeq;
                 const needStats = this.awardsStats === null;
+                const deferSecondaryTabs = (this.mobileTab === 'market') && !opts.includeSecondary;
 
-                const compPromise = window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString(), { signal })
+                const startCompFetch = () => window.BergagAPI.get('/api/analytics/competitors?' + compParams.toString(), { signal })
                     .then(async (compRes) => {
                         if (isStale()) return compRes;
                         if (compRes && compRes.ok) {
@@ -2005,7 +2016,7 @@ function radarPage() {
                     })
                     .finally(() => { if (!isStale()) this.loadingCompetitors = false; });
 
-                const buyerPromise = window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal })
+                const startBuyerFetch = () => window.BergagAPI.get('/api/analytics/buyers?' + buyerParams.toString(), { signal })
                     .then(async (buyerRes) => {
                         if (isStale()) return buyerRes;
                         if (buyerRes && buyerRes.ok) {
@@ -2019,6 +2030,9 @@ function radarPage() {
                         return buyerRes;
                     })
                     .finally(() => { if (!isStale()) this.loadingBuyers = false; });
+
+                const compPromise = deferSecondaryTabs ? Promise.resolve(null) : startCompFetch();
+                const buyerPromise = deferSecondaryTabs ? Promise.resolve(null) : startBuyerFetch();
 
                 const sectorPromise = window.BergagAPI.get('/api/analytics/sector-overview?' + sectorParams.toString(), { signal })
                     .then(async (sectorRes) => {
@@ -2109,7 +2123,13 @@ function radarPage() {
                 if (!isStale()) {
                     this.loadingRadar = false;
                 }
-                await Promise.all([marketCorePromise, compPromise, buyerPromise, activeBuyerPromise, statsPromise, aoPromise]);
+                const deferredList = [marketCorePromise, activeBuyerPromise, statsPromise, aoPromise];
+                if (deferSecondaryTabs && !isStale()) {
+                    deferredList.push(startCompFetch(), startBuyerFetch());
+                } else {
+                    deferredList.push(compPromise, buyerPromise);
+                }
+                await Promise.all(deferredList);
                 if (!isStale()) {
                     this._saveLocalMarketCache(mktKey, {
                         sourceType,

@@ -345,7 +345,7 @@
 
             const pid = String(profile || resolveActiveProfile() || 'all').trim() || 'all';
             const scope = pid === 'all' ? 'all' : 'profile';
-            const oppKey = ['bdc', '12', 'segment', scope, pid, ''].join('|');
+            const oppKey = ['bdc', 'rolling', 'd', '12', 'segment', scope, pid, ''].join('|');
             const mktKey = ['', '', '', 'all', 'all', 'all', 'bdc', 'amount', 'award', ''].join('|');
             const mktStoreKey = _tenantStorageKey('bergag_radar_market_cache_v1');
             const profStoreKey = _tenantStorageKey('bergag_radar_profiles_v1');
@@ -404,7 +404,7 @@
             try {
                 const tasks = [];
                 if (needOpp) {
-                    const oppUrl = `/api/radar/opportunities?type=bdc&window=12&level=segment&scope=${encodeURIComponent(scope)}&profile_id=${encodeURIComponent(pid)}`;
+                    const oppUrl = `/api/radar/opportunities?type=bdc&mode=rolling&window=12&level=segment&scope=${encodeURIComponent(scope)}&profile_id=${encodeURIComponent(pid)}`;
                     tasks.push(fetchJson(oppUrl).then((data) => {
                         if (!data || !Array.isArray(data.niches)) return;
                         try {
@@ -507,7 +507,8 @@
 
             const pid = String(profile || resolveActiveProfile() || 'all').trim() || 'all';
             const scope = pid === 'all' ? 'all' : 'profile';
-            const oppAoKey = ['ao', '12', 'segment', scope, pid, ''].join('|');
+            const oppAoKey = ['ao', 'rolling', 'd', '12', 'segment', scope, pid, ''].join('|');
+            const oppOverallKey = ['bdc', 'overall', 'd', '12', 'segment', scope, pid, ''].join('|');
             const mktAoKey = ['', '', '', 'all', 'all', 'all', 'ao', 'amount', 'award', ''].join('|');
             const mktStoreKey = _tenantStorageKey('bergag_radar_market_cache_v1');
             const segStoreKey = _tenantStorageKey('bergag_radar_seg_cache_v1');
@@ -516,15 +517,23 @@
             const TTL_MS = 240000;
 
             let needAoOpp = Boolean(force);
+            let needOverallOpp = Boolean(force);
             let needAoMkt = Boolean(force);
             let needSeg = Boolean(force);
             try {
-                if (!needAoOpp) {
+                if (!needAoOpp || !needOverallOpp) {
                     const rawOpp = localStorage.getItem('bergag_radar_opp_cache_v1');
                     const oppMap = rawOpp ? JSON.parse(rawOpp) : null;
-                    const e = oppMap && typeof oppMap === 'object' ? oppMap[oppAoKey] : null;
-                    const epochOk = !knownEpoch || !e?.radarEpoch || e.radarEpoch === knownEpoch;
-                    needAoOpp = !(epochOk && e && e.data && Array.isArray(e.data.niches) && (nowMs - Number(e.ts || 0)) < TTL_MS);
+                    if (!needAoOpp) {
+                        const e = oppMap && typeof oppMap === 'object' ? oppMap[oppAoKey] : null;
+                        const epochOk = !knownEpoch || !e?.radarEpoch || e.radarEpoch === knownEpoch;
+                        needAoOpp = !(epochOk && e && e.data && Array.isArray(e.data.niches) && (nowMs - Number(e.ts || 0)) < TTL_MS);
+                    }
+                    if (!needOverallOpp) {
+                        const e2 = oppMap && typeof oppMap === 'object' ? oppMap[oppOverallKey] : null;
+                        const epochOk2 = !knownEpoch || !e2?.radarEpoch || e2.radarEpoch === knownEpoch;
+                        needOverallOpp = !(epochOk2 && e2 && e2.data && Array.isArray(e2.data.niches) && (nowMs - Number(e2.ts || 0)) < TTL_MS);
+                    }
                 }
                 if (!needAoMkt) {
                     const rawMkt = localStorage.getItem(mktStoreKey);
@@ -562,7 +571,7 @@
             try {
                 const tasks = [];
                 if (needAoOpp) {
-                    const aoOppUrl = `/api/radar/opportunities?type=ao&window=12&level=segment&scope=${encodeURIComponent(scope)}&profile_id=${encodeURIComponent(pid)}`;
+                    const aoOppUrl = `/api/radar/opportunities?type=ao&mode=rolling&window=12&level=segment&scope=${encodeURIComponent(scope)}&profile_id=${encodeURIComponent(pid)}`;
                     tasks.push(fetchJson(aoOppUrl).then((data) => {
                         if (!data || !Array.isArray(data.niches)) return;
                         try {
@@ -574,6 +583,25 @@
                                 if (parsed && typeof parsed === 'object') map = parsed;
                             }
                             map[oppAoKey] = { ts: Date.now(), radarEpoch: ep, data };
+                            const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 8);
+                            localStorage.setItem('bergag_radar_opp_cache_v1', JSON.stringify(Object.fromEntries(entries)));
+                        } catch (e) {}
+                    }));
+                }
+
+                if (needOverallOpp) {
+                    const overallOppUrl = `/api/radar/opportunities?type=bdc&mode=overall&window=12&level=segment&scope=${encodeURIComponent(scope)}&profile_id=${encodeURIComponent(pid)}`;
+                    tasks.push(fetchJson(overallOppUrl).then((data) => {
+                        if (!data || !Array.isArray(data.niches)) return;
+                        try {
+                            const ep = String(data?.meta?.radar_epoch || window.BergagAPI?.getKnownRadarEpoch?.() || '');
+                            let map = {};
+                            const raw = localStorage.getItem('bergag_radar_opp_cache_v1');
+                            if (raw) {
+                                const parsed = JSON.parse(raw);
+                                if (parsed && typeof parsed === 'object') map = parsed;
+                            }
+                            map[oppOverallKey] = { ts: Date.now(), radarEpoch: ep, data };
                             const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 8);
                             localStorage.setItem('bergag_radar_opp_cache_v1', JSON.stringify(Object.fromEntries(entries)));
                         } catch (e) {}
