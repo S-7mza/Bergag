@@ -63,12 +63,15 @@ async def read_active_jobs(
     items: List[Dict[str, Any]] = []
     seen_ids = set()
 
+    is_plat_admin = bool(getattr(user, "is_platform_admin", False))
     for j in active_jobs:
         jid = str(j.get("job_id") or "")
         if not jid or jid in seen_ids:
             continue
         seen_ids.add(jid)
         meta = _infer_task_meta(j)
+        if not is_plat_admin and str(meta.get("action_url") or "").startswith(("/admin/ingestion", "/admin/crawler", "/admin/platform")):
+            continue
         res = j.get("result") if isinstance(j.get("result"), dict) else {}
         items.append({
             "id": f"srv_{jid}",

@@ -11,7 +11,10 @@ window.userProfilePage = function () {
 
         // Self-service Alert Rules, Preferences & Watches
         alertsLoaded: false,
+        notificationEmailInput: '',
+        savingNotifEmail: false,
         alertPrefs: {
+            notification_email: '',
             timezone: 'Africa/Casablanca',
             quiet_hours_enabled: true,
             quiet_start: '20:00',
@@ -56,11 +59,15 @@ window.userProfilePage = function () {
             const pathSeg = (window.location.pathname.replace(/^\/profil\/?/, '').split('/')[0] || '').toLowerCase();
             const pathTabMap = { alertes: 'alerts', alerts: 'alerts', acces: 'access', access: 'access', preferences: 'prefs', prefs: 'prefs', session: 'session' };
             const urlTab = pathTabMap[pathSeg] || new URLSearchParams(window.location.search).get('tab');
-            if (urlTab && ['access', 'alerts', 'prefs', 'session'].includes(urlTab)) {
-                this.activeTab = urlTab;
-            }
             const ok = await Alpine.store('app').initAuth({ requireAuth: true });
             if (!ok) return;
+            const curUser = Alpine.store('app').currentUser || {};
+            this.notificationEmailInput = curUser.notification_email || '';
+            if (urlTab && ['access', 'alerts', 'prefs', 'session'].includes(urlTab)) {
+                this.activeTab = urlTab;
+            } else if (curUser.needs_notification_email) {
+                this.activeTab = 'alerts';
+            }
             await Promise.all([this.loadPipelineCount(), this.loadProfiles(), this.loadAlertsHub()]);
         },
 
@@ -94,7 +101,15 @@ window.userProfilePage = function () {
                 ]);
                 if (prefRes.ok) {
                     const p = await prefRes.json();
-                    this.alertPrefs = { ...this.alertPrefs, ...p, webhook_url: p.webhook_url || '' };
+                    this.alertPrefs = {
+                        ...this.alertPrefs,
+                        ...p,
+                        notification_email: p.notification_email || Alpine.store('app').currentUser?.notification_email || '',
+                        webhook_url: p.webhook_url || '',
+                    };
+                    if (!this.notificationEmailInput && this.alertPrefs.notification_email) {
+                        this.notificationEmailInput = this.alertPrefs.notification_email;
+                    }
                 }
                 if (rulesRes.ok) {
                     const r = await rulesRes.json();
@@ -109,17 +124,62 @@ window.userProfilePage = function () {
             } catch (e) {}
         },
 
+        async saveNotificationEmail() {
+            const cleanEmail = (this.notificationEmailInput || '').trim().toLowerCase();
+            if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+                Alpine.store('app').showToast('Veuillez saisir une adresse e-mail valide.', 'warning');
+                return;
+            }
+            this.savingNotifEmail = true;
+            try {
+                const res = await window.BergagAPI.patch('/api/auth/me/notification-email', {
+                    notification_email: cleanEmail,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    Alpine.store('app').showToast(data.detail || 'Erreur lors de la sauvegarde de l\'e-mail.', 'error');
+                    return;
+                }
+                if (data.user) {
+                    window.BergagAPI?.syncUserSession?.(data.user);
+                    Alpine.store('app').currentUser = Alpine.store('app')._normalizeUser(data.user);
+                } else {
+                    Alpine.store('app').currentUser.notification_email = data.notification_email || cleanEmail;
+                    Alpine.store('app').currentUser.needs_notification_email = false;
+                }
+                this.alertPrefs.notification_email = data.notification_email || cleanEmail;
+                this.notificationEmailInput = data.notification_email || cleanEmail;
+                Alpine.store('app').showToast('E-mail de notification enregistré', 'success');
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau lors de l\'enregistrement.', 'error');
+            } finally {
+                this.savingNotifEmail = false;
+            }
+        },
+
         async savePreferences() {
             this.savingPrefs = true;
             try {
+                const rawNotif = (this.alertPrefs.notification_email || '').trim().toLowerCase();
                 const payload = {
                     ...this.alertPrefs,
+                    notification_email: rawNotif || null,
                     digest_hour: Number(this.alertPrefs.digest_hour || 8),
                     webhook_url: (this.alertPrefs.webhook_url || '').trim() || null,
                 };
                 const res = await window.BergagAPI.put('/api/notifications/preferences', payload);
+                const data = await res.json().catch(() => ({}));
                 if (res.ok) {
+                    if (data?.preferences?.notification_email) {
+                        const savedNotif = data.preferences.notification_email;
+                        this.alertPrefs.notification_email = savedNotif;
+                        this.notificationEmailInput = savedNotif;
+                        Alpine.store('app').currentUser.notification_email = savedNotif;
+                        Alpine.store('app').currentUser.needs_notification_email = Boolean(data.preferences.needs_notification_email);
+                    }
                     Alpine.store('app').showToast('Préférences d\'alertes enregistrées', 'success');
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur lors de la sauvegarde', 'error');
                 }
             } catch (e) {
             } finally {

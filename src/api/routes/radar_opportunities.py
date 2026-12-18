@@ -24,6 +24,7 @@ from src.engine.radar_opportunities import (
 )
 from src.engine.competitor_radar import classify_award_sector, sector_catalog_version
 from src.models.profile import CompanyProfile, ProfileAlertSubscription, ProfileMatch, UserTenderAction
+from src.models.radar import RadarNicheStat
 from src.models.tender import AoDetail, Buyer, Tender
 from src.profiles.loader import load_profile
 
@@ -538,6 +539,197 @@ async def read_radar_niche_active_offers(
             "active_buyers_count": int(summary.get("active_buyers_count") or 0),
         },
         "offers": offers,
+    }
+
+
+@router.get("/opportunities/glance")
+async def read_radar_opportunities_glance(
+    type: Literal["bdc", "ao"] = Query("bdc", description="Type de marché strictement séparé: bdc ou ao"),
+    mode: Literal["rolling", "overall", "year", "active"] = Query("rolling", description="Mode temporel"),
+    window: int = Query(12, description="Fenêtre d'analyse en mois (6, 12, 24)"),
+    level: Literal["sector", "segment", "category", "region"] = Query("segment", description="Niveau d'analyse"),
+    limit: int = Query(15, ge=5, le=50),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """
+    Ultra-fast (< 30ms) 1st-glance Radar payload served directly from precomputed `radar_niche_stats`
+    (or cached active offers snapshot in `active` mode) while full profile scoring & Redis fill finish in parallel.
+    """
+    from src.engine.radar_opportunities import _fmt_mad_fr
+
+    win_m = window if window in (6, 12, 24) else 12
+    st_clean = "ao" if type == "ao" else "bdc"
+
+    if mode == "active":
+        act_det = await _fetch_active_offers_detail_for_radar(
+            session,
+            source_type=st_clean,
+            level=level,
+            tenant_id=user.tenant_id,
+            profile_id=getattr(user, "default_profile", None) or "all",
+        )
+        sum_map = act_det.get("summary_by_niche") or {}
+        ranked_active = sorted(sum_map.items(), key=lambda kv: (-int((kv[1] or {}).get("count") or 0), -float((kv[1] or {}).get("estimated_volume_mad") or 0.0)))[:limit]
+        niches_act: List[Dict[str, Any]] = []
+        for nid, s in ranked_active:
+            cnt = int((s or {}).get("count") or 0)
+            est_v = float((s or {}).get("estimated_volume_mad") or 0.0)
+            niches_act.append({
+                "id": nid,
+                "label": str((s or {}).get("niche_label") or nid),
+                "level": level,
+                "ranked": cnt > 0,
+                "verdict": "Explorer",
+                "verdict_reason": "Aperçu offres actives instantané (historique & score complet en cours)",
+                "confidence": "Moyenne" if cnt >= 3 else "Faible",
+                "score": min(95.0, 50.0 + cnt * 3.0),
+                "subscores": {"size": 0.5, "access": 0.6, "fit": None, "growth": None, "recur": None},
+                "matrix": {"x_accessibility": 60.0, "y_attractiveness": min(90.0, 35.0 + cnt * 4.0), "bubble_v_addr": est_v or float(cnt * 25000)},
+                "timing": None,
+                "active_offers_count": cnt,
+                "active_summary": s,
+                "kpis": {"n": cnt, "v": est_v, "p25": None, "p50": None, "p75": None, "n_addr": None, "v_addr": None, "p50_addr": None, "fit": None, "addr_share": None, "q50": None, "q_mean": None, "p0": None, "growth_v": None, "growth_n": None, "growth_label": "n/d", "momentum": None, "hhi": None, "cr3": None, "cr10": None, "n_winners": 0, "captive_share": None, "active_buyers": int((s or {}).get("active_buyers_count") or 0), "repeat_buyer_rate": None, "top10_buyer_share": None, "regularity": None, "viability": {}},
+                "monthly": [],
+                "histogram": [],
+                "top_buyers": [],
+                "top_winners": [],
+                "regions": [],
+                "cta": {"label": f"Voir les {cnt} offres actives" if cnt > 0 else "Voir les offres actives", "target": f"/offres/{st_clean}", "filters": {}},
+            })
+        return {
+            "meta": {"glance": True, "type": st_clean, "mode": "active", "window": win_m, "level": level, "active_offers_total": int(act_det.get("total") or 0), "source_rows": len(niches_act)},
+            "brief": [],
+            "niches": niches_act,
+            "unclassified_clusters": [],
+            "data_gaps": [],
+        }
+
+    stmt = (
+        select(RadarNicheStat)
+        .where(
+            RadarNicheStat.source_type == st_clean,
+            RadarNicheStat.window_months == win_m,
+            RadarNicheStat.level == level,
+        )
+        .order_by(RadarNicheStat.v_mad.desc())
+        .limit(limit)
+    )
+    rows = (await session.execute(stmt)).scalars().all()
+    if not rows and win_m != 12:
+        stmt_fb = (
+            select(RadarNicheStat)
+            .where(
+                RadarNicheStat.source_type == st_clean,
+                RadarNicheStat.window_months == 12,
+                RadarNicheStat.level == level,
+            )
+            .order_by(RadarNicheStat.v_mad.desc())
+            .limit(limit)
+        )
+        rows = (await session.execute(stmt_fb)).scalars().all()
+    active_total, active_by_niche = await _count_active_offers_snapshot(session, st_clean, level)
+
+    max_v = max((float(r.v_mad or 0.0) for r in rows), default=1.0) or 1.0
+    niches: List[Dict[str, Any]] = []
+    for r in rows:
+        pjson = r.payload_json if isinstance(r.payload_json, dict) else {}
+        nid = str(r.niche_id)
+        v_val = float(r.v_mad or 0.0)
+        n_val = int(r.n_awards or 0)
+        s_size = min(1.0, v_val / max_v) if max_v > 0 else 0.0
+        capt = float(r.captive_share) if r.captive_share is not None else 0.0
+        s_acc = max(0.1, min(1.0, 1.0 - capt))
+        p0 = round(1.0 / max(float(r.q50), 1.0), 6) if r.q50 else None
+        act_cnt = int((active_by_niche or {}).get(nid) or 0)
+        niches.append({
+            "id": nid,
+            "label": str(r.niche_label or nid),
+            "level": level,
+            "ranked": n_val >= 5,
+            "verdict": "Explorer",
+            "verdict_reason": "Aperçu marché instantané (score profil & Redis en cours de calcul)",
+            "confidence": "Haute" if n_val >= 100 else ("Moyenne" if n_val >= 30 else "Faible"),
+            "score": round((0.55 * s_size + 0.45 * s_acc) * 100.0, 1),
+            "subscores": {"size": round(s_size, 3), "access": round(s_acc, 3), "fit": None, "growth": None, "recur": r.regularity},
+            "matrix": {
+                "x_accessibility": round(s_acc * 100.0, 1),
+                "y_attractiveness": round(s_size * 100.0, 1),
+                "bubble_v_addr": v_val,
+            },
+            "timing": r.timing_state,
+            "active_offers_count": act_cnt,
+            "kpis": {
+                "n": n_val,
+                "v": round(v_val, 2),
+                "p25": r.p25_mad,
+                "p50": r.p50_mad,
+                "p75": r.p75_mad,
+                "n_addr": None,
+                "v_addr": None,
+                "p50_addr": None,
+                "fit": None,
+                "addr_share": None,
+                "q50": r.q50,
+                "q_mean": r.q_mean,
+                "p0": p0,
+                "growth_v": r.growth_v,
+                "growth_n": r.growth_n,
+                "growth_label": None if r.growth_v is not None else "n/d",
+                "momentum": r.momentum,
+                "hhi": r.hhi,
+                "cr3": r.cr3,
+                "cr10": r.cr10,
+                "n_winners": int(r.n_winners or 0),
+                "captive_share": r.captive_share,
+                "active_buyers": int(r.active_buyers or 0),
+                "repeat_buyer_rate": r.repeat_buyer_rate,
+                "top10_buyer_share": r.top10_buyer_share,
+                "regularity": r.regularity,
+                "viability": {},
+            },
+            "monthly": list(pjson.get("monthly") or []),
+            "histogram": list(pjson.get("histogram") or []),
+            "top_buyers": list(pjson.get("top_buyers") or []),
+            "top_winners": list(pjson.get("top_winners") or []),
+            "regions": list(pjson.get("regions") or []),
+            "cta": {
+                "label": f"Voir les {act_cnt} offres actives" if act_cnt > 0 else "Voir les offres actives",
+                "target": f"/offres/{st_clean}",
+                "filters": {},
+            },
+        })
+
+    brief: List[Dict[str, Any]] = []
+    if niches:
+        top_n = niches[0]
+        brief.append({
+            "kind": "priority",
+            "title": "Aperçu · Volume leader",
+            "niche_id": top_n["id"],
+            "niche_label": top_n["label"],
+            "verdict": "Explorer",
+            "text": f"{top_n['label']} : {top_n['kpis']['n']} attributions sur {win_m} mois ({_fmt_mad_fr(top_n['kpis']['v'])}). Score complet en cours…",
+            "metrics": [
+                {"label": "Volume brut", "value": _fmt_mad_fr(top_n["kpis"]["v"])},
+                {"label": "Ticket médian", "value": _fmt_mad_fr(top_n["kpis"]["p50"])},
+            ],
+            "cta": top_n["cta"],
+        })
+
+    return {
+        "meta": {
+            "glance": True,
+            "type": st_clean,
+            "window": win_m,
+            "level": level,
+            "active_offers_total": active_total,
+            "source_rows": len(niches),
+        },
+        "brief": brief,
+        "niches": niches,
+        "unclassified_clusters": [],
+        "data_gaps": [],
     }
 
 

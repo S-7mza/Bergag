@@ -10,6 +10,8 @@ document.addEventListener('alpine:init', () => {
             full_name: '',
             username: '',
             email: '',
+            notification_email: '',
+            needs_notification_email: false,
             role: 'viewer',
             title: '',
             tenant_id: 'default',
@@ -18,6 +20,7 @@ document.addEventListener('alpine:init', () => {
             allowed_profiles: ['*'],
             permissions: [],
         },
+        notifEmailBannerDismissed: false,
         authModalOpen: false,
         showLoginForm: false,
         showLoginPassword: false,
@@ -91,23 +94,35 @@ document.addEventListener('alpine:init', () => {
             this.toasts = this.toasts.filter((t) => t.id !== id);
         },
 
+        _normalizeUser(raw) {
+            const email = String(raw?.email || '').trim();
+            const rawNotif = String(raw?.notification_email || '').trim();
+            const notifEmail = rawNotif || (email.includes('@') ? email : '');
+            const needsNotif = typeof raw?.needs_notification_email === 'boolean'
+                ? raw.needs_notification_email
+                : (!email.includes('@') && !notifEmail.includes('@'));
+            return {
+                full_name: raw?.full_name || raw?.email || 'Utilisateur',
+                username: raw?.username || '',
+                email,
+                notification_email: notifEmail,
+                needs_notification_email: needsNotif,
+                role: raw?.role || 'viewer',
+                title: raw?.title || '',
+                tenant_id: raw?.tenant_id || 'default',
+                is_platform_admin: Boolean(raw?.is_platform_admin),
+                default_profile: raw?.default_profile || '',
+                allowed_profiles: raw?.allowed_profiles || ['*'],
+                permissions: raw?.permissions || [],
+            };
+        },
+
         async initAuth({ requireAdmin = false, requirePlatformAdmin = false, requireAuth = false, allowedRoles = null } = {}) {
             // Hydrate immediately from SSR HttpOnly cookie context if available (zero flicker)
             const ssrUser = window.__BERGAG_SSR_USER__;
             if (ssrUser && ssrUser.email) {
                 window.BergagAPI?.syncUserSession?.(ssrUser);
-                this.currentUser = {
-                    full_name: ssrUser.full_name || ssrUser.email || 'Utilisateur',
-                    username: ssrUser.username || '',
-                    email: ssrUser.email || '',
-                    role: ssrUser.role || 'viewer',
-                    title: ssrUser.title || '',
-                    tenant_id: ssrUser.tenant_id || 'default',
-                    is_platform_admin: Boolean(ssrUser.is_platform_admin),
-                    default_profile: ssrUser.default_profile || '',
-                    allowed_profiles: ssrUser.allowed_profiles || ['*'],
-                    permissions: ssrUser.permissions || [],
-                };
+                this.currentUser = this._normalizeUser(ssrUser);
                 this.isAuthenticated = true;
                 this.authLoading = false;
                 if (requirePlatformAdmin && !this.currentUser.is_platform_admin) {
@@ -134,18 +149,7 @@ document.addEventListener('alpine:init', () => {
                 if (res.ok) {
                     const data = await res.json();
                     window.BergagAPI?.syncUserSession?.(data);
-                    this.currentUser = {
-                        full_name: data.full_name || data.email || 'Utilisateur',
-                        username: data.username || '',
-                        email: data.email || '',
-                        role: data.role || 'viewer',
-                        title: data.title || '',
-                        tenant_id: data.tenant_id || 'default',
-                        is_platform_admin: Boolean(data.is_platform_admin),
-                        default_profile: data.default_profile || '',
-                        allowed_profiles: data.allowed_profiles || ['*'],
-                        permissions: data.permissions || [],
-                    };
+                    this.currentUser = this._normalizeUser(data);
                     this.isAuthenticated = true;
 
                     if (requirePlatformAdmin && !this.currentUser.is_platform_admin) {
@@ -236,18 +240,7 @@ document.addEventListener('alpine:init', () => {
                     window.BergagAPI.setToken(data.token);
                 }
                 if (data.user) {
-                    this.currentUser = {
-                        full_name: data.user.full_name || data.user.email || 'Utilisateur',
-                        username: data.user.username || '',
-                        email: data.user.email || '',
-                        role: data.user.role || 'viewer',
-                        title: data.user.title || '',
-                        tenant_id: data.user.tenant_id || 'default',
-                        is_platform_admin: Boolean(data.user.is_platform_admin),
-                        default_profile: data.user.default_profile || '',
-                        allowed_profiles: data.user.allowed_profiles || ['*'],
-                        permissions: data.user.permissions || [],
-                    };
+                    this.currentUser = this._normalizeUser(data.user);
                 }
                 this.isAuthenticated = true;
                 this.showLoginForm = false;

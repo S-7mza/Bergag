@@ -25,6 +25,7 @@ function radarPage() {
         showAllBuyersList: false,
         showAllCompetitorsList: false,
         oppLoading: false,
+        oppGlanceMode: false,
         oppLoadingTarget: '',
         oppError: '',
         oppData: { meta: null, brief: [], niches: [], unclassified_clusters: [], data_gaps: [] },
@@ -1258,6 +1259,7 @@ function radarPage() {
             const seq = ++this._oppRequestSeq;
 
             this.oppLoading = !silentRefresh;
+            this.oppGlanceMode = false;
             this.oppLoadingTarget = !silentRefresh ? target : '';
             this.oppError = '';
             const startedAt = this._startOppProgress(targetLabel, silentRefresh);
@@ -1280,10 +1282,44 @@ function radarPage() {
                     params.set('q', this.oppFilters.q.trim());
                 }
                 const reqOpts = ctrl ? { signal: ctrl.signal } : {};
+                let fullResolved = false;
+
+                // Fire 1st-glance instant snapshot in parallel when no cached niches are displayed yet
+                if (!silentRefresh && this.oppAllNiches().length === 0 && ['rolling', 'overall', 'year', 'active'].includes(this.oppFilters.mode || 'rolling')) {
+                    const glanceParams = new URLSearchParams({
+                        type: this.oppFilters.type || 'bdc',
+                        mode: this.oppFilters.mode || 'rolling',
+                        window: String(this.oppFilters.window || 12),
+                        level: this.oppFilters.level || 'segment',
+                        limit: '15',
+                    });
+                    window.BergagAPI.get('/api/radar/opportunities/glance?' + glanceParams.toString(), reqOpts)
+                        .then(async (gRes) => {
+                            if (fullResolved || seq !== this._oppRequestSeq || !gRes || !gRes.ok) return null;
+                            const gData = await gRes.json().catch(() => null);
+                            if (fullResolved || seq !== this._oppRequestSeq || !gData || !Array.isArray(gData.niches) || gData.niches.length === 0) return null;
+                            this.oppGlanceMode = true;
+                            this._applyOppPayload(gData, { persistLocal: false });
+                            this.oppLoading = false;
+                            this.oppProgress = {
+                                ...this.oppProgress,
+                                active: true,
+                                pct: Math.max(this.oppProgress.pct || 0, 72),
+                                step: 2,
+                                stepText: 'Aperçu · 2/3',
+                                label: `Aperçu instantané affiché · Calcul profil & cache Redis (${targetLabel})…`,
+                            };
+                            return gData;
+                        })
+                        .catch(() => null);
+                }
+
                 const res = await window.BergagAPI.get('/api/radar/opportunities?' + params.toString(), reqOpts);
+                fullResolved = true;
                 if (seq !== this._oppRequestSeq) return;
 
                 if (res && res.ok) {
+                    this.oppGlanceMode = false;
                     this.oppProgress = {
                         ...this.oppProgress,
                         pct: 94,
@@ -1302,6 +1338,7 @@ function radarPage() {
                         startedAt,
                     });
                 } else {
+                    this.oppGlanceMode = false;
                     const errMsg = `Impossible de charger l'analyse « Où jouer ? » (HTTP ${res?.status || '—'}).`;
                     this.oppError = errMsg;
                     this._finishOppProgress({ ok: false, startedAt, errorMsg: errMsg });

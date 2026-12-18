@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, File, Up
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.database.session import get_db_session, async_session_factory
 from src.models.user import User
+from src.api.auth import require_platform_admin
 from src.api.routes.auth import require_role
 from src.ingestion.awards.auditor import AwardsAuditor
 from src.ingestion.batches.manager import awards_batch_manager
@@ -100,7 +101,7 @@ _AWARDS_TGR_AUDIT_REDIS_KEY = "bergag:awards_tgr_audit_cache"
 async def audit_awards_against_tgr(
     force: bool = False,
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin", "analyst", "viewer"])),
+    user: User = Depends(require_platform_admin),
 ):
     """
     Compares PostgreSQL Awards against live TGR /bdc/entreprise/consultation/resultat:
@@ -329,7 +330,7 @@ async def locate_first_missing_awards_endpoint(
     date_start: Optional[str] = None,
     date_end: Optional[str] = None,
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
 ):
     """
     O(log P) binary search Seeker for TGR Awards (`/bdc/entreprise/consultation/resultat`):
@@ -350,7 +351,7 @@ async def locate_first_missing_awards_endpoint(
 
 @router.get("/state")
 async def get_awards_sync_state(
-    user: User = Depends(require_role(["admin", "analyst", "viewer"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Returns the live orchestration state of the Awards Ingestion Pipeline:
@@ -371,7 +372,7 @@ async def get_awards_sync_state(
 async def trigger_awards_sync(
     req: AwardsSyncRequest,
     bg_tasks: BackgroundTasks,
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Triggers an autonomous awards synchronization cycle onto ARQ crawl worker (Admin only).
@@ -454,7 +455,7 @@ async def trigger_awards_sync(
 
 @router.post("/abort")
 async def abort_awards_sync(
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Aborts the currently running awards synchronization job (Admin only).
@@ -466,7 +467,7 @@ if HAS_MULTIPART:
     async def upload_offline_bundle(
         file: UploadFile = File(...),
         session: AsyncSession = Depends(get_db_session),
-        user: User = Depends(require_role(["admin"]))
+        user: User = Depends(require_platform_admin)
     ):
         """
         Uploads and synchronizes a portable offline export package (.json)
@@ -539,7 +540,7 @@ else:
 @router.get("/offline/upload-status/{job_id}")
 async def get_offline_upload_status(
     job_id: str,
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     job = _OFFLINE_UPLOAD_JOBS.get(job_id)
     if not job:
@@ -550,7 +551,7 @@ async def get_offline_upload_status(
 async def sync_offline_bundle_json(
     bundle: Dict[str, Any] = Body(..., description="Bundle JSON contenant le manifeste et les items"),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Directly synchronizes an offline export JSON payload into PostgreSQL.
@@ -583,7 +584,7 @@ async def trigger_offline_export(
     date_start: Optional[str] = None,
     date_end: Optional[str] = None,
     domain: str = "awards",
-    user: User = Depends(require_role(["admin", "analyst"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Crawls data locally without database connection and saves portable JSON bundle.
@@ -608,7 +609,7 @@ async def trigger_offline_export(
 
 @router.get("/offline/list")
 async def list_offline_exports(
-    user: User = Depends(require_role(["admin", "analyst", "viewer"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Lists generated offline JSON bundles available in data/offline_exports/.
@@ -631,7 +632,7 @@ async def list_offline_exports(
 @router.get("/offline/download/{filename}")
 async def download_offline_export(
     filename: str,
-    user: User = Depends(require_role(["admin", "analyst", "viewer"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Downloads an offline export bundle JSON file.

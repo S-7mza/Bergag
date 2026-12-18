@@ -1003,7 +1003,7 @@
                         if (notifStore && typeof notifStore.setSector === 'function') {
                             jobs.push(notifStore.setSector(this.selectedProfile, { forceRefresh: true }));
                         }
-                        if (this.currentUser?.role === 'admin') {
+                        if (this.currentUser?.is_platform_admin) {
                             if (typeof this.fetchIngestionDashboard === 'function') jobs.push(this.fetchIngestionDashboard());
                             if (typeof this.fetchAoStatus === 'function') jobs.push(this.fetchAoStatus());
                             if (typeof this.fetchLiveProgress === 'function') jobs.push(this.fetchLiveProgress());
@@ -2730,8 +2730,8 @@
                     this.loading = !hydratedInstant;
                     this.refreshing = hydratedInstant;
 
-                    // ONLY show the 3-step progressive loader right after "Mettre à jour l'app (vider le cache)"
-                    const useProgressiveSteps = postUpdateReload;
+                    // Show progressive steps on explicit update reload OR cold 1st visit (empty browser cache)
+                    const useProgressiveSteps = postUpdateReload || !hydratedInstant;
                     if (useProgressiveSteps) {
                         this._startFeedProgress();
                     }
@@ -2740,8 +2740,16 @@
                         this.serverFeedExhausted = false;
                         const tok = localStorage.getItem('bergag_token') || '';
                         const hdrs = tok ? { 'Authorization': `Bearer ${tok}` } : {};
+                        const requestUrl = forceRefresh ? `${url}&_ts=${Date.now()}` : url;
+                        // Start full feed fetch (and server/Redis cache build) immediately in parallel with fast 1st-glance preview
+                        const fullFetchPromise = fetch(requestUrl, {
+                            signal,
+                            credentials: 'same-origin',
+                            headers: hdrs,
+                            ...(forceRefresh ? { cache: 'no-store' } : {}),
+                        });
 
-                        // STEP 1: Fast cold preview (~18 nearest open results in <0.5s so UI renders immediately)
+                        // STEP 1: Fast cold preview (~18 nearest open results in <0.3s so 1st-glance UI renders in parallel)
                         if (useProgressiveSteps) {
                             try {
                                 const previewUrl = `${this.buildFeedUrl(18, 0)}&fast_preview=true`;
@@ -2750,9 +2758,9 @@
                                     credentials: 'same-origin',
                                     headers: hdrs,
                                 });
-                                if (prevRes.ok && !signal.aborted) {
+                                if (prevRes.ok && !signal.aborted && reqSeq === this._feedRequestSeq) {
                                     const prevItems = await prevRes.json();
-                                    if (Array.isArray(prevItems) && prevItems.length > 0) {
+                                    if (Array.isArray(prevItems) && prevItems.length > 0 && (!this.items || this.items.length === 0)) {
                                         this.items = prevItems;
                                         this.sortLocalItems();
                                         this.displayLimit = Math.min(30, prevItems.length);
@@ -2764,7 +2772,7 @@
                                         this.feedProgress.steps[0] = {
                                             ...this.feedProgress.steps[0],
                                             status: 'done',
-                                            detail: `${prevItems.length} affichées`,
+                                            detail: `${prevItems.length} aperçu`,
                                         };
                                     } else {
                                         this.feedProgress.steps[0] = { ...this.feedProgress.steps[0], status: 'done', detail: '0' };
@@ -2776,19 +2784,13 @@
                             if (signal.aborted) return;
                             this.feedProgress.step = 2;
                             this.feedProgress.pct = Math.max(this.feedProgress.pct, 42);
-                            this.feedProgress.stageLabel = 'Étape 2/3 : Chargement complet & scoring...';
-                            this.feedProgress.etaLabel = '~2–4s restant';
+                            this.feedProgress.stageLabel = 'Aperçu affiché · Scoring complet & cache Redis en parallèle...';
+                            this.feedProgress.etaLabel = '~2–4s';
                             this.feedProgress.steps[1] = { ...this.feedProgress.steps[1], status: 'in_progress', detail: 'En cours' };
                         }
 
-                        // STEP 2: Full page fetch & scoring stats
-                        const requestUrl = forceRefresh ? `${url}&_ts=${Date.now()}` : url;
-                        const res = await fetch(requestUrl, {
-                            signal,
-                            credentials: 'same-origin',
-                            headers: hdrs,
-                            ...(forceRefresh ? { cache: 'no-store' } : {}),
-                        });
+                        // STEP 2: Await parallel full page fetch & scoring stats
+                        const res = await fullFetchPromise;
                         if (signal.aborted || reqSeq !== this._feedRequestSeq) return;
 
                         const fetchedItems = await res.json();
@@ -3299,6 +3301,7 @@
                 },
 
                 async fetchAoStatus() {
+                    if (!this.currentUser?.is_platform_admin) return;
                     try {
                         const tok = localStorage.getItem('bergag_token') || '';
                         const res = await fetch('/api/admin/ao/status', {
@@ -3482,7 +3485,7 @@
                 },
 
                 async fetchLiveProgress() {
-                    if (this.currentUser?.role !== 'admin') return;
+                    if (!this.currentUser?.is_platform_admin) return;
                     try {
                         const res = window.BergagAPI
                             ? await window.BergagAPI.get('/api/admin/ingestion/live-progress')
@@ -5393,6 +5396,7 @@
                 _dashboardInFlight: false,
 
                 async fetchIngestionDashboard() {
+                    if (!this.currentUser?.is_platform_admin) return;
                     if (this._dashboardInFlight) return;
                     this._dashboardInFlight = true;
                     try {
@@ -5440,6 +5444,8 @@
                 startHeartbeatPolling() {
 
                     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+                    if (this._liveHeartbeatTimer) clearInterval(this._liveHeartbeatTimer);
+                    if (!this.currentUser?.is_platform_admin) return;
 
                     this.fetchIngestionDashboard().then(() => {
 
@@ -5453,16 +5459,15 @@
 
                     this.fetchLiveProgress();
 
-                    if (this._liveHeartbeatTimer) clearInterval(this._liveHeartbeatTimer);
                     this._liveHeartbeatTimer = setInterval(() => {
-                        if (!document.hidden && this.currentUser?.role === 'admin') {
+                        if (!document.hidden && this.currentUser?.is_platform_admin) {
                             this.fetchLiveProgress();
                         }
                     }, 12000);
 
                     this.heartbeatTimer = setInterval(async () => {
 
-                        if (document.hidden || this.activePollingTimer || this._dashboardInFlight || this.currentUser?.role !== 'admin') return;
+                        if (document.hidden || this.activePollingTimer || this._dashboardInFlight || !this.currentUser?.is_platform_admin) return;
 
                         this._dashboardInFlight = true;
 
@@ -6233,8 +6238,9 @@
 
 
                 async runActiveAudit(force = false) {
+                    if (!this.currentUser?.is_platform_admin) return;
                     this.fetchAoAudit(force);
-                    if (this.currentUser?.role === 'admin') this.fetchAoStatus();
+                    this.fetchAoStatus();
 
                     this.auditingActive = true;
                     const jobsStore = force && window.Alpine ? Alpine.store('jobs') : null;

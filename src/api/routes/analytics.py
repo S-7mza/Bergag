@@ -248,7 +248,7 @@ async def get_market_pulse(
         }
         if use_cache:
             _MARKET_PULSE_CACHE = (time.monotonic(), payload)
-            await set_cached_json("bergag:market_pulse", payload, ttl_seconds=60)
+            await set_cached_json("bergag:market_pulse", payload, ttl_seconds=300)
         return payload
 
 
@@ -301,7 +301,7 @@ async def get_top_competitors(
         source_type=source_type,
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=300)
+        await set_cached_json(cache_key, res, ttl_seconds=21600)
     return res
 
 
@@ -357,7 +357,7 @@ async def get_sector_market_overview(
         filters={"keyword": keyword, "buyer": buyer, "winner": winner, "year": year, "months": months},
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=300)
+        await set_cached_json(cache_key, res, ttl_seconds=21600)
     return res
 
 
@@ -410,7 +410,7 @@ async def get_ao_awards_radar(
         filters={"keyword": keyword, "buyer": buyer, "winner": winner, "year": year, "months": months, "nature": nature},
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=300)
+        await set_cached_json(cache_key, res, ttl_seconds=21600)
     return res
 
 @router.get("/supplier-awards")
@@ -466,7 +466,7 @@ async def get_radar_data_quality(
         date_basis="award",
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=900)
+        await set_cached_json(cache_key, res, ttl_seconds=21600)
     return res
 
 
@@ -662,7 +662,7 @@ async def get_competitor_profile(
         filters={"year": year, "months": months, "keyword": keyword, "buyer": buyer, "nature": norm_nature},
     )
     if use_cache:
-        await set_cached_json(cache_key, payload, ttl_seconds=600)
+        await set_cached_json(cache_key, payload, ttl_seconds=21600)
     return payload
 
 @router.get("/awards/{award_id}")
@@ -729,7 +729,7 @@ async def get_buyer_spending_velocity(
         source_type=source_type,
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=300)
+        await set_cached_json(cache_key, res, ttl_seconds=21600)
     return res
 
 
@@ -778,7 +778,7 @@ async def get_active_target_buyers(
         limit=limit,
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=120)
+        await set_cached_json(cache_key, res, ttl_seconds=900)
     return res
 
 
@@ -829,7 +829,7 @@ async def get_buyer_dossier(
         filters={"year": year, "keyword": keyword},
     )
     if use_cache:
-        await set_cached_json(cache_key, payload, ttl_seconds=600)
+        await set_cached_json(cache_key, payload, ttl_seconds=21600)
     return payload
 
 
@@ -886,7 +886,7 @@ async def get_seasonality_radar(
         filters={"nature": norm_nature, "keyword": keyword, "buyer": buyer, "winner": winner, "year": year, "months": months},
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=300)
+        await set_cached_json(cache_key, res, ttl_seconds=21600)
     return res
 
 
@@ -937,7 +937,7 @@ async def get_seasonality_by_sector(
         filters={"keyword": keyword, "buyer": buyer, "winner": winner, "year": year, "months": months},
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=300)
+        await set_cached_json(cache_key, res, ttl_seconds=21600)
     return res
 
 
@@ -990,7 +990,7 @@ async def get_radar_segmentation(
         filters={"keyword": keyword, "nature": nature, "year": year, "months": months},
     )
     if use_cache:
-        await set_cached_json(cache_key, res, ttl_seconds=300)
+        await set_cached_json(cache_key, res, ttl_seconds=21600)
     return res
 
 
@@ -1031,42 +1031,42 @@ async def prewarm_radar_analytics_caches(
             (
                 comp_key,
                 list,
-                300,
+                21600,
                 lambda s=st: comp_radar.get_top_competitors(limit=30, offset=0, sort_by="amount", source_type=s),
                 None,
             ),
             (
                 buyers_key,
                 list,
-                300,
+                21600,
                 lambda s=st: buyer_radar.get_buyer_spending_velocity(alert_filter="all", limit=30, source_type=s),
                 None,
             ),
             (
                 f"bergag:radar:e:{radar_epoch}:sectors:v3::::::{st}",
                 dict,
-                300,
+                21600,
                 lambda s=st: comp_radar.get_sector_market_overview(source_type=s),
                 "/api/analytics/sector-overview",
             ),
             (
                 f"bergag:radar:e:{radar_epoch}:seasonality:v4::::::{st}:award",
                 dict,
-                300,
+                21600,
                 lambda s=st: buyer_radar.get_seasonality_radar(source_type=s, date_basis="award"),
                 "/api/analytics/seasonality",
             ),
             (
                 f"bergag:radar:e:{radar_epoch}:active-buyers:v1:{st}::::5",
                 list,
-                120,
+                900,
                 lambda s=st: buyer_radar.get_active_target_buyers(source_type=s, limit=5),
                 None,
             ),
             (
                 f"bergag:radar:e:{radar_epoch}:data-quality:v3:{st}",
                 dict,
-                900,
+                21600,
                 lambda s=st: comp_radar.get_data_quality(source_type=s),
                 "/api/analytics/data-quality",
             ),
@@ -1075,7 +1075,7 @@ async def prewarm_radar_analytics_caches(
             slots.append((
                 f"bergag:radar:e:{radar_epoch}:ao-awards:v1:::::::50",
                 dict,
-                300,
+                21600,
                 lambda: comp_radar.get_ao_awards(limit=50),
                 "/api/analytics/ao-awards",
             ))
@@ -1115,7 +1115,7 @@ async def prewarm_radar_analytics_caches(
                                 date_basis="award",
                             )
                         return {}
-                    await _warm_slot(dk, dict, 600, _load_comp)
+                    await _warm_slot(dk, dict, 21600, _load_comp)
 
             top_buyers = results_by_key.get(buyers_key)
             if isinstance(top_buyers, list):
@@ -1134,7 +1134,7 @@ async def prewarm_radar_analytics_caches(
                                 date_basis="award",
                             )
                         return {}
-                    await _warm_slot(bk, dict, 600, _load_buyer)
+                    await _warm_slot(bk, dict, 21600, _load_buyer)
 
     if prewarm_segmentation:
         for seg_st in source_types:
@@ -1143,7 +1143,7 @@ async def prewarm_radar_analytics_caches(
             async def _load_seg(s=s_norm):
                 seg = await RadarSegmentationEngine(session).get_segmentation_dashboard(source_type=s, limit_per_list=500)
                 return _attach_data_trust(seg, endpoint="/api/analytics/segmentation", source_type=s, date_basis="award")
-            await _warm_slot(seg_key, dict, 300, _load_seg)
+            await _warm_slot(seg_key, dict, 21600, _load_seg)
 
     return warmed
 

@@ -25,6 +25,7 @@ from src.api.auth import (
     User,
     UserCreate,
     authenticate_user_async,
+    build_user_notification_fields,
     create_password_reset_token,
     create_session_token,
     find_user_in_db,
@@ -37,7 +38,10 @@ from src.api.auth import (
     clear_failed_logins,
     get_user_profile_scope,
     invalidate_auth_user_cache,
+    is_valid_email_address,
+    set_user_notification_email,
     set_user_profile_scope,
+    sync_user_notification_email_from_tenant,
     user_can_access_profile,
     verify_password_reset_token,
 )
@@ -46,8 +50,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["Authentication & RBAC"])
 
 class LoginRequest(BaseModel):
-    username_or_email: str
+    username_or_email: Optional[str] = None
+    email: Optional[str] = None
+    username: Optional[str] = None
     password: str
+
+    def resolve_identifier(self) -> str:
+        return (self.username_or_email or self.email or self.username or "").strip()
 
 class LoginResponse(BaseModel):
     token: str
@@ -93,13 +102,19 @@ async def login(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Authenticates user against DB or memory store and sets HttpOnly session cookie + Bearer token"""
-    check_login_rate_limit(req.username_or_email)
-    user = await authenticate_user_async(req.username_or_email, req.password, session=session)
+    identifier = req.resolve_identifier()
+    if not identifier:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Veuillez saisir votre nom d'utilisateur ou adresse e-mail.",
+        )
+    check_login_rate_limit(identifier)
+    user = await authenticate_user_async(identifier, req.password, session=session)
     if not user:
-        record_failed_login(req.username_or_email)
+        record_failed_login(identifier)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Identifiants incorrects. Vérifiez votre email et mot de passe."
+            detail="Identifiants incorrects. Vérifiez votre identifiant (nom d'utilisateur ou e-mail) et mot de passe."
         )
     if not user.is_active:
         raise HTTPException(
@@ -107,7 +122,7 @@ async def login(
             detail="Ce compte utilisateur est désactivé. Veuillez contacter un administrateur."
         )
 
-    clear_failed_logins(req.username_or_email)
+    clear_failed_logins(identifier)
     token = create_session_token(
         user.email,
         user.role,
@@ -264,12 +279,19 @@ async def create_user(
     admin: User = Depends(require_role(["admin"]))
 ):
     """Creates a new team user with bcrypt password and assigned role (Admin only)"""
-    clean_email = req.email.strip().lower()
+    clean_email = (req.email or "").strip().lower()
     raw_username = (req.username or "").strip().lower()
+    if not clean_email and not raw_username:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Veuillez saisir un nom d'utilisateur ou une adresse e-mail.",
+        )
     if not raw_username:
         import re as _re
         raw_username = _re.sub(r"[^a-z0-9._-]", "", clean_email.split("@")[0]) or f"usr_{uuid.uuid4().hex[:6]}"
     clean_username = raw_username
+    if not clean_email:
+        clean_email = clean_username
 
     clean_default_prof = (req.default_profile or "special_ai_hybrid").strip() or "special_ai_hybrid"
     if req.allowed_profiles is None:
@@ -343,6 +365,7 @@ async def create_user(
             is_platform_admin=False,
             default_profile=clean_default_prof,
             allowed_profiles=clean_allowed,
+            **build_user_notification_fields(new_db_user.email),
         )
     except HTTPException:
         raise
@@ -556,8 +579,12 @@ class OnboardingPreferenceRequest(BaseModel):
     dismissed: bool = True
 
 
+class NotificationEmailRequest(BaseModel):
+    notification_email: str = Field(..., min_length=3, max_length=255)
+
+
 class ForgotPasswordRequest(BaseModel):
-    email: str = Field(..., min_length=5, max_length=255)
+    email: str = Field(..., min_length=2, max_length=255)
 
 
 class ResetPasswordRequest(BaseModel):
@@ -592,6 +619,60 @@ async def update_my_onboarding_state(
     return {"success": True, "onboarding_dismissed": bool(req.dismissed)}
 
 
+@router.patch("/me/notification-email")
+@router.put("/me/notification-email")
+async def update_my_notification_email(
+    req: NotificationEmailRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Saves an email address for notifications/digests when authenticated by username without '@'."""
+    clean_notif = (req.notification_email or "").strip().lower()
+    if not is_valid_email_address(clean_notif):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Veuillez saisir une adresse e-mail valide (ex: contact@entreprise.ma).",
+        )
+
+    clean_account_email = (user.email or "").strip().lower()
+    tid = parse_tenant_uuid(user.tenant_id)
+    set_user_notification_email(clean_account_email, clean_notif)
+
+    try:
+        tenant = (await session.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+        if tenant is not None:
+            t_settings = dict(tenant.settings or {})
+            notif_map = dict(t_settings.get("notification_emails") or {})
+            notif_map[clean_account_email] = clean_notif
+            t_settings["notification_emails"] = notif_map
+            tenant.settings = t_settings
+
+            if user.role == "admin":
+                if not is_valid_email_address(getattr(tenant, "billing_email", None)):
+                    tenant.billing_email = clean_notif
+                details = dict(tenant.company_details or {})
+                if not is_valid_email_address(details.get("email")):
+                    details["email"] = clean_notif
+                    tenant.company_details = details
+            await session.commit()
+    except Exception as exc:
+        logger.debug(f"DB notification_email update fallback: {exc}")
+
+    invalidate_auth_user_cache(clean_account_email)
+    updated_user = user.model_copy(
+        update={
+            "notification_email": clean_notif,
+            "needs_notification_email": False,
+        }
+    )
+    return {
+        "success": True,
+        "notification_email": clean_notif,
+        "needs_notification_email": False,
+        "user": updated_user,
+    }
+
+
 @router.post("/forgot-password")
 async def request_password_reset(
     req: ForgotPasswordRequest,
@@ -599,7 +680,7 @@ async def request_password_reset(
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """Generates a short-lived password reset link and dispatches it via SMTP without disclosing account existence."""
-    clean_email = (req.email or "").strip().lower()
+    clean_identifier = (req.email or "").strip().lower()
     client_ip = _client_ip_from_request(request)
     _check_register_rate_limit(
         f"pwd_reset:{client_ip}",
@@ -610,11 +691,20 @@ async def request_password_reset(
     generic_msg = (
         "Si un compte est associé à cette adresse e-mail, un lien de réinitialisation vient d’être envoyé."
     )
-    if "@" not in clean_email:
+    if not clean_identifier:
         return {"status": "ok", "message": generic_msg}
 
-    db_user = await find_user_in_db(clean_email, session)
+    db_user = await find_user_in_db(clean_identifier, session)
     if db_user is not None and db_user.is_active:
+        t_uuid_str = str(getattr(db_user, "tenant_id", DEFAULT_TENANT_ID))
+        explicit_notif = None
+        if not is_valid_email_address(db_user.email):
+            explicit_notif = await sync_user_notification_email_from_tenant(session, t_uuid_str, db_user.email)
+        notif_info = build_user_notification_fields(db_user.email, explicit_notif)
+        target_delivery_email = notif_info.get("notification_email")
+        if not is_valid_email_address(target_delivery_email):
+            return {"status": "ok", "message": generic_msg}
+
         tv = int(getattr(db_user, "token_version", 1) or 1)
         reset_token = create_password_reset_token(db_user.email, token_version=tv)
         reset_url = f"{settings.app_url.rstrip('/')}/mot-de-passe-oublie?token={reset_token}"
@@ -622,7 +712,7 @@ async def request_password_reset(
             from src.alerts.email_dispatcher import EmailDispatcher
 
             sent_ok = await EmailDispatcher().send_password_reset_email(
-                to_email=db_user.email,
+                to_email=target_delivery_email,
                 full_name=getattr(db_user, "full_name", "") or db_user.email,
                 reset_url=reset_url,
             )

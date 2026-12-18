@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database.session import get_db_session
 from src.models.user import User
-from src.api.routes.auth import require_role
+from src.api.auth import require_platform_admin
 from src.ingestion.offline.importer import OfflineImporter, OfflineImportError
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ if HAS_MULTIPART:
     async def upload_offline_bundle(
         file: UploadFile = File(...),
         session: AsyncSession = Depends(get_db_session),
-        user: User = Depends(require_role(["admin"]))
+        user: User = Depends(require_platform_admin)
     ):
         """
         Universal offline bundle upload endpoint.
@@ -74,7 +74,7 @@ else:
 async def sync_offline_bundle_json(
     bundle: Dict[str, Any] = Body(..., description="Bundle JSON contenant le manifeste et les items"),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Directly synchronizes an offline export JSON payload into PostgreSQL.
@@ -102,7 +102,7 @@ async def sync_offline_bundle_json(
 
 @router.get("/list")
 async def list_offline_exports(
-    user: User = Depends(require_role(["admin", "analyst", "viewer"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Lists generated offline JSON bundles available in data/offline_exports/.
@@ -125,7 +125,7 @@ async def list_offline_exports(
 @router.get("/download/{filename}")
 async def download_offline_export(
     filename: str,
-    user: User = Depends(require_role(["admin", "analyst", "viewer"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Downloads an offline export bundle JSON file.

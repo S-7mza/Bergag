@@ -147,7 +147,21 @@ async def dispatch_pending_notification_deliveries(
             ok = False
             with use_tenant_context(t_tid):
                 if deliv.channel == "email_instant":
-                    ok = await email_disp.send_notification_alert(notif_dict, u_email)
+                    from src.api.auth import (
+                        build_user_notification_fields,
+                        is_valid_email_address,
+                        sync_user_notification_email_from_tenant,
+                    )
+
+                    explicit_notif = None
+                    if not is_valid_email_address(u_email):
+                        explicit_notif = await sync_user_notification_email_from_tenant(session, t_tid, u_email)
+                    target_email = build_user_notification_fields(u_email, explicit_notif).get("notification_email")
+                    if not is_valid_email_address(target_email):
+                        deliv.status = "skipped_no_email"
+                        deliv.error_message = "E-mail de notification non renseigné"
+                        continue
+                    ok = await email_disp.send_notification_alert(notif_dict, target_email)
                 elif deliv.channel == "webhook":
                     target_hook = pref.webhook_url if pref else None
                     if target_hook:

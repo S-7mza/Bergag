@@ -3,7 +3,7 @@
 {% block title %}Mon Profil &bull; Bergag{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/pages/profile.js?v=20261217a"></script>
+<script src="/static/js/pages/profile.js?v=20261218c"></script>
 {% endblock %}
 
 {% block content %}
@@ -51,7 +51,12 @@
                 <h1 class="text-lg font-extrabold text-white tracking-tight" x-text="$store.app.currentUser.full_name || 'Utilisateur'"></h1>
                 <p class="text-xs text-slate-400 mt-0.5" x-text="$store.app.currentUser.title || 'Membre Bergag Intelligence'"></p>
                 <div class="flex flex-wrap items-center gap-2 mt-2">
-                    <span class="text-[11px] font-mono text-slate-400 bg-[#0a0c10] px-2.5 py-1 rounded-xl border border-white/[0.06]" x-text="$store.app.currentUser.email"></span>
+                    <span class="text-[11px] font-mono text-slate-400 bg-[#0a0c10] px-2.5 py-1 rounded-xl border border-white/[0.06]"
+                          x-text="($store.app.currentUser.username ? '@' + $store.app.currentUser.username : $store.app.currentUser.email) + ($store.app.currentUser.notification_email ? ' · ' + $store.app.currentUser.notification_email : '')"></span>
+                    <span x-show="$store.app.currentUser.needs_notification_email" x-cloak
+                          class="text-[11px] font-semibold text-amber-300 bg-amber-500/10 px-2.5 py-1 rounded-xl border border-amber-500/30">
+                        E-mail notifications manquant
+                    </span>
                     <span class="text-[11px] font-semibold text-emerald-300 bg-emerald-500/10 px-2.5 py-1 rounded-xl border border-emerald-500/25"
                           x-text="(getProfileMeta($store.app.currentUser.default_profile).icon || '🏷️') + ' ' + getProfileMeta($store.app.currentUser.default_profile).profile_name"></span>
                 </div>
@@ -73,6 +78,33 @@
                 </div>
             </div>
         </div>
+    </div>
+
+    <!-- Notification Email Prompt for Username-Only Accounts -->
+    <div id="notif-email"
+         x-show="$store.app.currentUser?.needs_notification_email" x-cloak
+         class="bg-amber-500/10 border border-amber-500/35 rounded-3xl p-4 sm:p-5 space-y-3 shadow-xl">
+        <div class="flex items-start gap-3">
+            <span class="text-xl leading-none shrink-0" aria-hidden="true">📧</span>
+            <div class="min-w-0 flex-1 space-y-1">
+                <h2 class="text-xs sm:text-sm font-bold text-amber-200">Adresse e-mail requise pour vos notifications</h2>
+                <p class="text-[11px] text-amber-100/80 leading-relaxed">
+                    Vous êtes connecté avec votre nom d’utilisateur sans adresse e-mail (<span class="font-mono font-semibold" x-text="$store.app.currentUser.username || $store.app.currentUser.email"></span>). Renseignez votre adresse e-mail pour recevoir les alertes de marchés, digests quotidiens et notifications.
+                </p>
+            </div>
+        </div>
+        <form @submit.prevent="saveNotificationEmail()" class="flex flex-col sm:flex-row gap-2">
+            <input type="email"
+                   x-model="notificationEmailInput"
+                   required
+                   autocomplete="email"
+                   placeholder="ex: direction@entreprise.ma"
+                   class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#0a0c10] border border-amber-500/30 focus:border-emerald-500 text-xs text-white placeholder-slate-500 outline-none" />
+            <button type="submit" :disabled="savingNotifEmail"
+                    class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold text-xs shrink-0 tap-scale">
+                <span x-text="savingNotifEmail ? 'Enregistrement...' : 'Enregistrer mon e-mail'"></span>
+            </button>
+        </form>
     </div>
 
     <!-- Segmented Tabs (Instagram / LinkedIn Style) -->
@@ -173,6 +205,13 @@
         <!-- Quiet Hours & Channels -->
         <div class="bg-[#11141b] rounded-3xl border border-white/[0.07] p-4 space-y-3">
             <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Canaux &amp; Heures Calmes (Africa/Casablanca)</h2>
+            <div class="space-y-1">
+                <label for="prefs-notif-email" class="text-[11px] font-semibold text-slate-300">E-mail de réception des alertes &amp; digests</label>
+                <input id="prefs-notif-email" type="email" x-model="alertPrefs.notification_email"
+                       placeholder="ex: direction@entreprise.ma"
+                       class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 focus:border-emerald-500 text-xs text-white outline-none">
+                <p class="text-[10px] text-slate-500">Utilisé pour l’envoi des digests matinaux, alertes instantanées et notifications importantes.</p>
+            </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <label class="flex items-center justify-between p-3 rounded-2xl bg-[#0a0c10] border border-white/[0.06]">
                     <span class="text-slate-200 font-medium">Mode Ne Pas Déranger</span>

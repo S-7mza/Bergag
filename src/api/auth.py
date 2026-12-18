@@ -4,6 +4,7 @@ import hashlib
 import base64
 import json
 import logging
+import re
 import unicodedata
 import uuid
 from urllib.parse import quote
@@ -98,6 +99,88 @@ def set_user_profile_scope(email: str, default_profile: Optional[str] = None, al
     _save_rbac_profiles(_USER_PROFILE_RBAC)
 
 
+_EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def is_valid_email_address(value: Optional[str]) -> bool:
+    """Returns True when value looks like a deliverable email address containing '@' and domain."""
+    clean = (value or "").strip()
+    return bool(clean and _EMAIL_REGEX.match(clean))
+
+
+def get_user_notification_email(account_email: str) -> Optional[str]:
+    """Reads cached per-account notification email from the persisted RBAC/profile store."""
+    clean_email = (account_email or "").strip().lower()
+    if not clean_email:
+        return None
+    raw = (_USER_PROFILE_RBAC.get(clean_email, {}) or {}).get("notification_email")
+    return raw.strip().lower() if isinstance(raw, str) and raw.strip() else None
+
+
+def set_user_notification_email(account_email: str, notification_email: Optional[str]) -> None:
+    """Persists per-account notification email override in local RBAC cache and invalidates auth cache."""
+    clean_email = (account_email or "").strip().lower()
+    if not clean_email:
+        return
+    current = dict(_USER_PROFILE_RBAC.get(clean_email, {}) or {})
+    clean_notif = (notification_email or "").strip().lower()
+    if clean_notif:
+        current["notification_email"] = clean_notif
+    else:
+        current.pop("notification_email", None)
+    _USER_PROFILE_RBAC[clean_email] = current
+    _save_rbac_profiles(_USER_PROFILE_RBAC)
+    invalidate_auth_user_cache(clean_email)
+
+
+def build_user_notification_fields(
+    account_email: Optional[str],
+    explicit_notif_email: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Computes effective notification_email and whether the account still needs a valid email."""
+    clean_account = (account_email or "").strip().lower()
+    candidate = (explicit_notif_email or get_user_notification_email(clean_account) or "").strip().lower()
+    if not is_valid_email_address(candidate) and is_valid_email_address(clean_account):
+        candidate = clean_account
+    valid = is_valid_email_address(candidate)
+    return {
+        "notification_email": candidate if valid else None,
+        "needs_notification_email": not valid,
+    }
+
+
+async def sync_user_notification_email_from_tenant(
+    session: Optional[AsyncSession],
+    tenant_id: Any,
+    account_email: str,
+) -> Optional[str]:
+    """Hydrates notification_email from Tenant.settings['notification_emails'] when DB is available."""
+    clean_email = (account_email or "").strip().lower()
+    if not clean_email:
+        return None
+    cached = get_user_notification_email(clean_email)
+    if session is None:
+        return cached
+    try:
+        from src.models.tenant import Tenant
+
+        tid = parse_tenant_uuid(tenant_id)
+        t_settings = (
+            await session.execute(select(Tenant.settings).where(Tenant.id == tid))
+        ).scalar_one_or_none()
+        if isinstance(t_settings, dict):
+            notif_map = t_settings.get("notification_emails")
+            if isinstance(notif_map, dict):
+                db_val = (notif_map.get(clean_email) or "").strip().lower()
+                if is_valid_email_address(db_val):
+                    if db_val != cached:
+                        set_user_notification_email(clean_email, db_val)
+                    return db_val
+    except Exception as exc:
+        logger.debug(f"Notification email lookup from tenant settings skipped: {exc}")
+    return cached
+
+
 def user_can_access_profile(user: "User", profile_id: str) -> bool:
     if not profile_id:
         return True
@@ -156,10 +239,12 @@ class User(BaseModel):
     default_profile: str = "special_ai_hybrid"
     allowed_profiles: List[str] = Field(default_factory=lambda: ["*"])
     onboarding_dismissed: bool = False
+    notification_email: Optional[str] = None
+    needs_notification_email: bool = False
 
 
 class UserCreate(BaseModel):
-    email: str
+    email: Optional[str] = ""
     username: Optional[str] = None
     password: str
     full_name: str
@@ -437,10 +522,13 @@ def verify_password_reset_token(token: str) -> Optional[Dict[str, Any]]:
 
 async def find_user_in_db(identifier: str, session: AsyncSession) -> Optional[DBUser]:
     """Queries PostgreSQL for a user by email or username (using privileged RLS session when pre-auth)."""
-    clean_identifier = identifier.strip().lower()
+    clean_identifier = (identifier or "").strip().lower()
+    clean_handle = clean_identifier[1:] if (clean_identifier.startswith("@") and "@" not in clean_identifier[1:]) else clean_identifier
     try:
         stmt = select(DBUser).where(
-            (DBUser.email.ilike(clean_identifier)) | (DBUser.username.ilike(clean_identifier))
+            (DBUser.email.ilike(clean_identifier))
+            | (DBUser.username.ilike(clean_identifier))
+            | (DBUser.username.ilike(clean_handle))
         )
         dialect = getattr(getattr(getattr(session, "bind", None), "dialect", None), "name", None)
         if dialect == "postgresql":
@@ -455,11 +543,13 @@ async def find_user_in_db(identifier: str, session: AsyncSession) -> Optional[DB
 
 def find_user_in_memory(identifier: str) -> Optional[Dict[str, Any]]:
     """Finds user in in-memory seed records"""
-    clean_identifier = identifier.strip().lower()
+    clean_identifier = (identifier or "").strip().lower()
+    clean_handle = clean_identifier[1:] if (clean_identifier.startswith("@") and "@" not in clean_identifier[1:]) else clean_identifier
     for email, data in SYSTEM_USERS.items():
-        if email.lower() == clean_identifier or data.get("username", "").lower() == clean_identifier:
+        uname = (data.get("username") or "").lower()
+        if email.lower() == clean_identifier or uname in (clean_identifier, clean_handle):
             return data
-    if clean_identifier in ["admin", "hamza"]:
+    if clean_handle in ["admin", "hamza"]:
         return SYSTEM_USERS["admin@bergag.ma"]
     return None
 
@@ -480,6 +570,7 @@ def authenticate_user(email_or_username: str, password: str) -> Optional[User]:
             return None
 
     scope = get_user_profile_scope(user_record["email"], user_record["role"])
+    notif_fields = build_user_notification_fields(user_record["email"])
     return User(
         id=user_record["id"],
         email=user_record["email"],
@@ -495,6 +586,7 @@ def authenticate_user(email_or_username: str, password: str) -> Optional[User]:
         token_version=int(user_record.get("token_version", 1) or 1),
         default_profile=scope["default_profile"],
         allowed_profiles=scope["allowed_profiles"],
+        **notif_fields,
     )
 
 async def authenticate_user_async(
@@ -530,6 +622,11 @@ async def authenticate_user_async(
                         token_version=int(getattr(db_user, "token_version", 1) or 1),
                     )
                 scope = get_user_profile_scope(db_user.email, db_user.role)
+                t_uuid_str = str(getattr(db_user, "tenant_id", DEFAULT_TENANT_ID))
+                explicit_notif = None
+                if not is_valid_email_address(db_user.email):
+                    explicit_notif = await sync_user_notification_email_from_tenant(session, t_uuid_str, db_user.email)
+                notif_fields = build_user_notification_fields(db_user.email, explicit_notif)
                 return User(
                     id=str(db_user.id),
                     email=db_user.email,
@@ -540,12 +637,13 @@ async def authenticate_user_async(
                     avatar_color=db_user.avatar_color,
                     permissions=db_user.permissions,
                     is_active=db_user.is_active,
-                    tenant_id=str(getattr(db_user, "tenant_id", DEFAULT_TENANT_ID)),
+                    tenant_id=t_uuid_str,
                     is_platform_admin=bool(getattr(db_user, "is_platform_admin", False)),
                     token_version=int(getattr(db_user, "token_version", 1) or 1),
                     default_profile=getattr(db_user, "default_profile", None) or scope["default_profile"],
                     allowed_profiles=getattr(db_user, "allowed_profiles", None) or scope["allowed_profiles"],
                     onboarding_dismissed=bool(getattr(db_user, "onboarding_dismissed", False)),
+                    **notif_fields,
                 )
         except Exception as e:
             logger.warning(f"Error querying DB for authentication: {e}")
@@ -624,7 +722,11 @@ async def _resolve_user_by_email(
     expected_tv = (token_payload or {}).get("tv")
     now_mono = time.monotonic()
     cached_entry = _AUTH_USER_CACHE.get(user_email)
-    if cached_entry and (now_mono - cached_entry[0]) < _AUTH_USER_CACHE_TTL:
+    if (
+        cached_entry
+        and (now_mono - cached_entry[0]) < _AUTH_USER_CACHE_TTL
+        and not getattr(cached_entry[1], "needs_notification_email", False)
+    ):
         cached_user = cached_entry[1]
         if not cached_user.is_active:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Compte utilisateur désactivé.")
@@ -647,6 +749,11 @@ async def _resolve_user_by_email(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Session révoquée. Veuillez vous reconnecter.",
                 )
+            t_uuid_str = str(getattr(db_user, "tenant_id", DEFAULT_TENANT_ID))
+            explicit_notif = None
+            if not is_valid_email_address(db_user.email):
+                explicit_notif = await sync_user_notification_email_from_tenant(session, t_uuid_str, db_user.email)
+            notif_fields = build_user_notification_fields(db_user.email, explicit_notif)
             resolved = User(
                 id=str(db_user.id),
                 email=db_user.email,
@@ -657,12 +764,13 @@ async def _resolve_user_by_email(
                 avatar_color=db_user.avatar_color,
                 permissions=db_user.permissions,
                 is_active=db_user.is_active,
-                tenant_id=str(getattr(db_user, "tenant_id", DEFAULT_TENANT_ID)),
+                tenant_id=t_uuid_str,
                 is_platform_admin=bool(getattr(db_user, "is_platform_admin", False)),
                 token_version=tv,
                 default_profile=getattr(db_user, "default_profile", None) or scope["default_profile"],
                 allowed_profiles=getattr(db_user, "allowed_profiles", None) or scope["allowed_profiles"],
                 onboarding_dismissed=bool(getattr(db_user, "onboarding_dismissed", False)),
+                **notif_fields,
             )
             _AUTH_USER_CACHE[user_email] = (now_mono, resolved)
             return _bind_tenant_context_from_user(resolved)
@@ -686,6 +794,7 @@ async def _resolve_user_by_email(
         )
     fallback_tid = (token_payload or {}).get("tid") or user_data.get("tenant_id") or str(DEFAULT_TENANT_ID)
     fallback_pa = bool((token_payload or {}).get("pa", user_data.get("is_platform_admin", False)))
+    notif_fields = build_user_notification_fields(user_data["email"])
     return _bind_tenant_context_from_user(
         User(
             id=user_data["id"],
@@ -702,6 +811,7 @@ async def _resolve_user_by_email(
             token_version=tv,
             default_profile=scope["default_profile"],
             allowed_profiles=scope["allowed_profiles"],
+            **notif_fields,
         )
     )
 

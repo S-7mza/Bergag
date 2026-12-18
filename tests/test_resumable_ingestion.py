@@ -318,6 +318,7 @@ def test_admin_ingestion_resumable_api_and_ui():
         full_name="Admin Test",
         title="Admin",
         role="admin",
+        is_platform_admin=True,
         avatar_color="emerald",
         permissions=["*"],
         allowed_profiles=["*"],

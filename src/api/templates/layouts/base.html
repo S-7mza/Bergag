@@ -57,10 +57,10 @@
     <script src="/static/js/core/labels.js?v=20261216a"></script>
     <script src="/static/js/core/icons.js?v=20261214a"></script>
     <script src="/static/js/core/ao_types.js?v=20261214a"></script>
-    <script src="/static/js/core/store.js?v=20261216b"></script>
+    <script src="/static/js/core/store.js?v=20261218c"></script>
     <script src="/static/js/core/notifications_center.js?v=20261217a"></script>
-    <script src="/static/js/core/jobs_center.js?v=20261216b"></script>
-    <script src="/static/js/core/pwa.js?v=20261216a"></script>
+    <script src="/static/js/core/jobs_center.js?v=20261218b"></script>
+    <script src="/static/js/core/pwa.js?v=20261218b"></script>
     <script src="/static/js/core/ux_feedback.js?v=20261207a" defer></script>
     <script src="/static/js/core/title_preview.js?v=20261204a" defer></script>
     <script src="/static/js/core/markdown.js?v=20261212a"></script>
@@ -102,6 +102,13 @@
             </main>
         {% endblock %}
         {% include "partials/progress_center.html" %}
+        <!-- Non-blocking Background Redis/Radar Prewarm Indicator -->
+        <div x-show="$store.pwa && $store.pwa.prewarmStatus && $store.pwa.prewarmStatus.active"
+             x-cloak
+             class="no-print pointer-events-none fixed bottom-20 left-3 sm:bottom-5 sm:left-5 z-[54] hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/90 border border-emerald-500/35 shadow-lg text-[11px] font-medium text-emerald-200 backdrop-blur-md">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+            <span class="truncate max-w-[260px]" x-text="$store.pwa.prewarmStatus.label || 'Préchargement Redis…'"></span>
+        </div>
     </div>
 
     {% block scripts %}{% endblock %}

@@ -12,6 +12,7 @@ from src.workers.tasks import (
     task_drain_retry_queue,
     task_evaluate_notifications,
     task_prewarm_platform_caches,
+    task_prewarm_secondary_caches,
     task_recalculate_scores,
     task_refresh_radar_niche_stats,
     task_resume_batch,
@@ -41,6 +42,7 @@ class FastWorkerSettings:
         task_check_deadline_countdowns,
         task_refresh_radar_niche_stats,
         task_prewarm_platform_caches,
+        task_prewarm_secondary_caches,
     ]
     on_startup = fast_worker_on_startup
     queue_name = QUEUE_FAST

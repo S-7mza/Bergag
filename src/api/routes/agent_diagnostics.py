@@ -15,7 +15,7 @@ from src.engine.cps_extractor import CPSDeterministicExtractor
 from src.engine.scoring_cascade import invalidate_tender_cache
 from src.models.tender import Tender
 from src.api.schemas import DiagnoseBatchRequest, DiagnoseBatchResponse
-from src.api.auth import User, get_current_user, require_role
+from src.api.auth import User, get_current_user, require_platform_admin, require_role
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ async def sync_avis_diagnoses_to_database(
     profile_name: Optional[str] = Query(None, description="Profile ID to diagnose, or 'all'/empty for all active profiles"),
     limit: int = Query(2500, ge=1, le=5000, description="Max tenders to diagnose and sync"),
     force_refresh: bool = Query(False, description="Whether to re-evaluate cached entries"),
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Offloads Diagnostic IA Base de Données to the ARQ fast queue (with local async fallback)

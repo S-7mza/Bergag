@@ -464,6 +464,16 @@
                 </div>
             </div>
 
+            <!-- Non-blocking First-Glance + Parallel Redis/Scoring Banner -->
+            <div x-show="oppGlanceMode" x-cloak
+                 class="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-emerald-200">
+                <span class="flex items-center gap-2 min-w-0">
+                    <span class="w-2.5 h-2.5 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin shrink-0"></span>
+                    <span class="truncate">Aperçu instantané affiché · Calcul du score profil &amp; chargement Redis en parallèle…</span>
+                </span>
+                <span class="text-[10px] font-semibold text-emerald-300 shrink-0 tabular-nums" x-text="oppProgress.elapsedText"></span>
+            </div>
+
             <!-- Loading Skeletons (M12) -->
             <div x-show="oppLoading && oppAllNiches().length === 0" class="grid grid-cols-1 md:grid-cols-3 gap-3" aria-busy="true">
                 <div class="h-36 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse"></div>

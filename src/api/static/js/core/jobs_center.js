@@ -23,8 +23,9 @@
             return parsed
                 .filter((j) => {
                     if (!j || !j.id || !j.title || j.title === 'undefined') return false;
-                    // Never surface background ingestion batches inside the floating popup dock
-                    if (String(j.actionUrl || '').startsWith('/admin/ingestion') || String(j.id || '').startsWith('live_')) {
+                    // Never surface background ingestion batches or platform-only jobs inside the floating popup dock
+                    const actUrl = String(j.actionUrl || '');
+                    if (actUrl.startsWith('/admin/ingestion') || actUrl.startsWith('/admin/crawler') || actUrl.startsWith('/admin/platform') || String(j.id || '').startsWith('live_')) {
                         return false;
                     }
                     const active = !['complete', 'failed'].includes(j.status);
@@ -146,7 +147,8 @@
                     const activeIds = new Set();
 
                     serverJobs.slice(0, 6).forEach((sj) => {
-                        if (String(sj?.action_url || '').startsWith('/admin/ingestion') || String(sj?.id || '').startsWith('live_')) {
+                        const sAct = String(sj?.action_url || '');
+                        if (sAct.startsWith('/admin/ingestion') || sAct.startsWith('/admin/crawler') || sAct.startsWith('/admin/platform') || String(sj?.id || '').startsWith('live_')) {
                             return;
                         }
                         activeIds.add(sj.id);

@@ -40,10 +40,10 @@
     <script src="/static/js/core/labels.js?v=20261216a"></script>
     <script src="/static/js/core/icons.js?v=20261214a"></script>
     <script src="/static/js/core/ao_types.js?v=20261214a"></script>
-    <script src="/static/js/core/pwa.js?v=20261216a"></script>
+    <script src="/static/js/core/pwa.js?v=20261218b"></script>
     <script src="/static/js/core/notifications_center.js?v=20261217a"></script>
     <script src="/static/js/core/ux_feedback.js?v=20261207a" defer></script>
-    <script src="/static/js/core/jobs_center.js?v=20261216b"></script>
+    <script src="/static/js/core/jobs_center.js?v=20261218b"></script>
 
     <!-- Alpine.js CDN -->
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
@@ -396,8 +396,8 @@
                 <form @submit.prevent="submitLogin()" class="space-y-4">
                     <div x-show="loginError" x-cloak class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium" x-text="loginError"></div>
                     <div class="space-y-1.5">
-                        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">E-mail professionnel</label>
-                        <input type="text" x-model="loginForm.username_or_email" required autocomplete="username" placeholder="nom@entreprise.ma"
+                        <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">Nom d'utilisateur ou E-mail</label>
+                        <input type="text" x-model="loginForm.username_or_email" required autocomplete="username" placeholder="ex: cactus ou nom@entreprise.ma"
                                class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none text-sm text-white placeholder-slate-600">
                     </div>
                     <div class="space-y-1.5">
@@ -1147,8 +1147,8 @@
 
             
 
-            <!-- COMPACT 1-LINE LIVE INGESTION STRIP (Avis BDC + AO — Non-intrusive for Offers Feed) -->
-            <div x-show="(ingestionData?.active_batch && ['in_progress', 'resuming', 'running'].includes(ingestionData.active_batch.status || 'in_progress')) || (aoStatus?.is_running && aoStatus?.current_run && aoStatus?.current_run?.batch_id) || remediating || reconcilingMissing" x-cloak
+            <!-- COMPACT 1-LINE LIVE INGESTION STRIP (Super-Admin Only) -->
+            <div x-show="currentUser.is_platform_admin && ((ingestionData?.active_batch && ['in_progress', 'resuming', 'running'].includes(ingestionData.active_batch.status || 'in_progress')) || (aoStatus?.is_running && aoStatus?.current_run && aoStatus?.current_run?.batch_id) || remediating || reconcilingMissing)" x-cloak
                  class="mb-2.5 rounded-lg bg-slate-900/75 border border-white/[0.08] overflow-hidden">
                 <div class="px-2.5 py-1 flex items-center justify-between gap-2 text-[11px] font-mono leading-none">
                     <div class="flex items-center gap-1.5 min-w-0 truncate">
@@ -5456,9 +5456,15 @@
 
     </div>
 
+    <!-- Non-blocking Background Redis/Radar Prewarm Indicator -->
+    <div x-show="$store.pwa && $store.pwa.prewarmStatus && $store.pwa.prewarmStatus.active"
+         x-cloak
+         class="no-print pointer-events-none fixed bottom-20 left-3 sm:bottom-5 sm:left-5 z-[54] hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/90 border border-emerald-500/35 shadow-lg text-[11px] font-medium text-emerald-200 backdrop-blur-md">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+        <span class="truncate max-w-[260px]" x-text="$store.pwa.prewarmStatus.label || 'Préchargement Redis…'"></span>
+    </div>
 
-
-    <script src="/static/js/pages/feed.js?v=20261217b"></script>
+    <script src="/static/js/pages/feed.js?v=20261218b"></script>
 
 </body>
 

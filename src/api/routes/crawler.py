@@ -5,7 +5,7 @@ from typing import Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.api.auth import User, require_role
+from src.api.auth import User, require_platform_admin
 from src.database.session import get_db_session
 from src.scheduler.jobs import run_active_crawl_cycle
 from src.engine.batch_manager import batch_manager, IngestionTriggerType
@@ -50,7 +50,7 @@ async def background_crawl_task(pages: int, send_emails: bool, user_name: str = 
         crawler_telemetry["waf_status"] = f"Warning: {str(e)[:60]}"
 
 @router.get("/status")
-async def get_crawler_status(user: User = Depends(require_role(["admin", "analyst"]))):
+async def get_crawler_status(user: User = Depends(require_platform_admin)):
     """Returns real-time crawler daemon status from Redis / BatchManager."""
     from src.core.redis_bus import get_ingestion_lock, get_live_ingestion_state
 
@@ -70,7 +70,7 @@ async def get_crawler_status(user: User = Depends(require_role(["admin", "analys
 @router.post("/run")
 async def trigger_manual_crawl(
     req: TriggerCrawlRequest,
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """Triggers an on-demand active procurement crawl cycle via ARQ worker-crawl (Admin only)."""
     from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
@@ -100,7 +100,7 @@ async def trigger_manual_crawl(
 @router.post("/sync-ao")
 async def trigger_ao_sync(
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ):
     """Crawls active formal Appels d'Offres (AO) via AoSpider and persists them into the unified tenders table."""
     from src.scraper.client import PortalHttpClient

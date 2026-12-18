@@ -408,7 +408,7 @@
                                 <div class="min-w-0 flex-1">
                                     <div class="font-bold text-white text-sm truncate" x-text="$store.app.currentUser.full_name"></div>
                                     <div class="text-xs text-slate-400 truncate"
-                                         x-text="($store.app.currentUser.username ? '@' + $store.app.currentUser.username + ' • ' : '') + $store.app.currentUser.email"></div>
+                                         x-text="($store.app.currentUser.username ? '@' + $store.app.currentUser.username : '') + (($store.app.currentUser.notification_email || ($store.app.currentUser.email || '').includes('@')) ? (($store.app.currentUser.username ? ' • ' : '') + ($store.app.currentUser.notification_email || $store.app.currentUser.email)) : '')"></div>
                                     <div class="mt-1.5 flex items-center gap-2">
                                         <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase border"
                                               :class="{
@@ -420,6 +420,13 @@
                                         <span class="text-[10px] text-slate-500 truncate" x-text="$store.app.currentUser.title"></span>
                                     </div>
                                 </div>
+                            </div>
+
+                            <div x-show="$store.app.currentUser?.needs_notification_email" x-cloak
+                                 class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-center justify-between gap-2">
+                                <span>Ajoutez votre e-mail pour recevoir les alertes &amp; digests.</span>
+                                <a href="/profil?tab=alerts#notif-email" @click="$store.app.authModalOpen = false"
+                                   class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold shrink-0">Ajouter</a>
                             </div>
 
                             <div class="space-y-2.5">
@@ -455,6 +462,30 @@
         </div>
     </div>
 </header>
+{% if active_nav != 'profile' %}
+<!-- Prompt banner for username-only accounts without an email address yet -->
+<div x-show="$store.app?.isAuthenticated && $store.app?.currentUser?.needs_notification_email && !$store.app?.notifEmailBannerDismissed"
+     x-cloak
+     class="bg-amber-500/10 border-b border-amber-500/25 px-3.5 sm:px-6 py-2 text-xs text-amber-200">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+            <span aria-hidden="true">📧</span>
+            <span class="truncate sm:whitespace-normal">
+                Compte connecté par identifiant (<strong class="font-mono" x-text="'@' + ($store.app.currentUser.username || $store.app.currentUser.email)"></strong>) : renseignez votre e-mail dans les paramètres pour recevoir les alertes et digests.
+            </span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+            <a href="/profil?tab=alerts#notif-email"
+               class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] transition-colors">
+                Configurer mon e-mail →
+            </a>
+            <button type="button" @click="$store.app.notifEmailBannerDismissed = true"
+                    aria-label="Fermer ce rappel"
+                    class="px-1.5 py-0.5 text-amber-300/80 hover:text-white text-sm leading-none">&times;</button>
+        </div>
+    </div>
+</div>
+{% endif %}
 {% if active_nav == 'radar' %}
 <!-- Attached Mobile Sector Bar (Matches Home Page Head Section: Flat Top, Rounded Bottom) -->
 <div class="sm:hidden px-3.5 -mt-px">
@@ -596,7 +627,7 @@
                             </button>
                         </div>
                         <div x-show="$store.pwa?.diagNote" x-cloak class="text-[10px] text-amber-300/90 leading-tight" x-text="$store.pwa?.diagNote"></div>
-                        <div x-show="['admin', 'analyst'].includes($store.app.currentUser?.role)" x-cloak class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06] text-[10px]">
+                        <div x-show="$store.app.currentUser?.is_platform_admin" x-cloak class="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06] text-[10px]">
                             <span class="text-slate-400 truncate"
                                   x-text="$store.pwa?.activeBatchSummary ? ('⏳ ' + $store.pwa.activeBatchSummary.domLabel + ' ' + $store.pwa.activeBatchSummary.progress_pct + '% · ' + $store.pwa.activeBatchSummary.batch_id) : 'Progression lot d’ingestion actif'"></span>
                             <button type="button" @click="$store.pwa && $store.pwa.toggleBatchProgressAlerts()"

@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.api.auth import User, require_role, user_can_access_profile
+from src.api.auth import User, require_platform_admin, require_role, user_can_access_profile
 from src.database.session import get_db_session
 from src.engine.batch_manager import batch_manager
 from src.models.tender import Tender
@@ -53,7 +53,7 @@ class TriggerHistoricalBatchRequest(BaseModel):
 
 @router.get("/dashboard")
 async def get_ingestion_dashboard(
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
     session: AsyncSession = Depends(get_db_session),
 ):
     """
@@ -113,7 +113,7 @@ async def get_ingestion_dashboard(
 @router.get("/live-progress")
 async def get_live_ingestion_progress(
     last_batch_id: Optional[str] = Query(None, description="Optional previously tracked batch_id to verify final DB status"),
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """
     Ultra-lightweight Redis-only endpoint for PWA OS notifications & live polling.
@@ -210,7 +210,7 @@ async def get_live_ingestion_progress(
 @router.get("/daily-volume")
 async def get_daily_ingestion_volume(
     days: int = Query(14, ge=1, le=90, description="Number of days for the daily breakdown (7, 14, 30, 60)"),
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """
@@ -330,7 +330,7 @@ async def get_daily_ingestion_volume(
 async def get_daily_ingestion_plan(
     date: Optional[str] = Query(None, description="Date cible YYYY-MM-DD (défaut: aujourd'hui Africa/Casablanca)"),
     days: int = Query(14, ge=7, le=31, description="Nombre de jours pour le mini-calendrier"),
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """
@@ -781,7 +781,7 @@ async def audit_date_exhaustiveness_endpoint(
     end_date: Optional[str] = Query(None, description="Date de fin optionnelle (DD/MM/YYYY)"),
     mode: str = Query("day", description="Mode de sélection : 'day', 'range', 'month'"),
     force: bool = Query(False, description="Forcer une nouvelle interrogation en direct du portail TGR"),
-    user: User = Depends(require_role(["admin", "analyst"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Performs a mathematical set reconciliation for a specific publication date, custom range, or full month:
@@ -799,7 +799,7 @@ async def audit_date_exhaustiveness_endpoint(
 @router.post("/audit-date/reconcile")
 async def reconcile_missing_date_items(
     req: DateAuditReconcileRequest,
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Directly pulls and ingests the specific missing BDC IDs for the audited date, range, or month.
@@ -826,7 +826,7 @@ async def reconcile_missing_date_items(
 async def audit_active_tenders_endpoint(
     force: bool = Query(False, description="Forcer une nouvelle interrogation en direct du portail TGR"),
     deep: bool = Query(False, description="Balayer exhaustivement l'intégralité des pages actives (100%)"),
-    user: User = Depends(require_role(["admin", "analyst"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Audits active tenders exhaustiveness: guarantees that 100% of currently active consultations
@@ -837,7 +837,7 @@ async def audit_active_tenders_endpoint(
 @router.post("/audit-active/reconcile")
 async def reconcile_missing_active_items(
     req: Optional[ActiveAuditReconcileRequest] = None,
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Directly targets and ingests missing active consultations so no business opportunity is lost.
@@ -863,7 +863,7 @@ async def reconcile_missing_active_items(
 @router.get("/retry-queue")
 async def list_retry_queue(
     limit: int = Query(50, ge=1, le=200),
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """Returns PostgreSQL Zero-Loss missing/failed portal IDs awaiting retry or in dead-letter."""
@@ -1088,7 +1088,7 @@ async def drain_retry_queue_endpoint(
     limit: int = Query(40, ge=1, le=100),
     queue_if_running: bool = Query(False),
     force: bool = Query(False),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ) -> Any:
     """Enqueues draining of due PostgreSQL retry-queue IDs onto ARQ crawl worker."""
     from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, register_deferred_job
@@ -1145,7 +1145,7 @@ async def drain_retry_queue_endpoint(
 @router.post("/watchdog/recover")
 async def run_watchdog_recovery(
     stale_minutes: int = Query(30, ge=5, le=240),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """Recovers stuck in_progress batches, resets orphaned retry locks, and releases distributed Redis locks."""
@@ -1168,7 +1168,7 @@ class RestartIngestionServiceRequest(BaseModel):
 @router.post("/service/restart")
 async def restart_ingestion_service(
     payload: Optional[RestartIngestionServiceRequest] = None,
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """
@@ -1324,7 +1324,7 @@ async def restart_ingestion_service(
 @router.post("/audit-active/sync-all", status_code=202)
 async def sync_all_active_tenders_endpoint(
     req: Optional[SyncAllActiveRequest] = None,
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ):
     """
     Enqueues 100% active BDC market synchronization onto ARQ crawl worker (non-blocking).
@@ -1388,7 +1388,7 @@ async def sync_all_active_tenders_endpoint(
     }
 
 @router.post("/probe-portal-gap")
-async def probe_portal_gap(user: User = Depends(require_role(["admin", "analyst"]))):
+async def probe_portal_gap(user: User = Depends(require_platform_admin)):
     """
     Actively probes the public procurement portal website in real-time,
     compares the latest row in PostgreSQL with the newest published BDC online,
@@ -1397,7 +1397,7 @@ async def probe_portal_gap(user: User = Depends(require_role(["admin", "analyst"
     return await batch_manager.probe_portal_gap(force_live_scan=True)
 
 @router.get("/gap-analysis")
-async def get_portal_gap_analysis(user: User = Depends(require_role(["admin", "analyst"]))):
+async def get_portal_gap_analysis(user: User = Depends(require_platform_admin)):
     """
     Returns the latest computed gap analysis between local database and the portal.
     """
@@ -1407,7 +1407,7 @@ async def get_portal_gap_analysis(user: User = Depends(require_role(["admin", "a
 async def trigger_diagnostic_remediation(
     req: RemediateRequest,
     bg_tasks: BackgroundTasks,
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Executes the recommended diagnostic remediation action immediately (Admin only).
@@ -1440,7 +1440,7 @@ async def trigger_diagnostic_remediation(
 @router.post("/batches/trigger", status_code=202)
 async def trigger_custom_batch(
     req: TriggerBatchRequest,
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Enqueues an on-demand incremental BDC ingestion batch onto ARQ crawl worker (Admin only).
@@ -1506,7 +1506,7 @@ async def trigger_custom_batch(
 @router.post("/batches/trigger-historical", status_code=202)
 async def trigger_historical_batch_endpoint(
     req: TriggerHistoricalBatchRequest,
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Enqueues a historical/date-range BDC ingestion batch onto ARQ crawl worker (Admin only).
@@ -1590,7 +1590,7 @@ async def trigger_historical_batch_endpoint(
 async def retry_missed_or_failed_batch(
     batch_id: str,
     bg_tasks: BackgroundTasks,
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Retries a missed, failed or partial batch (Admin only).
@@ -1617,7 +1617,7 @@ async def retry_missed_or_failed_batch(
 @router.post("/batches/{batch_id}/pause")
 async def pause_ingestion_batch(
     batch_id: str,
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ):
     """
     Gracefully pauses a running BDC, AO, or Awards batch after saving its checkpoint so it can
@@ -1671,7 +1671,7 @@ async def resume_ingestion_batch(
     batch_id: str,
     queue_if_running: bool = Query(True),
     force: bool = Query(False),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
     session: AsyncSession = Depends(get_db_session),
 ):
     """
@@ -1786,7 +1786,7 @@ async def resume_ingestion_batch(
 @router.post("/batches/{batch_id}/dismiss")
 async def dismiss_resumable_batch(
     batch_id: str,
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
     session: AsyncSession = Depends(get_db_session),
 ):
     """Marks a paused/interrupted batch as closed so it is removed from the recovery banner."""
@@ -1809,7 +1809,7 @@ async def dismiss_resumable_batch(
 @router.post("/batches/abort")
 async def abort_active_batch(
     batch_id: Optional[str] = Query(None, description="Optional specific batch_id to abort"),
-    user: User = Depends(require_role(["admin"]))
+    user: User = Depends(require_platform_admin)
 ):
     """
     Aborts the currently running ingestion batch (or a stalled in_progress batch) across DB, Redis, and workers.
@@ -2191,7 +2191,7 @@ _AO_STATUS_LOCK = None
 
 @ao_router.get("/status")
 async def get_ao_status(
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
 ):
     """Returns count, recent ingested AOs with decision scores, and isolated ingestion status."""
     import asyncio
@@ -2493,7 +2493,7 @@ async def trigger_ao_sync(
     catchup_missing: bool = Query(False),
     queue_if_running: bool = Query(False),
     force: bool = Query(False),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ):
     """Enqueues an Appels d'Offres (AO) + AO Awards ingestion cycle onto ARQ crawl worker."""
     from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, register_deferred_job
@@ -2609,7 +2609,7 @@ async def trigger_ao_catchup_missing(
     include_awards: bool = Query(False),
     queue_if_running: bool = Query(True),
     force: bool = Query(False),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ):
     """
     Guaranteed 100% catch-up mode for missing active AOs:
@@ -2630,7 +2630,7 @@ async def trigger_ao_catchup_missing(
 
 @ao_router.post("/abort")
 async def abort_ao_sync(
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ):
     """Requests graceful stop of the active Appels d'Offres (AO) sync (local or ARQ worker)."""
     from src.core.redis_bus import (
@@ -2669,7 +2669,7 @@ async def abort_ao_sync(
 async def backfill_ao_awards_endpoint(
     limit: int = Query(100, ge=1, le=500, description="Max AO award rows to enrich via JAL Résultat Définitif PDF"),
     keyword: Optional[str] = Query(None, description="Optional title/buyer filter (e.g. erp, progiciel, licence)"),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ):
     """Queues background JAL PDF OCR enrichment of AO award winners & amounts (Admin only)."""
     from src.core.redis_bus import QUEUE_CRAWL, enqueue_job, get_ingestion_lock
@@ -2716,7 +2716,7 @@ _AO_AUDIT_REDIS_KEY = "bergag:ao_audit_cache"
 @ao_router.get("/audit")
 async def get_ao_coverage_audit(
     force: bool = Query(False),
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
 ):
     """
     Compares active Appels d'Offres (AO) in PostgreSQL against the live count
@@ -2823,7 +2823,7 @@ async def get_ao_coverage_audit(
 
 @ao_router.post("/heal-active")
 async def heal_ao_active_endpoint(
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
 ):
     """
     Instantly restores (<1s, no crawl) AO tenders in PostgreSQL that are excluded from
@@ -2836,7 +2836,7 @@ async def heal_ao_active_endpoint(
 @ao_router.get("/audit-windows")
 async def audit_ao_windows_endpoint(
     max_days: int = Query(185, ge=7, le=365),
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
 ):
     """
     Probes bounded deadline horizons on Atexo and bisects oversized incomplete
@@ -2849,7 +2849,7 @@ async def audit_ao_windows_endpoint(
 @ao_router.get("/locate-first-missing")
 async def locate_first_missing_ao_endpoint(
     max_days: int = Query(365, ge=30, le=365),
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
 ):
     """O(log N) binary search locator to find the very first missing AO window & IDs."""
     from src.ingestion.ao.pipeline import ao_ingestion_manager
@@ -2862,7 +2862,7 @@ async def locate_first_missing_ao_endpoint(
 
 @router.get("/bdc/locate-first-missing")
 async def locate_first_missing_bdc_endpoint(
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
 ):
     """O(log P) binary search locator over TGR pages (with date-bisection fallback) for the 1st missing BDC."""
     try:
@@ -2877,7 +2877,7 @@ async def get_avis_seeker_status(
     domain: Optional[str] = Query(default=None, description="Domaine ('bdc' ou 'awards', ou vide pour les deux)"),
     years_back: int = Query(default=5, ge=1, le=10),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
 ):
     """
     Returns per-year Avis Seeker positions & DB counts for BDC and/or Awards,
@@ -2895,7 +2895,7 @@ async def seek_bdc_historical_position(
     end_date: Optional[str] = Query(default=None, description="Date fin (DD/MM/YYYY)"),
     year: Optional[int] = Query(default=None, ge=2018, le=2035, description="Année cible (ex: 2024)"),
     session: AsyncSession = Depends(get_db_session),
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
 ):
     """
     Counts DB vs Portal BDC Avis for the requested year/date-range and binary-seeks
@@ -2920,7 +2920,7 @@ async def seek_bdc_historical_position(
 @router.get("/bdc/audit-windows")
 async def audit_bdc_windows_endpoint(
     days_back: int = Query(30, ge=1, le=90),
-    user: User = Depends(require_role(["admin", "analyst"])),
+    user: User = Depends(require_platform_admin),
 ):
     """
     Probes bounded BDC publication-date windows on TGR and bisects incomplete
@@ -2932,7 +2932,7 @@ async def audit_bdc_windows_endpoint(
 @router.post("/bdc/sync-windows")
 async def sync_bdc_windows_endpoint(
     days_back: int = Query(30, ge=1, le=90),
-    user: User = Depends(require_role(["admin"])),
+    user: User = Depends(require_platform_admin),
 ):
     """Reconciles only the exact incomplete BDC date windows instead of full 50+ page scans."""
     pol = await handle_active_batch_policy(
@@ -2949,7 +2949,7 @@ async def sync_bdc_windows_endpoint(
 
 @ao_router.post("/scan-inbox")
 async def scan_ao_dce_inbox(
-    current_user: User = Depends(require_role(["admin", "analyst"])),
+    current_user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Scans data/dce_inbox (and optional DCE_INBOX_DIR) to auto-attach downloaded DCE .zip files to AOs."""
     from src.database.session import async_session_factory
@@ -2964,7 +2964,7 @@ async def scan_ao_dce_inbox(
 async def download_high_fit_bdc_attachments(
     min_score: float = Query(70.0, ge=30.0, le=95.0),
     max_downloads: int = Query(30, ge=1, le=100),
-    current_user: User = Depends(require_role(["admin", "analyst"])),
+    current_user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Downloads and caches .ZIP attachments for active BDCs scoring >= min_score."""
     from src.engine.batch_manager import batch_manager
@@ -3121,7 +3121,7 @@ async def reclassify_ao_contract_types_endpoint(
     reparse_raw_html: bool = Query(True),
     limit: int = Query(5000, ge=1, le=20000),
     session: AsyncSession = Depends(get_db_session),
-    current_user: User = Depends(require_role(["admin"])),
+    current_user: User = Depends(require_platform_admin),
 ) -> Dict[str, Any]:
     """Backfills Decree 2-22-431 contract classifications across stored AOs."""
     from src.api.routes.feed import invalidate_feed_cache

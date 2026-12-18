@@ -3,6 +3,8 @@ import io
 import csv
 import json
 import re
+import zlib
+import base64
 import zipfile
 import mimetypes
 from urllib.parse import quote
@@ -262,6 +264,80 @@ def _save_disk_feed_cache(
         _save_disk_feed_cache_sync(profile_name, source_type, items, eff_tid)
 
 
+def _feed_pool_redis_key(feed_epoch: str, tid_str: str, profile_name: str, source_type: str) -> str:
+    safe_prof = re.sub(r"[^a-zA-Z0-9_-]", "_", profile_name or "default")
+    safe_src = re.sub(r"[^a-zA-Z0-9_-]", "_", source_type or "bdc")
+    return f"bergag:feed:e:{feed_epoch}:pool:v1:{tid_str}:{safe_prof}:{safe_src}"
+
+
+def _encode_feed_pool_b64(items: Sequence[TenderFeedItem]) -> str:
+    raw = json.dumps([it.model_dump(mode="json") for it in items], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return base64.b64encode(zlib.compress(raw, level=1)).decode("ascii")
+
+
+def _decode_feed_pool_b64(blob: str) -> List[TenderFeedItem]:
+    raw = zlib.decompress(base64.b64decode(blob.encode("ascii"))).decode("utf-8")
+    parsed = json.loads(raw)
+    if not isinstance(parsed, list):
+        return []
+    return [TenderFeedItem.model_validate(item) for item in parsed]
+
+
+async def _load_redis_feed_cache(
+    feed_epoch: str,
+    profile_name: str,
+    source_type: str,
+    *,
+    tenant_id: str,
+) -> Optional[List[TenderFeedItem]]:
+    from src.core.redis_bus import get_redis_client
+    import asyncio
+
+    r = await get_redis_client()
+    if r is None:
+        return None
+    key = _feed_pool_redis_key(feed_epoch, tenant_id, profile_name, source_type)
+    try:
+        blob = await r.get(key)
+        if not blob or not isinstance(blob, str):
+            return None
+        return await asyncio.to_thread(_decode_feed_pool_b64, blob)
+    except Exception as exc:
+        logger.debug(f"Redis feed pool read skipped ({key}): {exc}")
+        return None
+    finally:
+        await r.aclose()
+
+
+async def _save_redis_feed_cache(
+    feed_epoch: str,
+    profile_name: str,
+    source_type: str,
+    items: Sequence[TenderFeedItem],
+    *,
+    tenant_id: str,
+    ttl_seconds: int = 21600,
+) -> bool:
+    from src.core.redis_bus import get_redis_client
+    import asyncio
+
+    if not items:
+        return False
+    r = await get_redis_client()
+    if r is None:
+        return False
+    key = _feed_pool_redis_key(feed_epoch, tenant_id, profile_name, source_type)
+    try:
+        blob = await asyncio.to_thread(_encode_feed_pool_b64, list(items))
+        await r.set(key, blob, ex=ttl_seconds)
+        return True
+    except Exception as exc:
+        logger.debug(f"Redis feed pool write skipped ({key}): {exc}")
+        return False
+    finally:
+        await r.aclose()
+
+
 def invalidate_feed_cache(
     profile_name: Optional[str] = None,
     prewarm: bool = True,
@@ -394,6 +470,7 @@ async def prewarm_feed_caches(
     dummy_resp = Response()
 
     with use_tenant_context(eff_tid, role="admin"):
+        from src.core.redis_bus import get_feed_cache_epoch
         for prof_id, src_t in targets:
             base_key = (eff_tid, prof_id, src_t)
             cached = _FEED_SCORED_CACHE.get(base_key)
@@ -401,6 +478,12 @@ async def prewarm_feed_caches(
                 continue
             if _load_disk_feed_cache(prof_id, src_t, tenant_id=eff_tid) is not None:
                 continue
+            try:
+                f_ep = await get_feed_cache_epoch(prof_id, tenant_id=eff_tid)
+                if await _load_redis_feed_cache(f_ep, prof_id, src_t, tenant_id=eff_tid) is not None:
+                    continue
+            except Exception:
+                pass
             try:
                 async with async_session_factory() as session:
                     await get_tender_feed(
@@ -1204,7 +1287,7 @@ async def get_tender_feed(
         else base_key
     )
 
-    if use_cache and use_active_pool_cache and not has_search and not has_segment and not is_all_sectors and not fast_preview and source_type in ("bdc", "ao") and (alignment_filter or "all") == "all" and (studio_filter or "all") == "all" and integrity_filter == "all" and ao_type == "all":
+    if use_cache and use_active_pool_cache and not has_search and not has_segment and not is_all_sectors and source_type in ("bdc", "ao") and (alignment_filter or "all") == "all" and (studio_filter or "all") == "all" and integrity_filter == "all" and ao_type == "all":
         precomputed_items = await _try_precomputed_profile_feed(
             session=session,
             response=response,
@@ -1293,6 +1376,16 @@ async def get_tender_feed(
                     if disk_mtime is not None:
                         _FEED_DISK_MTIMES[base_key] = disk_mtime
                     base_pool = disk_pool
+            if base_pool is None:
+                redis_pool = await _load_redis_feed_cache(
+                    cur_feed_epoch if use_cache else "test",
+                    profile_name,
+                    source_type,
+                    tenant_id=tid_str,
+                )
+                if redis_pool is not None:
+                    _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), redis_pool)
+                    base_pool = redis_pool
             if base_pool is not None:
                 response.headers["X-Score-Cache"] = "HIT"
                 scored_items = _filter_scored_pool(
@@ -1517,7 +1610,7 @@ async def get_tender_feed(
                     stmt = stmt.where(Tender.deadline_at >= cutoff_dt)
 
                 pool_limit = (
-                    min(max(limit * 5, 90), 160)
+                    min(max(limit * 2, 24), 45)
                     if fast_preview
                     else (1200 if source_type == "ao" else 3500)
                 )
@@ -1716,6 +1809,13 @@ async def get_tender_feed(
                 if use_cache and use_active_pool_cache and not has_search and not fast_scoped_recency and not fast_preview:
                     _FEED_SCORED_CACHE[base_key] = (_time.monotonic(), list(scored_items))
                     _save_disk_feed_cache(profile_name, source_type, scored_items, tenant_id=tid_str)
+                    await _save_redis_feed_cache(
+                        cur_feed_epoch,
+                        profile_name,
+                        source_type,
+                        scored_items,
+                        tenant_id=tid_str,
+                    )
                     scored_items = _filter_scored_pool(
                         scored_items,
                         region=region,

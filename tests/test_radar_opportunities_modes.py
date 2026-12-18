@@ -331,3 +331,155 @@ async def test_cross_worker_redis_opp_dataset_sharing_and_pwa_key_alignment(monk
     assert "['bdc', 'rolling', 'd', '12', 'segment', scope, pid, ''].join('|')" in pwa_js
     assert "['ao', 'rolling', 'd', '12', 'segment', scope, pid, ''].join('|')" in pwa_js
     assert "mode=rolling&window=12&level=segment" in pwa_js
+
+
+def test_radar_glance_endpoint_and_parallel_first_load_wiring():
+    """Verifies `/api/radar/opportunities/glance` reads RadarNicheStat cleanly and UI runs glance + full in parallel."""
+    fake_stat = SimpleNamespace(
+        niche_id="annexe4_fourn_it_logiciels",
+        niche_label="Logiciels & Licences",
+        n_awards=42,
+        v_mad=2_450_000.0,
+        p25_mad=20_000.0,
+        p50_mad=48_000.0,
+        p75_mad=95_000.0,
+        q50=5.0,
+        q_mean=5.6,
+        growth_v=0.18,
+        growth_n=0.12,
+        momentum=0.05,
+        hhi=1120.0,
+        cr3=0.38,
+        cr10=0.69,
+        n_winners=19,
+        captive_share=0.11,
+        active_buyers=14,
+        repeat_buyer_rate=0.28,
+        top10_buyer_share=0.52,
+        regularity=0.67,
+        timing_state="Normal",
+        payload_json={
+            "monthly": [{"month": "2026-12", "label": "Déc", "n": 6, "v": 300000.0}],
+            "histogram": [],
+            "top_buyers": [{"id": "chu-rabat", "name": "CHU Rabat", "v": 410000.0, "n": 4}],
+            "top_winners": [{"id": "stetest", "name": "STE TEST", "v": 350000.0, "n": 3}],
+            "regions": [],
+        },
+    )
+
+    async def _override_db():
+        mock_sess = AsyncMock()
+        res_rows = MagicMock()
+        res_rows.scalars.return_value.all.return_value = [fake_stat]
+        res_empty = MagicMock()
+        res_empty.all.return_value = []
+        mock_sess.execute = AsyncMock(side_effect=[res_rows, res_empty])
+        yield mock_sess
+
+    def _override_user():
+        return User(
+            id="u-analyst-glance",
+            username="analyst@test.ma",
+            full_name="Analyst Glance",
+            title="Ingénieur Avant-Vente",
+            role="analyst",
+            avatar_color="#10b981",
+            permissions=["radar:view_all"],
+            email="analyst@test.ma",
+        )
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_user] = _override_user
+    try:
+        client = TestClient(app)
+        res = client.get("/api/radar/opportunities/glance?type=bdc&window=12&level=segment")
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["meta"]["glance"] is True
+        assert len(data["niches"]) == 1
+        assert data["niches"][0]["id"] == "annexe4_fourn_it_logiciels"
+        assert data["niches"][0]["kpis"]["v"] == 2_450_000.0
+        assert len(data["brief"]) == 1
+    finally:
+        app.dependency_overrides.clear()
+
+    root = Path(__file__).resolve().parents[1]
+    feed_js = (root / "src/api/static/js/pages/feed.js").read_text(encoding="utf-8")
+    radar_js = (root / "src/api/static/js/pages/radar.js").read_text(encoding="utf-8")
+    radar_html = (root / "src/api/templates/pages/radar.html").read_text(encoding="utf-8")
+    base_html = (root / "src/api/templates/layouts/base.html").read_text(encoding="utf-8")
+    index_html = (root / "src/api/templates/index.html").read_text(encoding="utf-8")
+    pwa_js = (root / "src/api/static/js/core/pwa.js").read_text(encoding="utf-8")
+
+    assert "postUpdateReload || !hydratedInstant" in feed_js
+    assert "fullFetchPromise" in feed_js
+    assert "/api/radar/opportunities/glance?" in radar_js
+    assert "oppGlanceMode" in radar_js and "oppGlanceMode" in radar_html
+    assert "prewarmStatus" in pwa_js
+    assert "prewarmStatus.active" in base_html and "prewarmStatus.active" in index_html
+
+
+@pytest.mark.asyncio
+async def test_split_prewarm_and_redis_feed_pool_roundtrip(monkeypatch):
+    """Verifies split_secondary phase-1 prewarm enqueues phase-2 and Redis feed pool round-trips cleanly."""
+    from src.api.routes.feed import TenderFeedItem, _load_redis_feed_cache, _save_redis_feed_cache
+    from src.core import redis_bus
+    from tests.test_redis_cache_architecture import _FakeAsyncRedis
+
+    store: dict[str, str] = {}
+
+    async def _redis_factory():
+        return _FakeAsyncRedis(store)
+
+    monkeypatch.setattr(redis_bus, "get_redis_client", _redis_factory)
+
+    item = TenderFeedItem(
+        portal_id=499001,
+        source_type="bdc",
+        reference="01/2026",
+        title="Fourniture de matériel informatique",
+        buyer_name="CHU Rabat",
+        region="Rabat-Salé-Kénitra",
+        category="Fournitures",
+        main_category="Fournitures",
+        status="active",
+        portal_url="https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/499001",
+        published_at="18/12/2026 09:00",
+        deadline_at="28/12/2026 12:00",
+        match_score=88.5,
+        decision_verdict="GO",
+        matching_reasons=["Mot-clé"],
+        hours_left=240.0,
+        is_urgent=False,
+        attachment_available=False,
+    )
+    ok_save = await _save_redis_feed_cache("ep-1", "special_ai_hybrid", "bdc", [item], tenant_id="default")
+    assert ok_save is True
+    loaded = await _load_redis_feed_cache("ep-1", "special_ai_hybrid", "bdc", tenant_id="default")
+    assert loaded is not None and len(loaded) == 1 and loaded[0].portal_id == 499001
+
+    fake_sess = AsyncMock()
+    fake_sess.get_bind = MagicMock(return_value=None)
+    fake_sess.execute = AsyncMock(return_value=MagicMock(scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))))
+    cm = AsyncMock()
+    cm.__aenter__.return_value = fake_sess
+    cm.__aexit__.return_value = False
+
+    with (
+        patch("src.database.session.async_session_factory", return_value=cm),
+        patch("src.api.routes.analytics.get_market_pulse", new_callable=AsyncMock, return_value={"active_bdc": 5}),
+        patch("src.ingestion.awards.auditor.AwardsAuditor.get_stats", new_callable=AsyncMock, return_value={"total_awards": 100}),
+        patch("src.api.routes.feed.prewarm_feed_caches", new_callable=AsyncMock),
+        patch("src.api.routes.radar_opportunities.prewarm_radar_opportunities_cache", new_callable=AsyncMock, return_value=4) as m_opp,
+        patch("src.api.routes.analytics.prewarm_radar_analytics_caches", new_callable=AsyncMock, return_value=5) as m_ana,
+        patch("src.core.redis_bus.enqueue_job", new_callable=AsyncMock, return_value={"job_id": "sec-1"}) as m_enq,
+    ):
+        from src.workers.tasks import task_prewarm_platform_caches
+
+        res = await task_prewarm_platform_caches({}, scope="all", recompute_niche_stats=True, split_secondary=True)
+        assert res["status"] == "ok"
+        assert m_opp.call_args.kwargs["modes"] == ("overall", "rolling")
+        assert m_ana.call_args.kwargs["prewarm_dossiers"] is False
+        assert m_ana.call_args.kwargs["prewarm_segmentation"] is False
+        m_enq.assert_awaited()
+        assert m_enq.call_args.args[0] == "task_prewarm_secondary_caches"

@@ -46,6 +46,21 @@
         return Boolean(window.isSecureContext || ['localhost', '127.0.0.1'].includes(window.location.hostname));
     }
 
+    function _isPlatformAdmin() {
+        try {
+            if (window.Alpine?.store?.('app')?.isAuthenticated) {
+                return Boolean(window.Alpine.store('app').currentUser?.is_platform_admin);
+            }
+            if (window.__BERGAG_SSR_USER__ && window.__BERGAG_SSR_USER__.email) {
+                return Boolean(window.__BERGAG_SSR_USER__.is_platform_admin);
+            }
+            if (window.BergagAPI?.isPlatformAdmin) {
+                return Boolean(window.BergagAPI.isPlatformAdmin());
+            }
+        } catch (e) {}
+        return false;
+    }
+
     function _tenantStorageKey(baseKey) {
         return window.BergagAPI?.tenantKey ? window.BergagAPI.tenantKey(baseKey) : baseKey;
     }
@@ -220,6 +235,7 @@
         recentAlerts: [],
         diagNote: '',
         minScore: MIN_SCORE_THRESHOLD,
+        prewarmStatus: { active: false, phase: '', label: '' },
 
         syncState() {
             this.isInstalled = detectStandalone();
@@ -402,10 +418,11 @@
             };
 
             try {
-                const tasks = [];
+                this.prewarmStatus = { active: true, phase: 'opportunities', label: 'Préchargement Radar & Redis en arrière-plan…' };
+                const wave1 = [];
                 if (needOpp) {
                     const oppUrl = `/api/radar/opportunities?type=bdc&mode=rolling&window=12&level=segment&scope=${encodeURIComponent(scope)}&profile_id=${encodeURIComponent(pid)}`;
-                    tasks.push(fetchJson(oppUrl).then((data) => {
+                    wave1.push(fetchJson(oppUrl).then((data) => {
                         if (!data || !Array.isArray(data.niches)) return;
                         try {
                             const ep = String(data?.meta?.radar_epoch || window.BergagAPI?.getKnownRadarEpoch?.() || '');
@@ -424,7 +441,7 @@
                 }
 
                 if (needProf) {
-                    tasks.push(fetchJson('/api/profiles').then((list) => {
+                    wave1.push(fetchJson('/api/profiles').then((list) => {
                         if (!Array.isArray(list)) return;
                         try {
                             localStorage.setItem(profStoreKey, JSON.stringify({ ts: Date.now(), profiles: list }));
@@ -432,16 +449,24 @@
                     }));
                 }
 
+                if (wave1.length > 0) {
+                    await Promise.allSettled(wave1);
+                }
+
                 if (needMkt) {
-                    const mktTask = Promise.all([
-                        fetchJson('/api/analytics/competitors?limit=30&page=1&source_type=bdc&sort_by=amount'),
-                        fetchJson('/api/analytics/buyers?alert=all&source_type=bdc&limit=30'),
+                    this.prewarmStatus = { active: true, phase: 'market', label: 'Préchargement Observatoire Marché…' };
+                    // Stagger market core vs secondary endpoints so 1st page load avoids a 6-way thundering herd
+                    const [sectorOverview, seasonality, activeTargetBuyers] = await Promise.all([
                         fetchJson('/api/analytics/sector-overview?source_type=bdc'),
                         fetchJson('/api/analytics/seasonality?source_type=bdc&date_basis=award'),
                         fetchJson('/api/analytics/active-buyers?source_type=bdc&limit=5'),
+                    ]);
+                    const [competitors, buyers, dataQuality] = await Promise.all([
+                        fetchJson('/api/analytics/competitors?limit=30&page=1&source_type=bdc&sort_by=amount'),
+                        fetchJson('/api/analytics/buyers?alert=all&source_type=bdc&limit=30'),
                         fetchJson('/api/analytics/data-quality?source_type=bdc'),
-                    ]).then(([competitors, buyers, sectorOverview, seasonality, activeTargetBuyers, dataQuality]) => {
-                        if (!Array.isArray(competitors) && !Array.isArray(buyers) && !seasonality) return;
+                    ]);
+                    if (Array.isArray(competitors) || Array.isArray(buyers) || seasonality) {
                         try {
                             const ep = window.BergagAPI?.getKnownRadarEpoch?.() || '';
                             let map = {};
@@ -466,17 +491,16 @@
                             const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 6);
                             localStorage.setItem(mktStoreKey, JSON.stringify(Object.fromEntries(entries)));
                         } catch (e) {}
-                    });
-                    tasks.push(mktTask);
+                    }
                 }
 
-                await Promise.allSettled(tasks);
                 this.scheduleTier2Prewarm({ profile: pid, force });
                 return true;
             } catch (e) {
                 return false;
             } finally {
                 radarPrewarmInFlight = false;
+                this.prewarmStatus = { active: false, phase: '', label: '' };
             }
         },
 
@@ -1201,6 +1225,12 @@
         },
 
         async updateBatchProgressNotification(batch, { forceNotify = false, allowFinalize = true, resolution = null } = {}) {
+            if (!_isPlatformAdmin()) {
+                this.activeBatchSummary = null;
+                lastBatchSnapshot = null;
+                lastNotifiedBatchSig = '';
+                return false;
+            }
             const incomingBatchId = String(batch?.batch_id || '').trim();
             if (!batch || typeof batch !== 'object' || !incomingBatchId || !['in_progress', 'resuming', 'running'].includes(batch.status)) {
                 if (!allowFinalize) {
@@ -1319,7 +1349,11 @@
         async checkActiveBatchProgress({ forceNotify = false } = {}) {
             if (batchCheckInFlight || batchNotifForbidden) return false;
             if (!this.batchProgressEnabled) return false;
-            if (window.BergagAPI?.isPlatformAdmin && !window.BergagAPI.isPlatformAdmin()) return false;
+            if (!_isPlatformAdmin()) {
+                this.activeBatchSummary = null;
+                lastBatchSnapshot = null;
+                return false;
+            }
 
             const headers = { 'Accept': 'application/json' };
             let hasToken = false;
@@ -1368,7 +1402,7 @@
 
     function scheduleBatchProgressPoll() {
         if (batchPollTimer) clearTimeout(batchPollTimer);
-        if (!pwaState.batchProgressEnabled || batchNotifForbidden) return;
+        if (!pwaState.batchProgressEnabled || batchNotifForbidden || !_isPlatformAdmin()) return;
         const delay = lastBatchSnapshot ? BATCH_POLL_ACTIVE_MS : BATCH_POLL_IDLE_MS;
         batchPollTimer = setTimeout(() => {
             pwaState.checkActiveBatchProgress();
@@ -1382,7 +1416,9 @@
                 pwaState.checkHighScoreOffers();
             }
         }, POLL_INTERVAL_MS);
-        scheduleBatchProgressPoll();
+        if (_isPlatformAdmin()) {
+            scheduleBatchProgressPoll();
+        }
     }
 
     function renderInstallGuideModal() {
@@ -1622,7 +1658,7 @@
                 }
             }, 3500);
         }
-        if (store.batchProgressEnabled) {
+        if (store.batchProgressEnabled && _isPlatformAdmin()) {
             scheduleBatchProgressPoll();
             setTimeout(() => {
                 store.checkActiveBatchProgress();

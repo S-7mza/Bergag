@@ -28,7 +28,7 @@
                 const res = await fetch('/api/auth/login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username_or_email: this.email, password: this.password }),
+                    body: JSON.stringify({ username_or_email: (this.email || '').trim(), password: this.password }),
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) {
@@ -59,9 +59,9 @@
 
         <form @submit.prevent="submit()" class="space-y-4">
             <div>
-                <label for="login-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Adresse E-mail</label>
-                <input id="login-email" type="email" x-model="email" required autocomplete="email"
-                       placeholder="nom@entreprise.ma"
+                <label for="login-email" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Nom d'utilisateur ou E-mail</label>
+                <input id="login-email" type="text" x-model="email" required autocomplete="username"
+                       placeholder="ex: cactus ou nom@entreprise.ma"
                        class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 focus:border-emerald-500/60 rounded-xl text-xs text-white placeholder-slate-500 outline-none transition-colors" />
             </div>
 

@@ -284,7 +284,7 @@
                     </div>
                     <div>
                         <label class="block text-[11px] text-slate-400 mb-1">E-mail facturation</label>
-                        <input type="email" x-model="profileForm.billing_email" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                        <input type="text" x-model="profileForm.billing_email" placeholder="facturation@entreprise.ma" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
                     </div>
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -434,8 +434,8 @@
                     </div>
                 </div>
                 <div>
-                    <label class="block text-[11px] text-slate-400 mb-1">E-mail Admin Entreprise</label>
-                    <input type="email" x-model="createForm.admin_email" placeholder="direction@entreprise.ma" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
+                    <label class="block text-[11px] text-slate-400 mb-1">Nom d'utilisateur ou E-mail Admin Entreprise</label>
+                    <input type="text" x-model="createForm.admin_email" placeholder="ex: cactus ou direction@entreprise.ma" class="w-full px-3 py-2 rounded-xl bg-[#0a0c10] border border-white/10 text-white" />
                 </div>
                 <div>
                     <label class="block text-[11px] text-slate-400 mb-1">Mot de passe initial</label>
