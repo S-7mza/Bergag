@@ -338,20 +338,27 @@ async def run_historical_crawl_cycle(
     max_pages: int = 20,
     send_emails: bool = False,
     progress_callback = None,
-    is_aborted_callback = None
+    is_aborted_callback = None,
+    start_page: Optional[int] = None,
+    auto_seek: bool = True,
+    batch_id: Optional[str] = None,
 ):
     """
     Executes an autonomous historical procurement ingestion cycle for previous publication dates:
     1. Normalizes date window (start_date -> end_date).
-    2. Emits execution plan event with matching publication filter.
-    3. Crawls portal using dateMiseEnLigneStart & dateMiseEnLigneEnd filters at pageSize=50.
-    4. Identifies already-ingested tenders to fast-skip redundant downloads.
-    5. Ingests all missing historical consultations, accordion line items and executes scoring.
-    6. Emits live BDC-by-BDC ingestion events for full operator visibility.
+    2. Counts DB vs Portal and uses Avis Seeker (O(log P)) to jump straight to the 1st missing page.
+    3. Crawls portal from that seeker page at pageSize=50, skipping known IDs.
+    4. Ingests missing historical consultations, accordion line items and runs scoring.
+    5. Persists the updated Seeker position (page, date, portal_id) for the next batch.
     """
+    from src.ingestion.seeker import parse_flexible_date, save_seeker_position, seek_bdc_first_missing
+
     start_time = datetime.now()
     end_d = end_date or start_date
-    logger.info(f"Starting historical BDC crawl cycle for period {start_date} -> {end_d} (up to {max_pages} pages)...")
+    logger.info(
+        f"Starting historical BDC crawl cycle for period {start_date} -> {end_d} "
+        f"(max {max_pages} pages, start_page={start_page}, auto_seek={auto_seek})..."
+    )
 
     if progress_callback:
         try:
@@ -360,7 +367,7 @@ async def run_historical_crawl_cycle(
                 "max_pages": max_pages,
                 "estimated_tenders": max_pages * 50,
                 "target_url": f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/?dateStart={start_date}&dateEnd={end_d}",
-                "step_description": f"Phase 1 : Plan validé. Rapatriement historique du {start_date} au {end_d} (~{max_pages * 50} BDC max)"
+                "step_description": f"Phase 1 : Comptage DB/Portail & positionnement Seeker ({start_date} → {end_d})..."
             })
         except Exception as e:
             logger.warning(f"Progress callback error: {e}")
@@ -376,6 +383,13 @@ async def run_historical_crawl_cycle(
     alerts_sent = 0
     first_portal_id = None
     last_portal_id = None
+    effective_start_page = max(1, int(start_page)) if start_page and int(start_page) >= 1 else 1
+    portal_total_range: Optional[int] = None
+    total_pages_range: Optional[int] = None
+    db_count_before: int = 0
+    last_page_scanned = effective_start_page - 1
+    last_date_reached: Optional[str] = None
+    reached_end = False
 
     try:
         async with async_session_factory() as session:
@@ -389,7 +403,70 @@ async def run_historical_crawl_cycle(
             except Exception:
                 existing_portal_ids = set()
 
-            for page in range(1, max_pages + 1):
+            if start_page is None and auto_seek:
+                try:
+                    seeker_res = await seek_bdc_first_missing(
+                        start_date,
+                        end_d,
+                        spider=service.listing_spider,
+                        page_size=50,
+                        session=session,
+                        abort_check=is_aborted_callback,
+                    )
+                    db_count_before = int(seeker_res.get("db_count") or 0)
+                    portal_total_range = seeker_res.get("portal_total")
+                    total_pages_range = seeker_res.get("total_pages")
+                    if seeker_res.get("status") == "complete":
+                        duration = (datetime.now() - start_time).total_seconds()
+                        if progress_callback:
+                            try:
+                                await progress_callback("cycle_completed", {
+                                    "phase": "completed",
+                                    "processed_count": 0,
+                                    "newly_ingested_count": 0,
+                                    "start_page": 1,
+                                    "last_page_scanned": total_pages_range or 1,
+                                    "next_start_page": 1,
+                                    "portal_total": portal_total_range,
+                                    "db_count": db_count_before,
+                                    "duration": duration,
+                                    "alerts_sent": 0,
+                                    "step_description": (
+                                        f"✓ Période {start_date} → {end_d} déjà 100% couverte "
+                                        f"({db_count_before}/{portal_total_range or db_count_before} avis en base)."
+                                    ),
+                                })
+                            except Exception:
+                                pass
+                        return
+                    effective_start_page = max(1, int(seeker_res.get("start_page") or 1))
+                    last_page_scanned = effective_start_page - 1
+                    if progress_callback:
+                        try:
+                            await progress_callback("seeker_positioned", {
+                                "phase": "discovery",
+                                "start_page": effective_start_page,
+                                "total_pages": total_pages_range,
+                                "db_count": db_count_before,
+                                "portal_total": portal_total_range,
+                                "probes": seeker_res.get("probes", 0),
+                                "step_description": (
+                                    f"🎯 Seeker BDC : {db_count_before}/{portal_total_range or '?'} en base · "
+                                    f"saut direct à la page {effective_start_page}/{total_pages_range or '?'} "
+                                    f"({seeker_res.get('probes', 0)} sondes)"
+                                ),
+                            })
+                        except Exception:
+                            pass
+                except Exception as e_seek:
+                    logger.warning(f"[HistoricalBDC] Seeker failed, falling back to page 1: {e_seek}")
+                    effective_start_page = 1
+
+            effective_end_page = effective_start_page + max(1, int(max_pages)) - 1
+            if total_pages_range and total_pages_range > 0:
+                effective_end_page = min(total_pages_range, effective_end_page)
+
+            for page in range(effective_start_page, effective_end_page + 1):
                 if is_aborted_callback and is_aborted_callback():
                     logger.info("Historical crawl cycle aborted by operator at page loop.")
                     break
@@ -399,8 +476,9 @@ async def run_historical_crawl_cycle(
                             await progress_callback("page_discovery", {
                                 "phase": "discovery",
                                 "page": page,
-                                "max_pages": max_pages,
-                                "step_description": f"Phase 2 : Scan historique page {page}/{max_pages} ({start_date} → {end_d})..."
+                                "start_page": effective_start_page,
+                                "max_pages": effective_end_page,
+                                "step_description": f"Phase 2 : Scan historique page {page}/{effective_end_page} ({start_date} → {end_d})..."
                             })
                         except Exception:
                             pass
@@ -411,12 +489,28 @@ async def run_historical_crawl_cycle(
                         page=page,
                         page_size=50
                     )
+                    if total_count:
+                        portal_total_range = int(total_count)
+                        total_pages_range = max(1, (portal_total_range + 49) // 50)
                     session.add(raw_listing)
                     await session.commit()
 
                     if not cards:
+                        reached_end = True
                         logger.info(f"Historical page {page} returned 0 cards. Reached end of date range results.")
                         break
+
+                    last_page_scanned = page
+                    for c_dt in cards:
+                        pub_v = c_dt.get("published_at")
+                        if pub_v:
+                            d_parsed = parse_flexible_date(str(pub_v))
+                            if d_parsed:
+                                iso_d = d_parsed.isoformat()
+                                if last_date_reached is None or iso_d < last_date_reached:
+                                    last_date_reached = iso_d
+                    if total_pages_range and page >= total_pages_range:
+                        reached_end = True
 
                     if progress_callback:
                         try:
@@ -551,9 +645,50 @@ async def run_historical_crawl_cycle(
 
                 except Exception as e:
                     logger.error(f"Failed to crawl historical listing page {page}: {e}")
-                    if page == 1 and processed_count == 0:
+                    if page == effective_start_page and processed_count == 0:
                         raise
                     break
+
+            # Persist updated Seeker position for this period/year
+            try:
+                s_parsed = parse_flexible_date(start_date)
+                e_parsed = parse_flexible_date(end_d) or s_parsed
+                yr_key = (s_parsed.year if s_parsed else datetime.now().year)
+                if e_parsed and s_parsed and s_parsed.year != e_parsed.year:
+                    yr_key = e_parsed.year
+                new_db_cnt = db_count_before + newly_ingested_count
+                cov_pct = (
+                    round(min(100.0, (new_db_cnt / portal_total_range) * 100.0), 1)
+                    if portal_total_range and portal_total_range > 0
+                    else 0.0
+                )
+                is_done = bool(
+                    reached_end
+                    or (portal_total_range is not None and portal_total_range > 0 and new_db_cnt >= portal_total_range)
+                )
+                next_pg = 1 if is_done else max(1, last_page_scanned + 1)
+                await save_seeker_position(
+                    {
+                        "domain": "bdc",
+                        "year": yr_key,
+                        "db_count": new_db_cnt,
+                        "portal_total": portal_total_range,
+                        "missing_estimate": 0 if is_done else max(0, (portal_total_range or 0) - new_db_cnt),
+                        "coverage_pct": 100.0 if is_done else cov_pct,
+                        "status": "complete" if is_done else "partial",
+                        "total_pages": total_pages_range,
+                        "last_page_scanned": max(0, last_page_scanned),
+                        "next_start_page": next_pg,
+                        "last_date_reached": last_date_reached,
+                        "last_portal_id": last_portal_id,
+                        "last_batch_id": batch_id,
+                        "method": "historical_crawl",
+                    },
+                    session=session,
+                )
+                await session.commit()
+            except Exception as e_sp:
+                logger.debug(f"[HistoricalBDC] Failed to save seeker position: {e_sp}")
 
     finally:
         await client.close()
@@ -561,19 +696,29 @@ async def run_historical_crawl_cycle(
     duration = (datetime.now() - start_time).total_seconds()
     logger.info(
         f"Historical crawl cycle finished in {duration:.1f}s. "
-        f"Processed {processed_count} tenders ({start_date} -> {end_d})."
+        f"Processed {processed_count} tenders ({start_date} -> {end_d}, pages {effective_start_page}..{max(effective_start_page, last_page_scanned)})."
     )
 
     if progress_callback:
         try:
+            next_pg_cb = 1 if reached_end else max(1, last_page_scanned + 1)
             await progress_callback("cycle_completed", {
                 "phase": "completed",
                 "processed_count": processed_count,
+                "newly_ingested_count": newly_ingested_count,
                 "first_bdc_id": first_portal_id,
                 "last_bdc_id": last_portal_id,
+                "start_page": effective_start_page,
+                "last_page_scanned": max(0, last_page_scanned),
+                "next_start_page": next_pg_cb,
+                "last_date_reached": last_date_reached,
+                "portal_total": portal_total_range,
                 "duration": duration,
                 "alerts_sent": alerts_sent,
-                "step_description": f"Phase 4 : Lot historique terminé avec succès. {processed_count} BDC traités ({start_date} → {end_d}) en {duration:.1f}s"
+                "step_description": (
+                    f"Phase 4 : Lot historique terminé. +{newly_ingested_count} nouveaux BDC "
+                    f"({start_date} → {end_d}, p.{effective_start_page}..{max(effective_start_page, last_page_scanned)}) en {duration:.1f}s"
+                ),
             })
         except Exception:
             pass

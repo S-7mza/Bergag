@@ -651,13 +651,59 @@
                             <span>⚡</span> <span>Lancer Lot BDC</span>
                         </button>
                     </div>
-                    <div class="pt-2.5 border-t border-slate-800/60 grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                    <div class="pt-2.5 border-t border-slate-800/60 grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
                         <input type="text" x-model="histStartDate" placeholder="Début (JJ/MM/AAAA)" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 font-mono">
                         <input type="text" x-model="histEndDate" placeholder="Fin (JJ/MM/AAAA)" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 font-mono">
-                        <input type="number" min="1" max="100" x-model="histPages" placeholder="Pages max" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 font-mono">
+                        <input type="number" min="1" max="2000" x-model="histPages" placeholder="Pages max" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 font-mono">
+                        <input type="number" min="1" max="25000" x-model="histStartPage" placeholder="Page départ (auto Seeker)" title="Laisser vide pour positionnement Seeker automatique O(log P)" class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 font-mono">
                         <button type="button" @click="triggerHistoricalBatch()" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold">
                             ⏪ Rattraper Période
                         </button>
+                    </div>
+                    <!-- Seeker Position per Year (BDC) -->
+                    <div class="pt-2.5 border-t border-slate-800/60 space-y-2">
+                        <div class="flex items-center justify-between text-[11px]">
+                            <span class="font-bold text-slate-300">🧭 Position Avis Seeker par Année (BDC)</span>
+                            <button type="button" @click="fetchSeekerOverview()" class="text-indigo-300 hover:text-indigo-200 font-mono">↻ Actualiser</button>
+                        </div>
+                        <div class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/70">
+                            <table class="w-full text-[11px] font-mono">
+                                <thead class="text-slate-500 border-b border-slate-800">
+                                    <tr>
+                                        <th class="py-1.5 px-2.5 text-left">Année</th>
+                                        <th class="py-1.5 px-2.5 text-right">En base / Portail</th>
+                                        <th class="py-1.5 px-2.5 text-left">Position Seeker</th>
+                                        <th class="py-1.5 px-2.5 text-right">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-800/70">
+                                    <template x-for="row in (seekerOverview?.bdc || [])" :key="'sk-bdc-' + row.year">
+                                        <tr class="hover:bg-slate-900/60">
+                                            <td class="py-1.5 px-2.5 font-bold text-white" x-text="row.year"></td>
+                                            <td class="py-1.5 px-2.5 text-right">
+                                                <span class="text-slate-200" x-text="(row.db_count || 0).toLocaleString('fr-FR')"></span>
+                                                <span x-show="row.portal_total != null" class="text-slate-500" x-text="' / ' + Number(row.portal_total).toLocaleString('fr-FR')"></span>
+                                                <span x-show="(row.missing_estimate || 0) > 0" class="ml-1 text-amber-300" x-text="'(-' + Number(row.missing_estimate).toLocaleString('fr-FR') + ')'"></span>
+                                            </td>
+                                            <td class="py-1.5 px-2.5">
+                                                <span x-show="row.status === 'complete'" class="text-emerald-400">✓ 100% couvert</span>
+                                                <span x-show="row.status !== 'complete'" class="text-slate-300"
+                                                      x-text="(row.last_page_scanned > 0 ? ('Arrêté p.' + row.last_page_scanned) : 'Prochain départ') + ' → p.' + (row.next_start_page || 1) + (row.total_pages ? '/' + row.total_pages : '') + (row.last_date_reached ? (' · ' + row.last_date_reached) : '')"></span>
+                                            </td>
+                                            <td class="py-1.5 px-2.5 text-right space-x-1 whitespace-nowrap">
+                                                <button type="button" @click="seekBdcYear(row.year)" :disabled="seekerBusyKey === ('bdc:' + row.year)"
+                                                        class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700">
+                                                    <span x-text="seekerBusyKey === ('bdc:' + row.year) ? '⏳' : '🧭 Chercher'"></span>
+                                                </button>
+                                                <button x-show="row.status !== 'complete'" type="button" @click="resumeBdcYearFromSeeker(row)"
+                                                        class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/35 font-bold"
+                                                        x-text="'▶ p.' + (row.next_start_page || 1)"></button>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                     <div class="pt-2.5 border-t border-slate-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
                         <button type="button" @click="locateFirstMissingBdc()" :disabled="locatingBdc"
@@ -738,6 +784,10 @@
                         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 border border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">
                     <span x-text="auditingAwards ? 'Vérification TGR...' : '🔍 Vérifier Précision TGR'"></span>
                 </button>
+                <button type="button" @click="seekAwardsYear(null)" :disabled="seekerBusyKey === 'awards:all'"
+                        class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-indigo-300 border border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5">
+                    <span x-text="seekerBusyKey === 'awards:all' ? '⏳ Recherche O(log P)...' : '🧭 Localiser 1er manquant'"></span>
+                </button>
                 <button type="button" @click="triggerAwardsSync(50)" :disabled="awardsSyncState?.is_running"
                         class="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-xs font-bold">
                     <span x-text="awardsSyncState?.is_running ? '⏳ Sync en cours...' : '🛡️ Synchroniser (50 pages)'"></span>
@@ -783,6 +833,50 @@
                 <span class="px-2.5 py-1 rounded-md bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
                     AO: <strong x-text="(awardsStats?.total_ao_awards || 0).toLocaleString('fr-FR')"></strong>
                 </span>
+            </div>
+        </div>
+        <!-- Seeker Position per Year (Awards) -->
+        <div class="pt-2 border-t border-slate-800/70 space-y-2">
+            <div class="flex items-center justify-between text-[11px]">
+                <span class="font-bold text-slate-300">🧭 Position Seeker par Année (Attributions TGR)</span>
+                <button type="button" @click="fetchSeekerOverview()" class="text-purple-300 hover:text-purple-200 font-mono">↻ Actualiser</button>
+            </div>
+            <div class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/70">
+                <table class="w-full text-[11px] font-mono">
+                    <thead class="text-slate-500 border-b border-slate-800">
+                        <tr>
+                            <th class="py-1.5 px-2.5 text-left">Année</th>
+                            <th class="py-1.5 px-2.5 text-right">En base / Estimé</th>
+                            <th class="py-1.5 px-2.5 text-left">Position Seeker</th>
+                            <th class="py-1.5 px-2.5 text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-800/70">
+                        <template x-for="row in (seekerOverview?.awards || [])" :key="'sk-aw-' + row.year">
+                            <tr class="hover:bg-slate-900/60">
+                                <td class="py-1.5 px-2.5 font-bold text-white" x-text="row.year"></td>
+                                <td class="py-1.5 px-2.5 text-right">
+                                    <span class="text-slate-200" x-text="(row.db_count || 0).toLocaleString('fr-FR')"></span>
+                                    <span x-show="row.portal_total != null" class="text-slate-500" x-text="' / ~' + Number(row.portal_total).toLocaleString('fr-FR')"></span>
+                                </td>
+                                <td class="py-1.5 px-2.5">
+                                    <span x-show="row.status === 'complete'" class="text-emerald-400">✓ Couvert</span>
+                                    <span x-show="row.status !== 'complete'" class="text-slate-300"
+                                          x-text="(row.last_page_scanned > 0 ? ('Arrêté p.' + row.last_page_scanned) : 'Position') + ' → p.' + (row.next_start_page || 1) + (row.start_page_for_year && row.end_page_for_year ? (' (plage p.' + row.start_page_for_year + '..' + row.end_page_for_year + ')') : '') + (row.last_date_reached ? (' · ' + row.last_date_reached) : '')"></span>
+                                </td>
+                                <td class="py-1.5 px-2.5 text-right space-x-1 whitespace-nowrap">
+                                    <button type="button" @click="seekAwardsYear(row.year)" :disabled="seekerBusyKey === ('awards:' + row.year)"
+                                            class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-purple-300 border border-slate-700">
+                                        <span x-text="seekerBusyKey === ('awards:' + row.year) ? '⏳' : '🧭 Chercher'"></span>
+                                    </button>
+                                    <button x-show="row.status !== 'complete'" type="button" @click="resumeAwardsYearFromSeeker(row)"
+                                            class="px-2 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/35 font-bold"
+                                            x-text="'▶ p.' + (row.next_start_page || 1)"></button>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
             </div>
         </div>
     </div>

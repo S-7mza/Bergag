@@ -51,8 +51,10 @@ async def _run_offline_upload_job(job_id: str, bundle: Dict[str, Any], filename:
 
 class AwardsSyncRequest(BaseModel):
     pages: int = Field(default=5, ge=1, le=25000, description="Nombre de pages de résultats à scanner (50 attributions / page)")
-    start_page: int = Field(default=1, ge=1, le=25000, description="Page de départ dans l'archive TGR")
+    start_page: Optional[int] = Field(default=None, ge=1, le=25000, description="Page de départ explicite (sinon Seeker auto)")
     page_size: int = Field(default=50, ge=10, le=50, description="Taille de page TGR (recommandé 50)")
+    year: Optional[int] = Field(default=None, ge=2018, le=2035, description="Année cible (ex: 2024, 2025) pour saut Seeker direct")
+    auto_seek: bool = Field(default=True, description="Positionnement automatique O(log P) sur la 1ère page manquante")
     date_start: Optional[str] = Field(default=None, description="Date début publication résultat (JJ/MM/AAAA)")
     date_end: Optional[str] = Field(default=None, description="Date fin publication résultat (JJ/MM/AAAA)")
     keyword: Optional[str] = Field(default=None, description="Mot-clé de filtrage")
@@ -240,9 +242,17 @@ async def audit_awards_against_tgr(
     next_backfill_page = 1
     if isinstance(cursor_data, dict) and cursor_data.get("next_page"):
         next_backfill_page = max(1, int(cursor_data["next_page"]))
-    elif db_bdc_awards >= 19000 and int(portal_data.get("page1_missing_count") or 0) == 0:
-        # Pages 1..400 (~20,000 awards) are already covered when page 1 is synced; start catch-up past p.400.
-        next_backfill_page = 401
+    else:
+        try:
+            from src.ingestion.seeker import get_seeker_position
+            sp = await get_seeker_position("awards", datetime.now(timezone.utc).year, session=session)
+            if sp and sp.get("next_start_page"):
+                next_backfill_page = max(1, int(sp["next_start_page"]))
+        except Exception:
+            pass
+    if next_backfill_page == 1 and db_bdc_awards >= 19000 and int(portal_data.get("page1_missing_count") or 0) == 0:
+        # Rough fallback if neither Redis nor PostgreSQL Seeker has a saved position yet.
+        next_backfill_page = max(401, (db_bdc_awards // 50) + 1)
     if total_tgr_pages > 0 and next_backfill_page > total_tgr_pages:
         next_backfill_page = 1
 
@@ -312,6 +322,32 @@ async def get_awards_monthly_coverage(
         await set_cached_json(cache_key, res, ttl_seconds=120)
     return res
 
+
+@router.get("/locate-first-missing")
+async def locate_first_missing_awards_endpoint(
+    year: Optional[int] = None,
+    date_start: Optional[str] = None,
+    date_end: Optional[str] = None,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """
+    O(log P) binary search Seeker for TGR Awards (`/bdc/entreprise/consultation/resultat`):
+    jumps straight to the target year / first missing page without scanning known pages.
+    """
+    from src.ingestion.seeker import seek_awards_start_page
+
+    try:
+        return await seek_awards_start_page(
+            year=year,
+            date_start=date_start,
+            date_end=date_end,
+            session=session,
+        )
+    except Exception as err:
+        logger.exception(f"[Awards Locate] Failed: {err}")
+        raise HTTPException(status_code=500, detail=f"Erreur Seeker Attributions : {err}")
+
 @router.get("/state")
 async def get_awards_sync_state(
     user: User = Depends(require_role(["admin", "analyst", "viewer"]))
@@ -370,6 +406,8 @@ async def trigger_awards_sync(
             triggered_by=user.full_name,
             start_page=req.start_page,
             include_page1_delta=req.include_page1_delta,
+            year=req.year,
+            auto_seek=req.auto_seek,
         )
 
     meta = await enqueue_job(
@@ -384,6 +422,8 @@ async def trigger_awards_sync(
         triggered_by=user.full_name,
         start_page=req.start_page,
         include_page1_delta=req.include_page1_delta,
+        year=req.year,
+        auto_seek=req.auto_seek,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )

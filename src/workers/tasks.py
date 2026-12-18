@@ -545,6 +545,8 @@ async def task_run_bdc_historical(
     user_name: str = "Admin (ARQ)",
     send_emails: bool = False,
     defer_attempt: int = 0,
+    start_page: Optional[int] = None,
+    auto_seek: bool = True,
 ) -> Dict[str, Any]:
     """ARQ crawl-queue task for date-range/historical BDC ingestion (waits cleanly if BDC lock is busy)."""
     from src.engine.batch_manager import batch_manager
@@ -565,6 +567,8 @@ async def task_run_bdc_historical(
             "period_mode": period_mode,
             "user_name": user_name,
             "send_emails": send_emails,
+            "start_page": start_page,
+            "auto_seek": auto_seek,
         },
     )
     if deferred is not None:
@@ -580,6 +584,8 @@ async def task_run_bdc_historical(
             trigger_type="historical",
             user_name=user_name,
             send_emails=send_emails,
+            start_page=start_page,
+            auto_seek=auto_seek,
         )
     )
     mirror_task = asyncio.create_task(_mirror_bdc_progress(stop_evt, batch_manager, target_task=batch_task))
@@ -983,8 +989,10 @@ async def task_run_awards_sync(
     triggered_by: str = "Daemon Worker (Awards ARQ)",
     resume_batch_id: Optional[str] = None,
     defer_attempt: int = 0,
-    start_page: int = 1,
+    start_page: Optional[int] = None,
     include_page1_delta: bool = False,
+    year: Optional[int] = None,
+    auto_seek: bool = False,
 ) -> Dict[str, Any]:
     """ARQ crawl-queue task for scheduled BDC Awards synchronization (using lock:awards:bdc + deferral)."""
     from src.ingestion.batches.manager import awards_batch_manager
@@ -1011,6 +1019,8 @@ async def task_run_awards_sync(
             "resume_batch_id": resume_batch_id,
             "start_page": start_page,
             "include_page1_delta": include_page1_delta,
+            "year": year,
+            "auto_seek": auto_seek,
         },
     )
     if deferred is not None:
@@ -1024,11 +1034,12 @@ async def task_run_awards_sync(
             )
         return deferred
     if job_id:
+        start_desc = f"p.{start_page}" if start_page else ("Seeker auto" if auto_seek else "p.1")
         await update_job_state(
             job_id,
             status="in_progress",
             progress=10,
-            message=f"Synchronisation des attributions ({pages}p dès p.{start_page})...",
+            message=f"Synchronisation des attributions ({pages}p dès {start_desc})...",
         )
     stop_evt = asyncio.Event()
     mirror_task = None if resume_batch_id else asyncio.create_task(_mirror_awards_progress(stop_evt, awards_batch_manager))
@@ -1050,6 +1061,8 @@ async def task_run_awards_sync(
                 progress_callback=aw_cb,
                 start_page=start_page,
                 include_page1_delta=include_page1_delta,
+                year=year,
+                auto_seek=auto_seek,
             )
         else:
             res = await awards_batch_manager.execute_sync(
@@ -1063,6 +1076,8 @@ async def task_run_awards_sync(
                 full_backfill=full_backfill,
                 start_page=start_page,
                 include_page1_delta=include_page1_delta,
+                year=year,
+                auto_seek=auto_seek,
             )
         if job_id:
             await update_job_state(

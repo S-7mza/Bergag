@@ -44,7 +44,9 @@ class TriggerHistoricalBatchRequest(BaseModel):
     start_date: str = Field(description="Date de début (DD/MM/YYYY)")
     end_date: Optional[str] = Field(default=None, description="Date de fin optionnelle pour plage (DD/MM/YYYY)")
     period_mode: str = Field(default="range", description="Mode de période ('day', 'range', 'month')")
-    pages: int = Field(default=20, ge=1, le=100, description="Nombre max de pages (50 avis/page, jusqu'à 100 pages)")
+    pages: int = Field(default=20, ge=1, le=2000, description="Nombre max de pages (50 avis/page, jusqu'à 2000 pages)")
+    start_page: Optional[int] = Field(default=None, ge=1, le=25000, description="Page de départ explicite (sinon Seeker auto)")
+    auto_seek: bool = Field(default=True, description="Positionnement automatique O(log P) sur la 1ère page manquante")
     send_emails: bool = Field(default=False, description="Expédier les alertes pour les avis historiques")
     queue_if_running: bool = Field(default=False, description="Attendre la fin du lot actif avant de démarrer")
     force: bool = Field(default=False, description="Forcer l'arrêt du lot actif et démarrer immédiatement")
@@ -1534,6 +1536,8 @@ async def trigger_historical_batch_endpoint(
             period_mode=req.period_mode,
             user_name=user.full_name,
             send_emails=req.send_emails,
+            start_page=req.start_page,
+            auto_seek=req.auto_seek,
         )
 
     global _AO_STATUS_CACHE
@@ -1547,6 +1551,8 @@ async def trigger_historical_batch_endpoint(
         period_mode=req.period_mode,
         user_name=user.full_name,
         send_emails=req.send_emails,
+        start_page=req.start_page,
+        auto_seek=req.auto_seek,
         queue_name=QUEUE_CRAWL,
         local_coro_factory=_local,
     )
@@ -2864,6 +2870,51 @@ async def locate_first_missing_bdc_endpoint(
     except Exception as err:
         logger.exception(f"[BDC Locate] Failed: {err}")
         raise HTTPException(status_code=500, detail=f"Erreur localisation BDC : {err}")
+
+
+@router.get("/seeker/status")
+async def get_avis_seeker_status(
+    domain: Optional[str] = Query(default=None, description="Domaine ('bdc' ou 'awards', ou vide pour les deux)"),
+    years_back: int = Query(default=5, ge=1, le=10),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """
+    Returns per-year Avis Seeker positions & DB counts for BDC and/or Awards,
+    showing where the previous batch stopped (page, date, missing count).
+    """
+    from src.ingestion.seeker import list_seeker_overview
+
+    overview = await list_seeker_overview(domain=domain, years_back=years_back, session=session)
+    return {"success": True, "seeker": overview}
+
+
+@router.post("/bdc/seek")
+async def seek_bdc_historical_position(
+    start_date: Optional[str] = Query(default=None, description="Date début (DD/MM/YYYY)"),
+    end_date: Optional[str] = Query(default=None, description="Date fin (DD/MM/YYYY)"),
+    year: Optional[int] = Query(default=None, ge=2018, le=2035, description="Année cible (ex: 2024)"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+):
+    """
+    Counts DB vs Portal BDC Avis for the requested year/date-range and binary-seeks
+    the exact 1st missing page (`start_page`) without scanning already-ingested pages.
+    """
+    from src.ingestion.seeker import seek_bdc_first_missing
+
+    if year and not start_date:
+        start_date = f"01/01/{int(year)}"
+        end_date = f"31/12/{int(year)}"
+    if not start_date:
+        cur_y = datetime.now(timezone.utc).year
+        start_date = f"01/01/{cur_y}"
+        end_date = f"31/12/{cur_y}"
+    try:
+        return await seek_bdc_first_missing(start_date, end_date or start_date, session=session)
+    except Exception as err:
+        logger.exception(f"[BDC Seek] Failed: {err}")
+        raise HTTPException(status_code=500, detail=f"Erreur Seeker BDC : {err}")
 
 
 @router.get("/bdc/audit-windows")

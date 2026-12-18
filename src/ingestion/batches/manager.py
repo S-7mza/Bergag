@@ -63,8 +63,10 @@ class AwardsBatchManager:
         category: Optional[str] = None,
         user_name: str = "Opérateur",
         full_backfill: bool = False,
-        start_page: int = 1,
+        start_page: Optional[int] = None,
         include_page1_delta: bool = False,
+        year: Optional[int] = None,
+        auto_seek: bool = False,
     ) -> Dict[str, Any]:
         if self.is_sync_running():
             raise RuntimeError("Une synchronisation des attributions est déjà en cours d'exécution.")
@@ -140,6 +142,8 @@ class AwardsBatchManager:
                 full_backfill=full_backfill,
                 start_page=start_page,
                 include_page1_delta=include_page1_delta,
+                year=year,
+                auto_seek=auto_seek,
             )
             record.status = summary.get("status", "completed")
             record.completed_at = datetime.now(timezone.utc)

@@ -60,6 +60,11 @@ function adminIngestionPage() {
         histStartDate: '',
         histEndDate: '',
         histPages: 20,
+        histStartPage: '',
+        seekerOverview: { bdc: [], awards: [] },
+        seekerBusyKey: null,
+        awardsLocateResult: null,
+        awardsYearFilter: '',
         batchFilter: 'all',
         batchSourceFilter: 'all',
         forcePollUntil: 0,
@@ -112,6 +117,7 @@ function adminIngestionPage() {
                     this.fetchAoStatus(),
                     this.auditAoCoverage(false),
                     this.fetchAwardsData(),
+                    this.fetchSeekerOverview(),
                 ]);
 
                 // Live polling when a crawl batch is active or recently triggered (non-overlapping)
@@ -626,26 +632,33 @@ function adminIngestionPage() {
             }
         },
 
-        async triggerHistoricalBatch(forceStart = false) {
-            if (!this.histStartDate) {
+        async triggerHistoricalBatch(forceStart = false, startDateOverride = null, endDateOverride = null, startPageOverride = null, pagesOverride = null) {
+            const sDate = startDateOverride || this.histStartDate;
+            const eDate = endDateOverride || this.histEndDate || sDate;
+            if (!sDate) {
                 Alpine.store('app').showToast('Veuillez saisir une date (JJ/MM/AAAA).', 'warning');
                 return;
             }
+            const rawSp = startPageOverride != null ? startPageOverride : this.histStartPage;
+            const parsedSp = rawSp ? parseInt(rawSp, 10) : null;
+            const parsedPages = parseInt(pagesOverride || this.histPages || 20, 10);
             try {
                 const res = await window.BergagAPI.post('/api/admin/ingestion/batches/trigger-historical', {
-                    start_date: this.histStartDate,
-                    end_date: this.histEndDate || this.histStartDate,
+                    start_date: sDate,
+                    end_date: eDate,
                     period_mode: 'range',
-                    pages: parseInt(this.histPages || 20, 10),
+                    pages: parsedPages,
+                    start_page: (parsedSp && parsedSp >= 1) ? parsedSp : null,
+                    auto_seek: true,
                     send_emails: false,
                     queue_if_running: !forceStart,
                     force: !!forceStart,
                 });
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, `Rattrapage historique (${this.histStartDate} → ${this.histEndDate || this.histStartDate})`, () => this.triggerHistoricalBatch(true))) {
+                if (this._handleBatchConflict(res, data, `Rattrapage historique (${sDate} → ${eDate})`, () => this.triggerHistoricalBatch(true, sDate, eDate, parsedSp, parsedPages))) {
                     return;
                 }
-                if (this._handleQueuedAfterActive(res, data, `Rattrapage historique (${this.histStartDate} → ${this.histEndDate || this.histStartDate})`, () => this.triggerHistoricalBatch(true))) {
+                if (this._handleQueuedAfterActive(res, data, `Rattrapage historique (${sDate} → ${eDate})`, () => this.triggerHistoricalBatch(true, sDate, eDate, parsedSp, parsedPages))) {
                     this.showHistoricalBox = false;
                     await this.fetchIngestionDashboard();
                     return;
@@ -653,16 +666,103 @@ function adminIngestionPage() {
                 if (res.ok) {
                     this.queuedNotice = null;
                     this.forcePollUntil = Date.now() + 30000;
-                    this._registerInJobsCenter(data, { title: 'Ingestion Historique BDC', icon: '📜', message: 'Rattrapage historique...' });
+                    this._registerInJobsCenter(data, { title: 'Ingestion Historique BDC', icon: '📜', message: 'Rattrapage historique (Seeker)...' });
                     Alpine.store('app').showToast(data.message || 'Rattrapage historique lancé.', 'success');
                     this.showHistoricalBox = false;
-                    await this.fetchIngestionDashboard();
+                    await Promise.all([this.fetchIngestionDashboard(), this.fetchSeekerOverview()]);
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur lancement historique.', 'error');
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau.', 'error');
             }
+        },
+
+        async fetchSeekerOverview() {
+            try {
+                const res = await window.BergagAPI.get('/api/admin/ingestion/seeker/status?years_back=5');
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.seeker) {
+                        this.seekerOverview = data.seeker;
+                    }
+                }
+            } catch (e) {
+                console.debug('Seeker overview skipped:', e);
+            }
+        },
+
+        async seekBdcYear(year) {
+            this.seekerBusyKey = `bdc:${year}`;
+            try {
+                const res = await window.BergagAPI.post(`/api/admin/ingestion/bdc/seek?year=${year}`);
+                const data = await this._safeJson(res);
+                if (res.ok) {
+                    await this.fetchSeekerOverview();
+                    if (data.status === 'complete') {
+                        Alpine.store('app').showToast(`BDC ${year} : ✓ 100% couvert (${data.db_count}/${data.portal_total}, ${data.probes} sonde).`, 'success');
+                    } else {
+                        Alpine.store('app').showToast(
+                            `Seeker BDC ${year} : ${data.db_count}/${data.portal_total} en base → 1er manquant p.${data.start_page}/${data.total_pages} (${data.probes} sondes).`,
+                            'info'
+                        );
+                    }
+                } else {
+                    Alpine.store('app').showToast(data.detail || `Erreur Seeker BDC ${year}.`, 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau Seeker BDC.', 'error');
+            } finally {
+                this.seekerBusyKey = null;
+            }
+        },
+
+        async seekAwardsYear(year = null) {
+            this.seekerBusyKey = `awards:${year || 'all'}`;
+            try {
+                const qs = year ? `?year=${year}` : '';
+                const res = await window.BergagAPI.get(`/api/admin/ingestion/awards/locate-first-missing${qs}`);
+                const data = await this._safeJson(res);
+                if (res.ok) {
+                    this.awardsLocateResult = data;
+                    await this.fetchSeekerOverview();
+                    const lbl = year ? `Attributions ${year}` : 'Attributions';
+                    if (data.status === 'complete') {
+                        Alpine.store('app').showToast(`${lbl} : ✓ couvert (${data.db_count} en base, ${data.probes} sondes).`, 'success');
+                    } else {
+                        Alpine.store('app').showToast(
+                            `Seeker ${lbl} : 1er manquant p.${data.start_page}/${data.total_pages} (${data.probes} sondes).`,
+                            'info'
+                        );
+                    }
+                } else {
+                    Alpine.store('app').showToast(data.detail || 'Erreur Seeker Attributions.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app').showToast('Erreur réseau Seeker Attributions.', 'error');
+            } finally {
+                this.seekerBusyKey = null;
+            }
+        },
+
+        async resumeBdcYearFromSeeker(row) {
+            const yr = Number(row?.year || new Date().getFullYear());
+            const sp = Number(row?.next_start_page || 1);
+            const totP = Number(row?.total_pages || 0);
+            const remPages = totP >= sp ? Math.min(200, Math.max(20, totP - sp + 1)) : 50;
+            this.histStartDate = `01/01/${yr}`;
+            this.histEndDate = `31/12/${yr}`;
+            this.histStartPage = String(sp);
+            this.histPages = remPages;
+            return await this.triggerHistoricalBatch(false, `01/01/${yr}`, `31/12/${yr}`, sp, remPages);
+        },
+
+        async resumeAwardsYearFromSeeker(row) {
+            const yr = Number(row?.year || new Date().getFullYear());
+            const sp = Number(row?.next_start_page || 1);
+            const endP = Number(row?.end_page_for_year || 0);
+            const pages = endP >= sp ? Math.min(250, Math.max(20, endP - sp + 1)) : 50;
+            return await this.triggerAwardsSync(pages, false, true, sp, false, yr, false);
         },
 
         _buildLiveRunsByDomain() {
@@ -1139,35 +1239,38 @@ function adminIngestionPage() {
 
         async catchupMissingAwards() {
             const pages = Math.min(25000, Math.max(10, Number(this.awardsAudit?.pages_needed || this.awardsAudit?.total_tgr_pages || 50)));
-            const startPage = Math.max(1, Number(this.awardsAudit?.next_backfill_page || 1));
-            const includePage1Delta = !!(this.awardsAudit?.include_page1_delta_needed || ((this.awardsAudit?.page1_missing_count || 0) > 0 && startPage > 1));
-            return await this.triggerAwardsSync(pages, false, true, startPage, includePage1Delta);
+            const startPage = this.awardsAudit?.next_backfill_page ? Number(this.awardsAudit.next_backfill_page) : null;
+            const includePage1Delta = !!(this.awardsAudit?.include_page1_delta_needed || ((this.awardsAudit?.page1_missing_count || 0) > 0 && (startPage || 1) > 1));
+            return await this.triggerAwardsSync(pages, false, true, startPage, includePage1Delta, null, true);
         },
 
-        async triggerAwardsSync(pages = 5, forceStart = false, fullBackfill = false, startPage = 1, includePage1Delta = false) {
+        async triggerAwardsSync(pages = 5, forceStart = false, fullBackfill = false, startPage = null, includePage1Delta = false, year = null, autoSeek = true) {
             try {
-                const res = await window.BergagAPI.post('/api/admin/ingestion/awards/sync', {
+                const payload = {
                     pages,
-                    start_page: Math.max(1, Number(startPage || 1)),
+                    start_page: (startPage && Number(startPage) >= 1) ? Number(startPage) : null,
+                    year: year ? Number(year) : null,
+                    auto_seek: !!autoSeek,
                     full_backfill: !!(fullBackfill || pages >= 20),
                     include_page1_delta: !!includePage1Delta,
                     queue_if_running: !forceStart,
                     force: !!forceStart,
-                });
+                };
+                const res = await window.BergagAPI.post('/api/admin/ingestion/awards/sync', payload);
                 const data = await res.json();
-                if (this._handleBatchConflict(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill, startPage, includePage1Delta))) {
+                if (this._handleBatchConflict(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill, startPage, includePage1Delta, year, autoSeek))) {
                     return;
                 }
-                if (this._handleQueuedAfterActive(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill, startPage, includePage1Delta))) {
+                if (this._handleQueuedAfterActive(res, data, `Synchronisation Attributions (${pages}p)`, () => this.triggerAwardsSync(pages, true, fullBackfill, startPage, includePage1Delta, year, autoSeek))) {
                     await this.fetchAwardsData();
                     return;
                 }
                 if (res.ok) {
                     this.queuedNotice = null;
                     this.forcePollUntil = Date.now() + 30000;
-                    this._registerInJobsCenter(data, { title: 'Synchronisation Attributions', icon: '🏆', message: 'Collecte des attributions...' });
+                    this._registerInJobsCenter(data, { title: 'Synchronisation Attributions', icon: '🏆', message: 'Collecte des attributions (Seeker)...' });
                     Alpine.store('app').showToast(data.message || 'Sync attributions lancée.', 'success');
-                    await Promise.all([this.fetchAwardsData(), this.fetchLiveProgress()]);
+                    await Promise.all([this.fetchAwardsData(), this.fetchLiveProgress(), this.fetchSeekerOverview()]);
                 } else {
                     Alpine.store('app').showToast(data.detail || 'Erreur sync attributions.', 'error');
                 }

@@ -59,22 +59,27 @@ class AwardsIngestionPipeline:
         triggered_by: str = "Opérateur (Manuel)",
         full_backfill: bool = False,
         resume_batch_id: Optional[str] = None,
-        start_page: int = 1,
+        start_page: Optional[int] = 1,
         include_page1_delta: bool = False,
+        year: Optional[int] = None,
+        auto_seek: bool = False,
     ) -> Dict[str, Any]:
         """
         Executes an autonomous awards synchronization cycle with page-level checkpoints:
         1. Emits execution plan event and seeds DB row.
-        2. Optionally scans Page 1+ delta prefix before continuing archive backfill.
-        3. Parses awards, winners, amounts TTC, and devis counts with page checkpoints.
-        4. Supports clean pause / SIGTERM resume, cursor safety, and tender matching.
+        2. Optionally uses Avis Seeker (O(log P)) to jump directly to the target year or 1st missing page.
+        3. Optionally scans Page 1+ delta prefix before continuing archive backfill.
+        4. Parses awards, winners, amounts TTC, and devis counts with page checkpoints.
+        5. Supports clean pause / SIGTERM resume, cursor safety, Seeker persistence, and tender matching.
         """
         from src.core.redis_bus import clear_batch_control, get_batch_control
         from src.ingestion.coordinator import IngestionCoordinator
+        from src.ingestion.seeker import parse_flexible_date, save_seeker_position, seek_awards_start_page
         from src.models.batch import IngestionBatch
 
         start_time = datetime.now(timezone.utc)
         batch_id = resume_batch_id or batch_id or f"AW-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+        explicit_start = start_page is not None
         initial_start_page = max(1, int(start_page or 1))
         total_pages_to_scan = max(1, int(max_pages or 5))
         end_page = initial_start_page + total_pages_to_scan - 1
@@ -83,6 +88,10 @@ class AwardsIngestionPipeline:
         total_errors = 0
         pages_completed = 0
         delta_done = False
+
+        if year and not date_start and not date_end:
+            date_start = f"01/01/{int(year)}"
+            date_end = f"31/12/{int(year)}"
 
         await clear_batch_control("awards")
         if resume_batch_id:
@@ -149,6 +158,78 @@ class AwardsIngestionPipeline:
         recent_awards: List[Dict[str, Any]] = []
         error_samples: List[str] = []
         events_log: List[Dict[str, Any]] = []
+        last_date_reached: Optional[str] = None
+        seeker_report: Optional[Dict[str, Any]] = None
+        effective_year = int(year) if year else (
+            (parse_flexible_date(date_start) or datetime.now(timezone.utc).date()).year
+        )
+
+        # Auto-seek when start_page was omitted (None) or auto_seek=True (and not resuming)
+        if not resume_batch_id and (auto_seek or not explicit_start):
+            try:
+                seeker_report = await seek_awards_start_page(
+                    year=year,
+                    date_start=date_start,
+                    date_end=date_end,
+                    spider=spider,
+                    page_size=page_size,
+                    abort_check=is_aborted_callback,
+                )
+                portal_total_archive = int(seeker_report.get("portal_total_archive") or 0)
+                if seeker_report.get("status") == "complete" and not include_page1_delta:
+                    if should_close_client:
+                        await client.close()
+                    duration = (datetime.now(timezone.utc) - start_time).total_seconds()
+                    return {
+                        "batch_id": batch_id,
+                        "status": "completed",
+                        "domain": "awards",
+                        "triggered_by": triggered_by,
+                        "started_at": start_time.isoformat(),
+                        "completed_at": datetime.now(timezone.utc).isoformat(),
+                        "duration_seconds": round(duration, 1),
+                        "start_page": int(seeker_report.get("start_page") or 1),
+                        "end_page": int(seeker_report.get("start_page") or 1),
+                        "next_start_page": int(seeker_report.get("start_page") or 1),
+                        "pages_requested": total_pages_to_scan,
+                        "pages_completed": 0,
+                        "awards_ingested": 0,
+                        "errors_count": 0,
+                        "error_details": None,
+                        "portal_total_archive": portal_total_archive,
+                        "skipped_count": 0,
+                        "last_date_reached": seeker_report.get("last_date_reached"),
+                        "seeker": seeker_report,
+                        "recent_awards": [],
+                        "events_log": [],
+                    }
+                initial_start_page = max(1, int(seeker_report.get("start_page") or 1))
+                current_start_page = initial_start_page
+                end_page = initial_start_page + total_pages_to_scan - 1
+                if seeker_report.get("end_page_for_year") and (year or date_start):
+                    end_page = min(end_page, int(seeker_report["end_page_for_year"]))
+                if seeker_report.get("last_date_reached"):
+                    last_date_reached = seeker_report["last_date_reached"]
+                if progress_callback:
+                    try:
+                        await progress_callback("seeker_positioned", {
+                            "domain": "awards",
+                            "batch_id": batch_id,
+                            "phase": "discovery",
+                            "page": current_start_page,
+                            "pages_done": 0,
+                            "max_pages": total_pages_to_scan,
+                            "portal_total": portal_total_archive,
+                            "step_description": (
+                                f"🎯 Seeker Attributions ({effective_year}) : "
+                                f"{seeker_report.get('db_count', 0)} en base · saut direct p.{current_start_page} "
+                                f"({seeker_report.get('probes', 0)} sondes)"
+                            ),
+                        })
+                    except Exception:
+                        pass
+            except Exception as e_aw_seek:
+                logger.warning(f"[{batch_id}] Awards Seeker failed, starting at p.{current_start_page}: {e_aw_seek}")
 
         def _push_aw_event(stage: str, msg: str, level: str = "info") -> None:
             if not msg:
@@ -233,7 +314,7 @@ class AwardsIngestionPipeline:
                     nonlocal portal_total_archive, reached_archive_end, pages_completed
                     nonlocal main_pages_succeeded, last_scanned_page, total_skipped
                     nonlocal total_ingested, total_errors, consecutive_known_pages
-                    nonlocal was_paused, pause_reason
+                    nonlocal was_paused, pause_reason, last_date_reached
 
                     if is_aborted_callback and is_aborted_callback():
                         logger.info(f"[{batch_id}] Awards crawl cycle aborted by operator at page loop.")
@@ -288,6 +369,14 @@ class AwardsIngestionPipeline:
                             main_pages_succeeded += 1
                             last_scanned_page = page
                             checkpoint_state["last_completed_page"] = page
+                            for a_dt in awards:
+                                raw_ad = a_dt.get("published_at") or a_dt.get("award_date")
+                                if raw_ad:
+                                    d_p = parse_flexible_date(str(raw_ad))
+                                    if d_p:
+                                        iso_ad = d_p.isoformat()
+                                        if last_date_reached is None or iso_ad < last_date_reached:
+                                            last_date_reached = iso_ad
 
                         if progress_callback:
                             try:
@@ -528,6 +617,8 @@ class AwardsIngestionPipeline:
             "error_details": " | ".join(error_samples) if error_samples else None,
             "portal_total_archive": portal_total_archive,
             "skipped_count": total_skipped,
+            "last_date_reached": last_date_reached,
+            "seeker": seeker_report,
             "recent_awards": recent_awards[:15],
             "events_log": events_log[:50],
         }
@@ -542,9 +633,32 @@ class AwardsIngestionPipeline:
                 from src.core.redis_bus import set_cached_json
                 await set_cached_json(
                     "bergag:awards_backfill_cursor",
-                    {"next_page": next_backfill_page, "updated_at": datetime.now(timezone.utc).isoformat()},
+                    {
+                        "next_page": next_backfill_page,
+                        "last_date_reached": last_date_reached,
+                        "year": effective_year,
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    },
                     ttl_seconds=30 * 86400,
                 )
+            except Exception:
+                pass
+        if (reached_archive_end or main_pages_succeeded > 0) and status in ("completed", "completed_with_errors", "paused", "aborted"):
+            try:
+                cov_st_seeker = "complete" if (reached_archive_end and total_errors == 0 and status == "completed") else "partial"
+                await save_seeker_position({
+                    "domain": "awards",
+                    "year": effective_year,
+                    "db_count": int((seeker_report or {}).get("db_count") or 0) + int(total_ingested or 0),
+                    "portal_total": portal_total_archive or (seeker_report or {}).get("portal_total"),
+                    "status": cov_st_seeker,
+                    "total_pages": ((portal_total_archive + page_size - 1) // page_size) if portal_total_archive else None,
+                    "last_page_scanned": max(0, last_scanned_page),
+                    "next_start_page": next_backfill_page,
+                    "last_date_reached": last_date_reached,
+                    "last_batch_id": batch_id,
+                    "method": "awards_pipeline",
+                })
             except Exception:
                 pass
         if total_ingested > 0:

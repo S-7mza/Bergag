@@ -2750,15 +2750,16 @@ class IngestionBatchManager:
         period_mode: str = "range",
         trigger_type: str = "historical",
         user_name: str = "Admin",
-        send_emails: bool = False
+        send_emails: bool = False,
+        start_page: Optional[int] = None,
+        auto_seek: bool = True,
     ) -> IngestionBatchRecord:
         """
         Executes an autonomous historical ingestion batch targeting past publication dates (données antérieures):
-        - start_date -> end_date
-        - Crawls listing by date with fast-skip for already-ingested tenders.
+        - Counts DB vs Portal & binary-seeks the 1st missing page unless `start_page` is given.
+        - Crawls listing from that seeker page with fast-skip for already-ingested tenders.
         - Deeply fetches details & line items for all missing tenders in the period.
-        - Provides real-time stepper callbacks (plan -> discovery -> bdc_loading -> bdc_item -> completed).
-        - Invalidates audit cache upon completion so exhaustion check updates to 100%.
+        - Persists updated Seeker position (`last_page_scanned`, `next_start_page`, `last_date_reached`).
         """
         if self.active_batch is not None:
             logger.warning(
@@ -2776,7 +2777,7 @@ class IngestionBatchManager:
             pages_requested=max_pages,
             created_by=f"{user_name} ({trigger_type})",
             current_phase="plan",
-            current_step=f"Phase 1 : Plan d'exécution validé. Ingestion historique du {start_date} au {end_d} (~{max_pages * 50} BDC max)",
+            current_step=f"Phase 1 : Comptage & positionnement Seeker du {start_date} au {end_d} (~{max_pages * 50} BDC max)",
             progress_pct=5
         )
         self.batches.append(record)
@@ -2788,6 +2789,7 @@ class IngestionBatchManager:
             pass
 
         start_time = datetime.now()
+        seeker_meta: Dict[str, Any] = {}
 
         async def on_progress(event_type: str, data: Dict[str, Any]):
             if self._abort_requested:
@@ -2801,13 +2803,21 @@ class IngestionBatchManager:
 
             if phase == "plan":
                 record.progress_pct = 10
-                record.push_event("plan", data.get("step_description") or f"Plan validé ({pages} pages)", level="info")
+                record.push_event("plan", data.get("step_description") or f"Plan validé ({max_pages} pages)", level="info")
             elif phase == "discovery":
                 record.progress_pct = 20
                 if "cards_count" in data:
                     record.cards_scraped += data["cards_count"]
                 if "cards" in data:
                     record.queued_items = data["cards"]
+                if event_type == "seeker_positioned":
+                    seeker_meta.update({
+                        "start_page": data.get("start_page"),
+                        "total_pages": data.get("total_pages"),
+                        "db_count": data.get("db_count"),
+                        "portal_total": data.get("portal_total"),
+                        "probes": data.get("probes"),
+                    })
                 if data.get("step_description"):
                     record.push_event("discovery", data["step_description"], level="info")
             elif event_type == "bdc_loading":
@@ -2862,22 +2872,37 @@ class IngestionBatchManager:
                     record.first_bdc_id = data["first_bdc_id"]
                 if data.get("last_bdc_id"):
                     record.last_bdc_id = data["last_bdc_id"]
+                seeker_meta.update({
+                    k: data.get(k)
+                    for k in ("start_page", "last_page_scanned", "next_start_page", "last_date_reached", "portal_total")
+                    if data.get(k) is not None
+                })
 
         try:
-            logger.info(f"[BatchManager] Starting historical batch {batch_id} ({start_date} -> {end_d}, max {max_pages} pages)...")
+            logger.info(
+                f"[BatchManager] Starting historical batch {batch_id} "
+                f"({start_date} -> {end_d}, max {max_pages} pages, start_page={start_page}, auto_seek={auto_seek})..."
+            )
             await run_historical_crawl_cycle(
                 start_date=start_date,
                 end_date=end_d,
                 max_pages=max_pages,
                 send_emails=send_emails,
                 progress_callback=on_progress,
-                is_aborted_callback=lambda: self._abort_requested
+                is_aborted_callback=lambda: self._abort_requested,
+                start_page=start_page,
+                auto_seek=auto_seek,
+                batch_id=batch_id,
             )
 
             duration = (datetime.now() - start_time).total_seconds()
             record.completed_at = datetime.now()
             record.duration_seconds = duration
-            record.pages_completed = max_pages
+            sp_val = int(seeker_meta.get("start_page") or start_page or 1)
+            lp_val = int(seeker_meta.get("last_page_scanned") or 0)
+            record.pages_completed = max(0, lp_val - sp_val + 1) if lp_val >= sp_val else max_pages
+            if seeker_meta:
+                record.reconciliation_summary = {"seeker": seeker_meta, "start_date": start_date, "end_date": end_d}
 
             if self._abort_requested:
                 record.status = "aborted"
