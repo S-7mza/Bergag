@@ -1334,9 +1334,24 @@ class BuyerRadar:
                     item["art91_classification_source"] = "yaml_accepted"
                     item["art91_is_tentative"] = False
             else:
-                code = "unresolved"
-                label = "Non classé Annexe 4 (à mapper dans art91_mappings.yaml)"
-                macro = "À mapper"
+                u_macro = str(item.get("unresolved_macro") or "").strip()
+                u_slug = u_macro.lower()
+                if u_slug == "travaux":
+                    code = "unresolved_travaux"
+                    label = "Autres travaux (nature exacte à préciser)"
+                    macro = "Travaux"
+                elif u_slug == "fournitures":
+                    code = "unresolved_fournitures"
+                    label = "Autres fournitures (nature exacte à préciser)"
+                    macro = "Fournitures"
+                elif u_slug == "services":
+                    code = "unresolved_services"
+                    label = "Autres services (nature exacte à préciser)"
+                    macro = "Services"
+                else:
+                    code = "unresolved"
+                    label = "Autres prestations (nature non précisée)"
+                    macro = "À préciser"
                 is_unres = True
                 item["art91_classification_source"] = "unresolved"
                 item["art91_is_tentative"] = True
@@ -1388,14 +1403,14 @@ class BuyerRadar:
                 "confirmed_spent_mad": round(confirmed_spent, 2),
                 "tentative_spent_mad": round(tentative_spent, 2),
                 "total_spent_mad": round(spent, 2),
-                "cap_mad": LEGAL_BDC_ANNUAL_CEILING_MAD,
-                "remaining_mad": remaining,
-                "exhaustion_pct": exhaustion_pct,
-                "cap_status": _line_cap_status(spent),
+                "cap_mad": None if grp["is_unresolved"] else LEGAL_BDC_ANNUAL_CEILING_MAD,
+                "remaining_mad": None if grp["is_unresolved"] else remaining,
+                "exhaustion_pct": None if grp["is_unresolved"] else exhaustion_pct,
+                "cap_status": "unclassified" if grp["is_unresolved"] else _line_cap_status(spent),
                 **conc,
                 "bdcs": sorted_bdcs,
             })
-        art91_yaml_lines.sort(key=lambda x: (1 if x["is_unresolved"] else 0, -x["exhaustion_pct"], -x["total_spent_mad"]))
+        art91_yaml_lines.sort(key=lambda x: (1 if x["is_unresolved"] else 0, -(float(x["exhaustion_pct"]) if x["exhaustion_pct"] is not None else -1.0), -x["total_spent_mad"]))
         overall_conc = _compute_concentration_metrics(all_bdcs)
         ao_conc = _compute_concentration_metrics(ao_awards)
         matching_ligne_label = classify_award_nature(title_hint) if (title_hint and title_hint.strip()) else None
@@ -1817,7 +1832,7 @@ class BuyerRadar:
             coverage_rows = []
         art91_monitor = compute_art91_monitor(all_bdcs, fiscal_year=target_year, coverage_rows=coverage_rows)
         classified_lines = [ln for ln in art91_yaml_lines if not ln.get("is_unresolved")]
-        unresolved_line = next((ln for ln in art91_yaml_lines if ln.get("is_unresolved")), None)
+        unresolved_lines = [ln for ln in art91_yaml_lines if ln.get("is_unresolved")]
         cancelled_bdcs_count = sum(
             1 for x in all_bdcs
             if str(x.get("record_lifecycle_status") or "").lower() in ("cancelled", "superseded", "duplicate")
@@ -1857,8 +1872,8 @@ class BuyerRadar:
                 sum(1 for b in (ln.get("bdcs") or []) if b.get("art91_is_tentative"))
                 for ln in classified_lines
             ),
-            "unresolved_count": int(unresolved_line.get("bdc_count") or 0) if unresolved_line else 0,
-            "unresolved_mad": round(float(unresolved_line.get("total_spent_mad") or 0.0), 2) if unresolved_line else 0.0,
+            "unresolved_count": sum(int(ln.get("bdc_count") or 0) for ln in unresolved_lines),
+            "unresolved_mad": round(sum(float(ln.get("total_spent_mad") or 0.0) for ln in unresolved_lines), 2),
             "hors_champ_count": len(art91_hors_champ_items),
             "hors_champ_mad": round(sum(float(x.get("amount_ttc") or 0.0) for x in art91_hors_champ_items), 2),
             "cancelled_count": cancelled_bdcs_count,

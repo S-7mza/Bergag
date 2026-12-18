@@ -1,3 +1,5 @@
+import pytest
+
 from src.engine.art91_mapping import load_art91_mappings, match_annexe4_signals
 
 
@@ -182,8 +184,108 @@ def test_annexe4_closed_avis_wave_precision_and_recall():
         ("Achat de produits d'impression pour le compte du Ministère de l'Agriculture", "", "annexe4_fourn_it_logiciels"),
         ("Fourniture de graines, plants et fleurs", "", "annexe4_trav_espaces_verts"),
         ("Fourniture de matériel hydraulique.", "", "annexe4_fourn_equipements_techniques_industriels"),
+        ("Fourniture, installation et mise en service des tableaux interactifs.", "", "annexe4_fourn_it_logiciels"),
+        ("Réabonnement annuel pour droit d’accès à SAGE.", "", "annexe4_fourn_it_logiciels"),
+        ("Campagne publicitaire", "", "annexe4_serv_impression_evenementiel"),
+        ("Fourniture et installation d’un logiciel de correction automatique de QCM.", "", "annexe4_fourn_it_logiciels"),
+        ("Travaux divers d’impression", "", "annexe4_serv_impression_evenementiel"),
+        ("Travaux divers de réparation, de réfection, de fourniture et d’installation de plusieurs équipements endommagés.", "", "annexe4_trav_amenagement_entretien"),
+        ("Préparation TOEFL.", "", "annexe4_serv_etudes_conseil_formation"),
+        ("Achat de produits de traitement de la piscine de l’ISCAE-Casablanca.", "", "annexe4_fourn_hygiene_desinfection"),
+        ("Achat ouvrages", "", "annexe4_fourn_bureau_papeterie"),
+        ("Fourniture et installation de portes.", "", "annexe4_trav_amenagement_entretien"),
+        ("Entretien, maintenance et configuration du système téléphonique, et transfert de compétences, incluant les équipements nécessaires à son bon fonctionnement.", "", "annexe4_serv_entretien_clim_elec"),
+        ("Billet Paris Orly - Casablanca – Paris Orly.", "", "annexe4_serv_transport_courrier"),
     ]
     for title, desig, expected in cases:
         res = match_annexe4_signals(f"{title} {desig}".strip(), cat, title_text=title, designations_text=desig or None)
         assert res is not None, f"Still unclassified: {title}"
         assert res["code"] == expected, f"{title} -> {res['code']} (expected {expected})"
+
+
+@pytest.mark.asyncio
+async def test_unresolved_annexe4_groups_are_structured_without_yaml_jargon_or_fake_500k_cap():
+    """Any genuinely unmapped BDCs must group cleanly by macro nature with no art91_mappings.yaml leak and no fake %/500k ceiling."""
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    import uuid
+    from src.engine.buyer_radar import BuyerRadar
+
+    now = datetime(2026, 6, 15, tzinfo=timezone.utc)
+    buyer = "Institut Test Unresolved"
+    aw1 = SimpleNamespace(
+        id=uuid.uuid4(),
+        reference="UNRES-1",
+        award_type="bdc",
+        title_raw="Achat d'articles divers lot A",
+        buyer_name_raw=buyer,
+        winner_name="STE A",
+        amount_ttc=600_000.0,
+        devis_received_count=4,
+        published_at=now,
+        status="Attribué",
+        sector_slug="autre",
+        tender_id=None,
+        compound_ref_key=None,
+        tax_basis="ttc",
+        record_lifecycle_status="active",
+        amount_status="published",
+        authority_scope_key="unresolved",
+        legal_nature_code=None,
+        legal_nature_source=None,
+        legal_nature_match_status=None,
+    )
+    aw2 = SimpleNamespace(
+        id=uuid.uuid4(),
+        reference="UNRES-2",
+        award_type="bdc",
+        title_raw="Prestation d'appui divers lot B",
+        buyer_name_raw=buyer,
+        winner_name="STE B",
+        amount_ttc=120_000.0,
+        devis_received_count=3,
+        published_at=now,
+        status="Attribué",
+        sector_slug="autre",
+        tender_id=None,
+        compound_ref_key=None,
+        tax_basis="ttc",
+        record_lifecycle_status="active",
+        amount_status="published",
+        authority_scope_key="unresolved",
+        legal_nature_code=None,
+        legal_nature_source=None,
+        legal_nature_match_status=None,
+    )
+
+    sess = AsyncMock()
+    sess.execute.side_effect = [
+        MagicMock(all=MagicMock(return_value=[SimpleNamespace(yr=2026)])),
+        MagicMock(all=MagicMock(return_value=[(aw1, "bdc", None, None, None), (aw2, "bdc", None, None, None)])),
+        MagicMock(all=MagicMock(return_value=[])),
+        MagicMock(scalar=MagicMock(return_value=0)),
+        MagicMock(scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))),
+    ]
+
+    prof = await BuyerRadar(sess).get_buyer_dossier(buyer, year=2026, source_type="bdc")
+    assert prof["found"] is True
+    unres = [ln for ln in (prof.get("art91_yaml_lines") or []) if ln.get("is_unresolved")]
+    assert len(unres) == 2
+    by_code = {ln["legal_nature_code"]: ln for ln in unres}
+    assert "unresolved_fournitures" in by_code
+    assert "unresolved_services" in by_code
+    for ln in unres:
+        assert "art91_mappings.yaml" not in ln["ligne_label"]
+        assert "À mapper" not in ln["macro_category"]
+        assert ln["exhaustion_pct"] is None
+        assert ln["remaining_mad"] is None
+        assert ln["cap_mad"] is None
+        assert ln["cap_status"] == "unclassified"
+    assert prof["art91_summary"]["unresolved_count"] == 2
+    assert prof["art91_summary"]["unresolved_mad"] == 720_000.0
+
+    radar_html = Path("src/api/templates/pages/radar.html").read_text(encoding="utf-8")
+    assert "Hors plafond · À préciser" in radar_html
+    assert "Plafond N/A (mixte)" in radar_html

@@ -2620,25 +2620,29 @@
                                                   x-text="lg.macro_category"></span>
                                             <span class="font-bold text-white leading-snug" x-text="lg.ligne_label"></span>
                                         </div>
-                                        <span class="font-mono font-bold text-amber-300 shrink-0" x-text="lg.exhaustion_pct + '%'"></span>
+                                        <span x-show="!lg.is_unresolved && lg.exhaustion_pct != null"
+                                              class="font-mono font-bold text-amber-300 shrink-0" x-text="(lg.exhaustion_pct || 0) + '%'"></span>
+                                        <span x-show="lg.is_unresolved"
+                                              class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 shrink-0 whitespace-nowrap">Hors plafond · À préciser</span>
                                     </div>
-                                    <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
-                                        <div class="h-full rounded-full" :class="lg.exhaustion_pct >= 80 ? 'bg-amber-400' : 'bg-emerald-400'"
-                                             :style="'width:' + Math.min(100, lg.exhaustion_pct) + '%'"></div>
+                                    <div x-show="!lg.is_unresolved" class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden">
+                                        <div class="h-full rounded-full" :class="(lg.exhaustion_pct || 0) >= 80 ? 'bg-amber-400' : 'bg-emerald-400'"
+                                             :style="'width:' + Math.min(100, lg.exhaustion_pct || 0) + '%'"></div>
                                     </div>
                                     <div class="grid grid-cols-3 gap-2 text-[10px] font-mono text-slate-400 pt-0.5">
-                                        <span x-text="formatCompactMad(lg.total_spent_mad) + ' / 500k'"></span>
-                                        <span class="text-center text-emerald-400"
-                                              :title="selectedBuyer.art91_monitor && !selectedBuyer.art91_monitor.coverage_sufficient ? 'Basé sur les BDC collectés (couverture annuelle partielle)' : 'Reliquat légal calculé sur couverture complète'"
-                                              x-text="(selectedBuyer.art91_monitor && !selectedBuyer.art91_monitor.coverage_sufficient ? 'Reste observé ~' : 'Reste ') + formatCompactMad(lg.remaining_mad)"></span>
+                                        <span x-text="lg.is_unresolved ? (formatCompactMad(lg.total_spent_mad) + ' observé') : (formatCompactMad(lg.total_spent_mad) + ' / 500k')"></span>
+                                        <span class="text-center"
+                                              :class="lg.is_unresolved ? 'text-slate-400' : 'text-emerald-400'"
+                                              :title="lg.is_unresolved ? 'Regroupement hors ventilation Annexe 4 (le plafond de 500 k DH s’apprécie uniquement par nature homogène)' : (selectedBuyer.art91_monitor && !selectedBuyer.art91_monitor.coverage_sufficient ? 'Basé sur les BDC collectés (couverture annuelle partielle)' : 'Reliquat légal calculé sur couverture complète')"
+                                              x-text="lg.is_unresolved ? 'Plafond N/A (mixte)' : ((selectedBuyer.art91_monitor && !selectedBuyer.art91_monitor.coverage_sufficient ? 'Reste observé ~' : 'Reste ') + formatCompactMad(lg.remaining_mad))"></span>
                                         <span class="text-right" x-text="lg.bdc_count + ' BDC · ' + (lg.distinct_winners_count || 0) + ' sté(s)'"></span>
                                     </div>
-                                    <div x-show="(lg.tentative_spent_mad || 0) > 0"
+                                    <div x-show="!lg.is_unresolved && (lg.tentative_spent_mad || 0) > 0"
                                          class="flex flex-wrap items-center gap-2 text-[10px] font-mono pt-0.5">
                                         <span class="text-emerald-300" x-text="'✓ Confirmé : ' + formatCompactMad(lg.confirmed_spent_mad || 0)"></span>
                                         <span class="text-amber-300" x-text="'· À vérifier : ' + formatCompactMad(lg.tentative_spent_mad || 0)"></span>
                                     </div>
-                                    <div x-show="lg.is_unresolved && (lg.macro_breakdown || []).length > 0"
+                                    <div x-show="lg.is_unresolved && (lg.macro_breakdown || []).length > 1"
                                          class="flex flex-wrap items-center gap-1.5 text-[10px] pt-0.5">
                                         <template x-for="mb in (lg.macro_breakdown || [])" :key="'mb-' + mb.macro">
                                             <span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-mono"

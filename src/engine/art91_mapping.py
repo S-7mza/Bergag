@@ -574,17 +574,24 @@ def detect_title_action(title_text: Optional[str]) -> Optional[str]:
 
     if re.search(r"\b(?:affermage|gestion\s+deleguee|occupation\s+du\s+domaine\s+public|concession)\b", head):
         return "concession"
+    if re.search(r"\b(?:travaux\s+(?:divers\s+)?d['\s]?(?:impression|edition)|prestations?\s+d['\s]?impression|edition\s+et\s+pose)\b", head):
+        return "service"
     if re.search(
-        r"\b(?:(?:achat|acquisition|fourniture)\s+et\s+(?:pose|installation|mise\s+en\s+service)|"
+        r"\b(?:(?:achat|acquisition|fourniture)[,\s]+et\s+(?:pose|installation|mise\s+en\s+service)|"
         r"travaux\s+d['\s]?installation|installation\s+et\s+mise\s+en\s+service)\b",
         head,
     ):
+        if re.search(r"\b(?:logiciel|progiciel|tableau[x]?\s+interactif[s]?|ecran[s]?\s+interactif[s]?)\b", head) and re.search(
+            r"\b(?:achat|acquisition|fourniture)\b", head
+        ):
+            return "fourniture"
         return "installation"
     if re.search(
         r"\b(?:etudes?\s+(?:techniques?|de\s+diagnostic|geotechniques?|relatives?)|"
         r"mission\s+d['\s]?amoa|assistance\s+a\s+maitrise\s+d['\s]?ouvrage|amoa|"
         r"audit|expertise\s+(?:technique|judiciaire)|leves?\s+topographiques?|"
         r"(?:organisation\s+d['\s]?(?:une?\s+)?)?formations?(?:\s+(?:des|du|continue|sur|en))?|"
+        r"preparation\s+(?:au\s+|de\s+)?(?:toefl|ielts|toeic)|"
         r"renforcement\s+des\s+capacites)\b",
         head,
     ):
@@ -593,11 +600,11 @@ def detect_title_action(title_text: Optional[str]) -> Optional[str]:
         r"^la\s+location\s+d(?:e|u|es|')\b", head
     ):
         return "service"
-    if re.search(r"\b(?:travaux\s+d['\s]?(?:impression|edition)|prestations?\s+d['\s]?impression|edition\s+et\s+pose)\b", head):
-        return "service"
     if (
         re.search(
-            r"\b(?:billet\s+d['\s]?avion|titre\s+de\s+transport|hebergement|hotellerie|restauration|"
+            r"\b(?:billet\s+d['\s]?avion|billet\s+(?:paris|casablanca|aller)|paris\s+orly|transport\s+aerien|"
+            r"titre\s+de\s+transport|hebergement|hotellerie|restauration|"
+            r"campagne\s+(?:publicitaire|de\s+communication)|"
             r"pause[-\s]?cafe|traiteur|stand\s+d['\s]?exposition|grand\s+menage|ceremonie\s+d(?:e|u|es|')|"
             r"production\s+d['\s]?un\s+contenu\s+institutionnel|supports?\s+(?:de\s+communication|pour\s+affichage)|"
             r"(?:amenagement|equipement|fabrication|location)\s+(?:du|de|d['\s]?)\s*(?:deux\s+|un\s+)?stands?|"
