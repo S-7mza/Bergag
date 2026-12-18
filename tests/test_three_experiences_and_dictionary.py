@@ -530,3 +530,15 @@ def test_app_mobile_home_filter_sheet_spacing_and_shadow():
     assert 'aria-label="Type de marché"' in radar_html
     assert "bergag-hero-switcher" in radar_html
     assert "app.css?v=20261217b" in base_html
+
+    # Desktop toolbar keeps only Row 1 visible by default; Row 2 quick pills/selects live inside showAdvancedFilters after Échéances
+    desk_start = html.index("Clean Progressive-Disclosure Filter Bar (Desktop)")
+    adv_start = html.index('x-show="showAdvancedFilters"', desk_start)
+    chips_start = html.index("<!-- Active Filter Chips Bar -->", adv_start)
+    desk_top_row = html[desk_start:adv_start]
+    adv_drawer = html[adv_start:chips_start]
+    for marker in ("⭐ Recommandées", "👍 Confirmées", "🆕 Nouvelles :", "📝 Notes IA : Toutes", "🛡️ Intégrité : Tous"):
+        assert marker not in desk_top_row
+        assert marker in adv_drawer
+    assert adv_drawer.index("Échéances :") < adv_drawer.index("⭐ Recommandées")
+    assert adv_drawer.index("Région / Territoire") < adv_drawer.index("Échéances :")
