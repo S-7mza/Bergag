@@ -2734,6 +2734,8 @@
                     const useProgressiveSteps = postUpdateReload || !hydratedInstant;
                     if (useProgressiveSteps) {
                         this._startFeedProgress();
+                    } else {
+                        this._stopFeedProgress();
                     }
 
                     try {

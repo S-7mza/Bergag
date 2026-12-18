@@ -774,7 +774,7 @@ def test_radar_opportunities_shared_dataset_and_active_cache_plus_progress_ui():
     assert "new AbortController()" in js
     assert "e.name === 'AbortError'" in js
     assert "Étape 1/3" in js and "Étape 2/3" in js and "Étape 3/3" in js
-    assert "/static/js/pages/radar.js?v=20261218a" in html
+    assert "/static/js/pages/radar.js?v=20261218b" in html
     assert "art91InfoOpen" in html
     assert "selectedNiche.verdict_reason" in html
 
@@ -845,3 +845,113 @@ def test_calibrated_verdicts_across_profiles_and_levels():
     )
     non_avoid_regions = [n for n in res_reg["niches"] if n["verdict"] in ("Prioriser", "Explorer", "Surveiller")]
     assert len(non_avoid_regions) >= 2
+
+
+def test_radar_glance_profile_scope_and_lazy_tab_prioritization():
+    """Verify /opportunities/glance forwards scope/profile filtering and radar.js enforces strict active-tab lazy init."""
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from fastapi.testclient import TestClient
+    from src.api.auth import User, get_current_user
+    from src.api.main import app
+    from src.database.session import get_db_session
+
+    it_stat = SimpleNamespace(
+        niche_id="annexe4_fourn_it_hardware_reseau",
+        niche_label="Matériel informatique, logiciels et pièces de rechange",
+        n_awards=120,
+        v_mad=3_500_000.0,
+        p25_mad=15_000.0,
+        p50_mad=32_000.0,
+        p75_mad=75_000.0,
+        q50=6.0,
+        q_mean=6.5,
+        growth_v=0.12,
+        growth_n=0.08,
+        momentum=0.04,
+        hhi=980.0,
+        cr3=0.31,
+        cr10=0.61,
+        n_winners=40,
+        captive_share=0.08,
+        active_buyers=35,
+        repeat_buyer_rate=0.22,
+        top10_buyer_share=0.41,
+        regularity=0.71,
+        timing_state="Normal",
+        payload_json={"monthly": [], "histogram": [], "top_buyers": [], "top_winners": [], "regions": []},
+    )
+    food_stat = SimpleNamespace(
+        niche_id="annexe4_fourn_alimentation_restauration",
+        niche_label="Denrées alimentaires et restauration",
+        n_awards=180,
+        v_mad=5_200_000.0,
+        p25_mad=18_000.0,
+        p50_mad=45_000.0,
+        p75_mad=95_000.0,
+        q50=7.0,
+        q_mean=7.2,
+        growth_v=0.05,
+        growth_n=0.04,
+        momentum=0.01,
+        hhi=750.0,
+        cr3=0.28,
+        cr10=0.55,
+        n_winners=55,
+        captive_share=0.05,
+        active_buyers=48,
+        repeat_buyer_rate=0.30,
+        top10_buyer_share=0.38,
+        regularity=0.75,
+        timing_state="Normal",
+        payload_json={"monthly": [], "histogram": [], "top_buyers": [], "top_winners": [], "regions": []},
+    )
+
+    async def _override_db():
+        mock_sess = AsyncMock()
+        res_rows = MagicMock()
+        res_rows.scalars.return_value.all.return_value = [food_stat, it_stat]
+        res_empty = MagicMock()
+        res_empty.all.return_value = []
+        mock_sess.execute = AsyncMock(side_effect=[res_rows, res_empty])
+        yield mock_sess
+
+    def _override_user():
+        return User(
+            id="u-glance-scope",
+            username="glance@test.ma",
+            full_name="Glance Test",
+            title="Admin",
+            role="admin",
+            avatar_color="#10b981",
+            permissions=["radar:view_all"],
+            email="glance@test.ma",
+        )
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_user] = _override_user
+    try:
+        client = TestClient(app)
+        res = client.get("/api/radar/opportunities/glance?type=bdc&window=12&level=segment&scope=profile&profile_id=it_hardware")
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["meta"]["scope"] == "profile"
+        assert body["meta"]["profile_id"] == "it_hardware"
+        assert len(body["niches"]) == 1
+        assert body["niches"][0]["id"] == "annexe4_fourn_it_hardware_reseau"
+        assert body["niches"][0]["verdict_alignment"] == "core"
+    finally:
+        app.dependency_overrides.clear()
+
+    root = Path(__file__).resolve().parents[1]
+    radar_js = (root / "src/api/static/js/pages/radar.js").read_text(encoding="utf-8")
+    pwa_js = (root / "src/api/static/js/core/pwa.js").read_text(encoding="utf-8")
+    base_html = (root / "src/api/templates/layouts/base.html").read_text(encoding="utf-8")
+
+    assert "_beginActiveRadarLoad()" in radar_js
+    assert "_scheduleSecondaryTabWarm()" in radar_js
+    assert "activeTabOnly: this.mobileTab" in radar_js
+    assert "scope: this.oppFilters.scope || 'profile'" in radar_js
+    assert "__BERGAG_RADAR_ACTIVE_LOADING__" in radar_js and "__BERGAG_RADAR_ACTIVE_LOADING__" in pwa_js
+    assert "/static/js/core/pwa.js?v=20261218c" in base_html

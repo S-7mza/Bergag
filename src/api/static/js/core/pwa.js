@@ -335,6 +335,12 @@
                 radarPrewarmTimer = null;
             }
             const run = () => {
+                if (!force && typeof window !== 'undefined' && window.__BERGAG_RADAR_ACTIVE_LOADING__ && attempt < 6) {
+                    radarPrewarmTimer = setTimeout(() => {
+                        this.scheduleRadarPrewarm({ profile, delayMs: 2200, force, attempt: attempt + 1 });
+                    }, 2200);
+                    return;
+                }
                 const elig = this._resolveRadarEligibility();
                 if (!elig.resolved && attempt < 3) {
                     radarPrewarmTimer = setTimeout(() => {
@@ -356,6 +362,10 @@
 
         async prewarmRadarData({ profile = null, force = false } = {}) {
             if (radarPrewarmInFlight) return false;
+            if (!force && typeof window !== 'undefined' && window.__BERGAG_RADAR_ACTIVE_LOADING__) {
+                this.scheduleRadarPrewarm({ profile, delayMs: 2200, force: false, attempt: 1 });
+                return false;
+            }
             const elig = this._resolveRadarEligibility();
             if (!elig.eligible) return false;
 
@@ -453,7 +463,7 @@
                     await Promise.allSettled(wave1);
                 }
 
-                if (needMkt) {
+                if (needMkt && !(typeof window !== 'undefined' && window.__BERGAG_RADAR_ACTIVE_LOADING__ && !force)) {
                     this.prewarmStatus = { active: true, phase: 'market', label: 'Préchargement Observatoire Marché…' };
                     // Stagger market core vs secondary endpoints so 1st page load avoids a 6-way thundering herd
                     const [sectorOverview, seasonality, activeTargetBuyers] = await Promise.all([
@@ -526,6 +536,10 @@
 
         async prewarmTier2Data({ profile = null, force = false } = {}) {
             if (radarTier2InFlight) return false;
+            if (!force && typeof window !== 'undefined' && window.__BERGAG_RADAR_ACTIVE_LOADING__) {
+                this.scheduleTier2Prewarm({ profile, force: false });
+                return false;
+            }
             const elig = this._resolveRadarEligibility();
             if (!elig.eligible) return false;
 

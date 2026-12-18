@@ -213,12 +213,11 @@ html.light *::selection { background-color: #1d4ed8 !important; color: #ffffff !
 html.light ::-moz-selection,
 html.light *::-moz-selection { background-color: #1d4ed8 !important; color: #ffffff !important; }
 html.light header,
-html.light .bg-\[\#0d111a\],
-html.light .bg-\[\#0e1117\],
-html.light .bg-\[\#0e1117\]\/95,
-html.light .bg-\[\#0f1623\],
-html.light .bg-\[\#11141b\],
-html.light .bg-\[\#111622\],
+html.light [class*="bg-[#0d111a]"],
+html.light [class*="bg-[#0e1117]"],
+html.light [class*="bg-[#0f1623]"],
+html.light [class*="bg-[#11141b]"],
+html.light [class*="bg-[#111622]"],
 html.light [class*="bg-slate-900"],
 html.light [class*="bg-zinc-900"] {
     background-color: #ffffff !important;

@@ -17,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.auth import User, get_current_user, require_role, user_can_access_profile
 from src.database.session import get_db_session
 from src.engine.radar_opportunities import (
+    _build_profile_domain_matcher,
+    _is_niche_domain_aligned,
     _resolve_niche_identity,
     get_annexe4_segment_catalog,
     get_radar_opportunities,
@@ -548,6 +550,8 @@ async def read_radar_opportunities_glance(
     mode: Literal["rolling", "overall", "year", "active"] = Query("rolling", description="Mode temporel"),
     window: int = Query(12, description="Fenêtre d'analyse en mois (6, 12, 24)"),
     level: Literal["sector", "segment", "category", "region"] = Query("segment", description="Niveau d'analyse"),
+    scope: Literal["profile", "all"] = Query("all", description="Périmètre profil ou marché complet"),
+    profile_id: Optional[str] = Query(None, description="Identifiant du profil actif"),
     limit: int = Query(15, ge=5, le=50),
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(require_role(["admin", "analyst"])),
@@ -560,6 +564,17 @@ async def read_radar_opportunities_glance(
 
     win_m = window if window in (6, 12, 24) else 12
     st_clean = "ao" if type == "ao" else "bdc"
+    resolved_pid = (profile_id or getattr(user, "default_profile", None) or "all").strip()
+    eff_scope = "all" if resolved_pid in ("all", "*", "") else scope
+    if eff_scope == "profile" and not user_can_access_profile(user, resolved_pid):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{resolved_pid}'.")
+
+    prof_obj = None
+    if eff_scope == "profile":
+        try:
+            prof_obj = load_profile(resolved_pid)
+        except Exception:
+            prof_obj = None
 
     if mode == "active":
         act_det = await _fetch_active_offers_detail_for_radar(
@@ -567,9 +582,28 @@ async def read_radar_opportunities_glance(
             source_type=st_clean,
             level=level,
             tenant_id=user.tenant_id,
-            profile_id=getattr(user, "default_profile", None) or "all",
+            profile_id=resolved_pid if eff_scope == "profile" else "all",
         )
         sum_map = act_det.get("summary_by_niche") or {}
+        if prof_obj is not None and level in ("sector", "segment"):
+            p_cats, p_prests, p_terms = _build_profile_domain_matcher(prof_obj)
+            seg_cat = get_annexe4_segment_catalog() if level == "segment" else {}
+            scoped_items = [
+                (nid, s) for nid, s in sum_map.items()
+                if _is_niche_domain_aligned(
+                    str(nid),
+                    str((s or {}).get("niche_label") or nid),
+                    level,
+                    prof_obj,
+                    p_cats,
+                    p_prests,
+                    p_terms,
+                    seg_cat,
+                )
+                or int((s or {}).get("go_count") or 0) > 0
+            ]
+            if scoped_items:
+                sum_map = dict(scoped_items)
         ranked_active = sorted(sum_map.items(), key=lambda kv: (-int((kv[1] or {}).get("count") or 0), -float((kv[1] or {}).get("estimated_volume_mad") or 0.0)))[:limit]
         niches_act: List[Dict[str, Any]] = []
         for nid, s in ranked_active:
@@ -581,6 +615,7 @@ async def read_radar_opportunities_glance(
                 "level": level,
                 "ranked": cnt > 0,
                 "verdict": "Explorer",
+                "verdict_alignment": "core" if eff_scope == "profile" else "diversification",
                 "verdict_reason": "Aperçu offres actives instantané (historique & score complet en cours)",
                 "confidence": "Moyenne" if cnt >= 3 else "Faible",
                 "score": min(95.0, 50.0 + cnt * 3.0),
@@ -598,13 +633,14 @@ async def read_radar_opportunities_glance(
                 "cta": {"label": f"Voir les {cnt} offres actives" if cnt > 0 else "Voir les offres actives", "target": f"/offres/{st_clean}", "filters": {}},
             })
         return {
-            "meta": {"glance": True, "type": st_clean, "mode": "active", "window": win_m, "level": level, "active_offers_total": int(act_det.get("total") or 0), "source_rows": len(niches_act)},
+            "meta": {"glance": True, "type": st_clean, "mode": "active", "window": win_m, "level": level, "scope": eff_scope, "profile_id": resolved_pid, "active_offers_total": int(act_det.get("total") or 0), "source_rows": len(niches_act)},
             "brief": [],
             "niches": niches_act,
             "unclassified_clusters": [],
             "data_gaps": [],
         }
 
+    fetch_limit = max(limit, 80) if (prof_obj is not None and level in ("sector", "segment")) else limit
     stmt = (
         select(RadarNicheStat)
         .where(
@@ -613,7 +649,7 @@ async def read_radar_opportunities_glance(
             RadarNicheStat.level == level,
         )
         .order_by(RadarNicheStat.v_mad.desc())
-        .limit(limit)
+        .limit(fetch_limit)
     )
     rows = (await session.execute(stmt)).scalars().all()
     if not rows and win_m != 12:
@@ -625,16 +661,41 @@ async def read_radar_opportunities_glance(
                 RadarNicheStat.level == level,
             )
             .order_by(RadarNicheStat.v_mad.desc())
-            .limit(limit)
+            .limit(fetch_limit)
         )
         rows = (await session.execute(stmt_fb)).scalars().all()
     active_total, active_by_niche = await _count_active_offers_snapshot(session, st_clean, level)
+
+    aligned_ids: set[str] = set()
+    if prof_obj is not None and rows and level in ("sector", "segment"):
+        p_cats, p_prests, p_terms = _build_profile_domain_matcher(prof_obj)
+        seg_cat = get_annexe4_segment_catalog() if level == "segment" else {}
+        for r in rows:
+            nid = str(r.niche_id)
+            if _is_niche_domain_aligned(
+                nid,
+                str(r.niche_label or nid),
+                level,
+                prof_obj,
+                p_cats,
+                p_prests,
+                p_terms,
+                seg_cat,
+            ):
+                aligned_ids.add(nid)
+        if aligned_ids:
+            rows = [r for r in rows if str(r.niche_id) in aligned_ids][:limit]
+        else:
+            rows = rows[:limit]
+    else:
+        rows = rows[:limit]
 
     max_v = max((float(r.v_mad or 0.0) for r in rows), default=1.0) or 1.0
     niches: List[Dict[str, Any]] = []
     for r in rows:
         pjson = r.payload_json if isinstance(r.payload_json, dict) else {}
         nid = str(r.niche_id)
+        is_core = nid in aligned_ids
         v_val = float(r.v_mad or 0.0)
         n_val = int(r.n_awards or 0)
         s_size = min(1.0, v_val / max_v) if max_v > 0 else 0.0
@@ -648,10 +709,11 @@ async def read_radar_opportunities_glance(
             "level": level,
             "ranked": n_val >= 5,
             "verdict": "Explorer",
+            "verdict_alignment": "core" if is_core else "diversification",
             "verdict_reason": "Aperçu marché instantané (score profil & Redis en cours de calcul)",
             "confidence": "Haute" if n_val >= 100 else ("Moyenne" if n_val >= 30 else "Faible"),
             "score": round((0.55 * s_size + 0.45 * s_acc) * 100.0, 1),
-            "subscores": {"size": round(s_size, 3), "access": round(s_acc, 3), "fit": None, "growth": None, "recur": r.regularity},
+            "subscores": {"size": round(s_size, 3), "access": round(s_acc, 3), "fit": (1.0 if is_core else None), "growth": None, "recur": r.regularity},
             "matrix": {
                 "x_accessibility": round(s_acc * 100.0, 1),
                 "y_attractiveness": round(s_size * 100.0, 1),
@@ -723,6 +785,8 @@ async def read_radar_opportunities_glance(
             "type": st_clean,
             "window": win_m,
             "level": level,
+            "scope": eff_scope,
+            "profile_id": resolved_pid,
             "active_offers_total": active_total,
             "source_rows": len(niches),
         },

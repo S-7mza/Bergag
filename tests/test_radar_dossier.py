@@ -798,7 +798,7 @@ def test_radar_browser_history_navigation_support():
         client = TestClient(app)
         radar_html = client.get("/radar").text
         for marker in [
-            "/static/js/pages/radar.js?v=20261217b",
+            "/static/js/pages/radar.js?v=20261218b",
             "radar-sticky-bar",
             "oppFilterSheetOpen",
             "art91InfoOpen",
@@ -1065,7 +1065,7 @@ def test_radar_default_profile_endpoint_and_deduped_filters_popup():
         flt_start = html.index('aria-label="Filtres Observatoire"')
         flt_end = html.index('aria-label="Qualité des données Observatoire"')
         flt_block = html[flt_start:flt_end]
-        assert "Fenêtre temporelle (tous onglets)" in flt_block
+        assert "Ou fenêtre glissante (tous onglets)" in flt_block
         assert "setRadarWindow(w)" in flt_block
         assert "Changer le secteur principal" not in flt_block
         assert "Rechercher une société ou un acheteur" not in flt_block
@@ -1151,7 +1151,7 @@ async def test_radar_background_prewarm_client_and_server_cache(monkeypatch):
         "bergag_radar_opp_last_v2",
         "bergag_radar_market_cache_v1",
         "bergag_radar_profiles_v1",
-        "/api/radar/opportunities?type=bdc&window=12&level=segment",
+        "/api/radar/opportunities?type=bdc&mode=rolling&window=12&level=segment",
         "/api/analytics/competitors?limit=30&page=1&source_type=bdc&sort_by=amount",
         "/api/analytics/buyers?alert=all&source_type=bdc&limit=30",
         "/api/analytics/sector-overview?source_type=bdc",

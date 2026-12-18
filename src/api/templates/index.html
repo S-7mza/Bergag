@@ -11,7 +11,7 @@
     <meta name="robots" content="noindex, nofollow">
     <link rel="manifest" href="/static/manifest.json">
     <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
-    <link rel="stylesheet" href="/static/css/app.css?v=20261217b">
+    <link rel="stylesheet" href="/static/css/app.css?v=20261218d">
     <title>Bergag &bull; Veille Marchés Publics Maroc</title>
     <!-- OG_META_PLACEHOLDER -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2222,7 +2222,7 @@
                         </div>
                     </div>
 
-                    <div class="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
+                    <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
                         <div class="h-full transition-all duration-300 rounded-full bg-gradient-to-r from-emerald-500 to-cyan-400"
                              :style="'width: ' + Math.min(100, Math.max(6, feedProgress.pct || 0)) + '%'"></div>
                     </div>
@@ -2230,7 +2230,7 @@
                     <div class="grid grid-cols-3 gap-1.5 text-[10px]">
                         <template x-for="st in (feedProgress.steps || [])" :key="st.id">
                             <div class="flex items-center justify-between gap-1 px-2 py-1 rounded-lg border truncate"
-                                 :class="st.status === 'done' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : (st.status === 'in_progress' ? 'bg-cyan-500/10 border-cyan-500/35 text-white font-semibold' : 'bg-white/[0.02] border-white/[0.06] text-slate-500')">
+                                 :class="st.status === 'done' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : (st.status === 'in_progress' ? 'bg-cyan-500/10 border-cyan-500/35 text-white font-semibold' : 'bg-slate-800/40 border-white/[0.06] text-slate-400')">
                                 <span class="truncate">
                                     <span x-text="st.status === 'done' ? '✓ ' : (st.status === 'in_progress' ? '⏳ ' : '• ')"></span>
                                     <span x-text="st.label"></span>
