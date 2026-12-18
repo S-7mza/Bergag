@@ -951,13 +951,6 @@
                     </div>
 
                     <a x-show="currentUser.role === 'admin'"
-                       href="/abonnement"
-                       class="px-2 py-1 rounded-lg border bg-emerald-500/10 text-emerald-300 border-emerald-500/25 hover:bg-emerald-500/20 text-[11px] font-semibold transition-colors flex items-center gap-1 whitespace-nowrap"
-                       :title="workspaceOnboarding?.entitlements?.plan_label || 'Mon abonnement B2B'">
-                        <span x-text="workspaceOnboarding?.entitlements?.is_launch_free ? ('Lancement Gratuit' + (workspaceOnboarding?.entitlements?.days_remaining ? ' · J-' + workspaceOnboarding.entitlements.days_remaining : '')) : (workspaceOnboarding?.entitlements?.plan_label || 'Abonnement')"></span>
-                    </a>
-
-                    <a x-show="currentUser.role === 'admin'"
                        :href="currentUser.is_platform_admin ? '/admin/ingestion' : '/admin/profil-entreprise'"
                        class="px-2 py-1 rounded-lg border bg-white/[0.03] text-slate-300 border-white/[0.08] hover:bg-white/[0.07] hover:text-white text-[11px] font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap">
                         <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
@@ -4916,10 +4909,20 @@
                         </div>
                     </div>
 
-                    <a href="/profil" @click="authModalOpen = false"
-                       class="w-full py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-bold text-xs transition-colors border border-emerald-500/30 flex items-center justify-center gap-1.5">
-                        <span>👤 Mon Profil &amp; Préférences</span>
-                    </a>
+                    <div class="space-y-2.5">
+                        <a href="/profil" @click="authModalOpen = false"
+                           class="w-full py-2.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-bold text-xs transition-colors border border-emerald-500/30 flex items-center justify-center gap-1.5">
+                            <span>👤 Mon Profil &amp; Préférences</span>
+                        </a>
+
+                        <a x-show="currentUser.role === 'admin'" x-cloak
+                           href="/abonnement" @click="authModalOpen = false"
+                           class="w-full py-2.5 px-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 font-bold text-xs transition-colors border border-emerald-500/25 flex items-center justify-center gap-1.5"
+                           :title="workspaceOnboarding?.entitlements?.plan_label || 'Mon abonnement B2B'">
+                            <span>✦</span>
+                            <span x-text="workspaceOnboarding?.entitlements?.is_launch_free ? ('Abonnement · Lancement Gratuit' + (workspaceOnboarding?.entitlements?.days_remaining ? ' (J-' + workspaceOnboarding.entitlements.days_remaining + ')' : '')) : (workspaceOnboarding?.entitlements?.plan_label ? ('Abonnement · ' + workspaceOnboarding.entitlements.plan_label) : 'Abonnement')"></span>
+                        </a>
+                    </div>
 
                     <div class="flex gap-2.5">
                         <button type="button"

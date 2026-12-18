@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261217b"></script>
+<script src="/static/js/pages/radar.js?v=20261218a"></script>
 {% endblock %}
 
 {% block shell %}
@@ -20,23 +20,14 @@
                  :style="`width: ${Math.max(8, Math.min(100, oppProgress.pct || 0))}%`"></div>
         </div>
         <div class="max-w-7xl mx-auto w-full flex items-center justify-between gap-3">
-            <div class="flex items-center gap-2 min-w-0">
-                <button type="button" @click="oppFilterSheetOpen = true"
-                        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950 border border-slate-800 hover:border-slate-700 text-xs text-slate-200 tabular-nums shrink-0 transition-colors">
-                    <span x-text="(oppFilters.window || 12) + ' mois'">12 mois</span>
-                    <span class="text-slate-500">&bull;</span>
-                    <span x-text="oppScopeHeaderSummary()"></span>
-                </button>
-                <!-- Compact Art. 91 Indicator with "+" Trigger (Desktop) -->
-                <button type="button" x-show="radarFilters.sourceType === 'bdc'" x-cloak
-                        @click="art91InfoOpen = true"
-                        aria-label="Afficher le détail de l'indicateur Art. 91"
-                        title="Indicateur Art. 91 (Décret 2-22-431) — Cliquer sur + pour détails"
-                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/35 text-[11px] font-semibold text-amber-200 shrink-0 transition-colors tap-scale">
-                    <span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>
-                    <span>Art. 91 · 500k</span>
-                    <span class="w-4 h-4 rounded-full bg-amber-500/25 border border-amber-400/50 text-amber-100 font-black inline-flex items-center justify-center leading-none">+</span>
-                </button>
+            <!-- Inline BDC | AO Segmented Switch (Strict Separation) -->
+            <div class="inline-flex rounded-xl bg-slate-950 border border-slate-800 p-0.5 text-xs font-semibold shrink-0" role="group" aria-label="Type de marché">
+                <button type="button" @click="setContractScope('bdc')"
+                        :class="oppFilters.type === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'text-slate-400 border border-transparent'"
+                        class="min-h-[36px] px-3 rounded-lg transition-colors">BDC</button>
+                <button type="button" @click="setContractScope('ao')"
+                        :class="oppFilters.type === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-slate-400 border border-transparent'"
+                        class="min-h-[36px] px-3 rounded-lg transition-colors">AO</button>
             </div>
 
             <!-- Desktop Primary 3 CTA View Buttons -->
@@ -65,16 +56,6 @@
             </div>
 
             <div class="flex items-center gap-1.5 shrink-0">
-                <!-- Inline BDC | AO Segmented Switch (Strict Separation) -->
-                <div class="inline-flex rounded-xl bg-slate-950 border border-slate-800 p-0.5 text-xs font-semibold" role="group" aria-label="Type de marché">
-                    <button type="button" @click="setContractScope('bdc')"
-                            :class="oppFilters.type === 'bdc' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'text-slate-400 border border-transparent'"
-                            class="min-h-[36px] px-3 rounded-lg transition-colors">BDC</button>
-                    <button type="button" @click="setContractScope('ao')"
-                            :class="oppFilters.type === 'ao' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-slate-400 border border-transparent'"
-                            class="min-h-[36px] px-3 rounded-lg transition-colors">AO</button>
-                </div>
-
                 <button type="button"
                         @click="oppFilterSheetOpen = true"
                         aria-label="Ouvrir les filtres et la recherche"
@@ -141,7 +122,7 @@
                 <button type="button" @click="oppFilterSheetOpen = true"
                         class="min-h-[36px] px-3 rounded-xl bg-[#11141b] border border-white/[0.09] text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 tabular-nums tap-scale shrink-0">
                     <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
-                    <span x-text="(oppFilters.window || 12) + ' mois'">12 mois</span>
+                    <span x-text="oppModePeriodLabel()">12 mois</span>
                 </button>
                 <button type="button" x-show="radarFilters.sourceType === 'bdc'" x-cloak
                         @click="art91InfoOpen = true"
@@ -386,9 +367,51 @@
         <!-- 1. Décision de la semaine (immediately visible within 160px of top on 390x844, M1) -->
         <section aria-label="Décision de la semaine" class="space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Décision de la semaine</h2>
-                <!-- Inline Granularity & Scope Switcher -->
+                <div class="flex items-center gap-2.5 flex-wrap">
+                    <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Décision de la semaine</h2>
+                    <!-- Compact Art. 91 Indicator with "+" Trigger (Desktop, beside Décision de la semaine) -->
+                    <button type="button" x-show="radarFilters.sourceType === 'bdc'" x-cloak
+                            @click="art91InfoOpen = true"
+                            aria-label="Afficher le détail de l'indicateur Art. 91"
+                            title="Indicateur Art. 91 (Décret 2-22-431) — Cliquer sur + pour détails"
+                            class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/35 text-[11px] font-semibold text-amber-200 shrink-0 transition-colors tap-scale">
+                        <span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>
+                        <span>Art. 91 · 500k</span>
+                        <span class="w-4 h-4 rounded-full bg-amber-500/25 border border-amber-400/50 text-amber-100 font-black inline-flex items-center justify-center leading-none">+</span>
+                    </button>
+                </div>
+                <!-- Inline 3-Mode Selector + Granularity & Scope Switcher -->
                 <div class="flex flex-wrap items-center gap-1.5">
+                    <div class="inline-flex flex-wrap items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold" role="group" aria-label="Vue temporelle Où jouer">
+                        <button type="button" @click="setOppMode('overall')"
+                                :class="oppFilters.mode === 'overall' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'"
+                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
+                            <span x-show="oppLoading && oppLoadingTarget === 'mode_overall'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
+                            <span>🌐 Situation globale</span>
+                        </button>
+                        <button type="button" @click="setOppMode('year')"
+                                :class="oppFilters.mode === 'year' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
+                            <span x-show="oppLoading && oppLoadingTarget === 'mode_year'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
+                            <span>📅 Année complète</span>
+                        </button>
+                        <select x-show="oppFilters.mode === 'year'" x-cloak
+                                :value="oppFilters.year"
+                                @change="setOppMode('year', $event.target.value)"
+                                aria-label="Choisir l'année complète"
+                                class="min-h-[28px] mx-0.5 px-2 rounded-md bg-slate-900 border border-indigo-500/40 text-indigo-200 text-[11px] font-bold tabular-nums outline-none cursor-pointer">
+                            <template x-for="yr in oppAvailableYears()" :key="'opp-yr-' + yr">
+                                <option :value="yr" x-text="yr" :selected="Number(oppFilters.year) === Number(yr)"></option>
+                            </template>
+                        </select>
+                        <button type="button" @click="setOppMode('active')"
+                                :class="oppFilters.mode === 'active' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-300 hover:text-white'"
+                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
+                            <span x-show="oppLoading && oppLoadingTarget === 'mode_active'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
+                            <span>⚡ Offres actives</span>
+                        </button>
+                    </div>
+
                     <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold" role="group" aria-label="Granularité d'analyse">
                         <button type="button" @click="setOppGranularity('segment')"
                                 :class="oppFilters.level === 'segment' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
@@ -692,7 +715,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <button type="button" @click="dataQualityOpen = !dataQualityOpen"
                                 class="min-h-[36px] text-left text-slate-300 hover:text-white font-medium tabular-nums"
-                                x-text="'Fiabilité ' + (dataQuality ? Math.round(dataQuality.trust_score || 0) : Math.round(oppData?.meta?.reliability || 0)) + ' % · ' + formatPctFr(oppData?.meta?.classified_share, true) + ' classées · ' + (oppFilters.window || 12) + ' mois'"></button>
+                                x-text="'Fiabilité ' + (dataQuality ? Math.round(dataQuality.trust_score || 0) : Math.round(oppData?.meta?.reliability || 0)) + ' % · ' + formatPctFr(oppData?.meta?.classified_share, true) + ' classées · ' + oppModePeriodLabel()"></button>
                         <button type="button" x-show="(oppData?.unclassified_clusters || []).length > 0"
                                 @click="oppClustersOpen = !oppClustersOpen"
                                 class="min-h-[36px] px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-amber-300"
@@ -738,6 +761,8 @@
                             <span class="text-lg font-bold text-white tabular-nums shrink-0" x-text="selectedNiche.score !== null ? (Math.round(selectedNiche.score) + '/100') : '—'"></span>
                         </div>
 
+                        <!-- Historical Scorecard Body (Overall / Full Year / Rolling) -->
+                        <div x-show="oppFilters.mode !== 'active'" class="space-y-4">
                         <!-- 5 Score Breakdown Bars -->
                         <div x-show="selectedNiche.subscores" class="space-y-1.5 text-xs">
                             <template x-for="item in [
@@ -854,10 +879,17 @@
 
                         <!-- Action Buttons -->
                         <div class="grid grid-cols-1 gap-2 pt-2 border-t border-slate-800">
+                            <button type="button"
+                                    x-show="(selectedNiche.active_offers_count || 0) > 0"
+                                    @click="openNicheActiveMode(selectedNiche)"
+                                    class="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                                <span x-text="'⚡ Ouvrir les ' + (selectedNiche.active_offers_count || 0) + ' offres actives ici'"></span>
+                            </button>
                             <a :href="nicheOfferUrl(selectedNiche)"
-                               class="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                               :class="(selectedNiche.active_offers_count || 0) > 0 ? 'bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200' : 'bg-emerald-600 hover:bg-emerald-500 text-white'"
+                               class="w-full min-h-[40px] px-4 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5">
                                 <span x-text="selectedNiche.cta?.label || 'Voir les offres actives'"></span>
-                                <span aria-hidden="true">→</span>
+                                <span aria-hidden="true">↗</span>
                             </a>
                             <div class="grid grid-cols-2 gap-2">
                                 <button type="button" @click="followNiche(selectedNiche)"
@@ -868,6 +900,10 @@
                                         x-text="oppFilters.level === 'segment' ? 'Ignorer ce segment' : 'Ignorer ce secteur'"></button>
                             </div>
                         </div>
+                        </div>
+
+                        <!-- Dedicated Active Avis & AO Cockpit -->
+                        {% include "partials/_radar_active_offers_cockpit.html" %}
                     </div>
                 </template>
             </aside>
@@ -946,11 +982,23 @@
 
             <div class="space-y-3.5 text-xs">
                 <div>
-                    <span class="block font-semibold text-slate-300 mb-1.5">Fenêtre temporelle (tous onglets)</span>
+                    <span class="block font-semibold text-slate-300 mb-1.5">Mode d'analyse « Où jouer ? »</span>
+                    <div class="grid grid-cols-3 gap-2 mb-2">
+                        <button type="button" @click="oppFilters.mode = 'overall'"
+                                :class="oppFilters.mode === 'overall' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
+                                class="min-h-[40px] rounded-xl border font-semibold">🌐 Global</button>
+                        <button type="button" @click="oppFilters.mode = 'year'; oppFilters.year = oppFilters.year || oppAvailableYears()[0]"
+                                :class="oppFilters.mode === 'year' ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
+                                class="min-h-[40px] rounded-xl border font-semibold">📅 Année</button>
+                        <button type="button" @click="oppFilters.mode = 'active'"
+                                :class="oppFilters.mode === 'active' ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold' : 'bg-slate-950 text-slate-300 border-slate-800'"
+                                class="min-h-[40px] rounded-xl border font-semibold">⚡ Actives</button>
+                    </div>
+                    <span class="block font-semibold text-slate-400 text-[11px] mb-1.5">Ou fenêtre glissante (tous onglets)</span>
                     <div class="grid grid-cols-3 gap-2">
                         <template x-for="w in [6, 12, 24]" :key="'win-' + w">
                             <button type="button" @click="setRadarWindow(w)"
-                                    :class="Number(oppFilters.window) === w ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
+                                    :class="oppFilters.mode === 'rolling' && Number(oppFilters.window) === w ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-950 text-slate-300 border-slate-800'"
                                     class="min-h-[44px] rounded-xl border font-semibold tabular-nums"
                                     x-text="w + ' mois'"></button>
                         </template>
@@ -1121,6 +1169,7 @@
                         </button>
                     </div>
 
+                    <div x-show="oppFilters.mode !== 'active'" class="space-y-4">
                     <!-- 5 Score Breakdown Bars -->
                     <div x-show="selectedNiche.subscores" class="space-y-1.5 text-xs bg-slate-950 p-3 rounded-2xl border border-slate-800">
                         <template x-for="item in [
@@ -1230,10 +1279,17 @@
                     </div>
 
                     <div class="grid grid-cols-1 gap-2 pt-2 border-t border-slate-800">
+                        <button type="button"
+                                x-show="(selectedNiche.active_offers_count || 0) > 0"
+                                @click="openNicheActiveMode(selectedNiche)"
+                                class="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                            <span x-text="'⚡ Ouvrir les ' + (selectedNiche.active_offers_count || 0) + ' offres actives ici'"></span>
+                        </button>
                         <a :href="nicheOfferUrl(selectedNiche)"
-                           class="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                           :class="(selectedNiche.active_offers_count || 0) > 0 ? 'bg-slate-950 border border-slate-700 text-slate-200' : 'bg-emerald-600 text-white'"
+                           class="w-full min-h-[44px] px-4 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5">
                             <span x-text="selectedNiche.cta?.label || 'Voir les offres actives'"></span>
-                            <span aria-hidden="true">→</span>
+                            <span aria-hidden="true">↗</span>
                         </a>
                         <div class="grid grid-cols-2 gap-2">
                             <button type="button" @click="followNiche(selectedNiche)"
@@ -1244,6 +1300,9 @@
                                     x-text="oppFilters.level === 'segment' ? 'Ignorer ce segment' : 'Ignorer ce secteur'"></button>
                         </div>
                     </div>
+                    </div>
+
+                    {% include "partials/_radar_active_offers_cockpit.html" %}
                 </div>
             </template>
         </div>

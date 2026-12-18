@@ -3,11 +3,20 @@ import unicodedata
 from typing import Tuple, List, Optional
 from src.profiles.schema import CompanyProfileSchema
 
+_APOSTROPHE_TRANS = str.maketrans({
+    "\u2019": "'",  # ’
+    "\u2018": "'",  # ‘
+    "\u02bc": "'",  # ʼ
+    "\u2032": "'",  # ′
+    "`": "'",
+})
+
 def strip_accents(text: str) -> str:
-    """Normalizes text by removing diacritics / accents (e.g. matériel -> materiel)"""
+    """Normalizes text by normalizing apostrophes, removing diacritics/accents, and lowercasing."""
     if not text:
         return ""
-    nfkd = unicodedata.normalize('NFKD', text)
+    cleaned = text.translate(_APOSTROPHE_TRANS)
+    nfkd = unicodedata.normalize('NFKD', cleaned)
     return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
 
 def tokenize(text: str) -> set[str]:
@@ -33,6 +42,31 @@ def _get_neg_pattern(term: str) -> re.Pattern:
         pat = re.compile(rf'\b{re.escape(term)}(?:s|x|es|e)?\b', re.IGNORECASE)
         _NEG_PATTERN_CACHE[term] = pat
     return pat
+
+
+def matches_normalized_term(
+    term_norm: str,
+    norm_text: str,
+    tokens: Optional[set[str]] = None,
+) -> bool:
+    """Matches a normalized single/multi-word trigger against normalized text with word-boundary fallback."""
+    if not term_norm or not norm_text:
+        return False
+    if " " in term_norm:
+        if _get_lexical_pattern(term_norm).search(norm_text):
+            return True
+        trig_words = [w for w in term_norm.split() if len(w) > 2]
+        return bool(
+            trig_words
+            and all(
+                (tokens is not None and w in tokens) or _get_lexical_pattern(w).search(norm_text)
+                for w in trig_words
+            )
+        )
+    return bool(
+        (tokens is not None and term_norm in tokens)
+        or _get_lexical_pattern(term_norm).search(norm_text)
+    )
 
 class LexicalMatcher:
     """
@@ -84,23 +118,9 @@ class LexicalMatcher:
             matched = False
             for trigger in triggers:
                 trig_norm = strip_accents(trigger).strip()
-                if not trig_norm:
-                    continue
-
-                if " " in trig_norm:
-                    if _get_lexical_pattern(trig_norm).search(norm_tender):
-                        matched = True
-                        break
-                    # Multi-word token subset match with word boundaries
-                    trig_words = [w for w in trig_norm.split() if len(w) > 2]
-                    if trig_words and all(w in tokens or _get_lexical_pattern(w).search(norm_tender) for w in trig_words):
-                        matched = True
-                        break
-                else:
-                    # Single word / acronym: MUST match on exact word boundaries, never raw substring
-                    if trig_norm in tokens or _get_lexical_pattern(trig_norm).search(norm_tender):
-                        matched = True
-                        break
+                if matches_normalized_term(trig_norm, norm_tender, tokens):
+                    matched = True
+                    break
 
             if matched:
                 matched_weight += item_weight

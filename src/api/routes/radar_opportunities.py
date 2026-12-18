@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth import User, get_current_user, require_role, user_can_access_profile
@@ -23,8 +23,8 @@ from src.engine.radar_opportunities import (
     normalize_buyer_region,
 )
 from src.engine.competitor_radar import classify_award_sector, sector_catalog_version
-from src.models.profile import ProfileAlertSubscription
-from src.models.tender import Tender
+from src.models.profile import CompanyProfile, ProfileAlertSubscription, ProfileMatch, UserTenderAction
+from src.models.tender import AoDetail, Buyer, Tender
 from src.profiles.loader import load_profile
 
 logger = logging.getLogger(__name__)
@@ -66,6 +66,7 @@ async def _save_ignored_niches(tenant_id: str, profile_id: str, ignored_list: Li
 
 _ACTIVE_OFFERS_TTL_SECONDS = 300.0
 _ACTIVE_OFFERS_CACHE: Dict[str, Tuple[float, int, Dict[str, int]]] = {}
+_ACTIVE_OFFERS_DETAIL_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 _ACTIVE_OFFERS_LOCKS: Dict[str, asyncio.Lock] = {}
 _OPP_ROUTE_LOCKS: Dict[str, asyncio.Lock] = {}
 
@@ -73,6 +74,7 @@ _OPP_ROUTE_LOCKS: Dict[str, asyncio.Lock] = {}
 def clear_radar_opportunities_route_cache() -> None:
     """Clears in-process active-offers snapshot cache when ingestion or mappings update."""
     _ACTIVE_OFFERS_CACHE.clear()
+    _ACTIVE_OFFERS_DETAIL_CACHE.clear()
 
 
 async def _count_active_offers_snapshot(
@@ -173,10 +175,361 @@ async def _count_active_offers_snapshot(
         return 0, {}
 
 
+async def _fetch_active_offers_detail_for_radar(
+    session: AsyncSession,
+    *,
+    source_type: str,
+    level: str,
+    tenant_id: Any,
+    profile_id: str,
+    use_cache: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Loads currently open BDC or AO tenders with profile relevance & pipeline flags, grouped by niche."""
+    from collections import defaultdict
+    from datetime import datetime, timezone
+    from src.core.redis_bus import get_radar_cache_epoch
+    from src.core.tenant_context import parse_tenant_uuid
+
+    st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
+    lvl = level if level in ("sector", "segment", "category", "region") else "segment"
+    pid_clean = (profile_id or "all").strip() or "all"
+    cache_enabled = (not os.environ.get("PYTEST_CURRENT_TEST")) if use_cache is None else bool(use_cache)
+    cat_ver = sector_catalog_version()
+    epoch = await get_radar_cache_epoch() if cache_enabled else "test"
+    tid_uuid = parse_tenant_uuid(tenant_id)
+    mem_key = f"actdet:{st_clean}:{lvl}:{tid_uuid}:{pid_clean}:{cat_ver}:{epoch}"
+
+    if cache_enabled:
+        cached = _ACTIVE_OFFERS_DETAIL_CACHE.get(mem_key)
+        if cached and (time.monotonic() - cached[0]) < 120.0:
+            return cached[1]
+
+    now = datetime.now(timezone.utc)
+    stmt = (
+        select(
+            Tender.portal_id,
+            Tender.source_type,
+            Tender.reference,
+            Tender.title,
+            Tender.main_category,
+            Tender.prestation_type,
+            Tender.normalized_region,
+            Tender.normalized_city,
+            Tender.execution_location,
+            Tender.published_at,
+            Tender.deadline_at,
+            Tender.line_item_count,
+            Tender.attachment_available,
+            Buyer.official_name.label("buyer_name"),
+            AoDetail.estimation_mad,
+            AoDetail.caution_provisoire_mad,
+            AoDetail.procedure_type,
+            AoDetail.visite_obligatoire,
+            AoDetail.portal_detail_url,
+        )
+        .outerjoin(Buyer, Tender.buyer_id == Buyer.id)
+        .outerjoin(AoDetail, AoDetail.tender_id == Tender.portal_id)
+        .where(
+            Tender.status == "active",
+            Tender.source_type == st_clean,
+            Tender.deadline_at >= now,
+        )
+        .order_by(Tender.deadline_at.asc())
+    )
+    rows = (await session.execute(stmt)).all()
+
+    portal_ids: List[int] = []
+    for r in rows:
+        pid_val = getattr(r, "portal_id", None)
+        if pid_val is not None:
+            portal_ids.append(int(pid_val))
+
+    scores_map: Dict[int, Tuple[float, str]] = {}
+    if portal_ids and pid_clean not in ("all", "*"):
+        try:
+            cp_id = (
+                await session.execute(
+                    select(CompanyProfile.id).where(
+                        CompanyProfile.tenant_id == tid_uuid,
+                        or_(
+                            CompanyProfile.profile_slug == pid_clean,
+                            CompanyProfile.profile_name == pid_clean,
+                        ),
+                    ).limit(1)
+                )
+            ).scalar_one_or_none()
+            if cp_id is not None:
+                pm_rows = (
+                    await session.execute(
+                        select(
+                            ProfileMatch.tender_id,
+                            ProfileMatch.overall_score,
+                            ProfileMatch.decision_recommendation,
+                        ).where(
+                            ProfileMatch.tenant_id == tid_uuid,
+                            ProfileMatch.profile_id == cp_id,
+                            ProfileMatch.tender_id.in_(portal_ids),
+                        )
+                    )
+                ).all()
+                for tid_val, sc_val, dec_val in pm_rows:
+                    scores_map[int(tid_val)] = (float(sc_val or 0.0), str(dec_val or "CONSIDER"))
+        except Exception:
+            pass
+
+    pipeline_map: Dict[int, str] = {}
+    if portal_ids:
+        try:
+            act_rows = (
+                await session.execute(
+                    select(UserTenderAction.tender_id, UserTenderAction.action)
+                    .where(
+                        UserTenderAction.tenant_id == tid_uuid,
+                        UserTenderAction.tender_id.in_(portal_ids),
+                    )
+                    .order_by(UserTenderAction.actioned_at.asc())
+                )
+            ).all()
+            for tid_val, act_val in act_rows:
+                pipeline_map[int(tid_val)] = str(act_val)
+        except Exception:
+            pass
+
+    seg_cat = get_annexe4_segment_catalog() if lvl == "segment" else None
+    seg_cache: Optional[Dict[Any, Any]] = {} if lvl == "segment" else None
+    sec_labels: Optional[Dict[str, str]] = {} if lvl == "sector" else None
+
+    offers_by_niche: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    niche_labels_map: Dict[str, str] = {}
+    buyers_by_niche: Dict[str, set[str]] = defaultdict(set)
+    counts_by_niche: Dict[str, int] = defaultdict(int)
+    urgent_by_niche: Dict[str, int] = defaultdict(int)
+    go_by_niche: Dict[str, int] = defaultdict(int)
+    consider_by_niche: Dict[str, int] = defaultdict(int)
+    score_sum_by_niche: Dict[str, float] = defaultdict(float)
+    score_cnt_by_niche: Dict[str, int] = defaultdict(int)
+    est_sum_by_niche: Dict[str, float] = defaultdict(float)
+    est_cnt_by_niche: Dict[str, int] = defaultdict(int)
+
+    for r in rows:
+        pid_raw = getattr(r, "portal_id", None)
+        if pid_raw is None:
+            continue
+        portal_id = int(pid_raw)
+        title = str(getattr(r, "title", None) or "")
+        main_cat = getattr(r, "main_category", None)
+        prest = getattr(r, "prestation_type", None)
+        n_reg = getattr(r, "normalized_region", None)
+        n_city = getattr(r, "normalized_city", None)
+        exec_loc = getattr(r, "execution_location", None)
+        region_norm = normalize_buyer_region(n_reg, n_city, exec_loc)
+
+        sec_res = classify_award_sector(title, main_category=main_cat)
+        nid, nlabel, is_unc = _resolve_niche_identity(
+            {
+                "title": title,
+                "prestation_type": prest,
+                "main_category": main_cat,
+                "sector_slug": sec_res.get("slug"),
+                "category": main_cat or prest,
+                "region": region_norm,
+            },
+            lvl,
+            sec_labels,
+            seg_cat,
+            seg_cache,
+        )
+        if is_unc or not nid:
+            continue
+
+        niche_labels_map[nid] = nlabel
+        dl = getattr(r, "deadline_at", None)
+        if isinstance(dl, datetime):
+            dl_utc = dl if dl.tzinfo is not None else dl.replace(tzinfo=timezone.utc)
+            hours_left = round(max(0.0, (dl_utc - now).total_seconds() / 3600.0), 1)
+            dl_iso = dl_utc.isoformat()
+        else:
+            hours_left = None
+            dl_iso = None
+        pub = getattr(r, "published_at", None)
+        pub_iso = (pub if pub.tzinfo is not None else pub.replace(tzinfo=timezone.utc)).isoformat() if isinstance(pub, datetime) else None
+
+        is_urgent = bool(hours_left is not None and hours_left <= 72.0)
+        sc_pair = scores_map.get(portal_id)
+        m_score = round(sc_pair[0], 1) if sc_pair is not None else None
+        verdict = sc_pair[1] if sc_pair is not None else None
+
+        raw_est = getattr(r, "estimation_mad", None)
+        est_mad = float(raw_est) if raw_est is not None and float(raw_est) > 0 else None
+        raw_caution = getattr(r, "caution_provisoire_mad", None)
+        caution_mad = float(raw_caution) if raw_caution is not None and float(raw_caution) > 0 else None
+        buyer_name = str(getattr(r, "buyer_name", None) or "Organisme Public")
+        p_url = str(getattr(r, "portal_detail_url", None) or "").strip()
+        if not p_url:
+            p_url = (
+                f"https://www.marchespublics.gov.ma/index.php?page=entreprise.EntrepriseDetailsConsultation&refConsultation={portal_id}"
+                if st_clean == "ao"
+                else f"https://www.marchespublics.gov.ma/bdc/entreprise/consultation/show/{portal_id}"
+            )
+
+        offer_item = {
+            "portal_id": portal_id,
+            "source_type": st_clean,
+            "reference": str(getattr(r, "reference", None) or ""),
+            "title": title,
+            "buyer_name": buyer_name,
+            "region": region_norm or n_reg or "",
+            "city": str(n_city or exec_loc or ""),
+            "category": str(main_cat or ""),
+            "prestation_type": str(prest or ""),
+            "published_at": pub_iso,
+            "deadline_at": dl_iso,
+            "hours_left": hours_left,
+            "is_urgent_72h": is_urgent,
+            "line_item_count": int(getattr(r, "line_item_count", 0) or 0),
+            "attachment_available": bool(getattr(r, "attachment_available", False)),
+            "match_score": m_score,
+            "decision_verdict": verdict,
+            "estimation_mad": est_mad,
+            "caution_provisoire_mad": caution_mad,
+            "procedure_type": str(getattr(r, "procedure_type", None) or ("AOO" if st_clean == "ao" else "BDC")),
+            "visite_obligatoire": bool(getattr(r, "visite_obligatoire", False)),
+            "portal_url": p_url,
+            "detail_url": f"/{'ao' if st_clean == 'ao' else 'avis'}/{portal_id}",
+            "prep_url": f"/dossier/{portal_id}/preparer",
+            "pipeline_action": pipeline_map.get(portal_id),
+        }
+        offers_by_niche[nid].append(offer_item)
+        counts_by_niche[nid] += 1
+        if is_urgent:
+            urgent_by_niche[nid] += 1
+        if verdict == "GO" or (m_score is not None and m_score >= 80):
+            go_by_niche[nid] += 1
+        elif verdict == "CONSIDER" or (m_score is not None and m_score >= 50):
+            consider_by_niche[nid] += 1
+        if m_score is not None:
+            score_sum_by_niche[nid] += m_score
+            score_cnt_by_niche[nid] += 1
+        if est_mad is not None and est_mad > 0:
+            est_sum_by_niche[nid] += est_mad
+            est_cnt_by_niche[nid] += 1
+        if buyer_name:
+            buyers_by_niche[nid].add(buyer_name)
+
+    summary_by_niche: Dict[str, Dict[str, Any]] = {}
+    for nid, cnt in counts_by_niche.items():
+        sc_cnt = score_cnt_by_niche.get(nid, 0)
+        summary_by_niche[nid] = {
+            "count": cnt,
+            "niche_label": niche_labels_map.get(nid, nid),
+            "urgent_72h_count": urgent_by_niche.get(nid, 0),
+            "go_count": go_by_niche.get(nid, 0),
+            "consider_count": consider_by_niche.get(nid, 0),
+            "avg_score": round(score_sum_by_niche[nid] / sc_cnt, 1) if sc_cnt > 0 else None,
+            "estimated_volume_mad": round(est_sum_by_niche[nid], 2) if est_cnt_by_niche.get(nid, 0) > 0 else None,
+            "estimation_source": "ao_estimation" if st_clean == "ao" and est_cnt_by_niche.get(nid, 0) > 0 else "none",
+            "active_buyers_count": len(buyers_by_niche.get(nid, set())),
+        }
+
+    payload = {
+        "total": sum(counts_by_niche.values()),
+        "counts_by_niche": dict(counts_by_niche),
+        "summary_by_niche": summary_by_niche,
+        "offers_by_niche": dict(offers_by_niche),
+    }
+    if cache_enabled:
+        _ACTIVE_OFFERS_DETAIL_CACHE[mem_key] = (time.monotonic(), payload)
+    return payload
+
+
+@router.get("/opportunities/active-offers")
+async def read_radar_niche_active_offers(
+    type: Literal["bdc", "ao"] = Query("bdc", description="Type de marché strictement séparé: bdc ou ao"),
+    level: Literal["sector", "segment", "category", "region"] = Query("segment", description="Niveau d'analyse"),
+    niche_id: str = Query(..., min_length=1, max_length=160, description="Identifiant du segment/secteur/région"),
+    profile_id: Optional[str] = Query(None, description="Profil pour calcul de pertinence"),
+    q: Optional[str] = Query(None, description="Filtre texte sur objet, référence ou acheteur"),
+    filter: Literal["all", "go", "urgent"] = Query("all", description="Sous-filtre rapide"),
+    sort: Literal["deadline_asc", "score_desc", "amount_desc"] = Query("deadline_asc", description="Ordre de tri"),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Returns currently open Avis (BDC) or AO inside a given Radar niche for immediate pre-sales triage."""
+    from src.engine.radar_opportunities import strip_accents
+
+    resolved_pid = (profile_id or getattr(user, "default_profile", None) or "all").strip()
+    if resolved_pid not in ("all", "*") and not user_can_access_profile(user, resolved_pid):
+        raise HTTPException(status_code=403, detail=f"Accès refusé au profil '{resolved_pid}'.")
+
+    detail = await _fetch_active_offers_detail_for_radar(
+        session,
+        source_type=type,
+        level=level,
+        tenant_id=user.tenant_id,
+        profile_id=resolved_pid,
+    )
+    nid_clean = niche_id.strip()
+    offers = list((detail.get("offers_by_niche") or {}).get(nid_clean) or [])
+    summary = (detail.get("summary_by_niche") or {}).get(nid_clean) or {
+        "count": len(offers),
+        "niche_label": nid_clean,
+        "urgent_72h_count": sum(1 for o in offers if o.get("is_urgent_72h")),
+        "go_count": sum(1 for o in offers if o.get("decision_verdict") == "GO" or (o.get("match_score") or 0) >= 80),
+        "consider_count": 0,
+        "avg_score": None,
+        "estimated_volume_mad": None,
+        "estimation_source": "none",
+        "active_buyers_count": len({o.get("buyer_name") for o in offers if o.get("buyer_name")}),
+    }
+
+    if filter == "go":
+        offers = [o for o in offers if o.get("decision_verdict") == "GO" or (o.get("match_score") or 0) >= 75]
+    elif filter == "urgent":
+        offers = [o for o in offers if o.get("is_urgent_72h")]
+
+    if q and q.strip():
+        q_norm = strip_accents(q.strip())
+        offers = [
+            o for o in offers
+            if q_norm in strip_accents(o.get("title") or "")
+            or q_norm in strip_accents(o.get("buyer_name") or "")
+            or q_norm in strip_accents(o.get("reference") or "")
+            or q_norm in strip_accents(o.get("city") or "")
+        ]
+
+    if sort == "score_desc":
+        offers.sort(key=lambda o: (float(o.get("match_score") if o.get("match_score") is not None else -1.0), -(o.get("hours_left") or 99999)), reverse=True)
+    elif sort == "amount_desc":
+        offers.sort(key=lambda o: (float(o.get("estimation_mad") or 0.0), int(o.get("line_item_count") or 0)), reverse=True)
+    else:
+        offers.sort(key=lambda o: (o.get("hours_left") if o.get("hours_left") is not None else 999999.0))
+
+    return {
+        "meta": {
+            "type": type,
+            "level": level,
+            "niche_id": nid_clean,
+            "niche_label": summary.get("niche_label") or nid_clean,
+            "profile_id": resolved_pid,
+            "total": int(summary.get("count") or len(offers)),
+            "filtered_count": len(offers),
+            "urgent_72h_count": int(summary.get("urgent_72h_count") or 0),
+            "go_count": int(summary.get("go_count") or 0),
+            "avg_score": summary.get("avg_score"),
+            "estimated_volume_mad": summary.get("estimated_volume_mad"),
+            "estimation_source": summary.get("estimation_source") or "none",
+            "active_buyers_count": int(summary.get("active_buyers_count") or 0),
+        },
+        "offers": offers,
+    }
+
+
 @router.get("/opportunities")
 async def read_radar_opportunities(
     response: Response,
     type: Literal["bdc", "ao"] = Query("bdc", description="Type de marché strictement séparé: bdc ou ao"),
+    mode: Literal["rolling", "overall", "year", "active"] = Query("rolling", description="Mode temporel: rolling (6/12/24m), overall (tout l'historique), year (année complète), active (offres ouvertes)"),
+    year: Optional[int] = Query(None, ge=2020, le=2035, description="Année civile (quand mode=year)"),
     window: int = Query(12, description="Fenêtre d'analyse en mois (6, 12, 24)"),
     level: Literal["sector", "segment", "category", "region"] = Query("segment", description="Niveau d'analyse: segment, sector, category, region"),
     scope: Literal["profile", "all"] = Query("profile", description="Périmètre: profile (Mes secteurs) ou all (Tous)"),
@@ -218,7 +571,7 @@ async def read_radar_opportunities(
     radar_epoch = await get_radar_cache_epoch() if use_cache else "test"
     response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
     cache_key = (
-        f"bergag:radar:e:{radar_epoch}:opp:v2:{user.tenant_id}:{resolved_pid}:{type}:{window}:{level}:{scope}:"
+        f"bergag:radar:e:{radar_epoch}:opp:v3:{user.tenant_id}:{resolved_pid}:{type}:{mode}:{year or 'd'}:{window}:{level}:{scope}:"
         f"{margin_pct or 'd'}:{hours_per_bid or 'd'}:{hourly_cost_mad or 'd'}:{cat_ver}:{len(ignored_ids)}"
     )
     if use_cache:
@@ -233,12 +586,28 @@ async def read_radar_opportunities(
             if isinstance(cached, dict) and "niches" in cached:
                 return cached
 
-        active_total, active_by_niche = await _count_active_offers_snapshot(session, type, level)
+        active_summary_by_niche = None
+        if mode == "active":
+            act_det = await _fetch_active_offers_detail_for_radar(
+                session,
+                source_type=type,
+                level=level,
+                tenant_id=user.tenant_id,
+                profile_id=resolved_pid,
+            )
+            active_total = int(act_det.get("total") or 0)
+            active_by_niche = act_det.get("counts_by_niche") or {}
+            active_summary_by_niche = act_det.get("summary_by_niche") or {}
+        else:
+            active_total, active_by_niche = await _count_active_offers_snapshot(session, type, level)
+
         res = await get_radar_opportunities(
             session,
             profile=active_profile,
             source_type=type,
             window_months=int(window),
+            mode=mode,
+            year=year,
             level=level,
             scope=scope,
             search_query=q,
@@ -246,6 +615,7 @@ async def read_radar_opportunities(
             hours_per_bid=hours_per_bid,
             hourly_cost_mad=hourly_cost_mad,
             active_offers_by_niche=active_by_niche or None,
+            active_offers_summary_by_niche=active_summary_by_niche,
         )
 
         # Filter out user-ignored niches cleanly from primary list while preserving ignored list in meta
@@ -334,7 +704,7 @@ async def prewarm_radar_opportunities_cache(
 
                 ignored_ids = await _load_ignored_niches(tid_str, resolved_pid)
                 cache_key = (
-                    f"bergag:radar:e:{radar_epoch}:opp:v2:{tid_str}:{resolved_pid}:{st}:{window}:{lvl}:"
+                    f"bergag:radar:e:{radar_epoch}:opp:v3:{tid_str}:{resolved_pid}:{st}:rolling:d:{window}:{lvl}:"
                     f"{scope_val}:d:d:d:{cat_ver}:{len(ignored_ids)}"
                 )
                 try:

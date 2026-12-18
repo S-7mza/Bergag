@@ -558,6 +558,13 @@ class AIAvisDiagnostician:
         Dynamic Profile-Driven AI Engine: builds semantic pillars from any YAML profile's
         catalog, macro_filters, and negative_constraints with zero external API calls.
         """
+        from src.engine.lexical_matcher import (
+            _get_neg_pattern,
+            matches_normalized_term,
+            strip_accents,
+            tokenize,
+        )
+
         title = (tender_data.get("title") or "").strip()
         prestation = (tender_data.get("prestation_type") or "").strip()
         buyer_name = (tender_data.get("buyer_name") or "Acheteur Public").strip()
@@ -565,12 +572,15 @@ class AIAvisDiagnostician:
         line_items = tender_data.get("line_items", []) or []
 
         corpus_parts = [title, prestation]
-        item_texts = []
+        item_texts: List[str] = []
         for it in line_items:
             d = f"{it.get('designation') or ''} {it.get('technical_specs') or ''}".strip()
             corpus_parts.append(d)
-            item_texts.append(d.lower())
-        full_text = " ".join(corpus_parts).lower()
+            item_texts.append(strip_accents(d))
+        title_norm = strip_accents(title)
+        title_tokens = tokenize(title_norm)
+        full_text = strip_accents(" ".join(corpus_parts))
+        full_tokens = tokenize(full_text)
 
         red_flags: List[str] = []
         allowed_cats = [c.lower() for c in (getattr(getattr(profile, "macro_filters", None), "categories", None) or [])]
@@ -578,7 +588,10 @@ class AIAvisDiagnostician:
             red_flags.append(f"Catégorie '{category}' hors filtre secteur ({', '.join(allowed_cats)}).")
 
         neg_kws = getattr(getattr(profile, "negative_constraints", None), "keywords", None) or []
-        neg_hits = [kw for kw in neg_kws if kw and kw.lower() in full_text]
+        neg_hits = [
+            kw for kw in neg_kws
+            if kw and strip_accents(kw).strip() and _get_neg_pattern(strip_accents(kw).strip()).search(full_text)
+        ]
         if neg_hits:
             red_flags.append(f"Veto négatif détecté : {', '.join(neg_hits[:4])}")
 
@@ -600,10 +613,16 @@ class AIAvisDiagnostician:
             weight = float(getattr(cat_item, "weight", 1.0) or 1.0)
             total_weight += weight
             terms = [t.strip() for t in [concept, *synonyms] if t and t.strip()]
-            hits = [t for t in terms if re.search(r"\b" + re.escape(t.lower()) + r"\b", full_text)]
+            hits = [
+                t for t in terms
+                if matches_normalized_term(strip_accents(t).strip(), full_text, full_tokens)
+            ]
             if hits:
                 # Title hit gets higher confidence than body-only hit
-                title_hit = any(t.lower() in title.lower() for t in hits)
+                title_hit = any(
+                    matches_normalized_term(strip_accents(t).strip(), title_norm, title_tokens)
+                    for t in hits
+                )
                 c_score = min(100.0, (75.0 if title_hit else 55.0) + min(25.0, (len(hits) - 1) * 10.0))
                 matched_weight += weight * (c_score / 100.0)
                 sub_scores[concept] = round(c_score, 1)
@@ -616,8 +635,8 @@ class AIAvisDiagnostician:
 
         items_matched = 0
         if item_texts and catalog:
-            all_terms = [
-                t.strip().lower()
+            all_terms = list(dict.fromkeys(
+                strip_accents(t).strip()
                 for c in catalog
                 for t in [
                     getattr(c, "label", ""),
@@ -625,10 +644,11 @@ class AIAvisDiagnostician:
                     *(getattr(c, "synonyms_ar", None) or []),
                     *(getattr(c, "technical_keywords", None) or []),
                 ]
-                if t and t.strip()
-            ]
+                if t and t.strip() and strip_accents(t).strip()
+            ))
             for it_txt in item_texts:
-                if any(t in it_txt for t in all_terms):
+                it_tokens = tokenize(it_txt)
+                if any(matches_normalized_term(t_norm, it_txt, it_tokens) for t_norm in all_terms):
                     items_matched += 1
 
         coverage_ratio = (items_matched / len(item_texts)) * 100.0 if item_texts else 0.0

@@ -1053,6 +1053,10 @@ def test_profile_pill_and_auth_modal_synced_across_home_and_other_pages():
         assert "Changer de compte" in html
         assert "Se déconnecter" in html
         assert "Mon Profil &amp; Préférences" in html
+        assert 'href="/abonnement"' in html
+        if url == "/radar":
+            assert "oppScopeHeaderSummary()" not in html
+            assert "Art. 91 · 500k" in html
         if url != "/app":
             assert "$store.app.openAuthModal()" in html
             assert "Quitter" not in html

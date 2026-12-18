@@ -27,7 +27,8 @@
                 <div class="flex flex-wrap items-center gap-1.5">
                     <span x-show="tender.xyz_evaluation"
                           class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold bg-indigo-500/10 border border-indigo-500/30 text-indigo-200"
-                          x-text="'Métier ' + Math.round(tender.xyz_evaluation?.technical_fit_x || 0) + '% · Valeur ' + Math.round(tender.xyz_evaluation?.commercial_value_y || 0) + '% · Gain ' + Math.round(tender.xyz_evaluation?.win_probability_z || 0) + '%'"></span>
+                          title="Pertinence Profil (X) · Valeur Commerciale (Y) · Probabilité de Gain (Z)"
+                          x-text="'Pertinence ' + Math.round(tender.xyz_evaluation?.technical_fit_x || 0) + '% · Valeur ' + Math.round(tender.xyz_evaluation?.commercial_value_y || 0) + '% · Gain ' + Math.round(tender.xyz_evaluation?.win_probability_z || 0) + '%'"></span>
                     <template x-for="(chip, cidx) in parseDecisionNote(tender).chips.filter(c => c.label !== 'Calibrage' && c.label !== 'Swipe' && c.label !== 'Nature')" :key="'mchip-' + cidx">
                         <span class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border bg-slate-900/90 border-slate-700/80 text-slate-300"
                               x-text="chip.label + ' · ' + chip.value"></span>

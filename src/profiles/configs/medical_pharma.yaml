@@ -35,6 +35,7 @@ catalog:
     synonyms_fr:
       - "matériel médical"
       - "materiel medical"
+      - "équipement médical"
       - "échographe"
       - "echographe"
       - "monitoring"
@@ -118,10 +119,12 @@ catalog:
       - "lit d'hospitalisation"
       - "brancard"
       - "fauteuil roulant"
+      - "fauteuil médical"
       - "chariot de soins"
       - "paravent"
       - "pied à perfusion"
       - "table d'examen"
+      - "table d'examen électrique"
     synonyms_ar:
       - "أسرة طبية"
       - "كراسي متحركة"

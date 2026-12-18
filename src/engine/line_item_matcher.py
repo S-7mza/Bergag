@@ -1,23 +1,6 @@
-import re
-import unicodedata
 from typing import Tuple, List, Dict, Any
 from src.profiles.schema import CompanyProfileSchema
-
-def strip_accents(text: str) -> str:
-    """Normalizes text by removing diacritics / accents"""
-    if not text:
-        return ""
-    nfkd = unicodedata.normalize('NFKD', text)
-    return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
-
-_PATTERN_CACHE: Dict[str, re.Pattern] = {}
-
-def _get_compiled_pattern(term: str) -> re.Pattern:
-    pat = _PATTERN_CACHE.get(term)
-    if pat is None:
-        pat = re.compile(rf'\b{re.escape(term)}(?:s|x)?\b', re.IGNORECASE)
-        _PATTERN_CACHE[term] = pat
-    return pat
+from src.engine.lexical_matcher import strip_accents, matches_normalized_term
 
 class LineItemMatcher:
     """
@@ -58,22 +41,8 @@ class LineItemMatcher:
                 hits = 0
                 for trigger in triggers:
                     trig_norm = strip_accents(trigger).strip()
-                    if not trig_norm:
-                        continue
-
-                    if " " in trig_norm:
-                        # Multi-word phrase match (e.g. 'application web')
-                        if _get_compiled_pattern(trig_norm).search(full_item_text):
-                            hits += 1
-                        else:
-                            # Token subset with word boundaries
-                            trig_words = [w for w in trig_norm.split() if len(w) > 2]
-                            if trig_words and all(_get_compiled_pattern(w).search(full_item_text) for w in trig_words):
-                                hits += 1
-                    else:
-                        # Single word / acronym: MUST match on exact word boundaries!
-                        if _get_compiled_pattern(trig_norm).search(full_item_text):
-                            hits += 1
+                    if matches_normalized_term(trig_norm, full_item_text):
+                        hits += 1
 
                 if hits > 0:
                     score = min(1.0, 0.4 + (hits * 0.2)) * cat_sku.weight

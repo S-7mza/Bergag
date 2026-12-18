@@ -774,7 +774,7 @@ def test_radar_opportunities_shared_dataset_and_active_cache_plus_progress_ui():
     assert "new AbortController()" in js
     assert "e.name === 'AbortError'" in js
     assert "Étape 1/3" in js and "Étape 2/3" in js and "Étape 3/3" in js
-    assert "/static/js/pages/radar.js?v=20261217b" in html
+    assert "/static/js/pages/radar.js?v=20261218a" in html
     assert "art91InfoOpen" in html
     assert "selectedNiche.verdict_reason" in html
 

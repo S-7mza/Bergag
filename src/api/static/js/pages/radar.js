@@ -28,7 +28,15 @@ function radarPage() {
         oppLoadingTarget: '',
         oppError: '',
         oppData: { meta: null, brief: [], niches: [], unclassified_clusters: [], data_gaps: [] },
-        oppFilters: { type: 'bdc', window: 12, level: 'segment', scope: 'profile', profileId: '', q: '' },
+        oppFilters: { type: 'bdc', mode: 'rolling', year: new Date().getFullYear(), window: 12, level: 'segment', scope: 'profile', profileId: '', q: '' },
+        nicheActiveOffers: { meta: null, offers: [] },
+        nicheActiveLoading: false,
+        nicheActiveError: '',
+        nicheActiveFilter: 'all',
+        nicheActiveSort: 'deadline_asc',
+        nicheActiveSearch: '',
+        _nicheActiveCache: {},
+        savingActiveOfferActionId: null,
         _oppAbortCtrl: null,
         _oppRequestSeq: 0,
         _oppCache: {},
@@ -854,8 +862,40 @@ function radarPage() {
 
         setRadarWindow(winMonths) {
             const w = [6, 12, 24].includes(Number(winMonths)) ? Number(winMonths) : 12;
+            this.oppFilters.mode = 'rolling';
             this.oppFilters.window = w;
             this.radarFilters.period = `${w}m`;
+        },
+
+        oppAvailableYears() {
+            const yrs = this.oppData?.meta?.available_years;
+            if (Array.isArray(yrs) && yrs.length > 0) return yrs;
+            const curY = new Date().getFullYear();
+            return [curY, curY - 1];
+        },
+
+        oppModePeriodLabel() {
+            const m = this.oppFilters?.mode || 'rolling';
+            if (m === 'overall') return 'Situation globale';
+            if (m === 'year') return `Année ${this.oppFilters?.year || new Date().getFullYear()}`;
+            if (m === 'active') return 'Offres actives';
+            return `${this.oppFilters?.window || 12} mois`;
+        },
+
+        async setOppMode(mode, year = null) {
+            const clean = ['rolling', 'overall', 'year', 'active'].includes(mode) ? mode : 'rolling';
+            this.oppFilters.mode = clean;
+            if (clean === 'year') {
+                const yrs = this.oppAvailableYears();
+                this.oppFilters.year = Number(year) || this.oppFilters.year || yrs[0] || new Date().getFullYear();
+            }
+            await this.fetchOpportunities({ target: 'mode_' + clean });
+        },
+
+        async openNicheActiveMode(niche) {
+            if (niche) this.selectedNiche = niche;
+            this.oppFilters.mode = 'active';
+            await this.fetchOpportunities({ target: 'mode_active' });
         },
 
         oppLevelLabel(lvl = null) {
@@ -919,6 +959,8 @@ function radarPage() {
             const f = this.oppFilters || {};
             return [
                 f.type || 'bdc',
+                f.mode || 'rolling',
+                f.mode === 'year' ? String(f.year || new Date().getFullYear()) : 'd',
                 String(f.window || 12),
                 f.level || 'segment',
                 f.scope || 'profile',
@@ -1043,6 +1085,9 @@ function radarPage() {
                 this.selectedNiche = refreshed || niches.find((n) => n.ranked) || niches[0] || null;
             } else {
                 this.selectedNiche = niches.find((n) => n.ranked) || niches[0] || null;
+            }
+            if (this.oppFilters?.mode === 'active' && this.selectedNiche?.id) {
+                this.fetchNicheActiveOffers(this.selectedNiche);
             }
             if (persistLocal && cacheKey) {
                 this._saveLocalOppCache(cacheKey, data);
@@ -1210,10 +1255,14 @@ function radarPage() {
             try {
                 const params = new URLSearchParams({
                     type: this.oppFilters.type || 'bdc',
+                    mode: this.oppFilters.mode || 'rolling',
                     window: String(this.oppFilters.window || 12),
                     level: this.oppFilters.level || 'segment',
                     scope: this.oppFilters.scope || 'profile',
                 });
+                if (this.oppFilters.mode === 'year' && this.oppFilters.year) {
+                    params.set('year', String(this.oppFilters.year));
+                }
                 if ((this.oppFilters.profileId || '').trim()) {
                     params.set('profile_id', this.oppFilters.profileId.trim());
                 }
@@ -1313,8 +1362,132 @@ function radarPage() {
             this.selectedNiche = niche;
             this.tappedNicheMonth = null;
             this.oppActiveTooltip = '';
+            if (this.oppFilters?.mode === 'active') {
+                this.fetchNicheActiveOffers(niche);
+            }
             if (openMobileSheet && typeof window !== 'undefined' && window.innerWidth < 1024) {
                 this.nicheSheetOpen = true;
+            }
+        },
+
+        async fetchNicheActiveOffers(niche = null, { force = false } = {}) {
+            const target = niche || this.selectedNiche;
+            if (!target || !target.id) {
+                this.nicheActiveOffers = { meta: null, offers: [] };
+                return;
+            }
+            const st = this.oppFilters?.type || 'bdc';
+            const lvl = this.oppFilters?.level || 'segment';
+            const pid = String(this.oppFilters?.profileId || 'all').trim() || 'all';
+            const cKey = `${st}|${lvl}|${target.id}|${pid}`;
+            const cached = this._nicheActiveCache[cKey];
+            if (cached && !force && (Date.now() - cached.ts) < 120000) {
+                this.nicheActiveOffers = cached.data;
+                this.nicheActiveError = '';
+                this.nicheActiveLoading = false;
+                return;
+            }
+            this.nicheActiveLoading = true;
+            this.nicheActiveError = '';
+            try {
+                const params = new URLSearchParams({
+                    type: st,
+                    level: lvl,
+                    niche_id: target.id,
+                    profile_id: pid,
+                });
+                const res = await window.BergagAPI.get('/api/radar/opportunities/active-offers?' + params.toString());
+                if (res && res.ok) {
+                    const data = await res.json();
+                    this._nicheActiveCache[cKey] = { ts: Date.now(), data };
+                    if (this.selectedNiche?.id === target.id) {
+                        this.nicheActiveOffers = data;
+                    }
+                } else {
+                    this.nicheActiveError = `Impossible de charger les offres actives (HTTP ${res?.status || '—'}).`;
+                }
+            } catch (e) {
+                this.nicheActiveError = 'Erreur réseau lors du chargement des offres actives.';
+            } finally {
+                this.nicheActiveLoading = false;
+            }
+        },
+
+        filteredNicheActiveOffers() {
+            let list = Array.isArray(this.nicheActiveOffers?.offers) ? [...this.nicheActiveOffers.offers] : [];
+            if (this.nicheActiveFilter === 'go') {
+                list = list.filter((o) => o.decision_verdict === 'GO' || (o.match_score !== null && o.match_score >= 75));
+            } else if (this.nicheActiveFilter === 'urgent') {
+                list = list.filter((o) => o.is_urgent_72h);
+            }
+            const q = String(this.nicheActiveSearch || '').trim().toLowerCase();
+            if (q) {
+                list = list.filter((o) => {
+                    const hay = `${o.title || ''} ${o.buyer_name || ''} ${o.reference || ''} ${o.city || ''} ${o.region || ''}`.toLowerCase();
+                    return hay.includes(q);
+                });
+            }
+            const sortMode = this.nicheActiveSort || 'deadline_asc';
+            if (sortMode === 'score_desc') {
+                list.sort((a, b) => (Number(b.match_score ?? -1) - Number(a.match_score ?? -1)) || (Number(a.hours_left ?? 99999) - Number(b.hours_left ?? 99999)));
+            } else if (sortMode === 'amount_desc') {
+                list.sort((a, b) => (Number(b.estimation_mad || 0) - Number(a.estimation_mad || 0)) || (Number(b.line_item_count || 0) - Number(a.line_item_count || 0)));
+            } else {
+                list.sort((a, b) => Number(a.hours_left ?? 99999) - Number(b.hours_left ?? 99999));
+            }
+            return list;
+        },
+
+        formatDeadlineCountdown(hoursLeft, isoDate) {
+            if (hoursLeft === null || hoursLeft === undefined) {
+                if (!isoDate) return 'Ouvert';
+                try {
+                    return new Date(isoDate).toLocaleDateString('fr-FR');
+                } catch (e) {
+                    return 'Ouvert';
+                }
+            }
+            const h = Number(hoursLeft);
+            if (h <= 0) return 'Clôture imminente';
+            if (h < 24) return `⏰ ${Math.max(1, Math.round(h))}h`;
+            const days = Math.floor(h / 24);
+            const remH = Math.round(h % 24);
+            if (days < 3) return `⏰ ${days}j ${remH}h`;
+            return `${days}j`;
+        },
+
+        async shortlistActiveOffer(offer) {
+            if (!offer || !offer.portal_id) return;
+            if (offer.pipeline_action) {
+                Alpine.store('app')?.showToast?.(`Déjà dans Mes Dossiers (#${offer.portal_id}).`, 'info');
+                return;
+            }
+            this.savingActiveOfferActionId = offer.portal_id;
+            try {
+                const res = await window.BergagAPI.post('/api/actions', {
+                    profile_id: (this.oppFilters?.profileId && this.oppFilters.profileId !== 'all') ? this.oppFilters.profileId : null,
+                    tender_id: offer.portal_id,
+                    action: 'shortlisted',
+                    tender_metadata: {
+                        reference: offer.reference,
+                        title: offer.title,
+                        buyer_name: offer.buyer_name,
+                        execution_location: offer.city || offer.region || '',
+                        deadline_at: offer.deadline_at,
+                        main_category: offer.category,
+                        match_score: offer.match_score || 75,
+                    },
+                });
+                if (res && res.ok) {
+                    offer.pipeline_action = 'shortlisted';
+                    Alpine.store('app')?.showToast?.(`⭐ Ajouté à Mes Dossiers (#${offer.portal_id}).`, 'success');
+                } else {
+                    Alpine.store('app')?.showToast?.('Impossible d\'ajouter ce dossier au suivi.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app')?.showToast?.('Erreur réseau lors de l\'ajout au suivi.', 'error');
+            } finally {
+                this.savingActiveOfferActionId = null;
             }
         },
 
@@ -1347,6 +1520,12 @@ function radarPage() {
         },
 
         nicheTrendText(niche) {
+            if (this.oppFilters?.mode === 'active') {
+                const asum = niche?.active_summary || {};
+                const cnt = Number(asum.count ?? niche?.active_offers_count ?? 0);
+                const urg = Number(asum.urgent_72h_count || 0);
+                return urg > 0 ? `${cnt} ouvertes · ${urg} <72h` : `${cnt} ouverte${cnt > 1 ? 's' : ''}`;
+            }
             const k = niche?.kpis;
             if (!k) return '—';
             if (k.growth_v !== null && k.growth_v !== undefined) {
@@ -1357,10 +1536,22 @@ function radarPage() {
 
         nicheSummaryLine(niche) {
             const k = niche?.kpis;
+            if (this.oppFilters?.mode === 'active') {
+                const asum = niche?.active_summary || {};
+                const parts = [];
+                if (asum.estimated_volume_mad) {
+                    const estPrefix = asum.estimation_source === 'ao_estimation' ? 'Est. AO ' : 'Est. ';
+                    parts.push(estPrefix + this.formatCompactMad(asum.estimated_volume_mad));
+                }
+                if (asum.go_count > 0) parts.push(`${asum.go_count} pertinente(s)`);
+                if (k?.p50) parts.push('médiane réf. ' + this.formatCompactMad(k.p50));
+                if (asum.active_buyers_count > 0) parts.push(`${asum.active_buyers_count} acheteur(s)`);
+                return parts.join(' · ') || 'Offres ouvertes à consulter';
+            }
             if (!k) return '';
             const parts = [
                 this.formatCompactMad(k.v),
-                'typique ' + this.formatCompactMad(k.p50),
+                'médiane ' + this.formatCompactMad(k.p50),
                 k.q50 ? (Math.round(k.q50) + ' devis') : 'devis —',
             ];
             return parts.join(' · ');
@@ -2359,6 +2550,8 @@ function radarPage() {
             };
             this.oppFilters = {
                 type: 'bdc',
+                mode: 'rolling',
+                year: new Date().getFullYear(),
                 window: 12,
                 level: 'segment',
                 scope: defProf === 'all' ? 'all' : 'profile',
@@ -2854,7 +3047,8 @@ function radarPage() {
             if (this.radarFilters?.nature && this.radarFilters.nature !== 'all') n += 1;
             const win = Number(this.oppFilters?.window || 12);
             const per = this.radarFilters?.period || 'all';
-            if (win !== 12 || (per !== 'all' && per !== '12m')) n += 1;
+            const mode = this.oppFilters?.mode || 'rolling';
+            if (mode !== 'rolling' || win !== 12 || (per !== 'all' && per !== '12m')) n += 1;
             if (this.oppFilters?.level && this.oppFilters.level !== 'segment') n += 1;
             if (this.oppFilters?.scope && this.oppFilters.scope !== 'profile' && (this.oppFilters?.profileId || '') !== 'all') n += 1;
             return n;

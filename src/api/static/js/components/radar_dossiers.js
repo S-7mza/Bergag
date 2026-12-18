@@ -858,7 +858,7 @@ window.BergagDossierMixin = function () {
             const iaRate = tender.ai_matching?.matching_rate ?? (raw.match(/IA:\s*(\d+)%/i)?.[1]);
             const covRate = tender.coverage_score ?? (raw.match(/Bordereau:\s*(\d+)%/i)?.[1]);
             if (iaRate !== undefined && iaRate !== null && iaRate !== '') {
-                chips.push({ label: 'IA', value: `${Math.round(Number(iaRate))}%`, tone: 'indigo' });
+                chips.push({ label: 'Métier IA', value: `${Math.round(Number(iaRate))}%`, tone: 'indigo' });
             }
             if (covRate !== undefined && covRate !== null && covRate !== '') {
                 chips.push({ label: tender.source_type === 'ao' ? 'Lots/Tech' : 'Bordereau', value: `${Math.round(Number(covRate))}%`, tone: 'emerald' });
@@ -890,7 +890,17 @@ window.BergagDossierMixin = function () {
                 }
             }
 
-            let recommendation = String(tender.ai_matching?.strategic_recommendation || '').trim();
+            const aiRec = String(tender.ai_matching?.strategic_recommendation || '').trim();
+            const matchScoreNum = Number(tender.match_score ?? 0);
+            const covNum = Number(covRate ?? 0);
+            const iaNum = Number(iaRate ?? 0);
+            const isCascadePositive = !isHybrid && Boolean(raw) && (
+                matchScoreNum >= 50 || tender.decision_verdict === 'GO' || covNum >= 50
+            );
+            const aiContradictsCascade = isCascadePositive && (
+                iaNum < 45 || /hors cible|ignorer/i.test(aiRec)
+            );
+            let recommendation = aiContradictsCascade ? '' : aiRec;
             if (!recommendation && raw) {
                 if (isHybrid) {
                     let body = raw

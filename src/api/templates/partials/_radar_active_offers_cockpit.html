@@ -1,0 +1,190 @@
+<!-- Cockpit Avant-Vente Actif (Partagé Desktop & Mobile pour mode "Offres actives uniquement") -->
+<div x-show="oppFilters.mode === 'active' && selectedNiche" x-cloak class="space-y-3">
+    <!-- 1. Mini-synthèse en direct du segment -->
+    <div class="grid grid-cols-2 gap-2 text-xs">
+        <div class="p-2.5 rounded-xl bg-slate-950 border border-emerald-500/30">
+            <span class="text-[11px] text-slate-400 block">Ouvertes maintenant</span>
+            <div class="flex items-baseline gap-1.5 mt-0.5">
+                <span class="text-sm font-black text-emerald-300 tabular-nums"
+                      x-text="formatCountFr(nicheActiveOffers.meta?.total ?? selectedNiche.active_summary?.count ?? selectedNiche.active_offers_count ?? 0)"></span>
+                <span class="text-[11px] text-slate-400" x-text="oppFilters.type === 'ao' ? 'AO' : 'Avis BDC'"></span>
+            </div>
+            <div class="text-[11px] font-semibold mt-0.5 tabular-nums"
+                 :class="(nicheActiveOffers.meta?.urgent_72h_count ?? selectedNiche.active_summary?.urgent_72h_count ?? 0) > 0 ? 'text-amber-300' : 'text-slate-500'"
+                 x-text="(nicheActiveOffers.meta?.urgent_72h_count ?? selectedNiche.active_summary?.urgent_72h_count ?? 0) + ' urgente(s) < 72h'"></div>
+        </div>
+
+        <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+            <span class="text-[11px] text-slate-400 block">Volume estimé en jeu</span>
+            <div class="text-sm font-bold text-cyan-300 tabular-nums mt-0.5"
+                 x-text="(selectedNiche.active_summary?.estimated_volume_mad || nicheActiveOffers.meta?.estimated_volume_mad) ? formatCompactMad(selectedNiche.active_summary?.estimated_volume_mad || nicheActiveOffers.meta?.estimated_volume_mad) : 'Sur bordereau'"></div>
+            <div class="text-[11px] text-slate-400 truncate"
+                 x-text="selectedNiche.active_summary?.estimation_source === 'ao_estimation' ? 'Estimations MO publiées' : (selectedNiche.active_summary?.estimation_source === 'bdc_p50_estimate' ? 'Est. sur médiane hist.' : 'Sans prix publié')"></div>
+        </div>
+
+        <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+            <span class="text-[11px] text-slate-400 block">Repère historique</span>
+            <div class="text-sm font-bold text-white tabular-nums mt-0.5"
+                 x-text="selectedNiche.kpis?.p50 ? formatCompactMad(selectedNiche.kpis.p50) : '—'"></div>
+            <div class="text-[11px] text-slate-400 tabular-nums"
+                 x-text="selectedNiche.kpis?.q50 ? ('Méd. · ' + Math.round(selectedNiche.kpis.q50) + ' devis moy.') : 'Médiane historique'"></div>
+        </div>
+
+        <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+            <span class="text-[11px] text-slate-400 block">Acheteurs &amp; Adéquation</span>
+            <div class="text-sm font-bold text-indigo-300 tabular-nums mt-0.5"
+                 x-text="(nicheActiveOffers.meta?.active_buyers_count ?? selectedNiche.active_summary?.active_buyers_count ?? 0) + ' acheteur(s)'"></div>
+            <div class="text-[11px] text-emerald-300 tabular-nums"
+                 x-text="(nicheActiveOffers.meta?.go_count ?? selectedNiche.active_summary?.go_count ?? 0) + ' pertinente(s) ≥ 80 %'"></div>
+        </div>
+    </div>
+
+    <!-- 2. Filtres rapides + Tri + Recherche locale sur les offres actives -->
+    <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5 space-y-2 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-1.5">
+            <div class="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-[11px] font-semibold">
+                <button type="button" @click="nicheActiveFilter = 'all'"
+                        :class="nicheActiveFilter === 'all' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+                        class="px-2.5 py-1 rounded-md transition-colors">Toutes</button>
+                <button type="button" @click="nicheActiveFilter = 'go'"
+                        :class="nicheActiveFilter === 'go' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'"
+                        class="px-2.5 py-1 rounded-md transition-colors">Pertinentes</button>
+                <button type="button" @click="nicheActiveFilter = 'urgent'"
+                        :class="nicheActiveFilter === 'urgent' ? 'bg-amber-600 text-white' : 'text-slate-400 hover:text-white'"
+                        class="px-2.5 py-1 rounded-md transition-colors">Urgentes &lt;72h</button>
+            </div>
+
+            <select x-model="nicheActiveSort" aria-label="Trier les offres actives"
+                    class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-200 outline-none">
+                <option value="deadline_asc">Clôture imminente</option>
+                <option value="score_desc">Pertinence profil</option>
+                <option value="amount_desc" x-text="oppFilters.type === 'ao' ? 'Estimation (Max)' : 'Nb articles (Max)'"></option>
+            </select>
+        </div>
+
+        <input type="search" x-model="nicheActiveSearch"
+               placeholder="Filtrer objet, acheteur, référence ou ville..."
+               class="w-full min-h-[36px] px-3 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-500/50" />
+    </div>
+
+    <!-- 3. Liste des Avis BDC ou AO ouverts -->
+    <div x-show="nicheActiveLoading" class="space-y-2" aria-busy="true">
+        <div class="h-20 rounded-xl bg-slate-950 border border-slate-800 animate-pulse"></div>
+        <div class="h-20 rounded-xl bg-slate-950 border border-slate-800 animate-pulse"></div>
+        <div class="h-20 rounded-xl bg-slate-950 border border-slate-800 animate-pulse"></div>
+    </div>
+
+    <div x-show="!nicheActiveLoading && nicheActiveError" x-cloak class="p-3 rounded-xl bg-rose-950/30 border border-rose-500/35 text-xs text-rose-200 space-y-2">
+        <p x-text="nicheActiveError"></p>
+        <button type="button" @click="fetchNicheActiveOffers(selectedNiche, { force: true })"
+                class="px-3 py-1 rounded-lg bg-rose-500/20 text-white font-semibold text-[11px]">Réessayer</button>
+    </div>
+
+    <div x-show="!nicheActiveLoading && !nicheActiveError && filteredNicheActiveOffers().length === 0" x-cloak
+         class="p-5 rounded-xl bg-slate-950 border border-slate-800 text-center text-xs text-slate-400 space-y-2">
+        <p>Aucune offre active ne correspond à ces sous-filtres.</p>
+        <button type="button" x-show="nicheActiveFilter !== 'all' || nicheActiveSearch"
+                @click="nicheActiveFilter = 'all'; nicheActiveSearch = ''"
+                class="px-3 py-1 rounded-lg bg-slate-800 text-slate-200 font-semibold text-[11px]">Afficher toutes les offres</button>
+    </div>
+
+    <div x-show="!nicheActiveLoading && !nicheActiveError && filteredNicheActiveOffers().length > 0"
+         class="space-y-2 lg:max-h-[54vh] lg:overflow-y-auto lg:pr-1">
+        <template x-for="of in filteredNicheActiveOffers()" :key="'act-off-' + of.portal_id">
+            <article class="p-3 rounded-xl bg-slate-950 border border-slate-800/90 hover:border-slate-700 transition-colors space-y-2 text-xs">
+                <!-- Top Badges Row -->
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border"
+                              :class="of.source_type === 'ao' ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300' : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'"
+                              x-text="of.source_type === 'ao' ? (of.procedure_type || 'AO') : 'BDC'"></span>
+
+                        <span x-show="of.match_score !== null && of.match_score !== undefined"
+                              class="px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border"
+                              :class="(of.decision_verdict === 'GO' || of.match_score >= 80)
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                  : ((of.decision_verdict === 'NO-GO' || of.match_score < 50)
+                                      ? 'bg-slate-800 border-slate-700 text-slate-300'
+                                      : 'bg-amber-500/15 border-amber-500/40 text-amber-300')"
+                              x-text="(window.BergagLabels ? BergagLabels.verdict(of.decision_verdict || (of.match_score >= 80 ? 'GO' : 'CONSIDER')) : 'À étudier') + ' · ' + Math.round(of.match_score) + '%'"></span>
+
+                        <span x-show="of.reference" class="font-mono text-[10px] text-slate-400 truncate max-w-[140px]" x-text="of.reference"></span>
+                    </div>
+
+                    <span class="px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border shrink-0"
+                          :class="of.is_urgent_72h
+                              ? (of.hours_left <= 24 ? 'bg-rose-500/20 border-rose-500/45 text-rose-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300')
+                              : 'bg-slate-900 border-slate-700 text-slate-300'"
+                          x-text="formatDeadlineCountdown(of.hours_left, of.deadline_at)"></span>
+                </div>
+
+                <!-- Title & Buyer -->
+                <div>
+                    <a :href="of.detail_url"
+                       class="font-bold text-slate-100 hover:text-emerald-300 leading-snug line-clamp-2 break-words block transition-colors"
+                       x-text="of.title"></a>
+                    <div class="text-[11px] text-slate-400 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span class="font-medium text-slate-300 truncate max-w-[230px]" x-text="'🏛️ ' + of.buyer_name"></span>
+                        <span x-show="of.city || of.region" x-text="'· 📍 ' + (of.city || of.region)"></span>
+                    </div>
+                </div>
+
+                <!-- Financial / Lines / AO Clauses + Actions -->
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70">
+                    <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                        <template x-if="of.source_type === 'ao'">
+                            <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-300 font-bold"
+                                  x-text="of.estimation_mad ? ('Est. ' + formatCompactMad(of.estimation_mad)) : 'Estimation n.p.'"></span>
+                        </template>
+                        <template x-if="of.source_type === 'ao' && of.caution_provisoire_mad">
+                            <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-amber-300"
+                                  x-text="'Caution ' + formatCompactMad(of.caution_provisoire_mad)"></span>
+                        </template>
+                        <template x-if="of.source_type === 'ao' && of.visite_obligatoire">
+                            <span class="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 font-semibold">Visite oblig.</span>
+                        </template>
+                        <template x-if="of.source_type !== 'ao'">
+                            <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300"
+                                  x-text="of.line_item_count > 0 ? (of.line_item_count + ' article(s)') : 'Détail sur avis'"></span>
+                        </template>
+                        <span x-show="of.attachment_available" class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">📎 PJ</span>
+                    </div>
+
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button"
+                                @click="shortlistActiveOffer(of)"
+                                :disabled="savingActiveOfferActionId === of.portal_id"
+                                :class="of.pipeline_action ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'"
+                                class="px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors"
+                                x-text="of.pipeline_action ? '✓ Retenu' : '⭐ Retenir'"></button>
+                        <a :href="of.prep_url"
+                           class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-indigo-500/35 text-indigo-200 text-[11px] font-semibold">
+                            📝 Préparer
+                        </a>
+                        <a :href="of.detail_url"
+                           class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold">
+                            Ouvrir →
+                        </a>
+                    </div>
+                </div>
+            </article>
+        </template>
+    </div>
+
+    <!-- Bottom Deep-Link & Niche Alert Controls -->
+    <div class="grid grid-cols-1 gap-2 pt-2 border-t border-slate-800">
+        <a :href="nicheOfferUrl(selectedNiche)"
+           class="w-full min-h-[40px] px-4 rounded-xl bg-slate-950 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-bold inline-flex items-center justify-center gap-1.5">
+            <span x-text="selectedNiche.cta?.label || 'Ouvrir toute la liste dans le flux'"></span>
+            <span aria-hidden="true">↗</span>
+        </a>
+        <div class="grid grid-cols-2 gap-2">
+            <button type="button" @click="followNiche(selectedNiche)"
+                    class="min-h-[40px] px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-100"
+                    x-text="followingNiches[selectedNiche.id] ? 'Suivi actif ✓' : (oppFilters.level === 'segment' ? 'Suivre ce segment' : 'Suivre ce secteur')"></button>
+            <button type="button" @click="ignoreNiche(selectedNiche)"
+                    class="min-h-[40px] px-3 rounded-xl bg-slate-950 hover:bg-rose-950/40 border border-slate-700 text-xs font-semibold text-rose-300"
+                    x-text="oppFilters.level === 'segment' ? 'Ignorer ce segment' : 'Ignorer ce secteur'"></button>
+        </div>
+    </div>
+</div>

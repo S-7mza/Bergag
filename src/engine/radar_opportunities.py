@@ -794,6 +794,8 @@ def evaluate_opportunities_from_records(
     profile: Optional[CompanyProfileSchema] = None,
     source_type: str = "bdc",
     window_months: int = 12,
+    mode: str = "rolling",
+    year: Optional[int] = None,
     level: str = "sector",
     scope: str = "profile",
     search_query: Optional[str] = None,
@@ -802,22 +804,39 @@ def evaluate_opportunities_from_records(
     hourly_cost_mad: Optional[float] = None,
     fit_uplift: Optional[float] = None,
     active_offers_by_niche: Optional[Dict[str, int]] = None,
+    active_offers_summary_by_niche: Optional[Dict[str, Dict[str, Any]]] = None,
     now_utc: Optional[datetime] = None,
     config: RadarScoringConfig = DEFAULT_RADAR_CONFIG,
 ) -> Dict[str, Any]:
     """
     Pure, deterministic calculation engine from raw award dicts -> complete `/api/radar/opportunities` payload.
-    Separately testable in memory without DB dependencies, and exact mirror of SQL precomputed inputs.
+    Supports `mode`: `"rolling"` (6/12/24m), `"overall"` (all history), `"year"` (Jan-Dec `year`), and `"active"` (live open Avis/AO).
     """
     st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
+    eff_mode = (mode or "rolling").strip().lower()
+    if eff_mode not in ("rolling", "overall", "year", "active"):
+        eff_mode = "rolling"
     win_m = int(window_months) if int(window_months) in (6, 12, 24) else 12
     lvl = level if level in ("sector", "segment", "category", "region") else "sector"
     scp = "all" if (scope or "profile").strip().lower() == "all" else "profile"
 
     anchor_utc = now_utc or datetime.now(timezone.utc)
     anchor_local = anchor_utc.astimezone(MOROCCO_TZ)
-    w_start = _subtract_months(anchor_local, win_m)
-    w_prev_start = _subtract_months(w_start, win_m)
+    target_year: Optional[int] = None
+    if eff_mode == "year":
+        target_year = int(year) if year is not None else anchor_local.year
+        w_start = datetime(target_year, 1, 1, 0, 0, 0, tzinfo=MOROCCO_TZ)
+        w_end = min(anchor_local, datetime(target_year, 12, 31, 23, 59, 59, tzinfo=MOROCCO_TZ))
+        w_prev_start = datetime(target_year - 1, 1, 1, 0, 0, 0, tzinfo=MOROCCO_TZ)
+    elif eff_mode == "overall":
+        w_start = datetime(1970, 1, 1, 0, 0, 0, tzinfo=MOROCCO_TZ)
+        w_end = anchor_local
+        w_prev_start = w_start
+    else:
+        w_start = _subtract_months(anchor_local, win_m)
+        w_end = anchor_local
+        w_prev_start = _subtract_months(w_start, win_m)
+
     w_3m_start = _subtract_months(anchor_local, 3)
     w_prev_3m_start = _subtract_months(w_3m_start, 12)
     w_prev_3m_end = _subtract_months(anchor_local, 12)
@@ -853,9 +872,9 @@ def evaluate_opportunities_from_records(
             dt_local = raw["dt_local"]
             all_dates.append(dt_local)
             total_valid_status += 1
-            if w_start <= dt_local <= anchor_local:
+            if w_start <= dt_local <= w_end:
                 w_rows.append(raw)
-            elif w_prev_start <= dt_local < w_start:
+            elif eff_mode != "overall" and w_prev_start <= dt_local < w_start:
                 w_prev_rows.append(raw)
             continue
 
@@ -918,9 +937,9 @@ def evaluate_opportunities_from_records(
             "buyer_key": str(b_key),
             "winner_canon": str(w_key),
         }
-        if w_start <= dt_local <= anchor_local:
+        if w_start <= dt_local <= w_end:
             w_rows.append(enriched)
-        elif w_prev_start <= dt_local < w_start:
+        elif eff_mode != "overall" and w_prev_start <= dt_local < w_start:
             w_prev_rows.append(enriched)
 
     # Coverage comparability check (Rule 6) & P99.5 outlier cap (Rule 3)
@@ -928,8 +947,10 @@ def evaluate_opportunities_from_records(
     p995_cap = _percentile(w_amounts_sorted, config.outlier_cap_percentile) if w_amounts_sorted else None
 
     min_db_dt = min(all_dates) if all_dates else None
+    available_years = sorted({dt.year for dt in all_dates}, reverse=True) or [anchor_local.year]
     w_prev_coverage_ok = bool(
-        min_db_dt is not None
+        eff_mode != "overall"
+        and min_db_dt is not None
         and min_db_dt <= (w_prev_start + timedelta(days=45))
         and len(w_prev_rows) >= config.min_sample_size
     )
@@ -938,7 +959,7 @@ def evaluate_opportunities_from_records(
     data_gaps: List[str] = []
     if excluded_amount_count > 0:
         data_gaps.append(f"{excluded_amount_count} attribution(s) sans montant positif ou HT exclue(s) des statistiques financières.")
-    if not w_prev_coverage_ok:
+    if eff_mode != "overall" and not w_prev_coverage_ok:
         data_gaps.append("Historique N-1 incomplet : la croissance annuelle et le momentum sont masqués (n/d) jusqu'au rattrapage complet.")
     if not history_2y_ok:
         data_gaps.append("Moins de 2 années complètes en base : l'indicateur de timing saisonnier est masqué.")
@@ -1000,15 +1021,31 @@ def evaluate_opportunities_from_records(
     classified_share = round(classified_count / total_w_count, 4) if total_w_count > 0 else 0.0
     unclassified_share = round(unclassified_count / total_w_count, 4) if total_w_count > 0 else 0.0
 
-    # Chronological month axis for W
+    # Ensure niches with live active offers appear in active mode even if historical window had 0 awards
+    if eff_mode == "active" and active_offers_summary_by_niche:
+        for a_nid, a_sum in active_offers_summary_by_niche.items():
+            if int(a_sum.get("count") or 0) > 0 and a_nid not in niche_w:
+                niche_w[a_nid] = []
+                niche_labels.setdefault(a_nid, str(a_sum.get("niche_label") or a_nid))
+
+    # Chronological month axis for W (bounded cleanly for overall / year modes)
     month_slots: List[Tuple[int, int]] = []
-    cur = w_start.replace(day=1)
-    end_m = anchor_local.replace(day=1)
+    if eff_mode == "overall":
+        slot_start_dt = max(w_start, min_db_dt or anchor_local)
+        max_slots = 24
+    elif eff_mode == "year":
+        slot_start_dt = w_start
+        max_slots = 12
+    else:
+        slot_start_dt = w_start
+        max_slots = win_m
+    cur = slot_start_dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    end_m = w_end.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     while cur <= end_m:
         month_slots.append((cur.year, cur.month))
         cur = cur.replace(year=cur.year + 1, month=1) if cur.month == 12 else cur.replace(month=cur.month + 1)
-    if len(month_slots) > win_m:
-        month_slots = month_slots[-win_m:]
+    if len(month_slots) > max_slots:
+        month_slots = month_slots[-max_slots:]
 
     # 2. Compute per-niche K1..K17 base + profile stats
     raw_niches: List[Dict[str, Any]] = []
@@ -1235,6 +1272,26 @@ def evaluate_opportunities_from_records(
         ]
         my_regions_share = round(my_reg_v / v_s, 4) if (v_s > 0 and pref_regions_norm and reg_vols) else None
 
+        act_sum = (active_offers_summary_by_niche or {}).get(nid) or {}
+        act_count = int(act_sum.get("count") if "count" in act_sum else ((active_offers_by_niche or {}).get(nid, 0)))
+        act_urgent = int(act_sum.get("urgent_72h_count") or 0)
+        act_go = int(act_sum.get("go_count") or 0)
+        act_consider = int(act_sum.get("consider_count") or 0)
+        act_avg_score = act_sum.get("avg_score")
+        act_buyers = int(act_sum.get("active_buyers_count") or 0)
+        raw_est_vol = act_sum.get("estimated_volume_mad")
+        if raw_est_vol is not None and float(raw_est_vol) > 0:
+            est_vol_mad: Optional[float] = round(float(raw_est_vol), 2)
+            est_source = str(act_sum.get("estimation_source") or ("ao_estimation" if st_clean == "ao" else "published_estimation"))
+        else:
+            p50_ref = p50_addr or p50
+            if p50_ref and p50_ref > 0 and act_count > 0:
+                est_vol_mad = round(float(p50_ref) * act_count, 2)
+                est_source = "bdc_p50_estimate" if st_clean == "bdc" else "p50_estimate"
+            else:
+                est_vol_mad = None
+                est_source = "none"
+
         raw_niches.append({
             "id": nid,
             "label": niche_labels.get(nid, nid),
@@ -1285,7 +1342,17 @@ def evaluate_opportunities_from_records(
             "regions": regions_out,
             "_g_adj": (growth_v * min(1.0, n_prev / 100.0)) if (growth_v is not None and n_prev > 0) else None,
             "_market_v_ratio": market_viability.get("ratio"),
-            "active_offers_count": int((active_offers_by_niche or {}).get(nid, 0)),
+            "active_offers_count": act_count,
+            "active_summary": {
+                "count": act_count,
+                "urgent_72h_count": act_urgent,
+                "go_count": act_go,
+                "consider_count": act_consider,
+                "avg_score": round(float(act_avg_score), 1) if act_avg_score is not None else None,
+                "estimated_volume_mad": est_vol_mad,
+                "estimation_source": est_source,
+                "active_buyers_count": act_buyers,
+            },
         })
 
     # 3. Cross-niche percentile ranking & Opportunity Score across ALL ranked niches (N >= 30)
@@ -1483,16 +1550,90 @@ def evaluate_opportunities_from_records(
         niche["kpis"].pop("v_capped", None)
         niche["kpis"].pop("v_addr_capped", None)
 
-    # Sort ranked first (by score desc, then v_addr desc), insufficient data at bottom
-    raw_niches.sort(
-        key=lambda x: (
-            1 if x["ranked"] else 0,
-            float(x["score"] or -1.0),
-            float(x["kpis"]["v_addr"] or 0.0),
-            x["kpis"]["n"],
-        ),
-        reverse=True,
-    )
+    # In `active` mode: filter to open niches, score by immediate active potential, and sort
+    if eff_mode == "active":
+        active_pool = [n for n in raw_niches if int(n.get("active_offers_count") or 0) > 0]
+        if active_pool:
+            pct_act_cnt = _pct_ranks([float(n["active_summary"]["count"]) for n in active_pool])
+            pct_act_vol = _pct_ranks([float(n["active_summary"].get("estimated_volume_mad") or 0.0) for n in active_pool])
+            for a_idx, n in enumerate(active_pool):
+                asum = n["active_summary"]
+                cnt = int(asum["count"] or 0)
+                go_cnt = int(asum["go_count"] or 0)
+                con_cnt = int(asum["consider_count"] or 0)
+                urg_cnt = int(asum["urgent_72h_count"] or 0)
+                avg_sc = asum.get("avg_score")
+
+                aligned_act = _is_niche_domain_aligned(
+                    n["id"],
+                    n["label"],
+                    lvl,
+                    profile,
+                    profile_cats,
+                    profile_prests,
+                    profile_terms,
+                    segment_catalog=segment_catalog,
+                )
+                s_cnt = float(pct_act_cnt[a_idx] if pct_act_cnt[a_idx] is not None else 0.5)
+                s_vol = float(pct_act_vol[a_idx] if pct_act_vol[a_idx] is not None else 0.35)
+                if avg_sc is not None:
+                    go_ratio = min(1.0, (go_cnt + 0.4 * con_cnt) / max(1.0, float(cnt)))
+                    s_fit_live = min(1.0, 0.65 * (float(avg_sc) / 100.0) + 0.35 * go_ratio + (0.12 if aligned_act else 0.0))
+                else:
+                    hist_fit = float((n.get("kpis") or {}).get("fit") or 0.0)
+                    s_fit_live = max(hist_fit, 0.72 if aligned_act else hist_fit)
+                s_urg = min(1.0, urg_cnt / 4.0)
+
+                act_score = round(100.0 * (0.35 * s_cnt + 0.35 * s_fit_live + 0.15 * s_urg + 0.15 * s_vol), 1)
+                n["historical_score"] = n.get("score")
+                n["ranked"] = True
+                n["score"] = act_score
+                if go_cnt >= 1 or (avg_sc is not None and avg_sc >= 70) or (aligned_act and (urg_cnt >= 1 or cnt >= 3)):
+                    n["verdict"] = "Prioriser"
+                    n["verdict_reason"] = (
+                        f"{go_cnt} offre(s) pertinente(s) · {urg_cnt} urgente(s) <72h"
+                        if (go_cnt > 0 or urg_cnt > 0)
+                        else f"{cnt} avis/AO ouverts alignés sur votre secteur"
+                    )
+                elif cnt >= 3 or (avg_sc is not None and avg_sc >= 50) or aligned_act:
+                    n["verdict"] = "Explorer"
+                    n["verdict_reason"] = (
+                        f"{cnt} offre(s) ouverte(s) · {urg_cnt} urgente(s) <72h"
+                        if urg_cnt > 0
+                        else f"{cnt} offre(s) ouverte(s) à qualifier"
+                    )
+                else:
+                    n["verdict"] = "Surveiller"
+                    n["verdict_reason"] = f"{cnt} offre(s) ouverte(s)"
+                n["verdict_alignment"] = "core" if (aligned_act or go_cnt > 0 or (avg_sc is not None and avg_sc >= 60)) else "diversification"
+                n["subscores"] = {
+                    "size": round(s_cnt, 4),
+                    "access": round(s_urg, 4),
+                    "fit": round(s_fit_live, 4),
+                    "growth": round(s_vol, 4),
+                    "recur": round(min(1.0, float(asum.get("active_buyers_count") or 0) / 10.0), 4),
+                }
+        raw_niches = active_pool
+        raw_niches.sort(
+            key=lambda x: (
+                float(x["score"] or 0.0),
+                int(x["active_summary"].get("go_count") or 0),
+                int(x["active_summary"].get("urgent_72h_count") or 0),
+                int(x.get("active_offers_count") or 0),
+            ),
+            reverse=True,
+        )
+    else:
+        # Sort ranked first (by score desc, then v_addr desc), insufficient data at bottom
+        raw_niches.sort(
+            key=lambda x: (
+                1 if x["ranked"] else 0,
+                float(x["score"] or -1.0),
+                float(x["kpis"]["v_addr"] or 0.0),
+                x["kpis"]["n"],
+            ),
+            reverse=True,
+        )
 
     # Apply scope / search filter without losing full market score context
     filtered_niches = raw_niches
@@ -1504,6 +1645,7 @@ def evaluate_opportunities_from_records(
             or n.get("verdict_alignment") == "core"
             or (n["kpis"]["fit"] >= 0.05)
             or (n["kpis"]["n_addr"] >= 3)
+            or (eff_mode == "active" and int((n.get("active_summary") or {}).get("go_count") or 0) > 0)
         ]
         if scoped:
             filtered_niches = scoped
@@ -1545,6 +1687,8 @@ def evaluate_opportunities_from_records(
         filtered_niches,
         source_type=st_clean,
         window_months=win_m,
+        mode=eff_mode,
+        year=target_year,
         profile_id=resolved_pid,
         level=lvl,
     )
@@ -1552,6 +1696,9 @@ def evaluate_opportunities_from_records(
     return {
         "meta": {
             "type": st_clean,
+            "mode": eff_mode,
+            "year": target_year,
+            "available_years": available_years,
             "window": win_m,
             "level": lvl,
             "scope": scp,
@@ -1624,6 +1771,8 @@ def _build_decision_brief(
     *,
     source_type: str,
     window_months: int,
+    mode: str = "rolling",
+    year: Optional[int] = None,
     profile_id: str,
     level: str = "sector",
 ) -> List[Dict[str, Any]]:
@@ -1634,9 +1783,30 @@ def _build_decision_brief(
 
     brief: List[Dict[str, Any]] = []
     used_ids: set[str] = set()
+    period_txt = (
+        "sur tout l'historique"
+        if mode == "overall"
+        else (f"en {year}" if mode == "year" and year else f"sur {window_months} mois")
+    )
 
     def _make_text(n: Dict[str, Any], prefix: str = "", extra_driver: str = "") -> str:
         k = n["kpis"]
+        if mode == "active":
+            asum = n.get("active_summary") or {}
+            cnt = int(asum.get("count") or n.get("active_offers_count") or 0)
+            urg = int(asum.get("urgent_72h_count") or 0)
+            go_c = int(asum.get("go_count") or 0)
+            est_str = _fmt_mad_fr(asum.get("estimated_volume_mad"))
+            parts = [f"{cnt} {source_type.upper()} ouvert(s)"]
+            if go_c > 0:
+                parts.append(f"{go_c} pertinent(s)")
+            if urg > 0:
+                parts.append(f"{urg} urgent(s) <72h")
+            if est_str != "—":
+                parts.append(f"volume estimé {est_str}")
+            base = f"{prefix}{n['label']} : {', '.join(parts)}."
+            return f"{base} {extra_driver}" if extra_driver else f"{base} Priorité : {n['verdict']}."
+
         v_str = _fmt_mad_fr(k["v"])
         p50_str = _fmt_mad_fr(k["p50"])
         q50_part = f", {int(round(k['q50']))} devis typiques" if k.get("q50") is not None else ""
@@ -1650,8 +1820,8 @@ def _build_decision_brief(
             g_part = ""
         head = f"{prefix}{n['label']}"
         base = (
-            f"{head} : {k['n']} attributions sur {window_months} mois, "
-            f"{v_str}, ticket typique {p50_str}{q50_part}{g_part}."
+            f"{head} : {k['n']} attributions {period_txt}, "
+            f"{v_str}, montant médian {p50_str}{q50_part}{g_part}."
         )
         if extra_driver:
             return f"{base} {extra_driver}"
@@ -1807,16 +1977,17 @@ async def _fetch_award_rows_for_opportunities(
     session: AsyncSession,
     *,
     source_type: str,
-    since_dt: datetime,
+    since_dt: Optional[datetime],
 ) -> List[Dict[str, Any]]:
     """Fetches minimal projected award + buyer + tender columns needed for fast opportunities calculation."""
     is_ao_expr = _is_ao_award_expr()
     st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
     filters = [
         Award.status == "Attribué",
-        Award.published_at >= since_dt,
         Award.amount_ttc > 0,
     ]
+    if since_dt is not None:
+        filters.append(Award.published_at >= since_dt)
     if st_clean == "ao":
         filters.append(is_ao_expr)
     else:
@@ -1972,15 +2143,16 @@ async def _get_prepared_dataset_for_opportunities(
     *,
     source_type: str,
     window_months: int,
+    include_full_history: bool = False,
     use_process_cache: Optional[bool] = None,
 ) -> List[Dict[str, Any]]:
-    """Returns shared 48-month prepared award rows with single-flight locking across concurrent UI toggles."""
+    """Returns shared prepared award rows (48m rolling or full multi-year) with single-flight locking."""
     st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
     cache_enabled = (not os.environ.get("PYTEST_CURRENT_TEST")) if use_process_cache is None else bool(use_process_cache)
 
     now_local = datetime.now(timezone.utc).astimezone(MOROCCO_TZ)
     if not cache_enabled:
-        since_dt = _subtract_months(now_local, int(window_months) * 2)
+        since_dt = None if include_full_history else _subtract_months(now_local, int(window_months) * 2)
         rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=since_dt)
         return prepare_award_records_for_opportunities(rows, source_type=st_clean)
 
@@ -1988,7 +2160,8 @@ async def _get_prepared_dataset_for_opportunities(
 
     epoch = await get_radar_cache_epoch()
     cat_ver = sector_catalog_version()
-    cache_key = f"{st_clean}:{cat_ver}:{epoch}"
+    scope_tag = "full" if include_full_history else "48m"
+    cache_key = f"{st_clean}:{cat_ver}:{epoch}:{scope_tag}"
 
     entry = _OPP_DATASET_CACHE.get(cache_key)
     if entry and (time.monotonic() - entry[0]) < _OPP_DATASET_TTL_SECONDS:
@@ -2000,12 +2173,11 @@ async def _get_prepared_dataset_for_opportunities(
         if entry and (time.monotonic() - entry[0]) < _OPP_DATASET_TTL_SECONDS:
             return entry[1]
 
-        # Evict older epochs for same source_type cleanly before storing fresh 48m snapshot
-        for old_k in [k for k in list(_OPP_DATASET_CACHE.keys()) if k.startswith(f"{st_clean}:") and k != cache_key]:
+        for old_k in [k for k in list(_OPP_DATASET_CACHE.keys()) if k.startswith(f"{st_clean}:") and not k.endswith(f":{epoch}:48m") and not k.endswith(f":{epoch}:full")]:
             _OPP_DATASET_CACHE.pop(old_k, None)
 
-        since_48m = _subtract_months(now_local, 48)
-        raw_rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=since_48m)
+        since_dt = None if include_full_history else _subtract_months(now_local, 48)
+        raw_rows = await _fetch_award_rows_for_opportunities(session, source_type=st_clean, since_dt=since_dt)
         prepared = prepare_award_records_for_opportunities(raw_rows, source_type=st_clean)
         _OPP_DATASET_CACHE[cache_key] = (time.monotonic(), prepared)
         return prepared
@@ -2100,6 +2272,8 @@ async def get_radar_opportunities(
     profile: Optional[CompanyProfileSchema],
     source_type: str = "bdc",
     window_months: int = 12,
+    mode: str = "rolling",
+    year: Optional[int] = None,
     level: str = "sector",
     scope: str = "profile",
     search_query: Optional[str] = None,
@@ -2107,10 +2281,14 @@ async def get_radar_opportunities(
     hours_per_bid: Optional[float] = None,
     hourly_cost_mad: Optional[float] = None,
     active_offers_by_niche: Optional[Dict[str, int]] = None,
+    active_offers_summary_by_niche: Optional[Dict[str, Dict[str, Any]]] = None,
     use_process_cache: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Computes live or cached Tab 1 « Où jouer ? » opportunities payload for the given user profile & filters."""
     st_clean = "ao" if (source_type or "bdc").strip().lower() == "ao" else "bdc"
+    eff_mode = (mode or "rolling").strip().lower()
+    if eff_mode not in ("rolling", "overall", "year", "active"):
+        eff_mode = "rolling"
     win_m = int(window_months) if int(window_months) in (6, 12, 24) else 12
     now_utc = datetime.now(timezone.utc)
 
@@ -2118,6 +2296,7 @@ async def get_radar_opportunities(
         session,
         source_type=st_clean,
         window_months=win_m,
+        include_full_history=(eff_mode in ("overall", "year")),
         use_process_cache=use_process_cache,
     )
     return evaluate_opportunities_from_records(
@@ -2125,6 +2304,8 @@ async def get_radar_opportunities(
         profile=profile,
         source_type=st_clean,
         window_months=win_m,
+        mode=eff_mode,
+        year=year,
         level=level,
         scope=scope,
         search_query=search_query,
@@ -2132,5 +2313,6 @@ async def get_radar_opportunities(
         hours_per_bid=hours_per_bid,
         hourly_cost_mad=hourly_cost_mad,
         active_offers_by_niche=active_offers_by_niche,
+        active_offers_summary_by_niche=active_offers_summary_by_niche,
         now_utc=now_utc,
     )

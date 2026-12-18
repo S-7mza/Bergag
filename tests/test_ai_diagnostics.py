@@ -547,3 +547,32 @@ def test_category_weights_and_swipe_category_bias(monkeypatch):
     assert diag_srv_boosted.matching_rate > diag_srv.matching_rate
 
 
+def test_medical_pharma_curly_apostrophe_and_accent_matching():
+    """Regression for BDC #419208: curly apostrophes (’) and accents must match medical_pharma catalog."""
+    from src.profiles.loader import load_profile
+    from src.engine.lexical_matcher import strip_accents
+
+    assert strip_accents("table d’examen électrique") == "table d'examen electrique"
+
+    med_profile = load_profile("medical_pharma")
+    tender = {
+        "portal_id": 419208,
+        "title": "Achat d’équipement médical.",
+        "prestation_type": "Achat de matériel et de mobilier de bureau",
+        "main_category": "Fournitures",
+        "execution_location": "RABAT",
+        "line_items": [
+            {
+                "designation": "Fauteuil médical confort avec table d’examen électrique",
+                "technical_specs": "Table d’examen médical électrique à deux articulations",
+            }
+        ],
+    }
+
+    diag = AIAvisDiagnostician.diagnose_tender(tender, profile=med_profile)
+    assert diag.matching_rate >= 65.0
+    assert diag.verdict in ("GO", "CONSIDER")
+    assert "Hors cible" not in diag.strategic_recommendation
+
+
+
