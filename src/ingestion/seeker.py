@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import math
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -442,7 +443,7 @@ async def seek_bdc_first_missing(
     owns_client = False
     client = None
     if spider is None:
-        client = PortalHttpClient()
+        client = PortalHttpClient(rate_limit_seconds=0.35, read_timeout_seconds=20.0)
         spider = ListingSpider(client)
         owns_client = True
 
@@ -612,17 +613,23 @@ async def seek_awards_start_page(
     page_size: int = 50,
     session: Optional[AsyncSession] = None,
     abort_check: Optional[Callable[[], bool]] = None,
+    max_duration_seconds: Optional[float] = 55.0,
 ) -> Dict[str, Any]:
     """
     O(log P) Awards Seeker for `/bdc/entreprise/consultation/resultat`:
     1. Probes page 1 to learn total archive size (`total_pages`).
     2. If `year` or `date_start..date_end` is given, binary-searches `[start_page_for_year .. end_page_for_year]`
-       without crawling newer years page-by-page.
+       without crawling newer years page-by-page, reusing cached page date bounds.
     3. Counts DB awards in that scope and binary-searches the first page containing missing awards,
-       persisting the Seeker position in PostgreSQL + JSON.
+       enforcing `max_duration_seconds` so synchronous HTTP requests never exceed Cloudflare's 100s timeout.
     """
     from src.scraper.client import PortalHttpClient
     from src.scraper.results_spider import ResultsSpider
+
+    started_mono = time.monotonic()
+
+    def _time_exhausted() -> bool:
+        return bool(max_duration_seconds and (time.monotonic() - started_mono) >= float(max_duration_seconds))
 
     target_year = int(year) if year else None
     d_start = parse_flexible_date(date_start)
@@ -644,18 +651,36 @@ async def seek_awards_start_page(
     owns_client = False
     client = None
     if spider is None:
-        client = PortalHttpClient()
+        client = PortalHttpClient(rate_limit_seconds=0.30, read_timeout_seconds=18.0)
         spider = ResultsSpider(client)
         owns_client = True
 
     page_cache: Dict[int, List[Dict[str, Any]]] = {}
     probes = 0
+    timed_out = False
+
+    def _remaining_budget() -> Optional[float]:
+        if not max_duration_seconds:
+            return None
+        return max(0.0, float(max_duration_seconds) - (time.monotonic() - started_mono))
 
     async def _fetch_cards(p: int) -> Tuple[List[Dict[str, Any]], int]:
-        nonlocal probes
+        nonlocal probes, timed_out
         if p in page_cache:
             return page_cache[p], 0
-        _, cards, tot = await spider.fetch_results(page=p, page_size=page_size)
+        rem = _remaining_budget()
+        if rem is not None and rem <= 1.0:
+            timed_out = True
+            return [], 0
+        per_call_timeout = min(20.0, rem) if rem is not None else 25.0
+        try:
+            _, cards, tot = await asyncio.wait_for(
+                spider.fetch_results(page=p, page_size=page_size),
+                timeout=per_call_timeout,
+            )
+        except asyncio.TimeoutError:
+            timed_out = True
+            return [], 0
         probes += 1
         page_cache[p] = list(cards or [])
         return page_cache[p], int(tot or 0)
@@ -668,7 +693,23 @@ async def seek_awards_start_page(
         return min(valid), max(valid)
 
     async def _run_with_session(sess: AsyncSession) -> Dict[str, Any]:
+        nonlocal timed_out
         p1_cards, portal_total_archive = await _fetch_cards(1)
+        if timed_out and not p1_cards:
+            return {
+                "success": True,
+                "domain": "awards",
+                "found": False,
+                "status": "partial",
+                "year": effective_year,
+                "start_page": 1,
+                "total_pages": 1,
+                "db_count": 0,
+                "portal_total": 0,
+                "probes": probes,
+                "timed_out": True,
+                "method": "time_budget_exceeded",
+            }
         total_archive_pages = max(1, math.ceil(portal_total_archive / page_size)) if portal_total_archive > 0 else 1
 
         # Count DB awards in target scope (excluding AO awards)
@@ -695,7 +736,8 @@ async def seek_awards_start_page(
             lo, hi = 1, total_archive_pages
             found_low = 1
             while lo <= hi:
-                if abort_check and abort_check():
+                if (abort_check and abort_check()) or _time_exhausted():
+                    timed_out = timed_out or _time_exhausted()
                     break
                 mid = (lo + hi) // 2
                 c_mid, _ = await _fetch_cards(mid)
@@ -716,11 +758,22 @@ async def seek_awards_start_page(
                     hi = mid - 1
             low_bound = max(1, min(total_archive_pages, found_low))
 
-            # 2) Last page where newest_dt >= scope_start_dt
+            # 2) Last page where newest_dt >= scope_start_dt (seed lo2/hi2 from already-probed pages!)
             lo2, hi2 = low_bound, total_archive_pages
-            found_high = total_archive_pages
+            for cached_p, cached_cards in page_cache.items():
+                if cached_p < low_bound or not cached_cards:
+                    continue
+                _, c_newest = _page_date_bounds(cached_cards)
+                if c_newest is None:
+                    continue
+                if c_newest < scope_start_dt:
+                    hi2 = min(hi2, cached_p - 1)
+                else:
+                    lo2 = max(lo2, cached_p)
+            found_high = lo2
             while lo2 <= hi2:
-                if abort_check and abort_check():
+                if (abort_check and abort_check()) or _time_exhausted():
+                    timed_out = timed_out or _time_exhausted()
                     break
                 mid = (lo2 + hi2) // 2
                 c_mid, _ = await _fetch_cards(mid)
@@ -748,62 +801,79 @@ async def seek_awards_start_page(
         last_date_reached: Optional[str] = None
         visited_bin: set[int] = set()
 
-        while b_low <= b_high:
-            if abort_check and abort_check():
-                break
-            mid = (b_low + b_high) // 2
-            if mid in visited_bin:
-                break
-            visited_bin.add(mid)
-            cards_mid, _ = await _fetch_cards(mid)
-            if not cards_mid:
-                b_high = mid - 1
-                continue
-
-            oldest_dt, newest_dt = _page_date_bounds(cards_mid)
-            if oldest_dt:
-                last_date_reached = oldest_dt.astimezone(CASABLANCA_TZ).date().isoformat()
-
-            # Filter to target scope if date-bounded
-            scoped_cards = cards_mid
-            if scope_start_dt and scope_end_dt:
-                scoped_cards = [
-                    c for c in cards_mid
-                    if (_parse_card_dt_utc(c.get("published_at") or c.get("award_date")) or scope_start_dt) >= scope_start_dt
-                    and (_parse_card_dt_utc(c.get("published_at") or c.get("award_date")) or scope_end_dt) <= scope_end_dt
-                ] or cards_mid
-
-            known_pairs = await _award_known_pairs(sess, scoped_cards)
-            missing_here = [c for c in scoped_cards if _card_identity_tuple(c) not in known_pairs]
-
-            if missing_here:
-                best_page = mid
-                best_missing_samples = [
-                    {
-                        "reference": str(c.get("reference") or ""),
-                        "winner_name": str(c.get("winner_name") or "—")[:80],
-                        "published_at": str(c.get("published_at") or "")[:10],
-                    }
-                    for c in missing_here[:10]
-                ]
-                b_high = mid - 1
-                continue
-
-            # All cards on `mid` are known: count DB awards newer than newest_dt on `mid`
-            if newest_dt is not None:
-                above_filters = list(base_filter) + [Award.published_at >= newest_dt]
-                if scope_end_dt:
-                    above_filters.append(Award.published_at <= scope_end_dt)
-                db_above = int((await sess.execute(select(func.count(Award.id)).where(*above_filters))).scalar() or 0)
-                expected_above = max(0, (mid - low_bound) * page_size)
-                if db_above < expected_above:
+        # Fast-path: if DB has 0 awards in this scope, the first missing page is low_bound immediately
+        if db_count == 0:
+            best_page = low_bound
+            c_low, _ = await _fetch_cards(low_bound)
+            oldest_low, _ = _page_date_bounds(c_low)
+            if oldest_low:
+                last_date_reached = oldest_low.astimezone(CASABLANCA_TZ).date().isoformat()
+            best_missing_samples = [
+                {
+                    "reference": str(c.get("reference") or ""),
+                    "winner_name": str(c.get("winner_name") or "—")[:80],
+                    "published_at": str(c.get("published_at") or "")[:10],
+                }
+                for c in c_low[:10]
+            ]
+        else:
+            while b_low <= b_high:
+                if (abort_check and abort_check()) or _time_exhausted():
+                    timed_out = timed_out or _time_exhausted()
+                    break
+                mid = (b_low + b_high) // 2
+                if mid in visited_bin:
+                    break
+                visited_bin.add(mid)
+                cards_mid, _ = await _fetch_cards(mid)
+                if not cards_mid:
                     b_high = mid - 1
+                    continue
+
+                oldest_dt, newest_dt = _page_date_bounds(cards_mid)
+                if oldest_dt:
+                    last_date_reached = oldest_dt.astimezone(CASABLANCA_TZ).date().isoformat()
+
+                # Filter to target scope if date-bounded
+                scoped_cards = cards_mid
+                if scope_start_dt and scope_end_dt:
+                    scoped_cards = [
+                        c for c in cards_mid
+                        if (_parse_card_dt_utc(c.get("published_at") or c.get("award_date")) or scope_start_dt) >= scope_start_dt
+                        and (_parse_card_dt_utc(c.get("published_at") or c.get("award_date")) or scope_end_dt) <= scope_end_dt
+                    ] or cards_mid
+
+                known_pairs = await _award_known_pairs(sess, scoped_cards)
+                missing_here = [c for c in scoped_cards if _card_identity_tuple(c) not in known_pairs]
+
+                if missing_here:
+                    best_page = mid
+                    best_missing_samples = [
+                        {
+                            "reference": str(c.get("reference") or ""),
+                            "winner_name": str(c.get("winner_name") or "—")[:80],
+                            "published_at": str(c.get("published_at") or "")[:10],
+                        }
+                        for c in missing_here[:10]
+                    ]
+                    b_high = mid - 1
+                    continue
+
+                # All cards on `mid` are known: count DB awards newer than newest_dt on `mid`
+                if newest_dt is not None:
+                    above_filters = list(base_filter) + [Award.published_at >= newest_dt]
+                    if scope_end_dt:
+                        above_filters.append(Award.published_at <= scope_end_dt)
+                    db_above = int((await sess.execute(select(func.count(Award.id)).where(*above_filters))).scalar() or 0)
+                    expected_above = max(0, (mid - low_bound) * page_size)
+                    if db_above < expected_above:
+                        b_high = mid - 1
+                    else:
+                        b_low = mid + 1
                 else:
                     b_low = mid + 1
-            else:
-                b_low = mid + 1
 
-        if best_page is None:
+        if best_page is None and not timed_out:
             # Check low_bound directly before declaring complete
             c_start, _ = await _fetch_cards(low_bound)
             known_start = await _award_known_pairs(sess, c_start)
@@ -822,14 +892,14 @@ async def seek_awards_start_page(
         if best_page is None and db_count < portal_scope_total:
             est_page = max(low_bound, min(high_bound, low_bound + (db_count // page_size)))
             best_page = est_page
-            method = "count_offset_estimate"
+            method = "time_budget_estimate" if timed_out else "count_offset_estimate"
             status = "partial"
         elif best_page is None:
             best_page = low_bound
             method = "count_complete"
             status = "complete"
         else:
-            method = "binary_seek"
+            method = "binary_seek_time_bounded" if timed_out else "binary_seek"
             status = "partial"
 
         missing_est = 0 if status == "complete" else max(0, portal_scope_total - db_count)
@@ -873,6 +943,7 @@ async def seek_awards_start_page(
             "missing_samples": best_missing_samples,
             "last_date_reached": last_date_reached,
             "probes": probes,
+            "timed_out": timed_out,
             "method": method,
             "seeker": saved,
         }

@@ -819,40 +819,6 @@
                         </div>
                         <p x-show="oppActiveTooltip" x-cloak class="p-2.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 text-xs text-indigo-100" x-text="kpiTooltipText(oppActiveTooltip)"></p>
 
-                        <!-- Interactive Client-Side Viability Box (K14) -->
-                        <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5 text-xs">
-                            <div class="flex items-center justify-between gap-2">
-                                <span class="font-bold text-white">Rentabilité par offre</span>
-                                <span class="text-[11px] text-slate-400">valeurs par défaut, à ajuster</span>
-                            </div>
-                            <div class="grid grid-cols-3 gap-2">
-                                <label class="block">
-                                    <span class="text-[11px] text-slate-400">Marge (%)</span>
-                                    <input type="number" min="1" max="90" x-model.number="viabilityInputs.marginPct" @input="viabilityInputs._userEdited = true"
-                                           class="mt-1 w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums" />
-                                </label>
-                                <label class="block">
-                                    <span class="text-[11px] text-slate-400">Heures/offre</span>
-                                    <input type="number" min="0.5" max="100" step="0.5" x-model.number="viabilityInputs.hoursPerBid" @input="viabilityInputs._userEdited = true"
-                                           class="mt-1 w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums" />
-                                </label>
-                                <label class="block">
-                                    <span class="text-[11px] text-slate-400">Coût/h (DH)</span>
-                                    <input type="number" min="50" max="5000" step="25" x-model.number="viabilityInputs.hourlyCostMad" @input="viabilityInputs._userEdited = true"
-                                           class="mt-1 w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums" />
-                                </label>
-                            </div>
-                            <template x-if="liveViability(selectedNiche)">
-                                <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70">
-                                    <span class="font-semibold"
-                                          :class="liveViability(selectedNiche).label === 'Rentable' ? 'text-emerald-300' : (liveViability(selectedNiche).label === 'Limite' ? 'text-amber-300' : 'text-rose-300')"
-                                          x-text="(liveViability(selectedNiche).label || 'Non calculable') + (liveViability(selectedNiche).ev !== null ? (' · ' + Math.round(liveViability(selectedNiche).ev).toLocaleString('fr-FR') + ' DH / offre') : '')"></span>
-                                    <span x-show="liveViability(selectedNiche).breakEven" class="text-slate-300 tabular-nums"
-                                          x-text="'Viser des tickets > ' + formatCompactMad(liveViability(selectedNiche).breakEven)"></span>
-                                </div>
-                            </template>
-                        </div>
-
                         <!-- Top 5 Buyers & Top 5 Winners (Full Names M2) -->
                         <div class="grid grid-cols-1 gap-3 text-xs">
                             <div class="space-y-1">
@@ -1222,40 +1188,6 @@
                                 </div>
                             </template>
                         </div>
-                    </div>
-
-                    <!-- Interactive Viability Box -->
-                    <div class="p-3 rounded-2xl bg-slate-950 border border-slate-800 space-y-2.5 text-xs">
-                        <div class="flex items-center justify-between gap-2">
-                            <span class="font-bold text-white">Rentabilité par offre</span>
-                            <span class="text-[11px] text-slate-400">valeurs par défaut, à ajuster</span>
-                        </div>
-                        <div class="grid grid-cols-3 gap-2">
-                            <label class="block">
-                                <span class="text-[11px] text-slate-400">Marge (%)</span>
-                                <input type="number" min="1" max="90" x-model.number="viabilityInputs.marginPct" @input="viabilityInputs._userEdited = true"
-                                       class="mt-1 w-full px-2 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums" />
-                            </label>
-                            <label class="block">
-                                <span class="text-[11px] text-slate-400">Heures/offre</span>
-                                <input type="number" min="0.5" max="100" step="0.5" x-model.number="viabilityInputs.hoursPerBid" @input="viabilityInputs._userEdited = true"
-                                       class="mt-1 w-full px-2 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums" />
-                            </label>
-                            <label class="block">
-                                <span class="text-[11px] text-slate-400">Coût/h (DH)</span>
-                                <input type="number" min="50" max="5000" step="25" x-model.number="viabilityInputs.hourlyCostMad" @input="viabilityInputs._userEdited = true"
-                                       class="mt-1 w-full px-2 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums" />
-                            </label>
-                        </div>
-                        <template x-if="liveViability(selectedNiche)">
-                            <div class="pt-1.5 border-t border-slate-800/70 space-y-1">
-                                <div class="font-semibold"
-                                     :class="liveViability(selectedNiche).label === 'Rentable' ? 'text-emerald-300' : (liveViability(selectedNiche).label === 'Limite' ? 'text-amber-300' : 'text-rose-300')"
-                                     x-text="(liveViability(selectedNiche).label || 'Non calculable') + (liveViability(selectedNiche).ev !== null ? (' · ' + Math.round(liveViability(selectedNiche).ev).toLocaleString('fr-FR') + ' DH / offre') : '')"></div>
-                                <div x-show="liveViability(selectedNiche).breakEven" class="text-slate-300 tabular-nums"
-                                     x-text="'Viser des tickets > ' + formatCompactMad(liveViability(selectedNiche).breakEven)"></div>
-                            </div>
-                        </template>
                     </div>
 
                     <!-- Top 5 Buyers & Winners (Full Names) -->

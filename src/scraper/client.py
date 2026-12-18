@@ -25,9 +25,20 @@ class PortalHttpClient:
     WAF-resilient HTTP client using httpx.AsyncClient with persistent cookies 
     (TS01c367b8, DCOOKIE, SERVERID) and browser headers.
     """
-    def __init__(self, base_url: str = "https://www.marchespublics.gov.ma"):
+    def __init__(
+        self,
+        base_url: str = "https://www.marchespublics.gov.ma",
+        *,
+        rate_limit_seconds: float | None = None,
+        read_timeout_seconds: float = 45.0,
+    ):
         self.base_url = base_url
-        self.rate_limit_seconds = settings.scraper_rate_limit_seconds
+        self.rate_limit_seconds = (
+            float(rate_limit_seconds)
+            if rate_limit_seconds is not None
+            else settings.scraper_rate_limit_seconds
+        )
+        self.read_timeout_seconds = float(read_timeout_seconds)
         self.proxy_url = settings.proxy_url
         self.client: httpx.AsyncClient | None = None
         self._session_initialized = False
@@ -37,7 +48,7 @@ class PortalHttpClient:
         if self.client is None or self.client.is_closed:
             self.client = httpx.AsyncClient(
                 headers=DEFAULT_HEADERS,
-                timeout=httpx.Timeout(connect=15.0, read=45.0, write=15.0, pool=60.0),
+                timeout=httpx.Timeout(connect=15.0, read=self.read_timeout_seconds, write=15.0, pool=60.0),
                 follow_redirects=True,
                 proxy=self.proxy_url if self.proxy_url else None
             )
@@ -60,7 +71,10 @@ class PortalHttpClient:
                     logger.warning(f"Initial WAF handshake notice: {e}")
 
     async def _polite_delay(self):
-        """Applies a jittered polite rate delay (e.g. 1.0s +/- 0.3s)"""
+        """Applies a jittered polite rate delay (e.g. 1.0s +/- 0.3s, or tighter when overridden)."""
+        if self.rate_limit_seconds <= 0.4:
+            await asyncio.sleep(max(0.15, self.rate_limit_seconds))
+            return
         jitter = random.uniform(-0.25, 0.35)
         delay = max(0.5, self.rate_limit_seconds + jitter)
         await asyncio.sleep(delay)

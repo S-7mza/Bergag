@@ -181,6 +181,43 @@ async def test_seek_awards_start_page_jumps_to_target_year_and_first_missing(tmp
 
 
 @pytest.mark.asyncio
+async def test_seek_awards_respects_time_budget(tmp_path):
+    import asyncio as _asyncio
+    from src.ingestion import seeker
+
+    async def slow_fetch(page=1, page_size=50, **kwargs):
+        if page == 1:
+            return MagicMock(), [{"reference": "01/2026", "buyer_name": "B", "winner_name": "W", "published_at": "2026-12-01"}], 350000
+        await _asyncio.sleep(0.25)
+        return MagicMock(), [{"reference": "01/2025", "buyer_name": "B", "winner_name": "W", "published_at": "2025-06-01"}], 350000
+
+    spider = MagicMock()
+    spider.fetch_results = AsyncMock(side_effect=slow_fetch)
+
+    cnt_res = MagicMock()
+    cnt_res.scalar.return_value = 0
+    cov_res = MagicMock()
+    cov_res.scalar_one_or_none.return_value = None
+
+    mock_session = AsyncMock()
+    mock_session.add = MagicMock()
+    mock_session.execute = AsyncMock(side_effect=[cnt_res, cov_res])
+
+    with patch.object(seeker, "SEEKER_LEDGER_FILE", tmp_path / "seeker.json"):
+        rep = await seeker.seek_awards_start_page(
+            year=2025,
+            spider=spider,
+            page_size=50,
+            session=mock_session,
+            max_duration_seconds=0.35,
+        )
+
+    assert rep["success"] is True
+    assert rep["timed_out"] is True
+    assert rep["probes"] <= 3
+
+
+@pytest.mark.asyncio
 async def test_run_historical_crawl_cycle_starts_at_seeker_page(tmp_path):
     from src.ingestion import seeker
     from src.scheduler.jobs import run_historical_crawl_cycle

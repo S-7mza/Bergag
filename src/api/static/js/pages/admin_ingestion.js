@@ -727,7 +727,12 @@ function adminIngestionPage() {
                     this.awardsLocateResult = data;
                     await this.fetchSeekerOverview();
                     const lbl = year ? `Attributions ${year}` : 'Attributions';
-                    if (data.status === 'complete') {
+                    if (data.timed_out) {
+                        Alpine.store('app').showToast(
+                            `Seeker ${lbl} partiel (budget temps) : position estimée p.${data.start_page}/${data.total_pages} (${data.probes} sondes).`,
+                            'warning'
+                        );
+                    } else if (data.status === 'complete') {
                         Alpine.store('app').showToast(`${lbl} : ✓ couvert (${data.db_count} en base, ${data.probes} sondes).`, 'success');
                     } else {
                         Alpine.store('app').showToast(
