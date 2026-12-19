@@ -29,6 +29,11 @@ document.addEventListener('alpine:init', () => {
         loginForm: { username_or_email: '', password: '' },
         marketPulse: null,
         toasts: [],
+        scrollNavVisible: true,
+        isScrolledDown: false,
+        _lastScrollY: 0,
+        _scrollTicking: false,
+        _scrollNavBound: false,
         theme: (() => {
             try { return localStorage.getItem('bergag_theme') || 'light'; } catch (e) { return 'light'; }
         })(),
@@ -254,6 +259,44 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
+        revealNav() {
+            this.scrollNavVisible = true;
+        },
+
+        initScrollNav() {
+            if (this._scrollNavBound || typeof window === 'undefined') return;
+            if (document.getElementById('smart-top-nav')) return;
+            this._scrollNavBound = true;
+            this._lastScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
+            window.addEventListener('scroll', () => {
+                if (this._scrollTicking) return;
+                this._scrollTicking = true;
+                window.requestAnimationFrame(() => {
+                    this._scrollTicking = false;
+                    const y = Math.max(0, window.scrollY || window.pageYOffset || 0);
+                    const delta = y - this._lastScrollY;
+                    const notifOpen = Boolean(window.Alpine?.store?.('notifications')?.popoverOpen);
+                    const dialogOpen = Boolean(
+                        document.querySelector('[role="dialog"][aria-modal="true"]:not([style*="display: none"])')
+                    );
+                    const overlayOpen = Boolean(this.authModalOpen || notifOpen || dialogOpen);
+
+                    if (y <= 56 || overlayOpen) {
+                        this.scrollNavVisible = true;
+                        this.isScrolledDown = y > 56;
+                    } else {
+                        this.isScrolledDown = true;
+                        if (delta > 10 && y > 110) {
+                            this.scrollNavVisible = false;
+                        } else if (delta < -6) {
+                            this.scrollNavVisible = true;
+                        }
+                    }
+                    this._lastScrollY = y;
+                });
+            }, { passive: true });
+        },
+
         async logout() {
             try {
                 await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', keepalive: true });
@@ -280,4 +323,10 @@ document.addEventListener('alpine:init', () => {
             window.location.href = '/login';
         },
     });
+    const appStore = Alpine.store('app');
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => appStore.initScrollNav());
+    } else {
+        appStore.initScrollNav();
+    }
 });

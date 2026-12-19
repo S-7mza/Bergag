@@ -119,7 +119,7 @@
                                       class="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/35 text-[10px] font-mono text-indigo-200"
                                       x-text="'Périmètre : ' + effectiveFilters.nature"></span>
                             </div>
-                            <h1 class="text-base sm:text-xl font-black text-white leading-snug break-words" x-text="shareMeta?.entity_name"></h1>
+                            <h1 class="text-base sm:text-lg font-bold tracking-tight text-white leading-snug break-words" x-text="shareMeta?.entity_name"></h1>
                             <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 font-mono">
                                 <span x-text="(isBuyer ? (profile.summary_kpis?.total_contracts || 0) : (profile.total_recorded_wins || 0)) + ' marché(s) attribué(s)'"></span>
                                 <span x-show="profile.monthly_trend?.last_win_at"
@@ -138,7 +138,7 @@
                     <div class="flex flex-wrap items-center gap-1.5">
                         <template x-if="canSwitchPeriod">
                             <div class="flex flex-wrap items-center gap-1.5">
-                                <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[10px] font-semibold">
+                                <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold">
                                     <button type="button" @click="switchPeriod(undefined, 'bdc')"
                                             :class="activeSourceType === 'bdc' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'"
                                             class="px-2 py-0.5 rounded-md transition-colors">BDC seuls</button>
@@ -208,7 +208,7 @@
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1">
                     <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
                           x-text="((isBuyer ? profile.summary_kpis?.total_volume_mad : profile.total_awarded_mad) || 0) > 0 ? (isBuyer ? 'Budget Attribué Total' : 'Montant TTC cumulé') : 'Volume &amp; Contrats'"></span>
-                    <span class="block text-base sm:text-lg font-mono font-black tabular-nums"
+                    <span class="block text-base sm:text-lg font-bold tabular-nums"
                           :class="((isBuyer ? profile.summary_kpis?.total_volume_mad : profile.total_awarded_mad) || 0) > 0 ? 'text-emerald-400' : 'text-cyan-300'"
                           x-text="((isBuyer ? profile.summary_kpis?.total_volume_mad : profile.total_awarded_mad) || 0) > 0 ? fmtMad(isBuyer ? profile.summary_kpis?.total_volume_mad : profile.total_awarded_mad) : (((isBuyer ? profile.summary_kpis?.total_contracts : profile.total_recorded_wins) || 0) + ' marché(s)')"></span>
                     <span class="block text-[10px] font-mono text-slate-400"
@@ -220,7 +220,7 @@
                     <div class="flex items-center justify-between gap-1">
                         <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Montant Médian &amp; IQR</span>
                         <span x-show="!isBuyer && profile.sector_benchmark && profile.sector_benchmark.delta_vs_market_pct !== null"
-                              class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border"
+                              class="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border"
                               :class="(profile.sector_benchmark?.delta_vs_market_pct || 0) <= -10
                                   ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
                                   : ((profile.sector_benchmark?.delta_vs_market_pct || 0) >= 10
@@ -228,7 +228,7 @@
                                       : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35')"
                               x-text="((profile.sector_benchmark?.delta_vs_market_pct || 0) > 0 ? '+' : '') + (profile.sector_benchmark?.delta_vs_market_pct || 0) + '% vs sect.'"></span>
                     </div>
-                    <span class="block text-base sm:text-lg font-mono font-black text-cyan-300 tabular-nums"
+                    <span class="block text-base sm:text-lg font-bold text-cyan-300 tabular-nums"
                           x-text="(profile.price_corridor?.median_mad || (isBuyer ? profile.summary_kpis?.avg_ticket_mad : profile.avg_amount_mad) || 0) > 0 ? fmtMad(profile.price_corridor?.median_mad || (isBuyer ? profile.summary_kpis?.avg_ticket_mad : profile.avg_amount_mad)) : 'N/P'"></span>
                     <span class="block text-[10px] font-mono text-slate-400"
                           x-text="profile.price_corridor?.sample_size ? ('P25–P75 : ' + fmtMad(profile.price_corridor.p25_mad) + ' – ' + fmtMad(profile.price_corridor.p75_mad)) : '—'"></span>
@@ -239,7 +239,7 @@
                     <template x-if="activeSourceType === 'ao'">
                         <div class="space-y-1">
                             <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Décote AO vs Est. MO</span>
-                            <span class="block text-base sm:text-lg font-mono font-black tabular-nums"
+                            <span class="block text-base sm:text-lg font-bold tabular-nums"
                                   :class="(profile.ao_analytics?.discount_stats?.median_discount_pct || 0) < -12 ? 'text-rose-300' : 'text-cyan-300'"
                                   x-text="profile.ao_analytics?.discount_stats?.median_discount_pct != null ? ((profile.ao_analytics.discount_stats.median_discount_pct > 0 ? '+' : '') + profile.ao_analytics.discount_stats.median_discount_pct + '%') : 'N/C'"></span>
                             <span class="block text-[10px] font-mono text-slate-400"
@@ -249,7 +249,7 @@
                     <template x-if="activeSourceType !== 'ao'">
                         <div class="space-y-1">
                             <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Concurrence (Devis)</span>
-                            <span class="block text-base sm:text-lg font-mono font-black text-white tabular-nums"
+                            <span class="block text-base sm:text-lg font-bold text-white tabular-nums"
                                   x-text="profile.competition_profile?.avg_devis_count ? (profile.competition_profile.avg_devis_count + ' devis moy.') : 'N/C'"></span>
                             <span class="block text-[10px] font-mono text-slate-400"
                                   x-text="profile.competition_profile?.devis_sample_size ? (profile.competition_profile.single_devis_pct + '% mono · ' + profile.competition_profile.high_comp_pct + '% ≥5 devis') : 'Aucun décompte devis'"></span>
@@ -262,7 +262,7 @@
                     <template x-if="activeSourceType === 'ao'">
                         <div class="space-y-1">
                             <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Procédures &amp; Caution</span>
-                            <span class="block text-base sm:text-lg font-mono font-black text-indigo-300 tabular-nums truncate"
+                            <span class="block text-base sm:text-lg font-bold text-indigo-300 tabular-nums truncate"
                                   x-text="(profile.ao_analytics?.procedure_split?.[0]?.label || 'AOO') + ' · ' + (profile.ao_analytics?.attribution_split?.[0]?.label || 'Moins-disant')"></span>
                             <span class="block text-[10px] font-mono text-slate-400 truncate"
                                   x-text="profile.ao_analytics?.caution_stats?.sample_size ? ('Caution méd. ' + fmtMad(profile.ao_analytics.caution_stats.median_caution_mad)) : ((profile.ao_analytics?.priced_ratio_pct || 0) + '% AO chiffrés')"></span>
@@ -271,7 +271,7 @@
                     <template x-if="activeSourceType !== 'ao'">
                         <div class="space-y-1">
                             <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Part du 1er titulaire</span>
-                            <span class="block text-base sm:text-lg font-mono font-black tabular-nums text-indigo-300"
+                            <span class="block text-base sm:text-lg font-bold tabular-nums text-indigo-300"
                                   x-text="(isBuyer ? (profile.supplier_concentration?.top1_share_pct || 0) : (chartMetric === 'count' ? (profile.buyer_concentration?.top1_count_share_pct ?? profile.buyer_concentration?.top1_share_pct ?? 0) : (profile.buyer_concentration?.top1_share_pct || 0))) + (chartMetric === 'count' && !isBuyer ? '% ctr' : '% vol.')"></span>
                             <span class="block text-[10px] font-mono text-slate-400 truncate"
                                   x-text="isBuyer ? ('3 premiers titulaires : ' + (profile.supplier_concentration?.top3_share_pct || 0) + '%') : ('3 principaux acheteurs : ' + (chartMetric === 'count' ? (profile.buyer_concentration?.top3_count_share_pct ?? profile.buyer_concentration?.top3_share_pct ?? 0) : (profile.buyer_concentration?.top3_share_pct || 0)) + '%')"></span>
@@ -283,7 +283,7 @@
                 <div class="bg-slate-900 rounded-2xl border border-slate-800 p-3.5 space-y-1 col-span-2 lg:col-span-1">
                     <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400"
                           x-text="isBuyer ? (activeSourceType === 'ao' ? 'Titulaires &amp; Lots AO' : 'Art. 91 &amp; Activité') : 'Acheteurs &amp; Récurrence'"></span>
-                    <span class="block text-base sm:text-lg font-mono font-black text-amber-300 tabular-nums"
+                    <span class="block text-base sm:text-lg font-bold text-amber-300 tabular-nums"
                           x-text="isBuyer ? ((profile.summary_kpis?.unique_winners_count || 0) + ' titulaire(s)') : ((profile.unique_buyers_count || 0) + ' acheteur' + ((profile.unique_buyers_count || 0) > 1 ? 's' : ''))"></span>
                     <span class="block text-[10px] font-mono text-slate-400"
                           x-text="isBuyer
@@ -299,7 +299,7 @@
                     <div class="flex items-center justify-between gap-2">
                         <h2 class="text-xs font-bold text-white">📅 Activité Mensuelle</h2>
                         <div class="flex items-center gap-1.5">
-                            <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[9px] font-semibold">
+                            <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold">
                                 <button type="button" @click="chartMetric = 'count'"
                                         :class="chartMetric === 'count' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'"
                                         class="px-1.5 py-0.5 rounded transition-colors">📊 Nb</button>
@@ -324,7 +324,7 @@
                                          monthFilter === Number(m.month) ? 'ring-2 ring-white shadow-lg' : (monthFilter && monthFilter !== Number(m.month) ? 'opacity-40' : '')
                                      ]"
                                      :style="'height:' + monthlyBarHeight(m) + '%'"></div>
-                                <span class="text-[9px] tabular-nums"
+                                <span class="text-[10px] tabular-nums"
                                       :class="monthFilter === Number(m.month) ? 'text-white font-bold' : 'text-slate-400'"
                                       x-text="monthShortLabel(m.month)"></span>
                             </button>
@@ -430,7 +430,7 @@
                                             :class="discountBandFilter === db.key ? 'bg-cyan-500/15 border-cyan-400/60' : 'bg-slate-950/75 border-slate-800/80 hover:border-slate-700'"
                                             class="text-left p-2.5 rounded-xl border space-y-1 transition-colors disabled:opacity-60 disabled:cursor-default">
                                         <span class="block text-[10px] font-semibold text-slate-400" x-text="db.label"></span>
-                                        <span class="block font-mono text-xs sm:text-sm font-black text-cyan-300 tabular-nums"
+                                        <span class="block font-mono text-xs sm:text-sm font-bold text-cyan-300 tabular-nums"
                                               x-text="db.count > 0 ? fmtMad(db.median_mad) : '—'"></span>
                                         <span class="block text-[10px] font-mono text-slate-500" x-text="db.count + ' AO'"></span>
                                     </button>
@@ -460,7 +460,7 @@
                                             :class="devisBandFilter === db.key ? 'bg-cyan-500/15 border-cyan-400/60' : 'bg-slate-950/75 border-slate-800/80 hover:border-slate-700'"
                                             class="text-left p-2.5 rounded-xl border space-y-1 transition-colors disabled:opacity-60 disabled:cursor-default">
                                         <span class="block text-[10px] font-semibold text-slate-400" x-text="db.label"></span>
-                                        <span class="block font-mono text-xs sm:text-sm font-black text-cyan-300 tabular-nums"
+                                        <span class="block font-mono text-xs sm:text-sm font-bold text-cyan-300 tabular-nums"
                                               x-text="db.count > 0 ? fmtMad(db.median_mad) : '—'"></span>
                                         <span class="block text-[10px] font-mono text-slate-500" x-text="db.count + ' marché(s)'"></span>
                                     </button>
@@ -661,7 +661,7 @@
                                 <div class="flex items-start justify-between gap-2 text-xs">
                                     <div class="min-w-0">
                                         <span x-show="lg.macro_category"
-                                              class="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 mr-1.5"
+                                              class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 mr-1.5"
                                               x-text="lg.macro_category"></span>
                                         <span class="font-bold text-white leading-snug" x-text="lg.ligne_label"></span>
                                     </div>
@@ -722,7 +722,7 @@
                             <div class="flex items-start justify-between gap-3">
                                 <div class="min-w-0 flex-1 space-y-1">
                                     <div class="flex items-start gap-1.5">
-                                        <span class="px-1.5 py-0.5 rounded font-mono text-[9px] font-bold border shrink-0 mt-0.5"
+                                        <span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border shrink-0 mt-0.5"
                                               :class="c.source_type === 'ao' ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'"
                                               x-text="(c.source_type || 'bdc').toUpperCase()"></span>
                                         <span class="font-semibold text-slate-100 leading-snug" x-text="c.title"></span>

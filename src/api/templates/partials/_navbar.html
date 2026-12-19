@@ -1,6 +1,8 @@
 <!-- Top App Bar + Native Mobile Shell -->
-<div x-data="{ mobileMoreOpen: false, desktopMoreOpen: false }">
-<div class="sticky top-0 z-40">
+<div x-data="{ mobileMoreOpen: false, desktopMoreOpen: false }"
+     x-init="$watch('mobileMoreOpen', v => { if (v) $store.app?.revealNav?.(); }); $watch('desktopMoreOpen', v => { if (v) $store.app?.revealNav?.(); });">
+<div class="sticky top-0 z-40 transition-transform duration-200 ease-out will-change-transform"
+     :class="$store.app?.scrollNavVisible !== false ? ('translate-y-0 ' + ($store.app?.isScrolledDown ? 'shadow-2xl shadow-black/50' : '')) : '-translate-y-full pointer-events-none'">
 <header class="bg-[#0e1117]/95 backdrop-blur-xl border-b border-white/[0.07] pt-safe relative z-10">
     <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-2.5 flex justify-between items-center gap-2.5">
         <!-- Brand -->
@@ -680,7 +682,9 @@
 </div>
 
 <!-- Native Mobile Bottom Tab Bar -->
-<nav class="md:hidden fixed bottom-0 inset-x-0 z-40 mobile-bottom-nav px-2 pt-1.5" aria-label="Navigation mobile">
+<nav class="md:hidden fixed bottom-0 inset-x-0 z-40 mobile-bottom-nav px-2 pt-1.5 transition-transform duration-200 ease-out will-change-transform"
+     :class="$store.app?.scrollNavVisible !== false ? 'translate-y-0' : 'translate-y-full pointer-events-none'"
+     aria-label="Navigation mobile">
     <div class="grid grid-cols-5 items-center gap-1 max-w-lg mx-auto">
         <a href="/" class="flex flex-col items-center justify-center py-1 rounded-xl tap-scale {{ 'text-emerald-400' if active_nav == 'feed' else 'text-slate-400 hover:text-slate-200' }}">
             <span class="px-3 py-1 rounded-full {{ 'bg-emerald-500/15' if active_nav == 'feed' else '' }}">
