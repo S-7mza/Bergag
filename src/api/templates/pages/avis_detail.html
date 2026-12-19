@@ -52,9 +52,6 @@
                     <div class="flex items-start justify-between gap-2.5">
                         <div class="space-y-1 min-w-0">
                             <div class="flex flex-wrap items-center gap-1.5">
-                                <span class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono font-extrabold text-[10px] tracking-wider uppercase">
-                                    BDC &middot; Art. 91
-                                </span>
                                 <span class="px-2 py-0.5 rounded bg-slate-900/80 border border-slate-700/80 font-mono text-[11px] text-slate-200 truncate max-w-[200px] sm:max-w-none"
                                       x-text="'N° ' + (tender.reference || 'N/A')"></span>
                             </div>
@@ -121,8 +118,8 @@
                     {% include "partials/offer_attribution_banner.html" %}
                 </div>
 
-                    <!-- ZONE 1B: FACTUAL LIMITS & ELIGIBILITY GATE -->
-                    <div class="px-4 sm:px-6 py-4">
+                    <!-- ZONE 1B: FACTUAL LIMITS & ELIGIBILITY GATE (Mobile/Tablet inline; Desktop XL shows it in the right sticky rail) -->
+                    <div class="px-4 sm:px-6 py-4 xl:hidden">
                         {% include "partials/offer_limits_strip.html" %}
                     </div>
                 </section>
