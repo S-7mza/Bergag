@@ -422,8 +422,8 @@ async def run_gemini_analysis(
             "temperature": temperature,
             "max_output_tokens": max_out,
         }
-        # Only set thinking_config on models supporting it (skip silently if SDK rejects)
-        if "2.5" in attempt_model or "3." in attempt_model:
+        # Only set thinking_config on Gemini 2.5 models (3.x rejects thinking_budget=0 with 400 INVALID_ARGUMENT)
+        if "2.5" in attempt_model and thinking_budget >= 0:
             try:
                 gen_cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=thinking_budget)
             except Exception:
