@@ -754,11 +754,12 @@ def test_radar_opportunities_shared_dataset_and_active_cache_plus_progress_ui():
     html = (root_dir / "src/api/templates/pages/radar.html").read_text(encoding="utf-8")
     js = (root_dir / "src/api/static/js/pages/radar.js").read_text(encoding="utf-8")
 
-    # Compact step-by-step indicator & opacity feedback while oppLoading is true
+    # Compact step-by-step indicator & non-blocking interactive cards while loading
     assert 'x-show="oppProgress.active"' in html
     assert 'x-text="oppProgress.stepText"' in html
     assert 'x-text="oppProgress.label"' in html
-    assert "opacity-55 pointer-events-none" in html
+    assert "opacity-55 pointer-events-none" not in html
+    assert "oppRefreshingBg" in html
     assert "setOppGranularity('segment')" in html
     assert "setOppGranularity('sector')" in html
     assert "setOppGranularity('region')" in html
@@ -774,7 +775,7 @@ def test_radar_opportunities_shared_dataset_and_active_cache_plus_progress_ui():
     assert "new AbortController()" in js
     assert "e.name === 'AbortError'" in js
     assert "Étape 1/3" in js and "Étape 2/3" in js and "Étape 3/3" in js
-    assert "/static/js/pages/radar.js?v=20261218b" in html
+    assert "/static/js/pages/radar.js?v=20261219a" in html
     assert "art91InfoOpen" in html
     assert "selectedNiche.verdict_reason" in html
 
@@ -935,9 +936,11 @@ def test_radar_glance_profile_scope_and_lazy_tab_prioritization():
         client = TestClient(app)
         res = client.get("/api/radar/opportunities/glance?type=bdc&window=12&level=segment&scope=profile&profile_id=it_hardware")
         assert res.status_code == 200, res.text
+        assert res.headers.get("X-Bergag-Radar-Epoch")
         body = res.json()
         assert body["meta"]["scope"] == "profile"
         assert body["meta"]["profile_id"] == "it_hardware"
+        assert body["meta"].get("radar_epoch")
         assert len(body["niches"]) == 1
         assert body["niches"][0]["id"] == "annexe4_fourn_it_hardware_reseau"
         assert body["niches"][0]["verdict_alignment"] == "core"
@@ -946,12 +949,38 @@ def test_radar_glance_profile_scope_and_lazy_tab_prioritization():
 
     root = Path(__file__).resolve().parents[1]
     radar_js = (root / "src/api/static/js/pages/radar.js").read_text(encoding="utf-8")
+    radar_html = (root / "src/api/templates/pages/radar.html").read_text(encoding="utf-8")
     pwa_js = (root / "src/api/static/js/core/pwa.js").read_text(encoding="utf-8")
+    sw_js = (root / "src/api/static/sw.js").read_text(encoding="utf-8")
     base_html = (root / "src/api/templates/layouts/base.html").read_text(encoding="utf-8")
 
+    # Lazy tab & active loading coordination
     assert "_beginActiveRadarLoad()" in radar_js
     assert "_scheduleSecondaryTabWarm()" in radar_js
     assert "activeTabOnly: this.mobileTab" in radar_js
     assert "scope: this.oppFilters.scope || 'profile'" in radar_js
     assert "__BERGAG_RADAR_ACTIVE_LOADING__" in radar_js and "__BERGAG_RADAR_ACTIVE_LOADING__" in pwa_js
-    assert "/static/js/core/pwa.js?v=20261218c" in base_html
+    assert "/static/js/core/pwa.js?v=20261219a" in base_html
+
+    # Zero-flash warm cache, 350ms cold delay, glance-safe step timer, and filter-switch glance
+    assert "Prêt instantanément" not in radar_js
+    assert "_oppShowDelayTimer" in radar_js
+    assert "if (this.oppGlanceMode)" in radar_js
+    assert "this._oppDisplayedKey !== cacheKey" in radar_js
+    assert "loadMoreOppNiches()" in radar_js and "loadMoreOppNiches()" in radar_html
+
+    # Non-blocking interactive UI & below-the-fold content-visibility
+    assert "oppLoading ? 'opacity-55 pointer-events-none" not in radar_html
+    assert "oppLoading ? 'opacity-60 pointer-events-none" not in radar_html
+    assert "oppProgress.active && !oppGlanceMode && oppAllNiches().length === 0" in radar_html
+    assert "content-visibility: auto" in radar_html
+
+    # Cross-page SW persistence & CacheStorage
+    assert "SW_CACHE_VERSION = 'bergag-pwa-v33'" in sw_js
+    assert "RADAR_DATA_CACHE = 'bergag-radar-data-v1'" in sw_js
+    assert "inflightRadarJobs" in sw_js
+    assert "BERGAG_RADAR_FETCH" in sw_js and "BERGAG_RADAR_FETCH" in pwa_js
+    assert "BERGAG_RADAR_STATUS" in sw_js and "BERGAG_RADAR_STATUS" in pwa_js
+    assert "bergag-radar-sync" in sw_js and "bergag-radar-sync" in pwa_js and "bergag-radar-sync" in radar_js
+    assert "requestRadarOpportunities(" in pwa_js and "requestRadarOpportunities(" in radar_js
+    assert "queryRadarJobStatus(" in pwa_js and "queryRadarJobStatus(" in radar_js

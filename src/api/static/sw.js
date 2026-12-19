@@ -2,7 +2,77 @@
  * Bergag Progressive Web App Service Worker (root scope "/")
  * Handles installability, lightweight static asset caching, and >=70% BDC/AO OS notifications.
  */
-const SW_CACHE_VERSION = 'bergag-pwa-v32';
+const SW_CACHE_VERSION = 'bergag-pwa-v33';
+const RADAR_DATA_CACHE = 'bergag-radar-data-v1';
+const RADAR_SOFT_TTL_MS = 20 * 60 * 1000;
+const RADAR_MAX_CACHE_ENTRIES = 12;
+const inflightRadarJobs = new Map();
+
+function _radarCacheReq(cacheKey) {
+    return new Request(`${self.location.origin}/__bergag_radar_cache__/${encodeURIComponent(String(cacheKey || ''))}`);
+}
+
+async function _readRadarCache(cacheKey) {
+    try {
+        const cache = await caches.open(RADAR_DATA_CACHE);
+        const res = await cache.match(_radarCacheReq(cacheKey));
+        if (!res) return null;
+        return await res.json();
+    } catch (e) {
+        return null;
+    }
+}
+
+async function _writeRadarCache(cacheKey, record) {
+    try {
+        const cache = await caches.open(RADAR_DATA_CACHE);
+        const req = _radarCacheReq(cacheKey);
+        await cache.put(
+            req,
+            new Response(JSON.stringify(record), {
+                headers: { 'Content-Type': 'application/json', 'X-Bergag-Cached-At': String(record.ts || Date.now()) },
+            })
+        );
+        const keys = await cache.keys();
+        if (keys.length > RADAR_MAX_CACHE_ENTRIES) {
+            const stamped = await Promise.all(
+                keys.map(async (k) => {
+                    const m = await cache.match(k);
+                    const ts = Number(m?.headers?.get('X-Bergag-Cached-At') || 0);
+                    return { k, ts };
+                })
+            );
+            stamped.sort((a, b) => a.ts - b.ts);
+            const excess = stamped.slice(0, Math.max(0, stamped.length - RADAR_MAX_CACHE_ENTRIES));
+            await Promise.all(excess.map((item) => cache.delete(item.k)));
+        }
+    } catch (e) {}
+}
+
+async function broadcastRadarEvent(payload, targetClient = null) {
+    if (targetClient && typeof targetClient.postMessage === 'function') {
+        try {
+            targetClient.postMessage(payload);
+        } catch (e) {}
+        return;
+    }
+    try {
+        if (typeof BroadcastChannel !== 'undefined') {
+            const ch = new BroadcastChannel('bergag-radar-sync');
+            ch.postMessage(payload);
+            ch.close();
+        }
+    } catch (e) {}
+    try {
+        const windowClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        windowClients.forEach((client) => {
+            try {
+                client.postMessage(payload);
+            } catch (e) {}
+        });
+    } catch (e) {}
+}
+
 const PRECACHE_ASSETS = [
     '/static/manifest.json',
     '/static/css/app.css',
@@ -24,7 +94,9 @@ self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys()
             .then((keys) => Promise.all(
-                keys.filter((k) => k !== SW_CACHE_VERSION).map((k) => caches.delete(k))
+                keys
+                    .filter((k) => k !== SW_CACHE_VERSION && k !== RADAR_DATA_CACHE)
+                    .map((k) => caches.delete(k))
             ))
             .then(() => self.clients.claim())
     );
@@ -86,9 +158,146 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('message', (event) => {
     const data = event.data || {};
     if (data.type === 'BERGAG_CLEAR_CACHE') {
+        inflightRadarJobs.clear();
         event.waitUntil(
             caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
         );
+        return;
+    }
+    if (data.type === 'BERGAG_RADAR_STATUS' && data.cacheKey) {
+        const key = String(data.cacheKey);
+        const knownEpoch = String(data.radarEpoch || '');
+        const existing = inflightRadarJobs.get(key);
+        if (existing) {
+            event.waitUntil(
+                broadcastRadarEvent(
+                    {
+                        type: 'BERGAG_RADAR_JOB_STATE',
+                        cacheKey: key,
+                        status: 'running',
+                        startedAt: existing.startedAt,
+                        phase: existing.phase || 2,
+                    },
+                    event.source
+                )
+            );
+            return;
+        }
+        event.waitUntil(
+            _readRadarCache(key).then((cached) => {
+                const epochOk = !knownEpoch || !cached?.radarEpoch || cached.radarEpoch === knownEpoch;
+                if (cached && cached.data && epochOk) {
+                    return broadcastRadarEvent(
+                        {
+                            type: 'BERGAG_RADAR_JOB_STATE',
+                            cacheKey: key,
+                            status: 'cached',
+                            ts: Number(cached.ts || 0),
+                            radarEpoch: cached.radarEpoch || '',
+                            data: cached.data,
+                        },
+                        event.source
+                    );
+                }
+                return broadcastRadarEvent(
+                    { type: 'BERGAG_RADAR_JOB_STATE', cacheKey: key, status: 'idle' },
+                    event.source
+                );
+            })
+        );
+        return;
+    }
+    if (data.type === 'BERGAG_RADAR_FETCH' && data.cacheKey && data.url) {
+        const key = String(data.cacheKey);
+        const force = Boolean(data.force);
+        const knownEpoch = String(data.radarEpoch || '');
+        const existing = inflightRadarJobs.get(key);
+        if (!force && existing) {
+            event.waitUntil(
+                broadcastRadarEvent({
+                    type: 'BERGAG_RADAR_JOB_STATE',
+                    cacheKey: key,
+                    status: 'running',
+                    startedAt: existing.startedAt,
+                    phase: existing.phase || 2,
+                })
+            );
+            return;
+        }
+        const jobPromise = (async () => {
+            if (!force) {
+                const cached = await _readRadarCache(key);
+                const epochOk = !knownEpoch || !cached?.radarEpoch || cached.radarEpoch === knownEpoch;
+                if (cached && cached.data && epochOk && (Date.now() - Number(cached.ts || 0)) < RADAR_SOFT_TTL_MS) {
+                    await broadcastRadarEvent({
+                        type: 'BERGAG_RADAR_JOB_STATE',
+                        cacheKey: key,
+                        status: 'done',
+                        fromCache: true,
+                        ts: Number(cached.ts || Date.now()),
+                        radarEpoch: cached.radarEpoch || '',
+                        data: cached.data,
+                    });
+                    return;
+                }
+            }
+            const startedAt = Date.now();
+            const jobMeta = { startedAt, phase: 1, url: String(data.url) };
+            inflightRadarJobs.set(key, jobMeta);
+            await broadcastRadarEvent({
+                type: 'BERGAG_RADAR_JOB_STATE',
+                cacheKey: key,
+                status: 'running',
+                startedAt,
+                phase: 1,
+            });
+            try {
+                const headers = data.headers && typeof data.headers === 'object' ? data.headers : {};
+                jobMeta.phase = 2;
+                const res = await fetch(String(data.url), { credentials: 'same-origin', headers });
+                if (!res || !res.ok) {
+                    const statusCode = res ? res.status : 0;
+                    inflightRadarJobs.delete(key);
+                    await broadcastRadarEvent({
+                        type: 'BERGAG_RADAR_JOB_STATE',
+                        cacheKey: key,
+                        status: 'error',
+                        startedAt,
+                        statusCode,
+                        message: `HTTP ${statusCode || '—'}`,
+                    });
+                    return;
+                }
+                const json = await res.json();
+                const radarEpoch = String(res.headers?.get('X-Bergag-Radar-Epoch') || json?.meta?.radar_epoch || knownEpoch || '');
+                const feedEpoch = String(res.headers?.get('X-Bergag-Feed-Epoch') || '');
+                const ts = Date.now();
+                await _writeRadarCache(key, { ts, radarEpoch, data: json });
+                inflightRadarJobs.delete(key);
+                await broadcastRadarEvent({
+                    type: 'BERGAG_RADAR_JOB_STATE',
+                    cacheKey: key,
+                    status: 'done',
+                    fromCache: false,
+                    startedAt,
+                    ts,
+                    radarEpoch,
+                    feedEpoch,
+                    data: json,
+                });
+            } catch (err) {
+                inflightRadarJobs.delete(key);
+                await broadcastRadarEvent({
+                    type: 'BERGAG_RADAR_JOB_STATE',
+                    cacheKey: key,
+                    status: 'error',
+                    startedAt,
+                    statusCode: 0,
+                    message: String(err?.message || 'network_error'),
+                });
+            }
+        })();
+        event.waitUntil(jobPromise);
         return;
     }
     if (data.type === 'BERGAG_SHOW_NOTIFICATION' && data.title) {

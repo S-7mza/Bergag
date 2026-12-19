@@ -26,6 +26,7 @@ function radarPage() {
         showAllCompetitorsList: false,
         oppLoading: false,
         oppGlanceMode: false,
+        oppRefreshingBg: false,
         oppLoadingTarget: '',
         oppError: '',
         oppData: { meta: null, brief: [], niches: [], unclassified_clusters: [], data_gaps: [] },
@@ -41,8 +42,12 @@ function radarPage() {
         _oppAbortCtrl: null,
         _oppRequestSeq: 0,
         _oppCache: {},
+        _oppDisplayedKey: '',
         _oppStepTimer: null,
+        _oppShowDelayTimer: null,
         _oppHideTimer: null,
+        _oppSyncBound: false,
+        oppVisibleLimit: 8,
         oppProgress: {
             active: false,
             pct: 0,
@@ -1147,18 +1152,64 @@ function radarPage() {
             }
         },
 
+        _bindRadarSyncChannel() {
+            if (this._oppSyncBound || typeof window === 'undefined') return;
+            this._oppSyncBound = true;
+            const onEvent = (d) => {
+                if (!d || d.type !== 'BERGAG_RADAR_JOB_STATE' || d.status !== 'done' || !d.data) return;
+                const activeKey = this._buildOppCacheKey();
+                if (d.cacheKey !== activeKey) return;
+                this._oppCache[activeKey] = { ts: Number(d.ts || Date.now()), data: d.data };
+                this._oppDisplayedKey = activeKey;
+                this.oppGlanceMode = false;
+                this.oppRefreshingBg = false;
+                this.oppLoading = false;
+                this.oppLoadingTarget = '';
+                this._applyOppPayload(d.data, { persistLocal: false });
+                this._clearOppProgressTimers();
+                this.oppProgress.active = false;
+            };
+            if (typeof BroadcastChannel !== 'undefined') {
+                try {
+                    const bc = new BroadcastChannel('bergag-radar-sync');
+                    bc.onmessage = (ev) => onEvent(ev?.data);
+                } catch (e) {}
+            }
+            if (navigator.serviceWorker) {
+                try {
+                    navigator.serviceWorker.addEventListener('message', (ev) => onEvent(ev?.data));
+                } catch (e) {}
+            }
+        },
+
         _saveLocalOppCache(key, data) {
             try {
                 const ep = String(data?.meta?.radar_epoch || window.BergagAPI?.getKnownRadarEpoch?.() || '');
-                localStorage.setItem('bergag_radar_opp_last_v2', JSON.stringify(data));
+                if (window.BergagPWA?.saveRadarCachedEntry) {
+                    window.BergagPWA.saveRadarCachedEntry(key, data, ep);
+                    return;
+                }
+                const compact = {
+                    meta: { ...(data?.meta || {}), compact_local: true },
+                    brief: Array.isArray(data?.brief) ? data.brief.slice(0, 3) : [],
+                    niches: Array.isArray(data?.niches) ? data.niches.slice(0, 15).map((n) => ({
+                        ...n,
+                        monthly: [],
+                        histogram: [],
+                        regions: [],
+                    })) : [],
+                    unclassified_clusters: [],
+                    data_gaps: [],
+                };
+                localStorage.setItem('bergag_radar_opp_last_v2', JSON.stringify(compact));
                 let map = {};
                 const raw = localStorage.getItem('bergag_radar_opp_cache_v1');
                 if (raw) {
                     const parsed = JSON.parse(raw);
                     if (parsed && typeof parsed === 'object') map = parsed;
                 }
-                map[key] = { ts: Date.now(), radarEpoch: ep, data };
-                const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 8);
+                map[key] = { ts: Date.now(), radarEpoch: ep, data: compact };
+                const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 4);
                 localStorage.setItem('bergag_radar_opp_cache_v1', JSON.stringify(Object.fromEntries(entries)));
             } catch (e) {}
         },
@@ -1194,57 +1245,84 @@ function radarPage() {
                 clearInterval(this._oppStepTimer);
                 this._oppStepTimer = null;
             }
+            if (this._oppShowDelayTimer) {
+                clearTimeout(this._oppShowDelayTimer);
+                this._oppShowDelayTimer = null;
+            }
             if (this._oppHideTimer) {
                 clearTimeout(this._oppHideTimer);
                 this._oppHideTimer = null;
             }
         },
 
-        _startOppProgress(targetLabel, silentRefresh = false) {
+        _startOppProgress(targetLabel, silentRefresh = false, resumedStartedAt = null) {
             this._clearOppProgressTimers();
-            const startedAt = Date.now();
-            this.oppProgress = {
-                active: true,
-                pct: silentRefresh ? 50 : 18,
-                step: silentRefresh ? 2 : 1,
-                total: 3,
-                stepText: silentRefresh ? 'Actualisation' : '1/3',
-                label: silentRefresh
-                    ? `Vérification en arrière-plan · ${targetLabel}…`
-                    : `Étape 1/3 · Préparation (${targetLabel})…`,
-                elapsedText: '0.0s',
+            const startedAt = Number(resumedStartedAt) > 0 ? Number(resumedStartedAt) : Date.now();
+            const initialElapsed = Math.max(0, Date.now() - startedAt);
+            const initialSec = (initialElapsed / 1000).toFixed(1) + 's';
+
+            if (silentRefresh) {
+                this.oppRefreshingBg = true;
+                this.oppProgress = {
+                    ...this.oppProgress,
+                    active: false,
+                    elapsedText: initialSec,
+                };
+                return startedAt;
+            }
+
+            const computeColdStep = (elapsedMs) => {
+                if (elapsedMs < 450) {
+                    return { step: 1, pct: 18, stepText: '1/3', label: `Étape 1/3 · Préparation (${targetLabel})…` };
+                }
+                if (elapsedMs >= 5000) {
+                    return { step: 2, pct: 86, stepText: '2/3', label: `Étape 2/3 · Agrégation des acheteurs & attributaires (${targetLabel})…` };
+                }
+                if (elapsedMs >= 2000) {
+                    return { step: 2, pct: 70, stepText: '2/3', label: `Étape 2/3 · Calcul des scores & devis sur l’historique (${targetLabel})…` };
+                }
+                return { step: 2, pct: 52, stepText: '2/3', label: `Étape 2/3 · Analyse ${targetLabel}…` };
             };
+
+            const initState = computeColdStep(initialElapsed);
+            const showNow = Boolean(resumedStartedAt && initialElapsed >= 350 && !this.oppGlanceMode && this.oppAllNiches().length === 0);
+            this.oppProgress = {
+                active: showNow,
+                pct: initState.pct,
+                step: initState.step,
+                total: 3,
+                stepText: initState.stepText,
+                label: initState.label,
+                elapsedText: initialSec,
+            };
+
+            if (!showNow) {
+                this._oppShowDelayTimer = setTimeout(() => {
+                    if (this.oppLoading && !this.oppGlanceMode && this.oppAllNiches().length === 0) {
+                        this.oppProgress = { ...this.oppProgress, active: true };
+                    }
+                }, 350);
+            }
+
             this._oppStepTimer = setInterval(() => {
-                const elapsedMs = Date.now() - startedAt;
+                const elapsedMs = Math.max(0, Date.now() - startedAt);
                 const elapsedSec = (elapsedMs / 1000).toFixed(1) + 's';
-                if (silentRefresh) {
+                if (this.oppGlanceMode) {
                     this.oppProgress = {
                         ...this.oppProgress,
+                        active: false,
                         elapsedText: elapsedSec,
-                        pct: elapsedMs > 1500 ? 82 : 65,
                     };
                     return;
                 }
-                let step = 2;
-                let pct = 42;
-                let label = `Étape 2/3 · Chargement ${targetLabel}…`;
-                if (elapsedMs >= 5000) {
-                    pct = 86;
-                    label = `Étape 2/3 · Agrégation des acheteurs & attributaires (${targetLabel})…`;
-                } else if (elapsedMs >= 2000) {
-                    pct = 70;
-                    label = `Étape 2/3 · Calcul des scores & devis sur l’historique (${targetLabel})…`;
-                } else if (elapsedMs >= 450) {
-                    pct = 52;
-                    label = `Étape 2/3 · Analyse ${targetLabel}…`;
-                }
+                const next = computeColdStep(elapsedMs);
                 this.oppProgress = {
-                    active: true,
-                    pct,
-                    step,
+                    active: this.oppProgress.active,
+                    pct: next.pct,
+                    step: next.step,
                     total: 3,
-                    stepText: `${step}/3`,
-                    label,
+                    stepText: next.stepText,
+                    label: next.label,
                     elapsedText: elapsedSec,
                 };
             }, 250);
@@ -1252,8 +1330,10 @@ function radarPage() {
         },
 
         _finishOppProgress({ ok = true, count = 0, fromCache = false, startedAt = Date.now(), errorMsg = '' } = {}) {
+            const wasVisible = Boolean(this.oppProgress?.active);
             this._clearOppProgressTimers();
-            const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1) + 's';
+            this.oppRefreshingBg = false;
+            const elapsedSec = ((Math.max(0, Date.now() - startedAt)) / 1000).toFixed(1) + 's';
             if (!ok) {
                 this.oppProgress = {
                     active: true,
@@ -1269,32 +1349,46 @@ function radarPage() {
                 }, 2200);
                 return;
             }
+            if (fromCache || !wasVisible) {
+                this.oppProgress = {
+                    ...this.oppProgress,
+                    active: false,
+                    pct: 100,
+                    step: 3,
+                    total: 3,
+                    stepText: fromCache ? 'Cache' : '3/3',
+                    label: `Étape 3/3 · ${count} niche(s) à jour (${elapsedSec})`,
+                    elapsedText: fromCache ? '' : elapsedSec,
+                };
+                return;
+            }
             this.oppProgress = {
                 active: true,
                 pct: 100,
                 step: 3,
                 total: 3,
-                stepText: fromCache ? 'Cache' : '3/3',
-                label: fromCache
-                    ? `Prêt instantanément · ${count} niche(s)`
-                    : `Étape 3/3 · ${count} niche(s) à jour (${elapsedSec})`,
-                elapsedText: fromCache ? '' : elapsedSec,
+                stepText: '3/3',
+                label: `Étape 3/3 · ${count} niche(s) à jour (${elapsedSec})`,
+                elapsedText: elapsedSec,
             };
             this._oppHideTimer = setTimeout(() => {
                 if (!this.oppLoading) {
                     this.oppProgress.active = false;
                 }
-            }, fromCache ? 550 : 900);
+            }, 700);
         },
 
         async fetchOpportunities(opts = {}) {
+            this._bindRadarSyncChannel();
             const cacheKey = this._buildOppCacheKey();
             const target = opts.target || this.oppFilters.level || 'segment';
             const marketTag = (this.oppFilters.type || 'bdc').toUpperCase();
             const targetLabel = `${this.oppLevelLabel()} · ${marketTag}`;
             const nowMs = Date.now();
+            const SOFT_TTL_MS = 20 * 60 * 1000;
+            const knownEpoch = window.BergagAPI?.getKnownRadarEpoch?.() || '';
             const memEntry = this._oppCache[cacheKey];
-            const memFresh = memEntry && (nowMs - memEntry.ts) < 300000;
+            const memFresh = memEntry && (nowMs - memEntry.ts) < SOFT_TTL_MS;
 
             if (memFresh && !opts.force) {
                 if (this._oppAbortCtrl) {
@@ -1303,36 +1397,70 @@ function radarPage() {
                 }
                 this._oppRequestSeq += 1;
                 this.oppLoading = false;
+                this.oppGlanceMode = false;
+                this.oppRefreshingBg = false;
                 this.oppLoadingTarget = '';
                 this.oppError = '';
+                this._oppDisplayedKey = cacheKey;
+                this._clearOppProgressTimers();
+                this.oppProgress.active = false;
                 this._applyOppPayload(memEntry.data, { persistLocal: false });
-                this._finishOppProgress({
-                    ok: true,
-                    count: (memEntry.data?.niches || []).length,
-                    fromCache: true,
-                });
                 return;
             }
 
-            // Show cached localStorage data immediately if available while refreshing silently, OR mark loading clearly
-            const localMeta = !opts.force ? this._getLocalOppCache(cacheKey, true) : null;
-            const localEntry = localMeta?.data || null;
+            // Check CacheStorage (>50MB, full payload) first, then compact localStorage fallback
+            let cachedMeta = null;
+            if (!opts.force) {
+                if (window.BergagPWA?.getRadarCachedEntry) {
+                    cachedMeta = await window.BergagPWA.getRadarCachedEntry(cacheKey, knownEpoch).catch(() => null);
+                }
+                if (!cachedMeta) {
+                    cachedMeta = this._getLocalOppCache(cacheKey, true);
+                }
+            }
+            const localEntry = cachedMeta?.data || null;
+            const isCompactOnly = Boolean(localEntry?.meta?.compact_local);
             let silentRefresh = false;
             if (localEntry && Array.isArray(localEntry.niches)) {
                 this._applyOppPayload(localEntry, { persistLocal: false });
-                if (localMeta.ts > 0 && (nowMs - localMeta.ts) < 90000) {
-                    this._oppCache[cacheKey] = { ts: localMeta.ts, data: localEntry };
+                this._oppDisplayedKey = cacheKey;
+                if (!isCompactOnly && cachedMeta.ts > 0 && (nowMs - cachedMeta.ts) < SOFT_TTL_MS) {
+                    this._oppCache[cacheKey] = { ts: cachedMeta.ts, data: localEntry };
                     this.oppLoading = false;
+                    this.oppGlanceMode = false;
+                    this.oppRefreshingBg = false;
                     this.oppLoadingTarget = '';
                     this.oppError = '';
-                    this._finishOppProgress({
-                        ok: true,
-                        count: localEntry.niches.length,
-                        fromCache: true,
-                    });
+                    this._clearOppProgressTimers();
+                    this.oppProgress.active = false;
                     return;
                 }
                 silentRefresh = !opts.force;
+            }
+
+            // Check if a Service Worker / cross-page job is already running or completed for this cacheKey
+            let resumedStartedAt = null;
+            if (!opts.force && window.BergagPWA?.queryRadarJobStatus) {
+                const jobSt = await window.BergagPWA.queryRadarJobStatus(cacheKey, knownEpoch).catch(() => null);
+                if (jobSt && jobSt.status === 'cached' && jobSt.data && Array.isArray(jobSt.data.niches)) {
+                    const age = nowMs - Number(jobSt.ts || 0);
+                    this._oppCache[cacheKey] = { ts: Number(jobSt.ts || nowMs), data: jobSt.data };
+                    this._oppDisplayedKey = cacheKey;
+                    this._applyOppPayload(jobSt.data, { persistLocal: false });
+                    if (age < SOFT_TTL_MS) {
+                        this.oppLoading = false;
+                        this.oppGlanceMode = false;
+                        this.oppRefreshingBg = false;
+                        this.oppLoadingTarget = '';
+                        this.oppError = '';
+                        this._clearOppProgressTimers();
+                        this.oppProgress.active = false;
+                        return;
+                    }
+                    silentRefresh = true;
+                } else if (jobSt && jobSt.status === 'running' && jobSt.startedAt) {
+                    resumedStartedAt = Number(jobSt.startedAt);
+                }
             }
 
             if (this._oppAbortCtrl) {
@@ -1341,12 +1469,13 @@ function radarPage() {
             const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
             this._oppAbortCtrl = ctrl;
             const seq = ++this._oppRequestSeq;
+            this.oppVisibleLimit = 8;
 
             this.oppLoading = !silentRefresh;
             this.oppGlanceMode = false;
             this.oppLoadingTarget = !silentRefresh ? target : '';
             this.oppError = '';
-            const startedAt = this._startOppProgress(targetLabel, silentRefresh);
+            const startedAt = this._startOppProgress(targetLabel, silentRefresh, resumedStartedAt);
             if (!silentRefresh) this._beginActiveRadarLoad();
 
             try {
@@ -1369,8 +1498,8 @@ function radarPage() {
                 const reqOpts = ctrl ? { signal: ctrl.signal } : {};
                 let fullResolved = false;
 
-                // Fire 1st-glance instant snapshot in parallel when no cached niches are displayed yet
-                if (!silentRefresh && this.oppAllNiches().length === 0 && ['rolling', 'overall', 'year', 'active'].includes(this.oppFilters.mode || 'rolling')) {
+                // Always fire 1st-glance instant snapshot when no cards for THIS filter key are displayed yet
+                if (!silentRefresh && (this.oppAllNiches().length === 0 || this._oppDisplayedKey !== cacheKey) && ['rolling', 'overall', 'year', 'active'].includes(this.oppFilters.mode || 'rolling')) {
                     const glanceParams = new URLSearchParams({
                         type: this.oppFilters.type || 'bdc',
                         mode: this.oppFilters.mode || 'rolling',
@@ -1388,11 +1517,16 @@ function radarPage() {
                             const gData = await gRes.json().catch(() => null);
                             if (fullResolved || seq !== this._oppRequestSeq || !gData || !Array.isArray(gData.niches) || gData.niches.length === 0) return null;
                             this.oppGlanceMode = true;
+                            this._oppDisplayedKey = cacheKey;
                             this._applyOppPayload(gData, { persistLocal: false });
                             this.oppLoading = false;
+                            if (this._oppShowDelayTimer) {
+                                clearTimeout(this._oppShowDelayTimer);
+                                this._oppShowDelayTimer = null;
+                            }
                             this.oppProgress = {
                                 ...this.oppProgress,
-                                active: true,
+                                active: false,
                                 pct: Math.max(this.oppProgress.pct || 0, 72),
                                 step: 2,
                                 stepText: 'Aperçu · 2/3',
@@ -1403,38 +1537,71 @@ function radarPage() {
                         .catch(() => null);
                 }
 
-                const res = await window.BergagAPI.get('/api/radar/opportunities?' + params.toString(), reqOpts);
+                const oppUrl = '/api/radar/opportunities?' + params.toString();
+                let data = null;
+                let okResp = false;
+                let errStatus = '—';
+                let fromSwCache = false;
+
+                if (window.BergagPWA?.requestRadarOpportunities) {
+                    const swRes = await window.BergagPWA.requestRadarOpportunities({
+                        cacheKey,
+                        url: oppUrl,
+                        radarEpoch: knownEpoch,
+                        force: Boolean(opts.force),
+                        onState: (st) => {
+                            if (seq !== this._oppRequestSeq || !st) return;
+                            if (st.status === 'running' && st.startedAt && !silentRefresh && !resumedStartedAt) {
+                                resumedStartedAt = Number(st.startedAt);
+                            }
+                        },
+                    });
+                    if (seq !== this._oppRequestSeq) return;
+                    if (swRes && swRes.ok && swRes.data) {
+                        okResp = true;
+                        data = swRes.data;
+                        fromSwCache = Boolean(swRes.fromCache);
+                    } else {
+                        errStatus = swRes?.status || '—';
+                    }
+                } else {
+                    const res = await window.BergagAPI.get(oppUrl, reqOpts);
+                    if (seq !== this._oppRequestSeq) return;
+                    if (res && res.ok) {
+                        data = await res.json();
+                        okResp = true;
+                    } else {
+                        errStatus = res?.status || '—';
+                    }
+                }
+
                 fullResolved = true;
                 if (seq !== this._oppRequestSeq) return;
 
-                if (res && res.ok) {
+                if (okResp && data) {
                     this.oppGlanceMode = false;
-                    this.oppProgress = {
-                        ...this.oppProgress,
-                        pct: 94,
-                        step: 3,
-                        stepText: '3/3',
-                        label: `Étape 3/3 · Mise à jour des cartes (${targetLabel})…`,
-                    };
-                    const data = await res.json();
-                    if (seq !== this._oppRequestSeq) return;
+                    this.oppRefreshingBg = false;
+                    this._oppDisplayedKey = cacheKey;
                     this._oppCache[cacheKey] = { ts: Date.now(), data };
                     this._applyOppPayload(data, { persistLocal: true, cacheKey });
                     this._finishOppProgress({
                         ok: true,
                         count: Array.isArray(data?.niches) ? data.niches.length : 0,
-                        fromCache: false,
+                        fromCache: fromSwCache || silentRefresh,
                         startedAt,
                     });
                 } else {
                     this.oppGlanceMode = false;
-                    const errMsg = `Impossible de charger l'analyse « Où jouer ? » (HTTP ${res?.status || '—'}).`;
+                    this.oppRefreshingBg = false;
+                    const errMsg = `Impossible de charger l'analyse « Où jouer ? » (HTTP ${errStatus}).`;
                     this.oppError = errMsg;
                     this._finishOppProgress({ ok: false, startedAt, errorMsg: errMsg });
                 }
             } catch (e) {
                 if (e && e.name === 'AbortError') return;
                 if (seq !== this._oppRequestSeq) return;
+                this.oppGlanceMode = false;
+                this.oppRefreshingBg = false;
                 const errMsg = 'Connexion faible ou indisponible lors du chargement des niches.';
                 this.oppError = errMsg;
                 this._finishOppProgress({ ok: false, startedAt, errorMsg: errMsg });
@@ -1442,6 +1609,7 @@ function radarPage() {
                 if (!silentRefresh) this._endActiveRadarLoad();
                 if (seq === this._oppRequestSeq) {
                     this.oppLoading = false;
+                    this.oppRefreshingBg = false;
                     this.oppLoadingTarget = '';
                 }
             }
@@ -1474,7 +1642,13 @@ function radarPage() {
 
         oppDisplayedNiches() {
             const all = this.oppAllNiches();
-            return this.oppShowAll ? all : all.slice(0, 5);
+            if (!this.oppShowAll) return all.slice(0, 5);
+            return all.slice(0, Math.max(8, Number(this.oppVisibleLimit || 8)));
+        },
+
+        loadMoreOppNiches() {
+            const total = this.oppAllNiches().length;
+            this.oppVisibleLimit = Math.min(total, Math.max(8, Number(this.oppVisibleLimit || 8)) + 10);
         },
 
         oppBubbleChartItems() {

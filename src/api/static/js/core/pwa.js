@@ -329,6 +329,283 @@
             return { eligible: ['admin', 'analyst'].includes(role), resolved: true, role };
         },
 
+        _compactRadarOppSummary(data) {
+            if (!data || typeof data !== 'object') return data;
+            const niches = Array.isArray(data.niches) ? data.niches.slice(0, 15).map((n) => ({
+                ...n,
+                monthly: [],
+                histogram: [],
+                regions: [],
+                top_buyers: Array.isArray(n.top_buyers) ? n.top_buyers.slice(0, 3) : [],
+                top_winners: Array.isArray(n.top_winners) ? n.top_winners.slice(0, 3) : [],
+            })) : [];
+            return {
+                meta: { ...(data.meta || {}), compact_local: true },
+                brief: Array.isArray(data.brief) ? data.brief.slice(0, 3) : [],
+                niches,
+                unclassified_clusters: [],
+                data_gaps: Array.isArray(data.data_gaps) ? data.data_gaps.slice(0, 3) : [],
+            };
+        },
+
+        async getRadarCachedEntry(cacheKey, knownEpoch = '') {
+            const epKnown = String(knownEpoch || window.BergagAPI?.getKnownRadarEpoch?.() || '');
+            if (typeof caches !== 'undefined') {
+                try {
+                    const cache = await caches.open('bergag-radar-data-v1');
+                    const reqUrl = `${window.location.origin}/__bergag_radar_cache__/${encodeURIComponent(String(cacheKey || ''))}`;
+                    const res = await cache.match(reqUrl);
+                    if (res) {
+                        const entry = await res.json().catch(() => null);
+                        const epochOk = !epKnown || !entry?.radarEpoch || entry.radarEpoch === epKnown;
+                        if (entry && entry.data && Array.isArray(entry.data.niches) && epochOk) {
+                            return { data: entry.data, ts: Number(entry.ts || 0), radarEpoch: entry.radarEpoch || '', source: 'cache_storage' };
+                        }
+                    }
+                } catch (e) {}
+            }
+            try {
+                const raw = localStorage.getItem('bergag_radar_opp_cache_v1');
+                if (raw) {
+                    const map = JSON.parse(raw);
+                    const entry = map && typeof map === 'object' ? map[cacheKey] : null;
+                    const epochOk = !epKnown || !entry?.radarEpoch || entry.radarEpoch === epKnown;
+                    if (entry && entry.data && Array.isArray(entry.data.niches) && epochOk) {
+                        return { data: entry.data, ts: Number(entry.ts || 0), radarEpoch: entry.radarEpoch || '', source: 'local_storage' };
+                    }
+                }
+            } catch (e) {}
+            return null;
+        },
+
+        async saveRadarCachedEntry(cacheKey, data, radarEpoch = '') {
+            if (!cacheKey || !data || !Array.isArray(data.niches)) return;
+            const ep = String(radarEpoch || data?.meta?.radar_epoch || window.BergagAPI?.getKnownRadarEpoch?.() || '');
+            const ts = Date.now();
+            if (typeof caches !== 'undefined') {
+                try {
+                    const cache = await caches.open('bergag-radar-data-v1');
+                    const reqUrl = `${window.location.origin}/__bergag_radar_cache__/${encodeURIComponent(String(cacheKey))}`;
+                    await cache.put(
+                        reqUrl,
+                        new Response(JSON.stringify({ ts, radarEpoch: ep, data }), {
+                            headers: { 'Content-Type': 'application/json', 'X-Bergag-Cached-At': String(ts) },
+                        })
+                    );
+                } catch (e) {}
+            }
+            try {
+                const compact = this._compactRadarOppSummary(data);
+                localStorage.setItem('bergag_radar_opp_last_v2', JSON.stringify(compact));
+                let map = {};
+                const raw = localStorage.getItem('bergag_radar_opp_cache_v1');
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && typeof parsed === 'object') map = parsed;
+                }
+                map[cacheKey] = { ts, radarEpoch: ep, data: compact };
+                const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 4);
+                localStorage.setItem('bergag_radar_opp_cache_v1', JSON.stringify(Object.fromEntries(entries)));
+            } catch (e) {}
+        },
+
+        getInflightRadarMeta(cacheKey) {
+            try {
+                const raw = sessionStorage.getItem('bergag_radar_inflight_v1');
+                if (!raw) return null;
+                const map = JSON.parse(raw);
+                const item = map && typeof map === 'object' ? map[cacheKey] : null;
+                if (!item || !item.startedAt) return null;
+                if ((Date.now() - Number(item.startedAt)) > 90000) return null;
+                return item;
+            } catch (e) {
+                return null;
+            }
+        },
+
+        setInflightRadarMeta(cacheKey, meta) {
+            try {
+                let map = {};
+                const raw = sessionStorage.getItem('bergag_radar_inflight_v1');
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && typeof parsed === 'object') map = parsed;
+                }
+                map[cacheKey] = { startedAt: Date.now(), ...(meta || {}) };
+                sessionStorage.setItem('bergag_radar_inflight_v1', JSON.stringify(map));
+            } catch (e) {}
+        },
+
+        clearInflightRadarMeta(cacheKey) {
+            try {
+                const raw = sessionStorage.getItem('bergag_radar_inflight_v1');
+                if (!raw) return;
+                const map = JSON.parse(raw);
+                if (map && typeof map === 'object' && cacheKey in map) {
+                    delete map[cacheKey];
+                    sessionStorage.setItem('bergag_radar_inflight_v1', JSON.stringify(map));
+                }
+            } catch (e) {}
+        },
+
+        async queryRadarJobStatus(cacheKey, radarEpoch = '') {
+            const ctrl = typeof navigator !== 'undefined' && navigator.serviceWorker ? navigator.serviceWorker.controller : null;
+            if (!ctrl) {
+                const localMeta = this.getInflightRadarMeta(cacheKey);
+                return localMeta ? { status: 'running', startedAt: localMeta.startedAt, phase: 2, source: 'session' } : { status: 'idle' };
+            }
+            return new Promise((resolve) => {
+                let settled = false;
+                const finish = (val) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    try { navigator.serviceWorker.removeEventListener('message', onMsg); } catch (e) {}
+                    resolve(val);
+                };
+                const onMsg = (ev) => {
+                    const d = ev?.data;
+                    if (d && d.type === 'BERGAG_RADAR_JOB_STATE' && d.cacheKey === cacheKey) {
+                        finish(d);
+                    }
+                };
+                const timer = setTimeout(() => {
+                    const localMeta = this.getInflightRadarMeta(cacheKey);
+                    finish(localMeta ? { status: 'running', startedAt: localMeta.startedAt, phase: 2, source: 'session' } : { status: 'idle' });
+                }, 400);
+                try {
+                    navigator.serviceWorker.addEventListener('message', onMsg);
+                    ctrl.postMessage({ type: 'BERGAG_RADAR_STATUS', cacheKey, radarEpoch: String(radarEpoch || '') });
+                } catch (e) {
+                    finish({ status: 'idle' });
+                }
+            });
+        },
+
+        requestRadarOpportunities({ cacheKey, url, radarEpoch = '', force = false, onState = null } = {}) {
+            const existingMeta = this.getInflightRadarMeta(cacheKey);
+            const startedAtInit = existingMeta?.startedAt || Date.now();
+            this.setInflightRadarMeta(cacheKey, { startedAt: startedAtInit, status: 'running' });
+
+            const directFetch = async () => {
+                try {
+                    const headers = window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {};
+                    const r = await fetch(url, { credentials: 'same-origin', headers });
+                    if (!r || !r.ok) {
+                        this.clearInflightRadarMeta(cacheKey);
+                        return { ok: false, status: r?.status || 0, startedAt: startedAtInit };
+                    }
+                    const rEp = r.headers?.get('X-Bergag-Radar-Epoch');
+                    const fEp = r.headers?.get('X-Bergag-Feed-Epoch');
+                    if (r.headers && window.BergagAPI?.syncServerEpochs) {
+                        window.BergagAPI.syncServerEpochs({ radarEpoch: rEp, feedEpoch: fEp });
+                    }
+                    const data = await r.json();
+                    const finalEp = String(rEp || data?.meta?.radar_epoch || radarEpoch || '');
+                    await this.saveRadarCachedEntry(cacheKey, data, finalEp);
+                    this.clearInflightRadarMeta(cacheKey);
+                    return { ok: true, fromCache: false, data, ts: Date.now(), radarEpoch: finalEp, startedAt: startedAtInit };
+                } catch (e) {
+                    this.clearInflightRadarMeta(cacheKey);
+                    return { ok: false, status: 0, error: e, startedAt: startedAtInit };
+                }
+            };
+
+            const ctrl = typeof navigator !== 'undefined' && navigator.serviceWorker ? navigator.serviceWorker.controller : null;
+            if (!ctrl) {
+                return directFetch();
+            }
+
+            return new Promise((resolve) => {
+                let settled = false;
+                let acked = false;
+                let bc = null;
+
+                const cleanup = () => {
+                    clearTimeout(ackTimer);
+                    try { navigator.serviceWorker.removeEventListener('message', onMsg); } catch (e) {}
+                    if (bc) {
+                        try { bc.close(); } catch (e) {}
+                        bc = null;
+                    }
+                };
+                const finish = (result) => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    resolve(result);
+                };
+                const handleEvent = async (d) => {
+                    if (!d || d.type !== 'BERGAG_RADAR_JOB_STATE' || d.cacheKey !== cacheKey) return;
+                    acked = true;
+                    clearTimeout(ackTimer);
+                    if (d.status === 'running') {
+                        const stAt = Number(d.startedAt || startedAtInit);
+                        this.setInflightRadarMeta(cacheKey, { startedAt: stAt, status: 'running' });
+                        if (typeof onState === 'function') {
+                            try { onState({ status: 'running', startedAt: stAt, phase: d.phase || 2 }); } catch (e) {}
+                        }
+                        return;
+                    }
+                    if (d.status === 'done' && d.data) {
+                        if (window.BergagAPI?.syncServerEpochs && (d.radarEpoch || d.feedEpoch)) {
+                            window.BergagAPI.syncServerEpochs({ radarEpoch: d.radarEpoch, feedEpoch: d.feedEpoch });
+                        }
+                        await this.saveRadarCachedEntry(cacheKey, d.data, d.radarEpoch || '');
+                        this.clearInflightRadarMeta(cacheKey);
+                        finish({
+                            ok: true,
+                            fromCache: Boolean(d.fromCache),
+                            data: d.data,
+                            ts: Number(d.ts || Date.now()),
+                            radarEpoch: d.radarEpoch || '',
+                            startedAt: Number(d.startedAt || startedAtInit),
+                        });
+                        return;
+                    }
+                    if (d.status === 'error') {
+                        this.clearInflightRadarMeta(cacheKey);
+                        finish({
+                            ok: false,
+                            status: Number(d.statusCode || 0),
+                            message: d.message || '',
+                            startedAt: Number(d.startedAt || startedAtInit),
+                        });
+                    }
+                };
+                const onMsg = (ev) => { handleEvent(ev?.data); };
+                if (typeof BroadcastChannel !== 'undefined') {
+                    try {
+                        bc = new BroadcastChannel('bergag-radar-sync');
+                        bc.onmessage = (ev) => { handleEvent(ev?.data); };
+                    } catch (e) {}
+                }
+                try { navigator.serviceWorker.addEventListener('message', onMsg); } catch (e) {}
+
+                const ackTimer = setTimeout(() => {
+                    if (!acked && !settled) {
+                        cleanup();
+                        directFetch().then(finish);
+                    }
+                }, 1500);
+
+                try {
+                    const headers = window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {};
+                    ctrl.postMessage({
+                        type: 'BERGAG_RADAR_FETCH',
+                        cacheKey,
+                        url,
+                        headers,
+                        radarEpoch: String(radarEpoch || ''),
+                        force: Boolean(force),
+                    });
+                } catch (e) {
+                    cleanup();
+                    directFetch().then(finish);
+                }
+            });
+        },
+
         scheduleRadarPrewarm({ profile = null, delayMs = 1200, force = false, attempt = 0 } = {}) {
             if (radarPrewarmTimer) {
                 clearTimeout(radarPrewarmTimer);
@@ -434,19 +711,8 @@
                     const oppUrl = `/api/radar/opportunities?type=bdc&mode=rolling&window=12&level=segment&scope=${encodeURIComponent(scope)}&profile_id=${encodeURIComponent(pid)}`;
                     wave1.push(fetchJson(oppUrl).then((data) => {
                         if (!data || !Array.isArray(data.niches)) return;
-                        try {
-                            const ep = String(data?.meta?.radar_epoch || window.BergagAPI?.getKnownRadarEpoch?.() || '');
-                            localStorage.setItem('bergag_radar_opp_last_v2', JSON.stringify(data));
-                            let map = {};
-                            const raw = localStorage.getItem('bergag_radar_opp_cache_v1');
-                            if (raw) {
-                                const parsed = JSON.parse(raw);
-                                if (parsed && typeof parsed === 'object') map = parsed;
-                            }
-                            map[oppKey] = { ts: Date.now(), radarEpoch: ep, data };
-                            const entries = Object.entries(map).sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0)).slice(0, 8);
-                            localStorage.setItem('bergag_radar_opp_cache_v1', JSON.stringify(Object.fromEntries(entries)));
-                        } catch (e) {}
+                        const ep = String(data?.meta?.radar_epoch || window.BergagAPI?.getKnownRadarEpoch?.() || '');
+                        return this.saveRadarCachedEntry(oppKey, data, ep);
                     }));
                 }
 

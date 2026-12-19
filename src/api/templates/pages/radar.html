@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script id="radar-sectors-data" type="application/json">{{ (radar_sectors or []) | tojson }}</script>
-<script src="/static/js/pages/radar.js?v=20261218b"></script>
+<script src="/static/js/pages/radar.js?v=20261219a"></script>
 {% endblock %}
 
 {% block shell %}
@@ -442,8 +442,8 @@
                 </div>
             </div>
 
-            <!-- Small Step-by-Step Progress Indicator (always visible during refreshes, even with cached cards) -->
-            <div x-show="oppProgress.active" x-cloak
+            <!-- Cold-load Step Progress Indicator (shown ONLY when no cards are rendered yet, after 350ms delay) -->
+            <div x-show="oppProgress.active && !oppGlanceMode && oppAllNiches().length === 0" x-cloak
                  x-transition.opacity.duration.150ms
                  role="status" aria-live="polite"
                  class="rounded-xl bg-slate-900/95 border px-3 py-1.5 flex items-center justify-between gap-2.5 shadow-sm"
@@ -466,12 +466,19 @@
 
             <!-- Non-blocking First-Glance + Parallel Redis/Scoring Banner -->
             <div x-show="oppGlanceMode" x-cloak
-                 class="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-emerald-200">
+                 class="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] text-emerald-200">
                 <span class="flex items-center gap-2 min-w-0">
                     <span class="w-2.5 h-2.5 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin shrink-0"></span>
-                    <span class="truncate">Aperçu instantané affiché · Calcul du score profil &amp; chargement Redis en parallèle…</span>
+                    <span class="truncate">Aperçu instantané interactif · Calcul complet en arrière-plan…</span>
                 </span>
                 <span class="text-[10px] font-semibold text-emerald-300 shrink-0 tabular-nums" x-text="oppProgress.elapsedText"></span>
+            </div>
+
+            <!-- Discreet Inline Background Refresh Badge (cards remain 100% interactive) -->
+            <div x-show="oppRefreshingBg && !oppGlanceMode && oppAllNiches().length > 0" x-cloak
+                 class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px] text-slate-400">
+                <span class="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-pulse"></span>
+                <span>Actualisation silencieuse en cours…</span>
             </div>
 
             <!-- Loading Skeletons (M12) -->
@@ -502,11 +509,10 @@
                 </button>
             </div>
 
-            <!-- Up to 3 Deterministic Brief Cards (max 2 chips/card M9) -->
+            <!-- Up to 3 Deterministic Brief Cards (always interactive, never dimmed/locked during background refresh) -->
             <div x-show="(oppData?.brief || []).length > 0"
                  :aria-busy="oppLoading ? 'true' : 'false'"
-                 :class="oppLoading ? 'opacity-55 pointer-events-none transition-opacity duration-150' : 'transition-opacity duration-150'"
-                 class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                 class="grid grid-cols-1 md:grid-cols-3 gap-3 transition-opacity duration-150">
                 <template x-for="b in (oppData?.brief || [])" :key="b.kind + '-' + b.niche_id">
                     <article class="bg-slate-900 rounded-2xl border p-4 flex flex-col justify-between gap-3 shadow-md"
                              :class="b.kind === 'priority' ? 'border-emerald-500/45' : (b.kind === 'trap' ? 'border-rose-500/40' : 'border-cyan-500/40')">
@@ -546,11 +552,10 @@
         <!-- 2. Desktop 2-Column Layout: Ranking & Matrix (Left) + Selected Niche Detail (Right) -->
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             <div class="lg:col-span-7 space-y-4 min-w-0">
-                <!-- Classement des niches (Top 5 + Voir tout in-flow, min 56px rows, max 2 chips/row) -->
+                <!-- Classement des niches (Top 5 + lazy incremental Voir tout, always interactive) -->
                 <section aria-label="Classement des niches"
                          :aria-busy="oppLoading ? 'true' : 'false'"
-                         :class="oppLoading ? 'opacity-60 pointer-events-none transition-opacity duration-150' : 'transition-opacity duration-150'"
-                         class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
+                         class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg transition-opacity duration-150">
                     <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
                         <div>
                             <h2 class="text-sm font-bold text-white">Classement des niches</h2>
@@ -598,15 +603,21 @@
                         </template>
                     </div>
 
-                    <div x-show="oppAllNiches().length > 5" class="p-3 border-t border-slate-800 text-center">
-                        <button type="button" @click="oppShowAll = !oppShowAll"
+                    <div x-show="oppAllNiches().length > 5" class="p-3 border-t border-slate-800 flex flex-wrap items-center justify-center gap-2">
+                        <button type="button" x-show="oppShowAll && oppDisplayedNiches().length < oppAllNiches().length"
+                                @click="loadMoreOppNiches()"
+                                class="min-h-[44px] px-4 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-xs font-semibold text-indigo-200"
+                                x-text="'Afficher plus (' + (oppAllNiches().length - oppDisplayedNiches().length) + ' restantes)'"></button>
+                        <button type="button" @click="oppShowAll = !oppShowAll; if (oppShowAll) oppVisibleLimit = Math.max(oppVisibleLimit, 12)"
                                 class="min-h-[44px] px-4 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200"
                                 x-text="oppShowAll ? 'Afficher le top 5' : ('Voir tout (' + oppAllNiches().length + ')')"></button>
                     </div>
                 </section>
 
                 <!-- Carte des niches (Bubble Chart, max 12 bubbles, 4 quadrants, M7 & M13) -->
-                <section x-show="oppBubbleChartItems().length > 0" x-cloak aria-label="Carte des niches" class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3 shadow-lg">
+                <section x-show="oppBubbleChartItems().length > 0" x-cloak aria-label="Carte des niches"
+                         style="content-visibility: auto; contain-intrinsic-size: 0 320px;"
+                         class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3 shadow-lg">
                     <div class="flex items-center justify-between gap-2">
                         <div>
                             <h2 class="text-sm font-bold text-white">Carte des niches</h2>
@@ -656,7 +667,8 @@
                 </section>
 
                 <!-- Saisonnalité (Accessible, 3-letter unambiguous months, peak/tapped value labels M7/M8) -->
-                <div class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
+                <div style="content-visibility: auto; contain-intrinsic-size: 0 320px;"
+                     class="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden shadow-lg">
                     <div class="px-4 py-3 border-b border-slate-800 space-y-2.5">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <h2 class="text-sm font-bold text-white">Saisonnalité budgétaire (12 mois)</h2>

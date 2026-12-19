@@ -546,6 +546,7 @@ async def read_radar_niche_active_offers(
 
 @router.get("/opportunities/glance")
 async def read_radar_opportunities_glance(
+    response: Response,
     type: Literal["bdc", "ao"] = Query("bdc", description="Type de marché strictement séparé: bdc ou ao"),
     mode: Literal["rolling", "overall", "year", "active"] = Query("rolling", description="Mode temporel"),
     window: int = Query(12, description="Fenêtre d'analyse en mois (6, 12, 24)"),
@@ -560,7 +561,11 @@ async def read_radar_opportunities_glance(
     Ultra-fast (< 30ms) 1st-glance Radar payload served directly from precomputed `radar_niche_stats`
     (or cached active offers snapshot in `active` mode) while full profile scoring & Redis fill finish in parallel.
     """
+    from src.core.redis_bus import get_radar_cache_epoch
     from src.engine.radar_opportunities import _fmt_mad_fr
+
+    radar_epoch = await get_radar_cache_epoch()
+    response.headers["X-Bergag-Radar-Epoch"] = radar_epoch
 
     win_m = window if window in (6, 12, 24) else 12
     st_clean = "ao" if type == "ao" else "bdc"
@@ -633,7 +638,7 @@ async def read_radar_opportunities_glance(
                 "cta": {"label": f"Voir les {cnt} offres actives" if cnt > 0 else "Voir les offres actives", "target": f"/offres/{st_clean}", "filters": {}},
             })
         return {
-            "meta": {"glance": True, "type": st_clean, "mode": "active", "window": win_m, "level": level, "scope": eff_scope, "profile_id": resolved_pid, "active_offers_total": int(act_det.get("total") or 0), "source_rows": len(niches_act)},
+            "meta": {"glance": True, "type": st_clean, "mode": "active", "window": win_m, "level": level, "scope": eff_scope, "profile_id": resolved_pid, "radar_epoch": radar_epoch, "active_offers_total": int(act_det.get("total") or 0), "source_rows": len(niches_act)},
             "brief": [],
             "niches": niches_act,
             "unclassified_clusters": [],
@@ -787,6 +792,7 @@ async def read_radar_opportunities_glance(
             "level": level,
             "scope": eff_scope,
             "profile_id": resolved_pid,
+            "radar_epoch": radar_epoch,
             "active_offers_total": active_total,
             "source_rows": len(niches),
         },

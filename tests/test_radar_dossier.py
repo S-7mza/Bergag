@@ -798,7 +798,7 @@ def test_radar_browser_history_navigation_support():
         client = TestClient(app)
         radar_html = client.get("/radar").text
         for marker in [
-            "/static/js/pages/radar.js?v=20261218b",
+            "/static/js/pages/radar.js?v=20261219a",
             "radar-sticky-bar",
             "oppFilterSheetOpen",
             "art91InfoOpen",
