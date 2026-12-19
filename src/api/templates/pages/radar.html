@@ -381,54 +381,64 @@
                     </button>
                 </div>
                 <!-- Inline 3-Mode Selector + Granularity & Scope Switcher -->
-                <div class="flex flex-wrap items-center gap-1.5">
-                    <div class="inline-flex flex-wrap items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold" role="group" aria-label="Vue temporelle Où jouer">
+                <div class="w-full sm:w-auto flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-1.5">
+                    <div class="flex flex-nowrap items-center w-full sm:w-auto rounded-xl sm:rounded-lg bg-slate-950/90 border border-slate-800/90 p-1 sm:p-0.5 gap-1 sm:gap-0.5 text-[11px] font-semibold shadow-inner" role="group" aria-label="Vue temporelle Où jouer">
                         <button type="button" @click="setOppMode('overall')"
-                                :class="oppFilters.mode === 'overall' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'"
-                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
-                            <span x-show="oppLoading && oppLoadingTarget === 'mode_overall'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
-                            <span>🌐 Situation globale</span>
+                                aria-label="Situation globale"
+                                :class="oppFilters.mode === 'overall' ? 'bg-emerald-600 text-white shadow-sm ring-1 ring-emerald-400/30' : 'text-slate-400 hover:text-white'"
+                                class="flex-1 sm:flex-none min-w-0 min-h-[34px] sm:min-h-[30px] px-2 sm:px-2.5 rounded-lg sm:rounded-md inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all tap-scale">
+                            <span x-show="oppLoading && oppLoadingTarget === 'mode_overall'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin shrink-0"></span>
+                            <span aria-hidden="true">🌐</span>
+                            <span class="sm:hidden">Global</span>
+                            <span class="hidden sm:inline">Situation globale</span>
                         </button>
                         <button type="button" @click="setOppMode('year')"
-                                :class="oppFilters.mode === 'year' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
-                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
-                            <span x-show="oppLoading && oppLoadingTarget === 'mode_year'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
-                            <span>📅 Année complète</span>
+                                aria-label="Année complète"
+                                :class="oppFilters.mode === 'year' ? 'bg-indigo-600 text-white shadow-sm ring-1 ring-indigo-400/30' : 'text-slate-400 hover:text-white'"
+                                class="flex-1 sm:flex-none min-w-0 min-h-[34px] sm:min-h-[30px] px-2 sm:px-2.5 rounded-lg sm:rounded-md inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all tap-scale">
+                            <span x-show="oppLoading && oppLoadingTarget === 'mode_year'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin shrink-0"></span>
+                            <span aria-hidden="true">📅</span>
+                            <span class="sm:hidden">Année</span>
+                            <span class="hidden sm:inline">Année complète</span>
                         </button>
                         <select x-show="oppFilters.mode === 'year'" x-cloak
                                 :value="oppFilters.year"
                                 @change="setOppMode('year', $event.target.value)"
                                 aria-label="Choisir l'année complète"
-                                class="min-h-[28px] mx-0.5 px-2 rounded-md bg-slate-900 border border-indigo-500/40 text-indigo-200 text-[11px] font-bold tabular-nums outline-none cursor-pointer">
+                                class="shrink-0 min-h-[30px] sm:min-h-[28px] px-1.5 sm:px-2 rounded-lg sm:rounded-md bg-slate-900 border border-indigo-500/45 text-indigo-200 text-[11px] font-bold tabular-nums outline-none cursor-pointer">
                             <template x-for="yr in oppAvailableYears()" :key="'opp-yr-' + yr">
                                 <option :value="yr" x-text="yr" :selected="Number(oppFilters.year) === Number(yr)"></option>
                             </template>
                         </select>
                         <button type="button" @click="setOppMode('active')"
-                                :class="oppFilters.mode === 'active' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-300 hover:text-white'"
-                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
-                            <span x-show="oppLoading && oppLoadingTarget === 'mode_active'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
-                            <span>⚡ Offres actives</span>
+                                aria-label="Offres actives"
+                                :class="oppFilters.mode === 'active' ? 'bg-amber-500 text-slate-950 font-bold shadow-sm ring-1 ring-amber-300/40' : 'text-slate-300 hover:text-white'"
+                                class="flex-1 sm:flex-none min-w-0 min-h-[34px] sm:min-h-[30px] px-2 sm:px-2.5 rounded-lg sm:rounded-md inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all tap-scale">
+                            <span x-show="oppLoading && oppLoadingTarget === 'mode_active'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin shrink-0"></span>
+                            <span aria-hidden="true">⚡</span>
+                            <span class="sm:hidden">Actives</span>
+                            <span class="hidden sm:inline">Offres actives</span>
                         </button>
                     </div>
 
-                    <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold" role="group" aria-label="Granularité d'analyse">
+                    <div class="flex flex-nowrap w-full sm:w-auto rounded-xl sm:rounded-lg bg-slate-950/90 border border-slate-800/90 p-1 sm:p-0.5 gap-1 sm:gap-0.5 text-[11px] font-semibold" role="group" aria-label="Granularité d'analyse">
                         <button type="button" @click="setOppGranularity('segment')"
-                                :class="oppFilters.level === 'segment' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
-                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
-                            <span x-show="oppLoading && oppLoadingTarget === 'segment'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
+                                :class="oppFilters.level === 'segment' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'"
+                                class="flex-1 sm:flex-none min-w-0 min-h-[32px] sm:min-h-[30px] px-2 sm:px-2.5 rounded-lg sm:rounded-md inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all tap-scale">
+                            <span x-show="oppLoading && oppLoadingTarget === 'segment'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin shrink-0"></span>
                             <span>Niches</span>
                         </button>
                         <button type="button" @click="setOppGranularity('sector')"
-                                :class="oppFilters.level === 'sector' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
-                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
-                            <span x-show="oppLoading && oppLoadingTarget === 'sector'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
-                            <span>Par domaine</span>
+                                :class="oppFilters.level === 'sector' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'"
+                                class="flex-1 sm:flex-none min-w-0 min-h-[32px] sm:min-h-[30px] px-2 sm:px-2.5 rounded-lg sm:rounded-md inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all tap-scale">
+                            <span x-show="oppLoading && oppLoadingTarget === 'sector'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin shrink-0"></span>
+                            <span class="sm:hidden">Domaine</span>
+                            <span class="hidden sm:inline">Par domaine</span>
                         </button>
                         <button type="button" @click="setOppGranularity('region')"
-                                :class="oppFilters.level === 'region' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
-                                class="min-h-[30px] px-2.5 rounded-md inline-flex items-center gap-1.5 transition-colors">
-                            <span x-show="oppLoading && oppLoadingTarget === 'region'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin"></span>
+                                :class="oppFilters.level === 'region' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'"
+                                class="flex-1 sm:flex-none min-w-0 min-h-[32px] sm:min-h-[30px] px-2 sm:px-2.5 rounded-lg sm:rounded-md inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all tap-scale">
+                            <span x-show="oppLoading && oppLoadingTarget === 'region'" x-cloak class="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin shrink-0"></span>
                             <span>Régions</span>
                         </button>
                     </div>
