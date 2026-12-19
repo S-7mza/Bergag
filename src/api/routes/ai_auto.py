@@ -36,8 +36,10 @@ from src.engine.ai_quota import (
     sync_redis_quota_counter,
 )
 from src.engine.ai_runner import (
+    _compute_days_left,
     build_api_analysis_payload,
     compute_content_hash,
+    compute_deterministic_economics,
     format_structured_result_to_brief,
     load_ai_runtime_config,
     mask_api_key,
@@ -439,10 +441,20 @@ async def run_ai_auto_analysis(
 
         parsed = api_res["parsed"]
         used_model = api_res["model"]
-        brief_md = format_structured_result_to_brief(parsed, used_model)
-        verdict_val = str(parsed.get("verdict") or "STUDY").upper()
+        days_left = _compute_days_left(getattr(t, "deadline_at", None))
+        econ = compute_deterministic_economics(
+            parsed,
+            config=cfg,
+            tender=t,
+            days_left=days_left,
+            target_margin_pct=payload.target_margin_pct,
+        )
+        brief_md = format_structured_result_to_brief(parsed, used_model, econ=econ)
+        verdict_val = str(econ.get("verdict") or parsed.get("verdict") or "STUDY").upper()
         if verdict_val not in ("GO", "STUDY", "NO-GO"):
             verdict_val = "STUDY"
+        parsed["economics"] = econ
+        parsed["verdict"] = verdict_val
 
         with use_tenant_context(user.tenant_id):
             saved = save_ao_brief(

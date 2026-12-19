@@ -220,15 +220,131 @@ def select_critical_dce_excerpts(dce_bundle: Optional[Dict[str, Any]], max_chars
     return "\n".join(out_lines).strip(), hasher.hexdigest()[:16]
 
 
+def _clean_ocr_noise(text: str) -> str:
+    """Strip common OCR scanner watermarks and blank noise lines."""
+    if not text:
+        return ""
+    cleaned_lines: List[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            cleaned_lines.append("")
+            continue
+        low = line.lower()
+        if "camscanner" in low or "scanné avec" in low or "scanned by" in low:
+            continue
+        cleaned_lines.append(line)
+    # Deduplicate lines repeated >= 3 times (running headers/footers)
+    counts: Dict[str, int] = {}
+    for line in cleaned_lines:
+        if len(line) >= 12:
+            counts[line] = counts.get(line, 0) + 1
+    out: List[str] = []
+    seen_repeated: set[str] = set()
+    for line in cleaned_lines:
+        if counts.get(line, 0) >= 3:
+            if line in seen_repeated:
+                continue
+            seen_repeated.add(line)
+        out.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
+def _detect_ocr_year_conflicts(deadline_str: str, texts: List[str]) -> List[str]:
+    """Flag obvious OCR year typos (e.g. '2076' vs system deadline '2026')."""
+    if not deadline_str:
+        return []
+    m_sys = re.search(r"(20\d{2})", str(deadline_str))
+    if not m_sys:
+        return []
+    sys_year = int(m_sys.group(1))
+    conflicts: List[str] = []
+    joined = " ".join(t[:3000] for t in texts if t)
+    for y_str in sorted(set(re.findall(r"\b(20[3-9]\d)\b", joined))):
+        y_val = int(y_str)
+        if y_val - sys_year >= 5:
+            conflicts.append(f"Date OCR suspecte ({y_val}) vs clôture système ({sys_year})")
+            if len(conflicts) >= 2:
+                break
+    return conflicts
+
+
+def _filter_comparables_band(sim_awards: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int, Optional[Tuple[float, float]]]:
+    """Keep comparables inside 0.3x–3x median band to drop hospital/megaproject outliers."""
+    priced: List[Tuple[float, Dict[str, Any]]] = []
+    for aw in sim_awards:
+        raw_amt = aw.get("amount_ttc") or aw.get("amount")
+        try:
+            amt = float(raw_amt) if raw_amt is not None else 0.0
+        except (TypeError, ValueError):
+            amt = 0.0
+        if amt > 0:
+            priced.append((amt, aw))
+    if not priced:
+        return [], 0, None
+    amounts_sorted = sorted(a for a, _ in priced)
+    mid = len(amounts_sorted) // 2
+    median = amounts_sorted[mid] if len(amounts_sorted) % 2 == 1 else (amounts_sorted[mid - 1] + amounts_sorted[mid]) / 2.0
+    if len(priced) < 3 or median <= 0:
+        kept = [aw for _, aw in priced[:5]]
+        return kept, 0, (amounts_sorted[0], amounts_sorted[-1])
+    low_cap = median * 0.3
+    high_cap = median * 3.0
+    kept_pairs = [(a, aw) for a, aw in priced if low_cap <= a <= high_cap]
+    discarded = len(priced) - len(kept_pairs)
+    if not kept_pairs:
+        kept_pairs = priced[:3]
+        discarded = max(0, len(priced) - len(kept_pairs))
+    kept_amts = sorted(a for a, _ in kept_pairs)
+    return [aw for _, aw in kept_pairs[:5]], discarded, (kept_amts[0], kept_amts[-1])
+
+
 def build_api_system_instruction() -> str:
-    """Short static French system instruction (identical across calls -> implicit cache friendly)."""
+    """Short static French system instruction (Schema v2: audit + grounded unit-price ranges, zero arithmetic)."""
     return (
-        "Tu es un expert senior en marchés publics marocains (Décret 2-22-431, BDC Art. 91 et AO). "
-        "Analyse l'offre fournie et réponds UNIQUEMENT en JSON valide respectant strictement le schéma demandé. "
-        "Tous les montants sont en MAD HT. N'invente aucune référence, aucun agrément ni aucune caution "
-        "absent(e) du dossier. Sois concis et pragmatique : pas de blabla, uniquement les faits exploitables "
-        "pour le Go/No-Go et le chiffrage."
+        "Rôle : analyste DCE et acheteur-sourcing sur les marchés publics marocains "
+        "(Décret 2-22-431, Art. 91 pour les BDC).\n"
+        "Règles :\n"
+        "1. Source de vérité = bordereau structuré. Le texte OCR peut contenir des erreurs (dates, "
+        "chiffres) ; signale toute incohérence dans 'conflicts' sans la corriger en silence.\n"
+        "2. Pièce absente = information inconnue. Ajoute les pièces manquantes dans 'coverage.gaps'. "
+        "N'écris jamais 'pas de caution / pas de pénalités / pas d'échantillon' sans l'avoir lu.\n"
+        "3. Normalise chaque ligne : unité de vente (pack_unit) et units_per_pack. "
+        "Contrôle d'échelle obligatoire : prix par boîte != prix par unité.\n"
+        "4. Signale dans 'ambiguities' tout élément flou qui peut changer le prix de >15% "
+        "(norme, grammage, diamètre, taille, marque imposée) et l'hypothèse retenue ('assumed').\n"
+        "5. Estime uniquement le coût d'ACHAT unitaire HT (hors transport, hors marge, hors TVA) "
+        "en fourchette : pu_ht_min / pu_ht_likely / pu_ht_max. Si max/min > 2 ou doute fort, "
+        "mets needs_quote=true. Si hors domaine fiable : source='aucune', prix=null, needs_quote=true.\n"
+        "6. Donne 'basis' (<=12 mots) expliquant l'origine du prix. Ne calcule ni total, ni TVA, "
+        "ni marge, ni verdict : le système les calcule en Python.\n"
+        "7. Compare le marché au PROFIL fourni ; ne suppose aucun agrément absent du profil.\n"
+        "Réponds UNIQUEMENT en JSON valide conforme au schéma."
     )
+
+
+def _compute_days_left(deadline_val: Any) -> Optional[float]:
+    from datetime import datetime, timezone
+
+    if not deadline_val:
+        return None
+    if isinstance(deadline_val, datetime):
+        dt = deadline_val if deadline_val.tzinfo else deadline_val.replace(tzinfo=timezone.utc)
+        return round((dt - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
+    s = str(deadline_val).strip()
+    try:
+        if "/" in s:
+            date_part = s.split(" ")[0]
+            time_part = s.split(" ")[1] if " " in s else "12:00"
+            d, m, y = date_part.split("/")
+            dt = datetime.fromisoformat(f"{y}-{m.zfill(2)}-{d.zfill(2)}T{time_part[:5]}:00+00:00")
+        else:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+        return round((dt - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
+    except Exception:
+        return None
 
 
 def build_api_analysis_payload(
@@ -243,15 +359,17 @@ def build_api_analysis_payload(
     target_margin_pct: float,
     max_input_chars: int,
 ) -> Tuple[str, str]:
-    """Build compact high-signal prompt for the Gemini API call. Returns `(user_text, dce_digest)`."""
+    """Build compact Facts Block + cleaned targeted clauses (Schema v2). Returns `(user_text, dce_digest)`."""
     lines: List[str] = []
     st_label = "AO" if (source_type or "").lower() == "ao" else "BDC"
+    dl_raw = getattr(tender, "deadline_at", None)
+    days_left = _compute_days_left(dl_raw)
+
     lines.append(f"TYPE: {st_label} | REF: {getattr(tender, 'reference', 'N/A')} | ID: #{getattr(tender, 'portal_id', '')}")
     lines.append(f"OBJET: {(getattr(tender, 'title', '') or '')[:350]}")
     lines.append(
-        f"ACHETEUR: {buyer_name} | LIEU: {getattr(tender, 'execution_location', None) or 'N/C'} | "
-        f"CLOTURE: {getattr(tender, 'deadline_at', None) or 'N/C'} | "
-        f"MARGE_CIBLE: {round(float(target_margin_pct), 1)}%"
+        f"ACHETEUR: {buyer_name} | LIEU_LIVRAISON: {getattr(tender, 'execution_location', None) or 'N/C'} | "
+        f"CLOTURE: {dl_raw or 'N/C'} | JOURS_RESTANTS: {days_left if days_left is not None else 'N/C'}"
     )
     if ao_detail is not None:
         est = getattr(ao_detail, "estimation_mad", None)
@@ -263,93 +381,294 @@ def build_api_analysis_payload(
             f"Visite_oblig={bool(vis)} {vis_d or ''}".strip()
         )
 
+    files_inc = list((dce_bundle or {}).get("files_included") or [])
+    read_names = [str(f.get("filename") or "piece") for f in files_inc]
+    roles_lower = " ".join((str(f.get("role") or "") + " " + str(f.get("filename") or "")).lower() for f in files_inc)
+    missing_docs = [label for tok, label in (("cps", "CPS"), ("rc", "RC"), ("bpde", "BPDE"), ("additif", "additif")) if tok not in roles_lower]
+    lines.append(
+        f"PIECES_LUES: {', '.join(read_names) if read_names else 'aucune'} | "
+        f"PIECES_ABSENTES: {', '.join(missing_docs) if missing_docs else 'aucune détectée'}"
+    )
+
     if profile is not None:
         p_name = getattr(profile, "name", None) or getattr(profile, "profile_id", "")
         cats = [str(getattr(c, "category", "") or getattr(c, "name", "")) for c in (getattr(profile, "catalog", None) or [])[:6]]
         negs = list(getattr(getattr(profile, "negative_constraints", None), "keywords", None) or [])[:8]
-        lines.append(f"PROFIL: {p_name} | Catégories: {', '.join(c for c in cats if c) or 'N/C'}")
+        lines.append(f"PROFIL: {p_name} | CATALOGUE: {', '.join(c for c in cats if c) or 'non renseigné'}")
         if negs:
             lines.append(f"EXCLUSIONS: {', '.join(negs)}")
 
-    # Compact line-items table
+    # Normalized compact line-items table (drop redundant specs identical to designation)
     items = list(getattr(tender, "line_items", None) or [])
     if items:
         lines.append("\nBORDEREAU:")
         for idx, it in enumerate(items[:40], start=1):
             des = (getattr(it, "designation", None) or "").replace("\n", " ").replace("|", "/")[:200]
             qty = getattr(it, "quantity", 1) or 1
-            unit = (getattr(it, "unit", None) or "").replace("|", "/")[:20]
+            unit = (getattr(it, "unit", None) or "").replace("|", "/")[:24]
             warr = (getattr(it, "warranty_required", None) or "").replace("|", "/")[:30]
             brand = (getattr(it, "extracted_brand", None) or "").replace("|", "/")[:40]
             extra = " ".join(x for x in [f"gar={warr}" if warr else "", f"ref={brand}" if brand else ""] if x)
-            lines.append(f"{idx}. {des} | qté={qty} {unit} {extra}".strip())
+            lines.append(f"{idx} | {des} | {unit or 'unité'} | qté={qty} {extra}".strip())
     else:
         lines.append("\nBORDEREAU: (aucune ligne structurée)")
 
-    # Top-3 comparable awards only (keeps tokens tiny)
-    sim_awards = list(((similarity_data or {}).get("similar_awards") or []))[:3]
-    if sim_awards:
-        lines.append("\nREFERENCES_PRIX_SIMILAIRES (top 3):")
-        for aw in sim_awards:
+    # Filtered comparables band (outliers dropped)
+    raw_sim_awards = list(((similarity_data or {}).get("similar_awards") or []))
+    kept_awards, discarded_cnt, band = _filter_comparables_band(raw_sim_awards)
+    if kept_awards:
+        band_txt = f" → bande {band[0]:,.0f}–{band[1]:,.0f} MAD TTC" if band else ""
+        lines.append(f"\nCOMPARABLES_RETENUS (TTC, filtrés){band_txt}:")
+        for aw in kept_awards[:4]:
             amt = aw.get("amount_ttc") or aw.get("amount")
             amt_s = f"{float(amt):,.0f} MAD" if amt else "N/C"
-            lines.append(f"- {aw.get('winner_name', 'N/A')} | {amt_s} | {str(aw.get('title') or aw.get('title_raw') or '')[:80]}")
+            dev = aw.get("devis_received_count")
+            dev_s = f" ({dev} devis)" if dev else ""
+            lines.append(f"- {aw.get('winner_name', 'N/A')} | {amt_s}{dev_s} | {str(aw.get('title') or aw.get('title_raw') or '')[:75]}")
+        if discarded_cnt > 0:
+            lines.append(f"COMPARABLES_ECARTES: {discarded_cnt} (hors échelle 0.3x–3x médiane)")
+
+    # OCR cleanup before clause slicing
+    cleaned_bundle = None
+    raw_texts: List[str] = []
+    if files_inc:
+        cleaned_files = []
+        for f in files_inc:
+            c_txt = _clean_ocr_noise(str(f.get("text") or ""))
+            raw_texts.append(c_txt)
+            cleaned_files.append({**f, "text": c_txt})
+        cleaned_bundle = {**(dce_bundle or {}), "files_included": cleaned_files}
+
+    conflicts = _detect_ocr_year_conflicts(str(dl_raw or ""), raw_texts)
+    if conflicts:
+        lines.append("CONFLITS_OCR_DETECTES: " + " ; ".join(conflicts))
 
     header_text = "\n".join(lines)
     remaining = max(1200, int(max_input_chars) - len(header_text) - 80)
-    excerpts, dce_digest = select_critical_dce_excerpts(dce_bundle, max_chars=remaining)
-    full_text = f"{header_text}\n\nEXTRAITS_DCE_CRITIQUES:\n{excerpts}"
+    excerpts, dce_digest = select_critical_dce_excerpts(cleaned_bundle or dce_bundle, max_chars=remaining)
+    full_text = f"{header_text}\n\nEXTRAITS_CLAUSES:\n{excerpts}"
     return full_text[: int(max_input_chars)], dce_digest
 
 
 def build_json_response_schema_prompt_note() -> str:
-    """Concise schema contract appended to system instruction for reliable structured output."""
+    """Zero-example-value Schema v2 contract (types, enums, limits — no anchoring values)."""
     return (
-        "\nRetourne exactement cet objet JSON:\n"
-        '{"verdict":"GO|STUDY|NO-GO","priority_tier":"P1|P2|P3","opportunity_score":0-100,'
-        '"technical_fit_x":0-100,"commercial_value_y":0-100,"win_probability_z":0-100,'
-        '"why_reasons":["3 raisons factuelles max"],"bid_strategy":"1 phrase",'
-        '"summary_md":"Synthèse concise en markdown (<= 900 caractères)",'
-        '"system_updates":{"line_costs_ht":{"1":1000},'
-        '"external_charges":[{"category":"transport|import|sav|finance|imprevus","label":"...","amount_ht":0,"rationale":"..."}],'
-        '"logistics_ht":0,"effort_jh":0,"target_margin_pct":25,'
-        '"references_requises":[],"checklist":["<= 6 vérifications concrètes"],'
-        '"sourcing_specs":[{"line":1,"spec":"...","estimated_pu_ht":0}]}}'
+        "\nRetourne un objet JSON conforme à ce schéma (sans recopier aucune valeur fictive):\n"
+        "{"
+        '"blockers":[{"type":"regulatory|delay|sample|certification|profile|spec_missing|caution|other","severity":"bloquant|majeur|mineur","detail":"<=120 car.","source":"<=60 car."}],'
+        '"lines":[{"n":int,"pack_unit":"string","units_per_pack":int_or_null,"spec_norm":"<=100 car.",'
+        '"ambiguities":["<=80 car. (max 3)"],"assumed":"<=80 car. ou null","docs_required":["<=40 car. (max 3)"],'
+        '"pu_ht_min":number_or_null,"pu_ht_likely":number_or_null,"pu_ht_max":number_or_null,'
+        '"basis":"<=12 mots","source":"prix_interne|comparable|connaissance_marche|aucune",'
+        '"confidence":"haute|moyenne|faible","needs_quote":boolean}],'
+        '"conflicts":["<=100 car. (max 4)"],'
+        '"coverage":{"files_read":["string"],"gaps":["string (max 5)"]},'
+        '"gate_inputs":{"profile_match":"oui|partiel|non","regulatory_risk":"faible|moyen|eleve","timeline_feasible":bool_or_null},'
+        '"reasons":["<=100 car. (max 3)"],'
+        '"checklist":["<=80 car. (max 6)"]'
+        "}"
     )
 
 
-def format_structured_result_to_brief(parsed: Dict[str, Any], model: str) -> str:
-    """Convert structured API JSON into compact markdown + final JSON block compatible with `extract_ai_proposals`."""
-    verdict = str(parsed.get("verdict") or "STUDY").upper()
+def compute_deterministic_economics(
+    parsed: Dict[str, Any],
+    *,
+    config: Dict[str, Any],
+    tender: Any = None,
+    payment_days: int = 90,
+    avg_bidders: float = 6.0,
+    days_left: Optional[float] = None,
+    target_margin_pct: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Stage 3 deterministic Python pricing, charges, EV, and verdict engine (no LLM arithmetic)."""
+    qty_map: Dict[int, float] = {}
+    if tender is not None:
+        for idx, it in enumerate(getattr(tender, "line_items", None) or [], start=1):
+            try:
+                qty_map[idx] = max(0.0, float(getattr(it, "quantity", 1) or 1))
+            except (TypeError, ValueError):
+                qty_map[idx] = 1.0
+
+    cost_min = 0.0
+    cost_likely = 0.0
+    cost_max = 0.0
+    line_costs_ht: Dict[str, float] = {}
+    sourcing_specs: List[Dict[str, Any]] = []
+    needs_quote_count = 0
+
+    for row in (parsed.get("lines") or []):
+        if not isinstance(row, dict):
+            continue
+        try:
+            n_idx = int(row.get("n"))
+        except (TypeError, ValueError):
+            continue
+        q = qty_map.get(n_idx, 1.0)
+        p_likely = row.get("pu_ht_likely")
+        p_min = row.get("pu_ht_min")
+        p_max = row.get("pu_ht_max")
+        if p_likely is not None:
+            try:
+                pl = max(0.0, float(p_likely))
+                pm = max(0.0, float(p_min)) if p_min is not None else pl
+                px = max(pl, float(p_max)) if p_max is not None else pl
+                cost_min += pm * q
+                cost_likely += pl * q
+                cost_max += px * q
+                line_costs_ht[str(n_idx)] = round(pl, 2)
+            except (TypeError, ValueError):
+                pass
+        if row.get("needs_quote"):
+            needs_quote_count += 1
+            sourcing_specs.append({
+                "line": n_idx,
+                "spec": str(row.get("spec_norm") or row.get("assumed") or f"Ligne {n_idx}")[:120],
+                "estimated_pu_ht": round(float(p_likely), 2) if p_likely is not None else None,
+            })
+
+    t_min = float(config.get("transport_min_mad") or 250.0)
+    t_pct = float(config.get("transport_pct") or 0.03)
+    ann_rate = float(config.get("cost_of_money_annual") or 0.08)
+    risk_w = float(config.get("risk_weight") or 0.5)
+    tjm = float(config.get("tjm_mad") or 1500.0)
+    prep_days = float(config.get("default_prep_days") or 0.25)
+    margin_basis = str(config.get("margin_basis") or "price")
+    m_target = float(target_margin_pct if target_margin_pct is not None else 25.0) / 100.0
+    m_target = max(0.05, min(0.60, m_target))
+
+    transport = round(max(t_min, t_pct * cost_likely), 2) if cost_likely > 0 else 0.0
+    financing = round(cost_likely * ann_rate * (max(0, int(payment_days)) / 365.0), 2) if cost_likely > 0 else 0.0
+    risk_buffer = round(max(0.0, risk_w * (cost_max - cost_likely)), 2) if cost_max > cost_likely else 0.0
+    total_charges = round(transport + financing + risk_buffer, 2)
+    full_cost = round(cost_likely + total_charges, 2)
+
+    def _sell_ht(cost: float, m: float) -> float:
+        if cost <= 0:
+            return 0.0
+        return round(cost / (1.0 - m) if margin_basis == "price" else cost * (1.0 + m), 2)
+
+    scenarios = {
+        "plancher": _sell_ht(full_cost, 0.10),
+        "equilibre": _sell_ht(full_cost, m_target),
+        "confort": _sell_ht(full_cost, min(0.45, m_target + 0.10)),
+    }
+    p0 = min(0.5, 1.0 / max(1.0, float(avg_bidders or 6.0)))
+    margin_mad = max(0.0, scenarios["equilibre"] - full_cost)
+    prep_cost = round(prep_days * tjm, 2)
+    ev = round(p0 * margin_mad - prep_cost, 2)
+
+    blockers = [b for b in (parsed.get("blockers") or []) if isinstance(b, dict)]
+    has_blocking = any(str(b.get("severity") or "").lower() == "bloquant" for b in blockers)
+    has_major = any(str(b.get("severity") or "").lower() == "majeur" for b in blockers)
+    gate = parsed.get("gate_inputs") if isinstance(parsed.get("gate_inputs"), dict) else {}
+    profile_match = str(gate.get("profile_match") or "").lower()
+
+    if has_blocking or (days_left is not None and days_left < 1.0) or profile_match == "non":
+        verdict = "NO-GO"
+        tier = "P3"
+    elif needs_quote_count > 0 or has_major or profile_match == "partiel":
+        verdict = "STUDY"
+        tier = "P2"
+    elif full_cost > 0 and ev >= prep_cost:
+        verdict = "GO"
+        tier = "P1"
+    else:
+        verdict = "STUDY"
+        tier = "P2"
+
+    external_charges = []
+    if transport > 0:
+        external_charges.append({"category": "transport", "label": "Transport & Livraison", "amount_ht": transport, "rationale": f"max({int(t_min)} DH, {int(t_pct*100)}%)"})
+    if financing > 0:
+        external_charges.append({"category": "finance", "label": f"Financement délai paiement ({int(payment_days)}j)", "amount_ht": financing, "rationale": f"{round(ann_rate*100,1)}%/an × {int(payment_days)}/365"})
+    if risk_buffer > 0:
+        external_charges.append({"category": "imprevus", "label": "Tampon incertitude prix", "amount_ht": risk_buffer, "rationale": f"{risk_w} × (max − probable)"})
+
+    return {
+        "cost_min_ht": round(cost_min, 2),
+        "cost_likely_ht": round(cost_likely, 2),
+        "cost_max_ht": round(cost_max, 2),
+        "external_charges": external_charges,
+        "logistics_ht": total_charges,
+        "full_cost_ht": full_cost,
+        "scenarios_ht": scenarios,
+        "target_margin_pct": round(m_target * 100.0, 1),
+        "p_win_baseline": round(p0, 3),
+        "ev_mad": ev,
+        "prep_cost_mad": prep_cost,
+        "verdict": verdict,
+        "priority_tier": tier,
+        "needs_quote_count": needs_quote_count,
+        "line_costs_ht": line_costs_ht,
+        "sourcing_specs": sourcing_specs,
+    }
+
+
+def format_structured_result_to_brief(
+    parsed: Dict[str, Any],
+    model: str,
+    econ: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Render deterministic markdown summary + Schema v2 `system_updates` JSON for `extract_ai_proposals`."""
+    # Support both legacy v1 parsed output and new Schema v2 + deterministic economics
+    if econ is None:
+        econ = {}
+    verdict = str(econ.get("verdict") or parsed.get("verdict") or "STUDY").upper()
     if verdict not in ("GO", "STUDY", "NO-GO"):
         verdict = "STUDY"
-    tier = str(parsed.get("priority_tier") or "P2")
-    score = parsed.get("opportunity_score")
-    why = [str(x).strip() for x in (parsed.get("why_reasons") or []) if str(x).strip()][:3]
-    strategy = str(parsed.get("bid_strategy") or "").strip()
-    summary_md = str(parsed.get("summary_md") or "").strip()[:1200]
+    tier = str(econ.get("priority_tier") or parsed.get("priority_tier") or "P2")
+    reasons = [str(x).strip() for x in (parsed.get("reasons") or parsed.get("why_reasons") or []) if str(x).strip()][:3]
+    blockers = [b for b in (parsed.get("blockers") or []) if isinstance(b, dict)]
+    conflicts = [str(x).strip() for x in (parsed.get("conflicts") or []) if str(x).strip()]
+    checklist = [str(x).strip() for x in (parsed.get("checklist") or []) if str(x).strip()][:6]
+    coverage = parsed.get("coverage") if isinstance(parsed.get("coverage"), dict) else {}
+    gaps = [str(x).strip() for x in (coverage.get("gaps") or []) if str(x).strip()]
 
-    header_parts = [f"### Analyse automatique Bergag · **{verdict}** ({tier}" + (f" · {score}/100" if score is not None else "") + ")"]
-    if summary_md:
-        header_parts.append(summary_md)
-    elif why:
-        header_parts.append("\n".join(f"- {w}" for w in why))
-    if strategy:
-        header_parts.append(f"\n**Stratégie :** {strategy}")
-    header_parts.append(f"\n_Généré automatiquement via API ({model})_")
+    parts: List[str] = [f"### Analyse automatique Bergag (v2) · **{verdict}** ({tier})"]
+    if econ.get("cost_likely_ht"):
+        parts.append(
+            f"**Coût achat probable HT :** {econ['cost_likely_ht']:,.0f} DH "
+            f"(fourchette {econ.get('cost_min_ht', 0):,.0f}–{econ.get('cost_max_ht', 0):,.0f} DH) · "
+            f"**Charges :** {econ.get('logistics_ht', 0):,.0f} DH · "
+            f"**Prix équilibré HT :** {(econ.get('scenarios_ht') or {}).get('equilibre', 0):,.0f} DH · "
+            f"**EV :** {econ.get('ev_mad', 0):,.0f} DH"
+        )
+    if blockers:
+        parts.append("**Points de vigilance :**\n" + "\n".join(
+            f"- [{b.get('severity', '?')}] {b.get('detail', '')}" + (f" ({b.get('source')})" if b.get("source") else "")
+            for b in blockers[:5]
+        ))
+    if conflicts:
+        parts.append("**Incohérences détectées :** " + " · ".join(conflicts))
+    if gaps:
+        parts.append("**Pièces absentes / inconnues :** " + ", ".join(gaps))
+    if reasons:
+        parts.append("\n".join(f"- {r}" for r in reasons))
+    parts.append(f"_Calculs réalisés en Python · Extraction & estimation via API ({model})_")
 
+    legacy_updates = parsed.get("system_updates") if isinstance(parsed.get("system_updates"), dict) else {}
+    system_updates = {
+        "line_costs_ht": econ.get("line_costs_ht") or legacy_updates.get("line_costs_ht") or {},
+        "external_charges": econ.get("external_charges") or legacy_updates.get("external_charges") or [],
+        "logistics_ht": econ.get("logistics_ht") if econ.get("logistics_ht") is not None else legacy_updates.get("logistics_ht", 0),
+        "target_margin_pct": econ.get("target_margin_pct") or legacy_updates.get("target_margin_pct") or 25,
+        "scenario_name": "Équilibré",
+        "references_requises": legacy_updates.get("references_requises") or [],
+        "checklist": checklist or legacy_updates.get("checklist") or [],
+        "sourcing_specs": econ.get("sourcing_specs") or legacy_updates.get("sourcing_specs") or [],
+    }
     json_payload = {
         "verdict": verdict,
         "priority_tier": tier,
-        "opportunity_score": score,
-        "technical_fit_x": parsed.get("technical_fit_x"),
-        "commercial_value_y": parsed.get("commercial_value_y"),
-        "win_probability_z": parsed.get("win_probability_z"),
-        "why_reasons": why,
-        "bid_strategy": strategy,
-        "system_updates": parsed.get("system_updates") if isinstance(parsed.get("system_updates"), dict) else {},
+        "why_reasons": reasons,
+        "schema_version": "v2",
+        "economics": econ,
+        "gate_inputs": parsed.get("gate_inputs") or {},
+        "coverage": coverage,
+        "blockers": blockers,
+        "system_updates": system_updates,
     }
-    return "\n\n".join(header_parts) + "\n\n```json\n" + json.dumps(json_payload, ensure_ascii=False) + "\n```"
+    return "\n\n".join(parts) + "\n\n```json\n" + json.dumps(json_payload, ensure_ascii=False) + "\n```"
 
 
 def parse_api_json(raw_text: str) -> Dict[str, Any]:

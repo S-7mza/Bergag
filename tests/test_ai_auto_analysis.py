@@ -47,13 +47,13 @@ def test_casablanca_day_bounds_and_policy_override():
 
 def test_model_routing_cost_and_key_masking():
     cfg = merge_runtime_config(DEFAULT_AI_RUNTIME_CONFIG)
-    assert select_model("bdc", 120000.0, cfg) == "gemini-2.5-flash-lite"
-    assert select_model("bdc", 750000.0, cfg) == "gemini-2.5-flash"
-    assert select_model("ao", 100000.0, cfg) == "gemini-2.5-flash"
+    assert select_model("bdc", 120000.0, cfg) == "gemini-3.5-flash-lite"
+    assert select_model("bdc", 750000.0, cfg) == "gemini-3.5-flash-lite"
+    assert select_model("ao", 100000.0, cfg) == "gemini-3.5-flash-lite"
 
-    # Thinking tokens are billed at output rate
-    c_no_think = estimate_cost_usd("gemini-2.5-flash-lite", 6000, 1800, 0, cfg)
-    c_with_think = estimate_cost_usd("gemini-2.5-flash-lite", 6000, 1800, 1000, cfg)
+    # Explicit price entry for gemini-3.5-flash-lite (thinking tokens billed at output rate)
+    c_no_think = estimate_cost_usd("gemini-3.5-flash-lite", 6000, 1800, 0, cfg)
+    c_with_think = estimate_cost_usd("gemini-3.5-flash-lite", 6000, 1800, 1000, cfg)
     assert c_no_think == pytest.approx(0.00132, abs=1e-5)
     assert c_with_think == pytest.approx(0.00172, abs=1e-5)
 
@@ -62,6 +62,8 @@ def test_model_routing_cost_and_key_masking():
 
 
 def test_compact_payload_budget_and_proposal_compatibility():
+    from src.engine.ai_runner import _filter_comparables_band, compute_deterministic_economics
+
     tender = SimpleNamespace(
         portal_id=433086,
         reference="BDC/12/2026",
@@ -78,35 +80,65 @@ def test_compact_payload_budget_and_proposal_compatibility():
             {
                 "filename": "CPS.pdf",
                 "role": "cps",
-                "text": "Article 1 : Objet du marché.\n\n" + ("Blabla administratif générique. " * 250) + "\n\nArticle 9 : Caution provisoire 5 000 DH et garantie 36 mois obligatoire.",
+                "text": "Scanné avec CamScanner\nOujda, le 18 DEC, 2076\n\nArticle 1 : Objet du marché.\n\n" + ("Blabla administratif générique. " * 250) + "\n\nArticle 9 : Caution provisoire 5 000 DH et garantie 36 mois obligatoire.",
             }
         ]
     }
+    sim_data = {
+        "similar_awards": [
+            {"winner_name": "ROCHE", "amount_ttc": 5939, "title": "Consommables", "devis_received_count": 5},
+            {"winner_name": "VALORIT", "amount_ttc": 9506, "title": "Consommables", "devis_received_count": 5},
+            {"winner_name": "STERIFIL", "amount_ttc": 14029, "title": "Consommables", "devis_received_count": 7},
+            {"winner_name": "HOSPITAL", "amount_ttc": 440255, "title": "Gros lot hôpital", "devis_received_count": 12},
+        ]
+    }
+    kept, discarded, band = _filter_comparables_band(sim_data["similar_awards"])
+    assert discarded == 1 and len(kept) == 3 and band == (5939.0, 14029.0)
+
     payload, dce_digest = build_api_analysis_payload(
         tender=tender,
         source_type="bdc",
         ao_detail=None,
         buyer_name="Ministère Test",
         dce_bundle=dce_bundle,
-        similarity_data={"similar_awards": [{"winner_name": "STE ABC", "amount_ttc": 65000, "title": "PC Bureau"}]},
+        similarity_data=sim_data,
         profile=None,
-        target_margin_pct=20.0,
+        target_margin_pct=25.0,
         max_input_chars=2400,
     )
     assert len(payload) <= 2400
     assert "PC Bureau Core i7" in payload
     assert "Caution provisoire" in payload
+    assert "CamScanner" not in payload
+    assert "2076" in payload and "CONFLITS_OCR_DETECTES" in payload
+    assert "COMPARABLES_ECARTES: 1" in payload
+    assert "PIECES_ABSENTES:" in payload
     assert dce_digest and dce_digest != "no_dce"
     assert compute_content_hash(433086, dce_digest, "it_hardware", 20.0) == compute_content_hash(433086, dce_digest, "it_hardware", 20.0)
 
+    # Schema v2 LLM output (no arithmetic, no verdict — Python computes economics & verdict)
     raw_json = """```json
-    {"verdict":"GO","priority_tier":"P1","opportunity_score":84,"technical_fit_x":88,"commercial_value_y":80,"win_probability_z":76,
-     "why_reasons":["X: Stock disponible"],"bid_strategy":"Positionnement compétitif",
-     "summary_md":"Offre alignée avec délai confortable.",
-     "system_updates":{"line_costs_ht":{"1":7200,"2":1400},"logistics_ht":800,"target_margin_pct":20,"references_requises":[],"checklist":["Vérifier garantie 36 mois"]}}
+    {
+      "blockers": [],
+      "lines": [
+        {"n": 1, "pack_unit": "unité", "units_per_pack": 1, "spec_norm": "PC i7 16Go/512Go", "ambiguities": [], "assumed": "PC standard", "docs_required": [], "pu_ht_min": 6800, "pu_ht_likely": 7200, "pu_ht_max": 7600, "basis": "Prix catalogue distributeur", "source": "connaissance_marche", "confidence": "moyenne", "needs_quote": false},
+        {"n": 2, "pack_unit": "unité", "units_per_pack": 1, "spec_norm": "Ecran 27 IPS FHD", "ambiguities": [], "assumed": "27 pouces", "docs_required": [], "pu_ht_min": 1300, "pu_ht_likely": 1400, "pu_ht_max": 1500, "basis": "Prix moyen marché", "source": "connaissance_marche", "confidence": "moyenne", "needs_quote": false}
+      ],
+      "conflicts": [],
+      "coverage": {"files_read": ["CPS.pdf"], "gaps": ["RC"]},
+      "gate_inputs": {"profile_match": "oui", "regulatory_risk": "faible", "timeline_feasible": true},
+      "reasons": ["Bande cohérente et marge positive"],
+      "checklist": ["Vérifier garantie 36 mois"]
+    }
     ```"""
     parsed = parse_api_json(raw_json)
-    brief_md = format_structured_result_to_brief(parsed, "gemini-2.5-flash-lite")
+    cfg = merge_runtime_config(DEFAULT_AI_RUNTIME_CONFIG)
+    econ = compute_deterministic_economics(parsed, config=cfg, tender=tender, payment_days=120, avg_bidders=5.0, days_left=5.0, target_margin_pct=25.0)
+    assert econ["cost_likely_ht"] == 43000.0
+    assert econ["verdict"] == "GO"
+    assert econ["ev_mad"] > 0
+
+    brief_md = format_structured_result_to_brief(parsed, "gemini-3.5-flash-lite", econ=econ)
     proposals = extract_ai_proposals(
         summary=brief_md,
         current_pricing={"line_items": [{"item_order": 1, "designation": "PC Bureau", "quantity": 5, "unit_cost_ht": 8000}]},
