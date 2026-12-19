@@ -1316,6 +1316,9 @@ html.light tr.feed-table-row.row-selected:hover {
         position: sticky;
         top: 4.5rem;
     }
+    .detail-inline-limits {
+        display: none;
+    }
 }
 @media print {
     .detail-container {
