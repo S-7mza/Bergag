@@ -23,6 +23,7 @@ from src.models.notification import (
     Notification,
     NotificationDelivery,
 )
+from src.models.ai_auto import AiRuntimeConfig, AiAnalysisRun, DEFAULT_AI_RUNTIME_CONFIG
 
 __all__ = [
     "Base",
@@ -56,5 +57,8 @@ __all__ = [
     "EntityWatch",
     "Notification",
     "NotificationDelivery",
+    "AiRuntimeConfig",
+    "AiAnalysisRun",
+    "DEFAULT_AI_RUNTIME_CONFIG",
 ]
 

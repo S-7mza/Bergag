@@ -42,6 +42,7 @@ from src.api.routes.pages import router as pages_router
 from src.api.routes.company_profile import router as company_profile_router
 from src.api.routes.dce_ingest import router as dce_ingest_router
 from src.api.routes.ao_brief import router as ao_brief_router
+from src.api.routes.ai_auto import router as ai_auto_router
 from src.api.routes.jobs import router as jobs_router
 from src.api.routes.preparation import router as preparation_router
 from src.api.routes.shares import router as shares_router
@@ -211,6 +212,7 @@ app.include_router(pages_router)
 app.include_router(company_profile_router)
 app.include_router(dce_ingest_router)
 app.include_router(ao_brief_router)
+app.include_router(ai_auto_router)
 app.include_router(jobs_router)
 app.include_router(preparation_router)
 app.include_router(shares_router)

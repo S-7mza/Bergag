@@ -1,0 +1,631 @@
+"""API routes for hybrid automatic Gemini offer analysis, daily quota, and admin config."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from src.api.auth import User, get_current_user, require_role, user_can_access_profile
+from src.api.routes.ao_brief import (
+    ATTACHMENTS_CACHE_DIR,
+    _build_brief_proposals_safe,
+    _ensure_bdc_zip_cached,
+    extract_dce_texts_for_prompt,
+    save_ao_brief,
+)
+from src.config.settings import settings
+from src.core.tenant_context import use_tenant_context
+from src.database.session import get_db_session
+from src.engine.ai_quota import (
+    acquire_tenant_run_lock,
+    casablanca_day_bounds,
+    get_daily_platform_spend_usd,
+    get_quota_status,
+    release_tenant_run_lock,
+    resolve_tenant_ai_auto_policy,
+    sync_redis_quota_counter,
+)
+from src.engine.ai_runner import (
+    build_api_analysis_payload,
+    compute_content_hash,
+    format_structured_result_to_brief,
+    load_ai_runtime_config,
+    mask_api_key,
+    run_gemini_analysis,
+    save_ai_runtime_config,
+    select_model,
+    test_gemini_connection,
+)
+from src.engine.award_similarity import AwardSimilarityEngine
+from src.models.ai_auto import AiAnalysisRun
+from src.models.tenant import DEFAULT_TENANT_ID, Tenant
+from src.models.tender import AoDetail, Buyer, Tender
+from src.profiles.loader import load_profile
+
+logger = logging.getLogger(__name__)
+router = APIRouter(tags=["AI Auto Analysis"])
+
+
+class AiAutoRunRequest(BaseModel):
+    profile_name: Optional[str] = None
+    target_margin_pct: float = Field(default=25.0, ge=0.0, le=100.0)
+    force: bool = False
+
+
+class AiRuntimeConfigUpdateRequest(BaseModel):
+    enabled: Optional[bool] = None
+    default_model: Optional[str] = None
+    ao_model: Optional[str] = None
+    fallback_model: Optional[str] = None
+    ao_routing_threshold_mad: Optional[float] = Field(default=None, ge=0.0)
+    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
+    thinking_budget: Optional[int] = Field(default=None, ge=0, le=8192)
+    max_output_tokens: Optional[int] = Field(default=None, ge=500, le=8192)
+    bdc_input_chars: Optional[int] = Field(default=None, ge=2000, le=80000)
+    ao_input_chars: Optional[int] = Field(default=None, ge=4000, le=120000)
+    daily_limit_default: Optional[int] = Field(default=None, ge=0, le=100)
+    timeout_s: Optional[int] = Field(default=None, ge=10, le=120)
+    max_concurrency: Optional[int] = Field(default=None, ge=1, le=16)
+    daily_spend_cap_usd: Optional[float] = Field(default=None, ge=0.0, le=1000.0)
+    price_in_per_1m: Optional[Dict[str, float]] = None
+    price_out_per_1m: Optional[Dict[str, float]] = None
+
+
+class TenantAiPolicyRequest(BaseModel):
+    enabled: Optional[bool] = None
+    daily_limit: Optional[int] = Field(default=None, ge=0, le=100)
+
+
+def _require_platform_admin(user: User = Depends(get_current_user)) -> User:
+    if not (getattr(user, "is_platform_admin", False) or (user.role == "admin" and "*" in (user.allowed_profiles or []))):
+        raise HTTPException(status_code=403, detail="Accès réservé au Super Admin plateforme.")
+    return user
+
+
+def _resolve_tenant_uuid(user: User) -> uuid.UUID:
+    raw = getattr(user, "tenant_id", None)
+    if isinstance(raw, uuid.UUID):
+        return raw
+    if raw:
+        try:
+            return uuid.UUID(str(raw))
+        except Exception:
+            pass
+    return DEFAULT_TENANT_ID
+
+
+async def _load_tenant_row(session: AsyncSession, tenant_id: uuid.UUID) -> Optional[Tenant]:
+    res = await session.execute(select(Tenant).where(Tenant.id == tenant_id))
+    return res.scalar_one_or_none()
+
+
+async def _find_cached_run(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    portal_id: int,
+    content_hash: Optional[str] = None,
+) -> Optional[AiAnalysisRun]:
+    stmt = (
+        select(AiAnalysisRun)
+        .where(
+            AiAnalysisRun.tenant_id == tenant_id,
+            AiAnalysisRun.portal_id == portal_id,
+            AiAnalysisRun.status == "ok",
+            AiAnalysisRun.result_summary.is_not(None),
+        )
+        .order_by(desc(AiAnalysisRun.created_at))
+        .limit(1)
+    )
+    if content_hash:
+        stmt = stmt.where(AiAnalysisRun.content_hash == content_hash)
+    res = await session.execute(stmt)
+    return res.scalar_one_or_none()
+
+
+@router.get("/api/tenders/{portal_id}/ai-auto/status")
+@router.get("/api/ao/{portal_id}/ai-auto/status")
+async def get_ai_auto_status(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return availability and remaining daily quota for automatic Gemini analysis."""
+    tenant_id = _resolve_tenant_uuid(user)
+    cfg = await load_ai_runtime_config(session)
+    tenant = await _load_tenant_row(session, tenant_id)
+    policy = resolve_tenant_ai_auto_policy(
+        getattr(tenant, "settings", None) if tenant else None,
+        global_enabled=bool(cfg.get("enabled", False)),
+        global_daily_limit=int(cfg.get("daily_limit_default", 2)),
+    )
+    quota = await get_quota_status(session, tenant_id, policy["daily_limit"])
+    cached = await _find_cached_run(session, tenant_id, portal_id)
+
+    key_configured = bool((settings.gemini_api_key or "").strip())
+    role_ok = user.role in ("admin", "analyst")
+
+    reason = ""
+    available = True
+    if not role_ok:
+        available, reason = False, "viewer"
+    elif not key_configured:
+        available, reason = False, "no_key"
+    elif not policy["enabled"]:
+        available, reason = False, "disabled"
+    elif cached is not None:
+        # Re-opening an already-analysed offer is always free
+        available, reason = True, "cached_result_available"
+    elif quota["remaining"] <= 0:
+        available, reason = False, "quota"
+    else:
+        spend = await get_daily_platform_spend_usd(session, quota["start_utc"])
+        cap = float(cfg.get("daily_spend_cap_usd") or 0.0)
+        if cap > 0 and spend >= cap:
+            available, reason = False, "spend_cap"
+
+    # Resolve source type for model label preview
+    t_row = (await session.execute(select(Tender.source_type).where(Tender.portal_id == portal_id))).scalar_one_or_none()
+    st = (t_row or "bdc").lower()
+    model_preview = select_model(st, None, cfg)
+
+    return {
+        "available": available,
+        "enabled": policy["enabled"],
+        "key_configured": key_configured,
+        "reason": reason,
+        "used": quota["used"],
+        "remaining": quota["remaining"],
+        "limit": quota["limit"],
+        "resets_at": quota["resets_at"],
+        "day_key": quota["day_key"],
+        "model_preview": model_preview,
+        "cached_result_available": cached is not None,
+        "cached_model": getattr(cached, "model", None) if cached else None,
+        "cached_at": cached.created_at.isoformat() if cached and cached.created_at else None,
+    }
+
+
+@router.post("/api/tenders/{portal_id}/ai-auto/run")
+@router.post("/api/ao/{portal_id}/ai-auto/run")
+async def run_ai_auto_analysis(
+    portal_id: int,
+    payload: AiAutoRunRequest = AiAutoRunRequest(),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Run low-cost structured Gemini analysis with strict per-tenant daily quota & manual fallback."""
+    tenant_id = _resolve_tenant_uuid(user)
+    cfg = await load_ai_runtime_config(session)
+    tenant = await _load_tenant_row(session, tenant_id)
+    policy = resolve_tenant_ai_auto_policy(
+        getattr(tenant, "settings", None) if tenant else None,
+        global_enabled=bool(cfg.get("enabled", False)),
+        global_daily_limit=int(cfg.get("daily_limit_default", 2)),
+    )
+    quota = await get_quota_status(session, tenant_id, policy["daily_limit"])
+
+    if not (settings.gemini_api_key or "").strip():
+        return {
+            "success": False,
+            "fallback": "manual",
+            "reason": "no_key",
+            "detail": "Clé API Gemini non configurée sur le serveur — utilisez le mode manuel.",
+            "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+        }
+    if not policy["enabled"]:
+        return {
+            "success": False,
+            "fallback": "manual",
+            "reason": "disabled",
+            "detail": "L'analyse automatique est désactivée pour votre espace — utilisez le mode manuel.",
+            "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+        }
+
+    stmt = (
+        select(Tender)
+        .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+        .where(Tender.portal_id == portal_id)
+    )
+    t = (await session.execute(stmt)).scalar_one_or_none()
+    if not t:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+
+    source_type = (getattr(t, "source_type", None) or "bdc").lower()
+    ao_detail = None
+    if source_type == "ao":
+        ao_detail = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+
+    buyer_name = "Administration publique"
+    if getattr(t, "buyer", None):
+        buyer_name = getattr(t.buyer, "official_name", None) or buyer_name
+    elif getattr(t, "buyer_id", None):
+        buyer = (await session.execute(select(Buyer).where(Buyer.id == t.buyer_id))).scalar_one_or_none()
+        if buyer:
+            buyer_name = getattr(buyer, "official_name", None) or buyer_name
+
+    resolved_profile_id = payload.profile_name or getattr(user, "default_profile", None)
+    if resolved_profile_id and not user_can_access_profile(user, resolved_profile_id):
+        resolved_profile_id = getattr(user, "default_profile", None)
+    active_profile = None
+    if resolved_profile_id and resolved_profile_id not in ("all", "*"):
+        try:
+            active_profile = load_profile(resolved_profile_id)
+        except FileNotFoundError:
+            active_profile = None
+
+    # Gather DCE excerpts & minimal comparables
+    zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{portal_id}.zip"
+    if source_type != "ao":
+        await _ensure_bdc_zip_cached(t, zip_path, session)
+    input_budget = int(cfg.get("ao_input_chars" if source_type == "ao" else "bdc_input_chars") or (24000 if source_type == "ao" else 12000))
+    dce_bundle = await asyncio.to_thread(
+        extract_dce_texts_for_prompt, zip_path, max_chars=max(4000, input_budget), source_type=source_type
+    )
+    similarity_data: Dict[str, Any] = {}
+    try:
+        similarity_data = await AwardSimilarityEngine.find_similar_awards(
+            session=session, tender=t, min_similarity=30.0, limit=3
+        )
+    except Exception:
+        similarity_data = {}
+
+    user_payload, dce_digest = build_api_analysis_payload(
+        tender=t,
+        source_type=source_type,
+        ao_detail=ao_detail,
+        buyer_name=buyer_name,
+        dce_bundle=dce_bundle,
+        similarity_data=similarity_data,
+        profile=active_profile,
+        target_margin_pct=payload.target_margin_pct,
+        max_input_chars=input_budget,
+    )
+    content_hash = compute_content_hash(portal_id, dce_digest, resolved_profile_id, payload.target_margin_pct)
+
+    # 1. Free cache hit check (does NOT consume quota!)
+    if not payload.force:
+        cached = await _find_cached_run(session, tenant_id, portal_id, content_hash=content_hash)
+        if cached and cached.result_summary:
+            cache_log = AiAnalysisRun(
+                tenant_id=tenant_id,
+                user_email=user.email,
+                portal_id=portal_id,
+                source_type=source_type,
+                mode="auto",
+                model=cached.model,
+                status="cache_hit",
+                counted=False,
+                content_hash=content_hash,
+                completed_at=datetime.now(timezone.utc),
+            )
+            session.add(cache_log)
+            await session.commit()
+            verdict_val = str((cached.result_json or {}).get("verdict") or "STUDY").upper()
+            if verdict_val not in ("GO", "STUDY", "NO-GO"):
+                verdict_val = "STUDY"
+            with use_tenant_context(user.tenant_id):
+                saved = save_ao_brief(
+                    portal_id=portal_id,
+                    decision=verdict_val,
+                    summary=cached.result_summary,
+                    updated_by=f"api:{cached.model}",
+                )
+            proposals = await _build_brief_proposals_safe(portal_id, cached.result_summary, session)
+            return {
+                "success": True,
+                "cache_hit": True,
+                "model": cached.model,
+                "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cost_usd": 0.0, "latency_ms": 0},
+                "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+                **saved,
+                "proposals": proposals,
+            }
+
+    # 2. Daily quota gate
+    if quota["remaining"] <= 0:
+        session.add(AiAnalysisRun(
+            tenant_id=tenant_id,
+            user_email=user.email,
+            portal_id=portal_id,
+            source_type=source_type,
+            mode="auto",
+            status="quota_blocked",
+            counted=False,
+            content_hash=content_hash,
+            error_code="quota_exhausted",
+            completed_at=datetime.now(timezone.utc),
+        ))
+        await session.commit()
+        return {
+            "success": False,
+            "fallback": "manual",
+            "reason": "quota",
+            "detail": f"Quota du jour atteint ({quota['used']}/{quota['limit']}). Renouvelé à 00:00 (heure du Maroc). Utilisez le mode manuel.",
+            "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+        }
+
+    # 3. Global spend cap kill-switch
+    spend = await get_daily_platform_spend_usd(session, quota["start_utc"])
+    cap = float(cfg.get("daily_spend_cap_usd") or 0.0)
+    if cap > 0 and spend >= cap:
+        session.add(AiAnalysisRun(
+            tenant_id=tenant_id,
+            user_email=user.email,
+            portal_id=portal_id,
+            source_type=source_type,
+            mode="auto",
+            status="spend_cap_blocked",
+            counted=False,
+            content_hash=content_hash,
+            error_code="spend_cap",
+            completed_at=datetime.now(timezone.utc),
+        ))
+        await session.commit()
+        return {
+            "success": False,
+            "fallback": "manual",
+            "reason": "spend_cap",
+            "detail": "Budget quotidien API plateforme atteint. Bascule vers le mode manuel.",
+            "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+        }
+
+    # 4. Short per-tenant lock to prevent double-clicks racing past quota
+    locked = await acquire_tenant_run_lock(tenant_id, ttl_seconds=int(cfg.get("timeout_s") or 45) + 10)
+    if not locked:
+        return {
+            "success": False,
+            "fallback": "manual",
+            "reason": "in_flight",
+            "detail": "Une analyse automatique est déjà en cours pour votre entreprise. Patientez quelques secondes.",
+            "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+        }
+
+    try:
+        # Re-check DB quota inside lock
+        quota = await get_quota_status(session, tenant_id, policy["daily_limit"])
+        if quota["remaining"] <= 0:
+            return {
+                "success": False,
+                "fallback": "manual",
+                "reason": "quota",
+                "detail": "Quota du jour atteint. Utilisez le mode manuel.",
+                "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+            }
+
+        est_mad = getattr(ao_detail, "estimation_mad", None) if ao_detail is not None else None
+        chosen_model = select_model(source_type, float(est_mad) if est_mad is not None else None, cfg)
+        fallback_model = str(cfg.get("fallback_model") or "") or None
+
+        try:
+            api_res = await run_gemini_analysis(
+                user_payload=user_payload,
+                model=chosen_model,
+                fallback_model=fallback_model,
+                config=cfg,
+            )
+        except Exception as exc:
+            session.add(AiAnalysisRun(
+                tenant_id=tenant_id,
+                user_email=user.email,
+                portal_id=portal_id,
+                source_type=source_type,
+                mode="auto",
+                model=chosen_model,
+                status="error",
+                counted=False,
+                content_hash=content_hash,
+                error_code=type(exc).__name__,
+                error_message=str(exc)[:500],
+                completed_at=datetime.now(timezone.utc),
+            ))
+            await session.commit()
+            return {
+                "success": False,
+                "fallback": "manual",
+                "reason": "provider_error",
+                "detail": "L'analyse automatique est momentanément indisponible (quota non débité). Bascule vers le mode manuel.",
+                "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+            }
+
+        parsed = api_res["parsed"]
+        used_model = api_res["model"]
+        brief_md = format_structured_result_to_brief(parsed, used_model)
+        verdict_val = str(parsed.get("verdict") or "STUDY").upper()
+        if verdict_val not in ("GO", "STUDY", "NO-GO"):
+            verdict_val = "STUDY"
+
+        with use_tenant_context(user.tenant_id):
+            saved = save_ao_brief(
+                portal_id=portal_id,
+                decision=verdict_val,
+                summary=brief_md,
+                updated_by=f"api:{used_model}",
+            )
+
+        run_row = AiAnalysisRun(
+            tenant_id=tenant_id,
+            user_email=user.email,
+            portal_id=portal_id,
+            source_type=source_type,
+            mode="auto",
+            model=used_model,
+            input_tokens=api_res["input_tokens"],
+            output_tokens=api_res["output_tokens"],
+            thinking_tokens=api_res["thinking_tokens"],
+            cost_usd=api_res["cost_usd"],
+            latency_ms=api_res["latency_ms"],
+            status="ok",
+            counted=True,
+            content_hash=content_hash,
+            result_summary=brief_md,
+            result_json=parsed,
+            completed_at=datetime.now(timezone.utc),
+        )
+        session.add(run_row)
+        try:
+            from src.core.entitlements import check_and_increment_usage
+
+            await check_and_increment_usage(session, user.tenant_id, "ai_diagnoses_count")
+        except Exception:
+            pass
+        await session.commit()
+
+        new_used = quota["used"] + 1
+        await sync_redis_quota_counter(tenant_id, quota["day_key"], new_used, quota["ttl_seconds"])
+        new_quota = {
+            "used": new_used,
+            "remaining": max(0, quota["limit"] - new_used),
+            "limit": quota["limit"],
+            "resets_at": quota["resets_at"],
+            "day_key": quota["day_key"],
+        }
+        proposals = await _build_brief_proposals_safe(portal_id, brief_md, session)
+        return {
+            "success": True,
+            "cache_hit": False,
+            "model": used_model,
+            "usage": {
+                "input_tokens": api_res["input_tokens"],
+                "output_tokens": api_res["output_tokens"],
+                "thinking_tokens": api_res["thinking_tokens"],
+                "cost_usd": api_res["cost_usd"],
+                "latency_ms": api_res["latency_ms"],
+            },
+            "quota": new_quota,
+            **saved,
+            "proposals": proposals,
+        }
+    finally:
+        await release_tenant_run_lock(tenant_id)
+
+
+@router.get("/api/admin/ai-config")
+async def admin_get_ai_config(
+    session: AsyncSession = Depends(get_db_session),
+    _admin: User = Depends(_require_platform_admin),
+) -> Dict[str, Any]:
+    """Return editable runtime parameters plus masked API key status."""
+    cfg = await load_ai_runtime_config(session)
+    _, start_utc, reset_utc, _ = casablanca_day_bounds()
+    today_spend = await get_daily_platform_spend_usd(session, start_utc)
+    return {
+        "key_configured": bool((settings.gemini_api_key or "").strip()),
+        "key_preview": mask_api_key(settings.gemini_api_key),
+        "config": cfg,
+        "today_spend_usd": round(today_spend, 6),
+        "resets_at": reset_utc.isoformat(),
+    }
+
+
+@router.put("/api/admin/ai-config")
+async def admin_update_ai_config(
+    payload: AiRuntimeConfigUpdateRequest,
+    session: AsyncSession = Depends(get_db_session),
+    admin: User = Depends(_require_platform_admin),
+) -> Dict[str, Any]:
+    """Update platform runtime AI parameters without redeploy."""
+    updates = payload.model_dump(exclude_none=True)
+    cfg = await save_ai_runtime_config(session, updates, updated_by_email=admin.email)
+    await session.commit()
+    return {"success": True, "config": cfg}
+
+
+@router.post("/api/admin/ai-config/test")
+async def admin_test_ai_config(
+    session: AsyncSession = Depends(get_db_session),
+    _admin: User = Depends(_require_platform_admin),
+) -> Dict[str, Any]:
+    """Send a minimal ping to verify GEMINI_API_KEY and default model connectivity."""
+    cfg = await load_ai_runtime_config(session)
+    return await test_gemini_connection(cfg)
+
+
+@router.get("/api/admin/ai-usage")
+async def admin_get_ai_usage(
+    days: int = Query(14, ge=1, le=90),
+    session: AsyncSession = Depends(get_db_session),
+    _admin: User = Depends(_require_platform_admin),
+) -> Dict[str, Any]:
+    """Aggregate automatic analysis runs, tokens, and USD cost over recent days."""
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    stmt = (
+        select(AiAnalysisRun)
+        .where(AiAnalysisRun.created_at >= since)
+        .order_by(desc(AiAnalysisRun.created_at))
+        .limit(200)
+    )
+    rows = list((await session.execute(stmt)).scalars().all())
+    total_cost = round(sum(float(r.cost_usd or 0.0) for r in rows), 6)
+    total_in = sum(int(r.input_tokens or 0) for r in rows)
+    total_out = sum(int(r.output_tokens or 0) for r in rows)
+    total_think = sum(int(r.thinking_tokens or 0) for r in rows)
+    by_status: Dict[str, int] = {}
+    for r in rows:
+        by_status[r.status] = by_status.get(r.status, 0) + 1
+    return {
+        "days": days,
+        "total_runs": len(rows),
+        "counted_runs": sum(1 for r in rows if r.counted),
+        "by_status": by_status,
+        "input_tokens": total_in,
+        "output_tokens": total_out,
+        "thinking_tokens": total_think,
+        "total_cost_usd": total_cost,
+        "recent": [
+            {
+                "id": str(r.id),
+                "tenant_id": str(r.tenant_id),
+                "user_email": r.user_email,
+                "portal_id": r.portal_id,
+                "source_type": r.source_type,
+                "model": r.model,
+                "status": r.status,
+                "counted": r.counted,
+                "input_tokens": r.input_tokens,
+                "output_tokens": r.output_tokens,
+                "thinking_tokens": r.thinking_tokens,
+                "cost_usd": r.cost_usd,
+                "latency_ms": r.latency_ms,
+                "error_code": r.error_code,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows[:50]
+        ],
+    }
+
+
+@router.put("/api/admin/ai-tenants/{tenant_id}/policy")
+async def admin_update_tenant_ai_policy(
+    tenant_id: str,
+    payload: TenantAiPolicyRequest,
+    session: AsyncSession = Depends(get_db_session),
+    _admin: User = Depends(_require_platform_admin),
+) -> Dict[str, Any]:
+    """Override automatic AI analysis enabled/daily_limit for a specific tenant."""
+    try:
+        t_uuid = uuid.UUID(tenant_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Identifiant tenant invalide.")
+    tenant = await _load_tenant_row(session, t_uuid)
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Entreprise introuvable.")
+    cur_settings = dict(tenant.settings or {})
+    cur_override = dict(cur_settings.get("ai_auto") or {})
+    if payload.enabled is not None:
+        cur_override["enabled"] = bool(payload.enabled)
+    if payload.daily_limit is not None:
+        cur_override["daily_limit"] = int(payload.daily_limit)
+    cur_settings["ai_auto"] = cur_override
+    tenant.settings = cur_settings
+    await session.commit()
+    return {"success": True, "tenant_id": str(t_uuid), "ai_auto": cur_override}

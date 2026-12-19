@@ -293,8 +293,72 @@
                         </div>
                     </div>
 
-                    <!-- STEP 2: PROMPT GENERATION & COPY -->
+                    <!-- STEP 2: TWO ANALYSIS OPTIONS (AUTO GEMINI API vs MANUAL COPY/PASTE) -->
                     <div x-show="analysisWizardStep === 2" class="space-y-3">
+
+                        <!-- Two-Option Selector Grid -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                            <!-- Option 1: Automatic API Analysis (2/day/company) -->
+                            <div class="rounded-xl border p-3.5 space-y-2.5 transition-colors"
+                                 :class="aiAutoStatus?.available ? 'border-emerald-500/45 bg-emerald-500/5' : 'border-slate-800 bg-slate-900/60'">
+                                <div class="flex items-start justify-between gap-2">
+                                    <div class="space-y-0.5 min-w-0">
+                                        <div class="text-xs font-extrabold text-white flex items-center gap-1.5">
+                                            <span>⚡</span>
+                                            <span>Analyse automatique Bergag</span>
+                                        </div>
+                                        <p class="text-[11px] text-slate-400 leading-snug">
+                                            Analyse IA directe en 1 clic — passe directement à la validation des chiffres.
+                                        </p>
+                                    </div>
+                                    <span x-show="aiAutoStatus && aiAutoStatus.limit > 0" x-cloak
+                                          class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border shrink-0 tabular-nums"
+                                          :class="aiAutoStatus?.cached_result_available ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200' : (aiAutoStatus?.remaining > 0 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-rose-500/15 border-rose-500/40 text-rose-300')"
+                                          x-text="aiAutoStatus?.cached_result_available ? 'Cache (gratuit)' : ((aiAutoStatus?.remaining ?? 0) + '/' + (aiAutoStatus?.limit ?? 2) + ' aujourd\'hui')"></span>
+                                </div>
+
+                                <div x-show="aiAutoRunning" x-cloak class="flex items-center gap-2 text-[11px] text-emerald-300 font-semibold">
+                                    <span class="w-3 h-3 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin shrink-0"></span>
+                                    <span x-text="aiAutoPhase || 'Analyse IA en cours…'"></span>
+                                </div>
+
+                                <button type="button"
+                                        x-show="aiAutoStatus?.available && !aiAutoRunning"
+                                        @click="runAutoAnalysis()"
+                                        :disabled="aiAutoRunning"
+                                        class="w-full min-h-[38px] px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs shadow-sm shadow-emerald-500/20 transition-all tap-scale">
+                                    <span x-text="aiAutoStatus?.cached_result_available ? '⚡ Recharger l\'analyse auto (0 quota)' : '⚡ Lancer l\'analyse automatique'"></span>
+                                </button>
+
+                                <div x-show="aiAutoStatus && !aiAutoStatus.available && !aiAutoRunning" x-cloak
+                                     class="text-[11px] text-amber-300/90 leading-snug">
+                                    <span x-show="aiAutoStatus.reason === 'quota'">Quota du jour atteint — renouvelé à 00:00 (heure du Maroc). Utilisez le mode manuel ci-contre.</span>
+                                    <span x-show="aiAutoStatus.reason === 'no_key'">Clé API Gemini non configurée sur le serveur. Utilisez le mode manuel.</span>
+                                    <span x-show="aiAutoStatus.reason === 'disabled'">Analyse automatique désactivée pour votre espace. Utilisez le mode manuel.</span>
+                                    <span x-show="aiAutoStatus.reason === 'viewer'">Réservé aux rôles Analyste / Admin.</span>
+                                    <span x-show="aiAutoStatus.reason === 'spend_cap'">Plafond quotidien plateforme atteint. Utilisez le mode manuel.</span>
+                                </div>
+                            </div>
+
+                            <!-- Option 2: Manual Prompt Copy/Paste (Always Available) -->
+                            <div class="rounded-xl border border-indigo-500/35 bg-indigo-500/5 p-3.5 flex flex-col justify-between gap-2.5">
+                                <div class="space-y-0.5">
+                                    <div class="text-xs font-extrabold text-white flex items-center gap-1.5">
+                                        <span>📋</span>
+                                        <span>Mode manuel (votre IA locale)</span>
+                                    </div>
+                                    <p class="text-[11px] text-slate-400 leading-snug">
+                                        Illimité et gratuit : générez et copiez la trame complète dans votre IA, puis collez sa réponse à l'étape 3.
+                                    </p>
+                                </div>
+                                <button type="button"
+                                        @click="aoPromptText ? copyPromptAndAdvance() : generateAoPrompt()"
+                                        :disabled="aoPromptLoading"
+                                        class="w-full min-h-[38px] px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition-all tap-scale">
+                                    <span x-text="aoPromptLoading ? '⏳ Génération...' : (aoPromptText ? '📋 Copier &amp; passer à l\'étape 3 →' : '✨ Générer la trame manuelle')"></span>
+                                </button>
+                            </div>
+                        </div>
 
                         <!-- Live prep progress while runFullOfferAnalysis is running -->
                         <div x-show="fullAnalysisRunning && !aoPromptText" class="rounded-xl border border-indigo-500/35 bg-slate-900/70 p-4 space-y-2.5">

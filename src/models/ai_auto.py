@@ -1,0 +1,110 @@
+"""ORM models for automatic Gemini API offer analysis: runtime config and run ledger."""
+
+from datetime import datetime
+from typing import Any, Dict, Optional
+import uuid
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+    Text,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.models.base import Base, TimestampMixin
+from src.models.tenant import DEFAULT_TENANT_ID
+
+# Portable JSON type (JSONB in PostgreSQL, JSON in SQLite test environments)
+JSONType = JSON().with_variant(JSONB, "postgresql")
+
+DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
+    "enabled": False,
+    "default_model": "gemini-2.5-flash-lite",
+    "ao_model": "gemini-2.5-flash",
+    "fallback_model": "gemini-2.5-flash-lite",
+    "ao_routing_threshold_mad": 500000.0,
+    "temperature": 0.2,
+    "thinking_budget": 0,
+    "max_output_tokens": 2500,
+    "bdc_input_chars": 12000,
+    "ao_input_chars": 24000,
+    "daily_limit_default": 2,
+    "timeout_s": 45,
+    "max_concurrency": 3,
+    "daily_spend_cap_usd": 2.0,
+    "price_in_per_1m": {
+        "gemini-2.5-flash-lite": 0.10,
+        "gemini-2.5-flash": 0.30,
+        "gemini-2.0-flash-lite": 0.075,
+        "gemini-2.0-flash": 0.10,
+    },
+    "price_out_per_1m": {
+        "gemini-2.5-flash-lite": 0.40,
+        "gemini-2.5-flash": 2.50,
+        "gemini-2.0-flash-lite": 0.30,
+        "gemini-2.0-flash": 0.40,
+    },
+}
+
+
+class AiRuntimeConfig(Base, TimestampMixin):
+    """Singleton platform-level configuration for automatic API analysis."""
+
+    __tablename__ = "ai_runtime_config"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default")
+    config_json: Mapped[Dict[str, Any]] = mapped_column(
+        JSONType, default=lambda: dict(DEFAULT_AI_RUNTIME_CONFIG), nullable=False
+    )
+    updated_by_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+
+class AiAnalysisRun(Base, TimestampMixin):
+    """Audit & quota ledger for every automatic API offer analysis attempt."""
+
+    __tablename__ = "ai_analysis_runs"
+    __table_args__ = (
+        Index("idx_ai_analysis_runs_tenant_created", "tenant_id", "created_at"),
+        Index("idx_ai_analysis_runs_content_hash", "content_hash"),
+        Index("idx_ai_analysis_runs_tenant_counted", "tenant_id", "counted", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    user_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    portal_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    source_type: Mapped[str] = mapped_column(String(16), default="bdc", nullable=False)
+    mode: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
+    model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    thinking_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # status: ok | error | cache_hit | quota_blocked | spend_cap_blocked
+    status: Mapped[str] = mapped_column(String(32), default="ok", nullable=False)
+    counted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    content_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    result_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    result_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

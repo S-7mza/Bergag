@@ -41,6 +41,10 @@ window.BergagDossierMixin = function () {
         analysisWizardNoProposalsNotice: false,
         aiSynthesisModalOpen: false,
         pipelineAction: '',
+        aiAutoStatus: null,
+        aiAutoLoading: false,
+        aiAutoRunning: false,
+        aiAutoPhase: '',
         aiDraft: {
             apply_line_costs: true,
             line_rows: [],
@@ -1741,11 +1745,100 @@ window.BergagDossierMixin = function () {
             }
         },
 
+        async fetchAiAutoStatus() {
+            const portalId = this.tender?.portal_id;
+            if (!portalId || !window.BergagAPI?.get) return null;
+            this.aiAutoLoading = true;
+            try {
+                const res = await window.BergagAPI.get(`/api/tenders/${portalId}/ai-auto/status`);
+                if (res && res.ok) {
+                    const data = await res.json();
+                    this.aiAutoStatus = data;
+                    return data;
+                }
+            } catch (e) {
+            } finally {
+                this.aiAutoLoading = false;
+            }
+            return null;
+        },
+
+        async runAutoAnalysis() {
+            const portalId = this.tender?.portal_id;
+            if (!portalId || this.aiAutoRunning) return;
+            this.aiAutoRunning = true;
+            this.aiAutoPhase = 'Analyse IA en cours (Lecture DCE → Scoring → Chiffrage)…';
+            this.analysisWizardEchoWarning = false;
+            this.analysisWizardNoProposalsNotice = false;
+            try {
+                const activeProfile = Alpine.store('app')?.currentUser?.default_profile || '';
+                const res = await window.BergagAPI.post(`/api/tenders/${portalId}/ai-auto/run`, {
+                    profile_name: activeProfile || null,
+                    target_margin_pct: Number(this.targetMarginPct ?? 25),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (data?.quota && this.aiAutoStatus) {
+                    this.aiAutoStatus = { ...this.aiAutoStatus, ...data.quota };
+                }
+                if (res.ok && data.success) {
+                    this.aoBriefDecision = data.decision || this.aoBriefDecision;
+                    this.aoBriefSummary = data.summary || this.aoBriefSummary;
+                    this.aoBriefUpdatedAt = data.updated_at || new Date().toISOString();
+                    this.aoBriefEditMode = false;
+                    this.aiValidationHistory = data.validation_history || this.aiValidationHistory;
+                    this.aiProposals = data.proposals || null;
+                    if (this.aiAutoStatus) {
+                        this.aiAutoStatus = {
+                            ...this.aiAutoStatus,
+                            cached_result_available: true,
+                            cached_model: data.model || this.aiAutoStatus.cached_model,
+                            available: (data.quota?.remaining ?? 0) > 0 || true,
+                        };
+                    }
+                    const modelTxt = data.model ? ` (${data.model})` : '';
+                    if (this.aiProposals?.has_proposals) {
+                        this._initAiProposalDraft(this.aiProposals);
+                        this.analysisWizardStep = 4;
+                        Alpine.store('app')?.showToast?.(
+                            data.cache_hit
+                                ? `⚡ Résultat en cache rechargé (quota non débité)${modelTxt}`
+                                : `⚡ Analyse automatique terminée${modelTxt} — vérifiez et appliquez les chiffres !`,
+                            'success'
+                        );
+                    } else {
+                        this.analysisWizardStep = 3;
+                        Alpine.store('app')?.showToast?.(`⚡ Synthèse enregistrée${modelTxt}.`, 'success');
+                    }
+                    return;
+                }
+                // Automatic fallback to manual copy/paste prompt mode
+                const msg = data.detail || 'Bascule vers le mode manuel (prompt prêt à copier).';
+                Alpine.store('app')?.showToast?.(msg, 'warning');
+                if (data.reason === 'quota' || data.reason === 'disabled' || data.reason === 'no_key' || data.reason === 'spend_cap') {
+                    if (this.aiAutoStatus) {
+                        this.aiAutoStatus = { ...this.aiAutoStatus, available: false, reason: data.reason };
+                    }
+                }
+                if (!this.aoPromptText) {
+                    await this.generateAoPrompt();
+                }
+            } catch (e) {
+                Alpine.store('app')?.showToast?.('Erreur réseau — bascule vers le mode manuel (quota non débité).', 'warning');
+                if (!this.aoPromptText) {
+                    await this.generateAoPrompt();
+                }
+            } finally {
+                this.aiAutoRunning = false;
+                this.aiAutoPhase = '';
+            }
+        },
+
         openAnalysisWizard(step = 1) {
             this.analysisWizardEchoWarning = false;
             this.analysisWizardNoProposalsNotice = false;
             this.analysisWizardStep = [1, 2, 3, 4].includes(Number(step)) ? Number(step) : 1;
             this.analysisWizardOpen = true;
+            this.fetchAiAutoStatus();
             if (this.analysisWizardStep === 3 && this.$nextTick) {
                 this.$nextTick(() => {
                     try { this.$refs?.wizardBriefTextarea?.focus(); } catch (e) {}
