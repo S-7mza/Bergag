@@ -2115,76 +2115,66 @@
 
 
 
-                formatCountdown(deadlineStr) {
-
-                    if (!deadlineStr) return 'N/A';
-
-                    // Parse date in format DD/MM/YYYY HH:MM or ISO
-
-                    let deadlineTime;
-
-                    if (deadlineStr.includes('/')) {
-
-                        const [datePart, timePart] = deadlineStr.split(' ');
-
+                _parseDeadlineDate(deadlineStr) {
+                    if (!deadlineStr) return null;
+                    const raw = String(deadlineStr).trim();
+                    if (!raw) return null;
+                    if (raw.includes('/')) {
+                        const [datePart, timePart] = raw.split(' ');
                         const [d, m, y] = datePart.split('/');
-
-                        deadlineTime = new Date(`${y}-${m}-${d}T${timePart}:00+01:00`).getTime();
-
-                    } else {
-
-                        deadlineTime = new Date(deadlineStr).getTime();
-
+                        if (!d || !m || !y) return null;
+                        const dt = new Date(`${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}T${timePart || '00:00'}:00+01:00`);
+                        return Number.isNaN(dt.getTime()) ? null : dt;
                     }
-
-
-
-                    const diffMs = deadlineTime - this.nowTimestamp;
-
-                    if (diffMs <= 0) return 'Expiré (Clôturé)';
-
-
-
-                    const totalHours = Math.floor(diffMs / (1000 * 60 * 60));
-
-                    const mins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-
-                    const secs = Math.floor((diffMs % (1000 * 60)) / 1000);
-
-
-
-                    if (totalHours < 24) {
-
-                        return `🚨 ${totalHours}h ${mins}m ${secs}s`;
-
-                    } else if (totalHours < 48) {
-
-                        return `⏳ ${totalHours}h ${mins}m`;
-
-                    } else {
-
-                        const days = Math.floor(totalHours / 24);
-
-                        return `📅 ${days}j ${totalHours % 24}h`;
-
-                    }
-
+                    const dt = new Date(raw);
+                    return Number.isNaN(dt.getTime()) ? null : dt;
                 },
 
+                getDeadlineDay(deadlineStr) {
+                    const dt = this._parseDeadlineDate(deadlineStr);
+                    if (!dt) return '';
+                    return String(dt.getDate()).padStart(2, '0');
+                },
 
+                getCountdownUrgencyLevel(deadlineStr) {
+                    const dt = this._parseDeadlineDate(deadlineStr);
+                    if (!dt) return 'none';
+                    const diffMs = dt.getTime() - this.nowTimestamp;
+                    if (diffMs <= 0) return 'expired';
+                    const totalHours = Math.floor(diffMs / (1000 * 60 * 60));
+                    if (totalHours < 24) return 'critical';
+                    if (totalHours < 48) return 'soon';
+                    return 'normal';
+                },
+
+                formatCountdownText(deadlineStr) {
+                    const dt = this._parseDeadlineDate(deadlineStr);
+                    if (!dt) return 'N/A';
+                    const diffMs = dt.getTime() - this.nowTimestamp;
+                    if (diffMs <= 0) return 'Expiré (Clôturé)';
+                    const totalHours = Math.floor(diffMs / (1000 * 60 * 60));
+                    const mins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+                    const secs = Math.floor((diffMs % (1000 * 60)) / 1000);
+                    if (totalHours < 24) return `${totalHours}h ${mins}m ${secs}s`;
+                    if (totalHours < 48) return `${totalHours}h ${mins}m`;
+                    const days = Math.floor(totalHours / 24);
+                    return `${days}j ${totalHours % 24}h`;
+                },
+
+                formatCountdown(deadlineStr) {
+                    const level = this.getCountdownUrgencyLevel(deadlineStr);
+                    const text = this.formatCountdownText(deadlineStr);
+                    if (level === 'none' || level === 'expired') return text;
+                    if (level === 'critical') return `🚨 ${text}`;
+                    if (level === 'soon') return `⏳ ${text}`;
+                    return text;
+                },
 
                 getCountdownUrgencyClass(deadlineStr) {
-
-                    if (!deadlineStr) return 'text-slate-400';
-
-                    const countdown = this.formatCountdown(deadlineStr);
-
-                    if (countdown.startsWith('🚨')) return 'text-rose-400 font-black animate-pulse';
-
-                    if (countdown.startsWith('⏳')) return 'text-amber-400 font-bold';
-
+                    const level = this.getCountdownUrgencyLevel(deadlineStr);
+                    if (level === 'critical') return 'text-rose-400 font-black animate-pulse';
+                    if (level === 'soon') return 'text-amber-400 font-bold';
                     return 'text-slate-400 font-semibold';
-
                 },
 
 
