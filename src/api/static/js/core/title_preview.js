@@ -69,7 +69,8 @@
     function showPopoverFor(el, { isTouch = false } = {}) {
         if (!isTouch && window.matchMedia && window.matchMedia('(hover: none)').matches) return;
         const fullTitle = (el.getAttribute('data-full-title') || el.textContent || '').trim();
-        if (!fullTitle || !isOverflowing(el)) return;
+        const alwaysPreview = el.hasAttribute('data-preview-always');
+        if (!fullTitle || (!alwaysPreview && !isOverflowing(el))) return;
 
         clearTimeout(hideTimer);
         activeTarget = el;
@@ -146,7 +147,7 @@
             }
         }
         const el = e.target && e.target.closest ? e.target.closest('[data-full-title]') : null;
-        if (!el || !isOverflowing(el) || !e.touches || e.touches.length !== 1) return;
+        if (!el || (!el.hasAttribute('data-preview-always') && !isOverflowing(el)) || !e.touches || e.touches.length !== 1) return;
 
         touchStartX = e.touches[0].clientX;
         touchStartY = e.touches[0].clientY;
