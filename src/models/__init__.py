@@ -23,7 +23,12 @@ from src.models.notification import (
     Notification,
     NotificationDelivery,
 )
-from src.models.ai_auto import AiRuntimeConfig, AiAnalysisRun, DEFAULT_AI_RUNTIME_CONFIG
+from src.models.ai_auto import (
+    AiRuntimeConfig,
+    AiAnalysisRun,
+    OfferEvidenceDocument,
+    DEFAULT_AI_RUNTIME_CONFIG,
+)
 
 __all__ = [
     "Base",
@@ -59,6 +64,7 @@ __all__ = [
     "NotificationDelivery",
     "AiRuntimeConfig",
     "AiAnalysisRun",
+    "OfferEvidenceDocument",
     "DEFAULT_AI_RUNTIME_CONFIG",
 ]
 

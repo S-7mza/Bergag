@@ -49,7 +49,9 @@ from src.engine.ai_runner import (
     test_gemini_connection,
 )
 from src.engine.award_similarity import AwardSimilarityEngine
-from src.models.ai_auto import AiAnalysisRun
+from src.engine.v3.pipeline import build_v3_from_stage_outputs, run_v3_analysis_pipeline
+from src.engine.v3.prompts import build_manual_v3_prompt
+from src.models.ai_auto import AiAnalysisRun, OfferEvidenceDocument
 from src.models.tenant import DEFAULT_TENANT_ID, Tenant
 from src.models.tender import AoDetail, Buyer, Tender
 from src.profiles.loader import load_profile
@@ -62,6 +64,7 @@ class AiAutoRunRequest(BaseModel):
     profile_name: Optional[str] = None
     target_margin_pct: float = Field(default=25.0, ge=0.0, le=100.0)
     force: bool = False
+    engine_version: Optional[str] = None
 
 
 class AiRuntimeConfigUpdateRequest(BaseModel):
@@ -81,6 +84,78 @@ class AiRuntimeConfigUpdateRequest(BaseModel):
     daily_spend_cap_usd: Optional[float] = Field(default=None, ge=0.0, le=1000.0)
     price_in_per_1m: Optional[Dict[str, float]] = None
     price_out_per_1m: Optional[Dict[str, float]] = None
+    # v3.0 engine controls
+    engine_version: Optional[str] = None
+    v3_enabled_tenants: Optional[List[str]] = None
+    v3_stage1_model: Optional[str] = None
+    v3_stage2_model: Optional[str] = None
+    v3_max_output_tokens_stage1: Optional[int] = Field(default=None, ge=500, le=8192)
+    v3_max_output_tokens_stage2: Optional[int] = Field(default=None, ge=500, le=8192)
+    legal_verification_date: Optional[str] = None
+    ev_multiple: Optional[float] = Field(default=None, ge=0.1, le=10.0)
+
+
+class EvidenceDocumentPatchRequest(BaseModel):
+    document_name: Optional[str] = None
+    category: Optional[str] = None
+    requirement_status: Optional[str] = None
+    evidence_status: str
+    issuer: Optional[str] = None
+    ref_number: Optional[str] = None
+    issued_at: Optional[str] = None
+    expires_at: Optional[str] = None
+    file_path: Optional[str] = None
+    notes: Optional[str] = None
+
+
+def _resolve_engine_version(
+    requested: Optional[str],
+    tenant_id: uuid.UUID,
+    cfg: Dict[str, Any],
+) -> str:
+    if requested and requested.strip().lower() in ("v2", "v3"):
+        return requested.strip().lower()
+    enabled_tenants = [str(x) for x in (cfg.get("v3_enabled_tenants") or [])]
+    if str(tenant_id) in enabled_tenants:
+        return "v3"
+    if str(cfg.get("engine_version") or "v2").strip().lower() == "v3":
+        return "v3"
+    return "v2"
+
+
+async def _load_evidence_overrides(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    portal_id: int,
+) -> Dict[str, Dict[str, Any]]:
+    stmt = select(OfferEvidenceDocument).where(
+        OfferEvidenceDocument.tenant_id == tenant_id,
+        OfferEvidenceDocument.portal_id == portal_id,
+    )
+    rows = list((await session.execute(stmt)).scalars().all())
+    out: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        out[r.document_id] = {
+            "evidence_status": r.evidence_status,
+            "requirement_status": r.requirement_status,
+            "issuer": r.issuer,
+            "ref_number": r.ref_number,
+            "issued_at": r.issued_at,
+            "expires_at": r.expires_at,
+            "file_path": r.file_path,
+            "verified_by_email": r.verified_by_email,
+            "notes": r.notes,
+        }
+    return out
+
+
+def _verdict_for_brief(raw_verdict: Optional[str]) -> str:
+    v = str(raw_verdict or "STUDY").upper().replace("_", "-")
+    if v.startswith("GO-WITH-CONDITIONS"):
+        return "STUDY"
+    if v in ("GO", "STUDY", "NO-GO"):
+        return v
+    return "STUDY"
 
 
 class TenantAiPolicyRequest(BaseModel):
@@ -407,6 +482,127 @@ async def run_ai_auto_analysis(
         est_mad = getattr(ao_detail, "estimation_mad", None) if ao_detail is not None else None
         chosen_model = select_model(source_type, float(est_mad) if est_mad is not None else None, cfg)
         fallback_model = str(cfg.get("fallback_model") or "") or None
+        engine_version = _resolve_engine_version(payload.engine_version, tenant_id, cfg)
+
+        if engine_version == "v3":
+            evidence_overrides = await _load_evidence_overrides(session, tenant_id, portal_id)
+            try:
+                v3_res = await run_v3_analysis_pipeline(
+                    tender=t,
+                    source_type=source_type,
+                    ao_detail=ao_detail,
+                    buyer_name=buyer_name,
+                    dce_bundle=dce_bundle,
+                    similarity_data=similarity_data,
+                    profile=active_profile,
+                    target_margin_pct=payload.target_margin_pct,
+                    config=cfg,
+                    evidence_overrides=evidence_overrides,
+                )
+            except Exception as exc:
+                session.add(AiAnalysisRun(
+                    tenant_id=tenant_id,
+                    user_email=user.email,
+                    portal_id=portal_id,
+                    source_type=source_type,
+                    mode="auto",
+                    model=chosen_model,
+                    schema_version="3.0",
+                    status="error",
+                    counted=False,
+                    content_hash=content_hash,
+                    error_code=type(exc).__name__,
+                    error_message=str(exc)[:500],
+                    completed_at=datetime.now(timezone.utc),
+                ))
+                await session.commit()
+                return {
+                    "success": False,
+                    "fallback": "manual",
+                    "reason": "provider_error",
+                    "engine_version": "v3",
+                    "detail": "L'analyse automatique v3 est momentanément indisponible (quota non débité). Bascule vers le mode manuel.",
+                    "quota": {k: quota[k] for k in ("used", "remaining", "limit", "resets_at", "day_key")},
+                }
+
+            report_v3 = v3_res["report"]
+            brief_md = v3_res["brief_markdown"]
+            used_model = v3_res["model"]
+            verdict_val = _verdict_for_brief(((report_v3.get("decision") or {}).get("verdict")))
+            stage_metrics_store = dict(v3_res.get("stage_metrics") or {})
+            stage_metrics_store["cached_outputs"] = {
+                "stage1": v3_res["stage1"],
+                "stage2": v3_res["stage2"],
+                "profile_name": (getattr(active_profile, "name", None) or getattr(active_profile, "profile_id", None)) if active_profile else None,
+                "target_margin_pct": payload.target_margin_pct,
+            }
+
+            with use_tenant_context(user.tenant_id):
+                saved = save_ao_brief(
+                    portal_id=portal_id,
+                    decision=verdict_val,
+                    summary=brief_md,
+                    updated_by=f"api-v3:{used_model}",
+                )
+
+            run_row = AiAnalysisRun(
+                tenant_id=tenant_id,
+                user_email=user.email,
+                portal_id=portal_id,
+                source_type=source_type,
+                mode="auto",
+                model=used_model,
+                schema_version="3.0",
+                stage_metrics=stage_metrics_store,
+                input_tokens=v3_res["input_tokens"],
+                output_tokens=v3_res["output_tokens"],
+                thinking_tokens=v3_res["thinking_tokens"],
+                cost_usd=v3_res["cost_usd"],
+                latency_ms=v3_res["latency_ms"],
+                status="ok",
+                counted=True,
+                content_hash=content_hash,
+                result_summary=brief_md,
+                result_json=report_v3,
+                completed_at=datetime.now(timezone.utc),
+            )
+            session.add(run_row)
+            try:
+                from src.core.entitlements import check_and_increment_usage
+
+                await check_and_increment_usage(session, user.tenant_id, "ai_diagnoses_count")
+            except Exception:
+                pass
+            await session.commit()
+
+            new_used = quota["used"] + 1
+            await sync_redis_quota_counter(tenant_id, quota["day_key"], new_used, quota["ttl_seconds"])
+            new_quota = {
+                "used": new_used,
+                "remaining": max(0, quota["limit"] - new_used),
+                "limit": quota["limit"],
+                "resets_at": quota["resets_at"],
+                "day_key": quota["day_key"],
+            }
+            proposals = await _build_brief_proposals_safe(portal_id, brief_md, session)
+            return {
+                "success": True,
+                "cache_hit": False,
+                "engine_version": "v3",
+                "model": used_model,
+                "usage": {
+                    "input_tokens": v3_res["input_tokens"],
+                    "output_tokens": v3_res["output_tokens"],
+                    "thinking_tokens": v3_res["thinking_tokens"],
+                    "cost_usd": v3_res["cost_usd"],
+                    "latency_ms": v3_res["latency_ms"],
+                },
+                "stage_metrics": v3_res.get("stage_metrics"),
+                "quota": new_quota,
+                "report_v3": report_v3,
+                **saved,
+                "proposals": proposals,
+            }
 
         try:
             api_res = await run_gemini_analysis(
@@ -641,3 +837,370 @@ async def admin_update_tenant_ai_policy(
     tenant.settings = cur_settings
     await session.commit()
     return {"success": True, "tenant_id": str(t_uuid), "ai_auto": cur_override}
+
+
+@router.get("/api/tenders/{portal_id}/ai-v3/report")
+@router.get("/api/ao/{portal_id}/ai-v3/report")
+async def get_ai_v3_report(
+    portal_id: int,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return latest validated Bergag Analysis Engine v3.0 report + evidence overrides."""
+    tenant_id = _resolve_tenant_uuid(user)
+    stmt = (
+        select(AiAnalysisRun)
+        .where(
+            AiAnalysisRun.tenant_id == tenant_id,
+            AiAnalysisRun.portal_id == portal_id,
+            AiAnalysisRun.status == "ok",
+            AiAnalysisRun.schema_version == "3.0",
+            AiAnalysisRun.result_json.is_not(None),
+        )
+        .order_by(desc(AiAnalysisRun.created_at))
+        .limit(1)
+    )
+    run_row = (await session.execute(stmt)).scalar_one_or_none()
+    evidence = await _load_evidence_overrides(session, tenant_id, portal_id)
+    if not run_row:
+        return {
+            "available": False,
+            "portal_id": portal_id,
+            "report": None,
+            "evidence_overrides": evidence,
+        }
+    return {
+        "available": True,
+        "portal_id": portal_id,
+        "run_id": str(run_row.id),
+        "model": run_row.model,
+        "schema_version": run_row.schema_version,
+        "created_at": run_row.created_at.isoformat() if run_row.created_at else None,
+        "report": run_row.result_json,
+        "evidence_overrides": evidence,
+    }
+
+
+@router.patch("/api/tenders/{portal_id}/ai-v3/documents/{document_id}")
+@router.patch("/api/ao/{portal_id}/ai-v3/documents/{document_id}")
+async def patch_ai_v3_document_evidence(
+    portal_id: int,
+    document_id: str,
+    payload: EvidenceDocumentPatchRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin", "analyst"])),
+) -> Dict[str, Any]:
+    """Update document evidence status and re-run Stage 3/4 deterministically (0 LLM calls, 0 quota)."""
+    tenant_id = _resolve_tenant_uuid(user)
+    clean_doc_id = document_id.strip()[:64]
+    if not clean_doc_id:
+        raise HTTPException(status_code=400, detail="Identifiant de document invalide.")
+
+    stmt_doc = select(OfferEvidenceDocument).where(
+        OfferEvidenceDocument.tenant_id == tenant_id,
+        OfferEvidenceDocument.portal_id == portal_id,
+        OfferEvidenceDocument.document_id == clean_doc_id,
+    )
+    doc_row = (await session.execute(stmt_doc)).scalar_one_or_none()
+    if doc_row is None:
+        doc_row = OfferEvidenceDocument(
+            tenant_id=tenant_id,
+            portal_id=portal_id,
+            document_id=clean_doc_id,
+            document_name=payload.document_name or clean_doc_id,
+            category=payload.category or "submission",
+            requirement_status=payload.requirement_status or "UNKNOWN",
+            evidence_status=payload.evidence_status,
+            issuer=payload.issuer,
+            ref_number=payload.ref_number,
+            issued_at=payload.issued_at,
+            expires_at=payload.expires_at,
+            file_path=payload.file_path,
+            verified_by_email=user.email,
+            notes=payload.notes,
+        )
+        session.add(doc_row)
+    else:
+        if payload.document_name is not None:
+            doc_row.document_name = payload.document_name
+        if payload.category is not None:
+            doc_row.category = payload.category
+        if payload.requirement_status is not None:
+            doc_row.requirement_status = payload.requirement_status
+        doc_row.evidence_status = payload.evidence_status
+        if payload.issuer is not None:
+            doc_row.issuer = payload.issuer
+        if payload.ref_number is not None:
+            doc_row.ref_number = payload.ref_number
+        if payload.issued_at is not None:
+            doc_row.issued_at = payload.issued_at
+        if payload.expires_at is not None:
+            doc_row.expires_at = payload.expires_at
+        if payload.file_path is not None:
+            doc_row.file_path = payload.file_path
+        if payload.notes is not None:
+            doc_row.notes = payload.notes
+        doc_row.verified_by_email = user.email
+
+    await session.flush()
+
+    # Re-run deterministic Stage 3 + Stage 4 using cached Stage 1/2 outputs (0 LLM cost)
+    stmt_run = (
+        select(AiAnalysisRun)
+        .where(
+            AiAnalysisRun.tenant_id == tenant_id,
+            AiAnalysisRun.portal_id == portal_id,
+            AiAnalysisRun.status == "ok",
+            AiAnalysisRun.schema_version == "3.0",
+        )
+        .order_by(desc(AiAnalysisRun.created_at))
+        .limit(1)
+    )
+    latest_run = (await session.execute(stmt_run)).scalar_one_or_none()
+    reassessed = False
+    new_report = None
+    if latest_run and isinstance(latest_run.stage_metrics, dict) and latest_run.stage_metrics.get("cached_outputs"):
+        cached_out = latest_run.stage_metrics["cached_outputs"]
+        t_stmt = (
+            select(Tender)
+            .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+            .where(Tender.portal_id == portal_id)
+        )
+        t = (await session.execute(t_stmt)).scalar_one_or_none()
+        if t is not None:
+            cfg = await load_ai_runtime_config(session)
+            evidence_overrides = await _load_evidence_overrides(session, tenant_id, portal_id)
+            source_type = (getattr(t, "source_type", None) or "bdc").lower()
+            buyer_name = (getattr(t.buyer, "official_name", None) if getattr(t, "buyer", None) else None) or "Administration publique"
+            built = build_v3_from_stage_outputs(
+                tender=t,
+                source_type=source_type,
+                buyer_name=buyer_name,
+                dce_bundle=None,
+                similarity_data=None,
+                profile_name=cached_out.get("profile_name"),
+                stage1_parsed=cached_out.get("stage1") or {},
+                stage2_parsed=cached_out.get("stage2") or {},
+                config=cfg,
+                model_info={
+                    "stage1": (latest_run.stage_metrics.get("stage1") or {}).get("model"),
+                    "stage2": (latest_run.stage_metrics.get("stage2") or {}).get("model"),
+                },
+                target_margin_pct=float(cached_out.get("target_margin_pct") or 25.0),
+                evidence_overrides=evidence_overrides,
+            )
+            new_report = built["report"]
+            latest_run.result_json = new_report
+            latest_run.result_summary = built["brief_markdown"]
+            with use_tenant_context(user.tenant_id):
+                save_ao_brief(
+                    portal_id=portal_id,
+                    decision=_verdict_for_brief((new_report.get("decision") or {}).get("verdict")),
+                    summary=built["brief_markdown"],
+                    updated_by=f"reassess:{user.email}",
+                )
+            reassessed = True
+
+    await session.commit()
+    return {
+        "success": True,
+        "portal_id": portal_id,
+        "document_id": clean_doc_id,
+        "evidence_status": doc_row.evidence_status,
+        "llm_calls": 0,
+        "quota_used": 0,
+        "reassessed": reassessed,
+        "report": new_report,
+    }
+
+
+@router.get("/api/tenders/{portal_id}/ai-v3/manual-prompt")
+@router.get("/api/ao/{portal_id}/ai-v3/manual-prompt")
+async def get_ai_v3_manual_prompt(
+    portal_id: int,
+    profile_name: Optional[str] = Query(default=None),
+    target_margin_pct: float = Query(default=25.0, ge=0.0, le=100.0),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Build Stage 0 facts block + Master Prompt v3.0 for manual external AI execution."""
+    t_stmt = (
+        select(Tender)
+        .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+        .where(Tender.portal_id == portal_id)
+    )
+    t = (await session.execute(t_stmt)).scalar_one_or_none()
+    if not t:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+
+    cfg = await load_ai_runtime_config(session)
+    source_type = (getattr(t, "source_type", None) or "bdc").lower()
+    ao_detail = None
+    if source_type == "ao":
+        ao_detail = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+    buyer_name = (getattr(t.buyer, "official_name", None) if getattr(t, "buyer", None) else None) or "Administration publique"
+
+    resolved_profile_id = profile_name or getattr(user, "default_profile", None)
+    if resolved_profile_id and not user_can_access_profile(user, resolved_profile_id):
+        resolved_profile_id = getattr(user, "default_profile", None)
+    active_profile = None
+    if resolved_profile_id and resolved_profile_id not in ("all", "*"):
+        try:
+            active_profile = load_profile(resolved_profile_id)
+        except FileNotFoundError:
+            active_profile = None
+
+    zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{portal_id}.zip"
+    if source_type != "ao":
+        await _ensure_bdc_zip_cached(t, zip_path, session)
+    input_budget = int(cfg.get("ao_input_chars" if source_type == "ao" else "bdc_input_chars") or 12000)
+    dce_bundle = await asyncio.to_thread(
+        extract_dce_texts_for_prompt, zip_path, max_chars=max(4000, input_budget), source_type=source_type
+    )
+    similarity_data: Dict[str, Any] = {}
+    try:
+        similarity_data = await AwardSimilarityEngine.find_similar_awards(
+            session=session, tender=t, min_similarity=30.0, limit=5
+        )
+    except Exception:
+        similarity_data = {}
+
+    facts_payload, _ = build_api_analysis_payload(
+        tender=t,
+        source_type=source_type,
+        ao_detail=ao_detail,
+        buyer_name=buyer_name,
+        dce_bundle=dce_bundle,
+        similarity_data=similarity_data,
+        profile=active_profile,
+        target_margin_pct=target_margin_pct,
+        max_input_chars=input_budget,
+    )
+    prompt = build_manual_v3_prompt(facts_payload)
+    return {
+        "success": True,
+        "portal_id": portal_id,
+        "engine_version": "v3",
+        "prompt": prompt,
+        "facts_length": len(facts_payload),
+        "prompt_length": len(prompt),
+    }
+
+
+@router.post("/api/admin/ai-v3/compare/{portal_id}")
+async def admin_compare_v2_vs_v3(
+    portal_id: int,
+    payload: AiAutoRunRequest = AiAutoRunRequest(),
+    session: AsyncSession = Depends(get_db_session),
+    _admin: User = Depends(_require_platform_admin),
+) -> Dict[str, Any]:
+    """Platform-admin benchmark: run v2 and v3 side-by-side on one offer and return diff summary."""
+    t_stmt = (
+        select(Tender)
+        .options(selectinload(Tender.buyer), selectinload(Tender.line_items))
+        .where(Tender.portal_id == portal_id)
+    )
+    t = (await session.execute(t_stmt)).scalar_one_or_none()
+    if not t:
+        raise HTTPException(status_code=404, detail=f"Consultation #{portal_id} introuvable.")
+
+    cfg = await load_ai_runtime_config(session)
+    source_type = (getattr(t, "source_type", None) or "bdc").lower()
+    ao_detail = None
+    if source_type == "ao":
+        ao_detail = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+    buyer_name = (getattr(t.buyer, "official_name", None) if getattr(t, "buyer", None) else None) or "Administration publique"
+
+    active_profile = None
+    if payload.profile_name and payload.profile_name not in ("all", "*"):
+        try:
+            active_profile = load_profile(payload.profile_name)
+        except FileNotFoundError:
+            active_profile = None
+
+    zip_path = ATTACHMENTS_CACHE_DIR / f"tender_{portal_id}.zip"
+    if source_type != "ao":
+        await _ensure_bdc_zip_cached(t, zip_path, session)
+    input_budget = int(cfg.get("ao_input_chars" if source_type == "ao" else "bdc_input_chars") or 12000)
+    dce_bundle = await asyncio.to_thread(
+        extract_dce_texts_for_prompt, zip_path, max_chars=max(4000, input_budget), source_type=source_type
+    )
+    similarity_data: Dict[str, Any] = {}
+    try:
+        similarity_data = await AwardSimilarityEngine.find_similar_awards(
+            session=session, tender=t, min_similarity=30.0, limit=5
+        )
+    except Exception:
+        similarity_data = {}
+
+    user_payload, _ = build_api_analysis_payload(
+        tender=t,
+        source_type=source_type,
+        ao_detail=ao_detail,
+        buyer_name=buyer_name,
+        dce_bundle=dce_bundle,
+        similarity_data=similarity_data,
+        profile=active_profile,
+        target_margin_pct=payload.target_margin_pct,
+        max_input_chars=input_budget,
+    )
+    est_mad = getattr(ao_detail, "estimation_mad", None) if ao_detail is not None else None
+    v2_model = select_model(source_type, float(est_mad) if est_mad is not None else None, cfg)
+    v2_res = await run_gemini_analysis(
+        user_payload=user_payload,
+        model=v2_model,
+        fallback_model=str(cfg.get("fallback_model") or "") or None,
+        config=cfg,
+    )
+    v2_econ = compute_deterministic_economics(
+        v2_res["parsed"],
+        config=cfg,
+        tender=t,
+        days_left=_compute_days_left(getattr(t, "deadline_at", None)),
+        target_margin_pct=payload.target_margin_pct,
+    )
+    v3_res = await run_v3_analysis_pipeline(
+        tender=t,
+        source_type=source_type,
+        ao_detail=ao_detail,
+        buyer_name=buyer_name,
+        dce_bundle=dce_bundle,
+        similarity_data=similarity_data,
+        profile=active_profile,
+        target_margin_pct=payload.target_margin_pct,
+        config=cfg,
+    )
+    r3 = v3_res["report"]
+    dec3 = r3.get("decision") or {}
+    docs3 = r3.get("documentation") or {}
+    all_docs3 = (
+        list(docs3.get("submission_documents") or [])
+        + list(docs3.get("conditional_eligibility_documents") or [])
+        + list(docs3.get("after_award_documents") or [])
+        + list(docs3.get("delivery_acceptance_payment_documents") or [])
+        + list(docs3.get("internal_pre_sales_documents") or [])
+    )
+    return {
+        "portal_id": portal_id,
+        "v2": {
+            "model": v2_res["model"],
+            "verdict": v2_econ.get("verdict") or v2_res["parsed"].get("verdict"),
+            "cost_usd": v2_res["cost_usd"],
+            "input_tokens": v2_res["input_tokens"],
+            "output_tokens": v2_res["output_tokens"],
+            "latency_ms": v2_res["latency_ms"],
+        },
+        "v3": {
+            "model": v3_res["model"],
+            "verdict": dec3.get("verdict"),
+            "confidence": dec3.get("confidence"),
+            "sections_count": len(((r3.get("full_report") or {}).get("sections") or [])),
+            "documents_count": len(all_docs3),
+            "risks_count": len(r3.get("risk_register") or []),
+            "cost_usd": v3_res["cost_usd"],
+            "input_tokens": v3_res["input_tokens"],
+            "output_tokens": v3_res["output_tokens"],
+            "latency_ms": v3_res["latency_ms"],
+            "stage_metrics": v3_res.get("stage_metrics"),
+        },
+    }

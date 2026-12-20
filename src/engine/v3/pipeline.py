@@ -1,0 +1,278 @@
+"""Orchestrator for Bergag Analysis Engine v3.0 (Stage 0 → 1 → 2 → 3 → 4 + free reassessment)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from typing import Any, Callable, Dict, List, Optional
+
+from src.config.settings import settings
+from src.engine.ai_runner import (
+    _compute_days_left,
+    _extract_usage_tokens,
+    _filter_comparables_band,
+    build_api_analysis_payload,
+    estimate_cost_usd,
+    parse_api_json,
+)
+from src.engine.v3.documentation import build_default_documentation_register
+from src.engine.v3.economics import compute_v3_economics_and_decision
+from src.engine.v3.legal_morocco import evaluate_moroccan_legal_compliance
+from src.engine.v3.prompts import build_stage1_audit_system_prompt, build_stage2_pricing_system_prompt
+from src.engine.v3.report_builder import build_v3_report, render_v3_brief_markdown
+
+logger = logging.getLogger(__name__)
+
+
+async def _call_gemini_stage(
+    *,
+    system_instruction: str,
+    user_payload: str,
+    model: str,
+    max_output_tokens: int,
+    temperature: float,
+    timeout_s: int,
+    config: Dict[str, Any],
+    api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    key = (api_key or settings.gemini_api_key or "").strip()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY non configurée.")
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=key)
+    gen_cfg = types.GenerateContentConfig(
+        system_instruction=system_instruction,
+        response_mime_type="application/json",
+        temperature=temperature,
+        max_output_tokens=max_output_tokens,
+    )
+    t0 = time.monotonic()
+    resp = await asyncio.wait_for(
+        client.aio.models.generate_content(model=model, contents=user_payload, config=gen_cfg),
+        timeout=timeout_s,
+    )
+    latency_ms = int((time.monotonic() - t0) * 1000)
+    raw = getattr(resp, "text", "") or ""
+    parsed = parse_api_json(raw)
+    in_t, out_t, think_t = _extract_usage_tokens(resp)
+    return {
+        "model": model,
+        "parsed": parsed,
+        "input_tokens": in_t,
+        "output_tokens": out_t,
+        "thinking_tokens": think_t,
+        "cost_usd": estimate_cost_usd(model, in_t, out_t, think_t, config),
+        "latency_ms": latency_ms,
+    }
+
+
+def build_v3_from_stage_outputs(
+    *,
+    tender: Any,
+    source_type: str,
+    buyer_name: str,
+    dce_bundle: Optional[Dict[str, Any]],
+    similarity_data: Optional[Dict[str, Any]],
+    profile_name: Optional[str],
+    stage1_parsed: Dict[str, Any],
+    stage2_parsed: Dict[str, Any],
+    config: Dict[str, Any],
+    model_info: Dict[str, Any],
+    payment_days: int = 90,
+    delivery_days: Optional[int] = None,
+    avg_bidders: float = 6.0,
+    target_margin_pct: float = 25.0,
+    art91_info: Optional[Dict[str, Any]] = None,
+    evidence_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Pure deterministic Stage 0/3/4 builder (used by both live runs and free evidence reassessment)."""
+    files_inc = list((dce_bundle or {}).get("files_included") or [])
+    dce_text_all = "\n".join(str(f.get("text") or "") for f in files_inc)
+    line_texts = [str(getattr(it, "designation", None) or "") for it in (getattr(tender, "line_items", None) or [])]
+    days_left = _compute_days_left(getattr(tender, "deadline_at", None))
+
+    legal = evaluate_moroccan_legal_compliance(
+        source_type=source_type,
+        title=str(getattr(tender, "title", None) or ""),
+        line_texts=line_texts,
+        dce_text=dce_text_all,
+        art91_info=art91_info,
+        legal_verification_date=str(config.get("legal_verification_date") or "2026-12-20"),
+    )
+    documentation = build_default_documentation_register(
+        source_type=source_type,
+        procurement_compliance=legal,
+        stage1_docs=list(stage1_parsed.get("conditional_docs") or []),
+        evidence_overrides=evidence_overrides,
+    )
+    econ = compute_v3_economics_and_decision(
+        stage1=stage1_parsed,
+        stage2=stage2_parsed,
+        documentation=documentation,
+        procurement_compliance=legal,
+        config=config,
+        tender=tender,
+        payment_days=payment_days,
+        avg_bidders=avg_bidders,
+        days_left=days_left,
+        target_margin_pct=target_margin_pct,
+    )
+    raw_sim = list((similarity_data or {}).get("similar_awards") or [])
+    kept, discarded, band = _filter_comparables_band(raw_sim)
+    comp_summary = {
+        "kept": [{"winner": a.get("winner_name"), "amount_ttc": a.get("amount_ttc") or a.get("amount")} for a in kept],
+        "discarded_count": discarded,
+        "summary": f"{len(kept)} comparable(s) retenu(s), {discarded} écarté(s) hors échelle" + (f" (bande {band[0]:,.0f}–{band[1]:,.0f} MAD TTC)." if band else "."),
+    }
+    source_inventory = [
+        {
+            "source_id": f"SRC-{i:02d}",
+            "file_name": f.get("filename"),
+            "document_type": f.get("role") or "piece",
+            "issuer": buyer_name,
+            "document_date": None,
+            "page_count": None,
+            "version": None,
+            "readability": "EXTRACTED",
+            "extraction_status": "PROVIDED",
+            "completeness": "UNKNOWN",
+            "source_authority": "BUYER_DOCUMENT",
+            "notes": [],
+        }
+        for i, f in enumerate(files_inc, start=1)
+    ]
+
+    report = build_v3_report(
+        portal_id=int(getattr(tender, "portal_id", 0)),
+        reference=getattr(tender, "reference", None),
+        title=str(getattr(tender, "title", None) or ""),
+        buyer_name=buyer_name,
+        source_type=source_type,
+        deadline_str=str(getattr(tender, "deadline_at", None) or "") or None,
+        delivery_location=getattr(tender, "execution_location", None),
+        payment_days=payment_days,
+        delivery_days=delivery_days,
+        days_left=days_left,
+        avg_bidders=avg_bidders,
+        profile_name=profile_name,
+        procurement_compliance=legal,
+        documentation=documentation,
+        economics=econ,
+        stage1=stage1_parsed,
+        stage2=stage2_parsed,
+        source_inventory=source_inventory,
+        comparables_summary=comp_summary,
+        model_info=model_info,
+    )
+    return {
+        "report": report,
+        "brief_markdown": render_v3_brief_markdown(report),
+        "stage1": stage1_parsed,
+        "stage2": stage2_parsed,
+    }
+
+
+async def run_v3_analysis_pipeline(
+    *,
+    tender: Any,
+    source_type: str,
+    ao_detail: Optional[Any],
+    buyer_name: str,
+    dce_bundle: Optional[Dict[str, Any]],
+    similarity_data: Optional[Dict[str, Any]],
+    profile: Optional[Any],
+    target_margin_pct: float,
+    config: Dict[str, Any],
+    payment_days: int = 90,
+    delivery_days: Optional[int] = None,
+    avg_bidders: float = 6.0,
+    art91_info: Optional[Dict[str, Any]] = None,
+    evidence_overrides: Optional[Dict[str, Dict[str, Any]]] = None,
+    stage_caller: Optional[Callable[..., Any]] = None,
+) -> Dict[str, Any]:
+    """Execute full Stage 0 → 1 → 2 → 3 → 4 pipeline and return validated v3.0 report + token totals."""
+    input_budget = int(config.get("ao_input_chars" if source_type == "ao" else "bdc_input_chars") or 12000)
+    facts_payload, dce_digest = build_api_analysis_payload(
+        tender=tender,
+        source_type=source_type,
+        ao_detail=ao_detail,
+        buyer_name=buyer_name,
+        dce_bundle=dce_bundle,
+        similarity_data=similarity_data,
+        profile=profile,
+        target_margin_pct=target_margin_pct,
+        max_input_chars=input_budget,
+    )
+    m1 = str(config.get("v3_stage1_model") or config.get("default_model") or "gemini-3.5-flash-lite")
+    m2 = str(config.get("v3_stage2_model") or config.get("default_model") or "gemini-3.5-flash-lite")
+    caller = stage_caller or _call_gemini_stage
+    temp = float(config.get("temperature") if config.get("temperature") is not None else 0.2)
+    timeout_s = int(config.get("timeout_s") or 45)
+
+    s1_res = await caller(
+        system_instruction=build_stage1_audit_system_prompt(),
+        user_payload=facts_payload,
+        model=m1,
+        max_output_tokens=int(config.get("v3_max_output_tokens_stage1") or 3500),
+        temperature=temp,
+        timeout_s=timeout_s,
+        config=config,
+    )
+    s1_parsed = s1_res["parsed"]
+
+    # Feed normalized lines summary from Stage 1 into Stage 2 pricing
+    norm_lines = json.dumps(s1_parsed.get("lines") or [], ensure_ascii=False)[:3000]
+    s2_input = f"{facts_payload}\n\nLIGNES_NORMALISEES_STAGE1:\n{norm_lines}"
+    s2_res = await caller(
+        system_instruction=build_stage2_pricing_system_prompt(),
+        user_payload=s2_input,
+        model=m2,
+        max_output_tokens=int(config.get("v3_max_output_tokens_stage2") or 2200),
+        temperature=temp,
+        timeout_s=timeout_s,
+        config=config,
+    )
+    s2_parsed = s2_res["parsed"]
+
+    total_in = int(s1_res["input_tokens"]) + int(s2_res["input_tokens"])
+    total_out = int(s1_res["output_tokens"]) + int(s2_res["output_tokens"])
+    total_think = int(s1_res["thinking_tokens"]) + int(s2_res["thinking_tokens"])
+    total_cost = round(float(s1_res["cost_usd"]) + float(s2_res["cost_usd"]), 6)
+    total_lat = int(s1_res["latency_ms"]) + int(s2_res["latency_ms"])
+
+    built = build_v3_from_stage_outputs(
+        tender=tender,
+        source_type=source_type,
+        buyer_name=buyer_name,
+        dce_bundle=dce_bundle,
+        similarity_data=similarity_data,
+        profile_name=(getattr(profile, "name", None) or getattr(profile, "profile_id", None)) if profile else None,
+        stage1_parsed=s1_parsed,
+        stage2_parsed=s2_parsed,
+        config=config,
+        model_info={"stage1": m1, "stage2": m2},
+        payment_days=payment_days,
+        delivery_days=delivery_days,
+        avg_bidders=avg_bidders,
+        target_margin_pct=target_margin_pct,
+        art91_info=art91_info,
+        evidence_overrides=evidence_overrides,
+    )
+    return {
+        **built,
+        "dce_digest": dce_digest,
+        "model": f"{m1}+{m2}" if m1 != m2 else m1,
+        "input_tokens": total_in,
+        "output_tokens": total_out,
+        "thinking_tokens": total_think,
+        "cost_usd": total_cost,
+        "latency_ms": total_lat,
+        "stage_metrics": {
+            "stage1": {"model": m1, "in": s1_res["input_tokens"], "out": s1_res["output_tokens"], "cost_usd": s1_res["cost_usd"], "latency_ms": s1_res["latency_ms"]},
+            "stage2": {"model": m2, "in": s2_res["input_tokens"], "out": s2_res["output_tokens"], "cost_usd": s2_res["cost_usd"], "latency_ms": s2_res["latency_ms"]},
+        },
+    }

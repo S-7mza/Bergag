@@ -15,6 +15,7 @@ from sqlalchemy import (
     JSON,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -47,6 +48,15 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "risk_weight": 0.5,
     "tjm_mad": 1500.0,
     "default_prep_days": 0.25,
+    # Bergag Analysis Engine v3.0 feature flags & routing (default stays v2 for safe rollout)
+    "engine_version": "v2",
+    "v3_enabled_tenants": [],
+    "v3_stage1_model": "gemini-3.5-flash-lite",
+    "v3_stage2_model": "gemini-3.5-flash-lite",
+    "v3_max_output_tokens_stage1": 3500,
+    "v3_max_output_tokens_stage2": 2200,
+    "legal_verification_date": "2026-12-20",
+    "ev_multiple": 1.0,
     "price_in_per_1m": {
         "gemini-3.5-flash-lite": 0.10,
         "gemini-2.5-flash-lite": 0.10,
@@ -116,4 +126,42 @@ class AiAnalysisRun(Base, TimestampMixin):
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     result_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     result_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
+    schema_version: Mapped[str] = mapped_column(String(8), default="v2", nullable=False)
+    stage_metrics: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OfferEvidenceDocument(Base, TimestampMixin):
+    """Per-tenant dynamic document evidence register for Bergag Analysis Engine v3.0."""
+
+    __tablename__ = "offer_evidence_documents"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "portal_id", "document_id", name="uq_offer_evidence_tenant_portal_doc"),
+        Index("idx_offer_evidence_tenant_portal", "tenant_id", "portal_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    portal_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    document_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    document_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str] = mapped_column(String(48), nullable=False, default="submission")
+    requirement_status: Mapped[str] = mapped_column(String(32), nullable=False, default="UNKNOWN")
+    evidence_status: Mapped[str] = mapped_column(String(32), nullable=False, default="NOT_PROVIDED")
+    issuer: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    ref_number: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    issued_at: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    expires_at: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    file_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    verified_by_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
