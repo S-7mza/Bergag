@@ -48,8 +48,10 @@ class ToolContext:
     lot_num: Optional[int]
     session: AsyncSession
     ref_date: Optional[date] = None
+    is_platform_admin: bool = False
     retrieved_source_refs: Set[str] = field(default_factory=set)
     collected_citations: List[Dict[str, Any]] = field(default_factory=list)
+    pending_ui_actions: List[Dict[str, Any]] = field(default_factory=list)
 
 
 class _StrictArgs(BaseModel):
@@ -112,17 +114,34 @@ class OfferDocumentsArgs(_StrictArgs):
     top_k: int = Field(default=4, ge=1, le=8)
 
 
+class QuoteLineUpdate(_StrictArgs):
+    line_no: int = Field(..., ge=1, description="1-based article/line number (e.g. 1, 2).")
+    unit_cost_ht: float = Field(..., ge=0.0, description="New unit purchase cost HT in MAD.")
+
+
+class UpdateQuotePricingArgs(_StrictArgs):
+    portal_id: int
+    lines: Optional[List[QuoteLineUpdate]] = Field(
+        default=None,
+        description="List of articles to update with new unit cost HT in MAD.",
+    )
+    logistics_cost_mad: Optional[float] = Field(default=None, ge=0.0)
+    target_margin_pct: Optional[float] = Field(default=None, ge=0.0, le=80.0)
+    tva_rate: Optional[float] = Field(default=None, ge=0.0, le=30.0)
+    save: bool = Field(default=True, description="Persist the updated quote immediately.")
+
+
 # Intent -> strictly minimal tool subset (saves 1.5k–2.5k schema tokens per turn!)
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "calc"],
     "dce_clause": ["get_offer_summary", "search_offer_documents", "get_evidence_register", "search_law"],
-    "pricing": ["get_line_items", "research_product_price", "calc", "compute_pricing_scenarios"],
+    "pricing": ["get_line_items", "update_quote_pricing", "research_product_price", "calc"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
     "validator": ["run_validator_review", "get_evidence_register", "search_offer_documents", "get_preparation_state"],
     "radar_qa": ["get_radar_kpis", "search_offers", "get_offer_summary"],
     "doc_generate": ["get_available_deliverables", "get_offer_summary", "search_offer_documents", "get_preparation_state"],
-    "doc_edit": ["get_available_deliverables", "get_offer_summary", "get_preparation_state"],
-    "mixed": ["get_offer_summary", "get_line_items", "search_offer_documents", "search_law"],
+    "doc_edit": ["update_quote_pricing", "get_available_deliverables", "get_offer_summary", "get_preparation_state"],
+    "mixed": ["get_offer_summary", "get_line_items", "update_quote_pricing", "search_law"],
     "app_help": [],
     "smalltalk": [],
     "other": [],
@@ -153,7 +172,7 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
         "source_type": "v3_section",
         "source_ref": ref,
         "page_or_article": "Fiche consultation",
-        "excerpt_preview": f"{tender.reference or args.portal_id} — {tender.title[:160]}",
+        "excerpt_preview": f"{tender.reference or args.portal_id} — {(tender.title or '')[:160]}",
         "verification_status": "VERIFIED",
         "verified": True,
     })
@@ -185,7 +204,7 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
         ),
         "line_items_count": len(items),
         "line_items_preview": [
-            {"n": idx, "designation": it.designation[:100], "qty": float(it.quantity or 0), "unit": it.unit}
+            {"n": idx, "designation": (it.designation or "")[:100], "qty": float(it.quantity or 0), "unit": it.unit}
             for idx, it in enumerate(items[:10], start=1)
         ],
     }
@@ -995,7 +1014,7 @@ async def _tool_research_product_price(ctx: ToolContext, args: PriceResearchTool
         result["summary"] = summarize_evidence_prices(items)
     else:
         cfg = await load_ai_runtime_config(ctx.session)
-        if not cfg.get("price_research_enabled"):
+        if not cfg.get("price_research_enabled") and not ctx.is_platform_admin:
             return {
                 "available": False,
                 "reason": "price_research_disabled",
@@ -1027,6 +1046,87 @@ async def _tool_research_product_price(ctx: ToolContext, args: PriceResearchTool
             "verified": verified,
         })
     return result
+
+
+async def _tool_update_quote_pricing(ctx: ToolContext, args: UpdateQuotePricingArgs) -> Dict[str, Any]:
+    """Queue a live Annexe A pricing update (unit costs, logistics, margin, TVA) in the open offer page."""
+    if ctx.role not in ("admin", "analyst") and not ctx.is_platform_admin:
+        return {
+            "ok": False,
+            "error": "forbidden",
+            "message": "Seuls les profils Admin ou Analyste peuvent modifier le chiffrage.",
+        }
+
+    line_costs_map: Dict[str, float] = {}
+    for item in (args.lines or []):
+        line_costs_map[str(int(item.line_no))] = round(float(item.unit_cost_ht), 2)
+
+    has_any = bool(
+        line_costs_map
+        or args.logistics_cost_mad is not None
+        or args.target_margin_pct is not None
+        or args.tva_rate is not None
+    )
+    if not has_any:
+        return {
+            "ok": False,
+            "error": "no_changes",
+            "message": "Aucune modification chiffrée fournie (lignes, logistique, marge ou TVA).",
+        }
+
+    action: Dict[str, Any] = {
+        "type": "update_pricing",
+        "portal_id": int(args.portal_id),
+        "expand_annex_a": True,
+        "line_costs_ht": line_costs_map,
+        "logistics_cost_mad": round(float(args.logistics_cost_mad), 2) if args.logistics_cost_mad is not None else None,
+        "target_margin_pct": round(float(args.target_margin_pct), 2) if args.target_margin_pct is not None else None,
+        "tva_rate": round(float(args.tva_rate), 2) if args.tva_rate is not None else None,
+        "save": bool(args.save),
+    }
+    ctx.pending_ui_actions.append(action)
+
+    # Check how many line items actually exist on this tender so the LLM stays honest
+    total_lines = 0
+    missing_lines: List[int] = []
+    try:
+        rows = (
+            await ctx.session.execute(
+                select(LineItem).where(LineItem.tender_id == int(args.portal_id)).order_by(LineItem.item_order)
+            )
+        ).scalars().all()
+        total_lines = len(rows)
+        if total_lines > 0:
+            for item in (args.lines or []):
+                if item.line_no > total_lines:
+                    missing_lines.append(int(item.line_no))
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "applied_live": True,
+        "portal_id": int(args.portal_id),
+        "updated_lines": line_costs_map,
+        "total_offer_lines": total_lines,
+        "missing_line_numbers": missing_lines,
+        "logistics_cost_mad": action["logistics_cost_mad"],
+        "target_margin_pct": action["target_margin_pct"],
+        "tva_rate": action["tva_rate"],
+        "saved": action["save"],
+        "note": (
+            f"Attention : l'offre ne contient que {total_lines} ligne(s); ligne(s) introuvable(s) : {missing_lines}."
+            if missing_lines
+            else "Annexe A ouverte et mise à jour en direct dans le simulateur de l'offre."
+        ),
+    }
+
+
+TOOL_REGISTRY["update_quote_pricing"] = (
+    UpdateQuotePricingArgs,
+    "Open Annexe A and update live quote simulation values (unit cost HT per article/line number, logistics HT, target margin %, TVA %) and save them.",
+    _tool_update_quote_pricing,
+)
 
 
 TOOL_REGISTRY["research_product_price"] = (
