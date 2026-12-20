@@ -100,6 +100,7 @@
     const out = [];
     let i = 0;
     while (i < lines.length) {
+      const startIdx = i;
       const ln = lines[i];
       if (!ln.trim()) { i++; continue; }
       if (ln.trim().startsWith("```")) {
@@ -144,8 +145,18 @@
         continue;
       }
       const para = [];
-      while (i < lines.length && lines[i].trim() && !/^\s*([-*•]|\d+[.)]|```|\|)/.test(lines[i])) {
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^\s*([-*•]\s+|\d+[.)]\s+|```)/.test(lines[i]) &&
+        !(/^\|.+\|/.test(lines[i].trim()) && i + 1 < lines.length && /^\|[\s:|-]+\|/.test(lines[i + 1].trim()))
+      ) {
         para.push(renderInlineMd(lines[i]));
+        i++;
+      }
+      // Guaranteed forward progress (prevents any infinite loop on edge-case markdown)
+      if (i === startIdx) {
+        para.push(renderInlineMd(ln));
         i++;
       }
       out.push(`<p dir="auto">${para.join("<br>")}</p>`);
