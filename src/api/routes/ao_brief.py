@@ -786,6 +786,7 @@ async def generate_ao_ai_prompt(
     target_margin_pct: float = Query(25.0, ge=0.0, le=100.0),
     tjm_mad: float = Query(1500.0, ge=0.0, le=50000.0),
     profile_name: Optional[str] = Query(None, description="Optional sector profile ID"),
+    engine_version: Optional[str] = Query(None, description="Optional override: v2 or v3"),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
@@ -940,9 +941,49 @@ async def generate_ao_ai_prompt(
         for f in (dce_bundle.get("files_included") or [])
     )
 
+    # Route manual prompt to Bergag Analysis Engine v3.0 when enabled for tenant or globally
+    resolved_engine = "v2"
+    try:
+        from src.engine.ai_runner import build_api_analysis_payload, load_ai_runtime_config
+        from src.engine.v3.prompts import build_manual_v3_prompt
+
+        ai_cfg = await load_ai_runtime_config(session)
+        req_ev = (engine_version or "").strip().lower()
+        tenant_str = str(getattr(user, "tenant_id", "") or "")
+        enabled_tenants = [str(x) for x in (ai_cfg.get("v3_enabled_tenants") or [])]
+        if req_ev in ("v2", "v3"):
+            resolved_engine = req_ev
+        elif tenant_str and tenant_str in enabled_tenants:
+            resolved_engine = "v3"
+        elif str(ai_cfg.get("engine_version") or "v2").strip().lower() == "v3":
+            resolved_engine = "v3"
+
+        if resolved_engine == "v3":
+            ao_det = (
+                (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+                if source_type == "ao"
+                else None
+            )
+            facts_payload, _ = build_api_analysis_payload(
+                tender=t,
+                source_type=source_type,
+                ao_detail=ao_det,
+                buyer_name=buyer_name,
+                dce_bundle=dce_bundle,
+                similarity_data=similarity_data,
+                profile=active_profile,
+                target_margin_pct=target_margin_pct,
+                max_input_chars=max(4000, max_chars - 3500),
+            )
+            prompt = build_manual_v3_prompt(facts_payload)
+    except Exception as exc:
+        logger.warning(f"v3 manual prompt fallback to v2 for #{portal_id}: {exc}")
+        resolved_engine = "v2"
+
     return {
         "portal_id": portal_id,
         "source_type": source_type,
+        "engine_version": resolved_engine,
         "reference": t.reference,
         "profile_id": resolved_profile_id,
         "prompt": prompt,
