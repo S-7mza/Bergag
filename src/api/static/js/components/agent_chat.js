@@ -446,16 +446,32 @@
   }
 
   async function loadHealth() {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
     try {
-      const res = await fetch("/api/agent/health", { credentials: "same-origin", headers: authHeaders() });
+      const res = await fetch("/api/agent/health", {
+        credentials: "same-origin",
+        headers: authHeaders(),
+        signal: ctrl.signal,
+      });
       if (!res.ok) {
-        setStatus("error", "Indisponible");
+        setStatus("error", `Indisponible (${res.status})`);
+        if (statusText) statusText.title = `HTTP ${res.status}`;
         return;
       }
       const data = await res.json();
-      setStatus(data.status === "ready" ? "ready" : "error", data.status === "ready" ? "Prêt" : "Indisponible");
-    } catch {
+      const ok = data.status === "ready";
+      setStatus(ok ? "ready" : "error", ok ? "Prêt" : "Indisponible");
+      if (statusText) {
+        statusText.title = ok
+          ? `Modèle : ${data.answer_model || "—"}`
+          : `Raison : ${data.reason || "inconnue"}`;
+      }
+    } catch (e) {
       setStatus("error", "Indisponible");
+      if (statusText) statusText.title = e && e.name === "AbortError" ? "Délai dépassé (>6s)" : String(e);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

@@ -118,24 +118,33 @@ async def get_agent_health(
     enabled = bool(is_super or cfg.get("agent_enabled") or (str(tenant_id) in allowlist))
     key_present = bool((settings.gemini_api_key or "").strip())
 
-    budget = await check_agent_daily_budget(
-        session,
-        tenant_id=tenant_id,
-        daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
-        is_platform_admin=is_super,
-    )
-    last_ok_row = (
-        await session.execute(
-            select(AgentMessage.completed_at)
-            .where(
-                AgentMessage.tenant_id == tenant_id,
-                AgentMessage.role == "assistant",
-                AgentMessage.status == "done",
-            )
-            .order_by(desc(AgentMessage.completed_at))
-            .limit(1)
+    budget: Dict[str, Any] = {"allowed": True, "level": "ok"}
+    try:
+        budget = await check_agent_daily_budget(
+            session,
+            tenant_id=tenant_id,
+            daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
+            is_platform_admin=is_super,
         )
-    ).scalar_one_or_none()
+    except Exception:
+        budget = {"allowed": True, "level": "unknown"}
+
+    last_ok_row = None
+    try:
+        last_ok_row = (
+            await session.execute(
+                select(AgentMessage.completed_at)
+                .where(
+                    AgentMessage.tenant_id == tenant_id,
+                    AgentMessage.role == "assistant",
+                    AgentMessage.status == "done",
+                )
+                .order_by(desc(AgentMessage.completed_at))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    except Exception:
+        last_ok_row = None
 
     status = "ready" if (enabled and key_present and budget.get("allowed", True)) else "unavailable"
     reason = None
