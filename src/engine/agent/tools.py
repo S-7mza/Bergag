@@ -9,8 +9,10 @@ Rules:
 
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
+import operator
 from typing import Any, Callable, Coroutine, Dict, List, Optional, Set, Type
 from zoneinfo import ZoneInfo
 
@@ -20,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.agent.glossary import expand_query_terms
 from src.engine.agent.law_config import search_legal_rules
+from src.engine.agent.sanitizer import wrap_untrusted_dce
 from src.engine.agent.validator import run_deterministic_validator
 from src.models.agent import AgentKnowledgeGap
 from src.models.ai_auto import AiAnalysisRun, OfferEvidenceDocument
@@ -88,17 +91,27 @@ class ValidatorReviewArgs(_StrictArgs):
     procedure_type: Optional[str] = Field(default=None, pattern="^(bdc|ao)$")
 
 
+class LineItemsArgs(_StrictArgs):
+    portal_id: int
+    query: Optional[str] = Field(default=None, max_length=160)
+    lot: Optional[int] = Field(default=None, ge=1)
+
+
+class CalcArgs(_StrictArgs):
+    expression: str = Field(..., min_length=1, max_length=160)
+
+
 # Intent -> strictly minimal tool subset (saves 1.5k–2.5k schema tokens per turn!)
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
-    "offer_qa": ["get_offer_summary", "get_v3_section", "get_evidence_register", "compute_deadlines_timeline"],
-    "dce_clause": ["get_offer_summary", "get_v3_section", "get_evidence_register", "search_law"],
-    "pricing": ["get_offer_summary", "compute_pricing_scenarios", "get_v3_section"],
+    "offer_qa": ["get_offer_summary", "get_line_items", "calc", "compute_deadlines_timeline"],
+    "dce_clause": ["get_offer_summary", "get_line_items", "get_evidence_register", "search_law"],
+    "pricing": ["get_offer_summary", "get_line_items", "calc", "compute_pricing_scenarios"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
     "validator": ["run_validator_review", "get_evidence_register", "get_preparation_state", "compute_deadlines_timeline"],
     "radar_qa": ["get_radar_kpis", "search_offers", "get_offer_summary"],
-    "doc_generate": ["get_offer_summary", "get_preparation_state", "get_evidence_register"],
+    "doc_generate": ["get_offer_summary", "get_line_items", "get_preparation_state", "get_evidence_register"],
     "doc_edit": ["get_offer_summary", "get_preparation_state"],
-    "mixed": ["get_offer_summary", "search_law", "get_v3_section"],
+    "mixed": ["get_offer_summary", "get_line_items", "calc", "search_law"],
     "app_help": [],
     "smalltalk": [],
     "other": [],
@@ -437,8 +450,201 @@ async def _tool_run_validator_review(ctx: ToolContext, args: ValidatorReviewArgs
     return res
 
 
+_SAFE_BIN_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Mod: operator.mod,
+}
+_SAFE_UNARY_OPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def safe_eval_arithmetic(expr: str) -> float:
+    """Safely evaluate arithmetic containing only numbers and + - * / ( ) . %."""
+    cleaned = (expr or "").strip().replace(",", ".").replace("×", "*").replace("÷", "/")
+    if not cleaned or len(cleaned) > 160:
+        raise ValueError("Expression vide ou trop longue.")
+    allowed_chars = set("0123456789.+-*/()% \t")
+    if any(ch not in allowed_chars for ch in cleaned):
+        raise ValueError("Caractères non autorisés dans l'expression.")
+    tree = ast.parse(cleaned, mode="eval")
+
+    def _eval(node: ast.AST) -> float:
+        if isinstance(node, ast.Expression):
+            return _eval(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return float(node.value)
+        if isinstance(node, ast.BinOp) and type(node.op) in _SAFE_BIN_OPS:
+            left = _eval(node.left)
+            right = _eval(node.right)
+            if isinstance(node.op, (ast.Div, ast.Mod)) and right == 0:
+                raise ValueError("Division par zéro.")
+            return float(_SAFE_BIN_OPS[type(node.op)](left, right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_UNARY_OPS:
+            return float(_SAFE_UNARY_OPS[type(node.op)](_eval(node.operand)))
+        raise ValueError("Opération non autorisée.")
+
+    return round(_eval(tree), 4)
+
+
+async def _tool_calc(ctx: ToolContext, args: CalcArgs) -> Dict[str, Any]:
+    """Safe arithmetic calculator so the agent never computes in prose."""
+    try:
+        result = safe_eval_arithmetic(args.expression)
+        return {"ok": True, "expression": args.expression, "result": result}
+    except Exception as exc:
+        return {"ok": False, "expression": args.expression, "error": str(exc)}
+
+
+async def _tool_get_line_items(ctx: ToolContext, args: LineItemsArgs) -> Dict[str, Any]:
+    """Read BPDE line items (up to 15 matching rows) with untrusted-DCE wrapping."""
+    stmt = (
+        select(LineItem)
+        .where(LineItem.tender_id == args.portal_id)
+        .order_by(LineItem.item_order)
+    )
+    all_rows = list((await ctx.session.execute(stmt)).scalars().all())
+    if not all_rows:
+        return {
+            "status": "not_available",
+            "reason": "no_line_items",
+            "portal_id": args.portal_id,
+            "total_rows": 0,
+            "lines": [],
+        }
+
+    lot_filter = args.lot if args.lot is not None else ctx.lot_num
+    q_norm = (args.query or "").strip().lower()
+    q_terms = [t for t in q_norm.replace("-", " ").split() if len(t) >= 2]
+
+    filtered: List[tuple[int, LineItem]] = []
+    for idx, it in enumerate(all_rows, start=1):
+        row_lot = getattr(it, "lot_number", None) or getattr(it, "lot_num", None)
+        if lot_filter is not None and row_lot is not None and int(row_lot) != int(lot_filter):
+            continue
+        desig = str(getattr(it, "designation", "") or "")
+        spec = str(getattr(it, "specifications", "") or getattr(it, "description", "") or "")
+        haystack = f"{desig} {spec}".lower()
+        if q_terms and not any(t in haystack for t in q_terms):
+            continue
+        filtered.append((idx, it))
+
+    # If strict query matched nothing, return all rows (up to 15) so the agent can inspect directly
+    fallback_unfiltered = False
+    if q_terms and not filtered:
+        filtered = list(enumerate(all_rows, start=1))
+        fallback_unfiltered = True
+
+    lines_out: List[Dict[str, Any]] = []
+    for idx, it in filtered[:15]:
+        line_no = str(getattr(it, "item_order", None) or idx).zfill(2)
+        desig = str(getattr(it, "designation", "") or "")
+        spec = str(getattr(it, "specifications", "") or getattr(it, "description", "") or "")
+        row_lot = getattr(it, "lot_number", None) or getattr(it, "lot_num", None)
+        unit = str(getattr(it, "unit", "") or "")
+        qty = float(getattr(it, "quantity", 0) or 0)
+
+        wrapped_text = wrap_untrusted_dce(
+            f"{desig}\n{spec}".strip(),
+            chunk_id=f"bpde-{args.portal_id}-l{line_no}",
+            file_name=f"BPDE #{args.portal_id}",
+            max_chars=900,
+        )
+        ref = f"bpde:{args.portal_id}:l{line_no}"
+        ctx.retrieved_source_refs.add(ref)
+        ctx.collected_citations.append({
+            "source_type": "dce",
+            "source_ref": ref,
+            "page_or_article": f"BPDE · ligne {line_no}",
+            "excerpt_preview": f"{desig[:140]} — {qty:g} {unit}".strip(),
+            "verification_status": "VERIFIED",
+            "verified": True,
+        })
+        lines_out.append({
+            "line_no": line_no,
+            "lot": row_lot,
+            "designation": desig[:300],
+            "spec_excerpt": spec[:500] if spec else "",
+            "unit": unit,
+            "quantity": qty,
+            "content_wrapped": wrapped_text,
+        })
+
+    return {
+        "status": "ok",
+        "portal_id": args.portal_id,
+        "total_rows": len(all_rows),
+        "matched_rows": len(filtered),
+        "fallback_unfiltered": fallback_unfiltered,
+        "lines": lines_out,
+    }
+
+
+def to_provider_schema(raw_schema: Dict[str, Any]) -> Dict[str, Any]:
+    """Sanitize Pydantic v2 JSON Schema for Gemini `types.FunctionDeclaration`.
+
+    - Inlines local `$defs` / `$ref`
+    - Flattens nullable `anyOf: [T, {"type": "null"}]` -> `T` with `nullable: True`
+    - Strips unsupported keywords (`additionalProperties`, `title`, `default`, `pattern`, etc.)
+    """
+    defs = raw_schema.get("$defs") or {}
+    allowed_keys = {"type", "description", "enum", "properties", "required", "items", "nullable", "minimum", "maximum"}
+
+    def _clean(node: Any) -> Any:
+        if not isinstance(node, dict):
+            return node
+        if "$ref" in node:
+            ref_name = str(node["$ref"]).split("/")[-1]
+            target = defs.get(ref_name)
+            return _clean(target) if isinstance(target, dict) else {"type": "string"}
+
+        out: Dict[str, Any] = {}
+        if "anyOf" in node and isinstance(node["anyOf"], list):
+            non_null = [x for x in node["anyOf"] if not (isinstance(x, dict) and x.get("type") == "null")]
+            has_null = len(non_null) < len(node["anyOf"])
+            if non_null:
+                out.update(_clean(non_null[0]))
+            if has_null:
+                out["nullable"] = True
+            if "description" in node:
+                out["description"] = str(node["description"])
+            return out
+
+        for k, v in node.items():
+            if k not in allowed_keys:
+                continue
+            if k == "properties" and isinstance(v, dict):
+                out["properties"] = {pk: _clean(pv) for pk, pv in v.items()}
+            elif k == "items" and isinstance(v, dict):
+                out["items"] = _clean(v)
+            elif k == "required" and isinstance(v, list):
+                out["required"] = [str(r) for r in v]
+            else:
+                out[k] = v
+
+        if "type" not in out:
+            if "properties" in out:
+                out["type"] = "object"
+            elif "items" in out:
+                out["type"] = "array"
+            else:
+                out["type"] = "string"
+        return out
+
+    cleaned = _clean(raw_schema)
+    if isinstance(cleaned, dict) and cleaned.get("type") == "object" and "properties" not in cleaned:
+        cleaned["properties"] = {}
+    return cleaned
+
+
 TOOL_REGISTRY: Dict[str, tuple[Type[_StrictArgs], str, Callable[[ToolContext, Any], Coroutine[Any, Any, Dict[str, Any]]]]] = {
-    "get_offer_summary": (OfferIdArgs, "Compact header, buyer, dates, estimation, and line items for a tender.", _tool_get_offer_summary),
+    "get_offer_summary": (OfferIdArgs, "Compact header, buyer, dates, estimation, and line items preview for a tender.", _tool_get_offer_summary),
+    "get_line_items": (LineItemsArgs, "Read up to 15 matching BPDE line items (line_no, lot, designation, spec_excerpt, unit, quantity).", _tool_get_line_items),
+    "calc": (CalcArgs, "Safe arithmetic calculator (+ - * / ( ) . %) — always use for multiplications and sums.", _tool_calc),
     "get_v3_section": (V3SectionArgs, "Fetch one section of the latest Bergag Analysis Engine v3.0 report.", _tool_get_v3_section),
     "get_evidence_register": (OfferIdArgs, "Read the 4+1 category evidence status register for a tender.", _tool_get_evidence_register),
     "get_preparation_state": (OfferIdArgs, "Read checklist/sourcing summary from TenderPreparation.", _tool_get_preparation_state),
@@ -462,7 +668,7 @@ def build_tool_schemas(tool_names: List[str]) -> List[Dict[str, Any]]:
         schemas.append({
             "name": name,
             "description": desc_text,
-            "parameters": args_model.model_json_schema(),
+            "parameters": to_provider_schema(args_model.model_json_schema()),
         })
     return schemas
 

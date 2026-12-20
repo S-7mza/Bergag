@@ -99,6 +99,66 @@ def _serialize_thread(t: AgentThread) -> Dict[str, Any]:
     }
 
 
+@router.get("/api/agent/health")
+async def get_agent_health(
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Real health check for the Bergag AO/BDC agent (drives Prêt / Indisponible UI)."""
+    from src.config.settings import settings
+
+    tenant_id = _resolve_tenant_uuid(user)
+    cfg = await load_ai_runtime_config(session)
+    base_default = str(cfg.get("default_model") or "gemini-2.5-flash-lite")
+    answer_model = str(cfg.get("agent_answer_model") or base_default)
+    fallback_model = str(cfg.get("agent_fallback_model") or base_default)
+    gate_model = str(cfg.get("agent_gate_model") or base_default)
+    is_super = bool(getattr(user, "is_platform_admin", False))
+    allowlist = [str(t) for t in (cfg.get("agent_enabled_tenants") or [])]
+    enabled = bool(is_super or cfg.get("agent_enabled") or (str(tenant_id) in allowlist))
+    key_present = bool((settings.gemini_api_key or "").strip())
+
+    budget = await check_agent_daily_budget(
+        session,
+        tenant_id=tenant_id,
+        daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
+        is_platform_admin=is_super,
+    )
+    last_ok_row = (
+        await session.execute(
+            select(AgentMessage.completed_at)
+            .where(
+                AgentMessage.tenant_id == tenant_id,
+                AgentMessage.role == "assistant",
+                AgentMessage.status == "done",
+            )
+            .order_by(desc(AgentMessage.completed_at))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    status = "ready" if (enabled and key_present and budget.get("allowed", True)) else "unavailable"
+    reason = None
+    if not enabled:
+        reason = "AGENT_DISABLED"
+    elif not key_present:
+        reason = "NO_PROVIDER_KEY"
+    elif not budget.get("allowed", True):
+        reason = "QUOTA_DAILY"
+
+    return {
+        "status": status,
+        "reason": reason,
+        "enabled": enabled,
+        "key_present": key_present,
+        "answer_model": answer_model,
+        "fallback_model": fallback_model,
+        "gate_model": gate_model,
+        "quota": budget,
+        "last_success_at": last_ok_row.isoformat() if last_ok_row else None,
+    }
+
+
 @router.get("/api/agent/context")
 async def get_agent_context(
     portal_id: Optional[int] = Query(None),
@@ -334,12 +394,22 @@ async def send_agent_message_sse(
 
         if result.get("gate"):
             yield _ev("gate", result["gate"])
+        if result.get("error_info"):
+            yield _ev("error", result["error_info"])
         asst = result.get("assistant_message")
         if asst:
             yield _ev("message", asst)
         for cit in result.get("citations") or []:
             yield _ev("citation", cit)
-        yield _ev("done", {"replayed": bool(result.get("replayed")), "disclaimer": "Indicatif — ne constitue pas un avis juridique."})
+        yield _ev(
+            "done",
+            {
+                "replayed": bool(result.get("replayed")),
+                "degraded": bool(result.get("degraded")),
+                "request_id": result.get("request_id"),
+                "disclaimer": "Indicatif — ne constitue pas un avis juridique.",
+            },
+        )
 
     return StreamingResponse(_sse_stream(), media_type="text/event-stream")
 

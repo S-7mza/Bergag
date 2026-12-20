@@ -1,11 +1,12 @@
 /**
- * Bergag AO/BDC Expert Agent — Mobile-First Client (Slice 1D)
- * Features:
- * - Full-screen sheet (< 768px) with 100dvh + visualViewport soft-keyboard resizing
- * - BiDi/RTL safety: wraps amounts, percentages, references, and dates in <bdi dir="ltr">
- * - Resumable SSE with idempotency_key + visibilitychange refetch by message_id
- * - localStorage draft persistence & offline retry guard
- * - Bottom-sheet citation viewer & feedback buttons (>= 44px touch targets)
+ * Bergag AO/BDC Expert Agent — Client Controller (Part B Redesign)
+ * - Docked resizable panel on >=1280px (no backdrop dimming), overlay on tablet, 100dvh sheet on mobile
+ * - Real health indicator via GET /api/agent/health (Prêt / Réflexion / Indisponible)
+ * - Static localized empty state with 2x3 starter cards (NO LLM greeting)
+ * - Safe markdown renderer (bold, italic, lists, code, tables) with ZERO literal `*` leaks
+ * - BiDi/RTL safety: dir="auto" + <bdi dir="ltr"> for amounts, dates, percentages, and references
+ * - Dedicated typed error/quota cards with copyable Réf. + conditional Retry (no feedback buttons on errors)
+ * - Slide-over Sources sheet (hidden by default) + citation chips + icon-only feedback row
  */
 (function () {
   "use strict";
@@ -17,16 +18,29 @@
   const portalId = portalIdRaw ? Number(portalIdRaw) : null;
   const panel = document.getElementById("bergag-agent-panel");
   const backdrop = document.getElementById("bergag-agent-backdrop");
+  const resizeHandle = document.getElementById("bergag-agent-resize-handle");
   const msgContainer = document.getElementById("bergag-agent-messages");
+  const scrollBtn = document.getElementById("bergag-agent-scroll-btn");
   const form = document.getElementById("bergag-agent-form");
   const input = document.getElementById("bergag-agent-input");
   const sendBtn = document.getElementById("bergag-agent-send");
+  const charCounter = document.getElementById("bergag-agent-char-counter");
   const statusDot = document.getElementById("bergag-agent-status-dot");
+  const statusText = document.getElementById("bergag-agent-status-text");
   const lotSelect = document.getElementById("bergag-agent-lot-select");
-  const profileSelect = document.getElementById("bergag-agent-profile-select");
+  const profileBtn = document.getElementById("bergag-agent-profile-btn");
+  const profileLabel = document.getElementById("bergag-agent-profile-label");
+  const profilePopover = document.getElementById("bergag-agent-profile-popover");
   const sourcesToggle = document.getElementById("bergag-agent-sources-toggle");
+  const sourcesBadge = document.getElementById("bergag-agent-sources-badge");
   const sourcesPanel = document.getElementById("bergag-agent-sources-panel");
+  const sourcesClose = document.getElementById("bergag-agent-sources-close");
   const sourcesList = document.getElementById("bergag-agent-sources-list");
+  const quickChips = document.getElementById("bergag-agent-quick-chips");
+  const newBtn = document.getElementById("bergag-agent-new-btn");
+  const offlineBar = document.getElementById("bergag-agent-offline-bar");
+  const mobileUnread = document.getElementById("bergag-agent-mobile-unread");
+  const desktopUnread = document.getElementById("bergag-agent-desktop-unread");
   const citSheet = document.getElementById("bergag-citation-sheet");
   const citTitle = document.getElementById("bergag-cit-title");
   const citBadge = document.getElementById("bergag-cit-badge");
@@ -36,13 +50,23 @@
   const citClose = document.getElementById("bergag-cit-close");
 
   let threadId = null;
-  let lastMessageId = null;
+  let activeProfileSlug = "";
+  let lastUserPrompt = "";
   let isStreaming = false;
+  let abortCtrl = null;
   let historyLoaded = false;
   let contextLoaded = false;
   let allCitations = [];
+  let messageCount = 0;
 
   const draftKey = `bergag_agent_draft_${portalId || "general"}`;
+  const widthKey = "bergag_agent_panel_width";
+
+  // Restore remembered docked width
+  const savedWidth = Number(localStorage.getItem(widthKey) || 440);
+  if (Number.isFinite(savedWidth) && savedWidth >= 380 && savedWidth <= 640) {
+    document.documentElement.style.setProperty("--bergag-agent-width", `${savedWidth}px`);
+  }
 
   function escapeHtml(str) {
     return String(str || "")
@@ -53,24 +77,97 @@
       .replace(/'/g, "&#39;");
   }
 
-  // Wrap MAD/DH amounts, percentages, ISO dates & tender refs in <bdi dir="ltr">
   function wrapBidiTokens(safeText) {
-    const patterns = [
-      /\b\d{1,3}(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?\s?(?:MAD|DH|TTC|HT|%)\b/gi,
-      /\b\d{4}-\d{2}-\d{2}(?:\s\d{2}:\d{2})?\b/g,
-      /\b\d{1,4}\/\d{4}(?:\/[A-Z0-9-]+)?\b/g,
-    ];
-    let out = safeText;
-    patterns.forEach((re) => {
-      out = out.replace(re, (m) => `<bdi dir="ltr">${m}</bdi>`);
-    });
-    return out;
+    return safeText
+      .replace(/\b\d{1,3}(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?\s?(?:MAD|DH|TTC|HT|%)\b/gi, (m) => `<bdi dir="ltr">${m}</bdi>`)
+      .replace(/\b\d{4}-\d{2}-\d{2}(?:\s\d{2}:\d{2})?\b/g, (m) => `<bdi dir="ltr">${m}</bdi>`)
+      .replace(/\b\d{1,4}\/\d{4}(?:\/[A-Z0-9-]+)?\b/g, (m) => `<bdi dir="ltr">${m}</bdi>`);
   }
 
-  function renderSafeText(rawText) {
-    // Strip markdown images defensively on the client as well
-    const noImg = String(rawText || "").replace(/!\[[^\]]*\]\([^)]*\)/g, "");
-    return wrapBidiTokens(escapeHtml(noImg)).replace(/\n/g, "<br>");
+  function renderInlineMd(raw) {
+    let s = escapeHtml(raw);
+    s = s.replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`);
+    s = s.replace(/\*\*([^*]+)\*\*/g, (_, b) => `<strong>${b}</strong>`);
+    s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, (_, pre, em) => `${pre}<em>${em}</em>`);
+    s = s.replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,;:!?]|$)/g, (_, pre, em) => `${pre}<em>${em}</em>`);
+    return wrapBidiTokens(s);
+  }
+
+  function renderMarkdown(rawText) {
+    const noImg = String(rawText || "").replace(/!\[[^\]]*\]\([^)]*\)/g, "").trim();
+    if (!noImg) return "";
+    const lines = noImg.split(/\r?\n/);
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const ln = lines[i];
+      if (!ln.trim()) { i++; continue; }
+      if (ln.trim().startsWith("```")) {
+        const codeLines = [];
+        i++;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) {
+          codeLines.push(escapeHtml(lines[i]));
+          i++;
+        }
+        i++;
+        out.push(`<pre><code>${codeLines.join("\n")}</code></pre>`);
+        continue;
+      }
+      if (/^\|.+\|/.test(ln.trim()) && i + 1 < lines.length && /^\|[\s:|-]+\|/.test(lines[i + 1].trim())) {
+        const headers = ln.trim().slice(1, -1).split("|").map((c) => `<th>${renderInlineMd(c.trim())}</th>`).join("");
+        i += 2;
+        const rows = [];
+        while (i < lines.length && /^\|.+\|/.test(lines[i].trim())) {
+          const cells = lines[i].trim().slice(1, -1).split("|").map((c) => `<td>${renderInlineMd(c.trim())}</td>`).join("");
+          rows.push(`<tr>${cells}</tr>`);
+          i++;
+        }
+        out.push(`<div class="overflow-x-auto"><table><thead><tr>${headers}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`);
+        continue;
+      }
+      if (/^\s*[-*•]\s+/.test(ln)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+          items.push(`<li dir="auto">${renderInlineMd(lines[i].replace(/^\s*[-*•]\s+/, ""))}</li>`);
+          i++;
+        }
+        out.push(`<ul>${items.join("")}</ul>`);
+        continue;
+      }
+      if (/^\s*\d+[.)]\s+/.test(ln)) {
+        const items = [];
+        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+          items.push(`<li dir="auto">${renderInlineMd(lines[i].replace(/^\s*\d+[.)]\s+/, ""))}</li>`);
+          i++;
+        }
+        out.push(`<ol>${items.join("")}</ol>`);
+        continue;
+      }
+      const para = [];
+      while (i < lines.length && lines[i].trim() && !/^\s*([-*•]|\d+[.)]|```|\|)/.test(lines[i])) {
+        para.push(renderInlineMd(lines[i]));
+        i++;
+      }
+      out.push(`<p dir="auto">${para.join("<br>")}</p>`);
+    }
+    return `<div class="agent-md">${out.join("")}</div>`;
+  }
+
+  function setStatus(state, label) {
+    if (statusDot) {
+      statusDot.className = "w-2 h-2 rounded-full shrink-0 " + (
+        state === "ready" ? "bg-emerald-500" :
+        state === "thinking" ? "bg-amber-400 animate-pulse" :
+        "bg-rose-500"
+      );
+    }
+    if (statusText) statusText.textContent = label;
+  }
+
+  function authHeaders(jsonBody = false) {
+    const h = window.BergagAPI?.authHeaders ? { ...window.BergagAPI.authHeaders() } : {};
+    if (jsonBody) h["Content-Type"] = "application/json";
+    return h;
   }
 
   function makeIdempotencyKey() {
@@ -78,362 +175,592 @@
     return `idem-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   }
 
-  function getViewportHint() {
-    return window.innerWidth < 768 ? "mobile" : "desktop";
-  }
-
-  function setStatus(text) {
-    if (statusDot) statusDot.textContent = text || "";
-  }
-
-  // Keep pinned input above mobile soft keyboard via visualViewport API
-  function syncVisualViewport() {
-    if (!panel || panel.classList.contains("hidden")) return;
-    if (window.visualViewport && window.innerWidth < 768) {
+  function syncDockAndViewport() {
+    const isDesktopDock = window.innerWidth >= 1280 && !panel.classList.contains("hidden");
+    document.body.classList.toggle("bergag-agent-docked", isDesktopDock);
+    if (window.visualViewport && window.innerWidth < 768 && !panel.classList.contains("hidden")) {
       panel.style.height = `${Math.round(window.visualViewport.height)}px`;
     } else {
       panel.style.height = "100dvh";
     }
   }
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener("resize", syncVisualViewport);
-    window.visualViewport.addEventListener("scroll", syncVisualViewport);
-  }
 
-  async function openPanel() {
-    panel.classList.remove("hidden");
-    backdrop.classList.remove("hidden");
-    syncVisualViewport();
-    const saved = localStorage.getItem(draftKey);
-    if (saved && !input.value) input.value = saved;
-    await loadAgentContext();
-    const tid = await ensureThread();
-    if (tid && !historyLoaded) {
-      await loadThreadHistory(tid);
+  function autoGrowInput() {
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(156, input.scrollHeight)}px`;
+    const len = input.value.length;
+    if (sendBtn && !isStreaming) sendBtn.disabled = !input.value.trim();
+    if (charCounter) {
+      if (len >= 1800) {
+        charCounter.textContent = `${len}/2000`;
+        charCounter.classList.remove("hidden");
+      } else {
+        charCounter.classList.add("hidden");
+      }
     }
   }
 
-  function closePanel() {
-    panel.classList.add("hidden");
-    backdrop.classList.add("hidden");
+  function isNearBottom() {
+    return msgContainer.scrollHeight - msgContainer.scrollTop - msgContainer.clientHeight < 90;
   }
 
-  root.querySelectorAll("[data-agent-open]").forEach((btn) => btn.addEventListener("click", openPanel));
-  root.querySelectorAll("[data-agent-close]").forEach((btn) => btn.addEventListener("click", closePanel));
-  backdrop.addEventListener("click", closePanel);
+  function scrollToBottom(force = false) {
+    if (force || isNearBottom()) {
+      msgContainer.scrollTop = msgContainer.scrollHeight;
+      if (scrollBtn) scrollBtn.classList.add("hidden");
+    } else if (scrollBtn) {
+      scrollBtn.classList.remove("hidden");
+    }
+  }
 
-  sourcesToggle.addEventListener("click", () => sourcesPanel.classList.toggle("hidden"));
-  citClose.addEventListener("click", () => citSheet.classList.add("hidden"));
-  citSheet.addEventListener("click", (e) => {
-    if (e.target === citSheet) citSheet.classList.add("hidden");
-  });
+  function formatTime(iso) {
+    if (!iso) return "";
+    try {
+      return new Date(iso).toLocaleTimeString("fr-FR", {
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Africa/Casablanca",
+      });
+    } catch {
+      return "";
+    }
+  }
 
-  input.addEventListener("input", () => {
-    localStorage.setItem(draftKey, input.value);
-    input.style.height = "auto";
-    input.style.height = `${Math.min(input.scrollHeight, 128)}px`;
-  });
+  const STARTER_CARDS = [
+    { title: "Quantités & bordereau", desc: "Lister les lignes BPDE et totaux", prompt: "Résume les quantités exactes du bordereau ligne par ligne." },
+    { title: "Risques éliminatoires", desc: "Pièces et conditions bloquantes", prompt: "Quels sont les risques éliminatoires et pièces obligatoires ?" },
+    { title: "Prix équilibré", desc: "Estimation & marge cible", prompt: "Quel prix équilibré et quelle marge recommandez-vous ?" },
+    { title: "Délais clés", desc: "Clôture & délai de livraison", prompt: "Quels sont les délais clés et la date limite ?" },
+    { title: "Cadre légal", desc: "Décret 2-22-431 & Art. 91", prompt: "Quelle procédure et règles Art. 91 s'appliquent à cette offre ?" },
+    { title: "Préparer le dossier", desc: "Plan d'action & RFQ", prompt: "Quelles sont les prochaines étapes pour préparer le dossier ?" },
+  ];
+
+  function renderEmptyState() {
+    if (msgContainer.children.length > 0 && !msgContainer.querySelector("#bergag-agent-empty")) return;
+    msgContainer.innerHTML = "";
+    const wrap = document.createElement("div");
+    wrap.id = "bergag-agent-empty";
+    wrap.className = "py-6 space-y-4";
+    wrap.innerHTML = `
+      <div class="space-y-1">
+        <div class="text-sm font-semibold" style="color: var(--chat-text);">Posez une question sur cet appel d'offres</div>
+        <div class="text-xs" style="color: var(--chat-muted);">Dossier, quantités BPDE, prix ou réglementation marocaine (FR / AR / Darija).</div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        ${STARTER_CARDS.map((c) => `
+          <button type="button" class="agent-starter-card" data-prompt="${escapeHtml(c.prompt)}">
+            <div class="text-xs font-semibold" style="color: var(--chat-text);">${escapeHtml(c.title)}</div>
+            <div class="text-[11px] mt-0.5 leading-snug" style="color: var(--chat-muted);">${escapeHtml(c.desc)}</div>
+          </button>
+        `).join("")}
+      </div>
+    `;
+    wrap.querySelectorAll(".agent-starter-card").forEach((btn) => {
+      btn.addEventListener("click", () => sendMessage(btn.dataset.prompt));
+    });
+    msgContainer.appendChild(wrap);
+  }
+
+  function clearEmptyState() {
+    const el = msgContainer.querySelector("#bergag-agent-empty");
+    if (el) el.remove();
+  }
+
+  function updateSourcesUI() {
+    const count = allCitations.length;
+    if (sourcesToggle) {
+      sourcesToggle.disabled = count === 0;
+      sourcesToggle.title = count > 0 ? `${count} source(s) citée(s)` : "Aucune source citée";
+    }
+    if (sourcesBadge) {
+      sourcesBadge.textContent = String(count);
+      sourcesBadge.classList.toggle("hidden", count === 0);
+    }
+    if (!sourcesList) return;
+    if (!count) {
+      sourcesList.innerHTML = `<div style="color: var(--chat-muted);">Aucune source citée pour le moment.</div>`;
+      return;
+    }
+    sourcesList.innerHTML = allCitations
+      .slice()
+      .reverse()
+      .map((c, idx) => `
+        <button type="button" data-cit-idx="${count - 1 - idx}"
+                class="w-full text-left p-2.5 rounded-xl block"
+                style="background: var(--chat-elevated); border: 1px solid var(--chat-border);">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-[11px] font-semibold truncate" style="color: var(--chat-accent);">${escapeHtml(c.page_or_article || c.source_ref || "Source")}</span>
+            <span class="text-[10px] font-mono" style="color: var(--chat-muted);">${c.verified ? "Vérifié" : "Indicatif"}</span>
+          </div>
+          <div class="text-[11px] mt-1 line-clamp-2" style="color: var(--chat-text);">${escapeHtml(c.excerpt_preview || "")}</div>
+        </button>
+      `)
+      .join("");
+    sourcesList.querySelectorAll("[data-cit-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => openCitationSheet(allCitations[Number(btn.dataset.citIdx)]));
+    });
+  }
 
   function openCitationSheet(cit) {
+    if (!cit || !citSheet) return;
     citTitle.textContent = cit.page_or_article || cit.source_ref || "Source";
-    citBadge.textContent =
-      cit.verification_status === "VERIFIED"
-        ? "Vérifié"
-        : cit.verification_status === "PENDING_REVIEW"
-        ? "À vérifier"
-        : "Indicatif";
-    citRef.textContent = `${cit.source_type || ""} · ${cit.source_ref || ""}`;
-    citExcerpt.innerHTML = renderSafeText(cit.excerpt_preview || "Extrait non disponible.");
-    if (portalId && cit.source_type === "dce") {
-      citDceLink.href = `/dossier/${portalId}/preparer`;
+    citBadge.textContent = cit.verified ? "Vérifié" : "Indicatif";
+    citBadge.style.background = cit.verified ? "rgba(16,185,129,0.16)" : "rgba(245,158,11,0.16)";
+    citBadge.style.color = cit.verified ? "#10b981" : "#f59e0b";
+    citRef.textContent = cit.source_ref || "";
+    citExcerpt.textContent = cit.excerpt_preview || "Aucun extrait disponible.";
+    if (portalId && citDceLink) {
+      citDceLink.href = `/avis/${portalId}`;
       citDceLink.classList.remove("hidden");
-    } else {
+    } else if (citDceLink) {
       citDceLink.classList.add("hidden");
     }
     citSheet.classList.remove("hidden");
   }
 
-  function refreshSourcesPanel() {
-    if (!allCitations.length) {
-      sourcesList.innerHTML = '<div class="text-slate-500">Aucune source citée pour le moment.</div>';
+  function renderQuickFollowups() {
+    if (!quickChips || messageCount < 2) return;
+    const followups = [
+      "Détaille les pièces manquantes",
+      "Vérifie le plafond Art. 91",
+      "Quel prix conseiller ?",
+    ];
+    quickChips.innerHTML = followups
+      .map((f) => `
+        <button type="button" data-q="${escapeHtml(f)}"
+                class="shrink-0 text-[11.5px] px-3 py-1 rounded-full whitespace-nowrap"
+                style="background: var(--chat-elevated); color: var(--chat-text); border: 1px solid var(--chat-border);">
+          ${escapeHtml(f)}
+        </button>
+      `)
+      .join("");
+    quickChips.querySelectorAll("[data-q]").forEach((b) => {
+      b.addEventListener("click", () => sendMessage(b.dataset.q));
+    });
+    quickChips.classList.remove("hidden");
+  }
+
+  function appendErrorCard(errInfo) {
+    clearEmptyState();
+    const isQuota = errInfo.code === "QUOTA_DAILY" || errInfo.code === "QUOTA_MONTHLY";
+    const card = document.createElement("div");
+    card.className = isQuota ? "agent-quota-card" : "agent-error-card";
+    const refHtml = errInfo.ref ? `<span class="font-mono text-[11px]" style="color: var(--chat-muted);">Réf. ${escapeHtml(errInfo.ref)}</span>` : "";
+    card.innerHTML = `
+      <div class="text-xs font-semibold">${isQuota ? "Quota atteint" : "L'assistant n'a pas pu répondre"}</div>
+      <div class="text-[12.5px] mt-1 leading-snug" style="color: var(--chat-muted);">${escapeHtml(errInfo.message || "Incident technique.")}</div>
+      <div class="mt-2.5 flex flex-wrap items-center gap-2">
+        ${errInfo.retryable && lastUserPrompt ? `<button type="button" data-retry class="text-[11.5px] font-semibold px-3 py-1 rounded-lg" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Réessayer</button>` : ""}
+        ${portalId ? `<a href="/dossier/${portalId}/analyse" class="text-[11.5px] font-semibold px-2.5 py-1 rounded-lg" style="background: var(--chat-elevated); color: var(--chat-text); border: 1px solid var(--chat-border);">Rapport v3.0</a>` : ""}
+        ${refHtml}
+      </div>
+    `;
+    const retryBtn = card.querySelector("[data-retry]");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", () => {
+        card.remove();
+        sendMessage(lastUserPrompt);
+      });
+    }
+    msgContainer.appendChild(card);
+    scrollToBottom(true);
+  }
+
+  function appendMessage(msg, citations = []) {
+    if (!msg) return;
+    clearEmptyState();
+    if (msg.status === "error") {
+      appendErrorCard({
+        code: msg.error_code || "INTERNAL",
+        retryable: msg.error_code === "PROVIDER_UNAVAILABLE",
+        ref: (msg.content.match(/req_[a-f0-9]+/i) || [""])[0],
+        message: msg.content,
+      });
       return;
     }
-    sourcesList.innerHTML = "";
-    allCitations.forEach((cit) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "w-full text-left rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 px-2.5 py-2 flex items-center justify-between gap-2 min-h-[40px]";
-      btn.innerHTML = `<span class="truncate text-slate-200">${escapeHtml(cit.page_or_article || cit.source_ref)}</span>` +
-        `<span class="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-200">${escapeHtml(cit.verification_status || "INDICATIF")}</span>`;
-      btn.addEventListener("click", () => openCitationSheet(cit));
-      sourcesList.appendChild(btn);
-    });
+
+    const row = document.createElement("div");
+    const isRtl = msg.script === "arabic" || msg.language === "ar" || /[\u0600-\u06FF]/.test(msg.content || "");
+    const tLabel = formatTime(msg.created_at);
+
+    if (msg.role === "user") {
+      row.className = "flex justify-end";
+      row.innerHTML = `<div class="agent-msg-user bergag-msg-body ${isRtl ? "agent-msg-rtl" : ""}" dir="auto" title="${escapeHtml(tLabel)}">${escapeHtml(msg.content)}</div>`;
+    } else {
+      row.className = "flex items-start gap-2";
+      const citChipsHtml = citations.length
+        ? `<div class="mt-2.5 flex flex-wrap gap-1.5">${citations.map((c, i) => `<button type="button" class="agent-citation-chip" data-cidx="${i}">${escapeHtml(c.page_or_article || c.source_ref)}</button>`).join("")}</div>`
+        : "";
+      const isSubstantive = msg.status === "done" && (msg.content || "").length > 40;
+      const confBadge = isSubstantive
+        ? `<span class="text-[11px]" style="color: var(--chat-muted);">${citations.some((c) => c.verified) ? "✓ Confirmé" : "~ Estimation / Indicatif"}</span>`
+        : "";
+      const feedbackHtml = isSubstantive
+        ? `<div class="flex items-center gap-1" data-mid="${escapeHtml(msg.id)}">
+             <button type="button" class="agent-icon-btn" data-act="copy" title="Copier" aria-label="Copier">
+               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+             </button>
+             <button type="button" class="agent-icon-btn" data-act="up" title="Utile" aria-label="Utile">
+               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14z"/></svg>
+             </button>
+             <button type="button" class="agent-icon-btn" data-act="down" title="À améliorer" aria-label="À améliorer">
+               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3H10z"/></svg>
+             </button>
+           </div>`
+        : "";
+      row.innerHTML = `
+        <div class="w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5"
+             style="background: var(--chat-elevated); color: var(--chat-accent); border: 1px solid var(--chat-border);">B</div>
+        <div class="min-w-0 flex-1 space-y-1">
+          <div class="agent-msg-assistant bergag-msg-body ${isRtl ? "agent-msg-rtl" : ""}" dir="auto" title="${escapeHtml(tLabel)}">
+            ${renderMarkdown(msg.content)}
+            ${citChipsHtml}
+          </div>
+          ${isSubstantive ? `<div class="flex items-center justify-between px-1">${confBadge}${feedbackHtml}</div>` : ""}
+        </div>
+      `;
+      row.querySelectorAll(".agent-citation-chip").forEach((btn) => {
+        btn.addEventListener("click", () => openCitationSheet(citations[Number(btn.dataset.cidx)]));
+      });
+      row.querySelectorAll("[data-act]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const act = btn.dataset.act;
+          if (act === "copy") {
+            await navigator.clipboard?.writeText(msg.content || "");
+            window.Alpine?.store?.("app")?.showToast?.("Réponse copiée.", "success");
+            return;
+          }
+          await fetch(`/api/agent/messages/${msg.id}/feedback`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: authHeaders(true),
+            body: JSON.stringify({ rating: act }),
+          }).catch(() => {});
+          btn.style.color = act === "up" ? "#10b981" : "#f43f5e";
+        });
+      });
+    }
+    msgContainer.appendChild(row);
+    scrollToBottom(msg.role === "user");
   }
 
-  function appendMessageBubble(role, text, meta) {
-    const wrap = document.createElement("div");
-    wrap.className = role === "user" ? "flex justify-end" : "flex justify-start";
-    const bubble = document.createElement("div");
-    bubble.dir = "auto";
-    if (meta && meta.id) {
-      bubble.dataset.messageId = meta.id;
-    }
-    bubble.className =
-      role === "user"
-        ? "max-w-[88%] rounded-2xl rounded-br-sm bg-emerald-700/90 text-white px-3 py-2 text-sm leading-relaxed"
-        : "max-w-[92%] rounded-2xl rounded-bl-sm bg-slate-900 border border-slate-800 text-slate-100 px-3 py-2.5 text-sm leading-relaxed space-y-2";
-
-    const body = document.createElement("div");
-    body.className = "bergag-msg-body";
-    body.innerHTML = renderSafeText(text);
-    bubble.appendChild(body);
-
-    if (role === "assistant" && meta && meta.citations && meta.citations.length) {
-      const chips = document.createElement("div");
-      chips.className = "flex flex-wrap gap-1.5 pt-1";
-      meta.citations.forEach((c) => {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "min-h-[32px] px-2.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-emerald-300";
-        chip.textContent = c.page_or_article || c.source_ref;
-        chip.addEventListener("click", () => openCitationSheet(c));
-        chips.appendChild(chip);
-      });
-      bubble.appendChild(chips);
-    }
-
-    if (role === "assistant" && meta && meta.id) {
-      const actions = document.createElement("div");
-      actions.className = "flex items-center gap-1 pt-1 border-t border-slate-800/80";
-      [
-        { rating: "up", label: "Utile", flagged: false },
-        { rating: "down", label: "Incomplet", flagged: false },
-        { rating: "down", label: "Signaler", flagged: true },
-      ].forEach((act) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "min-h-[32px] px-2 rounded-lg text-[11px] text-slate-400 hover:text-white hover:bg-slate-800";
-        b.textContent = act.label;
-        b.addEventListener("click", () => sendFeedback(meta.id, act.rating, act.flagged, b));
-        actions.appendChild(b);
-      });
-      bubble.appendChild(actions);
-    }
-
-    wrap.appendChild(bubble);
-    msgContainer.appendChild(wrap);
-    msgContainer.scrollTop = msgContainer.scrollHeight;
-  }
-
-  async function sendFeedback(messageId, rating, flagged, btn) {
+  async function loadHealth() {
     try {
-      await fetch(`/api/agent/messages/${encodeURIComponent(messageId)}/feedback`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rating, flagged_for_review: flagged }),
-      });
-      btn.textContent = "Merci ✓";
-      btn.disabled = true;
-    } catch (_) {
-      setStatus("Erreur feedback");
+      const res = await fetch("/api/agent/health", { credentials: "same-origin", headers: authHeaders() });
+      if (!res.ok) {
+        setStatus("error", "Indisponible");
+        return;
+      }
+      const data = await res.json();
+      setStatus(data.status === "ready" ? "ready" : "error", data.status === "ready" ? "Prêt" : "Indisponible");
+    } catch {
+      setStatus("error", "Indisponible");
     }
   }
 
   async function loadAgentContext() {
     if (contextLoaded) return;
     try {
-      const res = await fetch(`/api/agent/context${portalId ? `?portal_id=${portalId}` : ""}`, {
-        credentials: "same-origin",
-      });
+      const qs = portalId ? `?portal_id=${portalId}` : "";
+      const res = await fetch(`/api/agent/context${qs}`, { credentials: "same-origin", headers: authHeaders() });
       if (!res.ok) return;
       const data = await res.json();
       contextLoaded = true;
-
-      if (profileSelect && Array.isArray(data.profiles) && data.profiles.length > 0) {
-        profileSelect.innerHTML = "";
-        data.profiles.forEach((p) => {
-          const opt = document.createElement("option");
-          opt.value = p.slug;
-          opt.textContent = p.name || p.slug;
-          if (p.slug === data.active_profile_slug) opt.selected = true;
-          profileSelect.appendChild(opt);
+      const profiles = data.profiles || [];
+      if (profiles.length && profileBtn && profileLabel && profilePopover) {
+        const def = data.default_profile_slug || profiles[0].slug;
+        activeProfileSlug = def;
+        const cur = profiles.find((p) => p.slug === def) || profiles[0];
+        profileLabel.textContent = cur.name || cur.slug;
+        profileBtn.title = cur.name || cur.slug;
+        profileBtn.classList.remove("hidden");
+        profilePopover.innerHTML = profiles.map((p) => `
+          <button type="button" data-slug="${escapeHtml(p.slug)}"
+                  class="w-full text-left px-2.5 py-1.5 rounded-lg text-xs hover:opacity-90 truncate"
+                  style="color: var(--chat-text);">${escapeHtml(p.name || p.slug)}</button>
+        `).join("");
+        profilePopover.querySelectorAll("[data-slug]").forEach((b) => {
+          b.addEventListener("click", () => {
+            activeProfileSlug = b.dataset.slug;
+            profileLabel.textContent = b.textContent;
+            profileBtn.title = b.textContent;
+            profilePopover.classList.add("hidden");
+          });
         });
-        if (data.profiles.length > 1) profileSelect.classList.remove("hidden");
       }
-
-      if (lotSelect && Array.isArray(data.lots) && data.lots.length > 1) {
-        lotSelect.innerHTML = '<option value="">Tous les lots</option>';
-        data.lots.forEach((l) => {
-          const opt = document.createElement("option");
-          opt.value = String(l.lot_num);
-          opt.textContent = `Lot ${l.lot_num}: ${l.label}`;
-          lotSelect.appendChild(opt);
-        });
+      const lots = data.lots || [];
+      if (lots.length > 1 && lotSelect) {
+        lotSelect.innerHTML = `<option value="">Tous les lots</option>` + lots.map((l) => `<option value="${l.lot_number}">Lot ${l.lot_number}</option>`).join("");
         lotSelect.classList.remove("hidden");
       }
-
-      if (data.budget && data.budget.level === "soft_warn") {
-        setStatus(`Budget ${Math.round(data.budget.pct_used)}%`);
-      } else if (data.budget && !data.budget.allowed) {
-        setStatus("Plafond atteint");
-      }
-    } catch (_) {}
+    } catch {}
   }
 
-  async function loadThreadHistory(tid) {
-    try {
-      const res = await fetch(`/api/agent/threads/${encodeURIComponent(tid)}/messages`, {
-        credentials: "same-origin",
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      historyLoaded = true;
-      const msgs = Array.isArray(data.messages) ? data.messages : [];
-      if (!msgs.length) return;
-      msgContainer.innerHTML = "";
-      allCitations = [];
-      msgs.forEach((m) => {
-        if (Array.isArray(m.citations) && m.citations.length) {
-          allCitations.push(...m.citations);
-        }
-        appendMessageBubble(m.role, m.content, { id: m.id, citations: m.citations || [] });
-        if (m.role === "assistant") lastMessageId = m.id;
-      });
-      refreshSourcesPanel();
-    } catch (_) {}
-  }
-
-  async function ensureThread() {
-    if (threadId) return threadId;
-    try {
-      const listRes = await fetch(`/api/agent/threads${portalId ? `?portal_id=${portalId}` : ""}`, {
-        credentials: "same-origin",
-      });
-      if (listRes.ok) {
-        const data = await listRes.json();
-        if (data.threads && data.threads.length) {
-          threadId = data.threads[0].id;
-          return threadId;
-        }
-      }
-      const createRes = await fetch("/api/agent/threads", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          portal_id: portalId,
-          lot_num: lotSelect && lotSelect.value ? Number(lotSelect.value) : null,
-          active_profile_slug: profileSelect && profileSelect.value ? profileSelect.value : null,
-        }),
-      });
-      if (createRes.ok) {
-        const created = await createRes.json();
-        threadId = created.thread ? created.thread.id : null;
-      } else {
-        setStatus("Assistant désactivé");
-      }
-    } catch (_) {
-      setStatus("Hors ligne");
-    }
+  async function ensureThread(forceNew = false) {
+    if (threadId && !forceNew) return threadId;
+    const res = await fetch("/api/agent/threads", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        portal_id: portalId,
+        lot_num: lotSelect && lotSelect.value ? Number(lotSelect.value) : null,
+        active_profile_slug: activeProfileSlug || null,
+      }),
+    });
+    if (!res.ok) return null;
+    const t = await res.json();
+    threadId = t.id;
     return threadId;
   }
 
-  async function refetchLastMessage() {
-    if (!lastMessageId) return;
-    try {
-      const res = await fetch(`/api/agent/messages/${encodeURIComponent(lastMessageId)}`, {
-        credentials: "same-origin",
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.message) {
-        const existing = msgContainer.querySelector(`[data-message-id="${CSS.escape(lastMessageId)}"] .bergag-msg-body`);
-        if (existing) {
-          existing.innerHTML = renderSafeText(data.message.content || "");
-        }
-        if (data.message.status === "done") {
-          setStatus("Synchronisé");
-        }
-      }
-    } catch (_) {}
-  }
-
-  // Survive mobile browser tab backgrounding / killed SSE
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && lastMessageId) {
-      refetchLastMessage();
+  async function sendMessage(text) {
+    const content = String(text || "").trim();
+    if (!content || isStreaming) return;
+    if (!navigator.onLine) {
+      offlineBar?.classList.remove("hidden");
+      return;
     }
-  });
+    offlineBar?.classList.add("hidden");
 
-  async function submitPrompt(content, quickActionId) {
-    const clean = String(content || "").trim();
-    if (!clean || isStreaming) return;
-    const tid = await ensureThread();
-    if (!tid) return;
-
-    isStreaming = true;
-    sendBtn.disabled = true;
-    setStatus("Analyse...");
-    appendMessageBubble("user", clean);
+    lastUserPrompt = content;
     input.value = "";
     localStorage.removeItem(draftKey);
-    input.style.height = "auto";
+    autoGrowInput();
 
-    const idempotencyKey = makeIdempotencyKey();
+    const tid = await ensureThread();
+    if (!tid) {
+      appendErrorCard({ code: "INTERNAL", retryable: false, message: "Impossible d'ouvrir la conversation." });
+      return;
+    }
+
+    appendMessage({ role: "user", content, created_at: new Date().toISOString() });
+    messageCount += 1;
+
+    isStreaming = true;
+    setStatus("thinking", "Réflexion…");
+    sendBtn.disabled = true;
+
+    const activity = document.createElement("div");
+    activity.className = "flex items-center gap-2 text-xs px-2 py-1";
+    activity.style.color = "var(--chat-muted)";
+    activity.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span><span>Analyse du bordereau et du dossier…</span>`;
+    msgContainer.appendChild(activity);
+    scrollToBottom(true);
+
+    abortCtrl = new AbortController();
+    let gotErrorEvent = null;
+    const turnCitations = [];
+
     try {
-      const res = await fetch(`/api/agent/threads/${encodeURIComponent(tid)}/messages`, {
+      const res = await fetch(`/api/agent/threads/${tid}/messages`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        signal: abortCtrl.signal,
         body: JSON.stringify({
-          content: clean,
-          idempotency_key: idempotencyKey,
-          quick_action_id: quickActionId || null,
-          viewport_hint: getViewportHint(),
+          content,
+          idempotency_key: makeIdempotencyKey(),
+          viewport_hint: window.innerWidth < 768 ? "mobile" : "desktop",
+          active_profile_slug: activeProfileSlug || null,
           lot_num: lotSelect && lotSelect.value ? Number(lotSelect.value) : null,
-          active_profile_slug: profileSelect && profileSelect.value ? profileSelect.value : null,
         }),
       });
       if (!res.ok) {
-        appendMessageBubble("assistant", "Erreur de communication. Votre brouillon peut être renvoyé.");
-        setStatus("Erreur");
+        let msg = `Erreur (${res.status})`;
+        try {
+          const e = await res.json();
+          if (e.detail) msg = e.detail;
+        } catch {}
+        activity.remove();
+        appendErrorCard({ code: res.status === 429 ? "QUOTA_DAILY" : "INTERNAL", retryable: res.status >= 500, message: msg });
         return;
       }
-      const raw = await res.text();
+
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
       let asstMsg = null;
-      const turnCitations = [];
-      raw.split("\n\n").forEach((block) => {
-        const evMatch = block.match(/^event:\s*(\S+)/m);
-        const dataMatch = block.match(/^data:\s*(.+)$/m);
-        if (!evMatch || !dataMatch) return;
-        const ev = evMatch[1];
-        try {
-          const payload = JSON.parse(dataMatch[1]);
-          if (ev === "message") asstMsg = payload;
-          if (ev === "citation") turnCitations.push(payload);
-        } catch (_) {}
-      });
-      if (asstMsg) {
-        lastMessageId = asstMsg.id;
-        allCitations.push(...turnCitations);
-        refreshSourcesPanel();
-        appendMessageBubble("assistant", asstMsg.content, { id: asstMsg.id, citations: turnCitations });
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const chunks = buf.split("\n\n");
+        buf = chunks.pop() || "";
+        for (const ch of chunks) {
+          const evMatch = ch.match(/^event:\s*(\S+)/m);
+          const dataMatch = ch.match(/^data:\s*(.+)$/m);
+          if (!evMatch || !dataMatch) continue;
+          const ev = evMatch[1];
+          const data = JSON.parse(dataMatch[1]);
+          if (ev === "error") gotErrorEvent = data;
+          if (ev === "message") asstMsg = data;
+          if (ev === "citation") {
+            turnCitations.push(data);
+            allCitations.push(data);
+          }
+        }
       }
-      setStatus("Prêt");
-    } catch (_) {
-      appendMessageBubble("assistant", "Connexion interrompue. Réessayez dès que le réseau revient.");
-      setStatus("Hors ligne");
+      activity.remove();
+      if (gotErrorEvent) {
+        appendErrorCard(gotErrorEvent);
+      } else if (asstMsg) {
+        appendMessage(asstMsg, turnCitations);
+        messageCount += 1;
+        updateSourcesUI();
+        renderQuickFollowups();
+        if (panel.classList.contains("hidden")) {
+          mobileUnread?.classList.remove("hidden");
+          desktopUnread?.classList.remove("hidden");
+        }
+      }
+    } catch (e) {
+      activity.remove();
+      if (e.name !== "AbortError") {
+        appendErrorCard({ code: "PROVIDER_UNAVAILABLE", retryable: true, message: "Connexion interrompue. Vous pouvez réessayer." });
+      }
     } finally {
       isStreaming = false;
-      sendBtn.disabled = false;
+      abortCtrl = null;
+      sendBtn.disabled = !input.value.trim();
+      loadHealth();
     }
   }
 
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    submitPrompt(input.value, null);
+  async function loadThreadHistory(tid) {
+    if (!tid) return;
+    try {
+      const res = await fetch(`/api/agent/threads/${tid}/messages`, {
+        credentials: "same-origin",
+        headers: authHeaders(),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const msgs = Array.isArray(data.messages) ? data.messages : [];
+      if (!msgs.length) {
+        renderEmptyState();
+        return;
+      }
+      msgContainer.innerHTML = "";
+      allCitations = [];
+      msgs.forEach((m) => {
+        const cits = Array.isArray(m.citations) ? m.citations : [];
+        cits.forEach((c) => allCitations.push(c));
+        appendMessage(m, cits);
+      });
+      messageCount = msgs.length;
+      updateSourcesUI();
+      renderQuickFollowups();
+    } catch {}
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && threadId && !isStreaming && !panel.classList.contains("hidden")) {
+      loadThreadHistory(threadId);
+    }
   });
 
-  root.querySelectorAll("[data-quick-action]").forEach((chip) => {
-    chip.addEventListener("click", () => submitPrompt(chip.dataset.prompt, chip.dataset.quickAction));
+  async function openPanel() {
+    panel.classList.remove("hidden");
+    backdrop.classList.toggle("hidden", window.innerWidth >= 1280);
+    mobileUnread?.classList.add("hidden");
+    desktopUnread?.classList.add("hidden");
+    syncDockAndViewport();
+    const saved = localStorage.getItem(draftKey);
+    if (saved && !input.value) {
+      input.value = saved;
+      autoGrowInput();
+    }
+    if (!historyLoaded) {
+      renderEmptyState();
+      historyLoaded = true;
+    }
+    loadHealth();
+    await loadAgentContext();
+    input?.focus();
+  }
+
+  function closePanel() {
+    panel.classList.add("hidden");
+    backdrop.classList.add("hidden");
+    document.body.classList.remove("bergag-agent-docked");
+  }
+
+  // Event bindings
+  document.querySelectorAll("[data-agent-open]").forEach((b) => b.addEventListener("click", openPanel));
+  document.querySelectorAll("[data-agent-close]").forEach((b) => b.addEventListener("click", closePanel));
+  backdrop?.addEventListener("click", closePanel);
+  sourcesToggle?.addEventListener("click", () => sourcesPanel?.classList.toggle("hidden"));
+  sourcesClose?.addEventListener("click", () => sourcesPanel?.classList.add("hidden"));
+  citClose?.addEventListener("click", () => citSheet?.classList.add("hidden"));
+  profileBtn?.addEventListener("click", () => profilePopover?.classList.toggle("hidden"));
+  scrollBtn?.addEventListener("click", () => scrollToBottom(true));
+  msgContainer?.addEventListener("scroll", () => { if (isNearBottom()) scrollBtn?.classList.add("hidden"); });
+
+  newBtn?.addEventListener("click", async () => {
+    threadId = null;
+    allCitations = [];
+    messageCount = 0;
+    updateSourcesUI();
+    quickChips?.classList.add("hidden");
+    msgContainer.innerHTML = "";
+    renderEmptyState();
+    await ensureThread(true);
   });
+
+  form?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    sendMessage(input.value);
+  });
+
+  input?.addEventListener("input", () => {
+    localStorage.setItem(draftKey, input.value);
+    autoGrowInput();
+  });
+
+  input?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && window.innerWidth >= 768) {
+      e.preventDefault();
+      sendMessage(input.value);
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !panel.classList.contains("hidden")) closePanel();
+    if (e.key === "/" && !panel.classList.contains("hidden") && document.activeElement !== input && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+      input?.focus();
+    }
+  });
+
+  window.addEventListener("resize", syncDockAndViewport);
+  window.addEventListener("online", () => offlineBar?.classList.add("hidden"));
+  window.addEventListener("offline", () => offlineBar?.classList.remove("hidden"));
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncDockAndViewport);
+  }
+
+  // Desktop left-edge resize drag (380px–640px)
+  if (resizeHandle) {
+    let dragging = false;
+    resizeHandle.addEventListener("mousedown", (e) => {
+      if (window.innerWidth < 1280) return;
+      dragging = true;
+      resizeHandle.classList.add("dragging");
+      e.preventDefault();
+    });
+    document.addEventListener("mousemove", (e) => {
+      if (!dragging) return;
+      const nextW = Math.max(380, Math.min(640, window.innerWidth - e.clientX));
+      document.documentElement.style.setProperty("--bergag-agent-width", `${nextW}px`);
+    });
+    document.addEventListener("mouseup", () => {
+      if (!dragging) return;
+      dragging = false;
+      resizeHandle.classList.remove("dragging");
+      const val = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--bergag-agent-width"), 10);
+      if (Number.isFinite(val)) localStorage.setItem(widthKey, String(val));
+    });
+  }
 })();
