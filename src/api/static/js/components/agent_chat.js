@@ -511,7 +511,7 @@
     });
     if (!res.ok) return null;
     const t = await res.json();
-    threadId = t.id;
+    threadId = t?.thread?.id || t?.id || null;
     return threadId;
   }
 
