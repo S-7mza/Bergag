@@ -871,6 +871,46 @@ async def admin_update_tenant_ai_policy(
     return {"success": True, "tenant_id": str(t_uuid), "ai_auto": cur_override}
 
 
+@router.get("/api/tenders/{portal_id}/ai-v3/history")
+@router.get("/api/ao/{portal_id}/ai-v3/history")
+async def get_ai_v3_history(
+    portal_id: int,
+    limit: int = Query(default=10, ge=1, le=25),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return tenant-scoped version history of Analysis Engine runs for a tender."""
+    tenant_id = _resolve_tenant_uuid(user)
+    stmt = (
+        select(AiAnalysisRun)
+        .where(
+            AiAnalysisRun.tenant_id == tenant_id,
+            AiAnalysisRun.portal_id == portal_id,
+            AiAnalysisRun.status == "ok",
+            AiAnalysisRun.result_json.is_not(None),
+        )
+        .order_by(desc(AiAnalysisRun.created_at))
+        .limit(limit)
+    )
+    rows = (await session.execute(stmt)).scalars().all()
+    versions: List[Dict[str, Any]] = []
+    for r in rows:
+        rj = r.result_json if isinstance(r.result_json, dict) else {}
+        dec = rj.get("decision") if isinstance(rj.get("decision"), dict) else {}
+        meta = rj.get("meta") if isinstance(rj.get("meta"), dict) else {}
+        versions.append({
+            "run_id": str(r.id),
+            "schema_version": r.schema_version,
+            "model": r.model,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "verdict": dec.get("verdict") or rj.get("verdict"),
+            "confidence": dec.get("confidence"),
+            "data_completeness": meta.get("data_completeness"),
+            "cost_usd": round(float(r.cost_usd or 0.0), 6),
+        })
+    return {"portal_id": portal_id, "versions": versions}
+
+
 @router.get("/api/tenders/{portal_id}/ai-v3/report")
 @router.get("/api/ao/{portal_id}/ai-v3/report")
 async def get_ai_v3_report(

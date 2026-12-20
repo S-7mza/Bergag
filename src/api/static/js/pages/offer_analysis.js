@@ -12,6 +12,11 @@ function offerAnalysisPage(portalId) {
         runningMsg: '',
         updatingDocId: null,
         headerMenuOpen: false,
+        historyOpen: false,
+        metaOpen: false,
+        nogoModalOpen: false,
+        showFullTitle: false,
+        versionHistory: [],
 
         activeTab: 'synthesis', // synthesis | documents | pricing | risks | audit
         qaFilter: 'all',
@@ -31,12 +36,18 @@ function offerAnalysisPage(portalId) {
             this.loading = true;
             this.error = null;
             try {
-                const [tenderRes, reportRes, statusRes, briefRes] = await Promise.all([
+                const [tenderRes, reportRes, statusRes, briefRes, histRes] = await Promise.all([
                     window.BergagAPI.get(`/api/tenders/${this.portalId}`).catch(() => null),
                     window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-v3/report`).catch(() => null),
                     window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-auto/status`).catch(() => null),
                     window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-brief`).catch(() => null),
+                    window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-v3/history`).catch(() => null),
                 ]);
+
+                if (histRes && histRes.ok) {
+                    const hd = await histRes.json();
+                    this.versionHistory = Array.isArray(hd?.versions) ? hd.versions : [];
+                }
 
                 if (tenderRes && tenderRes.ok) {
                     this.tender = await tenderRes.json();
@@ -187,18 +198,100 @@ function offerAnalysisPage(portalId) {
                 GO: 'GO · Participer',
                 GO_WITH_CONDITIONS: 'GO sous conditions',
                 STUDY: 'À étudier',
+                REVIEW_REQUIRED: 'Revue requise',
+                INSUFFICIENT_INFO: 'Données insuffisantes',
+                ANALYSIS_IN_PROGRESS: 'Analyse en cours',
                 NO_GO: 'NO-GO · Écarter',
                 'NO-GO': 'NO-GO · Écarter',
             };
             return map[String(v || '').toUpperCase()] || (v || '—');
         },
 
+        get effectiveVerdict() {
+            if (this.running) return 'ANALYSIS_IN_PROGRESS';
+            const raw = String(this.decision.verdict || '').toUpperCase();
+            if (!raw) return 'INSUFFICIENT_INFO';
+            const comp = String(this.report?.meta?.data_completeness || '').toUpperCase();
+            if ((raw === 'STUDY' || raw === 'UNKNOWN') && comp === 'LOW') return 'INSUFFICIENT_INFO';
+            return raw;
+        },
+
+        get isHardNoGo() {
+            const v = String(this.decision.verdict || '').toUpperCase();
+            if (v !== 'NO_GO' && v !== 'NO-GO') return false;
+            return (this.hardBlockersList || []).length > 0;
+        },
+
+        get formattedDeadline() {
+            const raw = this.opportunity.submission_deadline || this.tender?.deadline_at;
+            if (!raw) return 'Non précisée';
+            const d = new Date(raw);
+            if (Number.isNaN(d.getTime())) return String(raw);
+            try {
+                return new Intl.DateTimeFormat('fr-MA', {
+                    timeZone: 'Africa/Casablanca',
+                    weekday: 'short',
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                }).format(d) + ' (Casablanca)';
+            } catch (_) {
+                return d.toLocaleString('fr-FR');
+            }
+        },
+
+        get deadlineUrgencyClass() {
+            const days = this.delivery?.working_days_remaining;
+            if (days == null) return 'text-slate-600 dark:text-slate-300';
+            if (Number(days) <= 0) return 'text-rose-600 dark:text-rose-400 font-bold';
+            if (Number(days) <= 2) return 'text-amber-700 dark:text-amber-300 font-bold';
+            return 'text-emerald-700 dark:text-emerald-300 font-semibold';
+        },
+
+        get complexityTooltip() {
+            const map = {
+                P1: 'Priorité P1 : opportunité stratégique / forte adéquation et faible friction.',
+                P2: 'Priorité P2 : opportunité attractive nécessitant quelques vérifications.',
+                P3: 'Priorité P3 : complexité ou risque modéré — à instruire prudemment.',
+                P4: 'Priorité P4 : forte friction, faible espérance ou blocage d’éligibilité.',
+            };
+            return map[String(this.decision.priority_tier || '').toUpperCase()] || 'Niveau de priorité calculé par Bergag.';
+        },
+
+        get hardBlockersList() {
+            const raw = Array.isArray(this.decision.critical_blockers) ? this.decision.critical_blockers : [];
+            return raw.map((b) => ({
+                title: typeof b === 'string' ? b : (b.title || b.code || 'Blocage critique'),
+                detail: typeof b === 'string' ? b : (b.detail || b.description || ''),
+                reversible: Boolean(b && b.reversible),
+            }));
+        },
+
+        get verificationItemsList() {
+            const rawCond = Array.isArray(this.decision.conditions_to_go) ? this.decision.conditions_to_go : [];
+            if (this.isHardNoGo) {
+                return rawCond.filter((c) => !/passer\s+go/i.test(String(c)));
+            }
+            return rawCond;
+        },
+
+        get commercialRisksList() {
+            const risks = Array.isArray(this.report?.risk_register) ? this.report.risk_register : [];
+            return risks.filter((r) => {
+                const cat = String(r.category || '').toUpperCase();
+                return cat !== 'ELIGIBILITY' && cat !== 'LEGAL';
+            }).slice(0, 4);
+        },
+
         verdictBadgeClass(v) {
             const k = String(v || '').toUpperCase();
-            if (k === 'GO') return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/45';
-            if (k === 'GO_WITH_CONDITIONS') return 'bg-cyan-500/20 text-cyan-300 border-cyan-500/45';
-            if (k === 'NO_GO' || k === 'NO-GO') return 'bg-rose-500/20 text-rose-300 border-rose-500/45';
-            return 'bg-amber-500/20 text-amber-300 border-amber-500/45';
+            if (k === 'GO') return 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/45';
+            if (k === 'GO_WITH_CONDITIONS') return 'bg-cyan-50 text-cyan-800 border-cyan-200 dark:bg-cyan-500/20 dark:text-cyan-300 dark:border-cyan-500/45';
+            if (k === 'NO_GO' || k === 'NO-GO') return 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-500/45';
+            if (k === 'INSUFFICIENT_INFO' || k === 'ANALYSIS_IN_PROGRESS') return 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600';
+            return 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/45';
         },
 
         severityClass(sev) {

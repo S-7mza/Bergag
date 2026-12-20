@@ -27,6 +27,9 @@
   const charCounter = document.getElementById("bergag-agent-char-counter");
   const statusDot = document.getElementById("bergag-agent-status-dot");
   const statusText = document.getElementById("bergag-agent-status-text");
+  const msAvatar = document.getElementById("ms-header-avatar");
+  const expandBtn = document.getElementById("bergag-agent-expand-btn");
+  let msReadyTimer = null;
   const lotSelect = document.getElementById("bergag-agent-lot-select");
   const profileBtn = document.getElementById("bergag-agent-profile-btn");
   const profileLabel = document.getElementById("bergag-agent-profile-label");
@@ -164,6 +167,23 @@
     return `<div class="agent-md">${out.join("")}</div>`;
   }
 
+  const _MS_STATES = ["is-idle", "is-listening", "is-thinking", "is-researching", "is-comparing", "is-ready", "is-uncertain"];
+
+  function setMoustasharState(msState) {
+    if (!msAvatar) return;
+    if (msReadyTimer) {
+      clearTimeout(msReadyTimer);
+      msReadyTimer = null;
+    }
+    _MS_STATES.forEach((cls) => msAvatar.classList.remove(cls));
+    msAvatar.classList.add(msState || "is-idle");
+    if (msState === "is-ready") {
+      msReadyTimer = setTimeout(() => {
+        if (!isStreaming) setMoustasharState("is-idle");
+      }, 2200);
+    }
+  }
+
   function setStatus(state, label) {
     if (statusDot) {
       statusDot.className = "w-2 h-2 rounded-full shrink-0 " + (
@@ -173,6 +193,11 @@
       );
     }
     if (statusText) statusText.textContent = label;
+    if (state === "thinking") setMoustasharState("is-thinking");
+    else if (state === "researching") setMoustasharState("is-researching");
+    else if (state === "comparing") setMoustasharState("is-comparing");
+    else if (state === "error" || state === "unavailable") setMoustasharState("is-uncertain");
+    else if (state === "ready" && label === "Prêt") setMoustasharState("is-idle");
   }
 
   function authHeaders(jsonBody = false) {
@@ -744,6 +769,22 @@
   input?.addEventListener("input", () => {
     localStorage.setItem(draftKey, input.value);
     autoGrowInput();
+    if (!isStreaming) setMoustasharState(input.value.trim() ? "is-listening" : "is-idle");
+  });
+
+  input?.addEventListener("focus", () => {
+    if (!isStreaming) setMoustasharState("is-listening");
+  });
+  input?.addEventListener("blur", () => {
+    if (!isStreaming) setMoustasharState("is-idle");
+  });
+
+  expandBtn?.addEventListener("click", () => {
+    if (window.innerWidth < 1280) return;
+    const cur = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--bergag-agent-width"), 10) || 440;
+    const nextW = cur >= 580 ? 440 : 640;
+    document.documentElement.style.setProperty("--bergag-agent-width", `${nextW}px`);
+    localStorage.setItem(widthKey, String(nextW));
   });
 
   input?.addEventListener("keydown", (e) => {

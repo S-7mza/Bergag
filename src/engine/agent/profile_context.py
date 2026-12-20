@@ -182,8 +182,8 @@ async def build_profile_card(
                     ProfileMatch.tender_id == portal_id,
                 )
                 m_row = (await session.execute(m_stmt)).scalar_one_or_none()
-                if m_row is not None and getattr(m_row, "final_score", None) is not None:
-                    sector_info["offer_match_score"] = round(float(m_row.final_score), 1)
+                if m_row is not None and getattr(m_row, "overall_score", None) is not None:
+                    sector_info["offer_match_score"] = round(float(m_row.overall_score), 1)
 
     # Layer 3: Tenant company legal/capability profile (strict non-secret allowlist)
     tenant_row = (await session.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()

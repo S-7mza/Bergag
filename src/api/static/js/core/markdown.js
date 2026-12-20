@@ -23,15 +23,26 @@
         return escapeHtml(s).replace(/"/g, '&quot;');
     }
 
+    let _renderOpts = { allowImages: true, allowedHosts: null };
+
     function sanitizeUrl(rawUrl) {
         const trimmed = String(rawUrl || '').trim();
-        if (/^(https?:\/\/|mailto:|\/)/i.test(trimmed)) {
-            return trimmed;
+        if (!/^(https?:\/\/|mailto:|\/)/i.test(trimmed)) {
+            return '';
         }
-        return '';
+        if (Array.isArray(_renderOpts.allowedHosts) && /^https?:\/\//i.test(trimmed)) {
+            try {
+                const host = new URL(trimmed).hostname.toLowerCase();
+                if (!_renderOpts.allowedHosts.includes(host)) return '';
+            } catch (_) {
+                return '';
+            }
+        }
+        return trimmed;
     }
 
     function sanitizeImageUrl(rawUrl) {
+        if (_renderOpts.allowImages === false) return '';
         const trimmed = String(rawUrl || '').trim();
         if (/^(https?:\/\/|\/api\/tenders\/)/i.test(trimmed)) return trimmed;
         if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=]+$/i.test(trimmed)) return trimmed;
@@ -194,7 +205,20 @@
         return preHtml;
     }
 
-    function render(md) {
+    function render(md, options) {
+        const prevOpts = _renderOpts;
+        _renderOpts = {
+            allowImages: options && options.allowImages === false ? false : true,
+            allowedHosts: options && Array.isArray(options.allowedHosts) ? options.allowedHosts.map((h) => String(h).toLowerCase()) : null,
+        };
+        try {
+            return _renderInternal(md);
+        } finally {
+            _renderOpts = prevOpts;
+        }
+    }
+
+    function _renderInternal(md) {
         const raw = String(md || '').trim();
         if (!raw) {
             return '<p class="bergag-md-empty">Aucun contenu disponible.</p>';

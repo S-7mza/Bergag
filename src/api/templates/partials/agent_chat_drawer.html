@@ -1,5 +1,6 @@
-<!-- Bergag AO/BDC Expert Agent — Docked Desktop / Full-Screen Mobile Chat (Part B Redesign) -->
+<!-- Bergag AO/BDC Expert Agent — MOUSTASHAR AI Workspace (Docked Desktop / Full-Screen Mobile) -->
 <link rel="stylesheet" href="/static/css/agent_chat.css?v=20261220a">
+<link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 
 <div id="bergag-agent-root"
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
@@ -11,11 +12,11 @@
        style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); background: var(--chat-surface); border-top: 1px solid var(--chat-border);">
     <button type="button"
             data-agent-open
-            aria-label="Ouvrir l'Assistant Bergag"
+            aria-label="Ouvrir Moustashar AI"
             class="w-full min-h-[44px] rounded-xl font-semibold text-sm flex items-center justify-center gap-2 shadow-lg"
             style="background: var(--chat-accent); color: var(--chat-accent-ink);">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-      <span>Assistant AO / BDC</span>
+      {% with ms_size=24, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
+      <span>Moustashar AI</span>
       <span id="bergag-agent-mobile-unread" class="hidden w-2 h-2 rounded-full bg-amber-300"></span>
     </button>
   </div>
@@ -23,11 +24,11 @@
   <!-- Desktop floating launcher (>= 768px) -->
   <button type="button"
           data-agent-open
-          aria-label="Ouvrir l'Assistant Bergag"
-          class="hidden md:inline-flex fixed bottom-5 right-5 z-40 min-h-[44px] px-4 rounded-full font-semibold text-sm items-center gap-2 shadow-xl"
+          aria-label="Ouvrir Moustashar AI"
+          class="hidden md:inline-flex fixed bottom-5 right-5 z-40 min-h-[44px] pl-2 pr-4 rounded-full font-semibold text-sm items-center gap-2 shadow-xl"
           style="background: var(--chat-accent); color: var(--chat-accent-ink);">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-    <span>Assistant AO / BDC</span>
+    {% with ms_size=28, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
+    <span>Moustashar AI</span>
     <span id="bergag-agent-desktop-unread" class="hidden w-2 h-2 rounded-full bg-amber-300"></span>
   </button>
 
@@ -39,7 +40,7 @@
   <aside id="bergag-agent-panel"
          role="dialog"
          aria-modal="false"
-         aria-label="Assistant Bergag AO / BDC"
+         aria-label="Moustashar AI — Conseiller marchés publics"
          class="hidden fixed inset-0 md:inset-y-0 md:left-auto md:right-0 z-50 flex flex-col"
          style="width: min(100vw, var(--bergag-agent-width, 440px)); height: 100dvh; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);">
 
@@ -49,20 +50,19 @@
     <!-- Single-row 56px Header -->
     <header id="bergag-agent-header" class="shrink-0 px-3.5 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs shrink-0"
-             style="background: var(--chat-accent); color: var(--chat-accent-ink);">B</div>
+        {% with ms_size=36, ms_state='is-idle', ms_id='ms-header-avatar' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
         <div class="min-w-0">
-          <div class="text-[15px] font-semibold leading-tight truncate" style="color: var(--chat-text);">Assistant Bergag</div>
-          <div class="flex items-center gap-1.5 text-[11.5px] leading-tight" style="color: var(--chat-muted);">
-            <span id="bergag-agent-offer-sub" class="font-mono">{% if portal_id is defined and portal_id %}#<bdi dir="ltr">{{ portal_id }}</bdi>{% else %}Général{% endif %}</span>
+          <div class="text-[14px] font-bold tracking-tight leading-tight truncate" style="color: var(--chat-text);">MOUSTASHAR AI</div>
+          <div class="flex items-center gap-1.5 text-[11px] leading-tight" style="color: var(--chat-muted);">
+            <span class="truncate">Votre conseiller marchés publics</span>
             <span aria-hidden="true">·</span>
             <span id="bergag-agent-status-dot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
-            <span id="bergag-agent-status-text">Vérification…</span>
+            <span id="bergag-agent-status-text" class="shrink-0">Vérification…</span>
           </div>
         </div>
       </div>
 
-      <div class="flex items-center gap-1 shrink-0">
+      <div class="flex items-center gap-0.5 shrink-0">
         <button type="button" id="bergag-agent-sources-toggle" class="agent-icon-btn relative" disabled
                 title="Aucune source citée" aria-label="Sources utilisées">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
@@ -73,8 +73,12 @@
                 title="Nouvelle conversation" aria-label="Nouvelle conversation">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
         </button>
+        <button type="button" id="bergag-agent-expand-btn" class="hidden xl:inline-flex agent-icon-btn"
+                title="Agrandir / réduire" aria-label="Agrandir le panneau">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
         <button type="button" data-agent-close class="agent-icon-btn"
-                title="Fermer (Échap)" aria-label="Fermer l'assistant">
+                title="Fermer (Échap)" aria-label="Fermer Moustashar AI">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>

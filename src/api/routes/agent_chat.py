@@ -195,13 +195,13 @@ async def get_agent_context(
     lots: List[Dict[str, Any]] = []
     if portal_id is not None:
         ao = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
-        raw_lots = getattr(ao, "lots_json", None) if ao is not None else None
+        raw_lots = getattr(ao, "lots", None) if ao is not None else None
         if isinstance(raw_lots, list):
             for idx, lot in enumerate(raw_lots, start=1):
                 if isinstance(lot, dict):
                     lots.append({
-                        "lot_num": int(lot.get("lot_num") or lot.get("num") or idx),
-                        "label": str(lot.get("title") or lot.get("label") or f"Lot {idx}")[:80],
+                        "lot_num": int(lot.get("lot_num") or lot.get("num") or lot.get("numero") or idx),
+                        "label": str(lot.get("title") or lot.get("label") or lot.get("objet") or f"Lot {idx}")[:80],
                     })
 
     cfg = await load_ai_runtime_config(session)

@@ -164,7 +164,14 @@ async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[s
         "deadline_casablanca": deadline_local,
         "status": tender.status,
         "active_lot": ctx.lot_num,
+        "is_alloti": bool(getattr(ao, "is_alloti", False)) if ao is not None else False,
+        "lots_count": int(getattr(ao, "lots_count", 0) or 0) if ao is not None else 0,
         "estimation_mad": float(ao.estimation_mad) if (ao and getattr(ao, "estimation_mad", None) is not None) else None,
+        "caution_provisoire_mad": (
+            float(ao.caution_provisoire_mad)
+            if (ao and getattr(ao, "caution_provisoire_mad", None) is not None)
+            else None
+        ),
         "line_items_count": len(items),
         "line_items_preview": [
             {"n": idx, "designation": it.designation[:100], "qty": float(it.quantity or 0), "unit": it.unit}
