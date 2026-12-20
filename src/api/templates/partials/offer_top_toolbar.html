@@ -88,6 +88,11 @@
                     <div class="text-[10px] text-slate-400">Sans marge ni notes internes</div>
                 </button>
                 <div class="border-t border-white/10 my-1"></div>
+                <a href="/dossier/{{ portal_id }}/analyse"
+                   @click="pdfMenuOpen = false"
+                   class="w-full text-left px-3 py-2 rounded-lg hover:bg-cyan-500/15 text-xs text-cyan-300 font-semibold flex items-center gap-2">
+                    <span>📊</span> <span>Page Rapport IA (v3.0)</span>
+                </a>
                 <button type="button" @click="pdfMenuOpen = false; openShareModal()"
                         class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-xs text-indigo-200 font-semibold flex items-center gap-2">
                     <span>🔗</span> <span>Partager en lecture seule</span>

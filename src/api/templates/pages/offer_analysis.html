@@ -1,0 +1,706 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}Analyse Avant-Vente IA #{{ portal_id }} &bull; Bergag{% endblock %}
+
+{% block head_scripts %}
+<script src="/static/js/core/markdown.js?v=20261217a"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261220a"></script>
+{% endblock %}
+
+{% block content %}
+<div x-data="offerAnalysisPage({{ portal_id }})" class="max-w-6xl mx-auto pb-24 sm:pb-10 space-y-3">
+    <!-- Loading -->
+    <div x-show="loading" class="bg-slate-900 rounded-2xl border border-slate-800 p-12 text-center text-xs text-slate-400">
+        Chargement du rapport d'analyse avant-vente #{{ portal_id }}...
+    </div>
+
+    <!-- Error -->
+    <div x-show="!loading && error" x-cloak role="alert" class="bg-rose-950/30 border border-rose-500/35 rounded-2xl p-6 text-xs text-rose-300 space-y-3">
+        <p x-text="error"></p>
+        <a :href="detailUrl" class="inline-flex items-center gap-1.5 text-slate-200 underline">&larr; Retour à la fiche</a>
+    </div>
+
+    <template x-if="!loading && !error">
+        <div class="space-y-3">
+            <!-- Sticky Command Bar -->
+            <div class="no-print sticky top-2 z-30 bg-slate-950/95 backdrop-blur-md border border-slate-800 rounded-2xl px-3 py-2 shadow-xl flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <a :href="detailUrl"
+                       class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 font-semibold shrink-0">&larr; Fiche</a>
+                    <span class="px-2 py-0.5 rounded-md font-mono font-bold text-[11px] shrink-0 border"
+                          :class="isAo ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'"
+                          x-text="(isAo ? 'AO #' : 'BDC #') + portalId"></span>
+                    <template x-if="report">
+                        <div class="flex items-center gap-1.5">
+                            <span class="px-2 py-0.5 rounded-full border text-[11px] font-bold shrink-0"
+                                  :class="verdictBadgeClass(decision.verdict)"
+                                  x-text="verdictLabel(decision.verdict)"></span>
+                            <span x-show="decision.priority_tier"
+                                  class="hidden sm:inline-flex px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-[10px] font-bold text-slate-200"
+                                  x-text="decision.priority_tier"></span>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="flex items-center gap-1.5 shrink-0 relative">
+                    <button type="button" @click="runAnalysis(Boolean(report))" :disabled="running"
+                            class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 disabled:opacity-50 text-slate-950 text-xs font-bold whitespace-nowrap">
+                        <span x-text="running ? '⏳ Analyse...' : (report ? '↻ Relancer v3' : '⚡ Lancer Analyse v3')"></span>
+                    </button>
+                    <a :href="'/dossier/' + portalId + '/preparer'"
+                       class="hidden sm:inline-flex px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/35 text-emerald-300 text-xs font-semibold whitespace-nowrap">
+                        📝 Préparer Offre
+                    </a>
+                    <button type="button" @click="headerMenuOpen = !headerMenuOpen"
+                            aria-label="Exporter le rapport"
+                            class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold"
+                            title="Exporter & Imprimer">•••</button>
+
+                    <div x-show="headerMenuOpen" x-cloak @click.away="headerMenuOpen = false"
+                         class="absolute top-full right-0 mt-2 w-60 bg-[#11141b] border border-white/10 rounded-2xl shadow-2xl p-1.5 space-y-1 z-40">
+                        <button type="button" @click="headerMenuOpen = false; exportPdf('full')"
+                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-500/15 text-xs text-slate-100 font-semibold">📋 Export PDF Complet</button>
+                        <button type="button" @click="headerMenuOpen = false; exportPdf('exec')"
+                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-500/15 text-xs text-slate-100 font-semibold">⚡ Export PDF Exécutif</button>
+                        <div class="border-t border-white/10 my-1"></div>
+                        <button type="button" x-show="report || aoBrief" @click="headerMenuOpen = false; downloadJson()"
+                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-800 text-xs text-cyan-300 font-semibold">{ } Télécharger JSON v3.0</button>
+                        <button type="button" x-show="aoBrief?.summary" @click="headerMenuOpen = false; downloadMarkdown()"
+                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-800 text-xs text-slate-200 font-semibold">⬇ Télécharger Markdown</button>
+                        <button type="button" @click="headerMenuOpen = false; window.print()"
+                                class="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-800 text-xs text-slate-200 font-semibold">🖨️ Imprimer (A4)</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Running banner -->
+            <div x-show="running" x-cloak class="px-4 py-3 rounded-2xl bg-indigo-950/50 border border-indigo-500/40 text-xs text-indigo-200 flex items-center gap-2.5">
+                <span class="animate-spin">⏳</span>
+                <span x-text="runningMsg"></span>
+            </div>
+
+            <!-- Empty state when no v3 report exists yet -->
+            <div x-show="!report" class="bg-slate-900 rounded-2xl border border-slate-800 p-6 sm:p-8 text-center space-y-3">
+                <div class="text-2xl">🤖</div>
+                <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Rapport structuré v3.0 non encore généré</h1>
+                <p class="text-xs sm:text-[13px] text-slate-400 max-w-xl mx-auto">
+                    Lancez le moteur avant-vente v3.0 pour obtenir une analyse complète structurée (Décision Go/No-Go, 12 Q/R, Registre documentaire 4+1 interactif, Scénarios de prix, Risques &amp; Plan d'action).
+                </p>
+                <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button type="button" @click="runAnalysis(false)" :disabled="running"
+                            class="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-bold">
+                        ⚡ Lancer l'Analyse Avant-Vente v3.0
+                    </button>
+                    <a :href="detailUrl" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">
+                        &larr; Retour à la fiche
+                    </a>
+                </div>
+            </div>
+
+            <!-- Fallback Markdown Brief when v3 JSON is missing but ao_brief exists -->
+            <div x-show="!report && aoBrief?.summary" x-cloak class="bg-slate-900 rounded-2xl border border-slate-800 p-4 sm:p-6 space-y-3">
+                <div class="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                    <h2 class="text-sm font-bold text-white">📝 Dernière Synthèse Markdown enregistrée</h2>
+                    <span class="px-2 py-0.5 rounded-full border text-[10px] font-bold"
+                          :class="verdictBadgeClass(aoBrief?.decision)"
+                          x-text="verdictLabel(aoBrief?.decision)"></span>
+                </div>
+                <div class="text-xs sm:text-[13px] text-slate-200 leading-relaxed select-text" x-html="renderMd(aoBrief?.summary)"></div>
+            </div>
+
+            <!-- FULL STRUCTURED V3.0 REPORT -->
+            <template x-if="report">
+                <div class="space-y-3">
+                    <!-- LEVEL 1: Executive Decision Hero -->
+                    <section class="bg-[#11141b] rounded-2xl border border-white/[0.08] p-4 sm:p-5 space-y-4">
+                        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                            <div class="min-w-0 space-y-1.5">
+                                <div class="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                                    <span class="font-semibold text-emerald-300 uppercase tracking-wider">Bergag Analysis Engine v3.0</span>
+                                    <span x-show="runMeta?.model">· <span class="font-mono" x-text="runMeta?.model"></span></span>
+                                    <span x-show="runMeta?.created_at">· <span x-text="formatDate(runMeta?.created_at)"></span></span>
+                                    <span x-show="report.meta?.data_completeness" class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-semibold"
+                                          x-text="'Données : ' + report.meta.data_completeness"></span>
+                                </div>
+                                <h1 class="text-base sm:text-lg font-bold tracking-tight text-white leading-snug"
+                                    x-text="opportunity.title || tender?.title || report.meta?.report_title"></h1>
+                                <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                                    <span class="font-medium text-slate-200" x-text="'🏛️ ' + (opportunity.buyer || tender?.buyer_name || '—')"></span>
+                                    <span x-show="opportunity.reference" class="font-mono" x-text="'Réf: ' + opportunity.reference"></span>
+                                    <span x-show="opportunity.delivery_location" x-text="'📍 ' + opportunity.delivery_location"></span>
+                                    <span x-show="opportunity.submission_deadline" class="text-amber-300 font-semibold" x-text="'⏰ Clôture: ' + opportunity.submission_deadline"></span>
+                                    <span x-show="opportunity.payment_terms_days" x-text="'💳 Paiement: ' + opportunity.payment_terms_days + 'j'"></span>
+                                </div>
+                            </div>
+
+                            <!-- Verdict Pill Card -->
+                            <div class="shrink-0 rounded-2xl border p-3 sm:min-w-[210px] text-left sm:text-right space-y-1"
+                                 :class="verdictBadgeClass(decision.verdict)">
+                                <div class="text-[10px] uppercase tracking-wider opacity-80 font-semibold">Verdict Avant-Vente</div>
+                                <div class="text-base sm:text-lg font-bold tracking-tight" x-text="verdictLabel(decision.verdict)"></div>
+                                <div class="text-[11px] opacity-90 flex sm:justify-end gap-2">
+                                    <span x-text="'Confiance : ' + (decision.confidence || '—')"></span>
+                                    <span>·</span>
+                                    <span x-text="'Dépôt : ' + evidenceLabel(decision.submission_readiness)"></span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- One-sentence executive recommendation -->
+                        <div class="p-3 rounded-xl bg-slate-950/90 border border-slate-800 text-xs sm:text-[13px] text-slate-100 leading-relaxed">
+                            <span class="font-bold text-emerald-300 mr-1.5">Recommandation :</span>
+                            <span x-text="decision.one_sentence_recommendation"></span>
+                        </div>
+
+                        <!-- 6 Executive KPI Cards -->
+                        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                            <div class="p-3 rounded-xl bg-slate-950 border border-emerald-500/30">
+                                <div class="text-[11px] text-slate-400">Prix recommandé HT</div>
+                                <div class="text-base sm:text-lg font-bold text-emerald-300 tabular-nums mt-0.5"
+                                     x-text="formatMad(recommendedPrice.selling_price_ht)"></div>
+                                <div class="text-[10px] text-slate-400 tabular-nums"
+                                     x-text="formatMad(recommendedPrice.selling_price_ttc) + ' TTC'"></div>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                                <div class="text-[11px] text-slate-400">Coût complet HT</div>
+                                <div class="text-base sm:text-lg font-bold text-white tabular-nums mt-0.5"
+                                     x-text="formatMad(recommendedPrice.full_cost_ht)"></div>
+                                <div class="text-[10px] text-slate-400 tabular-nums"
+                                     x-text="'Achat ' + formatMad(recommendedPrice.purchase_cost_ht)"></div>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                                <div class="text-[11px] text-slate-400">Marge cible</div>
+                                <div class="text-base sm:text-lg font-bold text-cyan-300 tabular-nums mt-0.5"
+                                     x-text="formatPct(recommendedPrice.margin_pct)"></div>
+                                <div class="text-[10px] text-slate-400 tabular-nums"
+                                     x-text="formatMad(recommendedPrice.margin_amount)"></div>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                                <div class="text-[11px] text-slate-400">Espérance (EV)</div>
+                                <div class="text-base sm:text-lg font-bold tabular-nums mt-0.5"
+                                     :class="Number(commercial.expected_value || 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'"
+                                     x-text="formatMad(commercial.expected_value)"></div>
+                                <div class="text-[10px] text-slate-400 tabular-nums"
+                                     x-text="'P(gain) ' + formatPct((commercial.win_probability || 0) * 100)"></div>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                                <div class="text-[11px] text-slate-400">Concurrence</div>
+                                <div class="text-base sm:text-lg font-bold text-indigo-300 tabular-nums mt-0.5"
+                                     x-text="(competition.historical_bidder_count ?? '—') + ' devis'"></div>
+                                <div class="text-[10px] text-slate-400"
+                                     x-text="'Niveau : ' + (competition.competition_level || '—')"></div>
+                            </div>
+                            <div class="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                                <div class="text-[11px] text-slate-400">Délai &amp; Effort</div>
+                                <div class="text-base sm:text-lg font-bold text-amber-300 tabular-nums mt-0.5"
+                                     x-text="delivery.working_days_remaining != null ? (Number(delivery.working_days_remaining).toFixed(1) + ' j') : 'N/C'"></div>
+                                <div class="text-[10px] text-slate-400 tabular-nums"
+                                     x-text="'Prép. ' + (commercial.preparation_effort_jh ?? '—') + ' j/h'"></div>
+                            </div>
+                        </div>
+
+                        <!-- Critical Blockers & Conditions Strips -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5"
+                             x-show="(decision.critical_blockers || []).length > 0 || (decision.conditions_to_go || []).length > 0">
+                            <div x-show="(decision.critical_blockers || []).length > 0"
+                                 class="p-3 rounded-xl bg-rose-950/30 border border-rose-500/35 space-y-1.5">
+                                <div class="text-[11px] font-bold text-rose-300 uppercase tracking-wider">⛔ Blocages Critiques</div>
+                                <ul class="space-y-1 text-xs text-rose-100 list-disc list-inside">
+                                    <template x-for="(b, idx) in (decision.critical_blockers || [])" :key="'blk-' + idx">
+                                        <li x-text="b.detail || b"></li>
+                                    </template>
+                                </ul>
+                            </div>
+                            <div x-show="(decision.conditions_to_go || []).length > 0"
+                                 class="p-3 rounded-xl bg-amber-950/25 border border-amber-500/35 space-y-1.5">
+                                <div class="text-[11px] font-bold text-amber-300 uppercase tracking-wider">✓ Conditions pour passer GO</div>
+                                <ul class="space-y-1 text-xs text-amber-100 list-disc list-inside">
+                                    <template x-for="(c, idx) in (decision.conditions_to_go || [])" :key="'cnd-' + idx">
+                                        <li x-text="c"></li>
+                                    </template>
+                                </ul>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Sticky Tab Bar -->
+                    <nav class="no-print flex items-center gap-1.5 overflow-x-auto pb-1">
+                        <button type="button" @click="activeTab = 'synthesis'"
+                                :class="activeTab === 'synthesis' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
+                                class="px-3 py-2 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-colors">
+                            📊 Synthèse &amp; Q/R (<span x-text="qaList.length"></span>)
+                        </button>
+                        <button type="button" @click="activeTab = 'documents'"
+                                :class="activeTab === 'documents' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
+                                class="px-3 py-2 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-colors">
+                            📑 Documents (<span x-text="allDocCount"></span>)
+                        </button>
+                        <button type="button" @click="activeTab = 'pricing'"
+                                :class="activeTab === 'pricing' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
+                                class="px-3 py-2 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-colors">
+                            💰 Prix &amp; Sourcing
+                        </button>
+                        <button type="button" @click="activeTab = 'risks'"
+                                :class="activeTab === 'risks' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
+                                class="px-3 py-2 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-colors">
+                            ⚠️ Risques &amp; Action (<span x-text="(report.risk_register || []).length"></span>)
+                        </button>
+                        <button type="button" @click="activeTab = 'audit'"
+                                :class="activeTab === 'audit' ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'"
+                                class="px-3 py-2 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-colors">
+                            ⚔️ Concurrence &amp; Audit
+                        </button>
+                    </nav>
+
+                    <!-- TAB 1: SYNTHÈSE & 12 Q/R -->
+                    <section x-show="activeTab === 'synthesis'" class="space-y-3">
+                        <!-- Next 3 Urgent Actions -->
+                        <div x-show="(summary.next_three_actions || []).length > 0"
+                             class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                            <h2 class="text-sm font-bold text-white">🎯 3 Actions Prioritaires Immédiates</h2>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                                <template x-for="(act, aIdx) in (summary.next_three_actions || [])" :key="'na-' + aIdx">
+                                    <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-start gap-2.5">
+                                        <span class="w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold flex items-center justify-center shrink-0"
+                                              x-text="aIdx + 1"></span>
+                                        <p class="text-xs text-slate-200 leading-snug" x-text="act"></p>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+
+                        <!-- Reasons For / Against -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3"
+                             x-show="(decision.reasons_for_participation || []).length > 0 || (decision.reasons_against_participation || []).length > 0">
+                            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2">
+                                <h3 class="text-sm font-bold text-emerald-300">✅ Pourquoi participer</h3>
+                                <ul class="space-y-1.5 text-xs text-slate-200 list-disc list-inside" x-show="(decision.reasons_for_participation || []).length > 0">
+                                    <template x-for="(r, i) in decision.reasons_for_participation" :key="'rf-' + i">
+                                        <li x-text="r"></li>
+                                    </template>
+                                </ul>
+                                <p x-show="!(decision.reasons_for_participation || []).length" class="text-xs text-slate-500">Aucun argument favorable confirmé à ce stade.</p>
+                            </div>
+                            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2">
+                                <h3 class="text-sm font-bold text-rose-300">⚠️ Points de vigilance / Contre</h3>
+                                <ul class="space-y-1.5 text-xs text-slate-200 list-disc list-inside" x-show="(decision.reasons_against_participation || []).length > 0">
+                                    <template x-for="(r, i) in decision.reasons_against_participation" :key="'ra-' + i">
+                                        <li x-text="r"></li>
+                                    </template>
+                                </ul>
+                                <p x-show="!(decision.reasons_against_participation || []).length" class="text-xs text-slate-500">Aucun blocage majeur détecté.</p>
+                            </div>
+                        </div>
+
+                        <!-- 12 Structured Pre-Sales Questions & Answers -->
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <h2 class="text-sm font-bold text-white">💬 Réponses Avant-Vente (Questions Clés)</h2>
+                                <div class="flex flex-wrap items-center gap-1">
+                                    <button type="button" @click="qaFilter = 'all'"
+                                            :class="qaFilter === 'all' ? 'bg-indigo-600 text-white' : 'bg-slate-950 text-slate-400 border-slate-800'"
+                                            class="px-2 py-1 rounded-lg border text-[10px] font-semibold">Toutes</button>
+                                    <template x-for="cat in qaCategories" :key="cat.code">
+                                        <button type="button" @click="qaFilter = cat.code"
+                                                :class="qaFilter === cat.code ? 'bg-indigo-600 text-white' : 'bg-slate-950 text-slate-400 border-slate-800'"
+                                                class="px-2 py-1 rounded-lg border text-[10px] font-semibold"
+                                                x-text="cat.label"></button>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                <template x-for="q in qaList" :key="q.question_id">
+                                    <article class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                                        <div class="flex items-start justify-between gap-2">
+                                            <div class="flex items-start gap-2 min-w-0">
+                                                <span class="px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 font-mono text-[10px] font-bold shrink-0"
+                                                      x-text="q.question_id"></span>
+                                                <h3 class="text-[13px] sm:text-sm font-semibold text-white leading-snug" x-text="q.question"></h3>
+                                            </div>
+                                        </div>
+                                        <div class="text-xs font-bold text-emerald-300 pl-8" x-text="q.short_answer"></div>
+                                        <p class="text-[11px] text-slate-300 leading-relaxed pl-8" x-text="q.detailed_answer"></p>
+                                    </article>
+                                </template>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- TAB 2: DOCUMENTS (4+1) & COMPLIANCE -->
+                    <section x-show="activeTab === 'documents'" x-cloak class="space-y-3">
+                        <!-- Legal & Eligibility Summary -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2">
+                                <h2 class="text-sm font-bold text-white">⚖️ Cadre Légal &amp; Procédure</h2>
+                                <div class="grid grid-cols-2 gap-2 text-xs">
+                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                                        <span class="block text-[10px] text-slate-400">Procédure</span>
+                                        <span class="font-semibold text-slate-100" x-text="compliance.applicable_procedure || '—'"></span>
+                                    </div>
+                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                                        <span class="block text-[10px] text-slate-400">Mode de dépôt</span>
+                                        <span class="font-semibold text-slate-100" x-text="compliance.submission_route || '—'"></span>
+                                    </div>
+                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                                        <span class="block text-[10px] text-slate-400">Attribution</span>
+                                        <span class="font-semibold text-slate-100" x-text="compliance.award_method || '—'"></span>
+                                    </div>
+                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                                        <span class="block text-[10px] text-slate-400">Référentiel vérifié</span>
+                                        <span class="font-semibold text-slate-100" x-text="compliance.legal_verification_date || 'Intégré'"></span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2">
+                                <h2 class="text-sm font-bold text-white">🏢 Éligibilité Entreprise</h2>
+                                <div class="grid grid-cols-2 gap-2 text-xs">
+                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                                        <span class="block text-[10px] text-slate-400">Adéquation profil</span>
+                                        <span class="font-semibold text-slate-100" x-text="eligibility.activity_match || '—'"></span>
+                                    </div>
+                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                                        <span class="block text-[10px] text-slate-400">Risque réglementaire</span>
+                                        <span class="font-semibold text-slate-100" x-text="eligibility.regulatory_eligibility || '—'"></span>
+                                    </div>
+                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                                        <span class="block text-[10px] text-slate-400">Partenaire requis</span>
+                                        <span class="font-semibold text-slate-100" x-text="eligibility.partner_required ? 'Oui' : 'Non'"></span>
+                                    </div>
+                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                                        <span class="block text-[10px] text-slate-400">Statut dépôt</span>
+                                        <span class="font-semibold text-slate-100" x-text="evidenceLabel(documentation.submission_readiness)"></span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 4+1 Interactive Document Register -->
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-4">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <h2 class="text-sm font-bold text-white">📑 Registre Documentaire Interactif (4+1 Catégories)</h2>
+                                <span x-show="canEditEvidence" class="text-[11px] text-emerald-300">
+                                    ✓ Modifier un statut recalcule instantanément le verdict (0 coût IA)
+                                </span>
+                            </div>
+
+                            <template x-for="grp in docGroups" :key="grp.key">
+                                <div class="space-y-2">
+                                    <h3 class="text-xs font-bold text-slate-200 uppercase tracking-wider" x-text="grp.title + ' (' + grp.items.length + ')'"></h3>
+                                    <div class="overflow-x-auto rounded-xl border border-slate-800">
+                                        <table class="w-full text-left text-xs">
+                                            <thead class="bg-slate-950 text-[10px] uppercase text-slate-400">
+                                                <tr>
+                                                    <th class="px-3 py-2">Document</th>
+                                                    <th class="px-3 py-2">Responsable</th>
+                                                    <th class="px-3 py-2">Exigence</th>
+                                                    <th class="px-3 py-2 text-right">Statut Preuve</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody class="divide-y divide-slate-800/70">
+                                                <template x-for="(doc, dIdx) in grp.items" :key="grp.key + '-' + dIdx">
+                                                    <tr class="hover:bg-slate-800/30">
+                                                        <td class="px-3 py-2.5 font-semibold text-slate-100" x-text="doc.document_name"></td>
+                                                        <td class="px-3 py-2.5 text-slate-400" x-text="doc.responsible_party || '—'"></td>
+                                                        <td class="px-3 py-2.5 text-slate-300" x-text="doc.requirement_status || '—'"></td>
+                                                        <td class="px-3 py-2.5 text-right">
+                                                            <template x-if="canEditEvidence">
+                                                                <select :value="doc.evidence_status"
+                                                                        :disabled="updatingDocId === (doc.document_id || doc.document_name)"
+                                                                        @change="updateDocumentStatus(doc, $event.target.value, grp.key)"
+                                                                        class="px-2 py-1 rounded-lg bg-slate-950 border text-[11px] font-semibold outline-none"
+                                                                        :class="evidenceClass(doc.evidence_status)">
+                                                                    <option value="VERIFIED">Vérifiée</option>
+                                                                    <option value="AVAILABLE">Disponible</option>
+                                                                    <option value="PENDING">En attente</option>
+                                                                    <option value="MISSING">Manquante</option>
+                                                                    <option value="EXPIRED">Expirée</option>
+                                                                    <option value="NOT_VERIFIED">Non vérifiée</option>
+                                                                    <option value="NOT_REQUIRED">Non requise</option>
+                                                                </select>
+                                                            </template>
+                                                            <template x-if="!canEditEvidence">
+                                                                <span class="px-2 py-0.5 rounded-full border text-[10px] font-bold"
+                                                                      :class="evidenceClass(doc.evidence_status)"
+                                                                      x-text="evidenceLabel(doc.evidence_status)"></span>
+                                                            </template>
+                                                        </td>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </section>
+
+                    <!-- TAB 3: PRIX & SOURCING -->
+                    <section x-show="activeTab === 'pricing'" x-cloak class="space-y-3">
+                        <!-- 3 Pricing Scenarios -->
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <h2 class="text-sm font-bold text-white">💰 Scénarios de Prix &amp; Marges</h2>
+                                <span class="text-[11px] text-slate-400"
+                                      x-text="'Base marge : ' + (commercial.margin_basis || 'SELLING_PRICE')"></span>
+                            </div>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                                <template x-for="(sc, sIdx) in (commercial.pricing_scenarios || [])" :key="'sc-' + sIdx">
+                                    <div class="p-3.5 rounded-xl border space-y-2"
+                                         :class="sIdx === 1 ? 'bg-emerald-950/25 border-emerald-500/45' : 'bg-slate-950 border-slate-800'">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="text-xs font-bold text-white" x-text="sc.name"></span>
+                                            <span x-show="sIdx === 1" class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">Recommandé</span>
+                                        </div>
+                                        <div class="text-base sm:text-lg font-bold text-white tabular-nums" x-text="formatMad(sc.selling_price_ht) + ' HT'"></div>
+                                        <div class="text-[11px] text-slate-400 tabular-nums" x-text="formatMad(sc.selling_price_ttc) + ' TTC'"></div>
+                                        <div class="pt-2 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-[11px]">
+                                            <div>
+                                                <span class="block text-slate-400">Marge</span>
+                                                <span class="font-bold text-emerald-300 tabular-nums" x-text="formatPct(sc.margin_pct) + ' · ' + formatMad(sc.margin_amount)"></span>
+                                            </div>
+                                            <div>
+                                                <span class="block text-slate-400">Coût complet</span>
+                                                <span class="font-semibold text-slate-200 tabular-nums" x-text="formatMad(sc.full_cost_ht)"></span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <!-- External charges & Working Capital -->
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+                                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                                    <div class="text-[11px] font-bold text-slate-300">Charges externes intégrées</div>
+                                    <template x-for="(ch, cIdx) in (commercial.external_charges || [])" :key="'ch-' + cIdx">
+                                        <div class="flex items-center justify-between text-xs">
+                                            <span class="text-slate-300" x-text="ch.label"></span>
+                                            <span class="font-semibold text-white tabular-nums" x-text="formatMad(ch.amount_ht, 2)"></span>
+                                        </div>
+                                    </template>
+                                    <p x-show="!(commercial.external_charges || []).length" class="text-xs text-slate-500">Aucune charge externe calculée.</p>
+                                </div>
+                                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                                    <div class="text-[11px] font-bold text-slate-300">Besoin en trésorerie (BFR)</div>
+                                    <div class="grid grid-cols-3 gap-2 text-xs">
+                                        <div>
+                                            <span class="block text-[10px] text-slate-400">Paiement client</span>
+                                            <span class="font-bold text-slate-100 tabular-nums" x-text="(commercial.working_capital?.buyer_payment_days ?? '—') + ' j'"></span>
+                                        </div>
+                                        <div>
+                                            <span class="block text-[10px] text-slate-400">Écart net</span>
+                                            <span class="font-bold text-amber-300 tabular-nums" x-text="(commercial.working_capital?.net_financing_days ?? '—') + ' j'"></span>
+                                        </div>
+                                        <div>
+                                            <span class="block text-[10px] text-slate-400">Cash avant livr.</span>
+                                            <span class="font-bold text-white tabular-nums" x-text="formatMad(commercial.working_capital?.cash_before_delivery_ht)"></span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Line-by-line Cost & Sourcing RFQ Table -->
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <h2 class="text-sm font-bold text-white">🏭 Détail des Lignes &amp; Devis Fournisseurs (RFQ)</h2>
+                                <span class="text-[11px] text-amber-300 font-semibold"
+                                      x-text="(sourcing.critical_quotes_required || []).length + ' devis critique(s) à demander'"></span>
+                            </div>
+                            <div class="overflow-x-auto rounded-xl border border-slate-800">
+                                <table class="w-full text-left text-xs">
+                                    <thead class="bg-slate-950 text-[10px] uppercase text-slate-400">
+                                        <tr>
+                                            <th class="px-3 py-2">#</th>
+                                            <th class="px-3 py-2">Article</th>
+                                            <th class="px-3 py-2 text-right">Qté</th>
+                                            <th class="px-3 py-2 text-right">Min HT</th>
+                                            <th class="px-3 py-2 text-right">Probable HT</th>
+                                            <th class="px-3 py-2 text-right">Max HT</th>
+                                            <th class="px-3 py-2 text-right">Exposition</th>
+                                            <th class="px-3 py-2 text-right">Devis</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-slate-800/70">
+                                        <template x-for="lc in (commercial.line_costs || [])" :key="'lc-' + lc.line_id">
+                                            <tr class="hover:bg-slate-800/30">
+                                                <td class="px-3 py-2 font-mono text-slate-400" x-text="lc.line_id"></td>
+                                                <td class="px-3 py-2 font-semibold text-slate-100 max-w-xs" x-text="lc.description"></td>
+                                                <td class="px-3 py-2 text-right tabular-nums text-slate-300" x-text="lc.quantity + ' ' + (lc.pack_unit || '')"></td>
+                                                <td class="px-3 py-2 text-right tabular-nums text-slate-400" x-text="formatMad(lc.pu_ht_min)"></td>
+                                                <td class="px-3 py-2 text-right tabular-nums font-bold text-white" x-text="formatMad(lc.pu_ht_likely)"></td>
+                                                <td class="px-3 py-2 text-right tabular-nums text-slate-400" x-text="formatMad(lc.pu_ht_max)"></td>
+                                                <td class="px-3 py-2 text-right tabular-nums text-amber-300" x-text="formatMad(lc.cost_exposure_mad)"></td>
+                                                <td class="px-3 py-2 text-right">
+                                                    <span x-show="lc.needs_quote" class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/35 text-amber-300 text-[10px] font-bold">RFQ</span>
+                                                    <span x-show="!lc.needs_quote" class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold">OK</span>
+                                                </td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- TAB 4: RISQUES & PLAN D'ACTION -->
+                    <section x-show="activeTab === 'risks'" x-cloak class="space-y-3">
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                            <h2 class="text-sm font-bold text-white">⚠️ Registre des Risques</h2>
+                            <div class="space-y-2" x-show="(report.risk_register || []).length > 0">
+                                <template x-for="rk in (report.risk_register || [])" :key="rk.risk_id">
+                                    <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <div class="flex items-center gap-2">
+                                                <span class="font-mono text-[10px] text-slate-400" x-text="rk.risk_id"></span>
+                                                <span class="px-2 py-0.5 rounded-full border text-[10px] font-bold"
+                                                      :class="severityClass(rk.severity)"
+                                                      x-text="rk.severity"></span>
+                                                <span class="text-xs font-bold text-white" x-text="rk.category"></span>
+                                            </div>
+                                            <span class="text-[10px] text-slate-400" x-text="'Resp. : ' + (rk.owner || '—')"></span>
+                                        </div>
+                                        <p class="text-xs text-slate-200" x-text="rk.description"></p>
+                                        <p class="text-[11px] text-emerald-300" x-text="'Mitigation : ' + (rk.mitigation || '—')"></p>
+                                    </div>
+                                </template>
+                            </div>
+                            <p x-show="!(report.risk_register || []).length" class="text-xs text-slate-400">Aucun risque critique ou majeur enregistré.</p>
+                        </div>
+
+                        <!-- Phased Action Plan & Checklist -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                                <h2 class="text-sm font-bold text-white">🗺️ Plan d'Action Structuré</h2>
+                                <div class="space-y-2 text-xs">
+                                    <div x-show="(actionPlan.before_internal_approval || []).length > 0">
+                                        <div class="text-[10px] font-bold uppercase text-amber-300 mb-1">Avant validation interne</div>
+                                        <ul class="list-disc list-inside text-slate-200 space-y-1">
+                                            <template x-for="(x, i) in actionPlan.before_internal_approval" :key="'ap1-' + i"><li x-text="x"></li></template>
+                                        </ul>
+                                    </div>
+                                    <div x-show="(actionPlan.before_submission || []).length > 0">
+                                        <div class="text-[10px] font-bold uppercase text-cyan-300 mb-1">Avant dépôt</div>
+                                        <ul class="list-disc list-inside text-slate-200 space-y-1">
+                                            <template x-for="(x, i) in actionPlan.before_submission" :key="'ap2-' + i"><li x-text="x"></li></template>
+                                        </ul>
+                                    </div>
+                                    <div x-show="(actionPlan.after_award || []).length > 0">
+                                        <div class="text-[10px] font-bold uppercase text-emerald-300 mb-1">Après attribution</div>
+                                        <ul class="list-disc list-inside text-slate-200 space-y-1">
+                                            <template x-for="(x, i) in actionPlan.after_award" :key="'ap3-' + i"><li x-text="x"></li></template>
+                                        </ul>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                                <h2 class="text-sm font-bold text-white">✅ Checklist Pré-Soumission</h2>
+                                <div class="space-y-1.5" x-show="(report.submission_checklist || []).length > 0">
+                                    <template x-for="t in (report.submission_checklist || [])" :key="t.task_id">
+                                        <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-start justify-between gap-2 text-xs">
+                                            <span class="text-slate-200" x-text="t.task"></span>
+                                            <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-semibold text-slate-300 shrink-0" x-text="t.priority"></span>
+                                        </div>
+                                    </template>
+                                </div>
+                                <p x-show="!(report.submission_checklist || []).length" class="text-xs text-slate-400">Aucune tâche spécifique ajoutée.</p>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- TAB 5: CONCURRENCE & AUDIT COMPLET -->
+                    <section x-show="activeTab === 'audit'" x-cloak class="space-y-3">
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <h2 class="text-sm font-bold text-white">⚔️ Concurrence &amp; Comparables Historiques</h2>
+                                <span class="text-[11px] text-slate-400" x-text="competition.win_probability_method"></span>
+                            </div>
+                            <div class="overflow-x-auto rounded-xl border border-slate-800"
+                                 x-show="(competition.historical_win_price_comparables || []).length > 0">
+                                <table class="w-full text-left text-xs">
+                                    <thead class="bg-slate-950 text-[10px] uppercase text-slate-400">
+                                        <tr>
+                                            <th class="px-3 py-2">Référence / Objet</th>
+                                            <th class="px-3 py-2">Attributaire</th>
+                                            <th class="px-3 py-2 text-right">Montant TTC</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-slate-800/70">
+                                        <template x-for="(cmp, idx) in (competition.historical_win_price_comparables || [])" :key="'cmp-' + idx">
+                                            <tr>
+                                                <td class="px-3 py-2 text-slate-200" x-text="cmp.title || cmp.reference || '—'"></td>
+                                                <td class="px-3 py-2 text-slate-300" x-text="cmp.winner_name || '—'"></td>
+                                                <td class="px-3 py-2 text-right tabular-nums font-bold text-emerald-300" x-text="formatMad(cmp.amount_ttc || cmp.award_amount_mad)"></td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <p x-show="!(competition.historical_win_price_comparables || []).length" class="text-xs text-slate-400">Aucun comparable historique retenu dans la fenêtre 0.3×–3×.</p>
+                        </div>
+
+                        <!-- Audit Switcher: 15 Sections / Markdown / Raw JSON -->
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <h2 class="text-sm font-bold text-white">📚 Rapport Complet (15 Sections) &amp; Audit</h2>
+                                <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold">
+                                    <button type="button" @click="auditView = 'sections'"
+                                            :class="auditView === 'sections' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+                                            class="px-2.5 py-1 rounded-md">15 Sections</button>
+                                    <button type="button" @click="auditView = 'markdown'"
+                                            :class="auditView === 'markdown' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+                                            class="px-2.5 py-1 rounded-md">Markdown</button>
+                                    <button type="button" @click="auditView = 'json'"
+                                            :class="auditView === 'json' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'"
+                                            class="px-2.5 py-1 rounded-md">JSON v3.0</button>
+                                </div>
+                            </div>
+
+                            <!-- 15 Sections -->
+                            <div x-show="auditView === 'sections'" class="space-y-2">
+                                <template x-for="sec in (report.full_report?.sections || [])" :key="sec.section_id">
+                                    <div class="rounded-xl bg-slate-950 border border-slate-800 overflow-hidden">
+                                        <button type="button" @click="openSectionId = (openSectionId === sec.section_id ? '' : sec.section_id)"
+                                                class="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-900">
+                                            <span class="text-xs font-bold text-white" x-text="sec.title"></span>
+                                            <span class="text-[11px] text-emerald-300 truncate max-w-[55%]" x-text="sec.short_answer"></span>
+                                        </button>
+                                        <div x-show="openSectionId === sec.section_id" class="px-3.5 pb-3 pt-1 border-t border-slate-800/70 space-y-2 text-xs text-slate-300">
+                                            <p x-show="sec.explanation" x-text="sec.explanation"></p>
+                                            <ul x-show="(sec.key_findings || []).length > 0" class="list-disc list-inside space-y-1">
+                                                <template x-for="(kf, kIdx) in sec.key_findings" :key="'kf-' + kIdx"><li x-text="kf"></li></template>
+                                            </ul>
+                                            <ul x-show="(sec.warnings || []).length > 0" class="list-disc list-inside text-amber-300 space-y-1">
+                                                <template x-for="(w, wIdx) in sec.warnings" :key="'w-' + wIdx"><li x-text="w"></li></template>
+                                            </ul>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <!-- Markdown -->
+                            <div x-show="auditView === 'markdown'" class="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs sm:text-[13px] text-slate-200 leading-relaxed select-text">
+                                <div x-show="aoBrief?.summary" x-html="renderMd(aoBrief?.summary)"></div>
+                                <p x-show="!aoBrief?.summary" class="text-slate-500">Aucun résumé Markdown disponible.</p>
+                            </div>
+
+                            <!-- Raw JSON -->
+                            <div x-show="auditView === 'json'" class="space-y-2">
+                                <div class="flex justify-end">
+                                    <button type="button" @click="downloadJson()"
+                                            class="px-3 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold">
+                                        ⬇ Télécharger JSON
+                                    </button>
+                                </div>
+                                <pre class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300 overflow-x-auto max-h-[55vh]"
+                                     x-text="JSON.stringify(report, null, 2)"></pre>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+            </template>
+        </div>
+    </template>
+</div>
+{% endblock %}

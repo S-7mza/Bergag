@@ -88,6 +88,10 @@
                             class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 font-semibold text-[11px]">
                         ⛶ Agrandir
                     </button>
+                    <a :href="'/dossier/' + tender?.portal_id + '/analyse'"
+                       class="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 font-semibold text-[11px] inline-flex items-center gap-1">
+                        📊 Rapport complet ↗
+                    </a>
                     <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="saveAoBrief()" :disabled="aoBriefSaving"
                             class="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-[11px]">
                         <span x-text="aoBriefSaving ? 'Sauvegarde...' : '💾 Enregistrer'"></span>
@@ -806,6 +810,11 @@
                                 class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/35 text-xs font-bold">
                             ⚡ Relancer l'étude IA
                         </button>
+                        <a x-show="textStudioMode === 'synthesis'"
+                           :href="'/dossier/' + tender?.portal_id + '/analyse'"
+                           class="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 text-xs font-bold">
+                            📊 Ouvrir la page Rapport IA ↗
+                        </a>
                     </div>
                     <div class="flex items-center gap-2">
                         <button type="button" @click="textStudioModalOpen = false"

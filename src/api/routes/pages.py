@@ -168,6 +168,22 @@ async def dossier_preparation_page(
     )
 
 
+@router.get("/dossier/{portal_id}/analyse", response_class=HTMLResponse)
+@router.get("/avis/{portal_id}/analyse", response_class=HTMLResponse)
+@router.get("/ao/{portal_id}/analyse", response_class=HTMLResponse)
+async def offer_analysis_page(
+    portal_id: int,
+    request: Request,
+    ssr_user: Optional[User] = Depends(get_optional_current_user),
+):
+    """Dedicated Pre-Sales AI Analysis Report page (Bergag Analysis Engine v3.0)."""
+    return templates.TemplateResponse(
+        request,
+        "pages/offer_analysis.html",
+        _page_ctx(ssr_user, active_nav="feed", portal_id=portal_id),
+    )
+
+
 @router.get("/pipeline", response_class=HTMLResponse)
 async def pipeline_page(
     request: Request,

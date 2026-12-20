@@ -3,8 +3,7 @@
  */
 function aoDetailPage(portalId) {
     const mixin = window.BergagDossierMixin ? window.BergagDossierMixin() : {};
-    return {
-        ...mixin,
+    return Object.defineProperties(mixin, Object.getOwnPropertyDescriptors({
         portalId,
         tender: null,
         pricing: null,
@@ -117,5 +116,5 @@ function aoDetailPage(portalId) {
                 this.docPreviewLoading = false;
             }
         },
-    };
+    }));
 }
