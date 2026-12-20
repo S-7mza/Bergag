@@ -30,7 +30,7 @@ function radarPage() {
         oppLoadingTarget: '',
         oppError: '',
         oppData: { meta: null, brief: [], niches: [], unclassified_clusters: [], data_gaps: [] },
-        oppFilters: { type: 'bdc', mode: 'rolling', year: new Date().getFullYear(), window: 12, level: 'segment', scope: 'profile', profileId: '', q: '' },
+        oppFilters: { type: 'bdc', mode: 'active', year: new Date().getFullYear(), window: 12, level: 'segment', scope: 'profile', profileId: '', q: '' },
         nicheActiveOffers: { meta: null, offers: [] },
         nicheActiveLoading: false,
         nicheActiveError: '',
@@ -2903,7 +2903,7 @@ function radarPage() {
             };
             this.oppFilters = {
                 type: 'bdc',
-                mode: 'rolling',
+                mode: 'active',
                 year: new Date().getFullYear(),
                 window: 12,
                 level: 'segment',
