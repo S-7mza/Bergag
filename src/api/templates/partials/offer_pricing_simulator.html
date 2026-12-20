@@ -76,6 +76,20 @@
                 <button type="button" x-show="pricing?.estimation_source === 'user_override' && $store.app.user?.role !== 'viewer'"
                         @click="resetCustomPricing()" :disabled="pricingSaving"
                         class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[11px] font-semibold">↺ Auto</button>
+                <div x-show="$store.app.user?.role !== 'viewer'" class="inline-flex items-center rounded-lg bg-slate-900 border border-slate-700/80 p-0.5 text-[10px] font-mono font-bold">
+                    <button type="button" @click="downloadDevis('devis_pdf')" :disabled="!!devisDownloading"
+                            title="Télécharger le Devis Officiel en PDF"
+                            class="px-2 py-1 rounded-md text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 transition-colors"
+                            x-text="devisDownloading === 'devis_pdf' ? '⏳' : '⬇ Devis PDF'"></button>
+                    <button type="button" @click="downloadDevis('devis_docx')" :disabled="!!devisDownloading"
+                            title="Télécharger le Devis Modifiable en Word (.DOCX)"
+                            class="px-2 py-1 rounded-md text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50 transition-colors"
+                            x-text="devisDownloading === 'devis_docx' ? '⏳' : '.DOCX'"></button>
+                    <button type="button" @click="downloadDevis('devis_xlsx')" :disabled="!!devisDownloading"
+                            title="Télécharger le Devis / Bordereau Excel (.XLSX)"
+                            class="px-2 py-1 rounded-md text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50 transition-colors"
+                            x-text="devisDownloading === 'devis_xlsx' ? '⏳' : '.XLSX'"></button>
+                </div>
             </div>
         </div>
 

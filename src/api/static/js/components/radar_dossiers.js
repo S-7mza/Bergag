@@ -63,8 +63,30 @@ window.BergagDossierMixin = function () {
         // PDF / Print export state
         pdfMenuOpen: false,
         pdfGenerating: false,
+        devisDownloading: '',
         printMode: 'full',
         printTimestamp: '',
+
+        async downloadDevis(docType = 'devis_pdf') {
+            this.pdfMenuOpen = false;
+            const portalId = this.tender?.portal_id || this.portalId;
+            if (!portalId || this.devisDownloading) return;
+            const meta = {
+                devis_pdf: { file: `Devis_Officiel_${portalId}.pdf`, label: 'Devis PDF' },
+                devis_docx: { file: `Devis_Officiel_${portalId}.docx`, label: 'Devis Word (.DOCX)' },
+                devis_xlsx: { file: `Devis_Bordereau_${portalId}.xlsx`, label: 'Bordereau Excel (.XLSX)' },
+            }[docType] || { file: `Devis_Officiel_${portalId}.pdf`, label: 'Devis' };
+            this.devisDownloading = docType;
+            try {
+                const url = `/api/tenders/${portalId}/preparer/download/${docType}?final=false`;
+                await window.BergagAPI.openFile(url, { inline: false, filename: meta.file });
+                Alpine.store('app')?.showToast?.(`${meta.label} généré (${meta.file}).`, 'success');
+            } catch (e) {
+                Alpine.store('app')?.showToast?.(`Impossible de générer le ${meta.label}.`, 'error');
+            } finally {
+                this.devisDownloading = '';
+            }
+        },
 
         async exportPdf(mode = 'full') {
             this.pdfMenuOpen = false;
