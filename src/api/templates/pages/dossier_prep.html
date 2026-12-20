@@ -4,6 +4,7 @@
 
 {% block head_scripts %}
 <script src="/static/js/pages/dossier_prep.js?v=20261217a"></script>
+<script src="/static/js/components/agent_chat.js?v=20261220a" defer></script>
 {% endblock %}
 
 {% block content %}
@@ -699,5 +700,6 @@
             </div>
         </div>
     </div>
+    {% include "partials/agent_chat_drawer.html" %}
 </div>
 {% endblock %}

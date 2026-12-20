@@ -108,6 +108,28 @@ class EvidenceDocumentPatchRequest(BaseModel):
     notes: Optional[str] = None
 
 
+def _sanitize_evidence_file_path(raw: Optional[str]) -> Optional[str]:
+    """Validate optional evidence file reference (reject absolute paths, traversal, URLs, null bytes)."""
+    if raw is None:
+        return None
+    val = str(raw).strip()
+    if not val:
+        return None
+    if "\x00" in val or "://" in val or "\\" in val:
+        raise HTTPException(status_code=400, detail="Chemin de fichier invalide.")
+    if val.startswith("/") or (len(val) >= 2 and val[1] == ":"):
+        raise HTTPException(status_code=400, detail="Chemin absolu non autorisé.")
+    parts = val.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        raise HTTPException(status_code=400, detail="Traversée de répertoire non autorisée.")
+    if len(val) > 256:
+        raise HTTPException(status_code=400, detail="Chemin de fichier trop long.")
+    import re as _re
+    if not _re.fullmatch(r"[A-Za-z0-9._\-/ ]+", val):
+        raise HTTPException(status_code=400, detail="Caractères non autorisés dans le chemin de fichier.")
+    return val
+
+
 def _resolve_engine_version(
     requested: Optional[str],
     tenant_id: uuid.UUID,
@@ -163,8 +185,12 @@ class TenantAiPolicyRequest(BaseModel):
     daily_limit: Optional[int] = Field(default=None, ge=0, le=100)
 
 
+def _is_platform_admin(user: User) -> bool:
+    return bool(getattr(user, "is_platform_admin", False) or (user.role == "admin" and "*" in (user.allowed_profiles or [])))
+
+
 def _require_platform_admin(user: User = Depends(get_current_user)) -> User:
-    if not (getattr(user, "is_platform_admin", False) or (user.role == "admin" and "*" in (user.allowed_profiles or []))):
+    if not _is_platform_admin(user):
         raise HTTPException(status_code=403, detail="Accès réservé au Super Admin plateforme.")
     return user
 
@@ -220,10 +246,12 @@ async def get_ai_auto_status(
     tenant_id = _resolve_tenant_uuid(user)
     cfg = await load_ai_runtime_config(session)
     tenant = await _load_tenant_row(session, tenant_id)
+    is_super = _is_platform_admin(user)
     policy = resolve_tenant_ai_auto_policy(
         getattr(tenant, "settings", None) if tenant else None,
         global_enabled=bool(cfg.get("enabled", False)),
         global_daily_limit=int(cfg.get("daily_limit_default", 2)),
+        is_platform_admin=is_super,
     )
     quota = await get_quota_status(session, tenant_id, policy["daily_limit"])
     cached = await _find_cached_run(session, tenant_id, portal_id)
@@ -266,6 +294,8 @@ async def get_ai_auto_status(
         "resets_at": quota["resets_at"],
         "day_key": quota["day_key"],
         "model_preview": model_preview,
+        "is_platform_admin": is_super,
+        "unlimited_chat": bool(policy.get("unlimited_chat", False)),
         "cached_result_available": cached is not None,
         "cached_model": getattr(cached, "model", None) if cached else None,
         "cached_at": cached.created_at.isoformat() if cached and cached.created_at else None,
@@ -284,10 +314,12 @@ async def run_ai_auto_analysis(
     tenant_id = _resolve_tenant_uuid(user)
     cfg = await load_ai_runtime_config(session)
     tenant = await _load_tenant_row(session, tenant_id)
+    is_super = _is_platform_admin(user)
     policy = resolve_tenant_ai_auto_policy(
         getattr(tenant, "settings", None) if tenant else None,
         global_enabled=bool(cfg.get("enabled", False)),
         global_daily_limit=int(cfg.get("daily_limit_default", 2)),
+        is_platform_admin=is_super,
     )
     quota = await get_quota_status(session, tenant_id, policy["daily_limit"])
 
@@ -895,6 +927,7 @@ async def patch_ai_v3_document_evidence(
     clean_doc_id = document_id.strip()[:64]
     if not clean_doc_id:
         raise HTTPException(status_code=400, detail="Identifiant de document invalide.")
+    safe_file_path = _sanitize_evidence_file_path(payload.file_path)
 
     stmt_doc = select(OfferEvidenceDocument).where(
         OfferEvidenceDocument.tenant_id == tenant_id,
@@ -915,7 +948,7 @@ async def patch_ai_v3_document_evidence(
             ref_number=payload.ref_number,
             issued_at=payload.issued_at,
             expires_at=payload.expires_at,
-            file_path=payload.file_path,
+            file_path=safe_file_path,
             verified_by_email=user.email,
             notes=payload.notes,
         )
@@ -937,7 +970,7 @@ async def patch_ai_v3_document_evidence(
         if payload.expires_at is not None:
             doc_row.expires_at = payload.expires_at
         if payload.file_path is not None:
-            doc_row.file_path = payload.file_path
+            doc_row.file_path = safe_file_path
         if payload.notes is not None:
             doc_row.notes = payload.notes
         doc_row.verified_by_email = user.email

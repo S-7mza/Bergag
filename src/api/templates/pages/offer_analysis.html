@@ -5,6 +5,7 @@
 {% block head_scripts %}
 <script src="/static/js/core/markdown.js?v=20261217a"></script>
 <script src="/static/js/pages/offer_analysis.js?v=20261220b"></script>
+<script src="/static/js/components/agent_chat.js?v=20261220a" defer></script>
 {% endblock %}
 
 {% block content %}
@@ -702,4 +703,5 @@
         </div>
     </template>
 </div>
+{% include "partials/agent_chat_drawer.html" %}
 {% endblock %}

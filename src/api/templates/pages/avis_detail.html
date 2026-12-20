@@ -6,8 +6,9 @@
 {% block og_meta %}{{ og_tags | safe }}{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261220c"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261220d"></script>
 <script src="/static/js/pages/avis_detail.js?v=20261220a"></script>
+<script src="/static/js/components/agent_chat.js?v=20261220a" defer></script>
 {% endblock %}
 
 {% block content %}
@@ -386,5 +387,6 @@
 
     {% include "partials/share_modal.html" %}
     {% include "partials/radar_dossier_modals.html" %}
+    {% include "partials/agent_chat_drawer.html" %}
 </div>
 {% endblock %}

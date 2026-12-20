@@ -1,0 +1,8 @@
+{"id":"D-01","script":"latin","text":"Wach had AO fih visite des lieux obligatoire ?","expected_reply_script":"latin","must_keep_terms":["visite des lieux"],"needs_native_review":true}
+{"id":"D-02","script":"arabic","text":"واش خاصني نصيفط شهادة الضريبة مع العرض؟","expected_reply_script":"arabic","must_keep_terms":["attestation fiscale"],"needs_native_review":true}
+{"id":"D-03","script":"latin","text":"Ch7al l-marge li khasni n-dir f had BDC ?","expected_reply_script":"latin","must_keep_terms":["MAD"],"needs_native_review":true}
+{"id":"D-04","script":"arabic","text":"شنو هي الأوراق الناقصة فهاد الملف؟","expected_reply_script":"arabic","must_keep_terms":[],"needs_native_review":true}
+{"id":"D-05","script":"latin","text":"Kifach n-dir demande d'eclaircissement l-acheteur ?","expected_reply_script":"latin","must_keep_terms":["demande d'éclaircissement"],"needs_native_review":true}
+{"id":"D-06","script":"arabic","text":"واش هاد السوق بالموان ديزون ولا ميو ديزون؟","expected_reply_script":"arabic","must_keep_terms":["moins-disant","mieux-disant"],"needs_native_review":true}
+{"id":"D-07","script":"mixed","text":"Vérifie liya la caution provisoire f RC p.5","expected_reply_script":"mixed","must_keep_terms":["caution provisoire"],"needs_native_review":true}
+{"id":"D-08","script":"latin","text":"Chno far9 bin BDC w AO f l-qanoun ?","expected_reply_script":"latin","must_keep_terms":["BDC","AO"],"needs_native_review":true}

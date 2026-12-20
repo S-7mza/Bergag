@@ -43,6 +43,7 @@ window.BergagDossierMixin = function () {
         pipelineAction: '',
         aiAutoStatus: null,
         aiAutoLoading: false,
+        showManualPromptPreview: false,
         aiAutoRunning: false,
         aiAutoPhase: '',
         aiDraft: {
@@ -1826,6 +1827,7 @@ window.BergagDossierMixin = function () {
                 const res = await window.BergagAPI.post(`/api/tenders/${portalId}/ai-auto/run`, {
                     profile_name: activeProfile || null,
                     target_margin_pct: Number(this.targetMarginPct ?? 25),
+                    engine_version: 'v3',
                 });
                 const data = await res.json().catch(() => ({}));
                 if (data?.quota && this.aiAutoStatus) {
@@ -1843,23 +1845,31 @@ window.BergagDossierMixin = function () {
                             ...this.aiAutoStatus,
                             cached_result_available: true,
                             cached_model: data.model || this.aiAutoStatus.cached_model,
-                            available: (data.quota?.remaining ?? 0) > 0 || true,
+                            available: true,
                         };
                     }
-                    const modelTxt = data.model ? ` (${data.model})` : '';
+                    // Auto-check & apply all extracted proposals before redirecting to the dedicated analysis page
                     if (this.aiProposals?.has_proposals) {
+                        this.aiAutoPhase = 'Application automatique des chiffres & sections détectés…';
                         this._initAiProposalDraft(this.aiProposals);
-                        this.analysisWizardStep = 4;
-                        Alpine.store('app')?.showToast?.(
-                            data.cache_hit
-                                ? `⚡ Résultat en cache rechargé (quota non débité)${modelTxt}`
-                                : `⚡ Analyse automatique terminée${modelTxt} — vérifiez et appliquez les chiffres !`,
-                            'success'
-                        );
-                    } else {
-                        this.analysisWizardStep = 3;
-                        Alpine.store('app')?.showToast?.(`⚡ Synthèse enregistrée${modelTxt}.`, 'success');
+                        if (typeof this.triageAiProposals === 'function') {
+                            this.triageAiProposals('all');
+                        }
+                        try {
+                            await this.applyAiProposals();
+                        } catch (applyErr) {
+                            console.warn('[AutoAnalysis] auto-apply skipped:', applyErr);
+                        }
                     }
+                    this.analysisWizardOpen = false;
+                    this.aiValidationOpen = false;
+                    Alpine.store('app')?.showToast?.(
+                        data.cache_hit
+                            ? '⚡ Analyse en cache chargée — ouverture du rapport complet…'
+                            : '⚡ Analyse v3.0 terminée & appliquée — ouverture du rapport complet…',
+                        'success'
+                    );
+                    window.location.href = `/dossier/${portalId}/analyse`;
                     return;
                 }
                 // Automatic fallback to manual copy/paste prompt mode

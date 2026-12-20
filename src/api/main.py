@@ -43,6 +43,7 @@ from src.api.routes.company_profile import router as company_profile_router
 from src.api.routes.dce_ingest import router as dce_ingest_router
 from src.api.routes.ao_brief import router as ao_brief_router
 from src.api.routes.ai_auto import router as ai_auto_router
+from src.api.routes.agent_chat import router as agent_chat_router
 from src.api.routes.jobs import router as jobs_router
 from src.api.routes.preparation import router as preparation_router
 from src.api.routes.shares import router as shares_router
@@ -76,6 +77,11 @@ async def lifespan(app: FastAPI):
       in multi-worker Docker production, ARQ workers & dedicated scheduler own ingestion/scoring.
     """
     bg_tasks = []
+    if settings.jwt_secret_key == "bergag-procurement-secret-key-morocco-2026":
+        logger.warning(
+            "SECURITY: JWT_SECRET_KEY is using the default fallback value. "
+            "Set a strong random JWT_SECRET_KEY in production .env."
+        )
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         bg_tasks.append(asyncio.create_task(_startup_seed_users()))
         if settings.enable_in_web_background_tasks:
@@ -213,6 +219,7 @@ app.include_router(company_profile_router)
 app.include_router(dce_ingest_router)
 app.include_router(ao_brief_router)
 app.include_router(ai_auto_router)
+app.include_router(agent_chat_router)
 app.include_router(jobs_router)
 app.include_router(preparation_router)
 app.include_router(shares_router)

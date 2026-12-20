@@ -29,6 +29,15 @@ from src.models.ai_auto import (
     OfferEvidenceDocument,
     DEFAULT_AI_RUNTIME_CONFIG,
 )
+from src.models.agent import (
+    AgentThread,
+    AgentMessage,
+    AgentCitation,
+    AgentFeedback,
+    AgentKnowledgeGap,
+    AgentInjectionEvent,
+    LegalChunk,
+)
 
 __all__ = [
     "Base",
@@ -66,5 +75,12 @@ __all__ = [
     "AiAnalysisRun",
     "OfferEvidenceDocument",
     "DEFAULT_AI_RUNTIME_CONFIG",
+    "AgentThread",
+    "AgentMessage",
+    "AgentCitation",
+    "AgentFeedback",
+    "AgentKnowledgeGap",
+    "AgentInjectionEvent",
+    "LegalChunk",
 ]
 

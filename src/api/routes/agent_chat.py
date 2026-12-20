@@ -1,0 +1,351 @@
+"""FastAPI routes for the Bergag AO/BDC Expert Agent (Slice 1C — read-only, resumable SSE)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+from typing import Any, AsyncGenerator, Dict, List, Optional
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.api.auth import User, get_current_user, require_role
+from src.database.session import get_db_session
+from src.engine.agent.orchestrator import _serialize_message, run_agent_turn
+from src.engine.ai_runner import load_ai_runtime_config
+from src.models.agent import (
+    AgentCitation,
+    AgentFeedback,
+    AgentInjectionEvent,
+    AgentKnowledgeGap,
+    AgentMessage,
+    AgentThread,
+)
+
+router = APIRouter(tags=["Agent Chat"])
+
+
+class ThreadCreateRequest(BaseModel):
+    portal_id: Optional[int] = None
+    lot_num: Optional[int] = None
+    active_profile_slug: Optional[str] = Field(default=None, max_length=128)
+    title: Optional[str] = Field(default=None, max_length=255)
+
+
+class MessageCreateRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=2000)
+    idempotency_key: Optional[str] = Field(default=None, max_length=128)
+    quick_action_id: Optional[str] = Field(default=None, max_length=64)
+    viewport_hint: Optional[str] = Field(default=None, pattern="^(mobile|desktop)$")
+    active_profile_slug: Optional[str] = Field(default=None, max_length=128)
+    lot_num: Optional[int] = None
+
+
+class FeedbackCreateRequest(BaseModel):
+    rating: str = Field(..., pattern="^(up|down)$")
+    reason: Optional[str] = Field(default=None, max_length=255)
+    comment: Optional[str] = Field(default=None, max_length=1000)
+    flagged_for_review: bool = False
+
+
+def _resolve_tenant_uuid(user: User) -> uuid.UUID:
+    raw = getattr(user, "tenant_id", None)
+    if isinstance(raw, uuid.UUID):
+        return raw
+    return uuid.UUID(str(raw))
+
+
+def _resolve_user_uuid(user: User) -> uuid.UUID:
+    raw = getattr(user, "id", None)
+    if isinstance(raw, uuid.UUID):
+        return raw
+    return uuid.UUID(str(raw))
+
+
+async def _ensure_agent_enabled(session: AsyncSession, user: User, tenant_id: uuid.UUID) -> None:
+    if getattr(user, "is_platform_admin", False):
+        return
+    cfg = await load_ai_runtime_config(session)
+    if cfg.get("agent_enabled"):
+        return
+    allowlist = [str(t) for t in (cfg.get("agent_enabled_tenants") or [])]
+    if str(tenant_id) in allowlist:
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="L'assistant Bergag n'est pas encore activé pour cet espace.",
+    )
+
+
+def _serialize_thread(t: AgentThread) -> Dict[str, Any]:
+    return {
+        "id": str(t.id),
+        "portal_id": t.portal_id,
+        "lot_num": t.lot_num,
+        "active_profile_slug": t.active_profile_slug,
+        "profile_snapshot_hash": t.profile_snapshot_hash,
+        "scope_mode": t.scope_mode,
+        "title": t.title,
+        "active_language": t.active_language,
+        "message_count": t.message_count,
+        "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+    }
+
+
+@router.get("/api/agent/threads")
+async def list_agent_threads(
+    portal_id: Optional[int] = Query(None),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    tenant_id = _resolve_tenant_uuid(user)
+    user_id = _resolve_user_uuid(user)
+    stmt = select(AgentThread).where(
+        AgentThread.tenant_id == tenant_id,
+        AgentThread.user_id == user_id,
+        AgentThread.deleted_at.is_(None),
+    )
+    if portal_id is not None:
+        stmt = stmt.where(AgentThread.portal_id == portal_id)
+    stmt = stmt.order_by(desc(AgentThread.updated_at)).limit(30)
+    rows = (await session.execute(stmt)).scalars().all()
+    return {"threads": [_serialize_thread(r) for r in rows]}
+
+
+@router.post("/api/agent/threads")
+async def create_agent_thread(
+    payload: ThreadCreateRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    tenant_id = _resolve_tenant_uuid(user)
+    user_id = _resolve_user_uuid(user)
+    await _ensure_agent_enabled(session, user, tenant_id)
+
+    thread = AgentThread(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        portal_id=payload.portal_id,
+        lot_num=payload.lot_num,
+        active_profile_slug=payload.active_profile_slug or getattr(user, "default_profile", None),
+        scope_mode="offer" if payload.portal_id is not None else "general",
+        title=payload.title or (f"Offre #{payload.portal_id}" if payload.portal_id else "Discussion générale"),
+    )
+    session.add(thread)
+    await session.flush()
+    return {"thread": _serialize_thread(thread)}
+
+
+@router.delete("/api/agent/threads/{thread_id}")
+async def delete_agent_thread(
+    thread_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Cascade-delete thread transcript & summaries (does not affect approved bid documents)."""
+    tenant_id = _resolve_tenant_uuid(user)
+    user_id = _resolve_user_uuid(user)
+    stmt = select(AgentThread).where(
+        AgentThread.id == thread_id,
+        AgentThread.tenant_id == tenant_id,
+        AgentThread.user_id == user_id,
+    )
+    thread = (await session.execute(stmt)).scalar_one_or_none()
+    if thread is None:
+        raise HTTPException(status_code=404, detail="Conversation introuvable.")
+    await session.delete(thread)
+    await session.flush()
+    return {"deleted": True, "thread_id": str(thread_id)}
+
+
+@router.post("/api/agent/threads/{thread_id}/messages")
+async def send_agent_message_sse(
+    thread_id: uuid.UUID,
+    payload: MessageCreateRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    tenant_id = _resolve_tenant_uuid(user)
+    user_id = _resolve_user_uuid(user)
+    await _ensure_agent_enabled(session, user, tenant_id)
+
+    thread = (
+        await session.execute(
+            select(AgentThread).where(
+                AgentThread.id == thread_id,
+                AgentThread.tenant_id == tenant_id,
+                AgentThread.user_id == user_id,
+                AgentThread.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if thread is None:
+        raise HTTPException(status_code=404, detail="Conversation introuvable.")
+
+    if payload.lot_num is not None:
+        thread.lot_num = payload.lot_num
+
+    result = await run_agent_turn(
+        session,
+        thread=thread,
+        user=user,
+        tenant_id=tenant_id,
+        user_message=payload.content,
+        idempotency_key=payload.idempotency_key,
+        quick_action_id=payload.quick_action_id,
+        viewport_hint=payload.viewport_hint,
+        requested_profile_slug=payload.active_profile_slug,
+    )
+
+    async def _sse_stream() -> AsyncGenerator[str, None]:
+        def _ev(name: str, data: Any) -> str:
+            return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        if result.get("gate"):
+            yield _ev("gate", result["gate"])
+        asst = result.get("assistant_message")
+        if asst:
+            yield _ev("message", asst)
+        for cit in result.get("citations") or []:
+            yield _ev("citation", cit)
+        yield _ev("done", {"replayed": bool(result.get("replayed")), "disclaimer": "Indicatif — ne constitue pas un avis juridique."})
+
+    return StreamingResponse(_sse_stream(), media_type="text/event-stream")
+
+
+@router.get("/api/agent/messages/{message_id}")
+async def get_agent_message(
+    message_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Reload/resume message after mobile tab backgrounding or dropped SSE."""
+    tenant_id = _resolve_tenant_uuid(user)
+    msg = (
+        await session.execute(
+            select(AgentMessage).where(
+                AgentMessage.id == message_id,
+                AgentMessage.tenant_id == tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if msg is None:
+        raise HTTPException(status_code=404, detail="Message introuvable.")
+    cits = (
+        await session.execute(
+            select(AgentCitation).where(
+                AgentCitation.message_id == msg.id,
+                AgentCitation.tenant_id == tenant_id,
+            )
+        )
+    ).scalars().all()
+    return {
+        "message": _serialize_message(msg),
+        "citations": [
+            {
+                "id": str(c.id),
+                "source_type": c.source_type,
+                "source_ref": c.source_ref,
+                "page_or_article": c.page_or_article,
+                "excerpt_preview": c.excerpt_preview,
+                "verification_status": c.verification_status,
+                "verified": c.verified,
+            }
+            for c in cits
+        ],
+    }
+
+
+@router.get("/api/agent/sources/{citation_id}")
+async def get_agent_citation_source(
+    citation_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    tenant_id = _resolve_tenant_uuid(user)
+    cit = (
+        await session.execute(
+            select(AgentCitation).where(
+                AgentCitation.id == citation_id,
+                AgentCitation.tenant_id == tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if cit is None:
+        raise HTTPException(status_code=404, detail="Source introuvable.")
+    return {
+        "id": str(cit.id),
+        "source_type": cit.source_type,
+        "source_ref": cit.source_ref,
+        "page_or_article": cit.page_or_article,
+        "excerpt_preview": cit.excerpt_preview,
+        "verification_status": cit.verification_status,
+        "verified": cit.verified,
+    }
+
+
+@router.post("/api/agent/messages/{message_id}/feedback")
+async def submit_agent_feedback(
+    message_id: uuid.UUID,
+    payload: FeedbackCreateRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    tenant_id = _resolve_tenant_uuid(user)
+    user_id = _resolve_user_uuid(user)
+    msg = (
+        await session.execute(
+            select(AgentMessage).where(
+                AgentMessage.id == message_id,
+                AgentMessage.tenant_id == tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if msg is None:
+        raise HTTPException(status_code=404, detail="Message introuvable.")
+    fb = AgentFeedback(
+        message_id=msg.id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        rating=payload.rating,
+        reason=payload.reason,
+        comment=payload.comment,
+        flagged_for_review=payload.flagged_for_review,
+    )
+    session.add(fb)
+    await session.flush()
+    return {"saved": True, "feedback_id": str(fb.id)}
+
+
+@router.get("/api/admin/agent/telemetry")
+async def get_agent_telemetry(
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(require_role(["admin"])),
+) -> Dict[str, Any]:
+    tenant_id = _resolve_tenant_uuid(user)
+    msg_filter = [] if getattr(user, "is_platform_admin", False) else [AgentMessage.tenant_id == tenant_id]
+    inj_filter = [] if getattr(user, "is_platform_admin", False) else [AgentInjectionEvent.tenant_id == tenant_id]
+    gap_filter = [] if getattr(user, "is_platform_admin", False) else [AgentKnowledgeGap.tenant_id == tenant_id]
+
+    total_msgs = int((await session.execute(select(func.count(AgentMessage.id)).where(*msg_filter))).scalar() or 0)
+    refused_msgs = int(
+        (await session.execute(select(func.count(AgentMessage.id)).where(AgentMessage.status == "refused", *msg_filter))).scalar() or 0
+    )
+    total_cost = float((await session.execute(select(func.coalesce(func.sum(AgentMessage.cost_usd), 0.0)).where(*msg_filter))).scalar() or 0.0)
+    injection_count = int((await session.execute(select(func.count(AgentInjectionEvent.id)).where(*inj_filter))).scalar() or 0)
+    open_gaps = int(
+        (await session.execute(select(func.count(AgentKnowledgeGap.id)).where(AgentKnowledgeGap.status == "open", *gap_filter))).scalar() or 0
+    )
+    return {
+        "total_messages": total_msgs,
+        "refused_messages": refused_msgs,
+        "refusal_rate": round(refused_msgs / total_msgs, 4) if total_msgs else 0.0,
+        "total_cost_usd": round(total_cost, 6),
+        "injection_events": injection_count,
+        "open_knowledge_gaps": open_gaps,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }

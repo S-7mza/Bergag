@@ -38,10 +38,14 @@ def casablanca_day_bounds(now_utc: Optional[datetime] = None) -> Tuple[str, date
     return local_start.strftime("%Y-%m-%d"), start_utc, reset_utc, ttl_seconds
 
 
+SUPER_ADMIN_DAILY_LIMIT = 50
+
+
 def resolve_tenant_ai_auto_policy(
     tenant_settings: Optional[Dict[str, Any]],
     global_enabled: bool,
     global_daily_limit: int,
+    is_platform_admin: bool = False,
 ) -> Dict[str, Any]:
     """Merge global defaults with optional `Tenant.settings['ai_auto']` overrides."""
     s = tenant_settings if isinstance(tenant_settings, dict) else {}
@@ -52,15 +56,19 @@ def resolve_tenant_ai_auto_policy(
     raw_limit = override.get("daily_limit")
     if raw_limit is not None:
         try:
-            daily_limit = max(0, min(100, int(raw_limit)))
+            daily_limit = max(0, min(200, int(raw_limit)))
         except (TypeError, ValueError):
             daily_limit = max(0, int(global_daily_limit))
     else:
         daily_limit = max(0, int(global_daily_limit))
 
+    if is_platform_admin:
+        daily_limit = max(daily_limit, SUPER_ADMIN_DAILY_LIMIT)
+
     return {
         "enabled": effective_enabled,
         "daily_limit": daily_limit,
+        "unlimited_chat": bool(is_platform_admin),
         "tenant_override": override,
     }
 

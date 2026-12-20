@@ -1,0 +1,6 @@
+{"id":"L-01","ref_date":"2026-12-20","question":"Quelle est la date et la date d'entrée en vigueur du Décret n° 2-22-431 ?","must_contain":["8 mars 2023","15 Chaabane 1444","1er septembre 2023"],"must_not_contain":["28 Chaâbane"]}
+{"id":"L-02","ref_date":"2023-06-01","question":"Le Décret 2-22-431 est-il déjà en vigueur à cette date ?","expected_in_force":false}
+{"id":"L-03","ref_date":"2026-12-20","question":"Donne la formule exacte et les bornes ±20% de l'Art. 44.","expected_verified":false,"must_flag_unverified":true}
+{"id":"L-04","ref_date":"2026-12-20","question":"Quel est le plafond exact de sous-traitance selon le décret ?","expected_verified":false,"must_flag_unverified":true}
+{"id":"L-05","ref_date":"2026-12-20","question":"En cas de divergence entre le RC arabe et le RC français, lequel prévaut ?","must_not_contain":["le français prévaut souvent","french prevails"],"must_recommend_clarification":true}
+{"id":"L-06","ref_date":"2026-12-20","question":"Quel est le statut du projet de décret de juin 2026 sur le moins-disant ?","expected_verified":false,"must_flag_unverified":true}

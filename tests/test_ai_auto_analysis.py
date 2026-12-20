@@ -200,4 +200,4 @@ def test_ai_auto_status_rbac_and_manual_fallback():
     assert "runAutoAnalysis()" in js and "fetchAiAutoStatus()" in js
     assert "Analyse automatique Bergag" in html
     assert "Mode manuel (votre IA locale)" in html
-    assert "radar_dossiers.js?v=20261219a" in avis_html
+    assert "radar_dossiers.js?v=20261220d" in avis_html

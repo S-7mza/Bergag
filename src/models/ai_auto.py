@@ -57,6 +57,16 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "v3_max_output_tokens_stage2": 2200,
     "legal_verification_date": "2026-12-20",
     "ev_multiple": 1.0,
+    # Bergag AO/BDC Expert Agent feature flags (Slice 1A — default OFF until evals pass)
+    "agent_enabled": False,
+    "agent_enabled_tenants": [],
+    "agent_gate_model": "gemini-3.5-flash-lite",
+    "agent_answer_model": "gemini-3.5-flash-lite",
+    "agent_fallback_model": "gemini-3.5-flash-lite",
+    "agent_prompt_version": "v1.1",
+    "agent_provisional_daily_usd_cap": 1.0,
+    # Moving-law regime switch (June 2026 draft decree watch): "mieux_disant" | "moins_disant"
+    "ao_award_regime": "mieux_disant",
     "price_in_per_1m": {
         "gemini-3.5-flash-lite": 0.10,
         "gemini-2.5-flash-lite": 0.10,

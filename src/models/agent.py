@@ -1,0 +1,268 @@
+"""ORM models for the Bergag AO/BDC Expert Agent (Slice 1 foundation).
+
+All tenant-owned tables carry `tenant_id` and are enforced by PostgreSQL
+FORCE ROW LEVEL SECURITY (see `alembic/versions/032_agent_foundation_and_rls_fix.py`).
+All JSON columns use `JSON().with_variant(JSONB, "postgresql")` for SQLite test parity.
+"""
+
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional
+import uuid
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.models.base import Base, TimestampMixin
+from src.models.tenant import DEFAULT_TENANT_ID
+
+# Portable JSON type (JSONB in PostgreSQL, JSON in SQLite test environments)
+JSONType = JSON().with_variant(JSONB, "postgresql")
+
+
+class AgentThread(Base, TimestampMixin):
+    """Per-user, per-tenant conversation thread (offer-scoped or general dashboard)."""
+
+    __tablename__ = "agent_threads"
+    __table_args__ = (
+        Index("idx_agent_threads_tenant_user_portal", "tenant_id", "user_id", "portal_id"),
+        Index("idx_agent_threads_tenant_updated", "tenant_id", "updated_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    portal_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True, index=True)
+    lot_num: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Persistent 3-layer profile pinning (prevents forgetting who is speaking across threads)
+    active_profile_slug: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    profile_snapshot_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    scope_mode: Mapped[str] = mapped_column(String(24), default="offer", nullable=False)
+    title: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    active_language: Mapped[str] = mapped_column(String(16), default="fr", nullable=False)
+    rolling_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    summary_up_to_msg_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), nullable=True)
+    message_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AgentMessage(Base, TimestampMixin):
+    """Append-only message, resumable streaming state, and token/cost ledger per turn."""
+
+    __tablename__ = "agent_messages"
+    __table_args__ = (
+        UniqueConstraint("thread_id", "idempotency_key", name="uq_agent_messages_thread_idempotency"),
+        Index("idx_agent_messages_thread_created", "thread_id", "created_at"),
+        Index("idx_agent_messages_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_threads.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)  # user | assistant | system
+    content: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    language: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    script: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    # Pure formatting/brevity hint ("mobile" | "desktop"); never used as a trust signal
+    viewport_hint: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    gate_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
+    # streaming | done | error | cancelled | refused
+    status: Mapped[str] = mapped_column(String(24), default="done", nullable=False)
+    model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    prompt_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    thinking_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cached_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AgentCitation(Base, TimestampMixin):
+    """Grounded citation record attached to an assistant message."""
+
+    __tablename__ = "agent_citations"
+    __table_args__ = (
+        Index("idx_agent_citations_message", "message_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_messages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    # v3_section | law | dce | radar | evidence | calc
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    page_or_article: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    excerpt_preview: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # VERIFIED | PENDING_REVIEW | INDICATIF | UNVERIFIED
+    verification_status: Mapped[str] = mapped_column(String(24), default="INDICATIF", nullable=False)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class AgentFeedback(Base, TimestampMixin):
+    """User thumbs up/down feedback and expert-review flags."""
+
+    __tablename__ = "agent_feedback"
+    __table_args__ = (
+        Index("idx_agent_feedback_tenant_flagged", "tenant_id", "flagged_for_review"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_messages.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    rating: Mapped[str] = mapped_column(String(16), nullable=False)  # up | down
+    reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    comment: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    flagged_for_review: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class AgentKnowledgeGap(Base, TimestampMixin):
+    """Questions the agent could not answer with grounded sources."""
+
+    __tablename__ = "agent_knowledge_gaps"
+    __table_args__ = (
+        Index("idx_agent_gaps_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    portal_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True, index=True)
+    category: Mapped[str] = mapped_column(String(48), default="general", nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    missing_info: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="open", nullable=False)
+
+
+class AgentInjectionEvent(Base, TimestampMixin):
+    """Security telemetry log for suspected prompt injections, scope blocks, and path probes."""
+
+    __tablename__ = "agent_injection_events"
+    __table_args__ = (
+        Index("idx_agent_injection_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    thread_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_threads.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    message_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_messages.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    kind: Mapped[str] = mapped_column(String(48), nullable=False)
+    details_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONType, nullable=True)
+
+
+class LegalChunk(Base, TimestampMixin):
+    """Shared public Moroccan procurement legal corpus (dated, source-linked, review-flagged)."""
+
+    __tablename__ = "legal_chunks"
+    __table_args__ = (
+        Index("idx_legal_chunks_source_dates", "source_id", "in_force_from", "in_force_to"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    source_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    source_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    article: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    section_title: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    version: Mapped[str] = mapped_column(String(32), default="1.0", nullable=False)
+    in_force_from: Mapped[Optional[date]] = mapped_column(Date, nullable=True, index=True)
+    in_force_to: Mapped[Optional[date]] = mapped_column(Date, nullable=True, index=True)
+    language: Mapped[str] = mapped_column(String(16), default="fr", nullable=False)
+    authority_level: Mapped[str] = mapped_column(String(32), default="SECONDARY", nullable=False)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    verification_status: Mapped[str] = mapped_column(String(24), default="PENDING_REVIEW", nullable=False)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    reviewed_at: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    topic_tags: Mapped[List[str]] = mapped_column(JSONType, default=list, nullable=False)
+    source_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)

@@ -1,0 +1,390 @@
+"""Intent-routed read-only tool runtime (Slice 1C).
+
+Rules:
+- Never send all tool schemas on every turn; select a 3-5 tool subset by gate intent.
+- `tenant_id`, `user_id`, `role`, `allowed_profiles`, and `active_profile_slug` are
+  injected server-side via `ToolContext` — never exposed in model argument schemas.
+- Strict Pydantic v2 validation (`extra="forbid"`).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from typing import Any, Callable, Coroutine, Dict, List, Optional, Set, Type
+from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import desc, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.engine.agent.glossary import expand_query_terms
+from src.engine.agent.law_config import search_legal_rules
+from src.models.agent import AgentKnowledgeGap
+from src.models.ai_auto import AiAnalysisRun, OfferEvidenceDocument
+from src.models.preparation import TenderPreparation
+from src.models.tender import AoDetail, Buyer, LineItem, Tender
+
+MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
+
+
+@dataclass
+class ToolContext:
+    tenant_id: Any
+    user_id: Any
+    role: str
+    allowed_profiles: List[str]
+    active_profile_slug: Optional[str]
+    portal_id: Optional[int]
+    lot_num: Optional[int]
+    session: AsyncSession
+    ref_date: Optional[date] = None
+    retrieved_source_refs: Set[str] = field(default_factory=set)
+    collected_citations: List[Dict[str, Any]] = field(default_factory=list)
+
+
+class _StrictArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class OfferIdArgs(_StrictArgs):
+    portal_id: int
+
+
+class V3SectionArgs(_StrictArgs):
+    portal_id: int
+    section_id: str = Field(..., min_length=2, max_length=64)
+
+
+class LawSearchArgs(_StrictArgs):
+    query: str = Field(..., min_length=2, max_length=300)
+    top_k: int = Field(default=4, ge=1, le=6)
+
+
+class SearchOffersArgs(_StrictArgs):
+    query: str = Field(..., min_length=2, max_length=160)
+    limit: int = Field(default=5, ge=1, le=8)
+
+
+class PricingScenarioArgs(_StrictArgs):
+    portal_id: int
+    target_margin_pct: float = Field(default=25.0, ge=5.0, le=60.0)
+
+
+class LogGapArgs(_StrictArgs):
+    question: str = Field(..., min_length=4, max_length=500)
+    category: str = Field(default="general", max_length=48)
+    missing_info: Optional[str] = Field(default=None, max_length=400)
+
+
+# Intent -> strictly minimal tool subset (saves 1.5k–2.5k schema tokens per turn!)
+INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
+    "offer_qa": ["get_offer_summary", "get_v3_section", "get_evidence_register", "compute_deadlines_timeline"],
+    "dce_clause": ["get_offer_summary", "get_v3_section", "get_evidence_register", "search_law"],
+    "pricing": ["get_offer_summary", "compute_pricing_scenarios", "get_v3_section"],
+    "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
+    "validator": ["get_offer_summary", "get_evidence_register", "get_preparation_state", "compute_deadlines_timeline"],
+    "radar_qa": ["search_offers", "get_offer_summary"],
+    "doc_generate": ["get_offer_summary", "get_preparation_state", "get_evidence_register"],
+    "doc_edit": ["get_offer_summary", "get_preparation_state"],
+    "mixed": ["get_offer_summary", "search_law", "get_v3_section"],
+    "app_help": [],
+    "smalltalk": [],
+    "other": [],
+}
+
+
+def get_tool_subset(intent: str) -> List[str]:
+    return list(INTENT_TOOL_SUBSETS.get(intent, ["get_offer_summary", "search_law"]))
+
+
+async def _tool_get_offer_summary(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
+    stmt = select(Tender).where(Tender.portal_id == args.portal_id)
+    tender = (await ctx.session.execute(stmt)).scalar_one_or_none()
+    if tender is None:
+        return {"found": False, "portal_id": args.portal_id}
+
+    buyer_name = None
+    if getattr(tender, "buyer_id", None):
+        b = (await ctx.session.execute(select(Buyer).where(Buyer.id == tender.buyer_id))).scalar_one_or_none()
+        buyer_name = getattr(b, "official_name", None) if b is not None else None
+
+    ao = (await ctx.session.execute(select(AoDetail).where(AoDetail.tender_id == args.portal_id))).scalar_one_or_none()
+    items = (await ctx.session.execute(select(LineItem).where(LineItem.tender_id == args.portal_id).order_by(LineItem.item_order))).scalars().all()
+
+    ref = f"offer:{args.portal_id}"
+    ctx.retrieved_source_refs.add(ref)
+    ctx.collected_citations.append({
+        "source_type": "v3_section",
+        "source_ref": ref,
+        "page_or_article": "Fiche consultation",
+        "excerpt_preview": f"{tender.reference or args.portal_id} — {tender.title[:160]}",
+        "verification_status": "VERIFIED",
+        "verified": True,
+    })
+
+    deadline_local = None
+    if tender.deadline_at is not None:
+        dt = tender.deadline_at
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        deadline_local = dt.astimezone(MOROCCO_TZ).strftime("%Y-%m-%d %H:%M (%Z)")
+
+    return {
+        "found": True,
+        "portal_id": tender.portal_id,
+        "source_type": tender.source_type,
+        "reference": tender.reference,
+        "title": tender.title,
+        "buyer": buyer_name,
+        "deadline_casablanca": deadline_local,
+        "status": tender.status,
+        "active_lot": ctx.lot_num,
+        "estimation_mad": float(ao.estimation_mad) if (ao and getattr(ao, "estimation_mad", None) is not None) else None,
+        "line_items_count": len(items),
+        "line_items_preview": [
+            {"n": idx, "designation": it.designation[:100], "qty": float(it.quantity or 0), "unit": it.unit}
+            for idx, it in enumerate(items[:10], start=1)
+        ],
+    }
+
+
+async def _tool_get_v3_section(ctx: ToolContext, args: V3SectionArgs) -> Dict[str, Any]:
+    stmt = (
+        select(AiAnalysisRun)
+        .where(
+            AiAnalysisRun.tenant_id == ctx.tenant_id,
+            AiAnalysisRun.portal_id == args.portal_id,
+            AiAnalysisRun.status == "ok",
+        )
+        .order_by(desc(AiAnalysisRun.created_at))
+        .limit(1)
+    )
+    run = (await ctx.session.execute(stmt)).scalar_one_or_none()
+    if run is None or not isinstance(run.result_json, dict):
+        return {"found": False, "portal_id": args.portal_id, "reason": "no_analysis_run"}
+
+    report = run.result_json
+    full_sections = ((report.get("full_report") or {}).get("sections") or [])
+    target = args.section_id.strip().lower()
+    matched = next((s for s in full_sections if str(s.get("section_id") or "").lower() == target), None)
+    if matched is None:
+        return {
+            "found": False,
+            "available_sections": [s.get("section_id") for s in full_sections if isinstance(s, dict)],
+        }
+
+    ref = f"v3:{args.portal_id}:{matched.get('section_id')}"
+    ctx.retrieved_source_refs.add(ref)
+    ctx.collected_citations.append({
+        "source_type": "v3_section",
+        "source_ref": ref,
+        "page_or_article": matched.get("title") or args.section_id,
+        "excerpt_preview": str(matched.get("short_answer") or "")[:200],
+        "verification_status": "INDICATIF",
+        "verified": False,
+    })
+    return {
+        "found": True,
+        "schema_version": run.schema_version,
+        "section": matched,
+    }
+
+
+async def _tool_get_evidence_register(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
+    stmt = select(OfferEvidenceDocument).where(
+        OfferEvidenceDocument.tenant_id == ctx.tenant_id,
+        OfferEvidenceDocument.portal_id == args.portal_id,
+    )
+    rows = (await ctx.session.execute(stmt)).scalars().all()
+    ref = f"evidence:{args.portal_id}"
+    ctx.retrieved_source_refs.add(ref)
+    return {
+        "count": len(rows),
+        "documents": [
+            {
+                "document_id": r.document_id,
+                "document_name": r.document_name,
+                "category": r.category,
+                "requirement_status": r.requirement_status,
+                "evidence_status": r.evidence_status,
+                "expires_at": r.expires_at,
+            }
+            for r in rows[:40]
+        ],
+    }
+
+
+async def _tool_get_preparation_state(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
+    stmt = select(TenderPreparation).where(
+        TenderPreparation.tenant_id == ctx.tenant_id,
+        TenderPreparation.portal_id == args.portal_id,
+    )
+    prep = (await ctx.session.execute(stmt)).scalar_one_or_none()
+    if prep is None:
+        return {"found": False, "portal_id": args.portal_id}
+    ref = f"prep:{args.portal_id}"
+    ctx.retrieved_source_refs.add(ref)
+    checklist = prep.checklist or []
+    done_cnt = sum(1 for c in checklist if isinstance(c, dict) and c.get("done"))
+    return {
+        "found": True,
+        "checklist_done": done_cnt,
+        "checklist_total": len(checklist),
+        "sourcing_items_count": len(prep.sourcing_items or []),
+        "notes_preview": (prep.notes or "")[:300],
+    }
+
+
+async def _tool_search_law(ctx: ToolContext, args: LawSearchArgs) -> Dict[str, Any]:
+    expanded = expand_query_terms(args.query)
+    hits = search_legal_rules(args.query, ref_date=ctx.ref_date, top_k=args.top_k, expanded_terms=expanded)
+    for h in hits:
+        ref = h["id"]
+        ctx.retrieved_source_refs.add(ref)
+        ctx.collected_citations.append({
+            "source_type": "law",
+            "source_ref": ref,
+            "page_or_article": h.get("article") or h.get("source_name"),
+            "excerpt_preview": str(h.get("text") or "")[:240],
+            "verification_status": h["verification_status"],
+            "verified": bool(h["verified"]),
+        })
+    return {
+        "ref_date": ctx.ref_date.isoformat() if ctx.ref_date else None,
+        "expanded_terms": expanded,
+        "results": hits,
+    }
+
+
+async def _tool_search_offers(ctx: ToolContext, args: SearchOffersArgs) -> Dict[str, Any]:
+    pattern = f"%{args.query.strip()}%"
+    stmt = (
+        select(Tender)
+        .where(or_(Tender.title.ilike(pattern), Tender.reference.ilike(pattern)))
+        .order_by(desc(Tender.published_at))
+        .limit(args.limit)
+    )
+    rows = (await ctx.session.execute(stmt)).scalars().all()
+    for r in rows:
+        ctx.retrieved_source_refs.add(f"offer:{r.portal_id}")
+    return {
+        "count": len(rows),
+        "offers": [
+            {
+                "portal_id": r.portal_id,
+                "source_type": r.source_type,
+                "reference": r.reference,
+                "title": r.title[:120],
+                "status": r.status,
+            }
+            for r in rows
+        ],
+    }
+
+
+async def _tool_compute_pricing_scenarios(ctx: ToolContext, args: PricingScenarioArgs) -> Dict[str, Any]:
+    """Deterministic `indicatif` pricing snapshot based on latest v3/prep line items."""
+    stmt = (
+        select(AiAnalysisRun)
+        .where(
+            AiAnalysisRun.tenant_id == ctx.tenant_id,
+            AiAnalysisRun.portal_id == args.portal_id,
+            AiAnalysisRun.status == "ok",
+        )
+        .order_by(desc(AiAnalysisRun.created_at))
+        .limit(1)
+    )
+    run = (await ctx.session.execute(stmt)).scalar_one_or_none()
+    ref = f"calc:pricing:{args.portal_id}"
+    ctx.retrieved_source_refs.add(ref)
+    if run is None or not isinstance(run.result_json, dict):
+        return {"found": False, "label": "indicatif — aucune analyse disponible"}
+
+    comm = run.result_json.get("commercial_analysis") or {}
+    scenarios = comm.get("scenarios") or {}
+    ctx.collected_citations.append({
+        "source_type": "calc",
+        "source_ref": ref,
+        "page_or_article": "Calcul déterministe (indicatif)",
+        "excerpt_preview": f"Marge cible {args.target_margin_pct}% — données issues de la dernière analyse.",
+        "verification_status": "INDICATIF",
+        "verified": False,
+    })
+    return {
+        "found": True,
+        "label": "indicatif — à confirmer avec devis fournisseurs",
+        "target_margin_pct": args.target_margin_pct,
+        "scenarios": scenarios,
+    }
+
+
+async def _tool_compute_deadlines_timeline(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
+    tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == args.portal_id))).scalar_one_or_none()
+    if tender is None or tender.deadline_at is None:
+        return {"found": False, "portal_id": args.portal_id}
+    dl = tender.deadline_at
+    if dl.tzinfo is None:
+        dl = dl.replace(tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    delta_hours = round((dl - now).total_seconds() / 3600.0, 1)
+    ref = f"calc:deadline:{args.portal_id}"
+    ctx.retrieved_source_refs.add(ref)
+    return {
+        "found": True,
+        "deadline_casablanca": dl.astimezone(MOROCCO_TZ).strftime("%Y-%m-%d %H:%M (%Z)"),
+        "hours_remaining": delta_hours,
+        "days_remaining": round(delta_hours / 24.0, 1),
+        "expired": delta_hours <= 0,
+    }
+
+
+async def _tool_log_knowledge_gap(ctx: ToolContext, args: LogGapArgs) -> Dict[str, Any]:
+    row = AgentKnowledgeGap(
+        tenant_id=ctx.tenant_id,
+        portal_id=ctx.portal_id,
+        category=args.category,
+        question=args.question,
+        missing_info=args.missing_info,
+        status="open",
+    )
+    ctx.session.add(row)
+    await ctx.session.flush()
+    return {"logged": True, "gap_id": str(row.id)}
+
+
+TOOL_REGISTRY: Dict[str, tuple[Type[_StrictArgs], str, Callable[[ToolContext, Any], Coroutine[Any, Any, Dict[str, Any]]]]] = {
+    "get_offer_summary": (OfferIdArgs, "Compact header, buyer, dates, estimation, and line items for a tender.", _tool_get_offer_summary),
+    "get_v3_section": (V3SectionArgs, "Fetch one section of the latest Bergag Analysis Engine v3.0 report.", _tool_get_v3_section),
+    "get_evidence_register": (OfferIdArgs, "Read the 4+1 category evidence status register for a tender.", _tool_get_evidence_register),
+    "get_preparation_state": (OfferIdArgs, "Read checklist/sourcing summary from TenderPreparation.", _tool_get_preparation_state),
+    "search_law": (LawSearchArgs, "Search dated Moroccan procurement rules (filtered by tender date, preserving verified flag).", _tool_search_law),
+    "search_offers": (SearchOffersArgs, "Search tenders by title or reference.", _tool_search_offers),
+    "compute_pricing_scenarios": (PricingScenarioArgs, "Return deterministic 'indicatif' pricing scenarios from latest analysis.", _tool_compute_pricing_scenarios),
+    "compute_deadlines_timeline": (OfferIdArgs, "Compute exact Africa/Casablanca countdown to submission deadline.", _tool_compute_deadlines_timeline),
+    "log_knowledge_gap": (LogGapArgs, "Log an unanswered question in the internal knowledge-gap queue.", _tool_log_knowledge_gap),
+}
+
+
+def build_tool_schemas(tool_names: List[str]) -> List[Dict[str, Any]]:
+    schemas: List[Dict[str, Any]] = []
+    for name in tool_names:
+        entry = TOOL_REGISTRY.get(name)
+        if not entry:
+            continue
+        args_model, desc_text, _ = entry
+        schemas.append({
+            "name": name,
+            "description": desc_text,
+            "parameters": args_model.model_json_schema(),
+        })
+    return schemas
+
+
+async def execute_tool(name: str, raw_args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    entry = TOOL_REGISTRY.get(name)
+    if entry is None:
+        return {"error": f"Unknown tool: {name}"}
+    args_model, _, fn = entry
+    validated = args_model.model_validate(raw_args or {})
+    return await fn(ctx, validated)
