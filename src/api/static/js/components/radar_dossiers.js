@@ -657,8 +657,9 @@ window.BergagDossierMixin = function () {
         },
 
         openAiAnalysisResults() {
-            if (this.aoBriefSummary && String(this.aoBriefSummary).trim().length > 0) {
-                this.openTextStudio('synthesis', 'read');
+            const portalId = this.tender?.portal_id || this.portalId;
+            if (portalId && (this.aoBriefSummary && String(this.aoBriefSummary).trim().length > 0)) {
+                window.location.href = `/dossier/${portalId}/analyse`;
                 return;
             }
             if (this.aiProposals?.has_proposals && typeof this.openAiValidationModal === 'function') {

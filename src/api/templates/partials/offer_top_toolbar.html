@@ -35,7 +35,7 @@
     <div class="flex items-center justify-between sm:justify-end gap-1.5 w-full sm:w-auto">
         <div class="flex items-center gap-1.5">
             <button type="button" @click="hasAiAnalysis ? openAiAnalysisResults() : runFullOfferAnalysis()" :disabled="fullAnalysisRunning"
-                    :title="hasAiAnalysis ? 'Consulter les résultats Markdown de l\'Étude IA' : 'Préparer pièces/OCR et lancer l\'Étude IA'"
+                    :title="hasAiAnalysis ? 'Ouvrir le rapport complet d\'Étude IA (v3.0)' : 'Préparer pièces/OCR et lancer l\'Étude IA'"
                     class="px-2.5 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0 disabled:opacity-60 transition-all"
                     :class="(hasAiAnalysis || pipelineAction === 'in_preparation')
                         ? 'bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300'
