@@ -10,6 +10,7 @@ Ensures Moustashar ALWAYS knows whether an offer analysis has been run:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
@@ -304,13 +305,25 @@ async def ensure_analysis_opening_message(
     if existing is not None:
         return existing
 
-    brief_md = build_analysis_opening_brief(
-        run_row,
-        portal_id=thread.portal_id,
-        source_type=eff_source,
-        main_category=main_cat,
-        title_fallback=t_title,
-    )
+    try:
+        brief_md = build_analysis_opening_brief(
+            run_row,
+            portal_id=thread.portal_id,
+            source_type=eff_source,
+            main_category=main_cat,
+            title_fallback=t_title,
+        )
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "opening brief build failed portal_id=%s run_id=%s — using fallback", thread.portal_id, run_row.id
+        )
+        _u = build_analysis_urls(thread.portal_id, eff_source)
+        brief_md = (
+            f"### Synthèse de l'analyse — {'AO' if eff_source.lower() == 'ao' else 'BDC'} #{thread.portal_id}\n\n"
+            "L'analyse est terminée. Le résumé détaillé n'a pas pu être généré automatiquement ; "
+            f"consultez le [rapport complet]({_u['results_url']}) ou posez-moi vos questions "
+            "sur les risques, les prix et les documents à préparer."
+        )
     urls = build_analysis_urls(thread.portal_id, eff_source)
 
     msg = AgentMessage(

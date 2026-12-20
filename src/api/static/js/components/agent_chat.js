@@ -457,7 +457,7 @@
       <div class="text-[12.5px] mt-1 leading-snug" style="color: var(--chat-muted);">${escapeHtml(errInfo.message || "Incident technique.")}</div>
       <div class="mt-2.5 flex flex-wrap items-center gap-2">
         ${errInfo.retryable && lastUserPrompt ? `<button type="button" data-retry class="text-[11.5px] font-semibold px-3 py-1 rounded-lg" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Réessayer</button>` : ""}
-        ${portalId ? `<a href="/dossier/${portalId}/analyse" class="text-[11.5px] font-semibold px-2.5 py-1 rounded-lg" style="background: var(--chat-elevated); color: var(--chat-text); border: 1px solid var(--chat-border);">Rapport v3.0</a>` : ""}
+        ${portalId ? `<a href="/dossier/${portalId}/analyse" class="text-[11.5px] font-semibold px-2.5 py-1 rounded-lg" style="background: var(--chat-elevated); color: var(--chat-text); border: 1px solid var(--chat-border);">Rapport complet</a>` : ""}
         ${refHtml}
       </div>
     `;
@@ -594,7 +594,7 @@
       analysisBar.classList.remove("hidden");
     } else {
       const v = cta.verdict ? ` · ${cta.verdict}` : "";
-      analysisLabel.textContent = `Analyse ${cta.schema_version || "v3.0"}${v}`;
+      analysisLabel.textContent = `Analyse terminée${v}`;
       analysisBtn.textContent = "Voir résultats →";
       analysisBtn.dataset.mode = "open";
       analysisBar.classList.remove("hidden");
@@ -806,7 +806,10 @@
         credentials: "same-origin",
         headers: authHeaders(),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        console.warn("Moustashar history load failed", res.status);
+        return;
+      }
       const data = await res.json();
       const msgs = Array.isArray(data.messages) ? data.messages : [];
       if (!msgs.length) {
