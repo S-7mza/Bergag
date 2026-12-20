@@ -4,7 +4,7 @@
 
 {% block head_scripts %}
 <script src="/static/js/core/markdown.js?v=20261217a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261220a"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261220b"></script>
 {% endblock %}
 
 {% block content %}
@@ -334,13 +334,13 @@
                             <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-2">
                                 <h2 class="text-sm font-bold text-white">⚖️ Cadre Légal &amp; Procédure</h2>
                                 <div class="grid grid-cols-2 gap-2 text-xs">
-                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800" title="Bon de commande encadré par l'Article 91 du Décret n° 2-22-431 (plafond 500 000 DH TTC/an par nature et par ordonnateur).">
                                         <span class="block text-[10px] text-slate-400">Procédure</span>
-                                        <span class="font-semibold text-slate-100" x-text="compliance.applicable_procedure || '—'"></span>
+                                        <span class="font-semibold text-slate-100" x-text="procedureLabel(compliance.applicable_procedure)"></span>
                                     </div>
-                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                                    <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800" title="Indique si les plis doivent être déposés sur marchespublics.gov.ma (Arrêté 1692-23) ou physiquement.">
                                         <span class="block text-[10px] text-slate-400">Mode de dépôt</span>
-                                        <span class="font-semibold text-slate-100" x-text="compliance.submission_route || '—'"></span>
+                                        <span class="font-semibold text-slate-100" x-text="routeLabel(compliance.submission_route)"></span>
                                     </div>
                                     <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
                                         <span class="block text-[10px] text-slate-400">Attribution</span>
@@ -357,15 +357,15 @@
                                 <div class="grid grid-cols-2 gap-2 text-xs">
                                     <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
                                         <span class="block text-[10px] text-slate-400">Adéquation profil</span>
-                                        <span class="font-semibold text-slate-100" x-text="eligibility.activity_match || '—'"></span>
+                                        <span class="font-semibold text-slate-100" x-text="matchLabel(eligibility.activity_match)"></span>
                                     </div>
                                     <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
                                         <span class="block text-[10px] text-slate-400">Risque réglementaire</span>
-                                        <span class="font-semibold text-slate-100" x-text="eligibility.regulatory_eligibility || '—'"></span>
+                                        <span class="font-semibold text-slate-100" x-text="riskLevelLabel(eligibility.regulatory_eligibility)"></span>
                                     </div>
                                     <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
                                         <span class="block text-[10px] text-slate-400">Partenaire requis</span>
-                                        <span class="font-semibold text-slate-100" x-text="eligibility.partner_required ? 'Oui' : 'Non'"></span>
+                                        <span class="font-semibold text-slate-100" x-text="eligibility.partner_required ? 'Oui (cotraitance recommandée)' : 'Non'"></span>
                                     </div>
                                     <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
                                         <span class="block text-[10px] text-slate-400">Statut dépôt</span>
@@ -401,8 +401,8 @@
                                                 <template x-for="(doc, dIdx) in grp.items" :key="grp.key + '-' + dIdx">
                                                     <tr class="hover:bg-slate-800/30">
                                                         <td class="px-3 py-2.5 font-semibold text-slate-100" x-text="doc.document_name"></td>
-                                                        <td class="px-3 py-2.5 text-slate-400" x-text="doc.responsible_party || '—'"></td>
-                                                        <td class="px-3 py-2.5 text-slate-300" x-text="doc.requirement_status || '—'"></td>
+                                                        <td class="px-3 py-2.5 text-slate-400" x-text="partyLabel(doc.responsible_party)"></td>
+                                                        <td class="px-3 py-2.5 text-slate-300" x-text="reqStatusLabel(doc.requirement_status)"></td>
                                                         <td class="px-3 py-2.5 text-right">
                                                             <template x-if="canEditEvidence">
                                                                 <select :value="doc.evidence_status"
@@ -410,13 +410,12 @@
                                                                         @change="updateDocumentStatus(doc, $event.target.value, grp.key)"
                                                                         class="px-2 py-1 rounded-lg bg-slate-950 border text-[11px] font-semibold outline-none"
                                                                         :class="evidenceClass(doc.evidence_status)">
-                                                                    <option value="VERIFIED">Vérifiée</option>
-                                                                    <option value="AVAILABLE">Disponible</option>
-                                                                    <option value="PENDING">En attente</option>
-                                                                    <option value="MISSING">Manquante</option>
-                                                                    <option value="EXPIRED">Expirée</option>
-                                                                    <option value="NOT_VERIFIED">Non vérifiée</option>
-                                                                    <option value="NOT_REQUIRED">Non requise</option>
+                                                                    <option value="PROVIDED_AND_VALID">Fournie &amp; valide</option>
+                                                                    <option value="NOT_PROVIDED">Non fournie</option>
+                                                                    <option value="PROVIDED_BUT_INCOMPLETE">Incomplète</option>
+                                                                    <option value="PROVIDED_BUT_EXPIRED">Expirée</option>
+                                                                    <option value="PROVIDED_BUT_SCOPE_MISMATCH">Hors périmètre</option>
+                                                                    <option value="NOT_APPLICABLE">Non applicable</option>
                                                                 </select>
                                                             </template>
                                                             <template x-if="!canEditEvidence">
@@ -555,10 +554,10 @@
                                                 <span class="font-mono text-[10px] text-slate-400" x-text="rk.risk_id"></span>
                                                 <span class="px-2 py-0.5 rounded-full border text-[10px] font-bold"
                                                       :class="severityClass(rk.severity)"
-                                                      x-text="rk.severity"></span>
-                                                <span class="text-xs font-bold text-white" x-text="rk.category"></span>
+                                                      x-text="riskLevelLabel(rk.severity)"></span>
+                                                <span class="text-xs font-bold text-white" x-text="riskCategoryLabel(rk.category)"></span>
                                             </div>
-                                            <span class="text-[10px] text-slate-400" x-text="'Resp. : ' + (rk.owner || '—')"></span>
+                                            <span class="text-[10px] text-slate-400" x-text="'Resp. : ' + partyLabel(rk.owner)"></span>
                                         </div>
                                         <p class="text-xs text-slate-200" x-text="rk.description"></p>
                                         <p class="text-[11px] text-emerald-300" x-text="'Mitigation : ' + (rk.mitigation || '—')"></p>
@@ -600,7 +599,7 @@
                                     <template x-for="t in (report.submission_checklist || [])" :key="t.task_id">
                                         <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-start justify-between gap-2 text-xs">
                                             <span class="text-slate-200" x-text="t.task"></span>
-                                            <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-semibold text-slate-300 shrink-0" x-text="t.priority"></span>
+                                            <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-semibold text-slate-300 shrink-0" x-text="riskLevelLabel(t.priority)"></span>
                                         </div>
                                     </template>
                                 </div>
@@ -629,8 +628,8 @@
                                     <tbody class="divide-y divide-slate-800/70">
                                         <template x-for="(cmp, idx) in (competition.historical_win_price_comparables || [])" :key="'cmp-' + idx">
                                             <tr>
-                                                <td class="px-3 py-2 text-slate-200" x-text="cmp.title || cmp.reference || '—'"></td>
-                                                <td class="px-3 py-2 text-slate-300" x-text="cmp.winner_name || '—'"></td>
+                                                <td class="px-3 py-2 text-slate-200" x-text="cmp.title || cmp.object || cmp.reference || 'Marché similaire'"></td>
+                                                <td class="px-3 py-2 text-slate-300" x-text="cmp.winner_name || cmp.winner || 'Non communiqué'"></td>
                                                 <td class="px-3 py-2 text-right tabular-nums font-bold text-emerald-300" x-text="formatMad(cmp.amount_ttc || cmp.award_amount_mad)"></td>
                                             </tr>
                                         </template>

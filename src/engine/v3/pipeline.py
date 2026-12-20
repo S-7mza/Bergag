@@ -124,7 +124,18 @@ def build_v3_from_stage_outputs(
     raw_sim = list((similarity_data or {}).get("similar_awards") or [])
     kept, discarded, band = _filter_comparables_band(raw_sim)
     comp_summary = {
-        "kept": [{"winner": a.get("winner_name"), "amount_ttc": a.get("amount_ttc") or a.get("amount")} for a in kept],
+        "kept": [
+            {
+                "reference": a.get("reference") or a.get("portal_id"),
+                "title": a.get("title") or a.get("object") or a.get("object_raw") or "",
+                "winner_name": a.get("winner_name") or a.get("winner") or a.get("awardee") or "",
+                "winner": a.get("winner_name") or a.get("winner") or a.get("awardee") or "",
+                "amount_ttc": a.get("amount_ttc") or a.get("amount") or a.get("award_amount_mad"),
+                "devis_count": a.get("devis_count"),
+                "published_at": str(a.get("published_at") or "")[:10] or None,
+            }
+            for a in kept
+        ],
         "discarded_count": discarded,
         "summary": f"{len(kept)} comparable(s) retenu(s), {discarded} écarté(s) hors échelle" + (f" (bande {band[0]:,.0f}–{band[1]:,.0f} MAD TTC)." if band else "."),
     }

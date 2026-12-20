@@ -210,6 +210,11 @@ function offerAnalysisPage(portalId) {
 
         evidenceLabel(st) {
             const map = {
+                PROVIDED_AND_VALID: 'Fournie & valide',
+                PROVIDED_BUT_EXPIRED: 'Fournie (expirée)',
+                PROVIDED_BUT_INCOMPLETE: 'Fournie (incomplète)',
+                PROVIDED_BUT_SCOPE_MISMATCH: 'Hors périmètre',
+                NOT_PROVIDED: 'Non fournie',
                 VERIFIED: 'Vérifiée',
                 AVAILABLE: 'Disponible',
                 EXPIRED: 'Expirée',
@@ -218,18 +223,106 @@ function offerAnalysisPage(portalId) {
                 NOT_VERIFIED: 'Non vérifiée',
                 NOT_REQUIRED: 'Non requise',
                 READY: 'Prêt',
+                READY_WITH_CONDITIONS: 'Prêt sous conditions',
                 NOT_READY: 'Non prêt',
                 CONDITIONAL: 'Conditionnel',
-                NOT_APPLICABLE: 'N/A',
+                NOT_APPLICABLE: 'Non applicable',
+                UNKNOWN: 'À confirmer',
             };
             return map[String(st || '').toUpperCase()] || (st || '—');
         },
 
+        procedureLabel(p) {
+            const map = {
+                BDC_ART_91: 'Bon de Commande (Décret 2-22-431, Art. 91)',
+                AO_OUVERT: 'Appel d\'Offres Ouvert',
+                AO_SIMPLIFIE: 'Appel d\'Offres Simplifié',
+                AO_RESTREINT: 'Appel d\'Offres Restreint',
+            };
+            return map[String(p || '').toUpperCase()] || (p || '—');
+        },
+
+        routeLabel(r) {
+            const map = {
+                ELECTRONIC: 'Électronique (marchespublics.gov.ma)',
+                PHYSICAL: 'Physique (sous pli fermé)',
+                MIXED_CHECK_NOTICE: 'Mixte — vérifier l\'avis',
+                UNKNOWN: 'Non précisé (à vérifier dans l\'avis)',
+            };
+            return map[String(r || '').toUpperCase()] || (r || '—');
+        },
+
+        matchLabel(m) {
+            const map = {
+                oui: 'Oui — aligné avec le profil',
+                partiel: 'Partiel — vérification conseillée',
+                non: 'Non — hors métier actuel',
+            };
+            return map[String(m || '').toLowerCase()] || (m || 'À confirmer');
+        },
+
+        riskLevelLabel(r) {
+            const map = {
+                faible: 'Faible',
+                moyen: 'Moyen',
+                eleve: 'Élevé',
+                low: 'Faible',
+                medium: 'Moyen',
+                high: 'Élevé',
+                critical: 'Critique',
+                bloquant: 'Bloquant',
+                majeur: 'Majeur',
+                mineur: 'Mineur',
+            };
+            return map[String(r || '').toLowerCase()] || (r || '—');
+        },
+
+        partyLabel(p) {
+            const map = {
+                BIDDER: 'Votre entreprise',
+                BUYER: 'Acheteur public',
+                BIDDER_AND_BUYER: 'Vous & Acheteur',
+                BIDDER_OR_PARTNER: 'Vous ou partenaire',
+                SUPPLIER_OR_MANUFACTURER: 'Fournisseur / Fabricant',
+                INTERNAL_TEAM: 'Équipe interne',
+                PRE_SALES: 'Avant-vente',
+            };
+            return map[String(p || '').toUpperCase()] || (p || '—');
+        },
+
+        reqStatusLabel(s) {
+            const map = {
+                MANDATORY_AT_SUBMISSION: 'Obligatoire au dépôt',
+                CONDITIONALLY_REQUIRED_AT_SUBMISSION: 'Conditionnelle au dépôt',
+                REQUIRED_AFTER_AWARD: 'Après attribution',
+                REQUIRED_FOR_DELIVERY: 'À la livraison',
+                REQUIRED_FOR_ACCEPTANCE: 'À la réception',
+                REQUIRED_FOR_PAYMENT: 'Pour le paiement',
+                INTERNAL_ONLY: 'Interne uniquement',
+                UNKNOWN: 'À confirmer',
+            };
+            return map[String(s || '').toUpperCase()] || (s || '—');
+        },
+
+        riskCategoryLabel(c) {
+            const map = {
+                SPEC_MISSING: 'Spécification manquante',
+                REGULATORY: 'Réglementaire',
+                DELAY: 'Délai',
+                SAMPLE: 'Échantillon',
+                CERTIFICATION: 'Certification',
+                PROFILE: 'Adéquation profil',
+                CAUTION: 'Cautionnement',
+                OTHER: 'Autre point de vigilance',
+            };
+            return map[String(c || '').toUpperCase()] || (c || '—');
+        },
+
         evidenceClass(st) {
             const s = String(st || '').toUpperCase();
-            if (s === 'VERIFIED' || s === 'READY' || s === 'AVAILABLE') return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35';
-            if (s === 'MISSING' || s === 'EXPIRED' || s === 'NOT_READY') return 'bg-rose-500/15 text-rose-300 border-rose-500/35';
-            if (s === 'PENDING' || s === 'CONDITIONAL' || s === 'NOT_VERIFIED') return 'bg-amber-500/15 text-amber-300 border-amber-500/35';
+            if (s === 'PROVIDED_AND_VALID' || s === 'VERIFIED' || s === 'READY' || s === 'AVAILABLE') return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35';
+            if (s === 'PROVIDED_BUT_EXPIRED' || s === 'PROVIDED_BUT_INCOMPLETE' || s === 'PROVIDED_BUT_SCOPE_MISMATCH' || s === 'MISSING' || s === 'EXPIRED' || s === 'NOT_READY') return 'bg-rose-500/15 text-rose-300 border-rose-500/35';
+            if (s === 'NOT_PROVIDED' || s === 'PENDING' || s === 'CONDITIONAL' || s === 'NOT_VERIFIED' || s === 'READY_WITH_CONDITIONS') return 'bg-amber-500/15 text-amber-300 border-amber-500/35';
             return 'bg-slate-800 text-slate-300 border-slate-700';
         },
 

@@ -790,6 +790,14 @@
                 </div>
 
                 <div style="flex:1 1 0%;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;" class="p-4 sm:p-7">
+                    <div x-show="textStudioMode === 'synthesis' && tender?.portal_id"
+                         class="mb-4 px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span class="text-emerald-200 font-medium">Rapport structuré v3.0 (Décision, Documents 4+1, Chiffrage, Risques &amp; 15 Sections) disponible.</span>
+                        <a :href="'/dossier/' + tender?.portal_id + '/analyse'"
+                           class="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold shrink-0">
+                            Ouvrir le rapport complet →
+                        </a>
+                    </div>
                     <div id="text-studio-md-body"
                          x-show="textStudioTab === 'read'"
                          class="select-text"
