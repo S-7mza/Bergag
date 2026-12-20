@@ -20,10 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.agent.glossary import expand_query_terms
 from src.engine.agent.law_config import search_legal_rules
+from src.engine.agent.validator import run_deterministic_validator
 from src.models.agent import AgentKnowledgeGap
 from src.models.ai_auto import AiAnalysisRun, OfferEvidenceDocument
 from src.models.preparation import TenderPreparation
-from src.models.tender import AoDetail, Buyer, LineItem, Tender
+from src.models.tender import AoDetail, Award, Buyer, LineItem, Tender
 
 MOROCCO_TZ = ZoneInfo("Africa/Casablanca")
 
@@ -77,14 +78,24 @@ class LogGapArgs(_StrictArgs):
     missing_info: Optional[str] = Field(default=None, max_length=400)
 
 
+class RadarKpiArgs(_StrictArgs):
+    query: str = Field(..., min_length=2, max_length=160)
+    entity_type: str = Field(default="buyer", pattern="^(buyer|competitor)$")
+
+
+class ValidatorReviewArgs(_StrictArgs):
+    portal_id: int
+    procedure_type: Optional[str] = Field(default=None, pattern="^(bdc|ao)$")
+
+
 # Intent -> strictly minimal tool subset (saves 1.5k–2.5k schema tokens per turn!)
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "offer_qa": ["get_offer_summary", "get_v3_section", "get_evidence_register", "compute_deadlines_timeline"],
     "dce_clause": ["get_offer_summary", "get_v3_section", "get_evidence_register", "search_law"],
     "pricing": ["get_offer_summary", "compute_pricing_scenarios", "get_v3_section"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
-    "validator": ["get_offer_summary", "get_evidence_register", "get_preparation_state", "compute_deadlines_timeline"],
-    "radar_qa": ["search_offers", "get_offer_summary"],
+    "validator": ["run_validator_review", "get_evidence_register", "get_preparation_state", "compute_deadlines_timeline"],
+    "radar_qa": ["get_radar_kpis", "search_offers", "get_offer_summary"],
     "doc_generate": ["get_offer_summary", "get_preparation_state", "get_evidence_register"],
     "doc_edit": ["get_offer_summary", "get_preparation_state"],
     "mixed": ["get_offer_summary", "search_law", "get_v3_section"],
@@ -353,6 +364,79 @@ async def _tool_log_knowledge_gap(ctx: ToolContext, args: LogGapArgs) -> Dict[st
     return {"logged": True, "gap_id": str(row.id)}
 
 
+async def _tool_get_radar_kpis(ctx: ToolContext, args: RadarKpiArgs) -> Dict[str, Any]:
+    """Read-only historical award KPIs for a buyer or competitor (indicatif)."""
+    pat = f"%{args.query.strip()}%"
+    if args.entity_type == "competitor":
+        stmt = select(Award).where(Award.winner_name.ilike(pat)).limit(50)
+    else:
+        stmt = select(Award).where(Award.buyer_name_raw.ilike(pat)).limit(50)
+    rows = (await ctx.session.execute(stmt)).scalars().all()
+    ref = f"radar:{args.entity_type}:{args.query.strip().lower()[:40]}"
+    ctx.retrieved_source_refs.add(ref)
+    if not rows:
+        return {"found": False, "entity_type": args.entity_type, "query": args.query, "label": "indicatif"}
+
+    amounts = [float(r.amount_ttc) for r in rows if getattr(r, "amount_ttc", None) is not None]
+    bidders = [int(r.devis_received_count) for r in rows if getattr(r, "devis_received_count", None) is not None]
+    total_mad = round(sum(amounts), 2) if amounts else 0.0
+    avg_mad = round(total_mad / len(amounts), 2) if amounts else None
+    avg_bid = round(sum(bidders) / len(bidders), 2) if bidders else None
+    ctx.collected_citations.append({
+        "source_type": "radar",
+        "source_ref": ref,
+        "page_or_article": f"Radar ({args.entity_type})",
+        "excerpt_preview": f"{len(rows)} attribution(s) observée(s), total {total_mad:,.0f} MAD TTC (échantillon ≤ 50).",
+        "verification_status": "INDICATIF",
+        "verified": False,
+    })
+    return {
+        "found": True,
+        "entity_type": args.entity_type,
+        "query": args.query,
+        "sample_count": len(rows),
+        "total_awarded_mad_sample": total_mad,
+        "avg_award_mad_sample": avg_mad,
+        "avg_bidders_sample": avg_bid,
+        "label": "indicatif — échantillon historique limité à 50 attributions",
+    }
+
+
+async def _tool_run_validator_review(ctx: ToolContext, args: ValidatorReviewArgs) -> Dict[str, Any]:
+    """Run deterministic Commission d'Ouverture rubric over stored evidence register."""
+    tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == args.portal_id))).scalar_one_or_none()
+    proc_type = args.procedure_type or (getattr(tender, "source_type", "bdc") if tender else "bdc")
+    ev_rows = (
+        await ctx.session.execute(
+            select(OfferEvidenceDocument).where(
+                OfferEvidenceDocument.tenant_id == ctx.tenant_id,
+                OfferEvidenceDocument.portal_id == args.portal_id,
+            )
+        )
+    ).scalars().all()
+    docs = [
+        {
+            "document_id": r.document_id,
+            "document_name": r.document_name,
+            "category": r.category,
+            "evidence_status": r.evidence_status,
+        }
+        for r in ev_rows
+    ]
+    res = run_deterministic_validator(procedure_type=proc_type, evidence_docs=docs)
+    ref = f"validator:{args.portal_id}"
+    ctx.retrieved_source_refs.add(ref)
+    ctx.collected_citations.append({
+        "source_type": "evidence",
+        "source_ref": ref,
+        "page_or_article": f"Rubric {proc_type.upper()} v{res['rubric_version']}",
+        "excerpt_preview": f"{res['blocking_count']} point(s) bloquant(s) détecté(s) (indicatif).",
+        "verification_status": "INDICATIF",
+        "verified": False,
+    })
+    return res
+
+
 TOOL_REGISTRY: Dict[str, tuple[Type[_StrictArgs], str, Callable[[ToolContext, Any], Coroutine[Any, Any, Dict[str, Any]]]]] = {
     "get_offer_summary": (OfferIdArgs, "Compact header, buyer, dates, estimation, and line items for a tender.", _tool_get_offer_summary),
     "get_v3_section": (V3SectionArgs, "Fetch one section of the latest Bergag Analysis Engine v3.0 report.", _tool_get_v3_section),
@@ -360,6 +444,8 @@ TOOL_REGISTRY: Dict[str, tuple[Type[_StrictArgs], str, Callable[[ToolContext, An
     "get_preparation_state": (OfferIdArgs, "Read checklist/sourcing summary from TenderPreparation.", _tool_get_preparation_state),
     "search_law": (LawSearchArgs, "Search dated Moroccan procurement rules (filtered by tender date, preserving verified flag).", _tool_search_law),
     "search_offers": (SearchOffersArgs, "Search tenders by title or reference.", _tool_search_offers),
+    "get_radar_kpis": (RadarKpiArgs, "Read-only historical award KPIs for a buyer or competitor (indicatif).", _tool_get_radar_kpis),
+    "run_validator_review": (ValidatorReviewArgs, "Run deterministic AO/BDC validator rubric over evidence register.", _tool_run_validator_review),
     "compute_pricing_scenarios": (PricingScenarioArgs, "Return deterministic 'indicatif' pricing scenarios from latest analysis.", _tool_compute_pricing_scenarios),
     "compute_deadlines_timeline": (OfferIdArgs, "Compute exact Africa/Casablanca countdown to submission deadline.", _tool_compute_deadlines_timeline),
     "log_knowledge_gap": (LogGapArgs, "Log an unanswered question in the internal knowledge-gap queue.", _tool_log_knowledge_gap),

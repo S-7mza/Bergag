@@ -38,6 +38,8 @@
   let threadId = null;
   let lastMessageId = null;
   let isStreaming = false;
+  let historyLoaded = false;
+  let contextLoaded = false;
   let allCitations = [];
 
   const draftKey = `bergag_agent_draft_${portalId || "general"}`;
@@ -98,13 +100,17 @@
     window.visualViewport.addEventListener("scroll", syncVisualViewport);
   }
 
-  function openPanel() {
+  async function openPanel() {
     panel.classList.remove("hidden");
     backdrop.classList.remove("hidden");
     syncVisualViewport();
     const saved = localStorage.getItem(draftKey);
     if (saved && !input.value) input.value = saved;
-    ensureThread();
+    await loadAgentContext();
+    const tid = await ensureThread();
+    if (tid && !historyLoaded) {
+      await loadThreadHistory(tid);
+    }
   }
 
   function closePanel() {
@@ -169,12 +175,16 @@
     wrap.className = role === "user" ? "flex justify-end" : "flex justify-start";
     const bubble = document.createElement("div");
     bubble.dir = "auto";
+    if (meta && meta.id) {
+      bubble.dataset.messageId = meta.id;
+    }
     bubble.className =
       role === "user"
         ? "max-w-[88%] rounded-2xl rounded-br-sm bg-emerald-700/90 text-white px-3 py-2 text-sm leading-relaxed"
         : "max-w-[92%] rounded-2xl rounded-bl-sm bg-slate-900 border border-slate-800 text-slate-100 px-3 py-2.5 text-sm leading-relaxed space-y-2";
 
     const body = document.createElement("div");
+    body.className = "bergag-msg-body";
     body.innerHTML = renderSafeText(text);
     bubble.appendChild(body);
 
@@ -229,10 +239,76 @@
     }
   }
 
+  async function loadAgentContext() {
+    if (contextLoaded) return;
+    try {
+      const res = await fetch(`/api/agent/context${portalId ? `?portal_id=${portalId}` : ""}`, {
+        credentials: "same-origin",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      contextLoaded = true;
+
+      if (profileSelect && Array.isArray(data.profiles) && data.profiles.length > 0) {
+        profileSelect.innerHTML = "";
+        data.profiles.forEach((p) => {
+          const opt = document.createElement("option");
+          opt.value = p.slug;
+          opt.textContent = p.name || p.slug;
+          if (p.slug === data.active_profile_slug) opt.selected = true;
+          profileSelect.appendChild(opt);
+        });
+        if (data.profiles.length > 1) profileSelect.classList.remove("hidden");
+      }
+
+      if (lotSelect && Array.isArray(data.lots) && data.lots.length > 1) {
+        lotSelect.innerHTML = '<option value="">Tous les lots</option>';
+        data.lots.forEach((l) => {
+          const opt = document.createElement("option");
+          opt.value = String(l.lot_num);
+          opt.textContent = `Lot ${l.lot_num}: ${l.label}`;
+          lotSelect.appendChild(opt);
+        });
+        lotSelect.classList.remove("hidden");
+      }
+
+      if (data.budget && data.budget.level === "soft_warn") {
+        setStatus(`Budget ${Math.round(data.budget.pct_used)}%`);
+      } else if (data.budget && !data.budget.allowed) {
+        setStatus("Plafond atteint");
+      }
+    } catch (_) {}
+  }
+
+  async function loadThreadHistory(tid) {
+    try {
+      const res = await fetch(`/api/agent/threads/${encodeURIComponent(tid)}/messages`, {
+        credentials: "same-origin",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      historyLoaded = true;
+      const msgs = Array.isArray(data.messages) ? data.messages : [];
+      if (!msgs.length) return;
+      msgContainer.innerHTML = "";
+      allCitations = [];
+      msgs.forEach((m) => {
+        if (Array.isArray(m.citations) && m.citations.length) {
+          allCitations.push(...m.citations);
+        }
+        appendMessageBubble(m.role, m.content, { id: m.id, citations: m.citations || [] });
+        if (m.role === "assistant") lastMessageId = m.id;
+      });
+      refreshSourcesPanel();
+    } catch (_) {}
+  }
+
   async function ensureThread() {
     if (threadId) return threadId;
     try {
-      const listRes = await fetch(`/api/agent/threads${portalId ? `?portal_id=${portalId}` : ""}`);
+      const listRes = await fetch(`/api/agent/threads${portalId ? `?portal_id=${portalId}` : ""}`, {
+        credentials: "same-origin",
+      });
       if (listRes.ok) {
         const data = await listRes.json();
         if (data.threads && data.threads.length) {
@@ -242,6 +318,7 @@
       }
       const createRes = await fetch("/api/agent/threads", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           portal_id: portalId,
@@ -264,11 +341,19 @@
   async function refetchLastMessage() {
     if (!lastMessageId) return;
     try {
-      const res = await fetch(`/api/agent/messages/${encodeURIComponent(lastMessageId)}`);
+      const res = await fetch(`/api/agent/messages/${encodeURIComponent(lastMessageId)}`, {
+        credentials: "same-origin",
+      });
       if (!res.ok) return;
       const data = await res.json();
-      if (data.message && data.message.status === "done") {
-        setStatus("Synchronisé");
+      if (data.message) {
+        const existing = msgContainer.querySelector(`[data-message-id="${CSS.escape(lastMessageId)}"] .bergag-msg-body`);
+        if (existing) {
+          existing.innerHTML = renderSafeText(data.message.content || "");
+        }
+        if (data.message.status === "done") {
+          setStatus("Synchronisé");
+        }
       }
     } catch (_) {}
   }

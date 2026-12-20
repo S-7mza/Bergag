@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth import User, get_current_user, require_role
 from src.database.session import get_db_session
+from src.engine.agent.budget import check_agent_daily_budget
 from src.engine.agent.orchestrator import _serialize_message, run_agent_turn
 from src.engine.ai_runner import load_ai_runtime_config
 from src.models.agent import (
@@ -25,6 +26,8 @@ from src.models.agent import (
     AgentMessage,
     AgentThread,
 )
+from src.models.profile import CompanyProfile
+from src.models.tender import AoDetail
 
 router = APIRouter(tags=["Agent Chat"])
 
@@ -93,6 +96,117 @@ def _serialize_thread(t: AgentThread) -> Dict[str, Any]:
         "active_language": t.active_language,
         "message_count": t.message_count,
         "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+    }
+
+
+@router.get("/api/agent/context")
+async def get_agent_context(
+    portal_id: Optional[int] = Query(None),
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return allowed sector profiles, active default, and optional offer lots for header selectors."""
+    tenant_id = _resolve_tenant_uuid(user)
+    allowed = list(getattr(user, "allowed_profiles", None) or ["*"])
+    allow_all = "*" in allowed
+    prof_rows = (
+        await session.execute(
+            select(CompanyProfile).where(
+                CompanyProfile.tenant_id == tenant_id,
+                CompanyProfile.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    profiles = [
+        {"slug": p.profile_slug or p.profile_name, "name": p.profile_name}
+        for p in prof_rows
+        if allow_all or (p.profile_slug in allowed)
+    ]
+
+    lots: List[Dict[str, Any]] = []
+    if portal_id is not None:
+        ao = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
+        raw_lots = getattr(ao, "lots_json", None) if ao is not None else None
+        if isinstance(raw_lots, list):
+            for idx, lot in enumerate(raw_lots, start=1):
+                if isinstance(lot, dict):
+                    lots.append({
+                        "lot_num": int(lot.get("lot_num") or lot.get("num") or idx),
+                        "label": str(lot.get("title") or lot.get("label") or f"Lot {idx}")[:80],
+                    })
+
+    cfg = await load_ai_runtime_config(session)
+    budget = await check_agent_daily_budget(
+        session,
+        tenant_id=tenant_id,
+        daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
+        is_platform_admin=bool(getattr(user, "is_platform_admin", False)),
+    )
+    return {
+        "active_profile_slug": getattr(user, "default_profile", None),
+        "profiles": profiles,
+        "lots": lots,
+        "budget": budget,
+    }
+
+
+@router.get("/api/agent/threads/{thread_id}/messages")
+async def list_thread_messages(
+    thread_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Load persisted conversation history & citations when opening or resuming the drawer."""
+    tenant_id = _resolve_tenant_uuid(user)
+    user_id = _resolve_user_uuid(user)
+    thread = (
+        await session.execute(
+            select(AgentThread).where(
+                AgentThread.id == thread_id,
+                AgentThread.tenant_id == tenant_id,
+                AgentThread.user_id == user_id,
+                AgentThread.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if thread is None:
+        raise HTTPException(status_code=404, detail="Conversation introuvable.")
+
+    msgs = (
+        await session.execute(
+            select(AgentMessage)
+            .where(AgentMessage.thread_id == thread.id, AgentMessage.tenant_id == tenant_id)
+            .order_by(AgentMessage.created_at.asc())
+            .limit(100)
+        )
+    ).scalars().all()
+    msg_ids = [m.id for m in msgs]
+    cits_by_msg: Dict[uuid.UUID, List[Dict[str, Any]]] = {}
+    if msg_ids:
+        cits = (
+            await session.execute(
+                select(AgentCitation).where(
+                    AgentCitation.message_id.in_(msg_ids),
+                    AgentCitation.tenant_id == tenant_id,
+                )
+            )
+        ).scalars().all()
+        for c in cits:
+            cits_by_msg.setdefault(c.message_id, []).append({
+                "id": str(c.id),
+                "source_type": c.source_type,
+                "source_ref": c.source_ref,
+                "page_or_article": c.page_or_article,
+                "excerpt_preview": c.excerpt_preview,
+                "verification_status": c.verification_status,
+                "verified": c.verified,
+            })
+    return {
+        "thread": _serialize_thread(thread),
+        "messages": [
+            {**_serialize_message(m), "citations": cits_by_msg.get(m.id, [])}
+            for m in msgs
+        ],
     }
 
 
@@ -188,6 +302,19 @@ async def send_agent_message_sse(
 
     if payload.lot_num is not None:
         thread.lot_num = payload.lot_num
+
+    cfg = await load_ai_runtime_config(session)
+    budget = await check_agent_daily_budget(
+        session,
+        tenant_id=tenant_id,
+        daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
+        is_platform_admin=bool(getattr(user, "is_platform_admin", False)),
+    )
+    if not budget["allowed"]:
+        raise HTTPException(
+            status_code=429,
+            detail="Plafond quotidien provisoire atteint pour l'assistant IA. Réessayez demain ou utilisez l'analyse v3.0.",
+        )
 
     result = await run_agent_turn(
         session,

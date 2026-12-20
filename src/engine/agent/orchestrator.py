@@ -42,6 +42,7 @@ from src.models.tender import Tender
 
 PROMPT_VERSION = "v1.1"
 LAST_N_TURNS = 6
+MAX_TOOL_STEPS = 4
 
 
 def build_system_prompt(
@@ -86,8 +87,9 @@ async def _default_llm_call(
     messages: List[Dict[str, str]],
     tool_schemas: List[Dict[str, Any]],
     fallback_model: str,
+    tool_results: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Live Gemini call with automatic fallback model on outage."""
+    """Live Gemini call using native function-calling declarations with fallback model."""
     from google import genai
     from google.genai import types
     from src.config.settings import settings
@@ -98,8 +100,20 @@ async def _default_llm_call(
     client = genai.Client(api_key=key)
 
     contents = "\n".join(f"{m['role'].upper()}: {m['content']}" for m in messages[-LAST_N_TURNS:])
+    if tool_results:
+        contents += "\n\nTOOL_RESULTS_JSON:\n" + json.dumps(tool_results, ensure_ascii=False)
+
+    gemini_tools = None
     if tool_schemas:
-        contents = f"AVAILABLE_TOOLS_JSON:\n{json.dumps(tool_schemas, ensure_ascii=False)}\n\n{contents}"
+        declarations = [
+            types.FunctionDeclaration(
+                name=s["name"],
+                description=s["description"],
+                parameters=s["parameters"],
+            )
+            for s in tool_schemas
+        ]
+        gemini_tools = [types.Tool(function_declarations=declarations)]
 
     last_exc: Optional[Exception] = None
     for candidate in (model, fallback_model):
@@ -109,6 +123,8 @@ async def _default_llm_call(
                 "temperature": 0.2,
                 "max_output_tokens": 1200,
             }
+            if gemini_tools:
+                cfg_kwargs["tools"] = gemini_tools
             if not candidate.startswith("gemini-3"):
                 cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
             resp = await client.aio.models.generate_content(
@@ -117,8 +133,15 @@ async def _default_llm_call(
                 config=types.GenerateContentConfig(**cfg_kwargs),
             )
             in_t, out_t, think_t = _extract_usage_tokens(resp)
+            raw_calls = getattr(resp, "function_calls", None) or []
+            parsed_calls = [
+                {"name": getattr(fc, "name", ""), "args": dict(getattr(fc, "args", None) or {})}
+                for fc in raw_calls
+                if getattr(fc, "name", None)
+            ]
             return {
                 "text": getattr(resp, "text", "") or "",
+                "tool_calls": parsed_calls,
                 "model": candidate,
                 "input_tokens": in_t,
                 "output_tokens": out_t,
@@ -344,16 +367,56 @@ async def run_agent_turn(
 
     try:
         caller = llm_fn or _default_llm_call
-        llm_res = await caller(
-            model=model,
-            system_prompt=system_prompt,
-            messages=llm_messages,
-            tool_schemas=tool_schemas,
-            fallback_model=fallback_model,
-        )
-        proposed_citations = list(tool_ctx.collected_citations) + list(llm_res.get("citations") or [])
+        allowed_set = set(tool_names)
+        tool_results_acc: List[Dict[str, Any]] = []
+        tools_executed: List[str] = []
+        total_in = 0
+        total_out = 0
+        total_think = 0
+        total_cached = 0
+        used_model = model
+        final_text = ""
+        extra_citations: List[Dict[str, Any]] = []
+
+        for step in range(MAX_TOOL_STEPS):
+            # Only pass tool declarations while steps remain
+            step_schemas = tool_schemas if step < (MAX_TOOL_STEPS - 1) else []
+            llm_res = await caller(
+                model=model,
+                system_prompt=system_prompt,
+                messages=llm_messages,
+                tool_schemas=step_schemas,
+                fallback_model=fallback_model,
+                tool_results=tool_results_acc or None,
+            )
+            total_in += int(llm_res.get("input_tokens") or 0)
+            total_out += int(llm_res.get("output_tokens") or 0)
+            total_think += int(llm_res.get("thinking_tokens") or 0)
+            total_cached += int(llm_res.get("cached_tokens") or 0)
+            used_model = str(llm_res.get("model") or used_model)
+            extra_citations.extend(list(llm_res.get("citations") or []))
+
+            pending_calls = list(llm_res.get("tool_calls") or [])
+            if not pending_calls or step == (MAX_TOOL_STEPS - 1):
+                final_text = str(llm_res.get("text") or "")
+                break
+
+            for tc in pending_calls[:3]:
+                t_name = str(tc.get("name") or "")
+                t_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                if t_name not in allowed_set:
+                    tool_results_acc.append({"tool": t_name, "error": "tool_not_allowed_for_intent"})
+                    continue
+                try:
+                    t_out = await execute_tool(t_name, t_args, tool_ctx)
+                    tools_executed.append(t_name)
+                    tool_results_acc.append({"tool": t_name, "args": t_args, "result": t_out})
+                except Exception as tex:
+                    tool_results_acc.append({"tool": t_name, "error": str(tex)[:200]})
+
+        proposed_citations = list(tool_ctx.collected_citations) + extra_citations
         guarded = apply_output_guard(
-            str(llm_res.get("text") or ""),
+            final_text,
             gate=gate,
             proposed_citations=proposed_citations,
             retrieved_source_refs=tool_ctx.retrieved_source_refs,
@@ -370,11 +433,7 @@ async def run_agent_turn(
                 )
             )
 
-        in_t = int(llm_res.get("input_tokens") or 0)
-        out_t = int(llm_res.get("output_tokens") or 0)
-        think_t = int(llm_res.get("thinking_tokens") or 0)
-        cached_t = int(llm_res.get("cached_tokens") or 0)
-        used_model = str(llm_res.get("model") or model)
+        in_t, out_t, think_t, cached_t = total_in, total_out, total_think, total_cached
 
         asst_row.content = guarded["text"]
         asst_row.status = "refused" if guarded["blocked_offtopic"] else "done"
@@ -419,6 +478,7 @@ async def run_agent_turn(
             "profile_snapshot_hash": thread.profile_snapshot_hash,
             "active_profile_slug": thread.active_profile_slug,
             "tools_exposed": tool_names,
+            "tools_executed": tools_executed,
             "warnings": guarded["warnings"],
             "user_message": _serialize_message(user_row),
             "assistant_message": _serialize_message(asst_row),

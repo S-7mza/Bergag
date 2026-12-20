@@ -75,11 +75,23 @@ def _apply_shared_admin_write_policy(table_name: str) -> None:
     )
 
 
+def _create_index_safe(name: str, table_name: str, columns: list[str], is_pg: bool) -> None:
+    if is_pg:
+        cols = ", ".join(columns)
+        op.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {table_name} ({cols});")
+    else:
+        op.create_index(name, table_name, columns, if_not_exists=True)
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     is_pg = bind.dialect.name == "postgresql"
     uuid_type = UUID(as_uuid=True) if is_pg else sa.String(36)
     json_type = JSONB() if is_pg else sa.JSON()
+
+    if is_pg:
+        # Serialize concurrent migration/startup DDL races against mp_web's create_all()
+        op.execute("SELECT pg_advisory_xact_lock(932032001);")
 
     inspector = sa.inspect(bind)
     tables = set(inspector.get_table_names())
@@ -103,16 +115,18 @@ def upgrade() -> None:
             sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+            if_not_exists=True,
         )
-        op.create_index("ix_agent_threads_tenant_id", "agent_threads", ["tenant_id"])
-        op.create_index("ix_agent_threads_user_id", "agent_threads", ["user_id"])
-        op.create_index("ix_agent_threads_portal_id", "agent_threads", ["portal_id"])
-        op.create_index(
-            "idx_agent_threads_tenant_user_portal",
-            "agent_threads",
-            ["tenant_id", "user_id", "portal_id"],
-        )
-        op.create_index("idx_agent_threads_tenant_updated", "agent_threads", ["tenant_id", "updated_at"])
+    _create_index_safe("ix_agent_threads_tenant_id", "agent_threads", ["tenant_id"], is_pg)
+    _create_index_safe("ix_agent_threads_user_id", "agent_threads", ["user_id"], is_pg)
+    _create_index_safe("ix_agent_threads_portal_id", "agent_threads", ["portal_id"], is_pg)
+    _create_index_safe(
+        "idx_agent_threads_tenant_user_portal",
+        "agent_threads",
+        ["tenant_id", "user_id", "portal_id"],
+        is_pg,
+    )
+    _create_index_safe("idx_agent_threads_tenant_updated", "agent_threads", ["tenant_id", "updated_at"], is_pg)
 
     if "agent_messages" not in tables:
         op.create_table(
@@ -143,11 +157,12 @@ def upgrade() -> None:
             sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
             sa.UniqueConstraint("thread_id", "idempotency_key", name="uq_agent_messages_thread_idempotency"),
+            if_not_exists=True,
         )
-        op.create_index("ix_agent_messages_thread_id", "agent_messages", ["thread_id"])
-        op.create_index("ix_agent_messages_tenant_id", "agent_messages", ["tenant_id"])
-        op.create_index("idx_agent_messages_thread_created", "agent_messages", ["thread_id", "created_at"])
-        op.create_index("idx_agent_messages_tenant_created", "agent_messages", ["tenant_id", "created_at"])
+    _create_index_safe("ix_agent_messages_thread_id", "agent_messages", ["thread_id"], is_pg)
+    _create_index_safe("ix_agent_messages_tenant_id", "agent_messages", ["tenant_id"], is_pg)
+    _create_index_safe("idx_agent_messages_thread_created", "agent_messages", ["thread_id", "created_at"], is_pg)
+    _create_index_safe("idx_agent_messages_tenant_created", "agent_messages", ["tenant_id", "created_at"], is_pg)
 
     if "agent_citations" not in tables:
         op.create_table(
@@ -163,10 +178,11 @@ def upgrade() -> None:
             sa.Column("verified", sa.Boolean(), nullable=False, server_default=sa.false()),
             sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+            if_not_exists=True,
         )
-        op.create_index("ix_agent_citations_message_id", "agent_citations", ["message_id"])
-        op.create_index("ix_agent_citations_tenant_id", "agent_citations", ["tenant_id"])
-        op.create_index("idx_agent_citations_message", "agent_citations", ["message_id"])
+    _create_index_safe("ix_agent_citations_message_id", "agent_citations", ["message_id"], is_pg)
+    _create_index_safe("ix_agent_citations_tenant_id", "agent_citations", ["tenant_id"], is_pg)
+    _create_index_safe("idx_agent_citations_message", "agent_citations", ["message_id"], is_pg)
 
     if "agent_feedback" not in tables:
         op.create_table(
@@ -181,10 +197,11 @@ def upgrade() -> None:
             sa.Column("flagged_for_review", sa.Boolean(), nullable=False, server_default=sa.false()),
             sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+            if_not_exists=True,
         )
-        op.create_index("ix_agent_feedback_message_id", "agent_feedback", ["message_id"])
-        op.create_index("ix_agent_feedback_tenant_id", "agent_feedback", ["tenant_id"])
-        op.create_index("idx_agent_feedback_tenant_flagged", "agent_feedback", ["tenant_id", "flagged_for_review"])
+    _create_index_safe("ix_agent_feedback_message_id", "agent_feedback", ["message_id"], is_pg)
+    _create_index_safe("ix_agent_feedback_tenant_id", "agent_feedback", ["tenant_id"], is_pg)
+    _create_index_safe("idx_agent_feedback_tenant_flagged", "agent_feedback", ["tenant_id", "flagged_for_review"], is_pg)
 
     if "agent_knowledge_gaps" not in tables:
         op.create_table(
@@ -198,10 +215,11 @@ def upgrade() -> None:
             sa.Column("status", sa.String(24), nullable=False, server_default="open"),
             sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+            if_not_exists=True,
         )
-        op.create_index("ix_agent_knowledge_gaps_tenant_id", "agent_knowledge_gaps", ["tenant_id"])
-        op.create_index("ix_agent_knowledge_gaps_portal_id", "agent_knowledge_gaps", ["portal_id"])
-        op.create_index("idx_agent_gaps_tenant_status", "agent_knowledge_gaps", ["tenant_id", "status"])
+    _create_index_safe("ix_agent_knowledge_gaps_tenant_id", "agent_knowledge_gaps", ["tenant_id"], is_pg)
+    _create_index_safe("ix_agent_knowledge_gaps_portal_id", "agent_knowledge_gaps", ["portal_id"], is_pg)
+    _create_index_safe("idx_agent_gaps_tenant_status", "agent_knowledge_gaps", ["tenant_id", "status"], is_pg)
 
     if "agent_injection_events" not in tables:
         op.create_table(
@@ -214,9 +232,10 @@ def upgrade() -> None:
             sa.Column("details_json", json_type, nullable=True),
             sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+            if_not_exists=True,
         )
-        op.create_index("ix_agent_injection_events_tenant_id", "agent_injection_events", ["tenant_id"])
-        op.create_index("idx_agent_injection_tenant_created", "agent_injection_events", ["tenant_id", "created_at"])
+    _create_index_safe("ix_agent_injection_events_tenant_id", "agent_injection_events", ["tenant_id"], is_pg)
+    _create_index_safe("idx_agent_injection_tenant_created", "agent_injection_events", ["tenant_id", "created_at"], is_pg)
 
     if "legal_chunks" not in tables:
         op.create_table(
@@ -246,16 +265,18 @@ def upgrade() -> None:
             sa.Column("content_hash", sa.String(64), nullable=False, unique=True),
             sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+            if_not_exists=True,
         )
-        op.create_index("ix_legal_chunks_source_id", "legal_chunks", ["source_id"])
-        op.create_index("ix_legal_chunks_in_force_from", "legal_chunks", ["in_force_from"])
-        op.create_index("ix_legal_chunks_in_force_to", "legal_chunks", ["in_force_to"])
-        op.create_index("ix_legal_chunks_content_hash", "legal_chunks", ["content_hash"])
-        op.create_index(
-            "idx_legal_chunks_source_dates",
-            "legal_chunks",
-            ["source_id", "in_force_from", "in_force_to"],
-        )
+    _create_index_safe("ix_legal_chunks_source_id", "legal_chunks", ["source_id"], is_pg)
+    _create_index_safe("ix_legal_chunks_in_force_from", "legal_chunks", ["in_force_from"], is_pg)
+    _create_index_safe("ix_legal_chunks_in_force_to", "legal_chunks", ["in_force_to"], is_pg)
+    _create_index_safe("ix_legal_chunks_content_hash", "legal_chunks", ["content_hash"], is_pg)
+    _create_index_safe(
+        "idx_legal_chunks_source_dates",
+        "legal_chunks",
+        ["source_id", "in_force_from", "in_force_to"],
+        is_pg,
+    )
 
     if not is_pg:
         return
