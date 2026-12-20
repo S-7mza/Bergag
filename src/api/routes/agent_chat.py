@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
+import inspect
 import json
 import logging
 from typing import Any, AsyncGenerator, Dict, List, Optional
@@ -60,6 +62,14 @@ class FeedbackCreateRequest(BaseModel):
     reason: Optional[str] = Field(default=None, max_length=255)
     comment: Optional[str] = Field(default=None, max_length=1000)
     flagged_for_review: bool = False
+
+
+class OverrideCreateRequest(BaseModel):
+    portal_id: Optional[int] = None
+    override_kind: str = Field(..., max_length=48)  # decision_suggestion | confirm_action | price_suggestion
+    suggested_value: Optional[str] = Field(default=None, max_length=160)
+    user_choice: Optional[str] = Field(default=None, max_length=160)
+    reason: Optional[str] = Field(default=None, max_length=400)
 
 
 def _resolve_tenant_uuid(user: User) -> uuid.UUID:
@@ -401,39 +411,111 @@ async def send_agent_message_sse(
     if payload.lot_num is not None:
         thread.lot_num = payload.lot_num
 
-    cfg = await load_ai_runtime_config(session)
-    budget = await check_agent_daily_budget(
-        session,
-        tenant_id=tenant_id,
-        daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
-        is_platform_admin=bool(getattr(user, "is_platform_admin", False)),
-    )
+    try:
+        cfg = await load_ai_runtime_config(session)
+        budget = await check_agent_daily_budget(
+            session,
+            tenant_id=tenant_id,
+            daily_usd_cap=float(cfg.get("agent_provisional_daily_usd_cap") or 1.0),
+            is_platform_admin=bool(getattr(user, "is_platform_admin", False)),
+        )
+    except Exception:
+        logger.exception("Budget/config check failed for thread_id=%s — allowing turn gracefully", thread_id)
+        budget = {"allowed": True}
     if not budget["allowed"]:
         raise HTTPException(
             status_code=429,
-            detail="Plafond quotidien provisoire atteint pour l'assistant IA. Réessayez demain ou utilisez l'analyse v3.0.",
+            detail="Plafond quotidien provisoire atteint pour l'assistant IA. Réessayez demain ou utilisez la page d'analyse.",
         )
 
-    result = await run_agent_turn(
-        session,
-        thread=thread,
-        user=user,
-        tenant_id=tenant_id,
-        user_message=payload.content,
-        idempotency_key=payload.idempotency_key,
-        quick_action_id=payload.quick_action_id,
-        viewport_hint=payload.viewport_hint,
-        requested_profile_slug=payload.active_profile_slug,
-    )
+    is_platform_admin = bool(getattr(user, "is_platform_admin", False))
+    credit_estimate = {
+        "v": 1,
+        "cost_tier": "standard",
+        "unlimited": is_platform_admin,
+        "remaining_usd": (
+            round(max(0.0, float(budget.get("cap_usd", 0.0)) - float(budget.get("spend_usd", 0.0))), 4)
+            if (not is_platform_admin and budget.get("cap_usd") is not None)
+            else None
+        ),
+    }
 
     async def _sse_stream() -> AsyncGenerator[str, None]:
         def _ev(name: str, data: Any) -> str:
-            return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+            payload_out = {"v": 1, **data} if isinstance(data, dict) and "v" not in data else data
+            return f"event: {name}\ndata: {json.dumps(payload_out, ensure_ascii=False, default=str)}\n\n"
+
+        yield _ev("credit_estimate", credit_estimate)
+        yield _ev("status", {"step": "start", "label": "Analyse de votre question…"})
+
+        q: asyncio.Queue[Optional[Dict[str, Any]]] = asyncio.Queue()
+
+        async def _on_status(step: str, label: str) -> None:
+            await q.put({"step": step, "label": label})
+
+        async def _run() -> Dict[str, Any]:
+            try:
+                kwargs: Dict[str, Any] = {
+                    "thread": thread,
+                    "user": user,
+                    "tenant_id": tenant_id,
+                    "user_message": payload.content,
+                    "idempotency_key": payload.idempotency_key,
+                    "quick_action_id": payload.quick_action_id,
+                    "viewport_hint": payload.viewport_hint,
+                    "requested_profile_slug": payload.active_profile_slug,
+                }
+                if "on_status" in inspect.signature(run_agent_turn).parameters:
+                    kwargs["on_status"] = _on_status
+                return await run_agent_turn(session, **kwargs)
+            except Exception:
+                logger.exception("Unhandled error in send_agent_message_sse thread_id=%s", thread_id)
+                ref = f"req_{uuid.uuid4().hex[:6]}"
+                friendly_msg = (
+                    "Je rencontre un souci technique momentané pour répondre à cette question. "
+                    f"Réessayez dans quelques secondes ou consultez directement le rapport de l'offre. (Réf. {ref})"
+                )
+                return {
+                    "replayed": False,
+                    "degraded": True,
+                    "request_id": ref,
+                    "error_info": {
+                        "code": "INTERNAL",
+                        "retryable": True,
+                        "ref": ref,
+                        "stage": "route",
+                        "message": friendly_msg,
+                    },
+                    "assistant_message": None,
+                    "citations": [],
+                }
+            finally:
+                await q.put(None)
+
+        task = asyncio.create_task(_run())
+        while True:
+            st = await q.get()
+            if st is None:
+                break
+            yield _ev("status", st)
+        result = await task
 
         if result.get("gate"):
             yield _ev("gate", result["gate"])
+        if result.get("context_update"):
+            yield _ev("context_update", result["context_update"])
         if result.get("analysis_cta"):
             yield _ev("analysis_cta", result["analysis_cta"])
+        if result.get("decision_suggestion"):
+            yield _ev("decision_suggestion", result["decision_suggestion"])
+        for rf in result.get("risk_flags") or []:
+            yield _ev("risk_flag", rf)
+        for card in result.get("entity_cards") or []:
+            yield _ev("entity_card", card)
+        for ca in result.get("confirm_actions") or []:
+            yield _ev("confirm_action", ca)
+        for action in result.get("ui_actions") or []:
+            yield _ev("ui_action", action)
         if result.get("error_info"):
             yield _ev("error", result["error_info"])
         asst = result.get("assistant_message")
@@ -441,6 +523,12 @@ async def send_agent_message_sse(
             yield _ev("message", asst)
         for cit in result.get("citations") or []:
             yield _ev("citation", cit)
+        if result.get("credit_receipt"):
+            yield _ev("credit_receipt", result["credit_receipt"])
+        if result.get("followups") and not result.get("error_info"):
+            yield _ev("followups", result["followups"])
+        if is_platform_admin and result.get("usage"):
+            yield _ev("usage", result["usage"])
         yield _ev(
             "done",
             {
@@ -452,6 +540,27 @@ async def send_agent_message_sse(
         )
 
     return StreamingResponse(_sse_stream(), media_type="text/event-stream")
+
+
+@router.post("/api/agent/overrides")
+async def record_agent_override(
+    payload: OverrideCreateRequest,
+    session: AsyncSession = Depends(get_db_session),
+    user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Log when a user rejects or adjusts an agent suggestion to improve future scoring."""
+    tenant_id = _resolve_tenant_uuid(user)
+    row = AgentKnowledgeGap(
+        tenant_id=tenant_id,
+        portal_id=payload.portal_id,
+        category=f"override:{payload.override_kind}"[:48],
+        question=f"Suggested={payload.suggested_value or '—'} | Choice={payload.user_choice or '—'}"[:500],
+        missing_info=(payload.reason or "")[:400] or None,
+        status="open",
+    )
+    session.add(row)
+    await session.flush()
+    return {"recorded": True, "id": str(row.id)}
 
 
 @router.get("/api/agent/messages/{message_id}")

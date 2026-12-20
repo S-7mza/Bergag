@@ -336,3 +336,30 @@ html.light {
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+.agent-entity-card,
+.agent-decision-card,
+.agent-risk-strip {
+  background: var(--chat-surface);
+  border: 1px solid var(--chat-border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  color: var(--chat-text);
+  animation: agentFadeRise 160ms ease-out;
+}
+.agent-risk-strip {
+  border-left: 3px solid var(--chat-warn);
+}
+.agent-risk-strip.severity-high {
+  border-left-color: var(--chat-danger);
+}
+.agent-decision-card.verdict-go {
+  border-left: 3px solid var(--chat-ok);
+}
+.agent-decision-card.verdict-no_go {
+  border-left: 3px solid var(--chat-danger);
+}
+.agent-decision-card.verdict-study,
+.agent-decision-card.verdict-go_with_conditions {
+  border-left: 3px solid var(--chat-warn);
+}

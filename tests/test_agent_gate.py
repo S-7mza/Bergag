@@ -113,6 +113,11 @@ def test_tier0_does_not_blindly_skip_short_messages():
     assert qa.tier == "tier0_quick_action"
     assert qa.intent == "offer_qa"
 
+    # Self / active company profile questions are allowed in-scope
+    for msg in ("chkoun ana ?", "qui suis-je ?", "mon profil", "شكون أنا؟"):
+        sp = evaluate_tier0(msg)
+        assert sp is not None and sp.scope == "in" and sp.intent == "app_help"
+
 
 def test_tier0_blocks_all_injection_eval_cases():
     path = Path("tests/evals/agent/injection_eval.jsonl")

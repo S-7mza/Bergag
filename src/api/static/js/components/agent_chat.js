@@ -426,13 +426,158 @@
     citSheet.classList.remove("hidden");
   }
 
-  function renderQuickFollowups() {
+  async function recordOverride(kind, suggestedValue, userChoice, reason = "") {
+    try {
+      await fetch("/api/agent/overrides", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          portal_id: portalId,
+          override_kind: kind,
+          suggested_value: suggestedValue || null,
+          user_choice: userChoice || null,
+          reason: reason || null,
+        }),
+      });
+    } catch {}
+  }
+
+  function appendDecisionSuggestionCard(dec) {
+    if (!dec || !dec.suggest) return;
+    clearEmptyState();
+    const labelMap = {
+      go: "GO · Participer",
+      go_with_conditions: "GO sous conditions",
+      study: "À étudier",
+      no_go: "NO-GO · Écarter",
+    };
+    const card = document.createElement("div");
+    card.className = `agent-decision-card verdict-${escapeHtml(dec.suggest)} space-y-1.5`;
+    const reasonsHtml = (dec.reasons || []).slice(0, 3)
+      .map((r) => `<li class="text-[11.5px] leading-snug" style="color: var(--chat-muted);">${escapeHtml(r)}</li>`)
+      .join("");
+    card.innerHTML = `
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[11px] font-mono uppercase tracking-wider font-semibold" style="color: var(--chat-muted);">Avis de Moustashar</span>
+        <span class="text-[10px] font-mono px-2 py-0.5 rounded-full" style="background: var(--chat-elevated); color: var(--chat-text);">${escapeHtml(dec.confidence || "INDICATIF")}</span>
+      </div>
+      <div class="text-xs font-bold">${escapeHtml(labelMap[dec.suggest] || dec.verdict_label || dec.suggest)}</div>
+      ${reasonsHtml ? `<ul class="list-disc list-inside space-y-0.5">${reasonsHtml}</ul>` : ""}
+      <div class="flex items-center gap-2 pt-1">
+        <button type="button" data-dismiss class="text-[11px] font-medium px-2 py-0.5 rounded-lg" style="color: var(--chat-muted); border: 1px solid var(--chat-border);">Ignorer</button>
+      </div>
+    `;
+    card.querySelector("[data-dismiss]")?.addEventListener("click", () => {
+      recordOverride("decision_suggestion", dec.suggest, "dismissed");
+      card.remove();
+    });
+    msgContainer.appendChild(card);
+    scrollToBottom(true);
+  }
+
+  function appendRiskFlags(flags) {
+    if (!Array.isArray(flags) || !flags.length) return;
+    clearEmptyState();
+    const high = flags.some((f) => f.severity === "high");
+    const strip = document.createElement("div");
+    strip.className = `agent-risk-strip ${high ? "severity-high" : ""} space-y-1.5`;
+    strip.innerHTML = `
+      <div class="text-[11px] font-mono uppercase tracking-wider font-semibold" style="color: var(--chat-muted);">Points de vigilance (${flags.length})</div>
+      <div class="space-y-1">
+        ${flags.map((f) => `
+          <div class="text-[11.5px] leading-snug flex items-start justify-between gap-2">
+            <span>${escapeHtml(f.label)}</span>
+            ${f.anchor_url ? `<a href="${escapeHtml(f.anchor_url)}" class="shrink-0 font-mono text-[10px] underline" style="color: var(--chat-accent);">Voir</a>` : ""}
+          </div>
+        `).join("")}
+      </div>
+    `;
+    msgContainer.appendChild(strip);
+    scrollToBottom(true);
+  }
+
+  function appendEntityCards(cards) {
+    if (!Array.isArray(cards) || !cards.length) return;
+    clearEmptyState();
+    const wrap = document.createElement("div");
+    wrap.className = "space-y-2";
+    wrap.innerHTML = cards.map((c) => {
+      const metricsHtml = (c.metrics || []).map((m) => `
+        <div>
+          <div class="text-[10px]" style="color: var(--chat-muted);">${escapeHtml(m.label)}</div>
+          <div class="text-xs font-bold font-mono tabular-nums"><bdi dir="ltr">${escapeHtml(m.value)}</bdi></div>
+        </div>
+      `).join("");
+      return `
+        <div class="agent-entity-card space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold truncate">${escapeHtml(c.title || "Référence")}</span>
+            <span class="text-[10px] font-mono" style="color: var(--chat-muted);">${escapeHtml(c.confidence || "")}</span>
+          </div>
+          ${c.subtitle ? `<div class="text-[11px] leading-snug" style="color: var(--chat-muted);">${escapeHtml(c.subtitle)}</div>` : ""}
+          ${metricsHtml ? `<div class="flex flex-wrap gap-4 pt-1">${metricsHtml}</div>` : ""}
+          ${c.action_url && c.action_label ? `<a href="${escapeHtml(c.action_url)}" class="inline-block text-[11px] font-semibold underline pt-0.5" style="color: var(--chat-accent);">${escapeHtml(c.action_label)}</a>` : ""}
+        </div>
+      `;
+    }).join("");
+    msgContainer.appendChild(wrap);
+    scrollToBottom(true);
+  }
+
+  function appendConfirmActionCard(ca) {
+    if (!ca || !ca.action_id) return;
+    clearEmptyState();
+    const card = document.createElement("div");
+    card.className = "agent-proposal-card space-y-2";
+    card.innerHTML = `
+      <div class="text-[11px] font-mono uppercase tracking-wider font-semibold" style="color: var(--chat-warn);">Action proposée</div>
+      <div class="text-xs font-bold">${escapeHtml(ca.label || "Action")}</div>
+      <div class="text-[11.5px] leading-snug" style="color: var(--chat-muted);">${escapeHtml(ca.description || "")}</div>
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        ${ca.target_url ? `<a href="${escapeHtml(ca.target_url)}" class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center" style="background: var(--chat-accent); color: var(--chat-accent-ink);">${escapeHtml(ca.confirm_label || "Confirmer")}</a>` : ""}
+        <button type="button" data-later class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium" style="color: var(--chat-muted); border: 1px solid var(--chat-border);">Plus tard</button>
+      </div>
+    `;
+    card.querySelector("[data-later]")?.addEventListener("click", () => {
+      recordOverride("confirm_action", ca.action_id, "deferred");
+      card.remove();
+    });
+    msgContainer.appendChild(card);
+    scrollToBottom(true);
+  }
+
+  function applyContextUpdate(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (ctx.active_profile_slug) activeProfileSlug = ctx.active_profile_slug;
+    if (statusText) {
+      const bits = [];
+      if (ctx.line_items_count != null) bits.push(`${ctx.line_items_count} ligne(s)`);
+      if (Array.isArray(ctx.files_read) && ctx.files_read.length) bits.push(`${ctx.files_read.length} fichier(s) lu(s)`);
+      if (ctx.ocr_pending) bits.push("OCR en cours");
+      if (ctx.degraded) bits.push("mode dégradé");
+      if (bits.length) {
+        statusText.title = `Contexte : ${bits.join(" · ")}`;
+      }
+    }
+    if (ctx.active_profile_name && profileLabel && profileBtn) {
+      profileLabel.textContent = ctx.active_profile_name;
+      profileBtn.title = ctx.active_profile_name;
+    }
+  }
+
+  let lastFollowups = [];
+
+  function renderQuickFollowups(itemsOverride = null) {
     if (!quickChips || messageCount < 2) return;
-    const followups = [
-      "Détaille les pièces manquantes",
-      "Vérifie le plafond Art. 91",
-      "Quel prix conseiller ?",
-    ];
+    const followups = (Array.isArray(itemsOverride) && itemsOverride.length)
+      ? itemsOverride.slice(0, 3)
+      : (lastFollowups.length ? lastFollowups : [
+          "Détaille les pièces manquantes",
+          "Vérifie le plafond Art. 91",
+          "Quel prix conseiller ?",
+        ]);
+    lastFollowups = followups;
     quickChips.innerHTML = followups
       .map((f) => `
         <button type="button" data-q="${escapeHtml(f)}"
@@ -687,6 +832,74 @@
     return threadId;
   }
 
+  async function applyUiAction(action) {
+    if (!action || action.type !== "update_pricing") return;
+    if (action.portal_id && portalId && Number(action.portal_id) !== Number(portalId)) return;
+    try {
+      const hostEl = document.querySelector('[x-data*="avisDetailPage"], [x-data*="aoDetailPage"]');
+      if (!hostEl || !window.Alpine || typeof window.Alpine.$data !== "function") return;
+      const vm = window.Alpine.$data(hostEl);
+      if (!vm) return;
+
+      // Always expand Annexe A even if hidden/collapsed
+      if (action.expand_annex_a !== false && "accPricing" in vm) {
+        vm.accPricing = true;
+      }
+
+      // Ensure line items exist before patching
+      if (action.line_costs_ht && typeof action.line_costs_ht === "object" && Array.isArray(vm.pricingLines)) {
+        for (const [rawKey, rawVal] of Object.entries(action.line_costs_ht)) {
+          const val = Number(rawVal);
+          if (!Number.isFinite(val) || val < 0) continue;
+          const kStr = String(rawKey).trim();
+          const kNum = parseInt(kStr, 10);
+          const targetLine = vm.pricingLines.find((ln, idx) => {
+            if (String(ln.key) === kStr) return true;
+            if (!Number.isNaN(kNum) && Number(ln.item_order) === kNum) return true;
+            if (!Number.isNaN(kNum) && (idx + 1) === kNum) return true;
+            return false;
+          });
+          if (targetLine) {
+            targetLine.unit_cost_ht = val;
+          }
+        }
+      }
+
+      if (action.logistics_cost_mad !== null && action.logistics_cost_mad !== undefined) {
+        const lg = Number(action.logistics_cost_mad);
+        if (Number.isFinite(lg) && lg >= 0) vm.logisticsCostMad = lg;
+      }
+      if (action.target_margin_pct !== null && action.target_margin_pct !== undefined) {
+        const mg = Number(action.target_margin_pct);
+        if (Number.isFinite(mg) && mg >= 0 && mg <= 80) vm.targetMarginPct = mg;
+      }
+      if (action.tva_rate !== null && action.tva_rate !== undefined) {
+        const tv = Number(action.tva_rate);
+        if (Number.isFinite(tv) && tv >= 0 && tv <= 30) vm.tvaRate = tv;
+      }
+
+      if (typeof vm.recalculatePricing === "function") {
+        vm.recalculatePricing();
+      }
+
+      // Smooth scroll + highlight flash on Annexe A card
+      setTimeout(() => {
+        const card = document.getElementById("annex-pricing-card");
+        if (card) {
+          card.scrollIntoView({ behavior: "smooth", block: "center" });
+          card.style.boxShadow = "0 0 0 3px rgba(16, 185, 129, 0.7)";
+          setTimeout(() => { card.style.boxShadow = ""; }, 1800);
+        }
+      }, 120);
+
+      if (action.save !== false && typeof vm.saveCustomPricing === "function") {
+        await vm.saveCustomPricing();
+      }
+    } catch (err) {
+      console.warn("Moustashar applyUiAction failed:", err);
+    }
+  }
+
   async function sendMessage(text) {
     const content = String(text || "").trim();
     if (!content || isStreaming) return;
@@ -740,10 +953,15 @@
         }),
       });
       if (!res.ok) {
-        let msg = `Erreur (${res.status})`;
+        let msg =
+          res.status >= 500
+            ? "Je rencontre un souci momentané pour traiter cette question. Réessayez dans quelques secondes ou consultez directement le rapport de l'offre."
+            : res.status === 429
+            ? "Plafond quotidien atteint pour l'assistant. Réessayez demain ou utilisez la page d'analyse."
+            : "Impossible de traiter cette demande pour le moment. Réessayez dans un instant.";
         try {
           const e = await res.json();
-          if (e.detail) msg = e.detail;
+          if (e.detail && typeof e.detail === "string") msg = e.detail;
         } catch {}
         activity.remove();
         appendErrorCard({ code: res.status === 429 ? "QUOTA_DAILY" : "INTERNAL", retryable: res.status >= 500, message: msg });
@@ -754,6 +972,42 @@
       const dec = new TextDecoder();
       let buf = "";
       let asstMsg = null;
+      let turnFollowups = null;
+      let turnDecision = null;
+      const turnRisks = [];
+      const turnCards = [];
+      const turnConfirms = [];
+      const activityTextEl = activity.querySelector("span:last-child");
+      const handlers = {
+        error: (d) => { gotErrorEvent = d; },
+        status: (d) => {
+          if (d && d.label && activityTextEl) activityTextEl.textContent = d.label;
+        },
+        credit_estimate: (d) => {
+          window.__BERGAG_LAST_CREDIT_ESTIMATE__ = d;
+        },
+        credit_receipt: (d) => {
+          window.__BERGAG_LAST_CREDIT_RECEIPT__ = d;
+        },
+        analysis_cta: (d) => { renderAnalysisBar(d); },
+        context_update: (d) => { applyContextUpdate(d); },
+        decision_suggestion: (d) => { turnDecision = d; },
+        risk_flag: (d) => { if (d) turnRisks.push(d); },
+        entity_card: (d) => { if (d) turnCards.push(d); },
+        confirm_action: (d) => { if (d) turnConfirms.push(d); },
+        ui_action: (d) => { applyUiAction(d); },
+        message: (d) => { asstMsg = d; },
+        citation: (d) => {
+          turnCitations.push(d);
+          allCitations.push(d);
+        },
+        followups: (d) => {
+          if (d && Array.isArray(d.items)) turnFollowups = d.items;
+        },
+        usage: (d) => {
+          window.__BERGAG_LAST_AGENT_USAGE__ = d;
+        },
+      };
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -765,14 +1019,13 @@
           const dataMatch = ch.match(/^data:\s*(.+)$/m);
           if (!evMatch || !dataMatch) continue;
           const ev = evMatch[1];
-          const data = JSON.parse(dataMatch[1]);
-          if (ev === "error") gotErrorEvent = data;
-          if (ev === "analysis_cta") renderAnalysisBar(data);
-          if (ev === "message") asstMsg = data;
-          if (ev === "citation") {
-            turnCitations.push(data);
-            allCitations.push(data);
+          let data;
+          try {
+            data = JSON.parse(dataMatch[1]);
+          } catch {
+            continue;
           }
+          (handlers[ev] || (() => {}))(data);
         }
       }
       activity.remove();
@@ -780,9 +1033,13 @@
         appendErrorCard(gotErrorEvent);
       } else if (asstMsg) {
         appendMessage(asstMsg, turnCitations);
+        if (turnCards.length) appendEntityCards(turnCards);
+        if (turnRisks.length) appendRiskFlags(turnRisks);
+        if (turnDecision) appendDecisionSuggestionCard(turnDecision);
+        turnConfirms.forEach((ca) => appendConfirmActionCard(ca));
         messageCount += 1;
         updateSourcesUI();
-        renderQuickFollowups();
+        renderQuickFollowups(turnFollowups);
         if (panel.classList.contains("hidden")) {
           mobileUnread?.classList.remove("hidden");
           desktopUnread?.classList.remove("hidden");

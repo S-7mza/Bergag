@@ -93,6 +93,9 @@ class AiRuntimeConfigUpdateRequest(BaseModel):
     v3_max_output_tokens_stage2: Optional[int] = Field(default=None, ge=500, le=8192)
     legal_verification_date: Optional[str] = None
     ev_multiple: Optional[float] = Field(default=None, ge=0.1, le=10.0)
+    # Google-grounded web price research controls
+    price_research_enabled: Optional[bool] = None
+    price_research_model: Optional[str] = None
 
 
 class EvidenceDocumentPatchRequest(BaseModel):
