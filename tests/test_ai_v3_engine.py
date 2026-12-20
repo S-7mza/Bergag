@@ -287,3 +287,65 @@ def test_v3_routes_and_feature_flag_resolution():
     assert "/api/tenders/{portal_id}/ai-v3/manual-prompt" in route_paths
     assert "/api/admin/ai-v3/compare/{portal_id}" in route_paths
     assert OfferEvidenceDocument.__tablename__ == "offer_evidence_documents"
+
+
+def test_manual_v3_prompt_keeps_full_cleaned_pdf_and_system_updates_contract():
+    from src.engine.v3.prompts import build_manual_v3_context_block, build_manual_v3_prompt
+
+    deadline = datetime.now(timezone.utc) + timedelta(hours=45)
+    tender = SimpleNamespace(
+        portal_id=433843,
+        reference="26/2026/DRANEF-SM/SAF",
+        title="Achat de produits d'entretien et de nettoyage DRANEF-SM",
+        source_type="bdc",
+        deadline_at=deadline,
+        execution_location="AGADIR IDA OU TANANE",
+        line_items=[
+            SimpleNamespace(designation="Sacs poubelle 60L pack 30", quantity=100, unit="PACK", technical_specs=None),
+            SimpleNamespace(designation="Papier hygiénique 3 plis pack 32", quantity=100, unit="PACK", technical_specs=None),
+        ],
+    )
+    # PDF text without narrow clause keywords should STILL be preserved in full cleaned form
+    dce_bundle = {
+        "files_included": [
+            {
+                "filename": "Avis_d_achat_n_26-2026-DRANEF-SM-SAF.pdf",
+                "role": "avis",
+                "text": "Livraison à Agadir sous 15 jours calendaires. Estimation globale 36 500 MAD TTC. Contact: saf@dranef-sm.ma",
+            }
+        ],
+        "files_skipped": [],
+    }
+    sim = {
+        "similar_awards": [
+            {"winner_name": "SORNECH", "amount_ttc": 1680, "devis_count": 9, "object": "Produits entretien"},
+            {"winner_name": "BEN ALI", "amount_ttc": 3450, "devis_count": 6, "object": "Produits nettoyage"},
+        ]
+    }
+    ctx = build_manual_v3_context_block(
+        tender=tender,
+        source_type="bdc",
+        buyer_name="DRANEF Souss-Massa",
+        dce_bundle=dce_bundle,
+        similarity_data=sim,
+        buyer_dossier={"art91_consumed_pct": 12.5, "art91_consumed_ttc": 62500, "art91_remaining_ttc": 437500},
+        target_margin_pct=25.0,
+        tjm_mad=1500.0,
+    )
+    prompt = build_manual_v3_prompt(ctx)
+
+    # Full cleaned PDF content is preserved
+    assert "36 500 MAD TTC" in prompt
+    assert "saf@dranef-sm.ma" in prompt
+    # Business context & scale warning present
+    assert "Plafond Art. 91" in prompt
+    assert "437,500 DH TTC" in prompt
+    assert "1,500 MAD HT/jour" in prompt
+    assert "ATTENTION ÉCHELLE" in prompt
+    assert "Arrêté n° 1692-23" in prompt
+    # Backward-compatible JSON contract for Bergag auto-import
+    assert '"system_updates"' in prompt
+    assert '"line_costs_ht"' in prompt
+    assert '"logistics_ht"' in prompt
+    assert '"documentation_register"' in prompt
+    assert "Aucune clause exploitable extraite" not in prompt

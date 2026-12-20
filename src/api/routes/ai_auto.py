@@ -50,7 +50,7 @@ from src.engine.ai_runner import (
 )
 from src.engine.award_similarity import AwardSimilarityEngine
 from src.engine.v3.pipeline import build_v3_from_stage_outputs, run_v3_analysis_pipeline
-from src.engine.v3.prompts import build_manual_v3_prompt
+from src.engine.v3.prompts import build_manual_v3_context_block, build_manual_v3_prompt
 from src.models.ai_auto import AiAnalysisRun, OfferEvidenceDocument
 from src.models.tenant import DEFAULT_TENANT_ID, Tenant
 from src.models.tender import AoDetail, Buyer, Tender
@@ -1065,16 +1065,17 @@ async def get_ai_v3_manual_prompt(
     except Exception:
         similarity_data = {}
 
-    facts_payload, _ = build_api_analysis_payload(
+    facts_payload = build_manual_v3_context_block(
         tender=t,
         source_type=source_type,
-        ao_detail=ao_detail,
         buyer_name=buyer_name,
+        ao_detail=ao_detail,
         dce_bundle=dce_bundle,
         similarity_data=similarity_data,
         profile=active_profile,
         target_margin_pct=target_margin_pct,
-        max_input_chars=input_budget,
+        tjm_mad=float(cfg.get("tjm_mad") or 1500.0),
+        max_dce_chars=max(8000, input_budget),
     )
     prompt = build_manual_v3_prompt(facts_payload)
     return {

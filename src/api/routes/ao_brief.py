@@ -944,8 +944,8 @@ async def generate_ao_ai_prompt(
     # Route manual prompt to Bergag Analysis Engine v3.0 when enabled for tenant or globally
     resolved_engine = "v2"
     try:
-        from src.engine.ai_runner import build_api_analysis_payload, load_ai_runtime_config
-        from src.engine.v3.prompts import build_manual_v3_prompt
+        from src.engine.ai_runner import load_ai_runtime_config
+        from src.engine.v3.prompts import build_manual_v3_context_block, build_manual_v3_prompt
 
         ai_cfg = await load_ai_runtime_config(session)
         req_ev = (engine_version or "").strip().lower()
@@ -964,16 +964,20 @@ async def generate_ao_ai_prompt(
                 if source_type == "ao"
                 else None
             )
-            facts_payload, _ = build_api_analysis_payload(
+            facts_payload = build_manual_v3_context_block(
                 tender=t,
                 source_type=source_type,
-                ao_detail=ao_det,
                 buyer_name=buyer_name,
+                ao_detail=ao_det,
                 dce_bundle=dce_bundle,
                 similarity_data=similarity_data,
+                buyer_dossier=buyer_dossier,
+                radar_awards=radar_awards,
+                cps_findings=locals().get("cps_findings"),
                 profile=active_profile,
                 target_margin_pct=target_margin_pct,
-                max_input_chars=max(4000, max_chars - 3500),
+                tjm_mad=tjm_mad,
+                max_dce_chars=max(6000, max_chars - 5000),
             )
             prompt = build_manual_v3_prompt(facts_payload)
     except Exception as exc:
