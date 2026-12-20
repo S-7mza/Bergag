@@ -91,13 +91,56 @@
       .replace(/\b\d{1,4}\/\d{4}(?:\/[A-Z0-9-]+)?\b/g, (m) => `<bdi dir="ltr">${m}</bdi>`);
   }
 
+  const _APPROVED_EXT_HOSTS = [
+    "marchespublics.gov.ma",
+    "www.marchespublics.gov.ma",
+    "tgr.gov.ma",
+    "www.tgr.gov.ma",
+    "adala.justice.gov.ma",
+    "newweb.ofppt.ma",
+    "medias24.com",
+    "fr.hespress.com",
+    "fnh.ma",
+    "fr.le360.ma",
+    "bergag.nexenflow.com",
+  ];
+
+  function isSafeHref(rawUrl) {
+    const u = String(rawUrl || "").trim().replace(/&amp;/g, "&");
+    if (/^\/(?!\/)/.test(u)) return u;
+    try {
+      const parsed = new URL(u);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+      if (_APPROVED_EXT_HOSTS.includes(parsed.hostname.toLowerCase())) return u;
+    } catch {}
+    return "";
+  }
+
   function renderInlineMd(raw) {
     let s = escapeHtml(raw);
-    s = s.replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`);
-    s = s.replace(/\*\*([^*]+)\*\*/g, (_, b) => `<strong>${b}</strong>`);
+    const held = [];
+    const hold = (html) => {
+      const idx = held.length;
+      held.push(html);
+      return `\u0000MD${idx}\u0000`;
+    };
+    s = s.replace(/`([^`]+)`/g, (_, c) => hold(`<code>${c}</code>`));
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
+      const safe = isSafeHref(url);
+      if (!safe) return label;
+      const isFile = /\/preparer\/download\/|\/export-bordereau|\/export-pdf/.test(safe);
+      if (isFile) {
+        return hold(`<a href="${escapeHtml(safe)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg font-semibold underline decoration-emerald-500/60" style="background: var(--chat-elevated); color: var(--chat-accent);" target="_blank" rel="noopener">⬇ ${label}</a>`);
+      }
+      const ext = /^https?:\/\//i.test(safe) ? ' target="_blank" rel="noopener noreferrer"' : "";
+      return hold(`<a href="${escapeHtml(safe)}" class="underline decoration-emerald-500/50 hover:opacity-85" style="color: var(--chat-accent);"${ext}>${label}</a>`);
+    });
+    s = s.replace(/\*\*([^*\n](?:.*?[^*\n])?)\*\*/g, (_, b) => `<strong>${b}</strong>`);
+    s = s.replace(/__([^_\n](?:.*?[^_\n])?)__/g, (_, b) => `<strong>${b}</strong>`);
     s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, (_, pre, em) => `${pre}<em>${em}</em>`);
     s = s.replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,;:!?]|$)/g, (_, pre, em) => `${pre}<em>${em}</em>`);
-    return wrapBidiTokens(s);
+    s = wrapBidiTokens(s);
+    return s.replace(/\u0000MD(\d+)\u0000/g, (_, idx) => held[Number(idx)] || "");
   }
 
   function renderMarkdown(rawText) {
@@ -109,8 +152,30 @@
     while (i < lines.length) {
       const startIdx = i;
       const ln = lines[i];
-      if (!ln.trim()) { i++; continue; }
-      if (ln.trim().startsWith("```")) {
+      const trimmed = ln.trim();
+      if (!trimmed) { i++; continue; }
+      if (/^#{1,4}\s+/.test(trimmed)) {
+        const m = trimmed.match(/^(#{1,4})\s+(.*)$/);
+        const lvl = Math.min(4, m[1].length);
+        out.push(`<h${lvl} dir="auto" class="font-bold mt-2 mb-1">${renderInlineMd(m[2])}</h${lvl}>`);
+        i++;
+        continue;
+      }
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+        out.push(`<hr class="my-2 opacity-20">`);
+        i++;
+        continue;
+      }
+      if (/^>\s?/.test(trimmed)) {
+        const qLines = [];
+        while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+          qLines.push(renderInlineMd(lines[i].trim().replace(/^>\s?/, "")));
+          i++;
+        }
+        out.push(`<blockquote dir="auto" class="border-l-2 pl-2.5 my-1.5 opacity-90" style="border-color: var(--chat-accent);">${qLines.join("<br>")}</blockquote>`);
+        continue;
+      }
+      if (trimmed.startsWith("```")) {
         const codeLines = [];
         i++;
         while (i < lines.length && !lines[i].trim().startsWith("```")) {
@@ -121,8 +186,8 @@
         out.push(`<pre><code>${codeLines.join("\n")}</code></pre>`);
         continue;
       }
-      if (/^\|.+\|/.test(ln.trim()) && i + 1 < lines.length && /^\|[\s:|-]+\|/.test(lines[i + 1].trim())) {
-        const headers = ln.trim().slice(1, -1).split("|").map((c) => `<th>${renderInlineMd(c.trim())}</th>`).join("");
+      if (/^\|.+\|/.test(trimmed) && i + 1 < lines.length && /^\|[\s:|-]+\|/.test(lines[i + 1].trim())) {
+        const headers = trimmed.slice(1, -1).split("|").map((c) => `<th>${renderInlineMd(c.trim())}</th>`).join("");
         i += 2;
         const rows = [];
         while (i < lines.length && /^\|.+\|/.test(lines[i].trim())) {
@@ -130,7 +195,7 @@
           rows.push(`<tr>${cells}</tr>`);
           i++;
         }
-        out.push(`<div class="overflow-x-auto"><table><thead><tr>${headers}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`);
+        out.push(`<div class="overflow-x-auto my-2"><table><thead><tr>${headers}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`);
         continue;
       }
       if (/^\s*[-*•]\s+/.test(ln)) {
@@ -155,7 +220,7 @@
       while (
         i < lines.length &&
         lines[i].trim() &&
-        !/^\s*([-*•]\s+|\d+[.)]\s+|```)/.test(lines[i]) &&
+        !/^\s*(#{1,4}\s+|>\s?|[-*•]\s+|\d+[.)]\s+|```)/.test(lines[i]) &&
         !(/^\|.+\|/.test(lines[i].trim()) && i + 1 < lines.length && /^\|[\s:|-]+\|/.test(lines[i + 1].trim()))
       ) {
         para.push(renderInlineMd(lines[i]));

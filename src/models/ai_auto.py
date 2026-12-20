@@ -67,6 +67,9 @@ DEFAULT_AI_RUNTIME_CONFIG: Dict[str, Any] = {
     "agent_provisional_daily_usd_cap": 1.0,
     # Moving-law regime switch (June 2026 draft decree watch): "mieux_disant" | "moins_disant"
     "ao_award_regime": "mieux_disant",
+    # Live Gemini google_search Moroccan supplier price research (off until enabled in admin config)
+    "price_research_enabled": False,
+    "price_research_model": "gemini-2.5-flash",
     "price_in_per_1m": {
         "gemini-3.5-flash-lite": 0.10,
         "gemini-2.5-flash-lite": 0.10,

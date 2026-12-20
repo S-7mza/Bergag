@@ -105,12 +105,12 @@ class CalcArgs(_StrictArgs):
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "offer_qa": ["get_offer_summary", "get_line_items", "calc", "compute_deadlines_timeline"],
     "dce_clause": ["get_offer_summary", "get_line_items", "get_evidence_register", "search_law"],
-    "pricing": ["get_offer_summary", "get_line_items", "calc", "compute_pricing_scenarios"],
+    "pricing": ["get_line_items", "research_product_price", "calc", "compute_pricing_scenarios"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
     "validator": ["run_validator_review", "get_evidence_register", "get_preparation_state", "compute_deadlines_timeline"],
     "radar_qa": ["get_radar_kpis", "search_offers", "get_offer_summary"],
-    "doc_generate": ["get_offer_summary", "get_line_items", "get_preparation_state", "get_evidence_register"],
-    "doc_edit": ["get_offer_summary", "get_preparation_state"],
+    "doc_generate": ["get_available_deliverables", "get_offer_summary", "get_line_items", "get_preparation_state"],
+    "doc_edit": ["get_available_deliverables", "get_offer_summary", "get_preparation_state"],
     "mixed": ["get_offer_summary", "get_line_items", "calc", "search_law"],
     "app_help": [],
     "smalltalk": [],
@@ -652,7 +652,7 @@ TOOL_REGISTRY: Dict[str, tuple[Type[_StrictArgs], str, Callable[[ToolContext, An
     "get_offer_summary": (OfferIdArgs, "Compact header, buyer, dates, estimation, and line items preview for a tender.", _tool_get_offer_summary),
     "get_line_items": (LineItemsArgs, "Read up to 15 matching BPDE line items (line_no, lot, designation, spec_excerpt, unit, quantity).", _tool_get_line_items),
     "calc": (CalcArgs, "Safe arithmetic calculator (+ - * / ( ) . %) — always use for multiplications and sums.", _tool_calc),
-    "get_v3_section": (V3SectionArgs, "Fetch one section of the latest Bergag Analysis Engine v3.0 report.", _tool_get_v3_section),
+    "get_v3_section": (V3SectionArgs, "Fetch one section of the latest Bergag analysis report.", _tool_get_v3_section),
     "get_evidence_register": (OfferIdArgs, "Read the 4+1 category evidence status register for a tender.", _tool_get_evidence_register),
     "get_preparation_state": (OfferIdArgs, "Read checklist/sourcing summary from TenderPreparation.", _tool_get_preparation_state),
     "search_law": (LawSearchArgs, "Search dated Moroccan procurement rules (filtered by tender date, preserving verified flag).", _tool_search_law),
@@ -663,6 +663,147 @@ TOOL_REGISTRY: Dict[str, tuple[Type[_StrictArgs], str, Callable[[ToolContext, An
     "compute_deadlines_timeline": (OfferIdArgs, "Compute exact Africa/Casablanca countdown to submission deadline.", _tool_compute_deadlines_timeline),
     "log_knowledge_gap": (LogGapArgs, "Log an unanswered question in the internal knowledge-gap queue.", _tool_log_knowledge_gap),
 }
+
+
+async def _tool_get_available_deliverables(ctx: ToolContext, args: OfferIdArgs) -> Dict[str, Any]:
+    """Return real downloadable Bergag deliverables (Excel, DOCX, PDF, ZIP) + missing-field warnings."""
+    pid = int(args.portal_id)
+    tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == pid))).scalar_one_or_none()
+    prep = (
+        await ctx.session.execute(
+            select(TenderPreparation).where(
+                TenderPreparation.tenant_id == ctx.tenant_id,
+                TenderPreparation.portal_id == pid,
+            )
+        )
+    ).scalar_one_or_none()
+    is_ao = bool(tender and (getattr(tender, "source_type", "bdc") or "bdc").lower() == "ao")
+
+    from src.models.tenant import Tenant
+    tenant_row = (await ctx.session.execute(select(Tenant).where(Tenant.id == ctx.tenant_id))).scalar_one_or_none()
+    company_details = dict(getattr(tenant_row, "company_details", None) or {}) if tenant_row is not None else {}
+
+    missing_company: List[str] = []
+    for key, label in (("raison_social", "raison sociale"), ("ice", "ICE"), ("rc", "RC"), ("cnss", "CNSS")):
+        if not company_details.get(key):
+            missing_company.append(label)
+
+    sourcing_items = list(getattr(prep, "sourcing_items", None) or []) if prep is not None else []
+    has_prices = any(
+        isinstance(it, dict) and (it.get("unit_cost_ht") or it.get("unit_price_ht") or it.get("pu_ht"))
+        for it in sourcing_items
+    )
+    meta_models = dict(((getattr(prep, "analysis_meta", None) or {}).get("dce_models")) or {}) if prep is not None else {}
+
+    downloads = [
+        {"doc_type": "devis_xlsx", "label": "Devis / Bordereau Excel (brouillon)", "url": f"/api/dossier/{pid}/preparer/download/devis_xlsx"},
+        {"doc_type": "internal_xlsx", "label": "Calcul interne Excel (marges)", "url": f"/api/dossier/{pid}/preparer/download/internal_xlsx"},
+        {"doc_type": "devis_docx", "label": "Devis officiel DOCX", "url": f"/api/dossier/{pid}/preparer/download/devis_docx"},
+        {"doc_type": "declaration_docx", "label": "Déclaration sur l'honneur DOCX", "url": f"/api/dossier/{pid}/preparer/download/declaration_docx"},
+        {"doc_type": "acte_docx", "label": "Acte d'engagement DOCX", "url": f"/api/dossier/{pid}/preparer/download/acte_docx"},
+        {"doc_type": "technique_docx", "label": "Dossier technique DOCX", "url": f"/api/dossier/{pid}/preparer/download/technique_docx"},
+        {"doc_type": "rfq_docx", "label": "Demande de prix fournisseur DOCX", "url": f"/api/dossier/{pid}/preparer/download/rfq_docx"},
+        {"doc_type": "pack_zip", "label": "Dossier complet ZIP", "url": f"/api/dossier/{pid}/preparer/download/pack_zip"},
+        {"doc_type": "export_bordereau", "label": "Export bordereau", "url": f"/api/tenders/{pid}/export-bordereau"},
+        {"doc_type": "exec_pdf", "label": "Fiche exécutive PDF", "url": f"/api/tenders/{pid}/export-pdf?kind=exec"},
+    ]
+    ref = f"deliverables:{pid}"
+    ctx.retrieved_source_refs.add(ref)
+    ctx.collected_citations.append({
+        "source_type": "evidence",
+        "source_ref": ref,
+        "page_or_article": "Studio de préparation (fichiers réels)",
+        "excerpt_preview": f"Excel / DOCX / PDF / ZIP disponibles via /dossier/{pid}/preparer.",
+        "verification_status": "VERIFIED",
+        "verified": True,
+    })
+    return {
+        "available": True,
+        "portal_id": pid,
+        "procedure": "AO" if is_ao else "BDC",
+        "prep_studio_url": f"/dossier/{pid}/preparer",
+        "downloads": downloads,
+        "has_confirmed_supplier_prices": has_prices,
+        "missing_company_fields_for_final": missing_company,
+        "buyer_official_models_detected": meta_models,
+        "important_note": (
+            "Distinguish the official buyer-issued BDC/notice from the bidder's financial offer/BPDE. "
+            "Exported files are DRAFTS (brouillons) whenever prices or company fields are missing — "
+            "never invent missing prices and never promise delivery tomorrow."
+        ),
+    }
+
+
+TOOL_REGISTRY["get_available_deliverables"] = (
+    OfferIdArgs,
+    "Return real downloadable Excel/DOCX/PDF/ZIP links and missing-field warnings.",
+    _tool_get_available_deliverables,
+)
+
+
+class PriceResearchToolArgs(_StrictArgs):
+    portal_id: int
+    query_ref: str = Field(..., min_length=2, max_length=255)
+    line_order: Optional[int] = Field(default=None, ge=1)
+
+
+async def _tool_research_product_price(ctx: ToolContext, args: PriceResearchToolArgs) -> Dict[str, Any]:
+    """Cached supplier price evidence first; live Gemini google_search only if enabled."""
+    from src.engine.agent.price_research import list_price_evidence, run_and_store_price_research
+    from src.engine.ai_runner import load_ai_runtime_config
+
+    cached = await list_price_evidence(
+        ctx.session, tenant_id=ctx.tenant_id, portal_id=args.portal_id, line_order=args.line_order
+    )
+    q = args.query_ref.strip().lower()
+    items = cached["items"]
+    if args.line_order is None:
+        items = [i for i in items if (i.get("query_ref") or "").strip().lower() == q]
+    if items:
+        result: Dict[str, Any] = {"available": True, "cache_hit": True, "portal_id": args.portal_id, "items": items}
+        from src.engine.agent.price_research import summarize_evidence_prices
+        result["summary"] = summarize_evidence_prices(items)
+    else:
+        cfg = await load_ai_runtime_config(ctx.session)
+        if not cfg.get("price_research_enabled"):
+            return {
+                "available": False,
+                "reason": "price_research_disabled",
+                "items": [],
+                "summary": None,
+                "note": "No verified market price available. Do NOT invent one; say so and suggest a supplier quote.",
+            }
+        result = await run_and_store_price_research(
+            ctx.session,
+            tenant_id=ctx.tenant_id,
+            portal_id=args.portal_id,
+            query_ref=args.query_ref,
+            line_order=args.line_order,
+            model=str(cfg.get("price_research_model") or "gemini-2.5-flash"),
+            created_by_email=None,
+        )
+        result["available"] = True
+        result["cache_hit"] = False
+    for it in result.get("items", []):
+        ref = f"price:{it['id']}"
+        ctx.retrieved_source_refs.add(ref)
+        verified = it.get("verification_status") == "VERIFIED_QUOTE"
+        ctx.collected_citations.append({
+            "source_type": "evidence",
+            "source_ref": ref,
+            "page_or_article": it.get("supplier_name") or "Fournisseur",
+            "excerpt_preview": f"{it.get('supplier_name')} — {it.get('price_raw')} {it.get('currency')} {it.get('tax_basis')} ({it.get('verification_status')})",
+            "verification_status": "VERIFIED" if verified else "PENDING_REVIEW",
+            "verified": verified,
+        })
+    return result
+
+
+TOOL_REGISTRY["research_product_price"] = (
+    PriceResearchToolArgs,
+    "Supplier price evidence for a product reference in Morocco (cached or Google-grounded). Returns real source URLs only.",
+    _tool_research_product_price,
+)
 
 
 def build_tool_schemas(tool_names: List[str]) -> List[Dict[str, Any]]:

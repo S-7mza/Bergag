@@ -1,0 +1,404 @@
+"""Gemini `google_search` Moroccan supplier price-research engine.
+
+Anti-hallucination invariants:
+- Extracts REAL grounding URLs from `grounding_metadata.grounding_chunks[*].web.uri`.
+- Any URL claimed by the model that does NOT appear in real grounding chunks is
+  dropped (source_url=None) and downgraded to `SNIPPET_ONLY`.
+- HT normalization (`TTC / (1 + vat_rate)`) is computed strictly in Python, never by LLM.
+- Summary ranges only aggregate `exact` matches in `MAD` with known `price_ht_normalized`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+import json
+import re
+import statistics
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
+from urllib.parse import urlparse
+
+from sqlalchemy import desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.models.price_evidence import SupplierPriceEvidence
+
+DEFAULT_VAT_RATE = 0.20
+
+_VALID_MATCH_TYPES = {"exact", "equivalent", "unknown"}
+_VALID_TAX_BASES = {"HT", "TTC", "UNKNOWN"}
+_VALID_AVAILABILITY = {"in_stock", "on_order", "out_of_stock", "unknown"}
+_VALID_SOURCE_KINDS = {
+    "supplier_quote",
+    "authorized_distributor",
+    "moroccan_retailer",
+    "manufacturer_datasheet",
+    "marketplace",
+    "google_search_snippet",
+}
+
+PRICE_RESEARCH_SYSTEM_PROMPT = """Tu es un acheteur-sourcing au Maroc.
+Utilise Google Search pour rechercher le prix actuel au Maroc (MAD) de la référence produit demandée.
+Règles strictes :
+1. Cherche la référence exacte + "Maroc" + "MAD" ou "DH" et des distributeurs / revendeurs marocains indépendants.
+2. Sépare clairement les correspondances "exact" des "equivalent".
+3. Indique HT / TTC / UNKNOWN exactement tel qu'affiché (ne suppose jamais HT si non précisé).
+4. Ne fabrique JAMAIS de prix, fournisseur, disponibilité ni URL. Si une info manque, mets null / "unknown".
+5. Retourne UNIQUEMENT un JSON valide :
+{
+  "offers": [
+    {
+      "supplier_name": "string",
+      "product_title": "string",
+      "model_ref": "string|null",
+      "match_type": "exact|equivalent|unknown",
+      "price_raw": number_or_null,
+      "currency": "MAD|EUR|USD",
+      "tax_basis": "HT|TTC|UNKNOWN",
+      "availability": "in_stock|on_order|out_of_stock|unknown",
+      "delivery_included": true_or_false_or_null,
+      "source_url": "https://...",
+      "source_kind": "authorized_distributor|moroccan_retailer|manufacturer_datasheet|marketplace|google_search_snippet",
+      "notes": "string|null"
+    }
+  ]
+}"""
+
+
+def normalize_price_ht(
+    price_raw: Optional[float],
+    currency: str = "MAD",
+    tax_basis: str = "UNKNOWN",
+    vat_rate: float = DEFAULT_VAT_RATE,
+) -> Optional[float]:
+    """Deterministic HT normalization in MAD only (never mixes unknown VAT or foreign currencies)."""
+    if price_raw is None:
+        return None
+    try:
+        val = float(price_raw)
+    except (TypeError, ValueError):
+        return None
+    if val <= 0:
+        return None
+    if (currency or "").upper() != "MAD":
+        return None
+    basis = (tax_basis or "UNKNOWN").upper()
+    if basis == "HT":
+        return round(val, 2)
+    if basis == "TTC":
+        return round(val / (1.0 + max(0.0, float(vat_rate))), 2)
+    return None
+
+
+def _extract_domain(url: Optional[str]) -> Optional[str]:
+    if not url:
+        return None
+    try:
+        return (urlparse(url).hostname or "").lower() or None
+    except Exception:
+        return None
+
+
+def _parse_json_object(raw_text: str) -> Dict[str, Any]:
+    txt = (raw_text or "").strip()
+    if not txt:
+        return {"offers": []}
+    m = re.search(r"```(?:json)?\s*(\{[\s\S]*\})\s*```", txt, re.IGNORECASE)
+    if m:
+        txt = m.group(1)
+    try:
+        parsed = json.loads(txt)
+        return parsed if isinstance(parsed, dict) else {"offers": []}
+    except Exception:
+        m2 = re.search(r"(\{[\s\S]*\})", txt)
+        if m2:
+            try:
+                parsed = json.loads(m2.group(1))
+                return parsed if isinstance(parsed, dict) else {"offers": []}
+            except Exception:
+                pass
+    return {"offers": []}
+
+
+def _extract_grounding_urls(response: Any) -> Set[str]:
+    """Extract real verified URLs from Gemini `grounding_metadata.grounding_chunks`."""
+    urls: Set[str] = set()
+    candidates = getattr(response, "candidates", None) or []
+    for cand in candidates:
+        gm = getattr(cand, "grounding_metadata", None)
+        if gm is None:
+            continue
+        chunks = getattr(gm, "grounding_chunks", None) or []
+        for ch in chunks:
+            web = getattr(ch, "web", None)
+            uri = getattr(web, "uri", None) if web is not None else None
+            if uri and str(uri).startswith(("http://", "https://")):
+                urls.add(str(uri).strip())
+    return urls
+
+
+def _url_matches_grounding(candidate_url: Optional[str], grounding_urls: Set[str]) -> bool:
+    if not candidate_url or not grounding_urls:
+        return False
+    cand = candidate_url.strip().rstrip("/")
+    if not cand.startswith(("http://", "https://")):
+        return False
+    if cand in {u.rstrip("/") for u in grounding_urls}:
+        return True
+    # Also accept exact domain match when Google Search wraps redirects (vertexaisearch redirect URIs)
+    cand_host = _extract_domain(cand)
+    if cand_host:
+        for gu in grounding_urls:
+            if _extract_domain(gu) == cand_host:
+                return True
+    return False
+
+
+def sanitize_grounded_offers(
+    raw_offers: List[Dict[str, Any]],
+    grounding_urls: Set[str],
+    *,
+    query_ref: str,
+) -> List[Dict[str, Any]]:
+    """Cross-verify model JSON offers against real Google Search grounding URLs."""
+    cleaned: List[Dict[str, Any]] = []
+    for item in raw_offers[:10]:
+        if not isinstance(item, dict):
+            continue
+        supplier = str(item.get("supplier_name") or "").strip()[:255]
+        if not supplier:
+            continue
+        match_type = str(item.get("match_type") or "unknown").lower()
+        if match_type not in _VALID_MATCH_TYPES:
+            match_type = "unknown"
+        currency = str(item.get("currency") or "MAD").upper()[:16]
+        tax_basis = str(item.get("tax_basis") or "UNKNOWN").upper()
+        if tax_basis not in _VALID_TAX_BASES:
+            tax_basis = "UNKNOWN"
+        availability = str(item.get("availability") or "unknown").lower()
+        if availability not in _VALID_AVAILABILITY:
+            availability = "unknown"
+        source_kind = str(item.get("source_kind") or "google_search_snippet").lower()
+        if source_kind not in _VALID_SOURCE_KINDS:
+            source_kind = "google_search_snippet"
+
+        raw_price = item.get("price_raw")
+        try:
+            price_val = round(float(raw_price), 2) if raw_price is not None else None
+        except (TypeError, ValueError):
+            price_val = None
+        if price_val is not None and price_val <= 0:
+            price_val = None
+
+        raw_url = str(item.get("source_url") or "").strip() or None
+        is_grounded = _url_matches_grounding(raw_url, grounding_urls)
+        if is_grounded and raw_url:
+            eff_url: Optional[str] = raw_url[:1024]
+            eff_domain = _extract_domain(eff_url)
+            verification = "GROUNDED_WEB"
+        else:
+            # Drop ungrounded/fabricated URLs strictly!
+            eff_url = None
+            eff_domain = None
+            verification = "SNIPPET_ONLY"
+
+        norm_ht = normalize_price_ht(price_val, currency=currency, tax_basis=tax_basis)
+        cleaned.append({
+            "query_ref": query_ref[:255],
+            "supplier_name": supplier,
+            "product_title": (str(item.get("product_title") or "")[:512]) or None,
+            "model_ref": (str(item.get("model_ref") or "")[:128]) or None,
+            "match_type": match_type,
+            "price_raw": price_val,
+            "currency": currency,
+            "tax_basis": tax_basis,
+            "price_ht_normalized": norm_ht,
+            "availability": availability,
+            "delivery_included": item.get("delivery_included") if isinstance(item.get("delivery_included"), bool) else None,
+            "source_url": eff_url,
+            "source_domain": eff_domain,
+            "source_kind": source_kind,
+            "verification_status": verification,
+            "notes": (str(item.get("notes") or "")[:600]) or None,
+        })
+    return cleaned
+
+
+def summarize_evidence_prices(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Deterministic min/median/max HT MAD strictly across exact matches with known tax basis."""
+    exact_ht = [
+        float(r["price_ht_normalized"])
+        for r in rows
+        if r.get("verification_status") != "REJECTED"
+        and r.get("match_type") == "exact"
+        and r.get("price_ht_normalized") is not None
+    ]
+    verified_quotes = [
+        float(r["price_ht_normalized"])
+        for r in rows
+        if r.get("verification_status") == "VERIFIED_QUOTE"
+        and r.get("price_ht_normalized") is not None
+    ]
+    equiv_cnt = sum(1 for r in rows if r.get("match_type") == "equivalent")
+    if not exact_ht:
+        return {
+            "exact_count": 0,
+            "equivalent_count": equiv_cnt,
+            "verified_quote_count": len(verified_quotes),
+            "min_ht_mad": None,
+            "median_ht_mad": None,
+            "max_ht_mad": None,
+            "label": "aucun prix HT exact vérifié",
+        }
+    return {
+        "exact_count": len(exact_ht),
+        "equivalent_count": equiv_cnt,
+        "verified_quote_count": len(verified_quotes),
+        "min_ht_mad": round(min(exact_ht), 2),
+        "median_ht_mad": round(float(statistics.median(exact_ht)), 2),
+        "max_ht_mad": round(max(exact_ht), 2),
+        "label": "indicatif — basé uniquement sur correspondances exactes MAD HT",
+    }
+
+
+async def _default_gemini_google_search_caller(
+    *,
+    model: str,
+    query_ref: str,
+    timeout_s: int = 35,
+) -> Dict[str, Any]:
+    """Live Gemini call with native `google_search` grounding enabled."""
+    from google import genai
+    from google.genai import types
+    from src.config.settings import settings
+
+    key = (settings.gemini_api_key or "").strip()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY non configurée.")
+    client = genai.Client(api_key=key)
+
+    cfg_kwargs: Dict[str, Any] = {
+        "system_instruction": PRICE_RESEARCH_SYSTEM_PROMPT,
+        "tools": [types.Tool(google_search=types.GoogleSearch())],
+        "temperature": 0.1,
+        "max_output_tokens": 1600,
+    }
+    if not model.startswith("gemini-3"):
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+
+    prompt = (
+        f"Recherche le prix actuel au Maroc (MAD) pour : {query_ref}\n"
+        "Cherche aussi la fiche technique officielle si disponible. Retourne le JSON strict."
+    )
+    resp = await asyncio.wait_for(
+        client.aio.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=types.GenerateContentConfig(**cfg_kwargs),
+        ),
+        timeout=timeout_s,
+    )
+    parsed = _parse_json_object(getattr(resp, "text", "") or "")
+    grounding_urls = _extract_grounding_urls(resp)
+    return {
+        "offers": list(parsed.get("offers") or []),
+        "grounding_urls": grounding_urls,
+        "model": model,
+    }
+
+
+def serialize_evidence(row: SupplierPriceEvidence) -> Dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "portal_id": row.portal_id,
+        "line_order": row.line_order,
+        "query_ref": row.query_ref,
+        "supplier_name": row.supplier_name,
+        "product_title": row.product_title,
+        "model_ref": row.model_ref,
+        "match_type": row.match_type,
+        "price_raw": row.price_raw,
+        "currency": row.currency,
+        "tax_basis": row.tax_basis,
+        "price_ht_normalized": row.price_ht_normalized,
+        "availability": row.availability,
+        "delivery_included": row.delivery_included,
+        "source_url": row.source_url,
+        "source_domain": row.source_domain,
+        "source_kind": row.source_kind,
+        "verification_status": row.verification_status,
+        "is_selected": row.is_selected,
+        "notes": row.notes,
+        "checked_at": row.checked_at.isoformat() if row.checked_at else None,
+    }
+
+
+async def run_and_store_price_research(
+    session: AsyncSession,
+    *,
+    tenant_id: Any,
+    portal_id: int,
+    query_ref: str,
+    line_order: Optional[int] = None,
+    model: str = "gemini-2.5-flash",
+    created_by_email: Optional[str] = None,
+    search_caller: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
+) -> Dict[str, Any]:
+    """Run Gemini `google_search`, drop ungrounded URLs, normalize HT, and persist rows."""
+    caller = search_caller or _default_gemini_google_search_caller
+    raw = await caller(model=model, query_ref=query_ref)
+    grounding_urls = set(raw.get("grounding_urls") or set())
+    sanitized = sanitize_grounded_offers(
+        list(raw.get("offers") or []),
+        grounding_urls,
+        query_ref=query_ref,
+    )
+
+    saved: List[Dict[str, Any]] = []
+    now = datetime.now(timezone.utc)
+    for item in sanitized:
+        row = SupplierPriceEvidence(
+            tenant_id=tenant_id,
+            portal_id=int(portal_id),
+            line_order=line_order,
+            checked_at=now,
+            created_by_email=created_by_email,
+            **item,
+        )
+        session.add(row)
+        await session.flush()
+        saved.append(serialize_evidence(row))
+
+    return {
+        "portal_id": int(portal_id),
+        "query_ref": query_ref,
+        "model": raw.get("model") or model,
+        "grounding_urls_count": len(grounding_urls),
+        "saved_count": len(saved),
+        "items": saved,
+        "summary": summarize_evidence_prices(saved),
+    }
+
+
+async def list_price_evidence(
+    session: AsyncSession,
+    *,
+    tenant_id: Any,
+    portal_id: int,
+    line_order: Optional[int] = None,
+) -> Dict[str, Any]:
+    stmt = select(SupplierPriceEvidence).where(
+        SupplierPriceEvidence.tenant_id == tenant_id,
+        SupplierPriceEvidence.portal_id == int(portal_id),
+    )
+    if line_order is not None:
+        stmt = stmt.where(SupplierPriceEvidence.line_order == int(line_order))
+    stmt = stmt.order_by(desc(SupplierPriceEvidence.is_selected), desc(SupplierPriceEvidence.checked_at))
+    rows = (await session.execute(stmt)).scalars().all()
+    items = [serialize_evidence(r) for r in rows]
+    return {
+        "portal_id": int(portal_id),
+        "count": len(items),
+        "items": items,
+        "summary": summarize_evidence_prices(items),
+    }

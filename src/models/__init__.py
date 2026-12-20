@@ -38,6 +38,7 @@ from src.models.agent import (
     AgentInjectionEvent,
     LegalChunk,
 )
+from src.models.price_evidence import SupplierPriceEvidence
 
 __all__ = [
     "Base",
@@ -82,5 +83,6 @@ __all__ = [
     "AgentKnowledgeGap",
     "AgentInjectionEvent",
     "LegalChunk",
+    "SupplierPriceEvidence",
 ]
 

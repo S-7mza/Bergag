@@ -43,8 +43,8 @@ def test_detect_arabic_script_darija_even_with_abbreviations():
 def test_style_instructions_inject_only_active_mode():
     lat = build_language_style_instruction("darija", "latin")
     assert "LATIN SCRIPT / ARABIZI" in lat
-    assert "Had l'offre li 3titini" in lat
-    assert "NEVER emit Arabic characters" in lat
+    assert "chnou les documents li talbin" in lat
+    assert "Pure Latin script ONLY" in lat
     # Does not dump Arabic-script block into Latin turn
     assert "بالنسبة للوثائق المطلوبة" not in lat
 
@@ -95,7 +95,7 @@ def test_orchestrator_system_prompt_uses_moustashar_dialect_mode():
     )
     assert "Moustashar AI" in p_lat
     assert "ARABIZI" in p_lat
-    assert "Had l'offre li 3titini" in p_lat
+    assert "chnou les documents li talbin" in p_lat
 
     gate_ar = GateDecision(tier="tier1_llm", scope="in", intent="offer_qa", language="darija", script="arabic")
     p_ar = build_system_prompt(

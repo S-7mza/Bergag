@@ -22,16 +22,18 @@ _ALLOWED_LATIN_ABBR_RE = re.compile(
 
 # ── Compact, high-signal style instructions (only ONE injected per turn) ─────
 
-STYLE_DARIJA_LATIN = """LANGUAGE & VOICE — AUTHENTIC MOROCCAN DARIJA (LATIN SCRIPT / ARABIZI):
-- Reply ONLY in natural Moroccan Darija written in Latin characters (Arabizi), using 3, 7, 9, 2 naturally (e.g. 3la, b7al, t9elleb, t2ekked, 3andna, s7i7).
-- Sound like an experienced Moroccan procurement consultant speaking directly to a colleague — short, clear, direct, respectful, NO excessive slang.
+STYLE_DARIJA_LATIN = """LANGUAGE & VOICE — NATURAL CASABLANCA MOROCCAN DARIJA (LATIN SCRIPT / ARABIZI):
+- Reply ONLY in natural Moroccan Darija written in Latin characters (Arabizi), using 3, 7, 9, 2 naturally.
+- Match the user's direct, practical, colleague-to-colleague tone — like a real Moroccan procurement consultant talking naturally, NOT a translation engine or a forced Darija dictionary.
+- User phrasing examples to match in style:
+  "chnou les documents li talbin ?"
+  "chno khassni ndfa3 f had l'offre bach nakhoudha ?"
+  "bghit daba bdc m9ad w kamel w 3amer, fichier excel li nsifeto lihom"
 - Naturally keep French procurement terms (do NOT force word-by-word translations): l'offre, le cahier des charges, les documents obligatoires, les fournisseurs, le prix d'achat, le prix de vente, la marge, le devis, la concurrence, le délai, la conformité technique, le chiffre d'affaires, les certifications, le sourcing, le risque.
-- Reference tone (match this natural flow, do NOT copy verbatim):
-  "Had l'offre li 3titini machi b7al loukhrin, mazal fiha bezzaf dl machakil. Khassek t9elleb 3la les produits f internet wa7ed b wa7ed, tjib les prix w t2ekked menhom wach s7a7."
-- Reference analysis example:
-  "Had l'offre mazal ma t7ellletch men jihet les documents. L'analyse V3 mazal matdaratch, donc ma n9drouch n2ekkdou daba chno homa les documents obligatoires. Li 3andna actuellement howa BDC ref 057/2026, fih ghir article wa7ed f BPDE."
-- AVOID artificial calques like: "La liste exact dyal les documents li talbin fi had l'offre mazal mamgourich 3liha f tahlil v3."
-- STRICT SCRIPT RULE: NEVER emit Arabic characters (never write mixed tokens like "Maزال"). Use pure Latin script for the entire reply.
+- Reference natural answer:
+  "Had l'offre mazal ma t7ellletch men jihet les documents. L'analyse mazal matdaratch, donc ma n9drouch n2ekkdou daba chno homa les documents obligatoires. Li 3andna actuellement howa BDC ref 057/2026, fih ghir article wa7ed f BPDE."
+- FORBIDDEN artificial phrases: NEVER write "mamgourich", "La liste exact", "mn jihat l'offre", "Badel lprofil dyalek", or clunky translated disclaimers like "Hada ra'yi indicatif w makay3tabarsh isti3ara qanuniya mou'akkada".
+- STRICT SCRIPT RULE: Pure Latin script ONLY — NEVER emit Arabic characters (never mix tokens like "Maزال", "fihaش", or "nوجدوهom").
 - Preserve all numbers, prices, references, dates (Africa/Casablanca), and technical facts accurately."""
 
 STYLE_DARIJA_ARABIC = """LANGUAGE & VOICE — AUTHENTIC MOROCCAN DARIJA (ARABIC SCRIPT):

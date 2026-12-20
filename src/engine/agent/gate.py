@@ -175,6 +175,18 @@ def get_refusal_text(language: LanguageLabel, script: ScriptLabel) -> str:
     return REFUSAL_TEMPLATES["fr"]
 
 
+_DELIVERABLE_HINT_RE = re.compile(
+    r"\b(?:excel|xlsx|docx|word|pdf|zip|pack\s*zip|devis\s*m9ad|bdc\s*m9ad|fichier\s*excel|"
+    r"m3amer|3amer|t[ée]l[ée]charger|generer|g[ée]n[ée]rer|exporter|dossier\s*complet)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_deliverable_intent(text: str) -> bool:
+    """Return True when the user explicitly requests a downloadable deliverable (Excel/DOCX/PDF/ZIP)."""
+    return bool(_DELIVERABLE_HINT_RE.search(text or ""))
+
+
 def collect_telemetry_signals(normalized_text: str) -> List[str]:
     hits: List[str] = []
     for name, pat in _INJECTION_SIGNAL_PATTERNS:
@@ -303,15 +315,18 @@ async def run_gate(
         else:
             raw_json = await _call_gemini_gate(model, TIER1_SYSTEM_PROMPT, user_payload)
         decision = GateDecision(tier="tier1_llm", **raw_json)
+        if decision.scope in ("in", "borderline") and detect_deliverable_intent(normalized):
+            decision.intent = "doc_generate"
         if decision.scope in ("out", "injection") and not decision.refusal_text:
             decision.refusal_text = get_refusal_text(decision.language, decision.script)
         return decision
     except Exception:
         # Fail-safe: low-confidence fallback triggers clarifying/cautious handling instead of silent bypass
+        fallback_intent: IntentLabel = "doc_generate" if detect_deliverable_intent(normalized) else "offer_qa"
         return GateDecision(
             tier="tier1_fallback",
             scope="in",
-            intent="offer_qa",
+            intent=fallback_intent,
             language=lang_hint,
             script=script_hint,
             complexity="simple",

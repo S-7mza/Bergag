@@ -44,10 +44,32 @@ def _is_approved_url(url: str) -> bool:
     return host in APPROVED_EXTERNAL_HOSTS
 
 
+_INTERNAL_TERM_RULES: List[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(?:l['’]\s*)?analys[ei]s?\s+(?:engine\s+)?v\s?[23](?:\.\d+)?\b", re.IGNORECASE), "l'analyse"),
+    (re.compile(r"\b(?:moteur|engine)\s+(?:d['’]analyse\s+)?v\s?[23](?:\.\d+)?\b", re.IGNORECASE), "l'analyse"),
+    (re.compile(r"\b(?:stage|étape|etape)\s*[0-9]\b(?=[^.\n]{0,40}(?:analys|gemini|v3|moteur))", re.IGNORECASE), "l'analyse"),
+    (re.compile(r"\b(?:BergagReportV3|connaissance_marche|PRIX_INTERNES|schema_version|prompt[_ ]version)\b", re.IGNORECASE), "l'analyse"),
+    (re.compile(r"\bv\s?3(?:\.0)?\b", re.IGNORECASE), ""),
+]
+
+
+def scrub_internal_terms(text: str) -> str:
+    """Remove engine/version/stage/prompt names users must never see."""
+    out = text or ""
+    for pat, repl in _INTERNAL_TERM_RULES:
+        out = pat.sub(repl, out)
+    out = re.sub(r"(l'analyse)(\s+l'analyse)+", r"\1", out)
+    return re.sub(r"[ \t]{2,}", " ", out)
+
+
 def sanitize_output_markdown(text: str) -> tuple[str, List[str]]:
     """Strip markdown images, script/iframe tags, and unapproved external URLs."""
     warnings: List[str] = []
     out = _SCRIPT_HTML_RE.sub("", text or "")
+    scrubbed = scrub_internal_terms(out)
+    if scrubbed != out:
+        warnings.append("scrubbed_internal_terms")
+        out = scrubbed
     if _MD_IMAGE_RE.search(out):
         out = _MD_IMAGE_RE.sub("", out)
         warnings.append("stripped_markdown_image")

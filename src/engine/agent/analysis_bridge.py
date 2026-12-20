@@ -338,7 +338,7 @@ async def ensure_analysis_opening_message(
             tenant_id=tenant_id,
             source_type="v3_section",
             source_ref=f"v3:{thread.portal_id}:opening_brief:{run_row.id}",
-            page_or_article=f"Analyse {run_row.schema_version or 'v3.0'} · Synthèse",
+            page_or_article="Analyse · Synthèse",
             excerpt_preview=f"Brief initial généré depuis l'analyse enregistrée ({urls['results_url']}).",
             verification_status="INDICATIF",
             verified=False,
