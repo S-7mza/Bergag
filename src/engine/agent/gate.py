@@ -112,27 +112,59 @@ REFUSAL_TEMPLATES: Dict[str, str] = {
 
 _ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06ff]")
 _LATIN_CHAR_RE = re.compile(r"[A-Za-z]")
-_ARABIZI_HINT_RE = re.compile(r"\b(wach|bghit|bghiti|kifach|ch7al|3lach|dyal|dyali|had|f|men|ghir|kan|daba|sfa9at|taman|malaf)\b", re.IGNORECASE)
-_DARIJA_AR_HINT_RE = re.compile(r"(واش|بغيت|كيفاش|شحال|علاش|ديال|هاد|غير|دابا|مزيان|كمل|زيد|كنعاون)")
+# Strip known procurement/tech abbreviations & codes before deciding script (so "واش هاد BDC فيه BPDE؟" -> arabic!)
+_ABBR_STRIP_RE = re.compile(
+    r"\b(?:BDC|AO|AOO|AOS|BPDE|BP|DPGF|CPS|RC|CCAG|HT|TTC|TVA|MAD|DH|CNSS|ICE|IF|TGR|"
+    r"ISO|CE|ANRT|AMMPS|ONSSA|PDF|DOCX|XLSX|ZIP|AI|IA|V\d+|P[1-4]|RFQ|EV|API|REF)\b",
+    re.IGNORECASE,
+)
+_ARABIZI_WORD_RE = re.compile(
+    r"\b(?:wach|bghit|bghiti|bghina|kifach|ch7al|3lach|dyal|dyali|dyalna|dial|had|hadi|hado|hadchi|"
+    r"ghir|kan|daba|mazal|sfa9at|taman|malaf|machi|b7al|bezzaf|bezaf|bzzaf|loukhrin|"
+    r"khassek|khassni|khasna|khassna|khasouch|t9elleb|n9elbou|n9dro|n9drouch|n2ekkdou|t2ekked|"
+    r"nt2ekkdou|n3tiwek|n3awnk|3andna|3titini|3la|3lik|3lih|s7i7|s7a7|mochkil|machakil|l7ala|"
+    r"ra2y|ra2you|chno|chnou|kayn|kayban|kif|bach|wla|ola|wakha|mezyan|kamel|zid|chrah|"
+    r"hna|fiha|fih|menhom|men|tabi3iya|ta3qid|woudou7|tparticipe|t7ellletch|matdaratch)\b",
+    re.IGNORECASE,
+)
+# Arabizi digit-encoded consonants like 3la, t9elleb, b7al, t2ekked (avoids v3, p4, 2026, m2)
+_ARABIZI_DIGIT_WORD_RE = re.compile(r"\b(?:[a-z]{0,4}[379][a-z]{2,}|[a-z]+[2379][a-z]+)\b", re.IGNORECASE)
+_DARIJA_AR_HINT_RE = re.compile(
+    r"(واش|بغيت|بغينا|كيفاش|شحال|علاش|ديال|ديالي|ديالنا|هاد|هادي|هادشي|فهاد|لهاد|"
+    r"غير|دابا|مازال|مزيان|كمل|زيد|كنعاون|خاصك|خاصني|خاصنا|شنو|فين|شكون|كاين|بزاف|"
+    r"باش|تقدر|نقدر|ماشي|تأكد|تأكدناش|معايا|عليها|ثمن|تمن)"
+)
+_ENGLISH_HINT_RE = re.compile(
+    r"\b(?:what|when|where|which|how|why|please|can you|could you|tell me|show me|compare|"
+    r"deadline|tender|offer|price|margin|documents|required|eligible|eligibility|should we|this)\b",
+    re.IGNORECASE,
+)
 
 
 def detect_script_and_language_hint(text: str) -> tuple[LanguageLabel, ScriptLabel]:
-    has_ar = bool(_ARABIC_CHAR_RE.search(text or ""))
-    has_lat = bool(_LATIN_CHAR_RE.search(text or ""))
-    if has_ar and has_lat:
-        script: ScriptLabel = "mixed"
-    elif has_ar:
-        script = "arabic"
-    else:
-        script = "latin"
+    raw = text or ""
+    # Strip official abbreviations/ref numbers when measuring dominant script
+    cleaned = _ABBR_STRIP_RE.sub(" ", raw)
+    cleaned = re.sub(r"\b\d+[/-]\d+(?:/[A-Z0-9-]+)?\b", " ", cleaned)
+    ar_cnt = len(_ARABIC_CHAR_RE.findall(cleaned))
+    lat_cnt = len(_LATIN_CHAR_RE.findall(cleaned))
 
-    if has_ar:
-        if _DARIJA_AR_HINT_RE.search(text or ""):
+    if ar_cnt > 0:
+        # Arabic-script message containing only a few French/abbrev words stays `arabic` script
+        script: ScriptLabel = "arabic" if (lat_cnt == 0 or ar_cnt >= lat_cnt * 0.45) else "mixed"
+        if _DARIJA_AR_HINT_RE.search(raw):
             return "darija", script
         return "ar", script
-    if _ARABIZI_HINT_RE.search(text or ""):
-        return "darija", script
-    return "fr", script
+
+    # Latin script: distinguish Arabizi Darija vs English vs French
+    if _ARABIZI_WORD_RE.search(raw):
+        return "darija", "latin"
+    if any(not re.fullmatch(r"(?:v\d+|p\d+|h\d+|m\d+|mp\d+|s\d+|g\d+)", tok, re.IGNORECASE) for tok in _ARABIZI_DIGIT_WORD_RE.findall(raw)):
+        return "darija", "latin"
+    eng_hits = len(_ENGLISH_HINT_RE.findall(raw))
+    if eng_hits >= 2 and not re.search(r"\b(?:le|la|les|des|est|sont|pour|sur|avec|dans|quel|quelle|quelles|comment|pourquoi|cette|ce|cet)\b", raw, re.IGNORECASE):
+        return "en", "latin"
+    return "fr", "latin"
 
 
 def get_refusal_text(language: LanguageLabel, script: ScriptLabel) -> str:

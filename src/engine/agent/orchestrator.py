@@ -21,6 +21,8 @@ import uuid
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.engine.agent.analysis_bridge import load_latest_analysis_digest
+from src.engine.agent.dialect import build_language_style_instruction, has_script_mix_violation
 from src.engine.agent.gate import GateDecision, run_gate
 from src.engine.agent.output_guard import apply_output_guard
 from src.engine.agent.profile_context import (
@@ -117,12 +119,12 @@ def build_system_prompt(
         else "Active offer: none (general Moroccan procurement thread)."
     )
     return "\n\n".join([
-        "You are Bergag's Moroccan public procurement expert (BDC & AO). "
+        "You are Moustashar AI, Bergag's Moroccan public procurement advisor (BDC & AO). "
         "Your answers are strictly 'indicatif' and never constitute binding legal advice.",
         format_profile_card_for_prompt(profile_card),
+        build_language_style_instruction(gate.language, gate.script),
         f"CONTEXT:\n- {offer_ctx}\n- Current award regime config (watch flag): {ao_award_regime}\n"
-        f"- Reply language/script: {gate.language} ({gate.script}). Keep official French/Arabic legal terms, "
-        "article numbers, dates (Africa/Casablanca), and MAD amounts verbatim.",
+        "- Maintain the conversation language/script consistently unless the user explicitly switches.",
         "GROUNDING & SAFETY:\n"
         "- Start substantive answers with ONE direct lead sentence answering the user's question first, then brief details.\n"
         "- For quantity/multiplication/sum questions, ALWAYS use `calc` (never compute in prose) and cite the exact BPDE line (e.g. `100 PACK × 30 = 3 000 sacs, BPDE ligne 01`). State any pack assumption read from the designation.\n"
@@ -422,6 +424,32 @@ async def run_agent_turn(
 
     stage = "context"
     preload_notes: List[str] = []
+    analysis_cta: Optional[Dict[str, Any]] = None
+    if thread.portal_id is not None:
+        analysis_cta, analysis_digest = await load_latest_analysis_digest(
+            session,
+            tenant_id=tenant_id,
+            portal_id=thread.portal_id,
+        )
+        if analysis_digest is not None:
+            preload_notes.append(f"ANALYSIS_RESULTS_DIGEST: {json.dumps(analysis_digest, ensure_ascii=False)}")
+            digest_ref = f"v3:{thread.portal_id}:digest"
+            tool_ctx.retrieved_source_refs.add(digest_ref)
+            tool_ctx.collected_citations.append({
+                "source_type": "v3_section",
+                "source_ref": digest_ref,
+                "page_or_article": f"Analyse {analysis_digest.get('schema_version') or 'v3.0'} · {analysis_digest.get('verdict') or '—'}",
+                "excerpt_preview": analysis_digest.get("one_sentence_recommendation") or f"Verdict : {analysis_digest.get('verdict') or '—'}",
+                "verification_status": "INDICATIF",
+                "verified": False,
+            })
+        else:
+            preload_notes.append(
+                f"ANALYSIS_STATUS: NOT_RUN_YET — results_url={analysis_cta['results_url']}, "
+                f"autorun_url={analysis_cta['autorun_url']}. "
+                "Tell the user clearly (in their language/script) that the analysis has not been run yet "
+                "and point them to the one-click shortcut button to launch it in the background and open the results page."
+            )
     if thread.portal_id is not None and "get_offer_summary" in tool_names:
         summary_data = await execute_tool("get_offer_summary", {"portal_id": thread.portal_id}, tool_ctx)
         preload_notes.append(f"OFFER_SUMMARY: {json.dumps(summary_data, ensure_ascii=False)}")
@@ -574,6 +602,9 @@ async def run_agent_turn(
                 )
             )
 
+        script_warn = has_script_mix_violation(guarded["text"], gate.language, gate.script)
+        if script_warn:
+            guarded["warnings"].append(script_warn)
         in_t, out_t, think_t, cached_t = total_in, total_out, total_think, total_cached
 
         asst_row.content = guarded["text"]
@@ -623,6 +654,7 @@ async def run_agent_turn(
             "tools_executed": tools_executed,
             "degraded": degraded_no_tools,
             "warnings": guarded["warnings"],
+            "analysis_cta": analysis_cta,
             "user_message": _serialize_message(user_row),
             "assistant_message": _serialize_message(asst_row),
             "citations": saved_citations,

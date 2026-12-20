@@ -15,6 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth import User, get_current_user, require_role
 from src.database.session import get_db_session
+from src.engine.agent.analysis_bridge import (
+    ensure_analysis_opening_message,
+    load_latest_analysis_digest,
+)
 from src.engine.agent.budget import check_agent_daily_budget
 from src.engine.agent.orchestrator import _serialize_message, run_agent_turn
 from src.engine.ai_runner import load_ai_runtime_config
@@ -193,6 +197,7 @@ async def get_agent_context(
     ]
 
     lots: List[Dict[str, Any]] = []
+    analysis_cta: Optional[Dict[str, Any]] = None
     if portal_id is not None:
         ao = (await session.execute(select(AoDetail).where(AoDetail.tender_id == portal_id))).scalar_one_or_none()
         raw_lots = getattr(ao, "lots", None) if ao is not None else None
@@ -203,6 +208,11 @@ async def get_agent_context(
                         "lot_num": int(lot.get("lot_num") or lot.get("num") or lot.get("numero") or idx),
                         "label": str(lot.get("title") or lot.get("label") or lot.get("objet") or f"Lot {idx}")[:80],
                     })
+        analysis_cta, _ = await load_latest_analysis_digest(
+            session,
+            tenant_id=tenant_id,
+            portal_id=portal_id,
+        )
 
     cfg = await load_ai_runtime_config(session)
     budget = await check_agent_daily_budget(
@@ -216,6 +226,7 @@ async def get_agent_context(
         "profiles": profiles,
         "lots": lots,
         "budget": budget,
+        "analysis_cta": analysis_cta,
     }
 
 
@@ -240,6 +251,9 @@ async def list_thread_messages(
     ).scalar_one_or_none()
     if thread is None:
         raise HTTPException(status_code=404, detail="Conversation introuvable.")
+
+    # Auto-seed deterministic opening brief once latest BDC/AO analysis completes (0 LLM cost)
+    await ensure_analysis_opening_message(session, thread=thread, tenant_id=tenant_id)
 
     msgs = (
         await session.execute(
@@ -403,6 +417,8 @@ async def send_agent_message_sse(
 
         if result.get("gate"):
             yield _ev("gate", result["gate"])
+        if result.get("analysis_cta"):
+            yield _ev("analysis_cta", result["analysis_cta"])
         if result.get("error_info"):
             yield _ev("error", result["error_info"])
         asst = result.get("assistant_message")

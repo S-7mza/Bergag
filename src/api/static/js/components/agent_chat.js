@@ -29,6 +29,10 @@
   const statusText = document.getElementById("bergag-agent-status-text");
   const msAvatar = document.getElementById("ms-header-avatar");
   const expandBtn = document.getElementById("bergag-agent-expand-btn");
+  const analysisBar = document.getElementById("bergag-agent-analysis-bar");
+  const analysisLabel = document.getElementById("bergag-agent-analysis-label");
+  const analysisBtn = document.getElementById("bergag-agent-analysis-btn");
+  let currentAnalysisCta = null;
   let msReadyTimer = null;
   const lotSelect = document.getElementById("bergag-agent-lot-select");
   const profileBtn = document.getElementById("bergag-agent-profile-btn");
@@ -511,6 +515,49 @@
     }
   }
 
+  function renderAnalysisBar(cta) {
+    currentAnalysisCta = cta || null;
+    if (!analysisBar || !analysisLabel || !analysisBtn) return;
+    if (!cta || !cta.results_url) {
+      analysisBar.classList.add("hidden");
+      return;
+    }
+    if (cta.status === "missing") {
+      analysisLabel.textContent = "Analyse non lancée pour cette offre";
+      analysisBtn.textContent = "Lancer & ouvrir →";
+      analysisBtn.dataset.mode = "autorun";
+      analysisBar.classList.remove("hidden");
+    } else {
+      const v = cta.verdict ? ` · ${cta.verdict}` : "";
+      analysisLabel.textContent = `Analyse ${cta.schema_version || "v3.0"}${v}`;
+      analysisBtn.textContent = "Voir résultats →";
+      analysisBtn.dataset.mode = "open";
+      analysisBar.classList.remove("hidden");
+    }
+  }
+
+  function launchAnalysisAndOpen(cta) {
+    if (!cta || !cta.results_url) return;
+    if (cta.status === "missing" && cta.run_endpoint) {
+      // Fire analysis once in background (keepalive survives navigation) & open results page in watching mode
+      try {
+        fetch(cta.run_endpoint, {
+          method: "POST",
+          credentials: "same-origin",
+          keepalive: true,
+          headers: authHeaders(true),
+          body: JSON.stringify({}),
+        }).catch(() => {});
+      } catch {}
+      setMoustasharState("is-researching");
+      window.location.href = `${cta.results_url}?watching=1`;
+      return;
+    }
+    window.location.href = cta.results_url;
+  }
+
+  analysisBtn?.addEventListener("click", () => launchAnalysisAndOpen(currentAnalysisCta));
+
   async function loadAgentContext() {
     if (contextLoaded) return;
     try {
@@ -521,7 +568,7 @@
       contextLoaded = true;
       const profiles = data.profiles || [];
       if (profiles.length && profileBtn && profileLabel && profilePopover) {
-        const def = data.default_profile_slug || profiles[0].slug;
+        const def = data.active_profile_slug || data.default_profile_slug || profiles[0].slug;
         activeProfileSlug = def;
         const cur = profiles.find((p) => p.slug === def) || profiles[0];
         profileLabel.textContent = cur.name || cur.slug;
@@ -543,8 +590,14 @@
       }
       const lots = data.lots || [];
       if (lots.length > 1 && lotSelect) {
-        lotSelect.innerHTML = `<option value="">Tous les lots</option>` + lots.map((l) => `<option value="${l.lot_number}">Lot ${l.lot_number}</option>`).join("");
+        lotSelect.innerHTML = `<option value="">Tous les lots</option>` + lots.map((l) => {
+          const num = l.lot_num != null ? l.lot_num : l.lot_number;
+          return `<option value="${num}">Lot ${num}</option>`;
+        }).join("");
         lotSelect.classList.remove("hidden");
+      }
+      if (data.analysis_cta) {
+        renderAnalysisBar(data.analysis_cta);
       }
     } catch {}
   }
@@ -647,6 +700,7 @@
           const ev = evMatch[1];
           const data = JSON.parse(dataMatch[1]);
           if (ev === "error") gotErrorEvent = data;
+          if (ev === "analysis_cta") renderAnalysisBar(data);
           if (ev === "message") asstMsg = data;
           if (ev === "citation") {
             turnCitations.push(data);
@@ -730,6 +784,25 @@
     }
     loadHealth();
     await loadAgentContext();
+    // Auto-open thread & display the completed analysis opening brief right at conversation start
+    if (portalId && currentAnalysisCta && currentAnalysisCta.status === "ready") {
+      try {
+        const listRes = await fetch(`/api/agent/threads?portal_id=${portalId}`, {
+          credentials: "same-origin",
+          headers: authHeaders(),
+        });
+        if (listRes.ok) {
+          const listData = await listRes.json();
+          if (Array.isArray(listData.threads) && listData.threads.length) {
+            threadId = listData.threads[0].id;
+          }
+        }
+        const tid = threadId || (await ensureThread());
+        if (tid) {
+          await loadThreadHistory(tid);
+        }
+      } catch {}
+    }
     input?.focus();
   }
 

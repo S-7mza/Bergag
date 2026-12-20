@@ -88,11 +88,58 @@ function offerAnalysisPage(portalId) {
                     this.activeTab = 'audit';
                     this.auditView = 'markdown';
                 }
+
+                // Support ?autorun=1 (direct launch) & ?watching=1 (poll background run started by Moustashar AI)
+                const urlParams = new URLSearchParams(window.location.search);
+                if (urlParams.get('autorun') === '1' && !this.report && !this.running) {
+                    urlParams.delete('autorun');
+                    const cleanQs = urlParams.toString();
+                    window.history.replaceState({}, '', window.location.pathname + (cleanQs ? `?${cleanQs}` : '') + window.location.hash);
+                    this.loading = false;
+                    await this.runAnalysis(false);
+                    return;
+                }
+                if (urlParams.get('watching') === '1' && !this.report) {
+                    urlParams.delete('watching');
+                    const cleanQs = urlParams.toString();
+                    window.history.replaceState({}, '', window.location.pathname + (cleanQs ? `?${cleanQs}` : '') + window.location.hash);
+                    this.loading = false;
+                    this.running = true;
+                    this.runningMsg = 'Analyse lancée en arrière-plan depuis Moustashar AI…';
+                    this.pollForAnalysisResult();
+                    return;
+                }
             } catch (e) {
                 this.error = "Impossible de charger le rapport d'analyse avant-vente.";
             } finally {
                 this.loading = false;
             }
+        },
+
+        async pollForAnalysisResult(attempts = 20) {
+            for (let i = 0; i < attempts; i++) {
+                await new Promise((r) => setTimeout(r, 3000));
+                try {
+                    const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}/ai-v3/report`);
+                    if (res && res.ok) {
+                        const data = await res.json();
+                        if (data && data.available && data.report) {
+                            this.report = data.report;
+                            this.runMeta = {
+                                run_id: data.run_id,
+                                model: data.model,
+                                schema_version: data.schema_version,
+                                created_at: data.created_at,
+                            };
+                            this.running = false;
+                            this.runningMsg = '';
+                            return;
+                        }
+                    }
+                } catch (_) {}
+            }
+            this.running = false;
+            this.runningMsg = '';
         },
 
         get detailUrl() {
