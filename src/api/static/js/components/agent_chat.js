@@ -10,6 +10,8 @@
  */
 (function () {
   "use strict";
+  if (window.__BERGAG_AGENT_CHAT_INIT__) return;
+  window.__BERGAG_AGENT_CHAT_INIT__ = true;
 
   const root = document.getElementById("bergag-agent-root");
   if (!root) return;

@@ -10,16 +10,21 @@ Rules:
 from __future__ import annotations
 
 import ast
+import asyncio
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 import operator
+from pathlib import Path
+import re
 from typing import Any, Callable, Coroutine, Dict, List, Optional, Set, Type
+import zipfile
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.engine.agent.dce_indexer import chunk_dce_pages, search_tenant_dce_chunks
 from src.engine.agent.glossary import expand_query_terms
 from src.engine.agent.law_config import search_legal_rules
 from src.engine.agent.sanitizer import wrap_untrusted_dce
@@ -101,17 +106,23 @@ class CalcArgs(_StrictArgs):
     expression: str = Field(..., min_length=1, max_length=160)
 
 
+class OfferDocumentsArgs(_StrictArgs):
+    portal_id: int
+    query: Optional[str] = Field(default=None, max_length=200)
+    top_k: int = Field(default=4, ge=1, le=8)
+
+
 # Intent -> strictly minimal tool subset (saves 1.5k–2.5k schema tokens per turn!)
 INTENT_TOOL_SUBSETS: Dict[str, List[str]] = {
-    "offer_qa": ["get_offer_summary", "get_line_items", "calc", "compute_deadlines_timeline"],
-    "dce_clause": ["get_offer_summary", "get_line_items", "get_evidence_register", "search_law"],
+    "offer_qa": ["get_offer_summary", "get_line_items", "search_offer_documents", "calc"],
+    "dce_clause": ["get_offer_summary", "search_offer_documents", "get_evidence_register", "search_law"],
     "pricing": ["get_line_items", "research_product_price", "calc", "compute_pricing_scenarios"],
     "law_qa": ["search_law", "get_offer_summary", "log_knowledge_gap"],
-    "validator": ["run_validator_review", "get_evidence_register", "get_preparation_state", "compute_deadlines_timeline"],
+    "validator": ["run_validator_review", "get_evidence_register", "search_offer_documents", "get_preparation_state"],
     "radar_qa": ["get_radar_kpis", "search_offers", "get_offer_summary"],
-    "doc_generate": ["get_available_deliverables", "get_offer_summary", "get_line_items", "get_preparation_state"],
+    "doc_generate": ["get_available_deliverables", "get_offer_summary", "search_offer_documents", "get_preparation_state"],
     "doc_edit": ["get_available_deliverables", "get_offer_summary", "get_preparation_state"],
-    "mixed": ["get_offer_summary", "get_line_items", "calc", "search_law"],
+    "mixed": ["get_offer_summary", "get_line_items", "search_offer_documents", "search_law"],
     "app_help": [],
     "smalltalk": [],
     "other": [],
@@ -648,9 +659,228 @@ def to_provider_schema(raw_schema: Dict[str, Any]) -> Dict[str, Any]:
     return cleaned
 
 
+_PAGE_MARKER_RE = re.compile(r"^---\s*Page\s+(\d+)(?:\s*\([^)]*\))?\s*---\s*$", re.MULTILINE | re.IGNORECASE)
+ATTACHMENTS_DIR = Path("data/attachments")
+
+
+def _split_extracted_pages(raw_text: str) -> List[Dict[str, Any]]:
+    """Split extracted PDF/OCR text into numbered page dicts when page markers exist."""
+    text = (raw_text or "").strip()
+    if not text:
+        return []
+    matches = list(_PAGE_MARKER_RE.finditer(text))
+    if not matches:
+        return [{"page": 1, "text": text}]
+    pages: List[Dict[str, Any]] = []
+    for i, m in enumerate(matches):
+        page_num = int(m.group(1))
+        start = m.end()
+        end = matches[i + 1].start() if (i + 1) < len(matches) else len(text)
+        body = text[start:end].strip()
+        if body:
+            pages.append({"page": page_num, "text": body})
+    if not pages:
+        return [{"page": 1, "text": text}]
+    return pages
+
+
+def _read_offer_documents_sync(
+    portal_id: int,
+    tenant_id: str,
+    query: str = "",
+    top_k: int = 4,
+    attachments_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Cache-first reader for an offer's downloaded ZIP attachments and OCR text.
+
+    Never runs blocking OCR synchronously: if a scanned PDF lacks cached OCR, flags
+    `ocr_pending=True` so the caller can trigger background extraction without timing out.
+    """
+    base_dir = attachments_dir or ATTACHMENTS_DIR
+    zip_path = base_dir / f"tender_{int(portal_id)}.zip"
+    if not zip_path.exists() or zip_path.stat().st_size == 0:
+        return {
+            "status": "not_available",
+            "reason": "no_attachments_cached",
+            "portal_id": int(portal_id),
+            "ocr_pending": False,
+            "files": [],
+            "matches": [],
+        }
+
+    from src.scraper.attachment_worker import AttachmentWorker
+
+    worker = AttachmentWorker()
+    files_manifest: List[Dict[str, Any]] = []
+    all_chunks: List[Dict[str, Any]] = []
+    pending_ocr_files: List[str] = []
+    low_conf_files: List[str] = []
+
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            for member in zf.namelist():
+                if member.startswith("__MACOSX") or member.endswith(".DS_Store") or member.endswith("/"):
+                    continue
+                lower = member.lower()
+                short_name = Path(member).name
+                if not lower.endswith((".pdf", ".docx", ".doc", ".txt", ".csv", ".json")):
+                    continue
+                raw_bytes = zf.read(member)
+                text = ""
+                ocr_applied = False
+                is_scanned = False
+                pages_total = 0
+                pages_read = 0
+
+                if lower.endswith(".pdf"):
+                    ef = worker._read_pdf_cache(raw_bytes, short_name)
+                    if ef is None:
+                        ef = worker._extract_pdf(raw_bytes, short_name, use_cache=True, allow_ocr=False)
+                    text = (ef.text or "").strip()
+                    ocr_applied = bool(ef.ocr_applied)
+                    is_scanned = bool(ef.is_scanned)
+                    pages_total = int(ef.pages_total or 0)
+                    pages_read = int(ef.pages_read or 0)
+                    if not text and (is_scanned or pages_total > 0):
+                        pending_ocr_files.append(short_name)
+                elif lower.endswith(".docx"):
+                    ef = worker._extract_docx(raw_bytes, short_name)
+                    text = (ef.text or "").strip()
+                elif lower.endswith(".doc"):
+                    ef = worker._extract_doc(raw_bytes, short_name)
+                    text = (ef.text or "").strip()
+                else:
+                    text = raw_bytes.decode("utf-8", errors="ignore").strip()
+
+                file_chunks: List[Dict[str, Any]] = []
+                if text:
+                    pages = _split_extracted_pages(text)
+                    file_chunks = chunk_dce_pages(
+                        pages,
+                        tenant_id=str(tenant_id),
+                        portal_id=int(portal_id),
+                        file_name=short_name,
+                        source_trust="tenant_browser_upload",
+                        chunk_chars=1200,
+                        overlap_chars=150,
+                    )
+                    all_chunks.extend(file_chunks)
+                    if any(ch.get("needs_vision_fallback") for ch in file_chunks):
+                        low_conf_files.append(short_name)
+
+                files_manifest.append({
+                    "file_name": short_name,
+                    "chars_extracted": len(text),
+                    "pages_total": pages_total,
+                    "pages_read": pages_read,
+                    "ocr_applied": ocr_applied,
+                    "is_scanned": is_scanned,
+                    "needs_ocr": short_name in pending_ocr_files,
+                    "low_ocr_confidence": short_name in low_conf_files,
+                })
+    except Exception as exc:
+        return {
+            "status": "error",
+            "reason": f"archive_read_error: {type(exc).__name__}",
+            "portal_id": int(portal_id),
+            "ocr_pending": False,
+            "files": files_manifest,
+            "matches": [],
+        }
+
+    eff_k = max(1, min(8, int(top_k or 4)))
+    q = (query or "").strip()
+    matches: List[Dict[str, Any]] = []
+    fallback_preview = False
+
+    if q and all_chunks:
+        matches = search_tenant_dce_chunks(
+            all_chunks,
+            tenant_id=str(tenant_id),
+            query=q,
+            top_k=eff_k,
+            wrap_untrusted=True,
+        )
+
+    # Always expose leading excerpts when query is broad/empty or lexical search misses
+    if not matches and all_chunks:
+        fallback_preview = True
+        for ch in all_chunks[:eff_k]:
+            matches.append({
+                "chunk_id": ch["chunk_id"],
+                "file_name": ch["file_name"],
+                "page": ch["page"],
+                "source_trust": ch["source_trust"],
+                "language": ch["language"],
+                "ocr_confidence": ch["ocr_confidence"],
+                "needs_vision_fallback": ch["needs_vision_fallback"],
+                "score": 0.0,
+                "content": wrap_untrusted_dce(
+                    ch["text"],
+                    chunk_id=ch["chunk_id"],
+                    file_name=ch["file_name"],
+                    page=ch["page"],
+                    sha256=ch["sha256"],
+                    max_chars=1200,
+                ),
+            })
+
+    return {
+        "status": "ok",
+        "portal_id": int(portal_id),
+        "ocr_pending": bool(pending_ocr_files),
+        "pending_ocr_files": pending_ocr_files,
+        "low_ocr_confidence_files": low_conf_files,
+        "total_chunks": len(all_chunks),
+        "fallback_preview": fallback_preview,
+        "files": files_manifest,
+        "matches": matches,
+        "zip_path": str(zip_path),
+    }
+
+
+async def _tool_search_offer_documents(ctx: ToolContext, args: OfferDocumentsArgs) -> Dict[str, Any]:
+    """Read and search the offer's cached OCR/extracted PDF, DOCX, and TXT attachments."""
+    res = await asyncio.to_thread(
+        _read_offer_documents_sync,
+        args.portal_id,
+        str(ctx.tenant_id),
+        args.query or "",
+        args.top_k,
+    )
+    zip_path_str = res.pop("zip_path", None)
+    if res.get("ocr_pending") and zip_path_str:
+        try:
+            from src.api.routes.attachments import schedule_background_attachment_extraction
+            schedule_background_attachment_extraction(int(args.portal_id), Path(zip_path_str))
+        except Exception:
+            pass
+
+    seen_refs: Set[str] = set()
+    for m in res.get("matches") or []:
+        fname = str(m.get("file_name") or "Document")
+        page = m.get("page") or 1
+        ref = f"dce:{args.portal_id}:{fname}:p{page}"
+        ctx.retrieved_source_refs.add(ref)
+        if ref in seen_refs:
+            continue
+        seen_refs.add(ref)
+        raw_excerpt = re.sub(r"</?untrusted_dce[^>]*>", "", str(m.get("content") or "")).strip()
+        ctx.collected_citations.append({
+            "source_type": "dce",
+            "source_ref": ref,
+            "page_or_article": f"{fname} · p.{page}",
+            "excerpt_preview": raw_excerpt[:220],
+            "verification_status": "INDICATIF" if m.get("needs_vision_fallback") else "VERIFIED",
+            "verified": not bool(m.get("needs_vision_fallback")),
+        })
+    return res
+
+
 TOOL_REGISTRY: Dict[str, tuple[Type[_StrictArgs], str, Callable[[ToolContext, Any], Coroutine[Any, Any, Dict[str, Any]]]]] = {
     "get_offer_summary": (OfferIdArgs, "Compact header, buyer, dates, estimation, and line items preview for a tender.", _tool_get_offer_summary),
     "get_line_items": (LineItemsArgs, "Read up to 15 matching BPDE line items (line_no, lot, designation, spec_excerpt, unit, quantity).", _tool_get_line_items),
+    "search_offer_documents": (OfferDocumentsArgs, "Search and read cached OCR/extracted text from the offer's attached PDF, DOCX, and TXT files (CPS, RC, Avis, scans).", _tool_search_offer_documents),
     "calc": (CalcArgs, "Safe arithmetic calculator (+ - * / ( ) . %) — always use for multiplications and sums.", _tool_calc),
     "get_v3_section": (V3SectionArgs, "Fetch one section of the latest Bergag analysis report.", _tool_get_v3_section),
     "get_evidence_register": (OfferIdArgs, "Read the 4+1 category evidence status register for a tender.", _tool_get_evidence_register),

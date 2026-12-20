@@ -134,6 +134,7 @@ def build_system_prompt(
         "  * File/Excel deliverable request (e.g. 'bghit fichier excel m3amer'): use DOWNLOADABLE_DELIVERABLES links directly (devis_xlsx, internal_xlsx, pack_zip, etc.), clearly list any missing fields/prices left blank, distinguish bidder's BPDE/devis from the official buyer-issued BDC, and NEVER promise to generate/send a file 'tomorrow' or later.\n"
         "- Do NOT repeat generic disclaimers in every reply (the UI already shows 'Indicatif') and do NOT lecture the user to complete their company profile unless a specific missing field genuinely blocks the requested answer.\n"
         "- For quantity/multiplication/sum questions, ALWAYS use `calc` (never compute in prose) and cite the exact BPDE line.\n"
+        "- For questions about the attached files, scans, OCR, CPS, RC, or specifications, read OFFER_DOCUMENTS_OCR and cite the exact file name and page. If `ocr_pending` is true, state honestly that OCR is running in the background and retry in a moment. If `low_ocr_confidence` is flagged (common on scanned Arabic pages), note that manual visual verification is recommended.\n"
         "- Never invent prices, margins, dates, or legal formulas. Use provided tool outputs.\n"
         "- If no analysis has been run yet, still answer from offer header and BPDE line items, saying simply that the analysis has not been run yet.\n"
         "- NEVER mention internal technical names to the user: analysis engine/version (v2, v3), stages/steps, prompt names, schema/model names, tool names, section ids, database fields. Say just 'l'analyse', 'the analysis' or 'the BPDE'. Users don't need to know how Bergag works internally.\n"
@@ -466,6 +467,13 @@ async def run_agent_turn(
     if thread.portal_id is not None and "get_line_items" in tool_names:
         line_data = await execute_tool("get_line_items", {"portal_id": thread.portal_id, "query": user_message}, tool_ctx)
         preload_notes.append(f"BPDE_LINE_ITEMS: {json.dumps(line_data, ensure_ascii=False)}")
+    if thread.portal_id is not None and "search_offer_documents" in tool_names:
+        doc_data = await execute_tool(
+            "search_offer_documents",
+            {"portal_id": thread.portal_id, "query": user_message, "top_k": 3},
+            tool_ctx,
+        )
+        preload_notes.append(f"OFFER_DOCUMENTS_OCR: {json.dumps(doc_data, ensure_ascii=False)}")
     if (gate.needs_law_search or gate.intent == "law_qa") and "search_law" in tool_names:
         law_data = await execute_tool("search_law", {"query": user_message, "top_k": 3}, tool_ctx)
         preload_notes.append(f"LAW_RESULTS: {json.dumps(law_data, ensure_ascii=False)}")

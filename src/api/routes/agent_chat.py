@@ -1,4 +1,4 @@
-﻿"""FastAPI routes for the Bergag AO/BDC Expert Agent (Slice 1C â€” read-only, resumable SSE)."""
+"""FastAPI routes for the Bergag AO/BDC Expert Agent (Slice 1C — read-only, resumable SSE)."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ async def _ensure_agent_enabled(session: AsyncSession, user: User, tenant_id: uu
         return
     raise HTTPException(
         status_code=403,
-        detail="L'assistant Bergag n'est pas encore activÃ© pour cet espace.",
+        detail="L'assistant Bergag n'est pas encore activé pour cet espace.",
     )
 
 
@@ -111,7 +111,7 @@ async def get_agent_health(
     session: AsyncSession = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Real health check for the Bergag AO/BDC agent (drives PrÃªt / Indisponible UI)."""
+    """Real health check for the Bergag AO/BDC agent (drives Prêt / Indisponible UI)."""
     from src.config.settings import settings
 
     tenant_id = _resolve_tenant_uuid(user)
@@ -255,17 +255,25 @@ async def list_thread_messages(
     if thread is None:
         raise HTTPException(status_code=404, detail="Conversation introuvable.")
 
+    # Snapshot plain values BEFORE nested savepoint: if begin_nested() rolls back,
+    # SQLAlchemy expires all ORM instances on the session (even with expire_on_commit=False),
+    # which would trigger MissingGreenlet when accessing thread.id / thread.portal_id / etc.
+    thread_id_val = thread.id
+    portal_id_val = thread.portal_id
+    thread_snapshot = _serialize_thread(thread)
+
     # Auto-seed deterministic opening brief once latest BDC/AO analysis completes (0 LLM cost)
     try:
         async with session.begin_nested():
             await ensure_analysis_opening_message(session, thread=thread, tenant_id=tenant_id)
+        thread_snapshot = _serialize_thread(thread)
     except Exception:
-        logger.exception("opening brief seeding failed thread_id=%s portal_id=%s", thread.id, thread.portal_id)
+        logger.exception("opening brief seeding failed thread_id=%s portal_id=%s", thread_id_val, portal_id_val)
 
     msgs = (
         await session.execute(
             select(AgentMessage)
-            .where(AgentMessage.thread_id == thread.id, AgentMessage.tenant_id == tenant_id)
+            .where(AgentMessage.thread_id == thread_id_val, AgentMessage.tenant_id == tenant_id)
             .order_by(AgentMessage.created_at.asc())
             .limit(100)
         )
@@ -292,7 +300,7 @@ async def list_thread_messages(
                 "verified": c.verified,
             })
     return {
-        "thread": _serialize_thread(thread),
+        "thread": thread_snapshot,
         "messages": [
             {**_serialize_message(m), "citations": cits_by_msg.get(m.id, [])}
             for m in msgs
@@ -337,7 +345,7 @@ async def create_agent_thread(
         lot_num=payload.lot_num,
         active_profile_slug=payload.active_profile_slug or getattr(user, "default_profile", None),
         scope_mode="offer" if payload.portal_id is not None else "general",
-        title=payload.title or (f"Offre #{payload.portal_id}" if payload.portal_id else "Discussion gÃ©nÃ©rale"),
+        title=payload.title or (f"Offre #{payload.portal_id}" if payload.portal_id else "Discussion générale"),
     )
     session.add(thread)
     await session.flush()
@@ -403,7 +411,7 @@ async def send_agent_message_sse(
     if not budget["allowed"]:
         raise HTTPException(
             status_code=429,
-            detail="Plafond quotidien provisoire atteint pour l'assistant IA. RÃ©essayez demain ou utilisez l'analyse v3.0.",
+            detail="Plafond quotidien provisoire atteint pour l'assistant IA. Réessayez demain ou utilisez l'analyse v3.0.",
         )
 
     result = await run_agent_turn(
@@ -439,7 +447,7 @@ async def send_agent_message_sse(
                 "replayed": bool(result.get("replayed")),
                 "degraded": bool(result.get("degraded")),
                 "request_id": result.get("request_id"),
-                "disclaimer": "Indicatif â€” ne constitue pas un avis juridique.",
+                "disclaimer": "Indicatif — ne constitue pas un avis juridique.",
             },
         )
 

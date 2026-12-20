@@ -237,3 +237,116 @@ def test_agent_health_endpoint():
         assert body["status"] in ("ready", "unavailable")
     finally:
         app.dependency_overrides.clear()
+
+
+def test_read_offer_documents_reads_cached_ocr_and_txt(tmp_path):
+    """search_offer_documents exposes cached OCR PDF text and TXT/DOCX files safely wrapped in <untrusted_dce>."""
+    import hashlib
+    import zipfile
+    from src.engine.agent.tools import _read_offer_documents_sync, _split_extracted_pages
+    import src.scraper.attachment_worker as aw_mod
+
+    cache_dir = tmp_path / "text_cache"
+    cache_dir.mkdir(parents=True)
+    pdf_bytes = b"%PDF-1.4 fake-scanned-pdf"
+    digest = hashlib.sha256(pdf_bytes).hexdigest()[:24]
+    (cache_dir / f"{digest}.json").write_text(
+        json.dumps({
+            "text": "--- Page 1 (OCR) ---\nLivraison obligatoire à Agadir sous 15 jours.\n--- Page 2 (OCR) ---\nGarantie constructeur 24 mois.",
+            "tables": [],
+            "is_scanned": True,
+            "ocr_applied": True,
+            "pages_total": 2,
+            "pages_read": 2,
+        }),
+        encoding="utf-8",
+    )
+
+    zip_path = tmp_path / "tender_433843.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("avis_scan.pdf", pdf_bytes)
+        zf.writestr("notes.txt", "Échantillons à déposer avant la clôture.")
+
+    pages = _split_extracted_pages("--- Page 1 (OCR) ---\nAlpha\n--- Page 2 (OCR) ---\nBeta")
+    assert [p["page"] for p in pages] == [1, 2]
+
+    with patch.object(aw_mod, "PDF_TEXT_CACHE_DIR", cache_dir):
+        res = _read_offer_documents_sync(
+            portal_id=433843,
+            tenant_id="t-1",
+            query="garantie 24 mois",
+            top_k=3,
+            attachments_dir=tmp_path,
+        )
+
+    assert res["status"] == "ok"
+    assert res["ocr_pending"] is False
+    assert any(f["file_name"] == "avis_scan.pdf" and f["ocr_applied"] is True for f in res["files"])
+    assert len(res["matches"]) >= 1
+    top = res["matches"][0]
+    assert top["file_name"] == "avis_scan.pdf"
+    assert top["page"] == 2
+    assert "Garantie constructeur 24 mois" in top["content"]
+    assert "<untrusted_dce" in top["content"]
+
+
+def test_list_thread_messages_survives_opening_brief_savepoint_rollback():
+    """If begin_nested() rolls back and expires ORM `thread`, list_thread_messages must NOT raise MissingGreenlet/500."""
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    th_id = uuid.UUID("e65a8549-9149-4b98-a06d-8b4d4a2a0d92")
+    analyst = User(
+        id=str(uid),
+        email="a@test.ma",
+        username="a",
+        full_name="A",
+        role="analyst",
+        title="Analyst",
+        avatar_color="#10b981",
+        permissions=["view:feed"],
+        tenant_id=str(tid),
+    )
+
+    fake_thread = AgentThread(
+        id=th_id,
+        tenant_id=tid,
+        user_id=uid,
+        portal_id=433839,
+        scope_mode="offer",
+        active_language="fr",
+        message_count=0,
+    )
+
+    class _FakeNested:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, exc_type, exc, tb):
+            if exc_type is not None:
+                # Simulate SQLAlchemy savepoint rollback expiring `fake_thread`
+                for attr in ("id", "portal_id", "updated_at"):
+                    fake_thread.__dict__.pop(attr, None)
+            return False
+
+    r_thread = MagicMock()
+    r_thread.scalar_one_or_none.return_value = fake_thread
+    r_empty = MagicMock()
+    r_empty.scalars.return_value.all.return_value = []
+    mock_sess = AsyncMock()
+    mock_sess.begin_nested = MagicMock(return_value=_FakeNested())
+    mock_sess.execute = AsyncMock(side_effect=[r_thread, r_empty])
+
+    async def _override_db():
+        yield mock_sess
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_user] = lambda: analyst
+    try:
+        client = TestClient(app)
+        with patch("src.api.routes.agent_chat.ensure_analysis_opening_message", AsyncMock(side_effect=RuntimeError("boom"))):
+            res = client.get(f"/api/agent/threads/{th_id}/messages")
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["thread"]["id"] == str(th_id)
+        assert body["messages"] == []
+    finally:
+        app.dependency_overrides.clear()

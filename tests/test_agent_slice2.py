@@ -13,6 +13,8 @@ from src.engine.agent.validator import run_deterministic_validator
 
 
 def test_drawer_wired_on_all_offer_pages():
+    drawer_txt = Path("src/api/templates/partials/agent_chat_drawer.html").read_text(encoding="utf-8")
+    assert "/static/js/components/agent_chat.js" in drawer_txt, "Missing JS in agent_chat_drawer.html"
     for tpl_path in (
         "src/api/templates/pages/offer_analysis.html",
         "src/api/templates/pages/ao_detail.html",
@@ -21,7 +23,6 @@ def test_drawer_wired_on_all_offer_pages():
     ):
         txt = Path(tpl_path).read_text(encoding="utf-8")
         assert "partials/agent_chat_drawer.html" in txt, f"Missing drawer in {tpl_path}"
-        assert "/static/js/components/agent_chat.js" in txt, f"Missing JS in {tpl_path}"
 
 
 def test_dce_indexer_prevents_cross_tenant_poisoning():
