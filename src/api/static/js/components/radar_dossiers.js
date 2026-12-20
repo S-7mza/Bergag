@@ -78,9 +78,37 @@ window.BergagDossierMixin = function () {
             }[docType] || { file: `Devis_Officiel_${portalId}.pdf`, label: 'Devis' };
             this.devisDownloading = docType;
             try {
-                const url = `/api/tenders/${portalId}/preparer/download/${docType}?final=false`;
-                await window.BergagAPI.openFile(url, { inline: false, filename: meta.file });
-                Alpine.store('app')?.showToast?.(`${meta.label} généré (${meta.file}).`, 'success');
+                const url = `/api/dossier/${portalId}/preparer/download/${docType}?final=false`;
+                const res = await fetch(url, {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                    headers: window.BergagAPI?.authHeaders ? window.BergagAPI.authHeaders() : {},
+                });
+                if (res.status === 401) {
+                    const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
+                    window.location.href = `/login?next=${nextUrl}`;
+                    return;
+                }
+                if (!res.ok) {
+                    let msg = `Erreur génération ${meta.label} (${res.status})`;
+                    try {
+                        const err = await res.json();
+                        if (err && err.detail) msg = err.detail;
+                    } catch (e) {}
+                    Alpine.store('app')?.showToast?.(msg, 'error');
+                    return;
+                }
+                const blob = await res.blob();
+                const blobUrl = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = blobUrl;
+                a.download = meta.file;
+                a.style.display = 'none';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+                Alpine.store('app')?.showToast?.(`${meta.label} téléchargé (${meta.file}).`, 'success');
             } catch (e) {
                 Alpine.store('app')?.showToast?.(`Impossible de générer le ${meta.label}.`, 'error');
             } finally {

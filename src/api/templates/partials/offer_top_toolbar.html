@@ -88,26 +88,6 @@
                     <div class="text-[10px] text-slate-400">Sans marge ni notes internes</div>
                 </button>
                 <div class="border-t border-white/10 my-1"></div>
-                <div class="px-2.5 pt-1 pb-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-500">Télécharger Devis (Direct)</div>
-                <button type="button" @click="downloadDevis('devis_pdf')" :disabled="!!devisDownloading"
-                        x-show="$store.app.user?.role !== 'viewer'"
-                        class="w-full text-left px-3 py-1.5 rounded-lg hover:bg-emerald-500/15 text-xs text-emerald-300 font-semibold flex items-center justify-between disabled:opacity-50">
-                    <span>📄 Devis Officiel</span>
-                    <span class="text-[10px] font-mono opacity-80" x-text="devisDownloading === 'devis_pdf' ? '⏳' : '.PDF'"></span>
-                </button>
-                <button type="button" @click="downloadDevis('devis_docx')" :disabled="!!devisDownloading"
-                        x-show="$store.app.user?.role !== 'viewer'"
-                        class="w-full text-left px-3 py-1.5 rounded-lg hover:bg-cyan-500/15 text-xs text-cyan-300 font-semibold flex items-center justify-between disabled:opacity-50">
-                    <span>📝 Devis Modifiable</span>
-                    <span class="text-[10px] font-mono opacity-80" x-text="devisDownloading === 'devis_docx' ? '⏳' : '.DOCX'"></span>
-                </button>
-                <button type="button" @click="downloadDevis('devis_xlsx')" :disabled="!!devisDownloading"
-                        x-show="$store.app.user?.role !== 'viewer'"
-                        class="w-full text-left px-3 py-1.5 rounded-lg hover:bg-indigo-500/15 text-xs text-indigo-300 font-semibold flex items-center justify-between disabled:opacity-50">
-                    <span>📊 Devis / Bordereau</span>
-                    <span class="text-[10px] font-mono opacity-80" x-text="devisDownloading === 'devis_xlsx' ? '⏳' : '.XLSX'"></span>
-                </button>
-                <div class="border-t border-white/10 my-1"></div>
                 <a href="/dossier/{{ portal_id }}/analyse"
                    @click="pdfMenuOpen = false"
                    class="w-full text-left px-3 py-2 rounded-lg hover:bg-cyan-500/15 text-xs text-cyan-300 font-semibold flex items-center gap-2">
