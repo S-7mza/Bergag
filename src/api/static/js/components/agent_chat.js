@@ -1416,6 +1416,8 @@
     }
   }
 
+  window.BergagAgentApplyUiAction = applyUiAction;
+
   async function sendMessage(text) {
     const content = String(text || "").trim();
     if (!content || isStreaming) return;

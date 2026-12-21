@@ -15,6 +15,7 @@
   const voiceBar = document.getElementById("bergag-agent-voice-bar");
   const voiceStatus = document.getElementById("bergag-agent-voice-status");
   const voiceTimer = document.getElementById("bergag-agent-voice-timer");
+  const voiceSelect = document.getElementById("bergag-agent-voice-select");
   const voiceMute = document.getElementById("bergag-agent-voice-mute");
   const voiceStop = document.getElementById("bergag-agent-voice-stop");
   const voiceMeter = document.getElementById("bergag-agent-voice-meter");
@@ -22,6 +23,14 @@
   const msgContainer = document.getElementById("bergag-agent-messages");
   const root = document.getElementById("bergag-agent-root");
   if (!voiceBtn || !root) return;
+
+  const VOICE_STORAGE_KEY = "bergag_live_voice";
+  try {
+    const savedVoice = localStorage.getItem(VOICE_STORAGE_KEY);
+    if (voiceSelect && savedVoice && voiceSelect.querySelector(`option[value="${savedVoice}"]`)) {
+      voiceSelect.value = savedVoice;
+    }
+  } catch {}
 
   const meterBars = voiceMeter ? Array.from(voiceMeter.querySelectorAll(".ms-voice-bar")) : [];
 
@@ -66,7 +75,16 @@
     if (!existing) return chunk.replace(/^\s+/, "");
     if (/\s$/.test(existing) || /^\s/.test(chunk)) return existing + chunk;
     if (/^[.,!?;:)\]}%»]/.test(chunk) || /[(['«/—-]$/.test(existing)) return existing + chunk;
-    return `${existing} ${chunk}`;
+    // Keep Arabic script fragments joined (Gemini emits Arabic sub-word chunks without spaces).
+    const lastCh = existing[existing.length - 1];
+    const firstCh = chunk[0];
+    if (/[\u0600-\u06FF]/.test(lastCh) && /[\u0600-\u06FF]/.test(firstCh)) {
+      return existing + chunk;
+    }
+    if (/[A-Za-z0-9]/.test(lastCh) && /[A-Za-z0-9]/.test(firstCh)) {
+      return `${existing} ${chunk}`;
+    }
+    return existing + chunk;
   }
 
   function fmtMMSS(sec) {
@@ -263,6 +281,67 @@
               `<div class="text-[11px]">• <strong>${esc(r.source || "")} ${esc(r.article || "")}</strong> — ${esc(r.title || "")}</div>`
           )
           .join("");
+    } else if (card.kind === "radar") {
+      const med = card.median_award_mad_sample != null ? `${Number(card.median_award_mad_sample).toLocaleString("fr-FR")} MAD` : "—";
+      const avg = card.avg_award_mad_sample != null ? `${Number(card.avg_award_mad_sample).toLocaleString("fr-FR")} MAD` : "—";
+      const tot = card.total_awarded_mad_sample != null ? `${Number(card.total_awarded_mad_sample).toLocaleString("fr-FR")} MAD` : "—";
+      let html = `<div class="flex items-center justify-between gap-2">
+        <span class="font-semibold truncate">${esc(card.title || "Radar")}</span>
+        <span class="text-[10px] px-1.5 py-0.5 rounded border shrink-0" style="border-color: var(--chat-border); color: var(--chat-muted);">n=${esc(card.sample_count || 0)}</span>
+      </div>`;
+      html += `<div class="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
+        <div><span style="color: var(--chat-muted);">Médiane:</span> <bdi dir="ltr">${esc(med)}</bdi></div>
+        <div><span style="color: var(--chat-muted);">Moyenne:</span> <bdi dir="ltr">${esc(avg)}</bdi></div>
+        <div><span style="color: var(--chat-muted);">Total (éch.):</span> <bdi dir="ltr">${esc(tot)}</bdi></div>
+        <div><span style="color: var(--chat-muted);">Offres moy.:</span> <bdi dir="ltr">${esc(card.avg_bidders_sample ?? "—")}</bdi></div>
+      </div>`;
+      if (Array.isArray(card.top_winners) && card.top_winners.length) {
+        html += `<div class="space-y-0.5"><div class="text-[10px] uppercase font-mono" style="color: var(--chat-muted);">Top attributaires</div>`;
+        for (const w of card.top_winners.slice(0, 3)) {
+          html += `<div class="flex items-center justify-between gap-2 text-[11px]"><span class="truncate">${esc(w.name || "")}</span><span class="font-mono shrink-0">${esc(w.count)}x</span></div>`;
+        }
+        html += `</div>`;
+      }
+      if (Array.isArray(card.top_sectors) && card.top_sectors.length) {
+        html += `<div class="flex flex-wrap gap-1">${card.top_sectors.slice(0, 3).map((s) => `<span class="text-[10px] px-1.5 py-0.5 rounded border" style="border-color: var(--chat-border); color: var(--chat-muted);">${esc(s.sector)} (${esc(s.count)})</span>`).join("")}</div>`;
+      }
+      if (card.radar_url && String(card.radar_url).startsWith("/")) {
+        html += `<a href="${esc(card.radar_url)}" class="inline-flex items-center gap-1 text-[11px] font-semibold underline" style="color: var(--chat-accent);">Ouvrir le Radar complet →</a>`;
+      }
+      el.innerHTML = html;
+    } else if (card.kind === "confirm_action" && card.action) {
+      el.style.borderColor = "rgba(245, 158, 11, 0.55)";
+      el.style.borderLeftWidth = "3px";
+      el.innerHTML = `<div class="font-semibold">${esc(card.title || "Action proposée")}</div>
+        <div class="text-[11px]" style="color: var(--chat-muted);">${esc(card.summary || "")}</div>
+        <div class="flex items-center gap-2 pt-1">
+          <button type="button" data-voice-apply class="px-3 py-1.5 rounded-lg text-[11px] font-semibold"
+                  style="background: var(--chat-accent); color: var(--chat-accent-ink);">${esc(card.action_label || "Appliquer")}</button>
+          <button type="button" data-voice-dismiss class="px-2.5 py-1.5 rounded-lg text-[11px] border"
+                  style="border-color: var(--chat-border); color: var(--chat-muted);">Ignorer</button>
+        </div>`;
+      const applyBtn = el.querySelector("[data-voice-apply]");
+      const dismissBtn = el.querySelector("[data-voice-dismiss]");
+      applyBtn?.addEventListener("click", async () => {
+        if (typeof window.BergagAgentApplyUiAction === "function") {
+          applyBtn.disabled = true;
+          applyBtn.textContent = "Application…";
+          await window.BergagAgentApplyUiAction(card.action);
+          applyBtn.textContent = "✓ Appliqué";
+          dismissBtn?.remove();
+        } else {
+          applyBtn.textContent = "Ouvrez la fiche offre pour appliquer";
+        }
+      });
+      dismissBtn?.addEventListener("click", () => {
+        el.innerHTML = `<div class="text-[11px]" style="color: var(--chat-muted);">Proposition ignorée.</div>`;
+      });
+    } else if (card.kind === "link_action" && card.url && String(card.url).startsWith("/")) {
+      el.innerHTML = `<div class="flex items-center justify-between gap-2">
+        <span class="font-semibold truncate">${esc(card.title || "Action")}</span>
+        <a href="${esc(card.url)}" class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold"
+           style="background: var(--chat-accent); color: var(--chat-accent-ink);">${esc(card.label || "Ouvrir")}</a>
+      </div>`;
     } else {
       return;
     }
@@ -474,6 +553,7 @@
     if (lotSel && lotSel.value) params.set("lot_num", lotSel.value);
     if (profSel && profSel.value) params.set("profile", profSel.value);
     if (activeThreadId) params.set("thread_id", activeThreadId);
+    if (voiceSelect && voiceSelect.value) params.set("voice", voiceSelect.value);
     const tok = window.BergagAPI && typeof window.BergagAPI.getToken === "function"
       ? window.BergagAPI.getToken()
       : "";
@@ -615,6 +695,13 @@
   voiceBtn.addEventListener("click", startSession);
   voiceMute?.addEventListener("click", toggleMute);
   voiceStop?.addEventListener("click", stopSession);
+  voiceSelect?.addEventListener("change", async () => {
+    try { localStorage.setItem(VOICE_STORAGE_KEY, voiceSelect.value); } catch {}
+    if (isActive) {
+      await stopSession();
+      await startSession();
+    }
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && isActive) stopSession();
   });

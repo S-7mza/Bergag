@@ -35,6 +35,7 @@ from src.engine.agent.live_voice import (
     execute_live_tool_call,
     is_live_voice_enabled,
     normalize_live_voice_model,
+    normalize_live_voice_name,
     normalize_transcript_chunk,
 )
 from src.engine.ai_runner import load_ai_runtime_config
@@ -348,6 +349,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     )
 
     live_model = normalize_live_voice_model(cfg.get("agent_live_model"))
+    live_voice = normalize_live_voice_name(qp.get("voice") or cfg.get("agent_live_voice"))
     ao_award_regime = str(cfg.get("ao_award_regime") or "mieux_disant")
     tool_schemas = build_live_tool_declarations()
     system_prompt = build_live_voice_system_prompt(
@@ -378,7 +380,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
         "output_audio_transcription": types.AudioTranscriptionConfig(),
         "speech_config": types.SpeechConfig(
             voice_config=types.VoiceConfig(
-                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name="Kore")
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=live_voice)
             )
         ),
     }
@@ -460,6 +462,7 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             await websocket.send_json({
                 "type": "session_ready",
                 "model": live_model,
+                "voice": live_voice,
                 "thread_id": str(thread_id) if thread_id else None,
                 "portal_id": portal_id,
                 "lot_num": lot_num,

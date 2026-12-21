@@ -250,3 +250,77 @@ def test_live_voice_multiturn_loop_no_thought_leak_and_audio_unlock():
     assert "function ensurePlaybackContext()" in js
     # Called inside startSession() user gesture to satisfy browser autoplay policy
     assert js.count("ensurePlaybackContext();") >= 2
+
+
+def test_live_voice_darija_spacing_voice_choice_and_propose_cards():
+    from src.engine.agent.live_voice import (
+        LIVE_VOICE_DEFAULT_VOICE,
+        build_live_voice_system_prompt,
+        build_visual_card_from_tool,
+        normalize_live_voice_name,
+        normalize_transcript_chunk,
+    )
+
+    # Arabic sub-word chunks stay joined instead of "شو ف كم ل"
+    assert normalize_transcript_chunk("شو", "ف") == "شوف"
+    assert normalize_transcript_chunk("اع", "طي") == "اعطي"
+    assert normalize_transcript_chunk("شوف ", "كمل") == "شوف كمل"
+    # ASCII standalone words still separate cleanly
+    assert normalize_transcript_chunk("Bonjour", "comment") == "Bonjour comment"
+
+    # Voice validation
+    assert normalize_live_voice_name("Puck") == "Puck"
+    assert normalize_live_voice_name("Charon") == "Charon"
+    assert normalize_live_voice_name("UnknownVoice") == LIVE_VOICE_DEFAULT_VOICE
+
+    # Prompt enforces MAD/derhem, consistent Darija register, ASR normalization, propose-only cards
+    prompt = build_live_voice_system_prompt(portal_id=434025, lot_num=None, active_profile_slug="lab")
+    assert "propose_quote_update" in prompt
+    assert "open_offer_action" in prompt
+    assert "dinar" in prompt.lower()
+    assert "microscope binoculaire" in prompt.lower()
+
+    # Propose-only & link tools allowed; direct mutation still strictly blocked
+    assert "propose_quote_update" in LIVE_VOICE_ALLOWED_TOOLS
+    assert "open_offer_action" in LIVE_VOICE_ALLOWED_TOOLS
+    assert "update_quote_pricing" not in LIVE_VOICE_ALLOWED_TOOLS
+
+    # Radar visual card
+    rcard = build_visual_card_from_tool(
+        "get_radar_kpis",
+        {
+            "found": True,
+            "entity_type": "buyer",
+            "query": "IAV HASSAN II",
+            "sample_count": 50,
+            "median_award_mad_sample": 32000,
+            "avg_award_mad_sample": 45438,
+            "total_awarded_mad_sample": 2271900,
+            "top_winners": [{"name": "STE ABC", "count": 5, "total_mad": 150000}],
+            "top_sectors": [{"sector": "labo", "count": 12}],
+            "radar_url": "/radar/acheteur/IAV%20HASSAN%20II",
+        },
+    )
+    assert rcard["kind"] == "radar"
+    assert rcard["radar_url"] == "/radar/acheteur/IAV%20HASSAN%20II"
+    assert rcard["top_winners"][0]["name"] == "STE ABC"
+
+    # Confirm-action visual card (propose-only Annexe A update)
+    ccard = build_visual_card_from_tool(
+        "propose_quote_update",
+        {
+            "ok": True,
+            "summary": "Ligne 01 → 15,000 DH HT",
+            "proposed_action": {"type": "update_pricing", "portal_id": 434025, "line_costs_ht": {"1": 15000}},
+        },
+    )
+    assert ccard["kind"] == "confirm_action"
+    assert ccard["action"]["line_costs_ht"]["1"] == 15000
+
+    # Link-action visual card (DCE ZIP / Radar)
+    lcard = build_visual_card_from_tool(
+        "open_offer_action",
+        {"ok": True, "title": "Pièces officielles", "label": "Télécharger le DCE (.ZIP)", "url": "/api/tenders/434025/attachment/download"},
+    )
+    assert lcard["kind"] == "link_action"
+    assert lcard["url"] == "/api/tenders/434025/attachment/download"

@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 import operator
 from pathlib import Path
 import re
-from typing import Any, Callable, Coroutine, Dict, List, Optional, Set, Type
+from typing import Any, Callable, Coroutine, Dict, List, Literal, Optional, Set, Type
 import zipfile
 from zoneinfo import ZoneInfo
 
@@ -460,39 +460,83 @@ async def _tool_log_knowledge_gap(ctx: ToolContext, args: LogGapArgs) -> Dict[st
 
 async def _tool_get_radar_kpis(ctx: ToolContext, args: RadarKpiArgs) -> Dict[str, Any]:
     """Read-only historical award KPIs for a buyer or competitor (indicatif)."""
+    from collections import Counter
+    import statistics
+    from urllib.parse import quote
+
     pat = f"%{args.query.strip()}%"
     if args.entity_type == "competitor":
-        stmt = select(Award).where(Award.winner_name.ilike(pat)).limit(50)
+        stmt = select(Award).where(Award.winner_name.ilike(pat)).order_by(desc(Award.published_at)).limit(50)
     else:
-        stmt = select(Award).where(Award.buyer_name_raw.ilike(pat)).limit(50)
+        stmt = select(Award).where(Award.buyer_name_raw.ilike(pat)).order_by(desc(Award.published_at)).limit(50)
     rows = (await ctx.session.execute(stmt)).scalars().all()
     ref = f"radar:{args.entity_type}:{args.query.strip().lower()[:40]}"
     ctx.retrieved_source_refs.add(ref)
     if not rows:
         return {"found": False, "entity_type": args.entity_type, "query": args.query, "label": "indicatif"}
 
-    amounts = [float(r.amount_ttc) for r in rows if getattr(r, "amount_ttc", None) is not None]
+    amounts = [float(r.amount_ttc) for r in rows if getattr(r, "amount_ttc", None) is not None and float(r.amount_ttc) > 0]
     bidders = [int(r.devis_received_count) for r in rows if getattr(r, "devis_received_count", None) is not None]
+    infructueux = sum(1 for r in rows if "infruct" in str(getattr(r, "status", "") or "").lower())
     total_mad = round(sum(amounts), 2) if amounts else 0.0
     avg_mad = round(total_mad / len(amounts), 2) if amounts else None
+    median_mad = round(float(statistics.median(amounts)), 2) if amounts else None
+    min_mad = round(min(amounts), 2) if amounts else None
+    max_mad = round(max(amounts), 2) if amounts else None
     avg_bid = round(sum(bidders) / len(bidders), 2) if bidders else None
+
+    winner_counts: Counter = Counter()
+    winner_totals: Dict[str, float] = {}
+    sector_counts: Counter = Counter()
+    canonical_name = args.query.strip()
+    if args.entity_type != "competitor" and rows:
+        canonical_name = str(getattr(rows[0], "buyer_name_raw", "") or canonical_name).strip()
+
+    for r in rows:
+        w = str(getattr(r, "winner_name", "") or "").strip()
+        if w and w.lower() not in ("infructueux", "-", "none"):
+            winner_counts[w] += 1
+            amt_v = float(r.amount_ttc) if getattr(r, "amount_ttc", None) is not None else 0.0
+            winner_totals[w] = winner_totals.get(w, 0.0) + amt_v
+        sec = str(getattr(r, "sector_slug", "") or "").strip()
+        if sec:
+            sector_counts[sec] += 1
+
+    top_winners = [
+        {"name": name, "count": cnt, "total_mad": round(winner_totals.get(name, 0.0), 2)}
+        for name, cnt in winner_counts.most_common(5)
+    ]
+    top_sectors = [{"sector": sec, "count": cnt} for sec, cnt in sector_counts.most_common(5)]
+    radar_url = (
+        f"/radar/concurrent/{quote(canonical_name, safe='')}"
+        if args.entity_type == "competitor"
+        else f"/radar/acheteur/{quote(canonical_name, safe='')}"
+    )
+
     ctx.collected_citations.append({
         "source_type": "radar",
         "source_ref": ref,
         "page_or_article": f"Radar ({args.entity_type})",
-        "excerpt_preview": f"{len(rows)} attribution(s) observée(s), total {total_mad:,.0f} MAD TTC (échantillon ≤ 50).",
+        "excerpt_preview": f"{len(rows)} attribution(s) observée(s), total {total_mad:,.0f} MAD TTC, médiane {median_mad or 0:,.0f} MAD (échantillon ≤ 50).",
         "verification_status": "INDICATIF",
         "verified": False,
     })
     return {
         "found": True,
         "entity_type": args.entity_type,
-        "query": args.query,
+        "query": canonical_name,
         "sample_count": len(rows),
         "total_awarded_mad_sample": total_mad,
         "avg_award_mad_sample": avg_mad,
+        "median_award_mad_sample": median_mad,
+        "min_award_mad_sample": min_mad,
+        "max_award_mad_sample": max_mad,
         "avg_bidders_sample": avg_bid,
-        "label": "indicatif — échantillon historique limité à 50 attributions",
+        "infructueux_count": infructueux,
+        "top_winners": top_winners,
+        "top_sectors": top_sectors,
+        "radar_url": radar_url,
+        "label": "indicatif — échantillon des 50 dernières attributions (non annuel)",
     }
 
 
@@ -1660,6 +1704,117 @@ TOOL_REGISTRY["find_similar_offers_and_awards"] = (
     SimilarOffersArgs,
     "Find similar open/active tenders and closed awarded comparables with indicative price corridor (min/median/p75/max, sample size n) and winners.",
     _tool_find_similar_offers_and_awards,
+)
+
+
+class OpenOfferActionArgs(_StrictArgs):
+    action: Literal["download_dce", "open_buyer_radar", "open_analysis", "open_preparation"]
+    portal_id: Optional[int] = None
+    buyer_name: Optional[str] = Field(default=None, max_length=200)
+
+
+async def _tool_propose_quote_update(ctx: ToolContext, args: UpdateQuotePricingArgs) -> Dict[str, Any]:
+    """PROPOSE-ONLY Annexe A pricing update for Live Voice (renders a confirm button; NEVER writes)."""
+    line_costs_map: Dict[str, float] = {}
+    summary_parts: List[str] = []
+    for item in (args.lines or []):
+        lno = int(item.line_no)
+        val = round(float(item.unit_cost_ht), 2)
+        line_costs_map[str(lno)] = val
+        summary_parts.append(f"Ligne {lno:02d} → {val:,.0f} DH HT")
+    if args.logistics_cost_mad is not None:
+        summary_parts.append(f"Logistique → {float(args.logistics_cost_mad):,.0f} DH HT")
+    if args.target_margin_pct is not None:
+        summary_parts.append(f"Marge → {float(args.target_margin_pct):.1f}%")
+    if args.tva_pct is not None:
+        summary_parts.append(f"TVA → {float(args.tva_pct):.0f}%")
+
+    if not summary_parts:
+        return {"ok": False, "error": "Aucune valeur de chiffrage fournie."}
+
+    proposed: Dict[str, Any] = {
+        "type": "update_pricing",
+        "portal_id": int(args.portal_id),
+        "expand_annex_a": True,
+    }
+    if line_costs_map:
+        proposed["line_costs_ht"] = line_costs_map
+    if args.logistics_cost_mad is not None:
+        proposed["logistics_cost_mad"] = round(float(args.logistics_cost_mad), 2)
+    if args.target_margin_pct is not None:
+        proposed["target_margin_pct"] = round(float(args.target_margin_pct), 2)
+    if args.tva_pct is not None:
+        proposed["tva_pct"] = round(float(args.tva_pct), 2)
+
+    return {
+        "ok": True,
+        "status": "pending_confirmation",
+        "summary": " · ".join(summary_parts),
+        "proposed_action": proposed,
+    }
+
+
+async def _tool_open_offer_action(ctx: ToolContext, args: OpenOfferActionArgs) -> Dict[str, Any]:
+    """Return a safe clickable same-origin link card (DCE ZIP, buyer Radar, analysis, preparation)."""
+    from urllib.parse import quote
+
+    pid = args.portal_id or ctx.portal_id
+    if args.action == "download_dce":
+        if not pid:
+            return {"ok": False, "error": "portal_id manquant pour télécharger le DCE."}
+        return {
+            "ok": True,
+            "title": f"Pièces officielles — Offre #{int(pid)}",
+            "label": "Télécharger le DCE (.ZIP)",
+            "url": f"/api/tenders/{int(pid)}/attachment/download",
+        }
+    if args.action == "open_analysis":
+        if not pid:
+            return {"ok": False, "error": "portal_id manquant."}
+        return {
+            "ok": True,
+            "title": f"Analyse avant-vente — Offre #{int(pid)}",
+            "label": "Ouvrir l'analyse complète →",
+            "url": f"/dossier/{int(pid)}/analyse",
+        }
+    if args.action == "open_preparation":
+        if not pid:
+            return {"ok": False, "error": "portal_id manquant."}
+        return {
+            "ok": True,
+            "title": f"Préparation du dossier — Offre #{int(pid)}",
+            "label": "Ouvrir la préparation →",
+            "url": f"/dossier/{int(pid)}/preparer",
+        }
+    if args.action == "open_buyer_radar":
+        bname = (args.buyer_name or "").strip()
+        if not bname and pid:
+            tender = (await ctx.session.execute(select(Tender).where(Tender.portal_id == int(pid)))).scalar_one_or_none()
+            if tender and getattr(tender, "buyer_id", None):
+                buyer = (await ctx.session.execute(select(Buyer).where(Buyer.id == tender.buyer_id))).scalar_one_or_none()
+                if buyer and getattr(buyer, "official_name", None):
+                    bname = str(buyer.official_name).strip()
+        if not bname:
+            return {"ok": False, "error": "Nom de l'acheteur introuvable."}
+        return {
+            "ok": True,
+            "title": f"Radar Acheteur · {bname}",
+            "label": "Ouvrir le Radar Acheteur →",
+            "url": f"/radar/acheteur/{quote(bname, safe='')}",
+        }
+    return {"ok": False, "error": "Action inconnue."}
+
+
+TOOL_REGISTRY["propose_quote_update"] = (
+    UpdateQuotePricingArgs,
+    "PROPOSE-ONLY for voice mode: display a confirmation card to update Annexe A unit costs, logistics, margin, or TVA. Never mutates directly.",
+    _tool_propose_quote_update,
+)
+
+TOOL_REGISTRY["open_offer_action"] = (
+    OpenOfferActionArgs,
+    "Show a safe clickable link card on screen to download DCE (.ZIP), open the buyer Radar dashboard, open full analysis, or open dossier preparation.",
+    _tool_open_offer_action,
 )
 
 
