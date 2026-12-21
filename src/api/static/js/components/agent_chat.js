@@ -970,6 +970,51 @@
     scrollToBottom(true);
   }
 
+  function showActionNotice(text, tone = "warn") {
+    if (!msgContainer || !text) return;
+    clearEmptyState();
+    const border = tone === "ok" ? "rgba(16,185,129,0.5)" : (tone === "error" ? "rgba(244,63,94,0.55)" : "rgba(245,158,11,0.5)");
+    const icon = tone === "ok" ? "✓" : (tone === "error" ? "!" : "•");
+    const notice = document.createElement("div");
+    notice.className = "rounded-xl px-3 py-2 border text-[11.5px] leading-snug flex items-start gap-2";
+    notice.style.background = "var(--chat-elevated)";
+    notice.style.borderColor = border;
+    notice.style.color = "var(--chat-text)";
+    notice.innerHTML = `<span class="font-bold shrink-0" aria-hidden="true">${icon}</span><span>${escapeHtml(text)}</span>`;
+    msgContainer.appendChild(notice);
+    scrollToBottom(true);
+  }
+
+  let _ocrPollTimer = null;
+  function startOcrPendingPoll() {
+    if (!portalId || _ocrPollTimer) return;
+    showActionNotice("Extraction OCR des pièces scannées lancée en arrière-plan… vous serez notifié ici dès qu'elle est prête.", "warn");
+    let attempts = 0;
+    _ocrPollTimer = setInterval(async () => {
+      attempts += 1;
+      try {
+        const res = await fetch(`/api/tenders/${portalId}/attachment/files`, {
+          credentials: "same-origin",
+          headers: authHeaders(),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.available && !data.ocr_pending) {
+            clearInterval(_ocrPollTimer);
+            _ocrPollTimer = null;
+            showActionNotice("OCR terminé — vos pièces jointes sont maintenant lisibles. Vous pouvez reposer votre question.", "ok");
+            return;
+          }
+        }
+      } catch (_e) {}
+      if (attempts >= 12) {
+        clearInterval(_ocrPollTimer);
+        _ocrPollTimer = null;
+        showActionNotice("L'extraction OCR est toujours en cours côté serveur. Réessayez dans un instant.", "warn");
+      }
+    }, 5000);
+  }
+
   function applyContextUpdate(ctx) {
     if (!ctx || typeof ctx !== "object") return;
     if (ctx.active_profile_slug) activeProfileSlug = ctx.active_profile_slug;
@@ -982,6 +1027,9 @@
       if (bits.length) {
         statusText.title = `Contexte : ${bits.join(" · ")}`;
       }
+    }
+    if (ctx.ocr_pending) {
+      startOcrPendingPoll();
     }
     if (ctx.active_profile_name && profileLabel && profileBtn) {
       profileLabel.textContent = ctx.active_profile_name;
@@ -1537,7 +1585,11 @@
 
   async function applyUiAction(action) {
     if (!action || typeof action !== "object") return;
-    if (action.type === "start_analysis" && action.run_endpoint) {
+    if (action.type === "start_analysis") {
+      if (!action.run_endpoint) {
+        showActionNotice("Impossible de lancer l'analyse : point d'entrée manquant pour cette offre.", "error");
+        return;
+      }
       startAnalysisInline(action);
       return;
     }
@@ -1579,17 +1631,28 @@
           el.scrollIntoView({ behavior: "smooth", block: "center" });
           el.classList.add("ring-2", "ring-emerald-400");
           setTimeout(() => el.classList.remove("ring-2", "ring-emerald-400"), 2400);
+        } else {
+          showActionNotice("La section demandée n'est pas affichée sur cette page.", "warn");
         }
       }
       return;
     }
     if (action.type !== "update_pricing") return;
-    if (action.portal_id && portalId && Number(action.portal_id) !== Number(portalId)) return;
+    if (action.portal_id && portalId && Number(action.portal_id) !== Number(portalId)) {
+      showActionNotice("Cette mise à jour de chiffrage concerne une autre offre.", "warn");
+      return;
+    }
     try {
       const hostEl = document.querySelector('[x-data*="avisDetailPage"], [x-data*="aoDetailPage"]');
-      if (!hostEl || !window.Alpine || typeof window.Alpine.$data !== "function") return;
+      if (!hostEl || !window.Alpine || typeof window.Alpine.$data !== "function") {
+        showActionNotice("Ouvrez la fiche de l'offre (/avis ou /ao) pour appliquer cette mise à jour de chiffrage en direct.", "warn");
+        return;
+      }
       const vm = window.Alpine.$data(hostEl);
-      if (!vm) return;
+      if (!vm) {
+        showActionNotice("Impossible de trouver le simulateur de chiffrage sur cette page.", "error");
+        return;
+      }
 
       // Always expand Annexe A even if hidden/collapsed
       if (action.expand_annex_a !== false && "accPricing" in vm) {
@@ -1647,6 +1710,7 @@
       }
     } catch (err) {
       console.warn("Moustashar applyUiAction failed:", err);
+      showActionNotice("La mise à jour automatique du chiffrage a échoué — vérifiez les montants dans l'Annexe A.", "error");
     }
   }
 

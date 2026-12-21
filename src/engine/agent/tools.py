@@ -998,8 +998,12 @@ async def _tool_search_offer_documents(ctx: ToolContext, args: OfferDocumentsArg
         try:
             from src.api.routes.attachments import schedule_background_attachment_extraction
             schedule_background_attachment_extraction(int(args.portal_id), Path(zip_path_str))
-        except Exception:
-            pass
+        except Exception as ocr_exc:
+            logger.warning(
+                "Failed to schedule background OCR for portal_id=%s: %s:%s",
+                args.portal_id, type(ocr_exc).__name__, str(ocr_exc)[:200],
+            )
+            res["ocr_schedule_error"] = f"{type(ocr_exc).__name__}"
 
     seen_refs: Set[str] = set()
     for m in res.get("matches") or []:
@@ -1882,7 +1886,7 @@ async def _tool_correct_user_transcript(ctx: ToolContext, args: CorrectUserTrans
 
 TOOL_REGISTRY["correct_user_transcript"] = (
     CorrectUserTranscriptArgs,
-    "Live voice UI-only: when the user's speech transcription clearly has misheard/broken words (e.g. 'ميكروسوفت بينير' -> 'ميكروسكوب binoculaire', 'لينا مكنش' -> 'ENA Meknès', 'دينار' -> 'درهم'), call this BEFORE answering to show the corrected text live while keeping the original on hover / '!'. Do NOT call if already clear.",
+    "Live voice UI-only: when the user's speech transcription clearly has misheard/broken technical terms, acronyms, entity names, or currency words, call this BEFORE answering to show the corrected text live while keeping the original on hover / '!'. Do NOT call if already clear.",
     _tool_correct_user_transcript,
 )
 
