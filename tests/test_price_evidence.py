@@ -136,3 +136,38 @@ async def test_tool_disabled_and_cache_hit(monkeypatch):
         assert res2["cache_hit"] is True and len(res2["items"]) == 1
     finally:
         engine.dispose()
+
+
+def test_internal_xlsx_includes_sources_prix_and_devis_stays_clean():
+    import io
+    from types import SimpleNamespace
+    from openpyxl import load_workbook
+    from src.engine.doc_generator import generate_devis_xlsx, generate_internal_pricing_xlsx
+
+    tender = SimpleNamespace(portal_id=433839, reference="057/2026", title="Écran 75", source_type="bdc")
+    prep = {"sourcing_items": [{"item_order": 1, "designation": "Écran", "unit": "U", "quantity": 1, "buy_price_ht": 1000, "margin_pct": 25, "tva_rate": 20}]}
+    company = {"raison_social": "Acme SARL"}
+    evidence = [{
+        "line_order": 1,
+        "query_ref": "Hikvision DS-D5B75RB/FP",
+        "supplier_name": "Distributeur Maroc",
+        "match_type": "exact",
+        "price_raw": 1200.0,
+        "currency": "MAD",
+        "tax_basis": "TTC",
+        "price_ht_normalized": 1000.0,
+        "availability": "in_stock",
+        "verification_status": "GROUNDED_WEB",
+        "is_selected": True,
+        "source_url": "https://dist.ma/screen",
+        "checked_at": "2026-12-20T12:00:00+00:00",
+    }]
+    internal_wb = load_workbook(io.BytesIO(generate_internal_pricing_xlsx(tender, prep, company, price_evidence=evidence)))
+    assert "Sources Prix" in internal_wb.sheetnames
+    ws = internal_wb["Sources Prix"]
+    assert ws.cell(row=4, column=3).value == "Distributeur Maroc"
+    assert ws.cell(row=4, column=8).value == 1000.0
+    assert ws.cell(row=4, column=12).value == "https://dist.ma/screen"
+
+    devis_wb = load_workbook(io.BytesIO(generate_devis_xlsx(tender, prep, company)))
+    assert "Sources Prix" not in devis_wb.sheetnames

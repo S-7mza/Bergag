@@ -63,15 +63,62 @@ window.BergagDossierMixin = function () {
 
         // PDF / Print export state
         pdfMenuOpen: false,
+        pricingMenuOpen: false,
+        devisMenuOpen: false,
+        pricingSnapshot: null,
         pdfGenerating: false,
         devisDownloading: '',
         printMode: 'full',
         printTimestamp: '',
 
+        _serializePricingState() {
+            const lines = {};
+            for (const ln of (this.pricingLines || [])) {
+                lines[String(ln.key)] = Math.round((Number(ln.unit_cost_ht) || 0) * 100) / 100;
+            }
+            return JSON.stringify({
+                lines,
+                logistics: Math.round((Number(this.logisticsCostMad) || 0) * 100) / 100,
+                margin: Math.round((Number(this.targetMarginPct ?? 25)) * 100) / 100,
+                tva: Math.round((Number(this.tvaRate ?? 20)) * 100) / 100,
+            });
+        },
+
+        get isPricingDirty() {
+            if (!this.pricingSnapshot) return false;
+            return this._serializePricingState() !== this.pricingSnapshot;
+        },
+
+        discardPricingChanges() {
+            if (!this.pricingSnapshot) return;
+            try {
+                const snap = JSON.parse(this.pricingSnapshot);
+                if (Array.isArray(this.pricingLines) && snap.lines) {
+                    for (const ln of this.pricingLines) {
+                        const k = String(ln.key);
+                        if (Object.prototype.hasOwnProperty.call(snap.lines, k)) {
+                            ln.unit_cost_ht = snap.lines[k];
+                        }
+                    }
+                }
+                if (snap.logistics !== undefined) this.logisticsCostMad = snap.logistics;
+                if (snap.margin !== undefined) this.targetMarginPct = snap.margin;
+                if (snap.tva !== undefined) this.tvaRate = snap.tva;
+                this.recalculatePricing();
+                Alpine.store('app')?.showToast?.('Modifications annulées.', 'info');
+            } catch {}
+        },
+
         async downloadDevis(docType = 'devis_pdf') {
             this.pdfMenuOpen = false;
+            this.devisMenuOpen = false;
             const portalId = this.tender?.portal_id || this.portalId;
             if (!portalId || this.devisDownloading) return;
+            // Auto-save unsaved pricing edits seamlessly before exporting
+            if (this.isPricingDirty && Alpine.store('app')?.user?.role !== 'viewer') {
+                const saved = await this.saveCustomPricing();
+                if (!saved) return;
+            }
             const meta = {
                 devis_pdf: { file: `Devis_Officiel_${portalId}.pdf`, label: 'Devis PDF' },
                 devis_docx: { file: `Devis_Officiel_${portalId}.docx`, label: 'Devis Word (.DOCX)' },
@@ -246,6 +293,7 @@ window.BergagDossierMixin = function () {
                 this.bidAmountInput = this.tender.outcome.bid_amount_mad;
             }
             this.recalculatePricing();
+            this.pricingSnapshot = this._serializePricingState();
         },
 
         formatMadAmount(val) {
@@ -298,12 +346,15 @@ window.BergagDossierMixin = function () {
                     const updated = await res.json();
                     this.applyPricingPayload(updated);
                     Alpine.store('app').showToast('💾 Chiffrage enregistré dans le dossier.', 'success');
+                    return true;
                 } else {
                     const err = await res.json().catch(() => ({}));
                     Alpine.store('app').showToast(err.detail || 'Erreur sauvegarde chiffrage.', 'error');
+                    return false;
                 }
             } catch (e) {
                 Alpine.store('app').showToast('Erreur réseau lors de la sauvegarde.', 'error');
+                return false;
             } finally {
                 this.pricingSaving = false;
             }

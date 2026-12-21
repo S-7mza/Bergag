@@ -5,7 +5,7 @@
 {% block head_scripts %}
 <link rel="stylesheet" href="/static/css/moustashar.css?v=20261220a">
 <script src="/static/js/core/markdown.js?v=20261220a"></script>
-<script src="/static/js/pages/offer_analysis.js?v=20261220d"></script>
+<script src="/static/js/pages/offer_analysis.js?v=20261221a"></script>
 {% endblock %}
 
 {% block content %}
@@ -54,12 +54,12 @@
                                 <div class="px-2.5 py-2 rounded-xl bg-analysis-inset border text-[11px] flex items-center justify-between gap-2">
                                     <div class="min-w-0">
                                         <div class="font-semibold text-slate-800 dark:text-slate-100 truncate"
-                                             x-text="(vi === 0 ? 'Actuelle · ' : '') + 'v' + (ver.schema_version || '?') + ' · ' + (ver.verdict || '—')"></div>
+                                             x-text="(vi === 0 ? 'Actuelle · ' : '') + verdictLabel(ver.verdict)"></div>
                                         <div class="text-[10px] text-slate-500 dark:text-slate-400 truncate"
                                              x-text="formatDate(ver.created_at) + (ver.model ? ' · ' + ver.model : '')"></div>
                                     </div>
-                                    <span class="shrink-0 text-[10px] font-mono text-slate-500 dark:text-slate-400"
-                                          x-text="ver.data_completeness || ''"></span>
+                                    <span class="shrink-0 text-[10px] font-medium text-slate-500 dark:text-slate-400"
+                                          x-text="ver.data_completeness ? levelLabel(ver.data_completeness) : ''"></span>
                                 </div>
                             </template>
                         </div>
@@ -203,7 +203,7 @@
                                         <span>Moteur : Bergag Analysis v3.0</span>
                                         <span x-show="runMeta?.model">Modèle : <span class="font-mono" x-text="runMeta?.model"></span></span>
                                         <span x-show="runMeta?.created_at">Exécuté le : <span x-text="formatDate(runMeta?.created_at)"></span></span>
-                                        <span x-show="report.meta?.data_completeness">Complétude : <span class="font-semibold" x-text="report.meta.data_completeness"></span></span>
+                                        <span x-show="report.meta?.data_completeness">Complétude : <span class="font-semibold" x-text="levelLabel(report.meta.data_completeness)"></span></span>
                                     </div>
                                 </div>
                             </div>
@@ -214,10 +214,10 @@
                                 <div class="text-[10px] uppercase tracking-wider opacity-75 font-semibold">Décision Avant-Vente</div>
                                 <div class="text-lg font-bold tracking-tight" x-text="verdictLabel(effectiveVerdict)"></div>
                                 <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] pt-1 border-t border-current/15">
-                                    <span>Confiance : <strong x-text="decision.confidence || '—'"></strong></span>
+                                    <span>Confiance : <strong x-text="levelLabel(decision.confidence)"></strong></span>
                                     <span>Dépôt : <strong x-text="evidenceLabel(decision.submission_readiness)"></strong></span>
-                                    <span>Profil : <strong x-text="eligibility.profile_match_status || (isHardNoGo ? 'À vérifier' : 'OK')"></strong></span>
-                                    <span>Données : <strong x-text="report.meta?.data_completeness || '—'"></strong></span>
+                                    <span>Profil : <strong x-text="profileMatchLabel(eligibility.profile_match_status)"></strong></span>
+                                    <span>Données : <strong x-text="levelLabel(report.meta?.data_completeness)"></strong></span>
                                 </div>
                             </div>
                         </div>
@@ -288,7 +288,7 @@
                                     <div>
                                         <div class="text-[11px] text-slate-500 dark:text-slate-400">Concurrence</div>
                                         <div class="text-lg font-bold text-indigo-700 dark:text-indigo-300 tabular-nums" x-text="(competition.historical_bidder_count ?? '—') + ' devis'"></div>
-                                        <div class="text-[10px] text-slate-500 dark:text-slate-400" x-text="'Niveau : ' + (competition.competition_level || '—')"></div>
+                                        <div class="text-[10px] text-slate-500 dark:text-slate-400" x-text="'Niveau : ' + levelLabel(competition.competition_level)"></div>
                                     </div>
                                     <div class="text-right">
                                         <div class="text-[11px] text-slate-500 dark:text-slate-400">Délai &amp; Effort</div>
@@ -656,6 +656,117 @@
                                     </tbody>
                                 </table>
                             </div>
+                        </div>
+
+                        <!-- Supplier Price Evidence (shared with Moustashar AI & Calcul_Interne.xlsx) -->
+                        <div class="bg-slate-900 rounded-2xl border border-slate-800 p-4 space-y-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h3 class="text-sm font-bold text-white">Sources &amp; Preuves de Prix Fournisseurs</h3>
+                                    <p class="text-[11px] text-slate-400">Partagées avec Moustashar AI et reprises dans l'onglet <span class="font-semibold text-emerald-300">Sources Prix</span> de <code class="text-[10px]">Calcul_Interne.xlsx</code> (jamais dans le devis officiel portail).</p>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <template x-if="priceEvidenceSummary && priceEvidenceSummary.exact_count > 0">
+                                        <span class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold">
+                                            Médiane HT exacte : <span x-text="formatMad(priceEvidenceSummary.median_ht_mad)"></span>
+                                            (<span x-text="priceEvidenceSummary.exact_count"></span>)
+                                        </span>
+                                    </template>
+                                    <button type="button" @click="showAddQuote = !showAddQuote"
+                                            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white">
+                                        + Ajouter devis
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Grounded Web Search bar -->
+                            <form @submit.prevent="runWebPriceResearch()" class="flex flex-wrap gap-2">
+                                <input type="text" x-model="researchQuery" placeholder="Référence exacte (ex: Hikvision DS-D5B75RB/FP)..."
+                                       class="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500">
+                                <button type="submit" :disabled="researchingPrices"
+                                        class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-bold text-slate-950">
+                                    <span x-text="researchingPrices ? 'Recherche…' : 'Rechercher prix Maroc'"></span>
+                                </button>
+                            </form>
+
+                            <!-- Manual written supplier quote form -->
+                            <form x-show="showAddQuote" x-cloak @submit.prevent="addManualPriceQuote()"
+                                  class="grid grid-cols-1 sm:grid-cols-6 gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                                <input type="text" x-model="newQuote.query_ref" placeholder="Référence produit" required
+                                       class="sm:col-span-2 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white">
+                                <input type="text" x-model="newQuote.supplier_name" placeholder="Fournisseur" required
+                                       class="sm:col-span-2 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white">
+                                <input type="number" step="0.01" min="0.01" x-model="newQuote.price_raw" placeholder="Prix MAD" required
+                                       class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white">
+                                <select x-model="newQuote.tax_basis" class="px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white">
+                                    <option value="HT">HT</option>
+                                    <option value="TTC">TTC</option>
+                                </select>
+                                <input type="url" x-model="newQuote.source_url" placeholder="URL source (optionnel)"
+                                       class="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white">
+                                <select x-model="newQuote.match_type" class="px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white">
+                                    <option value="exact">Exact</option>
+                                    <option value="equivalent">Équivalent</option>
+                                </select>
+                                <label class="flex items-center gap-1.5 text-[11px] text-slate-300">
+                                    <input type="checkbox" x-model="newQuote.is_written_quote" class="rounded"> Devis écrit
+                                </label>
+                                <button type="submit" :disabled="savingQuote"
+                                        class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-slate-950">
+                                    Enregistrer
+                                </button>
+                            </form>
+
+                            <div class="overflow-x-auto rounded-xl border border-slate-800" x-show="priceEvidence.length > 0">
+                                <table class="w-full text-left text-xs">
+                                    <thead class="bg-slate-950 text-[10px] uppercase text-slate-400">
+                                        <tr>
+                                            <th class="px-3 py-2">Fournisseur</th>
+                                            <th class="px-3 py-2">Référence</th>
+                                            <th class="px-3 py-2">Type</th>
+                                            <th class="px-3 py-2 text-right">Prix affiché</th>
+                                            <th class="px-3 py-2 text-right">HT (MAD)</th>
+                                            <th class="px-3 py-2">Statut</th>
+                                            <th class="px-3 py-2 text-right">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-slate-800/70">
+                                        <template x-for="ev in priceEvidence" :key="'pe-' + ev.id">
+                                            <tr class="hover:bg-slate-800/30" :class="ev.is_selected ? 'bg-emerald-500/10' : ''">
+                                                <td class="px-3 py-2 font-semibold text-white">
+                                                    <span x-text="ev.supplier_name"></span>
+                                                    <template x-if="ev.source_url">
+                                                        <a :href="ev.source_url" target="_blank" rel="noopener noreferrer"
+                                                           class="ml-1.5 text-[10px] text-emerald-400 hover:underline">source ↗</a>
+                                                    </template>
+                                                </td>
+                                                <td class="px-3 py-2 text-slate-300" x-text="ev.model_ref || ev.query_ref"></td>
+                                                <td class="px-3 py-2 text-slate-400" x-text="matchTypeLabel(ev.match_type)"></td>
+                                                <td class="px-3 py-2 text-right tabular-nums text-slate-300"
+                                                    x-text="ev.price_raw != null ? (formatMad(ev.price_raw) + ' ' + ev.tax_basis) : '—'"></td>
+                                                <td class="px-3 py-2 text-right tabular-nums font-bold text-white"
+                                                    x-text="ev.price_ht_normalized != null ? formatMad(ev.price_ht_normalized) : '—'"></td>
+                                                <td class="px-3 py-2">
+                                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                                                          :class="ev.verification_status === 'VERIFIED_QUOTE' ? 'bg-emerald-500/20 text-emerald-300' : (ev.verification_status === 'GROUNDED_WEB' ? 'bg-sky-500/20 text-sky-300' : 'bg-amber-500/20 text-amber-300')"
+                                                          x-text="priceStatusLabel(ev.verification_status)"></span>
+                                                </td>
+                                                <td class="px-3 py-2 text-right whitespace-nowrap">
+                                                    <button type="button" @click="selectPriceEvidence(ev.id)"
+                                                            class="px-2 py-0.5 rounded text-[10px] font-semibold mr-1"
+                                                            :class="ev.is_selected ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'"
+                                                            x-text="ev.is_selected ? 'Retenu' : 'Retenir'"></button>
+                                                    <button type="button" @click="deletePriceEvidence(ev.id)"
+                                                            class="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-900/60 text-slate-400 hover:text-rose-300 text-[10px]">×</button>
+                                                </td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <p x-show="!priceEvidenceLoading && priceEvidence.length === 0" class="text-[11px] text-slate-500">
+                                Aucune preuve de prix enregistrée pour cette offre. Ajoutez un devis fournisseur écrit ou lancez une recherche ci-dessus.
+                            </p>
                         </div>
                     </section>
 

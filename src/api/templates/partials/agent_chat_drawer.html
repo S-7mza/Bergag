@@ -6,6 +6,7 @@
      data-portal-id="{{ portal_id if portal_id is defined and portal_id else '' }}"
      class="relative z-50">
 
+  {% if not (hide_mobile_launcher is defined and hide_mobile_launcher) %}
   <!-- Mobile sticky bottom launcher (< 768px) -->
   <div id="bergag-agent-mobile-bar"
        class="md:hidden fixed bottom-0 inset-x-0 z-40 px-3 pt-2"
@@ -20,6 +21,7 @@
       <span id="bergag-agent-mobile-unread" class="hidden w-2 h-2 rounded-full bg-amber-300"></span>
     </button>
   </div>
+  {% endif %}
 
   <!-- Desktop floating launcher (>= 768px) -->
   <button type="button"
@@ -216,4 +218,4 @@
   </aside>
 </div>
 
-<script src="/static/js/components/agent_chat.js?v=20261220k" defer></script>
+<script src="/static/js/components/agent_chat.js?v=20261221b" defer></script>

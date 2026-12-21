@@ -727,6 +727,21 @@
     }
   }
 
+  function humanVerdictLabel(raw) {
+    const k = String(raw || "").trim().toUpperCase().replace(/-/g, "_");
+    const map = {
+      GO: "GO · Participer",
+      GO_WITH_CONDITIONS: "GO sous conditions",
+      GO_CONDITIONAL: "GO sous conditions",
+      STUDY: "À étudier",
+      REVIEW_REQUIRED: "À vérifier",
+      INSUFFICIENT_INFO: "Données insuffisantes",
+      ANALYSIS_IN_PROGRESS: "Analyse en cours",
+      NO_GO: "NO-GO · Écarter",
+    };
+    return map[k] || (raw ? String(raw).replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()) : "");
+  }
+
   function renderAnalysisBar(cta) {
     currentAnalysisCta = cta || null;
     if (!analysisBar || !analysisLabel || !analysisBtn) return;
@@ -740,7 +755,8 @@
       analysisBtn.dataset.mode = "autorun";
       analysisBar.classList.remove("hidden");
     } else {
-      const v = cta.verdict ? ` · ${cta.verdict}` : "";
+      const vl = humanVerdictLabel(cta.verdict);
+      const v = vl ? ` · ${vl}` : "";
       analysisLabel.textContent = `Analyse terminée${v}`;
       analysisBtn.textContent = "Voir résultats →";
       analysisBtn.dataset.mode = "open";
@@ -1077,14 +1093,27 @@
       }
       msgContainer.innerHTML = "";
       allCitations = [];
+      let lastFollowups = null;
       msgs.forEach((m) => {
         const cits = Array.isArray(m.citations) ? m.citations : [];
         cits.forEach((c) => allCitations.push(c));
         appendMessage(m, cits);
+        const ui = m.ui_cards && typeof m.ui_cards === "object" ? m.ui_cards : null;
+        if (ui) {
+          if (Array.isArray(ui.entity_cards) && ui.entity_cards.length) appendEntityCards(ui.entity_cards);
+          if (Array.isArray(ui.risk_flags) && ui.risk_flags.length) appendRiskFlags(ui.risk_flags);
+          if (ui.decision_suggestion) appendDecisionSuggestionCard(ui.decision_suggestion);
+          if (Array.isArray(ui.confirm_actions)) {
+            ui.confirm_actions.forEach((ca) => appendConfirmActionCard(ca));
+          }
+          if (Array.isArray(ui.followups) && ui.followups.length) {
+            lastFollowups = ui.followups;
+          }
+        }
       });
       messageCount = msgs.length;
       updateSourcesUI();
-      renderQuickFollowups();
+      renderQuickFollowups(lastFollowups);
     } catch {}
   }
 
@@ -1094,11 +1123,35 @@
     }
   });
 
+  const OPEN_STATE_KEY = "bergag_agent_open";
+  const LAST_PORTAL_KEY = "bergag_agent_last_portal_id";
+
+  function showContextSwitchBanner(prevPortalId, curPortalId) {
+    if (!msgContainer) return;
+    const oldBanner = msgContainer.querySelector("[data-context-switch-banner]");
+    if (oldBanner) oldBanner.remove();
+    const banner = document.createElement("div");
+    banner.setAttribute("data-context-switch-banner", "1");
+    banner.className = "mx-1 mb-2 px-3 py-2 rounded-xl text-[11.5px] leading-snug border";
+    banner.style.cssText = "background: rgba(16,185,129,0.10); border-color: rgba(16,185,129,0.35); color: var(--chat-text);";
+    if (curPortalId && prevPortalId) {
+      banner.textContent = `Contexte changé : vous consultez maintenant l'offre #${curPortalId} (précédente : #${prevPortalId}). Les réponses sont adaptées à cette nouvelle consultation.`;
+    } else if (curPortalId && !prevPortalId) {
+      banner.textContent = `Contexte changé : conversation liée à l'offre #${curPortalId}.`;
+    } else if (!curPortalId && prevPortalId) {
+      banner.textContent = `Contexte changé : discussion générale (offre précédente : #${prevPortalId}).`;
+    } else {
+      return;
+    }
+    msgContainer.prepend(banner);
+  }
+
   async function openPanel() {
     panel.classList.remove("hidden");
     backdrop.classList.toggle("hidden", window.innerWidth >= 1280);
     mobileUnread?.classList.add("hidden");
     desktopUnread?.classList.add("hidden");
+    try { sessionStorage.setItem(OPEN_STATE_KEY, "1"); } catch {}
     syncDockAndViewport();
     const saved = localStorage.getItem(draftKey);
     if (saved && !input.value) {
@@ -1111,24 +1164,50 @@
     }
     loadHealth();
     await loadAgentContext();
-    // Auto-open thread & display the completed analysis opening brief right at conversation start
-    if (portalId && currentAnalysisCta && currentAnalysisCta.status === "ready") {
-      try {
-        const listRes = await fetch(`/api/agent/threads?portal_id=${portalId}`, {
-          credentials: "same-origin",
-          headers: authHeaders(),
-        });
-        if (listRes.ok) {
-          const listData = await listRes.json();
-          if (Array.isArray(listData.threads) && listData.threads.length) {
-            threadId = listData.threads[0].id;
-          }
+
+    // Detect navigation between different Avis / AO / general pages
+    let prevPortalRaw = null;
+    try { prevPortalRaw = sessionStorage.getItem(LAST_PORTAL_KEY); } catch {}
+    const curPortalRaw = portalId ? String(portalId) : "";
+    const portalChanged = prevPortalRaw !== null && prevPortalRaw !== curPortalRaw;
+    try { sessionStorage.setItem(LAST_PORTAL_KEY, curPortalRaw); } catch {}
+    if (portalChanged) {
+      threadId = null;
+      allCitations = [];
+      messageCount = 0;
+    }
+
+    // Always restore latest thread (whether analysis is ready, missing, or general chat)
+    try {
+      const q = portalId ? `?portal_id=${portalId}` : "";
+      const listRes = await fetch(`/api/agent/threads${q}`, {
+        credentials: "same-origin",
+        headers: authHeaders(),
+      });
+      if (listRes.ok) {
+        const listData = await listRes.json();
+        const threads = Array.isArray(listData.threads) ? listData.threads : [];
+        const matched = portalId
+          ? threads.find((t) => String(t.portal_id) === String(portalId))
+          : threads.find((t) => !t.portal_id);
+        if (matched) {
+          threadId = matched.id;
         }
-        const tid = threadId || (await ensureThread());
-        if (tid) {
-          await loadThreadHistory(tid);
-        }
-      } catch {}
+      }
+      const tid =
+        threadId ||
+        (portalId && currentAnalysisCta && currentAnalysisCta.status === "ready"
+          ? await ensureThread()
+          : null);
+      if (tid) {
+        await loadThreadHistory(tid);
+      } else {
+        renderEmptyState();
+      }
+    } catch {}
+
+    if (portalChanged) {
+      showContextSwitchBanner(prevPortalRaw || null, curPortalRaw || null);
     }
     input?.focus();
   }
@@ -1137,6 +1216,7 @@
     panel.classList.add("hidden");
     backdrop.classList.add("hidden");
     document.body.classList.remove("bergag-agent-docked");
+    try { sessionStorage.setItem(OPEN_STATE_KEY, "0"); } catch {}
   }
 
   // Event bindings
@@ -1231,4 +1311,11 @@
       if (Number.isFinite(val)) localStorage.setItem(widthKey, String(val));
     });
   }
+
+  // Persist open drawer across page navigations (e.g. Avis -> Analyse -> another AO)
+  try {
+    if (sessionStorage.getItem(OPEN_STATE_KEY) === "1") {
+      openPanel();
+    }
+  } catch {}
 })();

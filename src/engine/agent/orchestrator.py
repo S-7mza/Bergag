@@ -583,6 +583,8 @@ async def run_agent_turn(
         session.add(asst_row)
         thread.message_count = int(thread.message_count or 0) + 2
         await session.flush()
+        if hasattr(session, "commit"):
+            await session.commit()
         return {
             "replayed": False,
             "gate": gate.model_dump(),
@@ -988,6 +990,18 @@ async def run_agent_turn(
             "tools_count": len(tools_executed),
         }
 
+        ui_cards_payload = {
+            "entity_cards": entity_cards,
+            "risk_flags": risk_flags,
+            "decision_suggestion": decision_suggestion,
+            "confirm_actions": confirm_actions,
+            "followups": followups,
+        }
+        asst_row.gate_json = {**(asst_row.gate_json or {}), "_ui": ui_cards_payload}
+        await session.flush()
+        if hasattr(session, "commit"):
+            await session.commit()
+
         return {
             "replayed": False,
             "request_id": request_id,
@@ -1042,6 +1056,8 @@ async def run_agent_turn(
         try:
             async with _maybe_savepoint(session):
                 await session.flush()
+            if hasattr(session, "commit"):
+                await session.commit()
         except Exception as flush_exc:
             logger.warning("[Agent] request_id=%s error_row flush failed: %s", request_id, flush_exc)
         return {
@@ -1067,7 +1083,9 @@ async def run_agent_turn(
 def _serialize_message(msg: Optional[AgentMessage]) -> Optional[Dict[str, Any]]:
     if msg is None:
         return None
-    return {
+    g_json = msg.gate_json if isinstance(msg.gate_json, dict) else {}
+    ui_cards = g_json.get("_ui") if isinstance(g_json.get("_ui"), dict) else None
+    out: Dict[str, Any] = {
         "id": str(msg.id),
         "thread_id": str(msg.thread_id),
         "role": msg.role,
@@ -1086,3 +1104,6 @@ def _serialize_message(msg: Optional[AgentMessage]) -> Optional[Dict[str, Any]]:
         "latency_ms": msg.latency_ms,
         "created_at": msg.created_at.isoformat() if msg.created_at else None,
     }
+    if ui_cards is not None:
+        out["ui_cards"] = ui_cards
+    return out

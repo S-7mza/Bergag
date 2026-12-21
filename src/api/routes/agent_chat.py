@@ -13,11 +13,11 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, func, select
+from sqlalchemy import case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth import User, get_current_user, require_role
-from src.database.session import get_db_session
+from src.database.session import get_db_session, tenant_db_session
 from src.engine.agent.analysis_bridge import (
     ensure_analysis_opening_message,
     load_latest_analysis_digest,
@@ -284,7 +284,11 @@ async def list_thread_messages(
         await session.execute(
             select(AgentMessage)
             .where(AgentMessage.thread_id == thread_id_val, AgentMessage.tenant_id == tenant_id)
-            .order_by(AgentMessage.created_at.asc())
+            .order_by(
+                AgentMessage.created_at.asc(),
+                case((AgentMessage.role == "user", 0), else_=1).asc(),
+                AgentMessage.id.asc(),
+            )
             .limit(100)
         )
     ).scalars().all()
@@ -455,19 +459,34 @@ async def send_agent_message_sse(
 
         async def _run() -> Dict[str, Any]:
             try:
-                kwargs: Dict[str, Any] = {
-                    "thread": thread,
-                    "user": user,
-                    "tenant_id": tenant_id,
-                    "user_message": payload.content,
-                    "idempotency_key": payload.idempotency_key,
-                    "quick_action_id": payload.quick_action_id,
-                    "viewport_hint": payload.viewport_hint,
-                    "requested_profile_slug": payload.active_profile_slug,
-                }
-                if "on_status" in inspect.signature(run_agent_turn).parameters:
-                    kwargs["on_status"] = _on_status
-                return await run_agent_turn(session, **kwargs)
+                async with tenant_db_session(tenant_id, is_platform_admin=is_platform_admin) as run_session:
+                    run_thread = (
+                        await run_session.execute(
+                            select(AgentThread).where(
+                                AgentThread.id == thread_id,
+                                AgentThread.tenant_id == tenant_id,
+                                AgentThread.user_id == user_id,
+                                AgentThread.deleted_at.is_(None),
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if run_thread is None:
+                        raise RuntimeError("Conversation introuvable.")
+                    if payload.lot_num is not None:
+                        run_thread.lot_num = payload.lot_num
+                    kwargs: Dict[str, Any] = {
+                        "thread": run_thread,
+                        "user": user,
+                        "tenant_id": tenant_id,
+                        "user_message": payload.content,
+                        "idempotency_key": payload.idempotency_key,
+                        "quick_action_id": payload.quick_action_id,
+                        "viewport_hint": payload.viewport_hint,
+                        "requested_profile_slug": payload.active_profile_slug,
+                    }
+                    if "on_status" in inspect.signature(run_agent_turn).parameters:
+                        kwargs["on_status"] = _on_status
+                    return await run_agent_turn(run_session, **kwargs)
             except Exception:
                 logger.exception("Unhandled error in send_agent_message_sse thread_id=%s", thread_id)
                 ref = f"req_{uuid.uuid4().hex[:6]}"

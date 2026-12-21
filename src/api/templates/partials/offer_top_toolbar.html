@@ -1,8 +1,8 @@
 {% from "partials/_info_toolkit.html" import info_plus %}
 <!-- Shared Floating Command Toolbar (No-print, Desktop & Mobile) -->
 <div class="no-print doc-toolbar sticky top-2 z-30 bg-slate-950/95 backdrop-blur-md border border-slate-800 rounded-xl px-3 py-2 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-    <!-- Left: Back + Doc Identity + Quick AI Score Pill -->
-    <div class="flex items-center justify-between gap-2 min-w-0">
+    <!-- Left: Back + Doc Identity | Right on Mobile: Verdict & Score Pill -->
+    <div class="flex items-center justify-between gap-2 min-w-0 w-full sm:w-auto sm:flex-1">
         <div class="flex items-center gap-2 min-w-0">
             <a href="/" data-smart-back
                :aria-label="tender.source_type === 'ao' ? 'Retour aux Appels d\'Offres' : 'Retour aux Opportunités'"
@@ -16,19 +16,21 @@
                       x-text="tender.source_type === 'ao' ? (tender.ao_detail?.procedure_type || 'AOO') : 'BDC'"></span>
                 <span class="text-xs font-mono font-bold text-white truncate"
                       x-text="'#' + (tender.source_type === 'ao' ? (tender.ao_detail?.ref_consultation || tender.portal_id) : tender.portal_id)"></span>
-                <button type="button"
-                        x-show="tender.llm_reasoning || tender.xyz_evaluation"
-                        @click="aiSynthesisModalOpen = true"
-                        title="Ouvrir la Synthèse Moteur IA & facteurs X/Y/Z"
-                        class="px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold border inline-flex items-center gap-1 shrink-0 transition-colors"
-                        :class="tender.decision_verdict === 'GO'
-                            ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
-                            : 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25'">
-                    <span x-text="Math.round(tender.match_score || 0) + '%'"></span>
-                    <span x-show="tender.xyz_evaluation?.priority_tier" x-text="'· ' + (window.BergagLabels ? BergagLabels.priorityTier(tender.xyz_evaluation?.priority_tier) : tender.xyz_evaluation?.priority_tier)"></span>
-                </button>
             </div>
         </div>
+        <button type="button"
+                x-show="tender.decision_verdict || tender.match_score != null || tender.llm_reasoning || tender.xyz_evaluation"
+                @click="if (tender.llm_reasoning || tender.xyz_evaluation) aiSynthesisModalOpen = true"
+                title="Pertinence &amp; Synthèse IA"
+                class="px-2 py-1 rounded-lg font-mono text-[10px] sm:text-[11px] font-bold border inline-flex items-center gap-1 shrink-0 whitespace-nowrap tabular-nums transition-colors"
+                :class="{
+                    'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25': tender.decision_verdict === 'GO' || (tender.match_score >= 80 && tender.decision_verdict !== 'CLÔTURÉ'),
+                    'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25': tender.decision_verdict === 'CONSIDER' || (tender.match_score >= 50 && tender.match_score < 80),
+                    'bg-purple-500/15 border-purple-500/40 text-purple-300 hover:bg-purple-500/25': tender.decision_verdict === 'CLÔTURÉ',
+                    'bg-rose-500/15 border-rose-500/40 text-rose-300 hover:bg-rose-500/25': tender.decision_verdict === 'NO-GO' || tender.decision_verdict === 'ANNULÉ'
+                }"
+                x-text="(window.BergagLabels ? BergagLabels.verdict(tender.decision_verdict) : (tender.decision_verdict || 'À étudier')) + (tender.match_score != null ? ' · ' + Math.round(tender.match_score) + '%' : '')">
+        </button>
     </div>
 
     <!-- Right: Focused 2-Step Workflow + Unified Export/Share Menu -->

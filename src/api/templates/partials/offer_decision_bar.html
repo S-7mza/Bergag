@@ -1,14 +1,36 @@
-<!-- Zone 4: Role-Based 3-Way Pre-Sales Triage / Post-Mortem Bar -->
-<div class="no-print doc-decision-bar sticky bottom-2 z-30 bg-slate-950/95 backdrop-blur-md border border-slate-800 rounded-2xl px-3 sm:px-4 py-2 flex items-center gap-1.5 sm:gap-2 shadow-[0_10px_35px_rgba(0,0,0,0.65)]">
-    <!-- Active Consultation Triage -->
-    <template x-if="!isClosedTender">
+<!-- Zone 4: Unified Contextual Sticky Bottom Bar (Dirty Save Mode + Triage + Mobile Moustashar AI) -->
+<div class="no-print doc-decision-bar sticky bottom-2 z-30 backdrop-blur-md border rounded-2xl px-2.5 sm:px-4 py-2 flex items-center gap-1.5 sm:gap-2 shadow-[0_10px_35px_rgba(0,0,0,0.65)] transition-colors"
+     :class="isPricingDirty && $store.app.user?.role !== 'viewer'
+         ? 'bg-emerald-950/95 border-emerald-500/60'
+         : 'bg-slate-950/95 border-slate-800'">
+
+    <!-- Dirty-state Save Mode (replaces triage smoothly while editing pricing) -->
+    <template x-if="isPricingDirty && $store.app.user?.role !== 'viewer'">
+        <div class="flex-1 flex items-center gap-2 min-w-0">
+            <div class="hidden sm:flex items-center gap-1.5 text-xs font-semibold text-amber-200 min-w-0 mr-auto">
+                <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
+                <span class="truncate">Modifications non enregistrées</span>
+            </div>
+            <button type="button" @click="discardPricingChanges()" :disabled="pricingSaving"
+                    class="min-h-[40px] px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold shrink-0 disabled:opacity-50 transition-colors">
+                Annuler
+            </button>
+            <button type="button" @click="saveCustomPricing()" :disabled="pricingSaving"
+                    class="flex-1 sm:flex-none min-h-[40px] px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap disabled:opacity-50 transition-colors">
+                <span x-text="pricingSaving ? '⏳ Enregistrement...' : '💾 Enregistrer le chiffrage'"></span>
+            </button>
+        </div>
+    </template>
+
+    <!-- Active Consultation Triage (clean state) -->
+    <template x-if="!isClosedTender && !(isPricingDirty && $store.app.user?.role !== 'viewer')">
         <div class="flex-1 flex items-center gap-1.5 sm:gap-2 min-w-0">
             <button type="button" @click="setAction('rejected')"
                     title="Classer No-Go / Pas pour nous"
                     :class="pipelineAction === 'rejected'
                         ? 'bg-rose-500 text-white border-rose-500 font-extrabold'
                         : 'bg-slate-900 hover:bg-rose-500/15 text-rose-300 border-rose-500/30 hover:border-rose-500/50 font-bold'"
-                    class="px-2.5 sm:px-3.5 py-2 border rounded-xl text-xs flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors">
+                    class="min-h-[40px] px-2.5 sm:px-3.5 py-2 border rounded-xl text-xs flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors">
                 <span>⛔</span> <span class="hidden sm:inline">No-Go</span>
             </button>
 
@@ -16,7 +38,7 @@
                     :class="pipelineAction === 'shortlisted'
                         ? 'bg-sky-500/20 text-sky-200 border-sky-400/60 font-extrabold'
                         : 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700 font-bold'"
-                    class="flex-1 py-2 px-3 border rounded-xl text-xs flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors">
+                    class="flex-1 min-h-[40px] py-2 px-3 border rounded-xl text-xs flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors">
                 <span>🔖</span> <span x-text="pipelineAction === 'shortlisted' ? 'À étudier ✓' : 'À étudier'"></span>
             </button>
 
@@ -24,41 +46,52 @@
                     :class="pipelineAction === 'in_preparation'
                         ? 'bg-emerald-400 text-slate-950 ring-2 ring-emerald-400/40'
                         : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'"
-                    class="flex-[1.35] py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap transition-all">
+                    class="flex-[1.25] min-h-[40px] py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap transition-all">
                 <span>🚀</span> <span x-text="pipelineAction === 'in_preparation' ? 'En préparation ✓' : 'Je postule'"></span>
             </button>
         </div>
     </template>
 
-    <!-- Closed Consultation Post-Mortem Bar -->
-    <template x-if="isClosedTender">
+    <!-- Closed Consultation Post-Mortem Bar (clean state) -->
+    <template x-if="isClosedTender && !(isPricingDirty && $store.app.user?.role !== 'viewer')">
         <div class="flex-1 flex items-center gap-1.5 sm:gap-2 min-w-0">
             <button type="button"
                     @click="accPricing = true; document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' })"
-                    class="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors">
+                    class="flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors">
                 <span>📊</span> <span>Analyser Prix &amp; IA</span>
             </button>
 
             <button type="button"
                     x-show="tender.outcome?.awarded_amount_ttc > 0"
                     @click="accPricing = true; matchWinnerPrice(); $nextTick(() => document.getElementById('chiffrage-stage')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))"
-                    class="flex-[1.2] py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 whitespace-nowrap shadow-sm transition-all">
+                    class="flex-[1.2] min-h-[40px] py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 whitespace-nowrap shadow-sm transition-all">
                 <span>🎯</span> <span>Caler Marge Gagnant</span>
             </button>
 
             <button type="button"
                     x-show="tender.outcome?.winner_name"
                     @click="openCompetitorDossier(tender.outcome.winner_name)"
-                    class="hidden sm:flex py-2 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 border border-indigo-500/35 text-xs font-bold items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors">
+                    class="hidden sm:flex min-h-[40px] py-2 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 border border-indigo-500/35 text-xs font-bold items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors">
                 <span>🏢</span> <span>Concurrent</span>
             </button>
         </div>
     </template>
 
-    <button type="button" @click="moreMenuOpen = !moreMenuOpen"
-            class="px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl text-xs font-bold shrink-0 transition-colors"
+    <button type="button" x-show="!(isPricingDirty && $store.app.user?.role !== 'viewer')"
+            @click="moreMenuOpen = !moreMenuOpen"
+            class="min-h-[40px] px-2.5 sm:px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl text-xs font-bold shrink-0 transition-colors"
             title="Synthèse IA, Calibration &amp; Statut soumis">
         •••
+    </button>
+
+    <!-- Unified Mobile Moustashar AI Avatar Launcher (prevents double sticky bottom bars) -->
+    <button type="button"
+            data-agent-open
+            aria-label="Ouvrir Moustashar AI"
+            title="Moustashar AI"
+            class="md:hidden min-w-[40px] min-h-[40px] w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-sm border border-emerald-500/40"
+            style="background: var(--chat-accent, #10b981); color: var(--chat-accent-ink, #052e16);">
+        {% with ms_size=26, ms_state='is-idle' %}{% include "partials/moustashar_avatar.html" %}{% endwith %}
     </button>
 
     <div x-show="moreMenuOpen" x-cloak @click.away="moreMenuOpen = false"

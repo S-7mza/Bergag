@@ -28,6 +28,23 @@ function offerAnalysisPage(portalId) {
         report: null,
         runMeta: null,
         evidenceOverrides: {},
+        priceEvidence: [],
+        priceEvidenceSummary: null,
+        priceEvidenceLoading: false,
+        researchingPrices: false,
+        researchQuery: '',
+        showAddQuote: false,
+        savingQuote: false,
+        newQuote: {
+            query_ref: '',
+            supplier_name: '',
+            price_raw: '',
+            tax_basis: 'HT',
+            match_type: 'exact',
+            availability: 'in_stock',
+            source_url: '',
+            is_written_quote: true,
+        },
         aiAutoStatus: null,
         aoBrief: null,
         targetMarginPct: 25,
@@ -48,6 +65,7 @@ function offerAnalysisPage(portalId) {
                     const hd = await histRes.json();
                     this.versionHistory = Array.isArray(hd?.versions) ? hd.versions : [];
                 }
+                this.loadPriceEvidence();
 
                 if (tenderRes && tenderRes.ok) {
                     this.tender = await tenderRes.json();
@@ -241,17 +259,69 @@ function offerAnalysisPage(portalId) {
         },
 
         verdictLabel(v) {
+            const key = String(v || '').trim().toUpperCase().replace(/-/g, '_');
             const map = {
                 GO: 'GO · Participer',
                 GO_WITH_CONDITIONS: 'GO sous conditions',
+                GO_CONDITIONAL: 'GO sous conditions',
                 STUDY: 'À étudier',
                 REVIEW_REQUIRED: 'Revue requise',
                 INSUFFICIENT_INFO: 'Données insuffisantes',
                 ANALYSIS_IN_PROGRESS: 'Analyse en cours',
                 NO_GO: 'NO-GO · Écarter',
-                'NO-GO': 'NO-GO · Écarter',
+                UNKNOWN: 'À préciser',
             };
-            return map[String(v || '').toUpperCase()] || (v || '—');
+            return map[key] || (v ? String(v).replace(/_/g, ' ') : '—');
+        },
+
+        levelLabel(v) {
+            const key = String(v || '').trim().toUpperCase().replace(/-/g, '_');
+            const map = {
+                LOW: 'Faible',
+                VERY_LOW: 'Très faible',
+                MEDIUM: 'Moyen',
+                MODERATE: 'Modéré',
+                HIGH: 'Élevé',
+                VERY_HIGH: 'Très élevé',
+                PARTIAL: 'Partielle',
+                FULL: 'Complète',
+                COMPLETE: 'Complète',
+                INSUFFICIENT: 'Insuffisante',
+                UNKNOWN: 'À préciser',
+            };
+            return map[key] || (v ? String(v).replace(/_/g, ' ') : '—');
+        },
+
+        profileMatchLabel(v) {
+            const key = String(v || '').trim().toUpperCase().replace(/-/g, '_');
+            const map = {
+                ELIGIBLE: 'Éligible',
+                MATCH: 'Compatible',
+                PARTIAL: 'Partiel',
+                PARTIAL_MATCH: 'Partiel',
+                INELIGIBLE: 'Non éligible',
+                NOT_ELIGIBLE: 'Non éligible',
+                NO_MATCH: 'Hors profil',
+                UNKNOWN: 'À vérifier',
+                PENDING: 'À vérifier',
+            };
+            return map[key] || (v ? String(v).replace(/_/g, ' ') : (this.isHardNoGo ? 'À vérifier' : 'OK'));
+        },
+
+        matchTypeLabel(v) {
+            const map = { exact: 'Exacte', equivalent: 'Équivalente', unknown: 'À vérifier' };
+            return map[String(v || '').toLowerCase()] || 'À vérifier';
+        },
+
+        priceStatusLabel(v) {
+            const map = {
+                VERIFIED_QUOTE: 'Devis vérifié',
+                GROUNDED_WEB: 'Source web vérifiée',
+                SNIPPET_ONLY: 'À confirmer',
+                USER_ENTERED: 'Saisi manuellement',
+                REJECTED: 'Écarté',
+            };
+            return map[String(v || '').toUpperCase()] || (v ? String(v).replace(/_/g, ' ') : 'À confirmer');
         },
 
         get effectiveVerdict() {
@@ -625,6 +695,113 @@ function offerAnalysisPage(portalId) {
             const profile = encodeURIComponent(Alpine.store('app')?.currentUser?.default_profile || '');
             const url = `/api/tenders/${this.portalId}/export-pdf?mode=${encodeURIComponent(mode)}&profile_name=${profile}&margin_pct=${encodeURIComponent(this.targetMarginPct || 25)}`;
             window.open(url, '_blank', 'noopener');
+        },
+
+        async loadPriceEvidence() {
+            this.priceEvidenceLoading = true;
+            try {
+                const res = await window.BergagAPI.get(`/api/tenders/${this.portalId}/price-evidence`).catch(() => null);
+                if (res && res.ok) {
+                    const data = await res.json();
+                    this.priceEvidence = Array.isArray(data.items) ? data.items : [];
+                    this.priceEvidenceSummary = data.summary || null;
+                }
+            } finally {
+                this.priceEvidenceLoading = false;
+            }
+        },
+
+        async runWebPriceResearch() {
+            const q = (this.researchQuery || '').trim();
+            if (q.length < 2) {
+                Alpine.store('app')?.showToast?.('Saisissez une référence produit (min. 2 caractères).', 'error');
+                return;
+            }
+            this.researchingPrices = true;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/price-evidence/research`, {
+                    query_ref: q,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    await this.loadPriceEvidence();
+                    Alpine.store('app')?.showToast?.(
+                        `${data.saved_count || 0} référence(s) ajoutée(s) avec sources vérifiées.`,
+                        'success'
+                    );
+                } else {
+                    Alpine.store('app')?.showToast?.(data.detail || 'Recherche prix indisponible.', 'error');
+                }
+            } catch (e) {
+                Alpine.store('app')?.showToast?.('Erreur réseau pendant la recherche prix.', 'error');
+            } finally {
+                this.researchingPrices = false;
+            }
+        },
+
+        async addManualPriceQuote() {
+            const q = this.newQuote || {};
+            const price = Number(q.price_raw);
+            if (!q.query_ref || !q.supplier_name || !Number.isFinite(price) || price <= 0) {
+                Alpine.store('app')?.showToast?.('Référence, fournisseur et prix positif requis.', 'error');
+                return;
+            }
+            this.savingQuote = true;
+            try {
+                const res = await window.BergagAPI.post(`/api/tenders/${this.portalId}/price-evidence`, {
+                    query_ref: q.query_ref.trim(),
+                    supplier_name: q.supplier_name.trim(),
+                    price_raw: price,
+                    currency: 'MAD',
+                    tax_basis: q.tax_basis || 'HT',
+                    match_type: q.match_type || 'exact',
+                    availability: q.availability || 'in_stock',
+                    source_url: (q.source_url || '').trim() || null,
+                    is_written_quote: !!q.is_written_quote,
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    this.showAddQuote = false;
+                    this.newQuote = {
+                        query_ref: '',
+                        supplier_name: '',
+                        price_raw: '',
+                        tax_basis: 'HT',
+                        match_type: 'exact',
+                        availability: 'in_stock',
+                        source_url: '',
+                        is_written_quote: true,
+                    };
+                    await this.loadPriceEvidence();
+                    Alpine.store('app')?.showToast?.('Devis / référence prix enregistrée.', 'success');
+                } else {
+                    Alpine.store('app')?.showToast?.(data.detail || 'Échec de l’enregistrement.', 'error');
+                }
+            } finally {
+                this.savingQuote = false;
+            }
+        },
+
+        async selectPriceEvidence(id) {
+            if (!id) return;
+            try {
+                const res = await window.BergagAPI.patch(`/api/tenders/${this.portalId}/price-evidence/${id}/select`, {});
+                if (res.ok) {
+                    await this.loadPriceEvidence();
+                    Alpine.store('app')?.showToast?.('Référence prix retenue (reprise dans Calcul_Interne.xlsx).', 'success');
+                }
+            } catch {}
+        },
+
+        async deletePriceEvidence(id) {
+            if (!id) return;
+            try {
+                const res = await window.BergagAPI.delete(`/api/tenders/${this.portalId}/price-evidence/${id}`);
+                if (res.ok) {
+                    await this.loadPriceEvidence();
+                    Alpine.store('app')?.showToast?.('Référence prix supprimée.', 'success');
+                }
+            } catch {}
         },
     };
 }

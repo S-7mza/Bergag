@@ -53,29 +53,42 @@
                     "left"
                 ) }}
             </div>
-            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-                <button type="button" x-show="pricing?.ai_baseline?.available" @click="loadPricingBaseline('ai')"
-                        title="Charger les prix unitaires et marge recommandés par l'IA dans le simulateur"
-                        class="px-2 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 border border-indigo-500/35 text-[10px] font-bold">
-                    🤖 Reco IA <span x-show="postMortemAnalysis?.aiRecTtc" class="font-mono opacity-85" x-text="'· ' + Math.round((postMortemAnalysis?.aiRecTtc || 0)/1000) + 'k'"></span>
+            <!-- Secondary baseline actions tucked into a single "⋯" menu -->
+            <div class="relative shrink-0"
+                 x-show="pricing?.ai_baseline?.available || (pricing?.auto_baseline && pricing?.estimation_source === 'user_override') || tender.outcome?.awarded_amount_ttc > 0 || (pricing?.estimation_source === 'user_override' && $store.app.user?.role !== 'viewer')">
+                <button type="button" @click="pricingMenuOpen = !pricingMenuOpen"
+                        title="Options de base de chiffrage"
+                        aria-label="Options de chiffrage"
+                        class="min-w-[32px] min-h-[32px] px-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center justify-center transition-colors">
+                    ⋯
                 </button>
-                <button type="button" x-show="pricing?.auto_baseline && pricing?.estimation_source === 'user_override'" @click="loadPricingBaseline('auto')"
-                        title="Prévisualiser l'estimation auto initiale sans écraser votre sauvegarde"
-                        class="px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[10px] font-semibold">
-                    ⚙️ Est. Auto <span x-show="postMortemAnalysis?.autoRecTtc" class="font-mono opacity-80" x-text="'· ' + Math.round((postMortemAnalysis?.autoRecTtc || 0)/1000) + 'k'"></span>
-                </button>
-                <button type="button" x-show="tender.outcome?.awarded_amount_ttc > 0" @click="matchWinnerPrice()"
-                        title="Caler la marge pour atteindre exactement le prix attribué au gagnant"
-                        class="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/40 text-[10px] font-bold">
-                    🎯 Prix Gagnant
-                </button>
-                <button type="button" x-show="$store.app.user?.role !== 'viewer'" @click="saveCustomPricing()" :disabled="pricingSaving"
-                        class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] disabled:opacity-50">
-                    <span x-text="pricingSaving ? '⏳...' : '💾 Enregistrer'"></span>
-                </button>
-                <button type="button" x-show="pricing?.estimation_source === 'user_override' && $store.app.user?.role !== 'viewer'"
-                        @click="resetCustomPricing()" :disabled="pricingSaving"
-                        class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[11px] font-semibold">↺ Auto</button>
+                <div x-show="pricingMenuOpen" x-cloak @click.away="pricingMenuOpen = false"
+                     class="absolute right-0 mt-1.5 w-60 rounded-xl bg-[#11141b] border border-white/10 shadow-2xl p-1.5 space-y-1 z-30 text-left">
+                    <button type="button" x-show="pricing?.ai_baseline?.available"
+                            @click="loadPricingBaseline('ai'); pricingMenuOpen = false"
+                            class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold flex items-center justify-between gap-2">
+                        <span>🤖 Charger reco IA</span>
+                        <span x-show="postMortemAnalysis?.aiRecTtc" class="font-mono text-[10px] opacity-80"
+                              x-text="Math.round((postMortemAnalysis?.aiRecTtc || 0)/1000) + 'k'"></span>
+                    </button>
+                    <button type="button" x-show="pricing?.auto_baseline && pricing?.estimation_source === 'user_override'"
+                            @click="loadPricingBaseline('auto'); pricingMenuOpen = false"
+                            class="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-between gap-2">
+                        <span>⚙️ Aperçu est. auto</span>
+                        <span x-show="postMortemAnalysis?.autoRecTtc" class="font-mono text-[10px] opacity-80"
+                              x-text="Math.round((postMortemAnalysis?.autoRecTtc || 0)/1000) + 'k'"></span>
+                    </button>
+                    <button type="button" x-show="tender.outcome?.awarded_amount_ttc > 0"
+                            @click="matchWinnerPrice(); pricingMenuOpen = false"
+                            class="w-full text-left px-3 py-2 rounded-lg hover:bg-amber-500/15 text-amber-200 text-xs font-semibold">
+                        🎯 Caler sur prix gagnant
+                    </button>
+                    <button type="button" x-show="pricing?.estimation_source === 'user_override' && $store.app.user?.role !== 'viewer'"
+                            @click="resetCustomPricing(); pricingMenuOpen = false" :disabled="pricingSaving"
+                            class="w-full text-left px-3 py-2 rounded-lg hover:bg-rose-500/15 text-rose-300 text-xs font-semibold border-t border-white/10 mt-1 pt-2">
+                        ↺ Réinitialiser sur auto
+                    </button>
+                </div>
             </div>
         </div>
 
@@ -342,43 +355,39 @@
             ⚠️ Attention : votre devis dépasse le plafond légal Art. 91 de 500 000 DH TTC pour un Bon de Commande.
         </div>
 
-        <!-- Direct Devis Export Bar (Right under calculated offer figures) -->
+        <!-- Single Compact Devis Download Menu (auto-saves unsaved edits before export) -->
         <div x-show="$store.app.user?.role !== 'viewer'"
-             class="pt-2.5 border-t border-slate-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div class="text-[11px] text-slate-400">
-                <span class="font-bold text-slate-200">📄 Télécharger le Devis</span>
-                <span class="hidden sm:inline"> · généré à partir du chiffrage enregistré</span>
+             class="pt-2.5 border-t border-slate-800/70 flex items-center justify-between gap-2">
+            <div class="text-[11px] text-slate-400 min-w-0">
+                <span class="font-bold text-slate-200">Télécharger le devis</span>
+                <span x-show="isPricingDirty" x-cloak class="ml-1.5 text-amber-300 font-medium">· enregistre automatiquement avant export</span>
             </div>
-            <div class="flex flex-wrap items-center gap-1.5">
-                <button type="button" @click="downloadDevis('devis_pdf')" :disabled="!!devisDownloading"
-                        class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors">
-                    <span x-text="devisDownloading === 'devis_pdf' ? '⏳' : '📄'"></span>
-                    <span x-text="devisDownloading === 'devis_pdf' ? 'Génération...' : 'Devis .PDF'"></span>
+            <div class="relative shrink-0">
+                <button type="button" @click="devisMenuOpen = !devisMenuOpen" :disabled="!!devisDownloading || pricingSaving"
+                        class="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 transition-colors">
+                    <span x-text="devisDownloading ? '⏳ Génération...' : '📄 Télécharger le devis'"></span>
+                    <span class="w-1.5 h-1.5 rounded-full bg-amber-400" x-show="isPricingDirty && !devisDownloading" x-cloak></span>
+                    <span class="text-[10px] opacity-80">▾</span>
                 </button>
-                <button type="button" @click="downloadDevis('devis_docx')" :disabled="!!devisDownloading"
-                        class="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors">
-                    <span x-text="devisDownloading === 'devis_docx' ? '⏳' : '📝'"></span>
-                    <span x-text="devisDownloading === 'devis_docx' ? 'Génération...' : 'Devis .DOCX'"></span>
-                </button>
-                <button type="button" @click="downloadDevis('devis_xlsx')" :disabled="!!devisDownloading"
-                        class="px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-300 text-[11px] font-bold disabled:opacity-50 inline-flex items-center gap-1.5 transition-colors">
-                    <span x-text="devisDownloading === 'devis_xlsx' ? '⏳' : '📊'"></span>
-                    <span x-text="devisDownloading === 'devis_xlsx' ? 'Génération...' : 'Bordereau .XLSX'"></span>
-                </button>
+                <div x-show="devisMenuOpen" x-cloak @click.away="devisMenuOpen = false"
+                     class="absolute right-0 bottom-full mb-1.5 w-56 rounded-xl bg-[#11141b] border border-white/10 shadow-2xl p-1.5 space-y-1 z-30 text-left">
+                    <button type="button" @click="downloadDevis('devis_pdf')"
+                            class="w-full text-left px-3 py-2 rounded-lg hover:bg-emerald-500/15 text-emerald-200 text-xs font-semibold flex items-center justify-between">
+                        <span>📄 Devis .PDF</span>
+                        <span class="text-[10px] text-slate-400">Impression</span>
+                    </button>
+                    <button type="button" @click="downloadDevis('devis_docx')"
+                            class="w-full text-left px-3 py-2 rounded-lg hover:bg-cyan-500/15 text-cyan-200 text-xs font-semibold flex items-center justify-between">
+                        <span>📝 Devis .DOCX</span>
+                        <span class="text-[10px] text-slate-400">Modifiable</span>
+                    </button>
+                    <button type="button" @click="downloadDevis('devis_xlsx')"
+                            class="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-500/15 text-indigo-200 text-xs font-semibold flex items-center justify-between">
+                        <span>📊 Bordereau .XLSX</span>
+                        <span class="text-[10px] text-slate-400">Excel</span>
+                    </button>
+                </div>
             </div>
-        </div>
-
-        <!-- Mobile Bottom Save Bar (Avoid scrolling back up after editing lines) -->
-        <div x-show="$store.app.user?.role !== 'viewer'" class="sm:hidden flex items-center gap-2 pt-1">
-            <button type="button" @click="saveCustomPricing()" :disabled="pricingSaving"
-                    class="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs disabled:opacity-50">
-                <span x-text="pricingSaving ? '⏳ Enregistrement...' : '💾 Enregistrer le chiffrage'"></span>
-            </button>
-            <button type="button" x-show="pricing?.estimation_source === 'user_override'"
-                    @click="resetCustomPricing()" :disabled="pricingSaving"
-                    class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs font-semibold">
-                ↺ Auto
-            </button>
         </div>
     </div>
 </div>

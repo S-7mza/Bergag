@@ -300,6 +300,7 @@ def generate_internal_pricing_xlsx(
     prep: Dict[str, Any],
     company: Dict[str, Any],
     final: bool = False,
+    price_evidence: Optional[List[Dict[str, Any]]] = None,
 ) -> bytes:
     """Generates the INTERNAL profitability spreadsheet (02_INTERNE) with buy prices, suppliers, and margins."""
     _assert_final_allowed("internal_xlsx", company, prep, final)
@@ -373,6 +374,43 @@ def generate_internal_pricing_xlsx(
     widths = [6, 36, 22, 10, 10, 16, 12, 16, 10, 16, 16, 16]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[chr(64 + i)].width = w
+
+    ev_rows = list(price_evidence or [])
+    if ev_rows:
+        ws_ev = wb.create_sheet(title="Sources Prix")
+        ev_headers = [
+            "Ligne", "Référence", "Fournisseur", "Correspondance",
+            "Prix brut", "Devise", "Base", "Prix HT (MAD)",
+            "Disponibilité", "Statut", "Retenu", "URL Source", "Vérifié le",
+        ]
+        ws_ev["A1"] = "PREUVES DE PRIX FOURNISSEURS — INTERNE UNIQUEMENT"
+        ws_ev["A1"].font = Font(bold=True, size=12, color="065F46")
+        for col_idx, h in enumerate(ev_headers, start=1):
+            c = ws_ev.cell(row=3, column=col_idx, value=h)
+            c.fill = PatternFill("solid", fgColor="065F46")
+            c.font = white_bold
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        for r_off, ev in enumerate(ev_rows, start=4):
+            ws_ev.cell(row=r_off, column=1, value=ev.get("line_order") if ev.get("line_order") is not None else "—")
+            ws_ev.cell(row=r_off, column=2, value=str(ev.get("query_ref") or "—")[:120])
+            ws_ev.cell(row=r_off, column=3, value=str(ev.get("supplier_name") or "—")[:120])
+            ws_ev.cell(row=r_off, column=4, value=str(ev.get("match_type") or "unknown"))
+            pr_cell = ws_ev.cell(row=r_off, column=5, value=ev.get("price_raw"))
+            if isinstance(ev.get("price_raw"), (int, float)):
+                pr_cell.number_format = "#,##0.00"
+            ws_ev.cell(row=r_off, column=6, value=str(ev.get("currency") or "MAD"))
+            ws_ev.cell(row=r_off, column=7, value=str(ev.get("tax_basis") or "UNKNOWN"))
+            ht_cell = ws_ev.cell(row=r_off, column=8, value=ev.get("price_ht_normalized"))
+            if isinstance(ev.get("price_ht_normalized"), (int, float)):
+                ht_cell.number_format = "#,##0.00"
+            ws_ev.cell(row=r_off, column=9, value=str(ev.get("availability") or "unknown"))
+            ws_ev.cell(row=r_off, column=10, value=str(ev.get("verification_status") or "SNIPPET_ONLY"))
+            ws_ev.cell(row=r_off, column=11, value="OUI" if ev.get("is_selected") else "")
+            ws_ev.cell(row=r_off, column=12, value=str(ev.get("source_url") or ""))
+            ws_ev.cell(row=r_off, column=13, value=str(ev.get("checked_at") or "")[:19])
+        ev_widths = [8, 28, 24, 15, 14, 9, 10, 15, 14, 18, 9, 44, 20]
+        for i, w in enumerate(ev_widths, start=1):
+            ws_ev.column_dimensions[chr(64 + i)].width = w
 
     _scrub_xlsx_metadata(wb)
     buf = io.BytesIO()

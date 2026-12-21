@@ -6,7 +6,7 @@
 {% block og_meta %}{{ og_tags | safe }}{% endblock %}
 
 {% block head_scripts %}
-<script src="/static/js/components/radar_dossiers.js?v=20261220d"></script>
+<script src="/static/js/components/radar_dossiers.js?v=20261221a"></script>
 <script src="/static/js/pages/avis_detail.js?v=20261220a"></script>
 {% endblock %}
 
@@ -57,25 +57,7 @@
                             </div>
                         </div>
 
-                        <!-- Compact Inline Verdict Pill -->
-                        <div class="px-2.5 py-1.5 rounded-xl border text-right shrink-0"
-                             :class="{
-                                'bg-emerald-500/15 border-emerald-500/50 text-emerald-300': tender.decision_verdict === 'GO' || (tender.match_score >= 80 && tender.decision_verdict !== 'CLÔTURÉ'),
-                                'bg-amber-500/15 border-amber-500/50 text-amber-300': tender.decision_verdict === 'CONSIDER' || (tender.match_score >= 50 && tender.match_score < 80),
-                                'bg-purple-500/15 border-purple-500/50 text-purple-300': tender.decision_verdict === 'CLÔTURÉ',
-                                'bg-rose-500/15 border-rose-500/50 text-rose-300': tender.decision_verdict === 'NO-GO' || tender.decision_verdict === 'ANNULÉ'
-                             }">
-                            <div class="text-[8px] font-mono uppercase tracking-[0.14em] opacity-80 leading-none mb-0.5 flex items-center justify-end gap-1">
-                                <span>Pertinence</span>
-                                {{ info_plus(
-                                    "Pertinence & Avis Bergag",
-                                    "Taux d'adéquation avec votre secteur actif (0–100%). Pertinent ≥ 80%, À étudier 50–79%, Écarté < 50% ou hors critères.",
-                                    "Évaluation"
-                                ) }}
-                            </div>
-                            <div class="text-xs sm:text-sm font-black font-mono tracking-tight tabular-nums leading-none"
-                                 x-text="(window.BergagLabels ? BergagLabels.verdict(tender.decision_verdict) : (tender.decision_verdict || 'À étudier')) + (tender.match_score ? ' · ' + Math.round(tender.match_score) + '%' : '')"></div>
-                        </div>
+                        <!-- Verdict & score badge consolidated into the top toolbar -->
                     </div>
 
                     <!-- Formal Document Subject (Objet) -->
@@ -386,6 +368,6 @@
 
     {% include "partials/share_modal.html" %}
     {% include "partials/radar_dossier_modals.html" %}
-    {% include "partials/agent_chat_drawer.html" %}
+    {% with hide_mobile_launcher=True %}{% include "partials/agent_chat_drawer.html" %}{% endwith %}
 </div>
 {% endblock %}
