@@ -1247,4 +1247,10 @@ def _serialize_message(msg: Optional[AgentMessage]) -> Optional[Dict[str, Any]]:
     }
     if ui_cards is not None:
         out["ui_cards"] = ui_cards
+    if g_json.get("voice"):
+        out["is_voice"] = True
+    if g_json.get("hidden_billing_only"):
+        out["hidden_billing_only"] = True
+    if isinstance(g_json.get("ui_cards"), list) and g_json["ui_cards"]:
+        out["voice_cards"] = g_json["ui_cards"]
     return out

@@ -540,3 +540,55 @@ html.light {
 .agent-decision-card.verdict-go_with_conditions {
   border-left: 3px solid var(--chat-warn);
 }
+
+/* Slice 3.6 — Voice session dividers, hover-only feedback, compact grouping */
+.agent-voice-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--chat-muted);
+  margin: 10px 0 4px;
+}
+.agent-voice-divider::before,
+.agent-voice-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--chat-border);
+  opacity: 0.7;
+}
+.agent-msg-row .agent-msg-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 0;
+  font-size: 10.5px;
+  color: var(--chat-muted);
+}
+.agent-msg-row .agent-feedback-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.agent-msg-row:hover .agent-feedback-bar,
+.agent-msg-row:focus-within .agent-feedback-bar,
+.agent-msg-row.is-last-assistant .agent-feedback-bar {
+  opacity: 1;
+}
+@media (hover: none) {
+  .agent-msg-row.is-last-assistant .agent-feedback-bar {
+    opacity: 1;
+  }
+}
+.agent-voice-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  opacity: 0.75;
+}

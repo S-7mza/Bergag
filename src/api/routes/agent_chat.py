@@ -320,11 +320,23 @@ async def list_thread_messages(
                 "verification_status": c.verification_status,
                 "verified": c.verified,
             })
+    _HIDDEN_PLACEHOLDERS = {"[Session vocale]", "[Réponse vocale interrompue]"}
+    visible_msgs = [
+        m for m in msgs
+        if not (
+            isinstance(m.gate_json, dict) and m.gate_json.get("hidden_billing_only")
+        )
+        and not (
+            m.role == "assistant"
+            and (m.content or "").strip() in _HIDDEN_PLACEHOLDERS
+            and not (isinstance(m.gate_json, dict) and m.gate_json.get("ui_cards"))
+        )
+    ]
     return {
         "thread": thread_snapshot,
         "messages": [
             {**_serialize_message(m), "citations": cits_by_msg.get(m.id, [])}
-            for m in msgs
+            for m in visible_msgs
         ],
     }
 

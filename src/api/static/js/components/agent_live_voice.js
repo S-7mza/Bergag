@@ -714,6 +714,7 @@
     start: startSession,
     stop: stopSession,
     toggleMute,
+    renderVisualCard,
     getThreadId: () => activeThreadId,
     setThreadId: (id) => { activeThreadId = id || null; },
   };

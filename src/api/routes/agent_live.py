@@ -203,6 +203,7 @@ async def _persist_live_turn(
                 added_count += 1
 
             # Always record an assistant ledger row when there is text, cards, or billable audio.
+            is_placeholder_only = (not a_clean) and (not ui_cards)
             a_content = a_clean or ("[Réponse vocale interrompue]" if interrupted else "[Session vocale]")
             a_msg = AgentMessage(
                 thread_id=thread_id,
@@ -219,6 +220,7 @@ async def _persist_live_turn(
                 latency_ms=max(0, int(latency_ms)),
                 gate_json={
                     "voice": True,
+                    "hidden_billing_only": is_placeholder_only,
                     "audio_in_s": round(sec_in, 2),
                     "audio_out_s": round(sec_out, 2),
                     "interrupted": bool(interrupted),

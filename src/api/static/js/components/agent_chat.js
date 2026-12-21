@@ -984,8 +984,36 @@
     scrollToBottom(true);
   }
 
-  function appendMessage(msg, citations = []) {
+  function formatCurrencyText(html) {
+    // Wrap bare amounts like "45438 درهم" / "320400 MAD" / "15000 DH" with thin spaces + <bdi dir="ltr">.
+    return String(html || "").replace(
+      /(^|[\s(])(\d{4,9})(?:[.,](\d{1,2}))?\s*(MAD|DH|درهم)\b/g,
+      (_, pre, intPart, decPart, unit) => {
+        const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, "\u202f");
+        const num = decPart ? `${grouped},${decPart}` : grouped;
+        return `${pre}<bdi dir="ltr" class="tabular-nums font-medium">${num} ${unit}</bdi>`;
+      }
+    );
+  }
+
+  function appendVoiceDivider(timeLabel) {
+    const div = document.createElement("div");
+    div.className = "agent-voice-divider";
+    div.innerHTML = `<span class="inline-flex items-center gap-1"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>Session vocale${timeLabel ? ` · ${escapeHtml(timeLabel)}` : ""}</span>`;
+    msgContainer.appendChild(div);
+  }
+
+  function appendMessage(msg, citations = [], opts = {}) {
     if (!msg) return;
+    if (msg.hidden_billing_only) return;
+    const rawTrim = String(msg.content || "").trim();
+    if (
+      msg.role === "assistant" &&
+      (rawTrim === "[Session vocale]" || rawTrim === "[Réponse vocale interrompue]") &&
+      !(Array.isArray(msg.voice_cards) && msg.voice_cards.length)
+    ) {
+      return;
+    }
     clearEmptyState();
     if (msg.status === "error") {
       appendErrorCard({
@@ -1000,21 +1028,27 @@
     const row = document.createElement("div");
     const isRtl = msg.script === "arabic" || msg.language === "ar" || /[\u0600-\u06FF]/.test(msg.content || "");
     const tLabel = formatTime(msg.created_at);
+    const isVoice = Boolean(msg.is_voice);
+    const isLast = Boolean(opts.isLast);
 
     if (msg.role === "user") {
-      row.className = "flex justify-end";
-      row.innerHTML = `<div class="agent-msg-user bergag-msg-body ${isRtl ? "agent-msg-rtl" : ""}" dir="auto" title="${escapeHtml(tLabel)}">${escapeHtml(msg.content)}</div>`;
+      row.className = "flex flex-col items-end gap-0.5";
+      row.innerHTML = `<div class="agent-msg-user bergag-msg-body ${isRtl ? "agent-msg-rtl" : ""}" dir="auto">${formatCurrencyText(escapeHtml(msg.content))}</div>${isVoice && tLabel ? `<span class="text-[10px] px-1" style="color: var(--chat-muted);">${escapeHtml(tLabel)}</span>` : ""}`;
     } else {
-      row.className = "flex items-start gap-2";
+      row.className = `agent-msg-row flex items-start gap-2${isLast ? " is-last-assistant" : ""}`;
       const citChipsHtml = citations.length
-        ? `<div class="mt-2.5 flex flex-wrap gap-1.5">${citations.map((c, i) => `<button type="button" class="agent-citation-chip" data-cidx="${i}">${escapeHtml(c.page_or_article || c.source_ref)}</button>`).join("")}</div>`
+        ? `<div class="mt-2 flex flex-wrap gap-1.5">${citations.map((c, i) => `<button type="button" class="agent-citation-chip" data-cidx="${i}">${escapeHtml(c.page_or_article || c.source_ref)}</button>`).join("")}</div>`
         : "";
-      const isSubstantive = msg.status === "done" && (msg.content || "").length > 40;
-      const confBadge = isSubstantive
-        ? `<span class="text-[11px]" style="color: var(--chat-muted);">${citations.some((c) => c.verified) ? "✓ Confirmé" : "~ Estimation / Indicatif"}</span>`
+      const hasGroundedData = citations.length > 0 || (Array.isArray(msg.voice_cards) && msg.voice_cards.length > 0) || /\d+\s*(MAD|DH|درهم|%)/i.test(msg.content || "");
+      const isSubstantive = msg.status === "done" && (rawTrim.length > 40 || hasGroundedData);
+      const confBadge = hasGroundedData
+        ? `<span>${citations.some((c) => c.verified) ? "✓ Confirmé" : "~ Estimation / Indicatif"}</span>`
+        : `<span>${isVoice && tLabel ? escapeHtml(tLabel) : ""}</span>`;
+      const voiceMeta = isVoice && hasGroundedData && tLabel
+        ? `<span class="agent-voice-badge" title="Réponse vocale"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/></svg>${escapeHtml(tLabel)}</span>`
         : "";
       const feedbackHtml = isSubstantive
-        ? `<div class="flex items-center gap-1" data-mid="${escapeHtml(msg.id)}">
+        ? `<div class="agent-feedback-bar" data-mid="${escapeHtml(msg.id)}">
              <button type="button" class="agent-icon-btn" data-act="copy" title="Copier" aria-label="Copier">
                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
              </button>
@@ -1027,14 +1061,16 @@
            </div>`
         : "";
       row.innerHTML = `
-        <div class="w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5"
-             style="background: var(--chat-elevated); color: var(--chat-accent); border: 1px solid var(--chat-border);">B</div>
+        <div class="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
+             style="background: rgba(16,185,129,0.12); color: var(--chat-accent); border: 1px solid rgba(16,185,129,0.28);" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        </div>
         <div class="min-w-0 flex-1 space-y-1">
-          <div class="agent-msg-assistant bergag-msg-body ${isRtl ? "agent-msg-rtl" : ""}" dir="auto" title="${escapeHtml(tLabel)}">
-            ${renderMarkdown(msg.content)}
+          <div class="agent-msg-assistant bergag-msg-body ${isRtl ? "agent-msg-rtl" : ""}" dir="auto">
+            ${formatCurrencyText(renderMarkdown(msg.content))}
             ${citChipsHtml}
           </div>
-          ${isSubstantive ? `<div class="flex items-center justify-between px-1">${confBadge}${feedbackHtml}</div>` : ""}
+          ${(isSubstantive || (isVoice && tLabel)) ? `<div class="agent-msg-meta"><span class="inline-flex items-center gap-2">${confBadge}${voiceMeta}</span>${feedbackHtml}</div>` : ""}
         </div>
       `;
       row.querySelectorAll(".agent-citation-chip").forEach((btn) => {
@@ -1595,10 +1631,19 @@
       msgContainer.innerHTML = "";
       allCitations = [];
       let lastFollowups = null;
-      msgs.forEach((m) => {
+      let prevWasVoice = false;
+      const lastAsstIdx = msgs.reduce((acc, m, idx) => (m.role === "assistant" ? idx : acc), -1);
+      msgs.forEach((m, idx) => {
         const cits = Array.isArray(m.citations) ? m.citations : [];
         cits.forEach((c) => allCitations.push(c));
-        appendMessage(m, cits);
+        if (m.is_voice && !prevWasVoice) {
+          appendVoiceDivider(formatTime(m.created_at));
+        }
+        prevWasVoice = Boolean(m.is_voice);
+        appendMessage(m, cits, { isLast: idx === lastAsstIdx });
+        if (Array.isArray(m.voice_cards) && m.voice_cards.length && window.BergagLiveVoice?.renderVisualCard) {
+          m.voice_cards.forEach((vc) => window.BergagLiveVoice.renderVisualCard(vc));
+        }
         const ui = m.ui_cards && typeof m.ui_cards === "object" ? m.ui_cards : null;
         if (ui) {
           if (Array.isArray(ui.entity_cards) && ui.entity_cards.length) appendEntityCards(ui.entity_cards);

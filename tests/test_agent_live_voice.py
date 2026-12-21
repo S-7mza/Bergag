@@ -324,3 +324,55 @@ def test_live_voice_darija_spacing_voice_choice_and_propose_cards():
     )
     assert lcard["kind"] == "link_action"
     assert lcard["url"] == "/api/tenders/434025/attachment/download"
+
+
+def test_live_voice_history_cleanup_and_card_rehydration():
+    from types import SimpleNamespace
+    from src.engine.agent.orchestrator import _serialize_message
+
+    # _serialize_message exposes is_voice, voice_cards, and hidden_billing_only
+    msg_hidden = SimpleNamespace(
+        id=uuid.uuid4(),
+        thread_id=uuid.uuid4(),
+        role="assistant",
+        content="[Session vocale]",
+        language=None,
+        script=None,
+        viewport_hint=None,
+        status="done",
+        error_code=None,
+        model="gemini-2.5-flash-native-audio-preview-12-2025",
+        prompt_version="live-voice-v1",
+        input_tokens=10,
+        output_tokens=0,
+        thinking_tokens=0,
+        cached_tokens=0,
+        cost_usd=0.001,
+        latency_ms=100,
+        created_at=None,
+        gate_json={"voice": True, "hidden_billing_only": True, "ui_cards": []},
+    )
+    ser_hidden = _serialize_message(msg_hidden)
+    assert ser_hidden["is_voice"] is True
+    assert ser_hidden["hidden_billing_only"] is True
+
+    msg_card = SimpleNamespace(**{**msg_hidden.__dict__, "content": "Médiane 15 918 MAD", "gate_json": {"voice": True, "ui_cards": [{"kind": "radar"}]}})
+    ser_card = _serialize_message(msg_card)
+    assert ser_card["voice_cards"] == [{"kind": "radar"}]
+    assert "hidden_billing_only" not in ser_card
+
+    # History endpoint filters billing-only rows
+    chat_py = Path("src/api/routes/agent_chat.py").read_text(encoding="utf-8")
+    assert "hidden_billing_only" in chat_py
+    assert "_HIDDEN_PLACEHOLDERS" in chat_py
+
+    # Frontend re-hydrates voice_cards, renders voice dividers, and hides feedback until hover
+    chat_js = Path("src/api/static/js/components/agent_chat.js").read_text(encoding="utf-8")
+    assert "renderVisualCard" in chat_js
+    assert "appendVoiceDivider" in chat_js
+    assert "formatCurrencyText" in chat_js
+    assert "agent-feedback-bar" in chat_js
+
+    css = Path("src/api/static/css/agent_chat.css").read_text(encoding="utf-8")
+    assert ".agent-voice-divider" in css
+    assert ".agent-feedback-bar" in css
