@@ -14,7 +14,7 @@ import hashlib
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from sqlalchemy import and_, case, desc, func, literal, or_, select
+from sqlalchemy import Float, and_, case, cast, desc, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.engine.competitor_radar import (
@@ -331,7 +331,7 @@ class RadarSegmentationEngine:
                 else_=0,
             )
         else:
-            disc_expr = literal(None)
+            disc_expr = cast(literal(None), Float)
             extreme_disc_expr = literal(0)
         near_ceil_expr = case(
             (and_(is_bdc_expr, is_published_amt, Award.amount_ttc >= 450_000.0, Award.amount_ttc <= LEGAL_BDC_CEILING_MAD), 1),
@@ -359,7 +359,7 @@ class RadarSegmentationEngine:
                 func.count(func.distinct(Award.buyer_name_raw)).label("distinct_buyers"),
                 func.sum(near_ceil_expr).label("near_ceiling_bdc"),
                 func.sum(over_cap_expr).label("over_cap_bdc"),
-                func.avg(disc_expr).label("avg_discount_pct"),
+                (func.avg(disc_expr) if need_ao_detail else cast(literal(None), Float)).label("avg_discount_pct"),
                 func.sum(extreme_disc_expr).label("extreme_discount_cnt"),
             )
             .outerjoin(Tender, Award.tender_id == Tender.portal_id)
