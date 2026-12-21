@@ -298,10 +298,12 @@
       }
       if (Array.isArray(card.active_offers) && card.active_offers.length) {
         html += `<div class="space-y-1"><div class="text-[10px] uppercase tracking-wide font-mono" style="color: var(--chat-muted);">Offres actives similaires</div>`;
-        for (const o of card.active_offers.slice(0, 3)) {
+        for (let i = 0; i < Math.min(4, card.active_offers.length); i++) {
+          const o = card.active_offers[i];
+          const idxNum = o.index || (i + 1);
           const href = o.url && String(o.url).startsWith("/") ? esc(o.url) : "#";
           html += `<a href="${href}" class="flex items-center justify-between gap-2 text-[11px] underline">
-            <span class="truncate">${esc(o.title || o.reference || "")}</span>
+            <span class="truncate"><span class="inline-block font-mono text-[10px] px-1 rounded mr-1 no-underline" style="background: rgba(16,185,129,0.14); color: var(--chat-accent);">#${esc(idxNum)}</span>${esc(o.title || o.reference || "")}</span>
             <span class="font-mono shrink-0">${esc(o.similarity_pct)}%</span>
           </a>`;
         }
@@ -336,6 +338,20 @@
         <div><span style="color: var(--chat-muted);">Total (éch.):</span> <bdi dir="ltr">${esc(tot)}</bdi></div>
         <div><span style="color: var(--chat-muted);">Offres moy.:</span> <bdi dir="ltr">${esc(card.avg_bidders_sample ?? "—")}</bdi></div>
       </div>`;
+      if (card.concentration && card.concentration.competition_verdict) {
+        const cv = card.concentration.competition_verdict;
+        const cvLabels = {
+          monopoly: "Monopole",
+          concentrated: "Concentré",
+          competitive: "Concurrentiel",
+          single: "1 attrib.",
+        };
+        const cvColor = cv === "monopoly" ? "#fb7185" : (cv === "concentrated" ? "#f59e0b" : "#34d399");
+        html += `<div class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg border text-[10.5px]" style="border-color: ${cvColor}55; color: ${cvColor};">
+          <span class="font-semibold">${esc(cvLabels[cv] || cv)}</span>
+          <span class="font-mono">Top 1 : ${esc(card.concentration.top_winner_share_pct ?? "—")}% · HHI ${esc(card.concentration.hhi_index ?? "—")}</span>
+        </div>`;
+      }
       if (Array.isArray(card.top_winners) && card.top_winners.length) {
         html += `<div class="space-y-0.5"><div class="text-[10px] uppercase font-mono" style="color: var(--chat-muted);">Top attributaires</div>`;
         for (const w of card.top_winners.slice(0, 3)) {
@@ -648,6 +664,33 @@
         if (target) {
           applyTranscriptCorrection(target, msg.original || target.textContent, msg.corrected, msg.reason || "");
         }
+      } else if (msg.type === "set_voice" && msg.voice) {
+        if (voiceSelect && voiceSelect.querySelector(`option[value="${msg.voice}"]`)) {
+          voiceSelect.value = msg.voice;
+        }
+        try { localStorage.setItem(VOICE_STORAGE_KEY, msg.voice); } catch {}
+        setVoiceStatus(`Changement de voix → ${msg.voice}…`);
+        await stopSession();
+        await startSession();
+      } else if (msg.type === "navigate" && msg.url && String(msg.url).startsWith("/")) {
+        const navUrl = String(msg.url);
+        let cancelled = false;
+        const navCard = document.createElement("div");
+        navCard.className = "rounded-xl p-2.5 border text-[11.5px] flex items-center justify-between gap-2";
+        navCard.style.background = "var(--chat-elevated)";
+        navCard.style.borderColor = "rgba(16,185,129,0.5)";
+        navCard.innerHTML = `<span class="truncate font-medium">Ouverture : ${esc(msg.label || navUrl)}</span>
+          <span class="flex items-center gap-1.5 shrink-0">
+            <button type="button" data-nav-cancel class="px-2 py-0.5 rounded border text-[10.5px]" style="border-color: var(--chat-border); color: var(--chat-muted);">Annuler</button>
+            <a href="${esc(navUrl)}" class="px-2 py-0.5 rounded text-[10.5px] font-semibold" style="background: var(--chat-accent); color: var(--chat-accent-ink);">Ouvrir</a>
+          </span>`;
+        navCard.querySelector("[data-nav-cancel]")?.addEventListener("click", () => {
+          cancelled = true;
+          navCard.remove();
+        });
+        msgContainer?.appendChild(navCard);
+        if (msgContainer) msgContainer.scrollTop = msgContainer.scrollHeight;
+        setTimeout(() => { if (!cancelled) location.href = navUrl; }, 1100);
       } else if (msg.type === "tool_start") {
         setAvatarState("is-thinking");
         setVoiceStatus(

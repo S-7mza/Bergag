@@ -434,3 +434,90 @@ def test_live_voice_transcript_correction_tool_and_original_popover():
     chat_js = Path("src/api/static/js/components/agent_chat.js").read_text(encoding="utf-8")
     assert "original_transcript" in chat_js
     assert "agent-transcript-orig-pop" in chat_js
+
+
+def test_live_voice_taza434071_batches_1_to_4():
+    from src.engine.agent.live_voice import (
+        build_live_tool_declarations,
+        build_live_voice_system_prompt,
+        build_visual_card_from_tool,
+        resolve_requested_voice,
+    )
+
+    # Batch 1: Spoken voice switching maps Darija / FR / EN gender & voice names
+    assert resolve_requested_voice("راجل") == "Charon"
+    assert resolve_requested_voice("male") == "Charon"
+    assert resolve_requested_voice("homme") == "Charon"
+    assert resolve_requested_voice("بنت") == "Kore"
+    assert resolve_requested_voice("femme") == "Kore"
+    assert resolve_requested_voice("Puck") == "Puck"
+
+    # Batch 1: VAD tuning prevents cutting Darija speakers off mid-thought
+    srv = Path("src/api/routes/agent_live.py").read_text(encoding="utf-8")
+    assert "AutomaticActivityDetection" in srv
+    assert "silence_duration_ms" in srv
+    assert "END_SENSITIVITY_LOW" in srv
+
+    # Batch 2 & 4: New live tools registered, strictly safe, no tenant_id exposed
+    decls = {d["name"]: d for d in build_live_tool_declarations()}
+    for tname in ("set_voice_preference", "open_search_result", "get_session_summary"):
+        assert tname in LIVE_VOICE_ALLOWED_TOOLS
+        assert tname in decls
+        props = (decls[tname].get("parameters") or {}).get("properties") or {}
+        assert "tenant_id" not in props
+
+    assert "last_search_results" in srv
+    assert "session_events" in srv
+    assert '"set_voice"' in srv
+    assert '"navigate"' in srv
+
+    # Batch 2: similarity card adds 1-based index for "open result #6"
+    scard = build_visual_card_from_tool(
+        "find_similar_offers_and_awards",
+        {
+            "found": True,
+            "active_similar_offers": [
+                {"portal_id": 111, "title": "Offre A", "similarity_pct": 62.0, "url": "/avis/111"},
+                {"portal_id": 222, "title": "Offre B", "similarity_pct": 58.0, "url": "/avis/222"},
+            ],
+            "closed_similar_awards": [],
+        },
+    )
+    assert scard["active_offers"][0]["index"] == 1
+    assert scard["active_offers"][1]["index"] == 2
+
+    # Batch 3: radar card carries concentration verdict + HHI + top winner share
+    rcard = build_visual_card_from_tool(
+        "get_radar_kpis",
+        {
+            "found": True,
+            "entity_type": "buyer",
+            "query": "CITE UNIVERSITAIRE TAZA",
+            "sample_count": 10,
+            "concentration": {
+                "competition_verdict": "monopoly",
+                "top_winner_share_pct": 85.0,
+                "hhi_index": 7450,
+            },
+        },
+    )
+    assert rcard["concentration"]["competition_verdict"] == "monopoly"
+    assert rcard["concentration"]["hhi_index"] == 7450
+
+    tools_src = Path("src/engine/agent/tools.py").read_text(encoding="utf-8")
+    assert "_compute_concentration_metrics" in tools_src
+    assert "median_sim >= 55.0" in tools_src
+
+    # Batch 4: prompt covers natural greeting, no portal_id spoken, action-state honesty, developer context
+    prompt = build_live_voice_system_prompt(portal_id=434071, lot_num=None, active_profile_slug="it")
+    assert "portal_id" in prompt and "JAMAIS" in prompt
+    assert "رابط التحميل واجد" in prompt
+    assert "competition_verdict" in prompt
+    assert "open_search_result" in prompt
+    assert "set_voice_preference" in prompt
+    assert "get_session_summary" in prompt
+
+    lv_js = Path("src/api/static/js/components/agent_live_voice.js").read_text(encoding="utf-8")
+    assert 'msg.type === "set_voice"' in lv_js
+    assert 'msg.type === "navigate"' in lv_js
+    assert "HHI" in lv_js

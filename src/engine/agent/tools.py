@@ -535,6 +535,29 @@ async def _tool_get_radar_kpis(ctx: ToolContext, args: RadarKpiArgs) -> Dict[str
         else f"/radar/acheteur/{quote(canonical_name, safe='')}"
     )
 
+    concentration: Optional[Dict[str, Any]] = None
+    if args.entity_type != "competitor" and rows:
+        try:
+            from src.engine.buyer_radar import _compute_concentration_metrics
+
+            conc_raw = _compute_concentration_metrics([
+                {
+                    "winner_name": str(getattr(r, "winner_name", "") or "").strip(),
+                    "amount_ttc": float(getattr(r, "amount_ttc", 0.0) or 0.0),
+                }
+                for r in rows
+            ])
+            concentration = {
+                "distinct_winners_count": conc_raw.get("distinct_winners_count"),
+                "top_winner_name": conc_raw.get("top_winner_name"),
+                "top_winner_share_pct": conc_raw.get("top_winner_share_pct"),
+                "hhi_index": conc_raw.get("hhi_index"),
+                "competition_verdict": conc_raw.get("competition_verdict"),
+                "note": "Indicateur statistique sur l'échantillon observé — une concentration élevée ne prouve pas une irrégularité.",
+            }
+        except Exception:
+            concentration = None
+
     ctx.collected_citations.append({
         "source_type": "radar",
         "source_ref": ref,
@@ -555,6 +578,7 @@ async def _tool_get_radar_kpis(ctx: ToolContext, args: RadarKpiArgs) -> Dict[str
         "max_award_mad_sample": max_mad,
         "avg_bidders_sample": avg_bid,
         "infructueux_count": infructueux,
+        "concentration": concentration,
         "top_winners": top_winners,
         "top_sectors": top_sectors,
         "radar_url": radar_url,
@@ -1503,12 +1527,22 @@ async def _tool_find_similar_offers_and_awards(ctx: ToolContext, args: SimilarOf
                 from src.engine.award_similarity import _percentile
 
                 vals = [p[0] for p in priced]
-                w_sum = sum(p[1] for p in priced) or 1.0
+                sims = [p[1] for p in priced]
+                median_sim = round(float(_percentile(sims, 50)), 1)
+                w_sum = sum(sims) or 1.0
                 w_avg = sum(p[0] * p[1] for p in priced) / w_sum
                 d_counts = [int(x["devis_received_count"]) for x in vector_merged_awards if x.get("devis_received_count")]
+                # Confidence MUST require actual similarity relevance — never row count alone!
+                if len(vals) >= 6 and median_sim >= 55.0:
+                    conf_label = "Haute"
+                elif len(vals) >= 3 and median_sim >= 40.0:
+                    conf_label = "Moyenne"
+                else:
+                    conf_label = "Faible"
                 price_corridor = {
                     "sample_size": len(vals),
-                    "confidence": "Haute" if len(vals) >= 6 else ("Moyenne" if len(vals) >= 3 else "Faible"),
+                    "median_similarity_pct": median_sim,
+                    "confidence": conf_label,
                     "is_estimation_benchmark": False,
                     "min_mad": round(vals[0], 2),
                     "p25_mad": round(_percentile(vals, 25), 2),
@@ -1858,6 +1892,50 @@ TOOL_REGISTRY["correct_user_transcript"] = (
     CorrectUserTranscriptArgs,
     "Live voice UI-only: when the user's speech transcription clearly has misheard/broken words (e.g. 'ميكروسوفت بينير' -> 'ميكروسكوب binoculaire', 'لينا مكنش' -> 'ENA Meknès', 'دينار' -> 'درهم'), call this BEFORE answering to show the corrected text live while keeping the original on hover / '!'. Do NOT call if already clear.",
     _tool_correct_user_transcript,
+)
+
+
+class SetVoicePreferenceArgs(_StrictArgs):
+    voice_or_gender: str = Field(..., min_length=1, max_length=40)
+
+
+async def _tool_set_voice_preference(ctx: ToolContext, args: SetVoicePreferenceArgs) -> Dict[str, Any]:
+    """Live voice UI-only helper: switch active TTS voice (e.g. male/Charon, female/Kore)."""
+    return {"ok": True, "requested": args.voice_or_gender.strip()}
+
+
+class OpenSearchResultArgs(_StrictArgs):
+    index: int = Field(..., ge=1, le=20)
+
+
+async def _tool_open_search_result(ctx: ToolContext, args: OpenSearchResultArgs) -> Dict[str, Any]:
+    """Live voice navigation helper: open the N-th item from the most recent displayed search results."""
+    return {"ok": True, "index": int(args.index)}
+
+
+class EmptyArgs(_StrictArgs):
+    pass
+
+
+async def _tool_get_session_summary(ctx: ToolContext, args: EmptyArgs) -> Dict[str, Any]:
+    """Live voice helper: return structured session event log for factual summaries."""
+    return {"ok": True}
+
+
+TOOL_REGISTRY["set_voice_preference"] = (
+    SetVoicePreferenceArgs,
+    "Switch the live audio TTS voice when requested (e.g. 'male', 'homme', 'راجل', 'female', 'femme', 'بنت', or voice name Kore/Aoede/Puck/Charon/Fenrir).",
+    _tool_set_voice_preference,
+)
+TOOL_REGISTRY["open_search_result"] = (
+    OpenSearchResultArgs,
+    "Navigate directly inside Bergag to the N-th result (1-based index) from the most recently displayed list of similar offers.",
+    _tool_open_search_result,
+)
+TOOL_REGISTRY["get_session_summary"] = (
+    EmptyArgs,
+    "Retrieve the factual live session event log (questions asked, tools run, actions executed, failures) before summarizing the conversation.",
+    _tool_get_session_summary,
 )
 
 

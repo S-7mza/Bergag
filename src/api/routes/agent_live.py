@@ -37,6 +37,7 @@ from src.engine.agent.live_voice import (
     normalize_live_voice_model,
     normalize_live_voice_name,
     normalize_transcript_chunk,
+    resolve_requested_voice,
 )
 from src.engine.ai_runner import load_ai_runtime_config
 from src.models.agent import AgentCitation, AgentMessage, AgentThread
@@ -396,6 +397,19 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     }
     if hasattr(types, "ThinkingConfig"):
         live_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    # Give Darija / code-switching speakers breathing room so VAD does not cut them off mid-thought.
+    if hasattr(types, "RealtimeInputConfig") and hasattr(types, "AutomaticActivityDetection"):
+        try:
+            silence_ms = int(qp.get("silence_ms") or cfg.get("live_voice_silence_ms") or 1400)
+            silence_ms = max(600, min(3000, silence_ms))
+            aad_kwargs: Dict[str, Any] = {"silence_duration_ms": silence_ms}
+            if hasattr(types, "EndSensitivity") and hasattr(types.EndSensitivity, "END_SENSITIVITY_LOW"):
+                aad_kwargs["end_of_speech_sensitivity"] = types.EndSensitivity.END_SENSITIVITY_LOW
+            live_kwargs["realtime_input_config"] = types.RealtimeInputConfig(
+                automatic_activity_detection=types.AutomaticActivityDetection(**aad_kwargs)
+            )
+        except Exception:
+            pass
     live_config = types.LiveConnectConfig(**live_kwargs)
 
     started_at = time.monotonic()
@@ -424,6 +438,15 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
     total_audio_in_bytes = 0
     total_audio_out_bytes = 0
     turn_started_at = started_at
+    # Session-scoped memory for numbered navigation ("open result #6") and factual summaries ("ملخص").
+    last_search_results: List[Dict[str, Any]] = []
+    session_events: Dict[str, List[str]] = {
+        "questions": [],
+        "tools_called": [],
+        "findings": [],
+        "actions_executed": [],
+        "failures": [],
+    }
 
     async def _flush_turn(*, interrupted: bool = False, notify_client: bool = True) -> None:
         nonlocal user_buf, corrected_user_text, correction_reason, asst_buf, turn_cards, turn_citations
@@ -464,6 +487,8 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
             correction_reason=corr_reason,
         )
         if saved and notify_client:
+            if u_txt.strip():
+                session_events["questions"].append(u_txt.strip()[:140])
             try:
                 await websocket.send_json({
                     "type": "usage",
@@ -612,6 +637,61 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                             )
                                         )
                                         continue
+                                    if fname == "set_voice_preference":
+                                        req_v = str(fargs.get("voice_or_gender") or "")
+                                        new_voice = resolve_requested_voice(req_v)
+                                        session_events["actions_executed"].append(f"Changement de voix → {new_voice}")
+                                        await websocket.send_json({
+                                            "type": "set_voice",
+                                            "voice": new_voice,
+                                        })
+                                        fn_responses.append(
+                                            types.FunctionResponse(
+                                                id=fcid,
+                                                name=fname,
+                                                response={"result": {"ok": True, "voice": new_voice, "status": "switching"}},
+                                            )
+                                        )
+                                        continue
+                                    if fname == "open_search_result":
+                                        idx_1 = int(fargs.get("index") or 0)
+                                        if 1 <= idx_1 <= len(last_search_results):
+                                            picked = last_search_results[idx_1 - 1]
+                                            url_picked = str(picked.get("url") or "")
+                                            if url_picked.startswith("/"):
+                                                session_events["actions_executed"].append(f"Ouverture résultat #{idx_1}: {picked.get('title') or url_picked}")
+                                                await websocket.send_json({
+                                                    "type": "navigate",
+                                                    "url": url_picked,
+                                                    "label": f"#{idx_1} · {str(picked.get('title') or '')[:60]}",
+                                                })
+                                                fn_responses.append(
+                                                    types.FunctionResponse(
+                                                        id=fcid,
+                                                        name=fname,
+                                                        response={"result": {"ok": True, "status": "navigating", "url": url_picked, "title": picked.get("title")}},
+                                                    )
+                                                )
+                                                continue
+                                        session_events["failures"].append(f"Résultat #{idx_1} introuvable ({len(last_search_results)} affichés)")
+                                        fn_responses.append(
+                                            types.FunctionResponse(
+                                                id=fcid,
+                                                name=fname,
+                                                response={"result": {"ok": False, "error": f"Aucun résultat #{idx_1} disponible ({len(last_search_results)} affiché(s))."}},
+                                            )
+                                        )
+                                        continue
+                                    if fname == "get_session_summary":
+                                        fn_responses.append(
+                                            types.FunctionResponse(
+                                                id=fcid,
+                                                name=fname,
+                                                response={"result": {"ok": True, "events": {k: v[-8:] for k, v in session_events.items()}}},
+                                            )
+                                        )
+                                        continue
+                                    session_events["tools_called"].append(fname)
                                     await websocket.send_json({"type": "tool_start", "name": fname})
                                     out = await execute_live_tool_call(
                                         name=fname,
@@ -627,6 +707,18 @@ async def agent_live_voice_ws(websocket: WebSocket) -> None:
                                     )
                                     if out.get("card"):
                                         turn_cards.append(out["card"])
+                                        if out["card"].get("kind") == "similarity":
+                                            last_search_results.clear()
+                                            for o in (out["card"].get("active_offers") or []):
+                                                if o.get("url"):
+                                                    last_search_results.append({
+                                                        "title": o.get("title") or o.get("reference") or "",
+                                                        "url": o.get("url"),
+                                                    })
+                                    if out.get("summary"):
+                                        session_events["findings"].append(f"{fname}: {out['summary']}")
+                                    if not out.get("ok"):
+                                        session_events["failures"].append(f"{fname}: {out.get('error') or 'failed'}")
                                     if out.get("citations"):
                                         turn_citations.extend(out["citations"])
                                     await websocket.send_json({
