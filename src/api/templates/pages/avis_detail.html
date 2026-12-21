@@ -94,7 +94,7 @@
                         <span x-show="pricing?.base_cost_ht" x-cloak
                               class="px-2.5 py-1 rounded-lg doc-inset font-bold"
                               :class="pricing?.is_sourced ? 'text-emerald-400' : 'text-amber-300'"
-                              x-text="(pricing?.is_sourced ? 'Coût HT : ' : 'Est. HT : ') + ((!pricing.is_sourced && pricing.cost_min_ht && pricing.cost_max_ht && pricing.cost_min_ht !== pricing.cost_max_ht) ? (Math.round(pricing.cost_min_ht / 1000) + 'k–' + Math.round(pricing.cost_max_ht / 1000) + 'k DH') : (typeof formatMadAmount === 'function' ? formatMadAmount(pricing.base_cost_ht) : (Math.round(pricing.base_cost_ht || 0).toLocaleString('fr-FR') + ' DH')))"></span>
+                              x-text="pricing?.base_cost_ht ? ((pricing?.is_sourced ? 'Coût HT : ' : 'Est. HT : ') + ((!pricing?.is_sourced && pricing?.cost_min_ht && pricing?.cost_max_ht && pricing?.cost_min_ht !== pricing?.cost_max_ht) ? (Math.round(pricing.cost_min_ht / 1000) + 'k–' + Math.round(pricing.cost_max_ht / 1000) + 'k DH') : (typeof formatMadAmount === 'function' ? formatMadAmount(pricing?.base_cost_ht) : (Math.round(pricing?.base_cost_ht || 0).toLocaleString('fr-FR') + ' DH')))) : ''"></span>
                     </div>
 
                     {% include "partials/offer_attribution_banner.html" %}

@@ -367,11 +367,11 @@
                             <!-- Unavailable / Fallback Notice -->
                             <div x-show="aiAutoStatus && !aiAutoStatus.available && !aiAutoRunning" x-cloak
                                  class="p-3 rounded-xl bg-amber-950/25 border border-amber-500/35 text-xs text-amber-200/95 leading-snug">
-                                <span x-show="aiAutoStatus.reason === 'quota'">Quota du jour atteint — renouvelé à 00:00 (heure du Maroc). Utilisez le mode manuel ci-dessous.</span>
-                                <span x-show="aiAutoStatus.reason === 'no_key'">Clé API Gemini non configurée sur le serveur. Utilisez le mode manuel ci-dessous.</span>
-                                <span x-show="aiAutoStatus.reason === 'disabled'">Analyse automatique désactivée pour votre espace. Utilisez le mode manuel ci-dessous.</span>
-                                <span x-show="aiAutoStatus.reason === 'viewer'">Réservé aux rôles Analyste / Admin.</span>
-                                <span x-show="aiAutoStatus.reason === 'spend_cap'">Plafond quotidien plateforme atteint. Utilisez le mode manuel ci-dessous.</span>
+                                <span x-show="aiAutoStatus?.reason === 'quota'">Quota du jour atteint — renouvelé à 00:00 (heure du Maroc). Utilisez le mode manuel ci-dessous.</span>
+                                <span x-show="aiAutoStatus?.reason === 'no_key'">Clé API Gemini non configurée sur le serveur. Utilisez le mode manuel ci-dessous.</span>
+                                <span x-show="aiAutoStatus?.reason === 'disabled'">Analyse automatique désactivée pour votre espace. Utilisez le mode manuel ci-dessous.</span>
+                                <span x-show="aiAutoStatus?.reason === 'viewer'">Réservé aux rôles Analyste / Admin.</span>
+                                <span x-show="aiAutoStatus?.reason === 'spend_cap'">Plafond quotidien plateforme atteint. Utilisez le mode manuel ci-dessous.</span>
                             </div>
 
                             <!-- Meta Footer -->
